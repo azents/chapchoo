@@ -146,10 +146,12 @@ distinct messages. A native-source replacement does not reset Chat receipts.
 Recent/older native records and retained input pages use source-bound anchors. The
 current plan has its own read even outside the recent region. Both the Chat header
 portrait and **Chat Activity Indicator** open the **Activity Sheet**, titled
-**Activity**. During conversation loading, unresolved preparation, or input
-acceptance before a current foreground is available, the indicator shows
-**Codex running** (`Codex 실행 중` in Korean) with a spinner. Current observed
-work has its separate **Thinking** status in the transcript. The Activity Sheet
+**Activity**. When the indicator has no foreground to display and projects
+conversation startup from source loading, unresolved preparation, or input
+acceptance, it shows **Codex running** (`Codex 실행 중` in Korean) with a spinner.
+A refresh keeps any retained foreground label; an initial read without status
+evidence shows only the spinner. Current observed work has its separate
+**Thinking** status in the transcript. The Activity Sheet
 provides a character/name identity row linking to the current Agent's canonical
 Team-scoped detail page. Its top bar and close action are outside the native body
 scroll viewport. The scrollbar starts below that bar, and browser-native body
