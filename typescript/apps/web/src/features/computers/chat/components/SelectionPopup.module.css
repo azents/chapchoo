@@ -1,0 +1,8 @@
+.glassContent fieldset > label:has(> input:checked) {
+  background: var(--chapchoo-modal-glass-accent);
+}
+
+.glassContent fieldset > label:has(> input:checked) > [aria-hidden="true"] {
+  color: var(--profile-ink, var(--chapchoo-color-ink));
+  background: var(--chapchoo-modal-glass-accent);
+}

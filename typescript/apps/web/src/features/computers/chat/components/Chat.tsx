@@ -4,9 +4,10 @@ import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { ConfirmationDialog } from "@chapchoo/ui/ConfirmationDialog";
 import { ContextSidebar } from "@chapchoo/ui/ContextSidebar";
 import { floatingSurfaceClassName } from "@chapchoo/ui/FloatingSurface";
+import { modalGlassBackdrop } from "@chapchoo/ui/ModalGlass";
 import { PageFailure } from "@chapchoo/ui/PageFailure";
 import { Sheet, SheetViewport } from "@chapchoo/ui/Sheet";
-import { agentChatPath, agentPath } from "@chapchoo/web-core/workspace";
+import { agentPath } from "@chapchoo/web-core/workspace";
 import {
   ActionIcon,
   Alert,
@@ -25,14 +26,16 @@ import { OlderRecordsContainer } from "../containers/OlderRecordsContainer";
 import { nativeStatus } from "../copy";
 import { MessageEditor } from "../MessageEditor";
 import { ReturnToLatest } from "../ReturnToLatest";
+import { ActivitySettings } from "./ActivitySettings";
 import classes from "./Chat.module.css";
 import { ConversationBody, ConversationContent } from "./ConversationBody";
 import { RecentConversationRecord } from "./ConversationRecord";
-import { ModelSelectionEntry, ModelSelectionPage } from "./ModelSelection";
+import { ModelSelectionEntry } from "./ModelSelection";
 import { OutgoingIcon } from "./OutgoingIcon";
+import { SelectionPopup } from "./SelectionPopup";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { WorkSummary } from "./WorkSummary";
-import type { ChatProps } from "../types";
+import type { ChatProps, ChatSettingsPage } from "../types";
 import type { ReactElement } from "react";
 
 const paths = {
@@ -83,21 +86,63 @@ export function Chat(props: ChatProps): ReactElement {
   const selection = props.modelSelection;
   const picker = selection?.editing ? selection : null;
   const pickerOpen = picker !== null;
+  const nestedOpen = pickerOpen || Boolean(p.confirmation) || p.detailsOpened;
   const checkingNeeded = picker?.saving.state === "uncertain";
   const modelButton = useRef<HTMLButtonElement>(null);
   const permissionButton = useRef<HTMLButtonElement>(null);
   const pickerAction = useRef<HTMLButtonElement>(null);
+  const settingsPages = props.settingsPages;
+  const settingsPage = settingsPages.page;
+  const detail = settingsPage ? settingsPages[settingsPage] : null;
+  const detailBack = useRef<HTMLButtonElement>(null);
+  const supplyLink = useRef<HTMLButtonElement>(null);
+  const promptLink = useRef<HTMLButtonElement>(null);
+  const activityViewport = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<{ page: ChatSettingsPage; scroll: number } | null>(
+    null,
+  );
+  const enterSettings = (page: ChatSettingsPage): void => {
+    returnTo.current = {
+      page,
+      scroll: activityViewport.current?.scrollTop ?? 0,
+    };
+    settingsPages.onPageChange(page);
+  };
+  useLayoutEffect(() => {
+    if (!props.opened) {
+      return;
+    }
+    if (settingsPage) {
+      detailBack.current?.focus({ preventScroll: true });
+    } else if (returnTo.current) {
+      const { page, scroll } = returnTo.current;
+      if (activityViewport.current) {
+        activityViewport.current.scrollTop = scroll;
+      }
+      const row = page === "supply" ? supplyLink.current : promptLink.current;
+      row?.focus({ preventScroll: true });
+      returnTo.current = null;
+    }
+  }, [props.opened, settingsPage]);
   const wasPickerOpen = useRef<"model" | "permission" | null>(null);
   const pickerKind = picker?.editKind;
   useLayoutEffect(() => {
+    if (pickerOpen) {
+      modelButton.current?.removeAttribute("data-autofocus");
+      permissionButton.current?.removeAttribute("data-autofocus");
+    }
     if (props.opened) {
       if (pickerOpen && (!wasPickerOpen.current || checkingNeeded)) {
         pickerAction.current?.focus();
       } else if (!pickerOpen && wasPickerOpen.current) {
-        (wasPickerOpen.current === "permission"
-          ? permissionButton
-          : modelButton
-        ).current?.focus();
+        const opener = (
+          wasPickerOpen.current === "permission"
+            ? permissionButton
+            : modelButton
+        ).current;
+        // When the parent focus trap reactivates, start at the retained row.
+        opener?.setAttribute("data-autofocus", "");
+        opener?.focus({ preventScroll: true });
       }
     }
     wasPickerOpen.current = props.opened ? (pickerKind ?? null) : null;
@@ -425,42 +470,53 @@ export function Chat(props: ChatProps): ReactElement {
           returnFocus={false}
           // Restore the status opener when this sheet returns to the transcript.
           onExitTransitionEnd={(): void => {
+            returnTo.current = null;
             if (props.historyOpened) {
               return;
             }
             props.focus.activityClosed();
           }}
-          closeOnEscape={!p.confirmation && !p.detailsOpened && !picker?.busy}
-          closeOnClickOutside={
-            !p.confirmation && !p.detailsOpened && !picker?.busy
-          }
-          trapFocus={!p.confirmation && !p.detailsOpened}
+          closeOnEscape={!nestedOpen}
+          closeOnClickOutside={!nestedOpen}
+          trapFocus={!nestedOpen}
+          inactive={nestedOpen}
           onClose={props.onClose}
           size="min(78dvh, 46rem)"
           title={
-            picker
-              ? pickerKind === "permission"
-                ? picker.copy.changePermission
-                : picker.copy.change
-              : c.activity
+            detail ? (
+              <Group component="span" gap="sm" wrap="nowrap">
+                <ActionIcon
+                  ref={detailBack}
+                  type="button"
+                  variant="subtle"
+                  size="2.75rem"
+                  aria-label={settingsPages.backLabel}
+                  onClick={() => settingsPages.onPageChange(null)}
+                >
+                  <Icon name="chevronLeft" />
+                </ActionIcon>
+                <span>{detail.title}</span>
+              </Group>
+            ) : (
+              c.activity
+            )
           }
-          closeButtonProps={{
-            "aria-label": c.close,
-            disabled: picker?.busy === true,
+          closeButtonProps={{ "aria-label": c.close, disabled: nestedOpen }}
+          overlayProps={{
+            ...modalGlassBackdrop,
+            visible: props.opened && !nestedOpen,
           }}
-          overlayProps={{ backgroundOpacity: 0.12, blur: 0 }}
         >
-          {picker ? (
-            <SheetViewport key="model" className={classes.panelBody}>
-              <div className={classes.activityScroll}>
-                <ModelSelectionPage
-                  controls={picker}
-                  actionRef={pickerAction}
-                />
-              </div>
+          {detail ? (
+            <SheetViewport key={settingsPage} className={classes.panelBody}>
+              <div className={classes.activityScroll}>{detail.content}</div>
             </SheetViewport>
           ) : (
-            <SheetViewport key="activity" className={classes.panelBody}>
+            <SheetViewport
+              key="activity"
+              ref={activityViewport}
+              className={classes.panelBody}
+            >
               <div
                 className={classes.activityScroll}
                 role="region"
@@ -479,19 +535,6 @@ export function Chat(props: ChatProps): ReactElement {
                   </span>
                   <Icon name="chevron" />
                 </a>
-                {selection ? (
-                  <ModelSelectionEntry
-                    controls={selection}
-                    buttonRef={modelButton}
-                  />
-                ) : null}
-                {selection && selection.permissionChoices.length > 0 ? (
-                  <ModelSelectionEntry
-                    controls={selection}
-                    kind="permission"
-                    buttonRef={permissionButton}
-                  />
-                ) : null}
                 {p.stale ? (
                   <Alert color="yellow" mb="lg">
                     {p.copy.stale}
@@ -507,16 +550,46 @@ export function Chat(props: ChatProps): ReactElement {
                   agent={agent}
                   onDetailsExit={props.focus.nestedClosed}
                 />
-                {props.supplyControl}
-                <Button
-                  component="a"
-                  variant="default"
-                  fullWidth
-                  mt="md"
-                  href={`${agentChatPath(p.basePath, p.data.teamHandle, props.agent.handle)}/system-prompt`}
-                >
-                  {c.systemPrompt}
-                </Button>
+                <ActivitySettings
+                  label={c.settings}
+                  model={
+                    selection ? (
+                      <ModelSelectionEntry
+                        controls={selection}
+                        buttonRef={modelButton}
+                      />
+                    ) : null
+                  }
+                  permission={
+                    selection && selection.permissionChoices.length > 0 ? (
+                      <ModelSelectionEntry
+                        controls={selection}
+                        kind="permission"
+                        buttonRef={permissionButton}
+                      />
+                    ) : null
+                  }
+                  supply={
+                    <Button
+                      ref={supplyLink}
+                      variant="default"
+                      fullWidth
+                      onClick={() => enterSettings("supply")}
+                    >
+                      {settingsPages.supply.title}
+                    </Button>
+                  }
+                  prompt={
+                    <Button
+                      ref={promptLink}
+                      variant="default"
+                      fullWidth
+                      onClick={() => enterSettings("prompt")}
+                    >
+                      {settingsPages.prompt.title}
+                    </Button>
+                  }
+                />
                 <div className={classes.summary}>
                   <span>
                     {agent.name} · {c.codex}
@@ -615,6 +688,13 @@ export function Chat(props: ChatProps): ReactElement {
             </SheetViewport>
           )}
         </Sheet>
+        {picker && props.opened ? (
+          <SelectionPopup
+            controls={picker}
+            closeLabel={c.close}
+            actionRef={pickerAction}
+          />
+        ) : null}
         <Sheet
           opened={props.historyOpened}
           onClose={props.onCloseHistory}
@@ -622,6 +702,7 @@ export function Chat(props: ChatProps): ReactElement {
           closeButtonProps={{ "aria-label": c.close }}
           size="100dvh"
           returnFocus={false}
+          overlayProps={modalGlassBackdrop}
         >
           {props.historyContent}
         </Sheet>

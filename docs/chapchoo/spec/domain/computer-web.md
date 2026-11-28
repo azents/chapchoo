@@ -51,6 +51,11 @@ remains active until manual scrolling; growing input does not reset a detached
 position. Both Chat and full history automatically load older pages near the top.
 Only new native events arriving while detached expose the action to resume
 following, as owned by the [conversation reader](conversation-web.md).
+Work Status presents computer controls before a single settings list.
+Model and permission choices open a centered picker with one backdrop over the
+sheet. Codex setup and read-only System prompt replace the title and body within
+the existing sheet; Back restores the previous list scroll and row focus without
+changing the URL. Full history keeps its dedicated reader and full-height sheet.
 Adjacent same-sender messages
 use the large gap, sender changes use the double-large gap.
 

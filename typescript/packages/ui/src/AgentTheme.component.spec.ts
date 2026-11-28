@@ -19,27 +19,23 @@ for (const palette of ["rose", "teal"]) {
           .trim(),
       palette,
     );
-    const rendered = await portal.evaluate(
-      (element) => getComputedStyle(element).backgroundColor,
-    );
-    const expected = await page.evaluate((color) => {
+    const colors = await page.evaluate((color) => {
       const sample = document.createElement("span");
-      sample.style.color = color;
       document.body.append(sample);
-      const value = getComputedStyle(sample).color;
+      sample.style.color = color;
+      const swatchColor = getComputedStyle(sample).color;
+      sample.style.color = `color-mix(in srgb, ${color} 17%, transparent)`;
+      const glassColor = getComputedStyle(sample).color;
       sample.remove();
-      return value;
+      return { swatchColor, glassColor };
     }, swatch);
-    expect(rendered).toBe(expected);
-    await expect(portal).toHaveCSS(
-      "background-color",
-      await page
-        .getByRole("button", {
-          name: "Agent action",
-          exact: true,
-          includeHidden: true,
-        })
-        .evaluate((element) => getComputedStyle(element).backgroundColor),
-    );
+    await expect(portal).toHaveCSS("background-color", colors.glassColor);
+    await expect(
+      page.getByRole("button", {
+        name: "Agent action",
+        exact: true,
+        includeHidden: true,
+      }),
+    ).toHaveCSS("background-color", colors.swatchColor);
   });
 }

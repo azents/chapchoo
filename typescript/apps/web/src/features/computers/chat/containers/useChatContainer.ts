@@ -13,16 +13,28 @@ import { createElement, useContext, useRef, useState } from "react";
 import { trpc } from "@/shared/rpc/client";
 import { useAgentsContainer } from "../../containers/useAgentsContainer";
 import { chatStatus, chatThinking } from "../chatStatus";
+import {
+  InstructionEvidenceContent,
+  InstructionEvidenceNotice,
+} from "../components/InstructionEvidence";
 import { useModelSelection } from "../components/ModelSelection";
+import { SupplyContent } from "../components/Supply";
 import { ConversationHistoryPage } from "../ConversationHistoryPage";
 import { activityStatus, chatCopy } from "../copy";
-import { SupplyPage } from "../SupplyPage";
+import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
+import { modelSelectionCopy } from "../modelSelectionCopy";
 import { useChatFocus } from "./useChatFocus";
 import { useChatNavigation } from "./useChatNavigation";
 import { useConversationReader } from "./useConversationReader";
 import { useFloatingChat } from "./useFloatingChat";
 import { useMessageReader } from "./useMessageReader";
-import type { ChatInput, ChatProps, ConversationControls } from "../types";
+import { useSupplyContainer } from "./useSupplyContainer";
+import type {
+  ChatInput,
+  ChatProps,
+  ChatSettingsPage,
+  ConversationControls,
+} from "../types";
 import type { QuestionDraft } from "@chapchoo/web-core/conversation-form";
 import type {
   ConversationAnswer,
@@ -39,9 +51,13 @@ export function useChatContainer(props: ChatInput): ChatProps {
   const secondaryOverlay = display.opened || Boolean(navigation?.overlayActive);
   const controlled = useChatFocus(baseProduct, secondaryOverlay);
   const product = controlled.product;
-  const copy = chatCopy(useLocale());
+  const locale = useLocale();
+  const copy = chatCopy(locale);
   const [input, setInput] = useState("");
   const [opened, setOpened] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<ChatSettingsPage | null>(
+    null,
+  );
   const [history, setHistory] = useState<{
     initial: ConversationRegion;
     key: string | null;
@@ -116,6 +132,46 @@ export function useChatContainer(props: ChatInput): ChatProps {
     throw new Error("Chat requires an admitted Agent detail snapshot");
   }
   const agent = product.data.agent;
+  const supply = useSupplyContainer({
+    agentId: agent.id,
+    active:
+      opened && settingsPage === "supply" && product.access === "authorized",
+    applied: region.header.appliedSupply,
+    observation: {
+      preparation: region.header.preparation,
+      savedAuthenticationId: region.header.savedAuthenticationId,
+      appliedAuthenticationId: region.header.appliedAuthenticationId,
+    },
+    unavailable: product.access !== "authorized" || product.stale,
+  });
+  const conversationId = region.header.conversationId;
+  const prompt = trpc.conversations.systemPrompt.useQuery(
+    { agentId: agent.id, conversationId: conversationId ?? "" },
+    {
+      enabled:
+        opened &&
+        settingsPage === "prompt" &&
+        product.access === "authorized" &&
+        Boolean(conversationId),
+      retry: false,
+    },
+  );
+  const evidenceCopy = instructionEvidenceCopy(locale);
+  const promptContent =
+    !conversationId || (prompt.isSuccess && !prompt.isFetching)
+      ? createElement(InstructionEvidenceContent, {
+          copy: evidenceCopy,
+          prompt: prompt.data ?? null,
+        })
+      : createElement(InstructionEvidenceNotice, {
+          copy: evidenceCopy,
+          onRetry:
+            prompt.isError && !prompt.isFetching
+              ? () => {
+                  void prompt.refetch();
+                }
+              : void 0,
+        });
   const modelSelection = useModelSelection(
     agent.id,
     region.header.conversationId ?? null,
@@ -490,17 +546,16 @@ export function useChatContainer(props: ChatInput): ChatProps {
     navigation,
     accountControls,
     modelSelection,
-    supplyControl: createElement(SupplyPage, {
-      key: agent.id,
-      agentId: agent.id,
-      applied: region.header.appliedSupply,
-      observation: {
-        preparation: region.header.preparation,
-        savedAuthenticationId: region.header.savedAuthenticationId,
-        appliedAuthenticationId: region.header.appliedAuthenticationId,
+    settingsPages: {
+      page: settingsPage,
+      onPageChange: setSettingsPage,
+      backLabel: modelSelectionCopy(locale).back,
+      supply: {
+        title: supply.copy.title,
+        content: createElement(SupplyContent, supply),
       },
-      unavailable: product.access !== "authorized" || product.stale,
-    }),
+      prompt: { title: copy.systemPrompt, content: promptContent },
+    },
     secondaryOverlay,
     agentNavigation: navigation?.content,
     conversation,
@@ -566,6 +621,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     onClose: () => {
       if (!modelSelection.busy) {
         modelSelection.leave();
+        setSettingsPage(null);
         setOpened(false);
       }
     },

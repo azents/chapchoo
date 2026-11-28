@@ -10,6 +10,7 @@
     "./DropdownButton": "./src/DropdownButton.tsx",
     "./InteractiveSurface": "./src/InteractiveSurface.tsx",
     "./FloatingSurface": "./src/FloatingSurface.tsx",
+    "./ModalGlass": "./src/ModalGlass.tsx",
     "./NavigationIcon": "./src/NavigationIcon.tsx",
     "./WorkspaceChrome": "./src/WorkspaceChrome.tsx",
     "./AppNavigation": "./src/AppNavigation.tsx",

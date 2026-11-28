@@ -18,6 +18,7 @@ import classes from "./DisplaySettings.module.css";
 import { formatDisplayDate } from "./displayFormatting";
 import { ApplicationShell } from "./ApplicationShell";
 import { ContentSection } from "./ContentSection";
+import { modalGlassSlots } from "./ModalGlass";
 import type { NavigationItem } from "./ApplicationShell";
 import type { ColorModeMenuProps } from "./ColorModeMenu";
 
@@ -249,7 +250,7 @@ export function DisplayPanel(
       }
       closeButtonProps={{ "aria-label": props.copy.close }}
       padding="xl"
-      overlayProps={{ backgroundOpacity: 0.35, blur: 0 }}
+      classNames={modalGlassSlots}
     >
       <Stack gap="xl">
         <Text size="sm" c="dimmed">

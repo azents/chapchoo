@@ -17,6 +17,7 @@ export interface ChatCopy {
   };
   activity: string;
   systemPrompt: string;
+  settings: string;
   close: string;
   message: string;
   enqueueFailed: string;
@@ -109,6 +110,7 @@ const en: ChatCopy = {
   },
   activity: "Activity",
   systemPrompt: "System prompt",
+  settings: "Settings",
   close: "Close",
   message: "Message",
   enqueueFailed: "Could not send the request",
@@ -212,6 +214,7 @@ const ko: ChatCopy = {
   },
   activity: "작업 상태",
   systemPrompt: "시스템 프롬프트",
+  settings: "설정",
   close: "닫기",
   message: "메시지",
   enqueueFailed: "전송 요청 실패",
@@ -315,6 +318,7 @@ const ja: ChatCopy = {
   },
   activity: "作業状況",
   systemPrompt: "システムプロンプト",
+  settings: "設定",
   close: "閉じる",
   message: "メッセージ",
   enqueueFailed: "送信リクエストに失敗しました",
@@ -419,6 +423,7 @@ const fr: ChatCopy = {
   },
   activity: "Activité",
   systemPrompt: "Prompt système",
+  settings: "Paramètres",
   close: "Fermer",
   message: "Message",
   enqueueFailed: "Échec de la demande d’envoi",

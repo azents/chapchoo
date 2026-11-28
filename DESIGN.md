@@ -251,6 +251,24 @@ there is no profile scope. Foreground content stays opaque. Placement, radius,
 dimensions and state transitions belong to each control; state changes retain the
 same material. Ordinary content surfaces keep their existing treatment.
 
+### Modal glass
+
+Modal glass is the common web material for blocking sheets and dialogs, separate
+from the floating-control treatment. General and Admin modals use it through the
+shared theme. A blocking drawer uses the same material explicitly; navigation
+drawers, popovers, and menus keep their own treatment. The backdrop is black at 45% opacity with a
+4px blur. In a stack, only the topmost surface owns the backdrop: a picker dims
+the underlying sheet and chat together, rather than adding another dim layer.
+Closing it restores the sheet's backdrop.
+
+The borderless surface is 90% opaque after its tint and backing are composed.
+This percentage excludes the separate backdrop; text and icons remain opaque.
+Face-bearing controls use a 20% neutral tint or a 17% accent tint for emphasis
+and selection. Preserve separators, selection indicators, disabled distinctions,
+and keyboard focus. Destructive actions keep a separate danger tint. Reduced-
+transparency and forced-colors settings use a solid surface and suppress blur.
+The web reference is `@chapchoo/ui/ModalGlass`; it is not a native renderer.
+
 ## Shapes
 
 Soft rectangles rather than pills everywhere: controls around 12px radius,

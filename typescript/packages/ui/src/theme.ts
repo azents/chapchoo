@@ -23,6 +23,7 @@ import {
   ThemeIcon,
 } from "@mantine/core";
 import { toneColors, darkToneColors, platformFonts } from "./designTokens";
+import { modalGlassSlots } from "./ModalGlass";
 import { agentThemeColors, profileVariables } from "./profileTokens";
 import classes from "./theme.module.css";
 import "./editors.css";
@@ -274,7 +275,7 @@ export const theme = createTheme({
     }),
     Modal: Modal.extend({
       defaultProps: { radius: "lg", padding: "xl" },
-      classNames: { content: classes.modal, header: classes.modalHeader },
+      classNames: modalGlassSlots,
     }),
     NavLink: NavLink.extend({
       classNames: { root: classes.navLink, label: classes.navLabel },

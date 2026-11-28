@@ -38,19 +38,19 @@ function rejected(error: unknown): boolean {
 }
 export function useSupplyContainer({
   agentId,
+  active,
   applied,
   unavailable,
   observation,
-}: SupplyInput): SupplyProps {
+}: SupplyInput): Omit<SupplyProps, "opened" | "onToggle"> {
   const copy = supplyCopy(useLocale());
-  const [opened, setOpened] = useState(false);
   const [draft, setDraft] = useState<HarnessSupplyChoice | null>(null);
   const [submission, setSubmission] = useState<Submission>({ type: "ready" });
   const busy = useRef(false);
   const utils = trpc.useUtils();
   const query = trpc.conversations.supply.useQuery(
     { agentId },
-    { enabled: opened, retry: false },
+    { enabled: active, retry: false },
   );
   const mutation = trpc.conversations.saveSupply.useMutation({ retry: false });
   const saved = query.data;
@@ -117,7 +117,6 @@ export function useSupplyContainer({
   return {
     copy,
     observation,
-    opened,
     state: saved
       ? {
           type: "ready",
@@ -135,7 +134,6 @@ export function useSupplyContainer({
       : query.isError
         ? { type: "error" }
         : { type: "loading" },
-    onToggle: () => setOpened((value) => !value),
     onMode: (mode) => {
       if (!locked) {
         setDraft(

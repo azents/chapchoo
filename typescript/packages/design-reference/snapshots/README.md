@@ -13,6 +13,9 @@ independent real-component DOM/CSS dumps. Open the [mobile list](chat-records/mo
 or [desktop command](chat-records/desktop-command.html). Their fictional data,
 static-control and viewport limits are recorded in the collection index.
 
+[Chat modal glass](chat-modal-glass/README.md) retains the confirmed
+2026-11-28 KST Work Status and settings direction as offline component renders.
+
 ## Confirmed harness setup
 
 [Harness setup](harness-setup/README.md) is the requester-confirmed integrated

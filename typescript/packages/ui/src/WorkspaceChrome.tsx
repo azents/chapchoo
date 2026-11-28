@@ -194,7 +194,6 @@ export function WorkspaceChrome(props: WorkspaceChromeProps): ReactElement {
         size="30rem"
         padding={0}
         radius="xl"
-        overlayProps={{ backgroundOpacity: 0.35, blur: 4 }}
         classNames={{
           header: classes.createHeader,
           title: classes.createTitle,

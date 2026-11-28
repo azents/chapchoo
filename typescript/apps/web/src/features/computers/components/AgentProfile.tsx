@@ -1,4 +1,5 @@
 import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
+import { modalGlassSlots } from "@chapchoo/ui/ModalGlass";
 import {
   ActionIcon,
   Alert,
@@ -178,7 +179,6 @@ export function AgentProfile(props: AgentProfileProps): ReactElement {
     closeOnClickOutside: !busy,
     closeOnEscape: !busy,
     closeButtonProps: { disabled: busy, "aria-label": p.close },
-    overlayProps: { backgroundOpacity: 0.35, blur: 4 },
     classNames: { header: classes.editorHeader, title: classes.editorTitle },
   };
   return (
@@ -223,6 +223,11 @@ export function AgentProfile(props: AgentProfileProps): ReactElement {
       {props.mobile ? (
         <Drawer
           {...dialog}
+          classNames={{
+            ...modalGlassSlots,
+            header: `${modalGlassSlots.header} ${classes.editorHeader}`,
+            title: classes.editorTitle,
+          }}
           padding="xl"
           position="bottom"
           size="auto"

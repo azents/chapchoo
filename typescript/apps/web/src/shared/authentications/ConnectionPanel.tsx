@@ -285,6 +285,7 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
               )}
               <Button
                 color="red"
+                data-destructive
                 variant="subtle"
                 onClick={() =>
                   props.onDialog({ type: "delete", target: d.target })
@@ -377,6 +378,7 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
                 </Button>
                 <Button
                   color="red"
+                  data-destructive
                   loading={props.busy}
                   onClick={props.onSubmit}
                 >

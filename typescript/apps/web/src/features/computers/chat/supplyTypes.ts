@@ -7,6 +7,7 @@ import type {
 
 export interface SupplyInput {
   agentId: string;
+  active: boolean;
   unavailable: boolean;
   applied?: HarnessSupplyChoice;
   observation?: Pick<

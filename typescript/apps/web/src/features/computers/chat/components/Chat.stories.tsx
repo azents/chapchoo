@@ -12,18 +12,26 @@ import { useChatNavigation } from "../containers/useChatNavigation";
 import { useFloatingChat } from "../containers/useFloatingChat";
 import { useHistoryScroll } from "../containers/useHistoryScroll";
 import { activityStatus, chatCopy } from "../copy";
+import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
+import { modelSelectionCopy } from "../modelSelectionCopy";
+import { supplyCopy } from "../supplyCopy";
 import { Chat } from "./Chat";
 import { ConversationHistory } from "./ConversationHistory";
 import { conversationReviewRecords } from "./conversationReviewFixture";
+import { InstructionEvidenceContent } from "./InstructionEvidence";
 import { conversationReviewRecords as presentationRecords } from "./recordPresentationFixture";
+import { SupplySheetPreview } from "./SupplySheetPreview";
 import type { AgentsProps, InitialAgents } from "../../types";
 import type { ChatCopy } from "../copy";
+import type { ChatSettingsPage } from "../types";
 import type { ConversationControls } from "../types";
+import type { ModelSelectionControls } from "./ModelSelection";
 import type { AgentView } from "@chapchoo/web-core/computer";
 import type { ConversationMessage } from "@chapchoo/web-core/conversation-message-types";
 import type {
   ConversationRecord,
   ConversationRegion,
+  HarnessSupplyChoice,
 } from "@chapchoo/web-core/conversation-types";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";
@@ -82,7 +90,9 @@ type FixtureProps = {
   initialActivityOpened?: boolean;
   initialRecentError?: boolean;
   underfilled?: boolean;
+  reviewComputerPlacement?: boolean;
 };
+
 function StaticHistory({
   records,
   copy,
@@ -134,7 +144,13 @@ function Fixture({
   initialActivityOpened = false,
   initialRecentError = false,
   underfilled = false,
+  reviewComputerPlacement = false,
 }: FixtureProps): ReactElement {
+  const [settingsPage, setSettingsPage] = useState<ChatSettingsPage | null>(
+    null,
+  );
+  const [previewSavedSupply, setPreviewSavedSupply] =
+    useState<HarnessSupplyChoice>({ type: "managed" });
   const [recentError, setRecentError] = useState(initialRecentError);
   const stopped =
     mode === "stopped" || mode === "startError" || mode === "staleStopped";
@@ -144,8 +160,10 @@ function Fixture({
     teamId: "team",
     name,
     handle: "corgi",
-    profileImage: { id: "corgi", assetKey: "03-corgi" },
-    paletteKey: "teal",
+    profileImage: reviewComputerPlacement
+      ? { id: "retriever", assetKey: "01-retriever" }
+      : { id: "corgi", assetKey: "03-corgi" },
+    paletteKey: reviewComputerPlacement ? "butter" : "teal",
     authentication: null,
     computer: {
       operation:
@@ -285,6 +303,80 @@ function Fixture({
   const [older, setOlder] = useState(mode === "pagination");
   const [pageStart, setPageStart] = useState(underfilled ? 40 : 11);
   const [opened, setOpened] = useState(initialActivityOpened);
+  const [picker, setPicker] = useState<"model" | "permission">();
+  const models = [
+    { id: "terra", label: "GPT-6.1 Terra", capabilities: void 0 },
+    { id: "astra", label: "GPT-6.1 Astra", capabilities: void 0 },
+    { id: "sol", label: "GPT-6.1 Sol", capabilities: void 0 },
+  ];
+  const [savedModel, setSavedModel] = useState("terra");
+  const [draftModel, setDraftModel] = useState(savedModel);
+  const [savedPermission, setSavedPermission] = useState<1 | 2 | 3>(1);
+  const [draftPermission, setDraftPermission] = useState(savedPermission);
+  const modelCopy = modelSelectionCopy(locale);
+  const permissions = {
+    1: modelCopy.approveForMe,
+    2: modelCopy.fullAccess,
+    3: modelCopy.askForApproval,
+  };
+  const selection: ModelSelectionControls = {
+    copy: modelCopy,
+    editing: picker !== void 0,
+    editKind: picker,
+    canEdit: true,
+    canEditPermission: true,
+    draft: draftModel,
+    choices: models,
+    current: models.find((item) => item.id === savedModel),
+    recovery: null,
+    busy: false,
+    locked: false,
+    saving: { state: "idle" },
+    error: false,
+    loading: false,
+    canSave:
+      picker === "permission"
+        ? draftPermission !== savedPermission
+        : draftModel !== savedModel,
+    tuning: {},
+    effortChoices: [],
+    speedChoices: [],
+    permissionChoices: Object.entries(permissions).map(([id, label]) => ({
+      id,
+      label,
+    })),
+    permissionLabel: permissions[savedPermission],
+    permissionValue: draftPermission,
+    edit: () => {
+      setDraftModel(savedModel);
+      setPicker("model");
+    },
+    editPermission: () => {
+      setDraftPermission(savedPermission);
+      setPicker("permission");
+    },
+    recover: () => {},
+    leave: () => setPicker(void 0),
+    choose: setDraftModel,
+    chooseEffort: () => {},
+    chooseSpeed: () => {},
+    choosePermission: (id) => {
+      const choice = Number(id);
+      if (choice === 1 || choice === 2 || choice === 3) {
+        setDraftPermission(choice);
+      }
+    },
+    save: () => {
+      if (picker === "model") {
+        setSavedModel(draftModel);
+      } else if (picker === "permission") {
+        setSavedPermission(draftPermission);
+      }
+      setPicker(void 0);
+    },
+    check: () => {},
+    refresh: () => {},
+  };
   const [historyOpened, setHistoryOpened] = useState(false);
   const [historyFocus, setHistoryFocus] = useState<string | null>(null);
   const chatNavigation = useChatNavigation();
@@ -483,6 +575,48 @@ function Fixture({
   return (
     <>
       <Chat
+        settingsPages={{
+          page: settingsPage,
+          onPageChange: setSettingsPage,
+          backLabel: modelSelectionCopy(locale).back,
+          supply: {
+            title: supplyCopy(locale).title,
+            content: (
+              <SupplySheetPreview
+                locale={locale}
+                saved={previewSavedSupply}
+                onSave={setPreviewSavedSupply}
+              />
+            ),
+          },
+          prompt: {
+            title: copy.systemPrompt,
+            content: (
+              <InstructionEvidenceContent
+                copy={instructionEvidenceCopy(locale)}
+                prompt={{
+                  agentId: "agent",
+                  conversationId: "conversation",
+                  operationId: "operation",
+                  executionId: "execution",
+                  createdAt: 1000,
+                  appliedAt: 1001,
+                  document: "Example conversation instructions",
+                  sources: [
+                    {
+                      role: "product",
+                      text: "Publish intentional conversation messages through the supplied tool.",
+                    },
+                    {
+                      role: "owner",
+                      text: "Confirm the desired outcome before changing the plan.",
+                    },
+                  ],
+                }}
+              />
+            ),
+          },
+        }}
         thinking={chatThinking({
           computer: agent.computer,
           records,
@@ -523,9 +657,9 @@ function Fixture({
         focus={controlled.focus}
         agent={agent}
         copy={copy}
+        modelSelection={reviewComputerPlacement ? selection : void 0}
         navigation={null}
         accountControls={null}
-        supplyControl={null}
         secondaryOverlay={false}
         agentNavigation={
           <AgentNavigation
@@ -709,7 +843,10 @@ function Fixture({
         }}
         {...chatNavigation}
         onOpen={() => setOpened(true)}
-        onClose={() => setOpened(false)}
+        onClose={() => {
+          setSettingsPage(null);
+          setOpened(false);
+        }}
         onInput={setInput}
         onSend={() => {
           if (mode === "inputError") {
@@ -855,6 +992,28 @@ export const AutomaticPagination: Story = {
 };
 export const ActivitySheet: Story = {
   args: { mode: "review", initialActivityOpened: true },
+};
+export const ActivityComputerRunning: Story = {
+  args: {
+    mode: "review",
+    name: "찹츄",
+    initialActivityOpened: true,
+    reviewComputerPlacement: true,
+  },
+  globals: { locale: "ko-KR", colorScheme: "dark" },
+};
+export const ActivityComputerStopped: Story = {
+  ...ActivityComputerRunning,
+  args: { ...ActivityComputerRunning.args, mode: "stopped" },
+};
+export const ActivitySupply07Navigation: Story = {
+  ...ActivityComputerRunning,
+  name: "Settings 07 · In-sheet navigation (dark)",
+};
+export const ActivitySupply08NavigationLight: Story = {
+  ...ActivitySupply07Navigation,
+  name: "Settings 08 · In-sheet navigation (light)",
+  globals: { locale: "ko-KR", colorScheme: "light" },
 };
 export const Idle: Story = { args: { mode: "idle" } };
 export const NoPlanActivity: Story = { args: { mode: "empty" } };

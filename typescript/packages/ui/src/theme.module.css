@@ -69,10 +69,6 @@
 .contentRow.contentRow:first-child {
   border-top: 1px solid var(--chapchoo-color-border);
 }
-.modal.modal {
-  background: var(--chapchoo-color-overlay);
-  box-shadow: var(--mantine-shadow-sm);
-}
 .navLink.navLink {
   border-radius: var(--mantine-radius-md);
   color: var(--chapchoo-color-secondary);
@@ -101,9 +97,6 @@
 .menuDropdown.menuDropdown {
   background: var(--chapchoo-color-overlay);
   border-color: var(--chapchoo-color-border);
-}
-.modalHeader.modalHeader {
-  background: var(--chapchoo-color-overlay);
 }
 .drawerBody.drawerBody {
   padding-block-start: var(--mantine-spacing-xl);
