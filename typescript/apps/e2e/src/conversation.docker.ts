@@ -328,21 +328,29 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(
       log.getByText(/First assistant output|Second assistant utterance/),
     ).toHaveCount(0);
-    stage = "actual-full-records";
+    stage = "latest-system-prompt-sheet";
+    const chatUrl = page.url();
     await page
       .getByRole("button", { name: /^Conversation fixture.*Activity$/ })
       .click();
-    stage = "latest-system-prompt-page";
-    await page
-      .getByRole("link", { name: "System prompt", exact: true })
-      .click();
-    await expect(page).toHaveURL(
-      new RegExp(`${activeFixture.chatPath}/system-prompt$`),
-    );
-    await expect(
-      page.getByRole("heading", { name: "System prompt", exact: true }),
-    ).toBeVisible();
-    const ownerSource = page.getByRole("region", {
+    const activitySheet = page.getByRole("dialog", {
+      name: "Activity",
+      exact: true,
+    });
+    const promptEntry = activitySheet.getByRole("button", {
+      name: "System prompt",
+      exact: true,
+    });
+    await promptEntry.click();
+    const promptSheet = page.getByRole("dialog", {
+      name: /System prompt$/,
+    });
+    const backToActivity = promptSheet.getByRole("button", {
+      name: "Back",
+      exact: true,
+    });
+    await expect(page).toHaveURL(chatUrl);
+    const ownerSource = promptSheet.getByRole("region", {
       name: "Owner system prompt",
       exact: true,
     });
@@ -361,19 +369,15 @@ test("owner follows Conversation Work and inspects native typed-answer records",
         { timeout: 90_000 },
       )
       .toBe(true);
-    await page.reload();
+    await backToActivity.click();
+    await promptEntry.click();
     await expect(ownerSource.locator("pre")).toHaveText("PROJECT_GAMMA", {
       timeout: 90_000,
     });
-    await page
-      .getByRole("link", { name: "Back to conversation", exact: true })
-      .click();
-    await expect(page).toHaveURL(new RegExp(`${activeFixture.chatPath}$`));
-    await page
-      .getByRole("button", { name: /^Conversation fixture.*Activity$/ })
-      .click();
+    await backToActivity.click();
+    await expect(page).toHaveURL(chatUrl);
     stage = "actual-full-records";
-    await page
+    await activitySheet
       .getByRole("button", { name: "Full history", exact: true })
       .click();
     const history = page.getByRole("log", {
@@ -494,7 +498,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
       "not on the next message",
     );
     await page
-      .getByRole("dialog", { name: "Activity", exact: true })
+      .getByRole("dialog", { name: /Codex setup$/ })
       .getByRole("button", { name: "Close", exact: true })
       .click();
     stage = "reconnect";

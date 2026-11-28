@@ -38,7 +38,7 @@
     );
   backdrop-filter: blur(0.25rem);
   border: 0;
-  padding: 0.0625rem;
+  padding: var(--modal-glass-frame-inset, 0.0625rem);
   box-shadow: 0 0.125rem 0.5rem
     color-mix(
       in srgb,

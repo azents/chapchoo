@@ -89,7 +89,7 @@ test("permissions can be saved independently of model discovery", async ({
 });
 
 for (const width of [390, 1280]) {
-  test(`model picker opens its own page and highlights the selection at ${width}`, async ({
+  test(`model picker opens above Activity and highlights the selection at ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -181,9 +181,10 @@ for (const width of [390, 1280]) {
       name: "Change model",
       exact: true,
     });
-    const back = picker.getByRole("button", { name: "Back", exact: true });
-    await expect(back).toBeFocused();
-    await expect(page.getByRole("dialog")).toHaveCount(1);
+    const close = picker.getByRole("button", { name: "Close", exact: true });
+    const cancel = picker.getByRole("button", { name: "Cancel", exact: true });
+    await expect(cancel).toBeFocused();
+    await expect(page.locator(".mantine-Drawer-content[inert]")).toBeVisible();
     await expect(picker.getByRole("link", { name: /Corgi/ })).toHaveCount(0);
     const selected = picker.locator("label").filter({ hasText: current.label });
     const other = picker
@@ -223,13 +224,13 @@ for (const width of [390, 1280]) {
     await expect(other.getByRole("radio")).toBeChecked();
     await expect(other).toHaveCSS("background-color", highlight);
     await expect(selected).toHaveCSS("background-color", plain);
-    await back.click();
+    await close.click();
     await expect(model).toBeFocused();
     await expect(model).toContainText(current.label);
     await model.click();
     await expect(selected.getByRole("radio")).toBeChecked();
     await other.click();
-    await picker.getByRole("button", { name: "Cancel", exact: true }).click();
+    await cancel.click();
     await expect(model).toContainText(current.label);
     expect(saves).toBe(0);
     await model.click();
@@ -237,7 +238,8 @@ for (const width of [390, 1280]) {
     await picker.getByRole("button", { name: "Save", exact: true }).click();
     await saveRequested.promise;
     try {
-      await expect(back).toBeDisabled();
+      await expect(close).toBeDisabled();
+      await expect(cancel).toBeDisabled();
       await page.keyboard.press("Escape");
       await expect(picker).toBeVisible();
     } finally {
