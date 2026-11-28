@@ -792,7 +792,7 @@ test("not-started and preparing conversations never masquerade as execution fail
 }) => {
   const cases: [string, string][] = [
     ["not-started", "메시지를 보내 대화 시작"],
-    ["native-starting", "Codex 실행 준비 중…"],
+    ["native-starting", "Codex 실행 중"],
   ];
   for (const [story, label] of cases) {
     await page.goto(

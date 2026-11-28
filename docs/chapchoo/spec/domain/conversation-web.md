@@ -91,7 +91,7 @@ actual live request occurrences, latest plan and input operations, without scann
 general native transcript metadata or tool fields to discover Chat messages.
 Every retained outgoing item's original text is read there for its pending
 bubble, with unchanged cached bodies reused on subsequent reads.
-Opening Activity starts a separate full-record read for its recent preview.
+Opening the Activity Sheet starts a separate full-record read for its recent preview.
 Full history mounts its own source-bound reader from an actually loaded recent
 region or an explicit initial full-record fetch; an activity-only region is not
 treated as complete history. Closing either consumer withdraws its read owner.
@@ -145,7 +145,11 @@ identity/order governs merging; equal text or reused request nonces never merge
 distinct messages. A native-source replacement does not reset Chat receipts.
 Recent/older native records and retained input pages use source-bound anchors. The
 current plan has its own read even outside the recent region. Both the Chat header
-portrait and status control open the same activity sheet. The activity sheet
+portrait and **Chat Activity Indicator** open the **Activity Sheet**, titled
+**Activity**. During conversation loading, unresolved preparation, or input
+acceptance before a current foreground is available, the indicator shows
+**Codex running** (`Codex 실행 중` in Korean) with a spinner. Current observed
+work has its separate **Thinking** status in the transcript. The Activity Sheet
 provides a character/name identity row linking to the current Agent's canonical
 Team-scoped detail page. Its top bar and close action are outside the native body
 scroll viewport. The scrollbar starts below that bar, and browser-native body
@@ -162,9 +166,9 @@ the complete viewport readable up to the header.
 The sheet previews five recent records in chronological order, with a transparent
 top fade when older records exist. Preview and full history reuse the same compact
 row design. Selection enters a separate full-height history view at that record and keeps
-keyboard focus on the selected entry after the activity sheet finishes closing.
+keyboard focus on the selected entry after the Activity Sheet finishes closing.
 Opening history without a selection also leaves focus inside that view. Closing
-the sheet back to the transcript restores the status control.
+the sheet back to the transcript restores focus to the Chat Activity Indicator.
 Full records include user and ordinary native/model text. An internal follow-up
 input appears with its role and content as captured; it does not create a user
 Chat message. Each chronological record has an
@@ -200,7 +204,7 @@ The entire expanded left gutter, including panel/viewport-edge padding, is a
 native collapse button with a dashed guide. Noninteractive expanded tool content
 also closes its disclosure; links, copy controls, text selection and native
 scrolling remain usable. Closing restores focus to the opener.
-The history reader unmounts on close and the activity sheet remains the return
+The history reader unmounts on close and the Activity Sheet remains the return
 destination. Sheet headings and close actions sit outside their scrolling content.
 
 Product conversation identity and native source snapshot are compared independently.
@@ -404,8 +408,8 @@ still apply, and the native owner remains final authority over that work token.
 
 ## Conversation model selection
 
-The desktop overflow and mobile character/status controls open the same
-**Activity** sheet, with its Agent link. Its **Model** row reflects the
+The desktop overflow, mobile character, and Chat Activity Indicator open the same
+Activity Sheet, with its Agent link. Its **Model** row reflects the
 current scoped saved choice or the harness's observed initial model.
 The row opens **Change model** in the same sheet. The selected candidate
 determines which reasoning levels and speeds are offered on that page. When
@@ -432,7 +436,7 @@ The preference applies to new turns, not work already running.
 
 ## Owner supply settings
 
-The activity sheet has a separate Codex setup control. Its supplementary read is
+The Activity Sheet has a separate Codex setup control. Its supplementary read is
 activated when the owner opens it, so settings availability does not replace the
 primary server-rendered conversation. Managed preparation is the server default;
 existing mode preserves the exact absolute executable path. The owner can save a

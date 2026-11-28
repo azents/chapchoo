@@ -36,7 +36,7 @@ import { SelectionPopup } from "./SelectionPopup";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { WorkSummary } from "./WorkSummary";
 import type { ChatProps, ChatSettingsPage } from "../types";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode, Ref } from "react";
 
 const paths = {
   plus: "M12 5v14M5 12h14",
@@ -78,6 +78,82 @@ function Navigation(props: ChatProps): ReactElement {
       items={props.navigation?.items ?? []}
       onSelect={props.onCloseNav}
     />
+  );
+}
+
+function ChatActivityIndicator({
+  activityLabel,
+  agentName,
+  buttonRef,
+  loadingLabel,
+  onOpen,
+  showStatus,
+  status,
+  statusLoading,
+  working,
+}: Pick<ChatProps, "onOpen" | "status" | "statusLoading"> & {
+  activityLabel: string;
+  agentName: string;
+  buttonRef: Ref<HTMLButtonElement>;
+  loadingLabel: string;
+  showStatus: boolean;
+  working: boolean;
+}): ReactElement {
+  return (
+    <button
+      className={classes.status}
+      ref={buttonRef}
+      onClick={onOpen}
+      aria-haspopup="dialog"
+      aria-label={`${agentName}${showStatus ? ` · ${status}` : ""} · ${activityLabel}`}
+    >
+      <span className={classes.statusLine}>
+        {showStatus && !statusLoading ? (
+          <Icon name={working ? "activity" : "chat"} />
+        ) : null}
+        <strong>{agentName}</strong>
+        {showStatus ? <span>{status}</span> : null}
+        {statusLoading ? <Loader size="xs" aria-label={loadingLabel} /> : null}
+      </span>
+    </button>
+  );
+}
+
+function ActivitySheet({
+  children,
+  closeLabel,
+  inactive,
+  onClose,
+  onExitTransitionEnd,
+  opened,
+  title,
+}: Pick<ChatProps, "onClose" | "opened"> & {
+  children: ReactNode;
+  closeLabel: string;
+  inactive: boolean;
+  onExitTransitionEnd: () => void;
+  title: ReactNode;
+}): ReactElement {
+  return (
+    <Sheet
+      opened={opened}
+      returnFocus={false}
+      onExitTransitionEnd={onExitTransitionEnd}
+      closeOnEscape={!inactive}
+      closeOnClickOutside={!inactive}
+      trapFocus={!inactive}
+      inactive={inactive}
+      onClose={onClose}
+      size="min(78dvh, 46rem)"
+      title={title}
+      closeButtonProps={{ "aria-label": closeLabel, disabled: inactive }}
+      overlayProps={{
+        ...modalGlassBackdrop,
+        visible: opened && !inactive,
+      }}
+    >
+      {children}
+    </Sheet>
   );
 }
 
@@ -236,24 +312,17 @@ export function Chat(props: ChatProps): ReactElement {
                 />
               </button>
               <div className={`${classes.bubble} ${floatingSurfaceClassName}`}>
-                <button
-                  className={classes.status}
-                  ref={props.focus.statusRef}
-                  onClick={props.onOpen}
-                  aria-haspopup="dialog"
-                  aria-label={`${agent.name}${showStatus ? ` · ${props.status}` : ""} · ${c.activity}`}
-                >
-                  <span className={classes.statusLine}>
-                    {showStatus && !props.statusLoading ? (
-                      <Icon name={working ? "activity" : "chat"} />
-                    ) : null}
-                    <strong>{agent.name}</strong>
-                    {showStatus ? <span>{props.status}</span> : null}
-                    {props.statusLoading ? (
-                      <Loader size="xs" aria-label={c.loading} />
-                    ) : null}
-                  </span>
-                </button>
+                <ChatActivityIndicator
+                  activityLabel={c.activity}
+                  agentName={agent.name}
+                  buttonRef={props.focus.statusRef}
+                  loadingLabel={c.loading}
+                  onOpen={props.onOpen}
+                  showStatus={showStatus}
+                  status={props.status}
+                  statusLoading={props.statusLoading}
+                  working={working}
+                />
                 {agent.computer.power === "stopped" ? (
                   <button
                     className={classes.power}
@@ -465,10 +534,9 @@ export function Chat(props: ChatProps): ReactElement {
         <Navigation {...props} />
       </Drawer>
       <AgentTheme palette={agent.paletteKey}>
-        <Sheet
+        <ActivitySheet
           opened={props.opened}
-          returnFocus={false}
-          // Restore the status opener when this sheet returns to the transcript.
+          // Restore focus to the Chat Activity Indicator on return to the transcript.
           onExitTransitionEnd={(): void => {
             returnTo.current = null;
             if (props.historyOpened) {
@@ -476,12 +544,8 @@ export function Chat(props: ChatProps): ReactElement {
             }
             props.focus.activityClosed();
           }}
-          closeOnEscape={!nestedOpen}
-          closeOnClickOutside={!nestedOpen}
-          trapFocus={!nestedOpen}
           inactive={nestedOpen}
           onClose={props.onClose}
-          size="min(78dvh, 46rem)"
           title={
             detail ? (
               <Group component="span" gap="sm" wrap="nowrap">
@@ -501,11 +565,7 @@ export function Chat(props: ChatProps): ReactElement {
               c.activity
             )
           }
-          closeButtonProps={{ "aria-label": c.close, disabled: nestedOpen }}
-          overlayProps={{
-            ...modalGlassBackdrop,
-            visible: props.opened && !nestedOpen,
-          }}
+          closeLabel={c.close}
         >
           {detail ? (
             <SheetViewport key={settingsPage} className={classes.panelBody}>
@@ -687,7 +747,7 @@ export function Chat(props: ChatProps): ReactElement {
               </div>
             </SheetViewport>
           )}
-        </Sheet>
+        </ActivitySheet>
         {picker && props.opened ? (
           <SelectionPopup
             controls={picker}
