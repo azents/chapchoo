@@ -19,6 +19,7 @@ import {
 } from "./DisplaySettings";
 import classes from "./AccountSettings.module.css";
 import { InteractiveSurface } from "./InteractiveSurface";
+import { modalGlassSlots } from "./ModalGlass";
 import { NavigationIcon } from "./NavigationIcon";
 import type { ColorModeMenuProps } from "./ColorModeMenu";
 import type { DisplayPanel } from "./DisplaySettings";
@@ -118,7 +119,12 @@ function SettingsContent(props: AccountSettingsProps): ReactElement {
       ) : null}
       <Divider />
       {props.identityLabel ? (
-        <Button variant="subtle" color="red" onClick={props.onLogout}>
+        <Button
+          variant="subtle"
+          color="red"
+          data-destructive
+          onClick={props.onLogout}
+        >
           {props.logoutLabel}
         </Button>
       ) : (
@@ -178,6 +184,7 @@ export function AccountSettings(props: AccountSettingsProps): ReactElement {
         title={props.copy.title}
         closeButtonProps={{ "aria-label": props.copy.close }}
         padding="xl"
+        classNames={modalGlassSlots}
       >
         <SettingsContent {...props} />
       </Drawer>

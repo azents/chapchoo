@@ -1,0 +1,132 @@
+.backdrop.backdrop {
+  background-color: color-mix(
+    in srgb,
+    var(--mantine-color-black) 45%,
+    transparent
+  );
+  backdrop-filter: blur(0.25rem);
+}
+
+.surface.surface.surface {
+  /* A 34% tint leaves 66% transmission before the backing. */
+  --backing: color-mix(
+    in srgb,
+    var(--chapchoo-color-overlay) calc(100% - 10% / 0.66),
+    transparent
+  );
+  --chapchoo-modal-glass-control: color-mix(
+    in srgb,
+    var(--profile-border, var(--chapchoo-color-border)) 20%,
+    transparent
+  );
+  --chapchoo-modal-glass-accent: color-mix(
+    in srgb,
+    var(--chapchoo-color-accent) 17%,
+    transparent
+  );
+  --control-edge: color-mix(
+    in srgb,
+    var(--profile-border, var(--chapchoo-color-border)) 75%,
+    transparent
+  );
+  background:
+    linear-gradient(var(--backing), var(--backing)),
+    color-mix(
+      in srgb,
+      var(--profile-surface, var(--chapchoo-color-surface)) 34%,
+      transparent
+    );
+  backdrop-filter: blur(0.25rem);
+  border: 0;
+  padding: 0.0625rem;
+  box-shadow: 0 0.125rem 0.5rem
+    color-mix(
+      in srgb,
+      var(--profile-ink, var(--chapchoo-color-ink)) 4%,
+      transparent
+    );
+}
+
+.header.header {
+  background: transparent;
+}
+
+.surface
+  :is(
+    :global(.mantine-Button-root),
+    :global(.mantine-ActionIcon-root),
+    :global(.mantine-Modal-close),
+    :global(.mantine-Drawer-close)
+  ) {
+  background: var(--chapchoo-modal-glass-control);
+  border-color: var(--control-edge);
+  color: var(--chapchoo-color-ink);
+}
+
+.surface
+  :is(:global(.mantine-Button-root), :global(.mantine-ActionIcon-root)):where(
+    [data-variant="filled"]:not(:disabled)
+  ) {
+  background: var(--chapchoo-modal-glass-accent);
+  border-color: var(--profile-border, var(--chapchoo-color-border));
+  color: var(--profile-ink, var(--chapchoo-color-ink));
+}
+
+@media (hover: hover) {
+  .surface
+    :is(
+      :global(.mantine-Button-root),
+      :global(.mantine-ActionIcon-root),
+      :global(.mantine-Modal-close),
+      :global(.mantine-Drawer-close)
+    ):where(:not(:disabled):hover) {
+    box-shadow: inset 0 0 0 0.0625rem
+      var(--profile-border, var(--chapchoo-color-border));
+  }
+}
+
+.surface
+  :is(
+    :global(.mantine-Button-root),
+    :global(.mantine-ActionIcon-root),
+    :global(.mantine-Modal-close),
+    :global(.mantine-Drawer-close)
+  ):where(:not(:disabled):active) {
+  background: var(--chapchoo-modal-glass-accent);
+}
+
+.surface
+  :is(
+    :global(.mantine-Button-root),
+    :global(.mantine-ActionIcon-root),
+    :global(.mantine-Modal-close),
+    :global(.mantine-Drawer-close)
+  ):where(:disabled) {
+  background: var(--chapchoo-modal-glass-control);
+  border-color: transparent;
+  color: var(--chapchoo-color-muted);
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .backdrop.backdrop {
+    backdrop-filter: none;
+  }
+
+  .surface.surface.surface {
+    background: var(--chapchoo-color-overlay);
+    backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .surface.surface.surface {
+    outline: 0.0625rem solid CanvasText;
+    outline-offset: -0.0625rem;
+  }
+}
+
+.surface :global(.mantine-Button-root)[data-destructive]:not(:disabled) {
+  background: color-mix(in srgb, var(--chapchoo-color-danger) 17%, transparent);
+  color: var(--chapchoo-color-danger);
+  border-color: var(--chapchoo-color-danger);
+}

@@ -60,6 +60,7 @@ export function ConfirmationDialog({
           </Button>
           <Button
             color={destructive ? "red" : undefined}
+            data-destructive={destructive || undefined}
             onClick={onConfirm}
             loading={pending}
           >

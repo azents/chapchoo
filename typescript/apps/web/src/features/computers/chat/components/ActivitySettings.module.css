@@ -1,0 +1,65 @@
+.list {
+  margin-block-start: var(--mantine-spacing-lg);
+  border: 0.0625rem solid var(--chapchoo-color-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--chapchoo-modal-glass-control);
+  overflow: clip;
+}
+
+.row + .row {
+  border-block-start: 0.0625rem solid var(--chapchoo-color-border);
+}
+
+.list .row > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+  min-height: 3rem;
+  height: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--chapchoo-color-ink);
+  text-align: start;
+  white-space: normal;
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 550;
+  box-shadow: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.row > button :global(.mantine-Button-inner) {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-xs);
+}
+
+@media (hover: hover) {
+  .list .row > button:not(:disabled):hover {
+    background: var(--chapchoo-modal-glass-control);
+    box-shadow: none;
+  }
+}
+
+.list .row > button:not(:disabled):active {
+  background: var(--chapchoo-modal-glass-accent);
+}
+
+.list .row > button:focus-visible {
+  outline: 0.125rem solid var(--chapchoo-color-focus);
+  outline-offset: -0.125rem;
+}
+
+.row > button::after {
+  content: "";
+  display: block;
+  flex: 0 0 0.4rem;
+  height: 0.4rem;
+  margin-inline: var(--mantine-spacing-xs) 0.125rem;
+  border-block-start: 0.09rem solid var(--chapchoo-color-muted);
+  border-inline-end: 0.09rem solid var(--chapchoo-color-muted);
+  transform: rotate(45deg);
+}

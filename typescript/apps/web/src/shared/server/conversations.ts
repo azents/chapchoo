@@ -27,6 +27,7 @@ import {
   harnessSupplyChoice,
   nativeTarget,
 } from "@chapchoo/web-core/conversation-types";
+import { instructionEvidence } from "@chapchoo/web-core/instruction-evidence";
 import { call } from "@chapchoo/web-core/rpc";
 import { z } from "zod";
 import { procedure, router } from "@/shared/server/trpc";
@@ -48,6 +49,27 @@ const modelTarget = z
   })
   .strict();
 export const conversationsRouter = router({
+  systemPrompt: procedure
+    .input(z.object({ agentId: id, conversationId: id }).strict())
+    .query(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated(async (token) => {
+          const { prompt } = await call(
+            ctx.backend.conversations.systemPrompt.bind(
+              ctx.backend.conversations,
+            ),
+            { agentId: input.agentId },
+            token,
+          );
+          const evidence = prompt
+            ? instructionEvidence(prompt, { agentId: input.agentId })
+            : null;
+          return evidence?.conversationId === input.conversationId
+            ? evidence
+            : null;
+        }),
+      ),
+    ),
   model: procedure
     .input(z.object({ agentId: id }).strict())
     .query(({ ctx, input }) =>

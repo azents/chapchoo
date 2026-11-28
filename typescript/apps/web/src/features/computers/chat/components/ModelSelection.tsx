@@ -1,6 +1,5 @@
 "use client";
 
-import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { SingleChoiceRows } from "@chapchoo/ui/SingleChoiceRows";
 import { Alert, Button, Group, Stack, Text } from "@mantine/core";
 import { TRPCClientError } from "@trpc/client";
@@ -407,18 +406,6 @@ export function ModelSelectionPage({
   const permission = controls.editKind === "permission";
   return (
     <Stack gap="sm">
-      <Group>
-        <Button
-          variant="subtle"
-          leftSection={<NavigationIcon name="back" />}
-          ref={controls.locked ? null : actionRef}
-          disabled={controls.locked}
-          onClick={controls.leave}
-          data-autofocus={!controls.locked || void 0}
-        >
-          {copy.back}
-        </Button>
-      </Group>
       <Text size="sm" c="dimmed">
         {copy.apply}
       </Text>
@@ -495,6 +482,8 @@ export function ModelSelectionPage({
       <Group justify="flex-end">
         <Button
           variant="default"
+          ref={controls.locked ? null : actionRef}
+          data-autofocus={!controls.locked || void 0}
           onClick={controls.leave}
           disabled={controls.locked}
         >

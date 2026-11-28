@@ -23,6 +23,15 @@ export type ChatInput = AgentsInput & {
   initialConversation: ConversationRegion;
   initialMessages: ConversationMessageRegion;
 };
+export type ChatSettingsPage = "supply" | "prompt";
+export type ChatSettingsPages = Record<
+  ChatSettingsPage,
+  { title: string; content: ReactNode }
+> & {
+  backLabel: string;
+  page: ChatSettingsPage | null;
+  onPageChange: (page: ChatSettingsPage | null) => void;
+};
 export interface MessageControls {
   region: ConversationMessageRegion;
   read: "ready" | "loading" | "error";
@@ -66,7 +75,7 @@ export interface ChatProps {
   copy: ChatCopy;
   navigation: AppNavigation | null;
   accountControls: ReactNode;
-  supplyControl: ReactNode;
+  settingsPages: ChatSettingsPages;
   modelSelection?: ModelSelectionControls;
   secondaryOverlay: boolean;
   agentNavigation: ReactNode;

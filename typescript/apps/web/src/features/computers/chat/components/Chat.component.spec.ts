@@ -37,6 +37,133 @@ test("underfilled Chat loads successive pages without losing bottom follow", asy
 });
 
 for (const width of [390, 1280]) {
+  test(`Chat overlays hand off one glass backdrop at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(
+      "/iframe.html?id=chat-conversation--activity-supply-07-navigation&viewMode=story",
+    );
+    const activity = page.getByRole("dialog", {
+      name: "작업 상태",
+      exact: true,
+    });
+    const model = activity.getByRole("button", { name: /모델.*Terra/ });
+    const backdrops = page.locator(
+      ".mantine-Drawer-overlay:visible, .mantine-Modal-overlay:visible",
+    );
+    const verifyGlass = async () => {
+      await expect(backdrops).toHaveCount(1);
+      await expect(backdrops).toHaveCSS("backdrop-filter", "blur(4px)");
+    };
+    await verifyGlass();
+    await model.click();
+    const popup = page.getByRole("dialog", { name: "모델 변경", exact: true });
+    await expect(popup).toBeVisible();
+    await expect(
+      popup.getByRole("button", { name: "취소", exact: true }),
+    ).toBeFocused();
+    for (const key of ["Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      expect(
+        await popup.evaluate((node) => node.contains(document.activeElement)),
+      ).toBe(true);
+    }
+    await expect(
+      popup.getByRole("radio", { name: "GPT-6.1 Terra" }),
+    ).toBeChecked();
+    await verifyGlass();
+    await page.keyboard.press("Escape");
+    await expect(model).toBeFocused();
+    await verifyGlass();
+    await activity
+      .getByRole("button", { name: "전체 기록", exact: true })
+      .click();
+    const history = page.getByRole("dialog", {
+      name: "전체 기록",
+      exact: true,
+    });
+    await expect(history.getByRole("log")).toBeVisible();
+    await expect(history).toHaveCSS("border-top-width", "0px");
+    await expect(history).toHaveCSS("backdrop-filter", "blur(4px)");
+    await verifyGlass();
+    await history.getByRole("button", { name: "닫기", exact: true }).click();
+    await expect(history).toBeHidden();
+    await expect(activity).toBeVisible();
+    await verifyGlass();
+  });
+
+  test(`Activity puts Computer controls above model settings at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [state, action] of [
+      ["running", "중지"],
+      ["stopped", "시작"],
+    ]) {
+      await page.goto(
+        `/iframe.html?id=chat-conversation--activity-computer-${state}&viewMode=story`,
+      );
+      const activity = page.getByRole("dialog", {
+        name: "작업 상태",
+        exact: true,
+      });
+      const detail = activity.getByRole("link", { name: /에이전트 상세/ });
+      const power = activity.getByRole("button", { name: action, exact: true });
+      const model = activity.getByRole("button", { name: /모델.*Terra/ });
+      const permission = activity.getByRole("button", { name: /권한 모드/ });
+      const supply = activity.getByRole("button", {
+        name: "Codex 실행 설정",
+        exact: true,
+      });
+      const systemPrompt = activity.getByRole("button", {
+        name: "시스템 프롬프트",
+        exact: true,
+      });
+      await expect(power).toBeInViewport();
+      await expect(power).toBeEnabled();
+      const layout = [detail, power, model, permission, supply, systemPrompt];
+      let bottom = 0;
+      for (const item of layout) {
+        const box = await item.boundingBox();
+        if (!box) {
+          throw new Error(
+            "Expected Activity sections to have a rendered layout",
+          );
+        }
+        expect(box.y).toBeGreaterThanOrEqual(bottom);
+        bottom = box.y + box.height;
+      }
+      const url = page.url();
+      const viewport = activity.locator("[data-sheet-viewport]");
+      await viewport.evaluate((node) => {
+        node.scrollTop = 50;
+      });
+      const position = await viewport.evaluate((node) => node.scrollTop);
+      await supply.focus();
+      await page.keyboard.press("Enter");
+      const settings = page.getByRole("dialog", {
+        name: /Codex 실행 설정/,
+      });
+      await expect(page.getByRole("dialog")).toHaveCount(1);
+      const back = settings.getByRole("button", { name: "뒤로", exact: true });
+      await expect(back).toBeFocused();
+      await expect(
+        settings.getByRole("radio", { name: "자동 준비" }),
+      ).toBeChecked();
+      await back.click();
+      await expect(supply).toBeFocused();
+      expect(await viewport.evaluate((node) => node.scrollTop)).toBe(position);
+      await systemPrompt.click();
+      const prompt = page.getByRole("dialog", { name: /시스템 프롬프트/ });
+      await expect(prompt.getByText("이 대화에 적용됨")).toBeVisible();
+      await expect(prompt.getByRole("textbox")).toHaveCount(0);
+      await prompt.getByRole("button", { name: "뒤로", exact: true }).click();
+      await expect(systemPrompt).toBeFocused();
+      await expect(page).toHaveURL(url);
+    }
+  });
+
   test(`Agent portrait opens Activity and keeps details inside the sheet at ${width}`, async ({
     page,
   }) => {

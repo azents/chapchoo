@@ -65,10 +65,13 @@ superseded content. The saved owner setting remains independently overwrite-only
 
 The owner reads only the current Agent conversation's causally selected payload
 through `Conversations.SystemPrompt`. There is no historical-operation read,
-history cursor or prompt-content archive. The read-only System prompt page is
-server-rendered at the Agent chat's `/system-prompt` route and distinguishes
-not-yet-applied content from applied content. Navigation and browser Back preserve
-the Agent and Team context. Absent content differs from a route read failure.
+history cursor or prompt-content archive. The Work Status sheet opens read-only
+System prompt evidence in the same sheet without changing the URL. It reads on
+entry under the owner's session, accepts evidence only for the displayed
+conversation, and does not show cached content during a fresh read. It distinguishes
+prepared from applied evidence, and an empty result from a retryable read failure.
+The direct Agent chat `/system-prompt` route retains its server-rendered read-only
+view and Agent and Team context.
 Migration 26 deletes all payloads except the current conversation's exact selected
 operation, without guessing from timestamps. Downgrade does not recreate deleted
 content.

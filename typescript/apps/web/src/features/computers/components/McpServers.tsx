@@ -188,6 +188,7 @@ export function McpServers(props: McpServersProps): ReactElement | null {
                     <Button
                       type="button"
                       color="red"
+                      data-destructive
                       loading={locked}
                       onClick={props.onDelete}
                     >
@@ -286,6 +287,7 @@ export function McpServers(props: McpServersProps): ReactElement | null {
                         <Button
                           type="button"
                           color="red"
+                          data-destructive
                           variant="subtle"
                           disabled={locked}
                           onClick={() => props.onConfirmDelete(true)}

@@ -174,7 +174,6 @@ export function ComputerControls(props: Props): ReactElement {
         title={c.details}
         centered
         size="sm"
-        overlayProps={{ backgroundOpacity: 0.35, blur: 4 }}
       >
         <Stack gap="xl" pt="sm">
           {props.stale ? (

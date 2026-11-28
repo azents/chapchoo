@@ -1,6 +1,7 @@
 "use client";
 
 import { Drawer, Modal } from "@mantine/core";
+import { modalGlassSlots } from "./ModalGlass";
 import classes from "./ResponsiveDialog.module.css";
 import type { ReactElement, ReactNode } from "react";
 
@@ -31,8 +32,11 @@ export function ResponsiveDialog(props: ResponsiveDialogProps): ReactElement {
       {...common}
       position="bottom"
       size="auto"
-      classNames={{ content: classes.sheet, body: classes.body }}
-      overlayProps={{ backgroundOpacity: 0.35, blur: 4 }}
+      classNames={{
+        ...modalGlassSlots,
+        content: `${modalGlassSlots.content} ${classes.sheet}`,
+        body: classes.body,
+      }}
     >
       {props.children}
     </Drawer>
