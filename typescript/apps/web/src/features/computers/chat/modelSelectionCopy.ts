@@ -1,3 +1,9 @@
+const codexPermissionLabels = {
+  approveForMe: "Approve for me",
+  fullAccess: "Full access",
+  askForApproval: "Ask for approval",
+};
+
 const english = {
   model: "Model",
   change: "Change model",
@@ -25,9 +31,7 @@ const english = {
   permissionUnavailable: "Permission modes unavailable",
   permissionRejected:
     "Permissions were not saved. Refresh the choices and try again.",
-  approveForMe: "Approve for me",
-  fullAccess: "Full Access",
-  askForApproval: "Ask for approval",
+  ...codexPermissionLabels,
 };
 type Copy = typeof english;
 const translations: Record<string, Copy> = {
@@ -59,9 +63,7 @@ const translations: Record<string, Copy> = {
     permissionUnavailable: "사용 가능한 권한 모드 없음",
     permissionRejected:
       "권한 모드를 저장하지 못했습니다. 목록을 새로고침한 뒤 다시 시도하세요.",
-    approveForMe: "대신 승인",
-    fullAccess: "전체 접근",
-    askForApproval: "승인 요청",
+    ...codexPermissionLabels,
   },
   "ja-JP": {
     model: "モデル",
@@ -92,9 +94,7 @@ const translations: Record<string, Copy> = {
     permissionUnavailable: "利用可能な権限モードなし",
     permissionRejected:
       "権限を保存できませんでした。選択肢を更新して再試行してください。",
-    approveForMe: "代わりに承認",
-    fullAccess: "フルアクセス",
-    askForApproval: "承認を求める",
+    ...codexPermissionLabels,
   },
   "fr-FR": {
     model: "Modèle",
@@ -124,9 +124,7 @@ const translations: Record<string, Copy> = {
     permissionUnavailable: "Modes d’autorisation indisponibles",
     permissionRejected:
       "Les autorisations n’ont pas été enregistrées. Actualisez la liste et réessayez.",
-    approveForMe: "Approuver pour moi",
-    fullAccess: "Accès complet",
-    askForApproval: "Demander une approbation",
+    ...codexPermissionLabels,
   },
 };
 export function modelSelectionCopy(locale: string): Copy {

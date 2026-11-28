@@ -424,9 +424,10 @@ alternative; saving never resends the affected request.
 
 Direct Codex conversations with reported permission modes show **Permissions**
 directly below **Model**. Without a saved choice, the row shows the first
-available mode in this order: **Approve for me**, **Full Access**, **Ask for
-approval**. The permission picker saves through the same target and request
-fences as the model picker, but can save without a model catalog. It neither
+available mode in this order: **Approve for me**, **Full access**, **Ask for
+approval**. These [Codex permission labels](https://developers.openai.com/codex/concepts/sandboxing#how-permissions-work)
+are used in every locale. The permission picker saves through the same target
+and request fences as the model picker, but can save without a model catalog. It neither
 changes model settings nor sends a message.
 The preference applies to new turns, not work already running.
 
