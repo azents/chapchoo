@@ -338,9 +338,13 @@ replacing the process or rebinding a tool relay. This requires matching source,
 instructions, built-in catalogue and harness supply, no known active foreground
 or outstanding effects, and
 [Control confirmation](server-tools.md#native-provision-and-verification) that
-the optional selection remains unchanged on the same Connector route. This path
-does not mark the native work inventory complete. Changed supply or a new relay
-binding still uses the existing application fence.
+the optional selection remains unchanged on the same Connector route. If the
+live session otherwise matches but its applied external relay belongs to a
+previous Connector connection, the actor can report native readiness on the
+current route without applying or rebinding that relay. The ordinary input can
+proceed; old external calls still fail their route check. Neither path marks the
+native work inventory complete. Changed supply or a new relay binding still
+uses the existing application fence.
 
 The current capture has an explicit snapshot/native-session manifest and ordered
 JSONL occurrences, with a single writer held through the source lifetime.

@@ -1,13 +1,19 @@
 use super::*;
 
 async fn live_state() -> Result<(tempfile::TempDir, State, Arc<Observations>), TestError> {
+    live_state_with_scope(true).await
+}
+
+async fn live_state_with_scope(
+    empty: bool,
+) -> Result<(tempfile::TempDir, State, Arc<Observations>), TestError> {
     let saved = tempfile::tempdir()?;
     let storage = NativeStorage::open(saved.path())?;
     let capture = crate::CaptureLog::create(&storage)?;
     let native = NativeConversationId::parse("refresh-native".into())?;
     capture.bind_native(&native)?;
     let observations = Arc::new(Observations::default());
-    observations.bind(capture.snapshot()?, native, true)?;
+    observations.bind(capture.snapshot()?, native, empty)?;
     let done = CancellationToken::new();
     let stopping = done.clone();
     let child = tokio::process::Command::new("/bin/cat")
@@ -83,6 +89,206 @@ async fn finish(mut state: State) -> Result<(), TestError> {
         .kill()
         .await?;
     state.retire().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn reconnect_reuses_the_restored_thread_without_adopting_old_external_tools()
+-> Result<(), TestError> {
+    struct PriorTools(crate::NativeExternalPreparation);
+    impl crate::NativeToolLifetime for PriorTools {
+        fn close(&self) {}
+        fn quiescent(&self) -> bool {
+            true
+        }
+        fn complete_optional(
+            &mut self,
+        ) -> crate::NativeToolsFuture<'_, crate::NativeOptionalTools> {
+            Box::pin(async {
+                Ok(crate::NativeOptionalTools {
+                    supply: Some(crate::NativeExternalSupply::from_catalogue(b"fixture")),
+                    preparation: Some(self.0.clone()),
+                    ..Default::default()
+                })
+            })
+        }
+        fn verify(&self) -> crate::NativeToolsFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn finish(&mut self) -> crate::NativeToolsFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+    struct ReconnectedTools(ContinuationRoute);
+    impl crate::NativeToolsProvider for ReconnectedTools {
+        fn setup_route(&self) -> Option<&ContinuationRoute> {
+            Some(&self.0)
+        }
+        fn setup_connection_id(&self) -> Option<&str> {
+            Some("new-connection")
+        }
+        fn has_pending_external(&self) -> bool {
+            true
+        }
+        fn confirm_external_reuse<'a>(
+            &'a self,
+            _: &'a NativeTextTarget,
+            _: Option<(
+                &'a crate::NativeExternalPreparation,
+                crate::NativeExternalSupply,
+            )>,
+            _: bool,
+        ) -> crate::NativeToolsFuture<'a, bool> {
+            Box::pin(async {
+                Err(crate::NativeToolsError::new(
+                    "Must not adopt old optional grants".into(),
+                ))
+            })
+        }
+        fn provide<'a>(
+            &'a self,
+            _: &'a NativeAuthenticationBinding,
+        ) -> crate::NativeToolsFuture<'a, crate::NativeToolProvision> {
+            Box::pin(async {
+                Err(crate::NativeToolsError::new(
+                    "Must not replace the native owner".into(),
+                ))
+            })
+        }
+    }
+    let (_saved, mut state, observations) = live_state_with_scope(false).await?;
+    let live = state.live.as_mut().ok_or("Missing fixture owner")?;
+    let native = live
+        .capture
+        .native_session()?
+        .ok_or("Missing fixture session")?;
+    let target = NativeTextTarget {
+        snapshot: live.capture.snapshot()?,
+        native_session: native.clone(),
+    };
+    let (local, remote) = duplex(8192);
+    let (read, write) = tokio::io::split(local);
+    let (connection, driver) = app_server::Connection::connect(
+        read,
+        write,
+        live.done.clone(),
+        live.capture.clone(),
+        observations.clone(),
+    );
+    let driver = tokio::spawn(driver);
+    let fixture = tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(remote);
+        let mut lines = BufReader::new(read).lines();
+        while let Some(line) = lines.next_line().await? {
+            let frame: Value = serde_json::from_str(&line)?;
+            let method = frame["method"].as_str().ok_or("Missing fixture method")?;
+            let result = match method {
+                "initialized" => continue,
+                "thread/resume" => json!({"thread":{"id":"refresh-native"}}),
+                "initialize" | "thread/unsubscribe" => json!({}),
+                "model/list"
+                | "mcpServerStatus/list"
+                | "permissionProfile/list"
+                | "experimentalFeature/list" => json!({"data":[],"nextCursor":null}),
+                "configRequirements/read" => json!({"requirements":null}),
+                _ => {
+                    return Err::<(), TestError>(
+                        format!("Unexpected fixture method: {method}").into(),
+                    );
+                }
+            };
+            let response = json!({"id":frame["id"],"result":result});
+            write.write_all(format!("{response}\n").as_bytes()).await?;
+        }
+        Ok(())
+    });
+    live.session = Some(Session::AppServer(
+        connection
+            .open(
+                &state.storage.workspace(),
+                &NativeContext::Resume {
+                    session: native,
+                    replay: CaptureReplay::AlreadyCaptured,
+                },
+                &[],
+                None,
+                false,
+            )
+            .await?,
+    ));
+    let old = crate::NativeExternalPreparation {
+        session_id: "session".into(),
+        control_id: "old-control".into(),
+        connection_id: "old-connection".into(),
+        execution_id: "execution".into(),
+        operation_id: "previous-setup".into(),
+    };
+    let mut provision = crate::NativeToolProvision::new(
+        crate::NativeMcpDeclaration::http(
+            "http://127.0.0.1:4321/mcp",
+            chapchoo_crypto::BearerSecret::generate()?,
+        )?,
+        Box::new(PriorTools(old.clone())),
+    );
+    provision.complete_optional().await?;
+    provision.bind_external(target.clone(), Some(&old));
+    live.tools = Some(provision);
+    ingest(
+        &state,
+        &observations,
+        "refresh-native",
+        json!({"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}),
+    )?;
+    assert!(!state.refresh_safe());
+    let next = ContinuationRouteLease::open();
+    let tools = ReconnectedTools(next.route());
+    let operation = NativeSetupOperation {
+        operation_id: "reconnect-setup".into(),
+        scope: crate::NativeToolScope {
+            agent_id: "agent".into(),
+            conversation_id: "conversation".into(),
+        },
+        supply: HarnessSupply::Managed,
+        intent: NativeSetupIntent::Existing(target.clone()),
+        instructions: Default::default(),
+        tool_catalog: Vec::new(),
+    };
+    let mut mismatched = operation.clone();
+    mismatched.tool_catalog = b"changed".to_vec();
+    assert_eq!(
+        state.try_reuse_setup(&mismatched, &tools, false).await?,
+        None
+    );
+    assert_eq!(
+        state.try_reuse_setup(&operation, &tools, false).await?,
+        Some(NativeSetupObservation::Ready(target.clone()))
+    );
+    let recovered = state.setups.observe(&NativeSetupRequest {
+        operation_id: operation.operation_id.clone(),
+        scope: operation.scope.clone(),
+        supply: operation.supply.clone(),
+        intent: operation.intent.clone(),
+    })?;
+    assert_eq!(recovered.connection_id.as_deref(), Some("new-connection"));
+    assert!(!recovered.external_tools_applied);
+    assert_eq!(
+        state
+            .live
+            .as_ref()
+            .and_then(|live| live.tools.as_ref())
+            .and_then(crate::NativeToolProvision::applied_external)
+            .map(|applied| applied.connection_id.as_str()),
+        Some("old-connection")
+    );
+    assert!(!state.refresh_safe());
+    drop(next);
+    assert_eq!(
+        state.try_reuse_setup(&operation, &tools, false).await?,
+        None
+    );
+    finish(state).await?;
+    driver.await??;
+    fixture.await??;
     Ok(())
 }
 
