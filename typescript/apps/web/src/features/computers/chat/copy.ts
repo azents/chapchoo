@@ -34,6 +34,10 @@ export interface ChatCopy {
   idle: string;
   working: string;
   thinking: string;
+  usingComputer: string;
+  composing: string;
+  usingExternalTool: string;
+  usingIntegration: (name: string) => string;
   requiresAction: string;
   unavailable: string;
   notStarted: string;
@@ -127,6 +131,10 @@ const en: ChatCopy = {
   idle: "Ready to chat",
   working: "Working",
   thinking: "Thinking",
+  usingComputer: "Using computer",
+  composing: "Writing",
+  usingExternalTool: "Using external tool",
+  usingIntegration: (name) => `Using ${name}`,
   requiresAction: "Waiting for your answer",
   unavailable: "Check {harness} connection",
   notStarted: "Send a message to start",
@@ -231,6 +239,10 @@ const ko: ChatCopy = {
   idle: "대화 가능",
   working: "작업 중",
   thinking: "생각 중",
+  usingComputer: "컴퓨터 사용 중",
+  composing: "작성 중",
+  usingExternalTool: "외부 도구 사용 중",
+  usingIntegration: (name) => `${name} 사용 중`,
   requiresAction: "답변을 기다리는 중",
   unavailable: "{harness} 연결 확인 필요",
   notStarted: "메시지를 보내 대화 시작",
@@ -335,6 +347,10 @@ const ja: ChatCopy = {
   idle: "会話できます",
   working: "作業中",
   thinking: "考え中",
+  usingComputer: "コンピューターを使用中",
+  composing: "作成中",
+  usingExternalTool: "外部ツールを使用中",
+  usingIntegration: (name) => `${name} を使用中`,
   requiresAction: "回答を待っています",
   unavailable: "{harness}の接続を確認してください",
   notStarted: "メッセージを送って会話を開始",
@@ -440,6 +456,10 @@ const fr: ChatCopy = {
   idle: "Disponible",
   working: "Travail en cours",
   thinking: "Réflexion en cours",
+  usingComputer: "Utilisation de l’ordinateur",
+  composing: "Rédaction en cours",
+  usingExternalTool: "Utilisation d’un outil externe",
+  usingIntegration: (name) => `Utilisation de ${name}`,
   requiresAction: "En attente de votre réponse",
   unavailable: "Vérifier la connexion à {harness}",
   notStarted: "Envoyez un message pour commencer",
@@ -532,6 +552,25 @@ export function activityStatus(
   activity: ConversationActivity,
 ): string {
   return copy[activity].replace("{harness}", copy.codex);
+}
+export function chatProgressStatus(
+  copy: ChatCopy,
+  progress: import("@chapchoo/web-core/conversation-types").ChatProgress,
+): string {
+  switch (progress.kind) {
+    case "thinking":
+      return copy.thinking;
+    case "computer":
+      return copy.usingComputer;
+    case "writing":
+      return copy.composing;
+    case "otherBuiltin":
+      return copy.working;
+    case "external":
+      return progress.displayName
+        ? copy.usingIntegration(progress.displayName)
+        : copy.usingExternalTool;
+  }
 }
 export function preparationStatus(
   copy: ChatCopy,

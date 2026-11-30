@@ -7,6 +7,7 @@ pub(super) async fn publish_live(
     key: &BearerSecret,
     stop: &CancellationToken,
     published: PublishedRequests,
+    sample_sequence: i64,
 ) -> Result<(), AppError> {
     if stop.is_cancelled() {
         return Ok(());
@@ -34,6 +35,7 @@ pub(super) async fn publish_live(
         snapshot_id: current.snapshot_id.ok_or("Missing source snapshot")?,
         native_session_id: current.native_session_id.ok_or("Missing native session")?,
     };
+    let mut pending = None;
     match native.observe().await {
         Ok(observed) => {
             if let Some(model) = observed.model
@@ -78,6 +80,15 @@ pub(super) async fn publish_live(
                 {
                     return Err("Native observed source changed".into());
                 }
+                // Check actual native wait authority before publishing any
+                // display lease, even if publishing the request later fails.
+                let requests = native.pending_requests().await;
+                let activity = if requests.as_ref().is_ok_and(Vec::is_empty) {
+                    observed.chat_activity
+                } else {
+                    None
+                };
+                pending = Some(requests);
                 client
                     .report_native(request(
                         captured::NativeStateReport {
@@ -86,6 +97,7 @@ pub(super) async fn publish_live(
                             target: Some(target.clone()),
                             position: Some(super::position(&position)),
                             foreground: foreground as i32,
+                            activity: Some(activity_sample(sample_sequence, activity)),
                             work_id: observed.work.map(|work| work.work_id),
                             preparation: observed.preparation.map(|value| {
                                 captured::NativePreparation {
@@ -130,7 +142,11 @@ pub(super) async fn publish_live(
         return Ok(());
     }
     let mut active = BTreeMap::new();
-    for pending in native.pending_requests().await? {
+    let requests = match pending {
+        Some(requests) => requests?,
+        None => native.pending_requests().await?,
+    };
+    for pending in requests {
         let (token, position, kind) = match pending {
             InteractiveRequest::Permission { id, occurrence, .. } => {
                 (id, occurrence, captured::RequestKind::Permission)
@@ -180,4 +196,25 @@ pub(super) async fn publish_live(
     }
     *published.lock().await = active;
     Ok(())
+}
+
+fn activity_sample(
+    sequence: i64,
+    activity: Option<chapchoo_domain::NativeChatActivity>,
+) -> captured::NativeActivitySample {
+    use captured::ChatActivityKind as K;
+    use chapchoo_domain::NativeChatActivity as A;
+    let (kind, integration_id) = match activity {
+        None => (K::Unspecified, None),
+        Some(A::Thinking) => (K::Thinking, None),
+        Some(A::Computer) => (K::Computer, None),
+        Some(A::Writing) => (K::Writing, None),
+        Some(A::External(id)) => (K::External, id),
+        Some(A::OtherBuiltin) => (K::OtherBuiltin, None),
+    };
+    captured::NativeActivitySample {
+        sequence,
+        kind: kind as i32,
+        integration_id,
+    }
 }

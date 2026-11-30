@@ -11,7 +11,7 @@ import { useChatFocus } from "../containers/useChatFocus";
 import { useChatNavigation } from "../containers/useChatNavigation";
 import { useFloatingChat } from "../containers/useFloatingChat";
 import { useHistoryScroll } from "../containers/useHistoryScroll";
-import { activityStatus, chatCopy } from "../copy";
+import { activityStatus, chatCopy, chatProgressStatus } from "../copy";
 import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
 import { modelSelectionCopy } from "../modelSelectionCopy";
 import { supplyCopy } from "../supplyCopy";
@@ -554,6 +554,8 @@ function Fixture({
     error: product.error,
     computerCopy: c,
     activityLabel: (value) => activityStatus(copy, value),
+    progress: activity === "working" ? { kind: "thinking" } : void 0,
+    progressLabel: (value) => chatProgressStatus(copy, value),
   });
   function readOlderMessages(): void {
     floating.preserveHistory();

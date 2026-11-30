@@ -546,11 +546,16 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(summary).toHaveCount(0);
     expect((await fixture.current()).work).toBeUndefined();
     await expect(log.locator("[data-message-id]")).toHaveCount(8);
+    const computing = page.getByRole("button", {
+      name: / · Using computer · Activity$/,
+    });
+    await expect(computing).toBeVisible();
     await releaseImplicitTurn();
     await expect(log.getByText(implicitReply, { exact: true })).toBeVisible({
       timeout: 180_000,
     });
     await expect(summary).toHaveCount(0);
+    await expect(computing).toHaveCount(0);
     await expect(log.locator("[data-message-id]")).toHaveCount(9);
     await expect(log.getByText(continuationMarker)).toHaveCount(1);
     const evidence = test.info();

@@ -59,15 +59,15 @@ impl ConversationService {
             .await?)
     }
 
-    pub async fn work_summary(
+    pub async fn work_presentation(
         &self,
         actor: &SecretDigest,
         scope: &ConversationMessageScope<'_>,
         now: i64,
-    ) -> Result<Option<ConversationWorkSummary>, ServiceError> {
+    ) -> Result<(Option<ConversationWorkSummary>, bool), ServiceError> {
         Ok(self
             .store
-            .conversation_work_summary(actor, scope, now)
+            .conversation_work_presentation(actor, scope, now)
             .await?)
     }
 }

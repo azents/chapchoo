@@ -1,5 +1,6 @@
 import {
   CaptureStatus,
+  ChatActivityKind,
   ConversationWorkTaskStatus,
   Foreground,
   RecordKind,
@@ -27,6 +28,7 @@ import { decodeHarnessSupply } from "./conversation-supply.js";
 import type * as Wire from "@chapchoo/rpc-client/conversations";
 import type {
   ConversationAnswer,
+  ChatProgress,
   ConversationHeader,
   ConversationRegion,
   ConversationRecord,
@@ -166,8 +168,31 @@ export function conversationHeader(
           ? "requiresAction"
           : "working",
     workId: observed?.workId,
+    progress:
+      observed?.workId && observed.foreground === Foreground.FOREGROUND_RUNNING
+        ? chatProgress(observed.progress)
+        : undefined,
+    waitingForInput: value.waitingForInput,
     work: workSummary(value.work),
   };
+}
+function chatProgress(
+  value: Wire.ChatProgress | undefined,
+): ChatProgress | undefined {
+  switch (value?.kind) {
+    case ChatActivityKind.CHAT_ACTIVITY_KIND_THINKING:
+      return { kind: "thinking" };
+    case ChatActivityKind.CHAT_ACTIVITY_KIND_COMPUTER:
+      return { kind: "computer" };
+    case ChatActivityKind.CHAT_ACTIVITY_KIND_WRITING:
+      return { kind: "writing" };
+    case ChatActivityKind.CHAT_ACTIVITY_KIND_OTHER_BUILTIN:
+      return { kind: "otherBuiltin" };
+    case ChatActivityKind.CHAT_ACTIVITY_KIND_EXTERNAL:
+      return { kind: "external", displayName: value.displayName };
+    default:
+      return undefined;
+  }
 }
 function workSummary(
   summary: Wire.ConversationWorkSummary | undefined,

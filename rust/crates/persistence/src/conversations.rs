@@ -85,8 +85,8 @@ pub use model_selection::{
     ConversationModelStartAdmission, ConversationModelStartOutcome, ConversationModelTarget,
 };
 pub use native_state::{
-    ConversationForeground, ConversationNativeObservation, ConversationNativePreparation,
-    ConversationPreparationFreshness,
+    ChatProgress, ConversationForeground, ConversationNativeObservation,
+    ConversationNativePreparation, ConversationPreparationFreshness, NativeActivitySample,
 };
 pub use peer::{QueuedConversationCommand, QueuedSetupContext};
 pub use preparation::{

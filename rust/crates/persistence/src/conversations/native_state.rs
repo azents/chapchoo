@@ -1,6 +1,45 @@
 //! Current native work is an explicit captured observation, not reconstructed authority.
 use super::*;
+use chapchoo_domain::NativeChatActivity;
 use serde::{Deserialize, Serialize};
+
+const CHAT_ACTIVITY_LEASE_MS: i64 = 3_000;
+
+#[derive(Debug)]
+pub struct NativeActivitySample {
+    pub sequence: i64,
+    pub activity: Option<NativeChatActivity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatProgress {
+    Thinking,
+    Computer,
+    Writing,
+    External(Option<String>),
+    OtherBuiltin,
+}
+
+#[derive(diesel::QueryableByName)]
+struct ActivityRow {
+    #[diesel(sql_type=Text)]
+    activity: String,
+    #[diesel(sql_type=Nullable<Text>)]
+    display_name: Option<String>,
+}
+
+impl ActivityRow {
+    fn presentation(self) -> Result<ChatProgress, StoreError> {
+        Ok(match self.activity.as_str() {
+            "THINKING" => ChatProgress::Thinking,
+            "COMPUTER" => ChatProgress::Computer,
+            "WRITING" => ChatProgress::Writing,
+            "EXTERNAL" => ChatProgress::External(self.display_name),
+            "OTHER_BUILTIN" => ChatProgress::OtherBuiltin,
+            _ => return Err(StoreError::Integrity),
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConversationPreparationFreshness {
@@ -62,6 +101,7 @@ pub struct ConversationNativeObservation {
     pub authentication_id: Option<String>,
     /// A later physical start may reuse a retained capture; freezing belongs to the native owner.
     pub applied_supply: Option<HarnessSupply>,
+    pub chat_progress: Option<ChatProgress>,
 }
 impl fmt::Debug for ConversationNativeObservation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -134,6 +174,7 @@ impl NativeRow {
                 )),
                 _ => return Err(StoreError::Integrity),
             },
+            chat_progress: None,
         })
     }
 }
@@ -160,7 +201,32 @@ impl Store {
         source: &crate::ConnectorSource<'_>,
         conversation_id: &str,
         observation: &ConversationNativeObservation,
+        activity: Option<&NativeActivitySample>,
     ) -> Result<(), StoreError> {
+        let activity = activity
+            .map(|sample| {
+                if sample.sequence <= 0
+                    || (sample.activity.is_some()
+                        && observation.foreground != ConversationForeground::Running)
+                {
+                    return Err(StoreError::InvalidInput);
+                }
+                let (kind, integration) = match &sample.activity {
+                    None => (None, None),
+                    Some(NativeChatActivity::Thinking) => (Some("THINKING"), None),
+                    Some(NativeChatActivity::Computer) => (Some("COMPUTER"), None),
+                    Some(NativeChatActivity::Writing) => (Some("WRITING"), None),
+                    Some(NativeChatActivity::External(id)) => (
+                        Some("EXTERNAL"),
+                        id.as_deref()
+                            .map(|id| EntityId::from_dto(EntityKind::AgentIntegration, id))
+                            .transpose()?,
+                    ),
+                    Some(NativeChatActivity::OtherBuiltin) => (Some("OTHER_BUILTIN"), None),
+                };
+                Ok((sample.sequence, kind, integration))
+            })
+            .transpose()?;
         if let Some(preparation) = &observation.preparation {
             preparation.validate()?;
         }
@@ -230,6 +296,24 @@ impl Store {
             diesel::sql_query(dialect.query("INSERT INTO conversation_native_state(conversation_id,execution_id,source_snapshot,native_session_id,ordinal,occurrence_id,foreground,work_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET execution_id=excluded.execution_id,source_snapshot=excluded.source_snapshot,native_session_id=excluded.native_session_id,ordinal=excluded.ordinal,occurrence_id=excluded.occurrence_id,foreground=excluded.foreground,work_id=excluded.work_id"))
                 .bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(route._execution_id).bind::<Text,_>(observation.target.snapshot.as_str()).bind::<Text,_>(observation.target.native_session.as_str())
                 .bind::<BigInt,_>(observation.position.ordinal()).bind::<Text,_>(observation.position.occurrence().as_str()).bind::<Text,_>(observation.foreground.database()).bind::<Nullable<Text>,_>(observation.work_id.as_deref()).execute(connection).await?;
+            if let Some((sequence, kind, integration)) = activity {
+                let connection_id =
+                    EntityId::from_dto(EntityKind::Connection, source.connection_id)?;
+                let expires =
+                    crate::directory::database_now!(connection, dialect) + CHAT_ACTIVITY_LEASE_MS;
+                diesel::sql_query(dialect.query(
+                    "INSERT INTO conversation_chat_activity(conversation_id,execution_id,connection_id,source_snapshot,native_session_id,position_ordinal,work_id,sample_sequence,expires_at,activity,integration_id)
+                     VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET execution_id=excluded.execution_id,connection_id=excluded.connection_id,
+                     source_snapshot=excluded.source_snapshot,native_session_id=excluded.native_session_id,position_ordinal=excluded.position_ordinal,work_id=excluded.work_id,
+                     sample_sequence=excluded.sample_sequence,expires_at=excluded.expires_at,activity=excluded.activity,integration_id=excluded.integration_id
+                     WHERE conversation_chat_activity.connection_id<>excluded.connection_id OR conversation_chat_activity.sample_sequence<excluded.sample_sequence",
+                ))
+                .bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(route._execution_id).bind::<IdentitySql,_>(connection_id)
+                .bind::<Text,_>(observation.target.snapshot.as_str()).bind::<Text,_>(observation.target.native_session.as_str())
+                .bind::<BigInt,_>(observation.position.ordinal()).bind::<Nullable<Text>,_>(observation.work_id.as_deref())
+                .bind::<BigInt,_>(sequence).bind::<BigInt,_>(expires).bind::<Nullable<Text>,_>(kind)
+                .bind::<Nullable<IdentitySql>,_>(integration).execute(connection).await?;
+            }
             if preparation.is_some() || authentication.is_some() {
                 let payload = preparation
                     .as_ref()
@@ -300,7 +384,32 @@ impl Store {
             if execution.current_execution_id != Some(observed.execution_id) {
                 return Ok(None);
             }
-            Ok(Some(observed.observation()?))
+            let mut view = observed.observation()?;
+            if view.foreground == ConversationForeground::Running
+                && let Some(work) = view.work_id.as_deref()
+            {
+                let clock = crate::directory::database_now!(connection, dialect);
+                view.chat_progress = diesel::sql_query(dialect.query(
+                    "SELECT a.activity,i.display_name FROM conversation_chat_activity a
+                     JOIN connector_connections r ON r.connection_id=a.connection_id AND r.computer_id=?
+                     JOIN connector_sessions s ON s.id=r.session_id AND s.execution_id=a.execution_id AND s.revoked_at IS NULL
+                     JOIN control_instances ct ON ct.id=r.control_id AND ct.draining=FALSE
+                     JOIN conversation_native_state n ON n.conversation_id=a.conversation_id AND n.execution_id=a.execution_id
+                       AND n.source_snapshot=a.source_snapshot AND n.native_session_id=a.native_session_id AND n.ordinal=a.position_ordinal AND n.work_id=a.work_id
+                     LEFT JOIN agent_integrations i ON i.id=a.integration_id AND i.agent_id=?
+                     WHERE a.conversation_id=? AND a.execution_id=? AND a.source_snapshot=? AND a.native_session_id=?
+                       AND a.position_ordinal=? AND a.work_id=? AND n.foreground='RUNNING' AND a.activity IS NOT NULL
+                       AND a.expires_at>? AND r.expires_at>? AND ct.expires_at>? AND s.expires_at>?",
+                ))
+                .bind::<IdentitySql,_>(owner.computer_id).bind::<IdentitySql,_>(agent)
+                .bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(observed.execution_id)
+                .bind::<Text,_>(view.target.snapshot.as_str()).bind::<Text,_>(view.target.native_session.as_str())
+                .bind::<BigInt,_>(view.position.ordinal()).bind::<Text,_>(work)
+                .bind::<BigInt,_>(clock).bind::<BigInt,_>(clock).bind::<BigInt,_>(clock).bind::<BigInt,_>(clock)
+                .get_result::<ActivityRow>(connection).await.optional()?
+                .map(ActivityRow::presentation).transpose()?;
+            }
+            Ok(Some(view))
         })
     }
 }

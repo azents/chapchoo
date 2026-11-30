@@ -2,6 +2,7 @@
 pub(super) mod events;
 mod forms;
 mod live;
+pub(super) mod progress;
 pub(super) use live::{Connection, LiveThread};
 mod permissions;
 mod questions;

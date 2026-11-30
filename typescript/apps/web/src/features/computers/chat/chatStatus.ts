@@ -4,6 +4,7 @@ import type { ComputerView } from "@chapchoo/web-core/computer";
 import type { ComputerCopy } from "@chapchoo/web-core/computer-messages";
 import type { ConversationActivity } from "@chapchoo/web-core/conversation-activity";
 import type {
+  ChatProgress,
   ConversationHeader,
   ConversationRecord,
 } from "@chapchoo/web-core/conversation-types";
@@ -59,6 +60,10 @@ export function chatStatus({
   error,
   computerCopy,
   activityLabel,
+  progress,
+  progressLabel,
+  waitingForInput = false,
+  withdrawing = false,
 }: {
   computer: ComputerView;
   activity: ConversationActivity;
@@ -68,6 +73,10 @@ export function chatStatus({
   error?: string | null;
   computerCopy: ComputerCopy;
   activityLabel: (value: ConversationActivity) => string;
+  progress?: ChatProgress;
+  progressLabel: (value: ChatProgress) => string;
+  waitingForInput?: boolean;
+  withdrawing?: boolean;
 }): ChatStatusView {
   if (error && !stale) {
     return { label: error, refreshing: false };
@@ -97,6 +106,18 @@ export function chatStatus({
     read !== "ready" ||
     computer.power === "unknown" ||
     computer.connector !== "connected";
+  if (!refreshing && waitingForInput) {
+    return { label: activityLabel("requiresAction"), refreshing: false };
+  }
+  if (foreground === "working") {
+    if (refreshing || withdrawing || computer.intent !== "running") {
+      return { label: "", refreshing: refreshing && !withdrawing };
+    }
+    return {
+      label: progress ? progressLabel(progress) : "",
+      refreshing: !progress,
+    };
+  }
   if (foreground !== "unavailable") {
     return { label: activityLabel(foreground), refreshing };
   }

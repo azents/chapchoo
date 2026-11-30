@@ -1,5 +1,5 @@
 use super::*;
-use chapchoo_domain::{SnapshotId, SourcePosition};
+use chapchoo_domain::{NativeChatActivity, SnapshotId, SourcePosition};
 use std::sync::Mutex as SyncMutex;
 
 /// An execution-local target, never reconstructed from a historical protocol ID.
@@ -44,6 +44,7 @@ pub struct NativeObservation {
     pub authentication_id: Option<String>,
     pub applied_supply: Option<HarnessSupply>,
     pub model: Option<NativeModelObservation>,
+    pub chat_activity: Option<NativeChatActivity>,
 }
 #[derive(Default)]
 pub(super) struct Observations(SyncMutex<Observed>, tokio::sync::Notify);
@@ -66,6 +67,8 @@ struct Observed {
     continuation_published: bool,
     incoming: BTreeMap<schema::RequestId, SourcePosition>,
     activity: super::activity::ActivityTracker,
+    chat_items: super::chat_items::ChatItems,
+    chat_running: bool,
 }
 #[derive(Deserialize)]
 struct IncomingRequest {
@@ -296,6 +299,13 @@ impl Observations {
         live: bool,
         normal: bool,
     ) -> Result<(), Error> {
+        if foreground == NativeForeground::Idle || state.work.is_none() {
+            state.chat_items = Default::default();
+            state.chat_running = false;
+        }
+        if live && foreground == NativeForeground::Running {
+            state.chat_running = true;
+        }
         if foreground == NativeForeground::Idle {
             if live
                 && state.ending_evidence_enabled
@@ -357,6 +367,27 @@ impl Observations {
             state
                 .activity
                 .app_server_item(root.as_str(), turn, item, finished);
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_chat_item(
+        &self,
+        turn: &str,
+        item: &serde_json::Value,
+        finished: bool,
+        sources: &super::app_server::progress::ToolSources,
+    ) -> Result<(), Error> {
+        let mut state = self.0.lock().map_err(|_| Error::Protocol)?;
+        if state.work.as_deref() == Some(turn)
+            && state.chat_running
+            && let Some(id) = item["id"].as_str()
+        {
+            if finished {
+                state.chat_items.finish(id);
+            } else if let Some(activity) = sources.classify(item) {
+                state.chat_items.start(id, activity);
+            }
         }
         Ok(())
     }
@@ -629,6 +660,10 @@ impl Observations {
             authentication_id: None,
             applied_supply: None,
             model: None,
+            chat_activity: (state.chat_running
+                && !state.stop_published
+                && state.foreground == Some(NativeForeground::Running))
+            .then(|| state.chat_items.current()),
             work: match (&state.source, &state.work) {
                 (Some((snapshot, native)), Some(work)) => Some(NativeWorkTarget {
                     snapshot: snapshot.clone(),

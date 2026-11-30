@@ -12,6 +12,9 @@ import type {
   InputHistoryAnchor,
 } from "@chapchoo/web-core/conversation-types";
 
+// Bound retained presentation if the next read never settles.
+const ACTIVITY_READ_WINDOW_MS = 3_000;
+
 export function useConversationReader(
   initial: ConversationRegion,
   enabled: boolean,
@@ -22,9 +25,11 @@ export function useConversationReader(
     snapshotId: string;
   },
   initialFetch = false,
+  activityAvailable = false,
 ): {
   region: ConversationRegion;
   read: "ready" | "loading" | "error";
+  currentActivity: boolean;
   olderRead: "ready" | "loading" | "error";
   paginationReset: object;
   readingOlder: boolean;
@@ -45,6 +50,43 @@ export function useConversationReader(
   }, [stopLookup]);
   const visibility = useDocumentVisibility();
   const [region, setRegion] = useState(initial);
+  const [activityScope, setActivityScope] = useState({
+    available: activityAvailable,
+    generation: 0,
+  });
+  if (activityScope.available !== activityAvailable) {
+    setActivityScope({
+      available: activityAvailable,
+      generation: activityScope.generation + 1,
+    });
+  }
+  const [activityRead, setActivityRead] = useState<{
+    generation: number;
+  } | null>({ generation: 0 });
+  const activityGeneration = useRef(0);
+  const invalidateActivity = useCallback(() => {
+    if (surface === "activity") {
+      activityGeneration.current += 1;
+      setActivityRead(null);
+    }
+  }, [surface]);
+  useEffect(() => {
+    if (surface !== "activity") {
+      return;
+    }
+    document.addEventListener("visibilitychange", invalidateActivity);
+    return () =>
+      document.removeEventListener("visibilitychange", invalidateActivity);
+  }, [surface, invalidateActivity]);
+  useEffect(() => {
+    if (surface !== "activity" || !activityRead) {
+      return;
+    }
+    const deadline = window.setTimeout(() => {
+      setActivityRead((current) => (current === activityRead ? null : current));
+    }, ACTIVITY_READ_WINDOW_MS);
+    return () => window.clearTimeout(deadline);
+  }, [surface, activityRead]);
   const [read, setRead] = useState<"ready" | "loading" | "error">(
     initialFetch ||
       (surface === "history" && initial.header.state === "loading")
@@ -99,6 +141,8 @@ export function useConversationReader(
       const inputAnchor = retryHead.current ? null : inputBefore.current;
       const snapshot = current.current.header.source?.snapshotId;
       const observed = current.current;
+      const evidenceGeneration = activityGeneration.current;
+      const readStarted = performance.now();
       try {
         const known = (current.current.inputs ?? []).map((item) => item.id);
         const offset = checkIndex.current % Math.max(known.length, 1);
@@ -168,6 +212,15 @@ export function useConversationReader(
         if (observed !== current.current) {
           queued.current = true;
           return;
+        }
+        if (
+          surface === "activity" &&
+          activityScope.available &&
+          navigator.onLine &&
+          evidenceGeneration === activityGeneration.current &&
+          performance.now() - readStarted < ACTIVITY_READ_WINDOW_MS
+        ) {
+          setActivityRead({ generation: activityScope.generation });
         }
         const changedSource =
           incoming.header.conversationId !==
@@ -271,7 +324,10 @@ export function useConversationReader(
     if (active.current) {
       timer.current = setTimeout(
         () => refresh.current(),
-        initialFetch ? 0 : 1000,
+        initialFetch ||
+          (activityScope.available && activityScope.generation > 0)
+          ? 0
+          : 1000,
       );
     }
     return () => {
@@ -286,13 +342,23 @@ export function useConversationReader(
     utils,
     surface,
     initialFetch,
+    activityScope,
   ]);
-  useWindowEvent("online", () => refresh.current());
+  useWindowEvent("offline", invalidateActivity);
+  useWindowEvent("online", () => {
+    invalidateActivity();
+    refresh.current();
+  });
   useWindowEvent("focus", () => refresh.current());
   const request = useCallback((): void => refresh.current(), []);
   return {
     region,
     read,
+    currentActivity:
+      enabled &&
+      visibility === "visible" &&
+      activityScope.available &&
+      activityRead?.generation === activityScope.generation,
     olderRead,
     paginationReset,
     readingOlder,

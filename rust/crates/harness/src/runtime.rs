@@ -35,6 +35,7 @@ use answers::AnswerRegistry;
 pub use answers::{NativeAnswerObservation, NativeAnswerOperation};
 mod activity;
 mod app_server;
+mod chat_items;
 mod continuation_route;
 pub use continuation_route::{ContinuationRoute, ContinuationRouteLease};
 mod goal_restore;

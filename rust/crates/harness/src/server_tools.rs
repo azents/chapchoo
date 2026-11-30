@@ -135,6 +135,7 @@ pub struct NativeMcpDeclaration {
     url: reqwest::Url,
     key: BearerSecret,
     prompted_tools: Option<Vec<String>>,
+    integration_id: Option<String>,
 }
 impl NativeMcpDeclaration {
     /// Validate the declaration before handing any physical owner to a provision.
@@ -159,6 +160,7 @@ impl NativeMcpDeclaration {
         };
         let mut declaration = Self::local(name, &format!("/mcp/{id}"), url, key)?;
         declaration.prompted_tools = Some(tools);
+        declaration.integration_id = Some(id.to_owned());
         Ok(declaration)
     }
     fn local(
@@ -184,10 +186,14 @@ impl NativeMcpDeclaration {
             url,
             key,
             prompted_tools: None,
+            integration_id: None,
         })
     }
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+    pub(crate) fn integration_id(&self) -> Option<&str> {
+        self.integration_id.as_deref()
     }
     pub(crate) fn prompted_tools(&self) -> Option<&[String]> {
         self.prompted_tools.as_deref()

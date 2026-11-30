@@ -25,6 +25,22 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use tonic::{Request, Response, Status};
+
+fn chat_progress(activity: chapchoo_service::ChatProgress) -> wire::ChatProgress {
+    use chapchoo_service::ChatProgress as A;
+    use wire::ChatActivityKind as K;
+    let (kind, display_name) = match activity {
+        A::Thinking => (K::Thinking, None),
+        A::Computer => (K::Computer, None),
+        A::Writing => (K::Writing, None),
+        A::External(name) => (K::External, name),
+        A::OtherBuiltin => (K::OtherBuiltin, None),
+    };
+    wire::ChatProgress {
+        kind: kind as i32,
+        display_name,
+    }
+}
 #[derive(Debug, Clone)]
 pub struct ConversationServices {
     conversation: Arc<ConversationService>,
@@ -380,10 +396,11 @@ impl Conversations for ConversationServices {
             }),
             authentication_id: observed.authentication_id,
             applied_supply: observed.applied_supply.map(wire_supply),
+            progress: observed.chat_progress.map(chat_progress),
         });
-        let work = self
+        let (work, waiting_for_input) = self
             .conversation
-            .work_summary(
+            .work_presentation(
                 &actor,
                 &chapchoo_service::ConversationMessageScope {
                     agent_id: &value.agent_id,
@@ -392,30 +409,30 @@ impl Conversations for ConversationServices {
                 now,
             )
             .await
-            .map_err(status)?
-            .map(|work| wire::ConversationWorkSummary {
-                id: work.id,
-                title: work.title.as_str().into(),
-                tasks: work
-                    .tasks
-                    .into_iter()
-                    .map(|task| wire::ConversationWorkTask {
-                        text: task.text.as_str().into(),
-                        status: match task.status {
-                            chapchoo_domain::WorkTaskStatus::Pending => {
-                                wire::ConversationWorkTaskStatus::Pending
-                            }
-                            chapchoo_domain::WorkTaskStatus::InProgress => {
-                                wire::ConversationWorkTaskStatus::InProgress
-                            }
-                            chapchoo_domain::WorkTaskStatus::Completed => {
-                                wire::ConversationWorkTaskStatus::Completed
-                            }
-                        } as i32,
-                    })
-                    .collect(),
-                waiting_for_input: work.waiting_for_input,
-            });
+            .map_err(status)?;
+        let work = work.map(|work| wire::ConversationWorkSummary {
+            id: work.id,
+            title: work.title.as_str().into(),
+            tasks: work
+                .tasks
+                .into_iter()
+                .map(|task| wire::ConversationWorkTask {
+                    text: task.text.as_str().into(),
+                    status: match task.status {
+                        chapchoo_domain::WorkTaskStatus::Pending => {
+                            wire::ConversationWorkTaskStatus::Pending
+                        }
+                        chapchoo_domain::WorkTaskStatus::InProgress => {
+                            wire::ConversationWorkTaskStatus::InProgress
+                        }
+                        chapchoo_domain::WorkTaskStatus::Completed => {
+                            wire::ConversationWorkTaskStatus::Completed
+                        }
+                    } as i32,
+                })
+                .collect(),
+            waiting_for_input: work.waiting_for_input,
+        });
         let conversation = wire::CaptureState {
             conversation_id: current.id,
             status: match current.source {
@@ -444,6 +461,7 @@ impl Conversations for ConversationServices {
             saved_authentication_id,
             startup,
             work,
+            waiting_for_input,
         }))
     }
     async fn model(

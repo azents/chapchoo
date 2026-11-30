@@ -5,6 +5,66 @@ use chapchoo_persistence::{
     ConversationStopAdmission as Admission, ConversationStopState as StopState,
     ConversationWorkTarget as Target,
 };
+
+async fn exercise_activity(
+    store: &Store,
+    f: &Fixture,
+    conversation: &str,
+    source: &chapchoo_persistence::ConnectorSource<'_>,
+    native: &Observation,
+) -> Result<(), TestError> {
+    use chapchoo_domain::NativeChatActivity as A;
+    use chapchoo_persistence::{ChatProgress, NativeActivitySample as Sample};
+    let owner = f.owner.digest();
+    let report = |sequence, activity| Sample { sequence, activity };
+    let read = || async {
+        let view = store
+            .conversation_native_observation(&owner, &f.agent.id, conversation, f.now)
+            .await?
+            .ok_or("Missing observation")?;
+        Ok::<_, TestError>(view.chat_progress)
+    };
+    store
+        .observe_conversation_native(
+            source,
+            conversation,
+            native,
+            Some(&report(1, Some(A::Computer))),
+        )
+        .await?;
+    assert_eq!(read().await?, Some(ChatProgress::Computer));
+    store
+        .observe_conversation_native(
+            source,
+            conversation,
+            native,
+            Some(&report(3, Some(A::Thinking))),
+        )
+        .await?;
+    store
+        .observe_conversation_native(
+            source,
+            conversation,
+            native,
+            Some(&report(2, Some(A::Writing))),
+        )
+        .await?;
+    assert_eq!(read().await?, Some(ChatProgress::Thinking));
+    store
+        .observe_conversation_native(source, conversation, native, Some(&report(4, None)))
+        .await?;
+    store
+        .observe_conversation_native(
+            source,
+            conversation,
+            native,
+            Some(&report(4, Some(A::OtherBuiltin))),
+        )
+        .await?;
+    assert_eq!(read().await?, None);
+    Ok(())
+}
+
 pub(super) async fn exercise(
     store: &Store,
     f: &Fixture,
@@ -27,6 +87,7 @@ pub(super) async fn exercise(
         preparation: None,
         authentication_id: None,
         applied_supply: Some(HarnessSupply::Managed),
+        chat_progress: None,
     };
     assert!(
         store
@@ -36,7 +97,7 @@ pub(super) async fn exercise(
     );
     assert!(matches!(
         store
-            .observe_conversation_native(&source, conversation, &running)
+            .observe_conversation_native(&source, conversation, &running, None)
             .await,
         Err(StoreError::InvalidTransition)
     ));
@@ -50,6 +111,7 @@ pub(super) async fn exercise(
             preparation: None,
             authentication_id: None,
             applied_supply: Some(HarnessSupply::Managed),
+            chat_progress: None,
         },
     ] {
         store
@@ -70,7 +132,7 @@ pub(super) async fn exercise(
         ..running.clone()
     };
     store
-        .observe_conversation_native(&source, conversation, &unknown_supply)
+        .observe_conversation_native(&source, conversation, &unknown_supply, None)
         .await?;
     assert!(
         store
@@ -80,11 +142,12 @@ pub(super) async fn exercise(
             .applied_supply
             .is_none()
     );
+    exercise_activity(store, f, conversation, &source, &unknown_supply).await?;
     store
-        .observe_conversation_native(&source, conversation, &running)
+        .observe_conversation_native(&source, conversation, &running, None)
         .await?;
     store
-        .observe_conversation_native(&source, conversation, &running)
+        .observe_conversation_native(&source, conversation, &running, None)
         .await?;
     assert_eq!(
         store
@@ -114,10 +177,10 @@ pub(super) async fn exercise(
         ..running
     };
     store
-        .observe_conversation_native(&source, conversation, &running)
+        .observe_conversation_native(&source, conversation, &running, None)
         .await?;
     store
-        .observe_conversation_native(&source, conversation, &unknown)
+        .observe_conversation_native(&source, conversation, &unknown, None)
         .await?;
     assert_eq!(
         store
@@ -135,7 +198,7 @@ pub(super) async fn exercise(
     };
     assert!(matches!(
         store
-            .observe_conversation_native(&source, conversation, &conflicting)
+            .observe_conversation_native(&source, conversation, &conflicting, None)
             .await,
         Err(StoreError::Conflict)
     ));
@@ -196,9 +259,10 @@ pub(super) async fn exercise(
         }),
         authentication_id: running.authentication_id.clone(),
         applied_supply: Some(HarnessSupply::Managed),
+        chat_progress: None,
     };
     store
-        .observe_conversation_native(&source, conversation, &idle)
+        .observe_conversation_native(&source, conversation, &idle, None)
         .await?;
     let changed_supply = Observation {
         applied_supply: Some(HarnessSupply::Existing(ExistingCodexPath::parse(
@@ -208,12 +272,12 @@ pub(super) async fn exercise(
     };
     assert!(matches!(
         store
-            .observe_conversation_native(&source, conversation, &changed_supply)
+            .observe_conversation_native(&source, conversation, &changed_supply, None)
             .await,
         Err(StoreError::Conflict)
     ));
     store
-        .observe_conversation_native(&source, conversation, &running)
+        .observe_conversation_native(&source, conversation, &running, None)
         .await?;
     assert_eq!(
         store
@@ -269,7 +333,7 @@ pub(super) async fn exercise(
     };
     assert!(matches!(
         store
-            .observe_conversation_native(&source, conversation, &conflict)
+            .observe_conversation_native(&source, conversation, &conflict, None)
             .await,
         Err(StoreError::Conflict)
     ));
@@ -284,6 +348,7 @@ pub(super) async fn exercise(
         applied_supply: Some(HarnessSupply::Existing(ExistingCodexPath::parse(
             "/owner/new codex".into(),
         )?)),
+        chat_progress: None,
     };
     store
         .ingest_conversation_pair(
@@ -298,10 +363,10 @@ pub(super) async fn exercise(
         )
         .await?;
     store
-        .observe_conversation_native(&source, conversation, &resumed)
+        .observe_conversation_native(&source, conversation, &resumed, None)
         .await?;
     store
-        .observe_conversation_native(&source, conversation, &running)
+        .observe_conversation_native(&source, conversation, &running, None)
         .await?;
     assert_eq!(
         store

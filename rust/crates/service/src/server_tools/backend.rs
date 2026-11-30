@@ -1,7 +1,6 @@
 use super::*;
 use crate::{ConversationMessageScope, ConversationService, DomainReason};
-use chapchoo_domain::{ConversationText, SendAction, WorkTask, WorkTaskStatus};
-use serde::Deserialize;
+use chapchoo_domain::SendAction;
 use serde_json::json;
 
 pub struct ConversationToolBackend {
@@ -43,70 +42,11 @@ impl ConversationToolBackend {
         }]})).map_err(ServiceError::infrastructure)
     }
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TaskInput {
-    text: String,
-    status: WorkTaskStatus,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum SendInput {
-    Continue {
-        #[serde(default, deserialize_with = "supplied_string")]
-        title: Option<String>,
-        tasks: Vec<TaskInput>,
-        #[serde(default, deserialize_with = "supplied_string")]
-        message: Option<String>,
-    },
-    RequestInput {
-        message: String,
-    },
-    Finish {
-        message: String,
-    },
-    Ignore {},
-}
-
-fn supplied_string<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(input).map(Some)
-}
-
 fn action(name: &str, arguments: &[u8]) -> Result<SendAction, ServerToolValidation> {
     if name != "send" {
         return Err(ServerToolValidation::UnknownTool);
     }
-    let input: SendInput =
-        serde_json::from_slice(arguments).map_err(|_| ServerToolValidation::InvalidArguments)?;
-    let text =
-        |value| ConversationText::parse(value).map_err(|_| ServerToolValidation::InvalidArguments);
-    Ok(match input {
-        SendInput::Continue {
-            title,
-            tasks,
-            message,
-        } => SendAction::Continue {
-            title: title.map(text).transpose()?,
-            tasks: tasks
-                .into_iter()
-                .map(|task| {
-                    Ok(WorkTask {
-                        text: text(task.text)?,
-                        status: task.status,
-                    })
-                })
-                .collect::<Result<_, ServerToolValidation>>()?,
-            message: message.map(text).transpose()?,
-        },
-        SendInput::RequestInput { message } => SendAction::RequestInput {
-            message: text(message)?,
-        },
-        SendInput::Finish { message } => SendAction::Finish {
-            message: text(message)?,
-        },
-        SendInput::Ignore {} => SendAction::Ignore,
-    })
+    SendAction::from_json(arguments).ok_or(ServerToolValidation::InvalidArguments)
 }
 
 #[cfg(test)]

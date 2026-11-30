@@ -64,6 +64,16 @@ export enum ConversationWorkTaskStatus {
   UNRECOGNIZED = -1,
 }
 
+export enum ChatActivityKind {
+  CHAT_ACTIVITY_KIND_UNSPECIFIED = 0,
+  CHAT_ACTIVITY_KIND_THINKING = 1,
+  CHAT_ACTIVITY_KIND_COMPUTER = 2,
+  CHAT_ACTIVITY_KIND_WRITING = 3,
+  CHAT_ACTIVITY_KIND_EXTERNAL = 4,
+  CHAT_ACTIVITY_KIND_OTHER_BUILTIN = 5,
+  UNRECOGNIZED = -1,
+}
+
 export enum PreparationFreshness {
   PREPARATION_FRESHNESS_UNSPECIFIED = 0,
   PREPARATION_FRESHNESS_CURRENT = 1,
@@ -329,6 +339,7 @@ export interface OwnerConversation {
   /** Preparation owned by connection startup, not by an accepted input. */
   startup: InputPreparation | undefined;
   work: ConversationWorkSummary | undefined;
+  waitingForInput: boolean;
 }
 
 export interface ConversationWorkSummary {
@@ -351,6 +362,20 @@ export interface ObservedNative {
   appliedSupply: HarnessSupply | undefined;
   preparation: NativePreparation | undefined;
   authenticationId?: string | undefined;
+  progress: ChatProgress | undefined;
+}
+
+/** Owner presentation only. Display name is resolved from that Agent's settings. */
+export interface ChatProgress {
+  kind: ChatActivityKind;
+  displayName?: string | undefined;
+}
+
+/** Independent sampling order; neither activity nor tool identity is captured history. */
+export interface NativeActivitySample {
+  sequence: bigint;
+  kind: ChatActivityKind;
+  integrationId?: string | undefined;
 }
 
 export interface NativePreparation {
@@ -953,6 +978,7 @@ export interface NativeStateReport {
     | undefined;
   /** Observed actual-start choice, never the latest saved owner selection. */
   appliedSupply: HarnessSupply | undefined;
+  activity: NativeActivitySample | undefined;
 }
 
 export interface LiveRequestReport {
@@ -3061,6 +3087,7 @@ function createBaseOwnerConversation(): OwnerConversation {
     savedAuthenticationId: undefined,
     startup: undefined,
     work: undefined,
+    waitingForInput: false,
   };
 }
 
@@ -3080,6 +3107,9 @@ export const OwnerConversation: MessageFns<OwnerConversation> = {
     }
     if (message.work !== undefined) {
       ConversationWorkSummary.encode(message.work, writer.uint32(42).fork()).join();
+    }
+    if (message.waitingForInput !== false) {
+      writer.uint32(48).bool(message.waitingForInput);
     }
     return writer;
   },
@@ -3137,6 +3167,14 @@ export const OwnerConversation: MessageFns<OwnerConversation> = {
             message.work = ConversationWorkSummary.decode(reader, reader.uint32());
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.waitingForInput = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3167,6 +3205,7 @@ export const OwnerConversation: MessageFns<OwnerConversation> = {
     message.work = (object.work !== undefined && object.work !== null)
       ? ConversationWorkSummary.fromPartial(object.work)
       : undefined;
+    message.waitingForInput = object.waitingForInput ?? false;
     return message;
   },
 };
@@ -3338,6 +3377,7 @@ function createBaseObservedNative(): ObservedNative {
     appliedSupply: undefined,
     preparation: undefined,
     authenticationId: undefined,
+    progress: undefined,
   };
 }
 
@@ -3363,6 +3403,9 @@ export const ObservedNative: MessageFns<ObservedNative> = {
     }
     if (message.authenticationId !== undefined) {
       writer.uint32(58).string(message.authenticationId);
+    }
+    if (message.progress !== undefined) {
+      ChatProgress.encode(message.progress, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -3436,6 +3479,14 @@ export const ObservedNative: MessageFns<ObservedNative> = {
             message.authenticationId = reader.string();
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.progress = ChatProgress.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3468,6 +3519,158 @@ export const ObservedNative: MessageFns<ObservedNative> = {
       ? NativePreparation.fromPartial(object.preparation)
       : undefined;
     message.authenticationId = object.authenticationId ?? undefined;
+    message.progress = (object.progress !== undefined && object.progress !== null)
+      ? ChatProgress.fromPartial(object.progress)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseChatProgress(): ChatProgress {
+  return { kind: 0, displayName: undefined };
+}
+
+export const ChatProgress: MessageFns<ChatProgress> = {
+  encode(message: ChatProgress, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.kind !== 0) {
+      writer.uint32(8).int32(message.kind);
+    }
+    if (message.displayName !== undefined) {
+      writer.uint32(18).string(message.displayName);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ChatProgress {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseChatProgress();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.kind = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.displayName = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ChatProgress>, I>>(base?: I): ChatProgress {
+    return ChatProgress.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ChatProgress>, I>>(object: I): ChatProgress {
+    const message = createBaseChatProgress();
+    message.kind = object.kind ?? 0;
+    message.displayName = object.displayName ?? undefined;
+    return message;
+  },
+};
+
+function createBaseNativeActivitySample(): NativeActivitySample {
+  return { sequence: 0n, kind: 0, integrationId: undefined };
+}
+
+export const NativeActivitySample: MessageFns<NativeActivitySample> = {
+  encode(message: NativeActivitySample, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sequence !== 0n) {
+      if (BigInt.asIntN(64, message.sequence) !== message.sequence) {
+        throw new globalThis.Error("value provided for field message.sequence of type int64 too large");
+      }
+      writer.uint32(8).int64(message.sequence);
+    }
+    if (message.kind !== 0) {
+      writer.uint32(16).int32(message.kind);
+    }
+    if (message.integrationId !== undefined) {
+      writer.uint32(26).string(message.integrationId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): NativeActivitySample {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseNativeActivitySample();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.sequence = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.kind = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.integrationId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<NativeActivitySample>, I>>(base?: I): NativeActivitySample {
+    return NativeActivitySample.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<NativeActivitySample>, I>>(object: I): NativeActivitySample {
+    const message = createBaseNativeActivitySample();
+    message.sequence = (object.sequence !== undefined && object.sequence !== null) ? BigInt(object.sequence) : 0n;
+    message.kind = object.kind ?? 0;
+    message.integrationId = object.integrationId ?? undefined;
     return message;
   },
 };
@@ -10763,6 +10966,7 @@ function createBaseNativeStateReport(): NativeStateReport {
     preparation: undefined,
     authenticationId: undefined,
     appliedSupply: undefined,
+    activity: undefined,
   };
 }
 
@@ -10794,6 +10998,9 @@ export const NativeStateReport: MessageFns<NativeStateReport> = {
     }
     if (message.appliedSupply !== undefined) {
       HarnessSupply.encode(message.appliedSupply, writer.uint32(58).fork()).join();
+    }
+    if (message.activity !== undefined) {
+      NativeActivitySample.encode(message.activity, writer.uint32(82).fork()).join();
     }
     return writer;
   },
@@ -10883,6 +11090,14 @@ export const NativeStateReport: MessageFns<NativeStateReport> = {
             message.appliedSupply = HarnessSupply.decode(reader, reader.uint32());
             continue;
           }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.activity = NativeActivitySample.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -10918,6 +11133,9 @@ export const NativeStateReport: MessageFns<NativeStateReport> = {
     message.authenticationId = object.authenticationId ?? undefined;
     message.appliedSupply = (object.appliedSupply !== undefined && object.appliedSupply !== null)
       ? HarnessSupply.fromPartial(object.appliedSupply)
+      : undefined;
+    message.activity = (object.activity !== undefined && object.activity !== null)
+      ? NativeActivitySample.fromPartial(object.activity)
       : undefined;
     return message;
   },

@@ -198,7 +198,17 @@ async function workTurn(id, params, which, args = null) {
   item("item/started", received);
   item("item/completed", received);
   if (!args) {
+    const command = {
+      type: "commandExecution",
+      id: `native-${which}-command`,
+      command: "fixture activity only",
+      cwd,
+      status: "inProgress",
+      commandActions: [],
+    };
+    item("item/started", command);
     await awaitWorkRelease();
+    item("item/completed", { ...command, status: "completed" });
     active = false;
     notify("turn/completed", { threadId, turn: turn("completed") });
     notify("thread/status/changed", { threadId, status: { type: "idle" } });

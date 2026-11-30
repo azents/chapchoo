@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { computerCopy } from "@chapchoo/web-core/computer-messages";
 import { chatStatus } from "./chatStatus.ts";
-import { activityStatus, chatCopy } from "./copy.ts";
+import { activityStatus, chatCopy, chatProgressStatus } from "./copy.ts";
 import type { ComputerView } from "@chapchoo/web-core/computer";
 
 const computer: ComputerView = {
@@ -30,9 +30,11 @@ const base: Parameters<typeof chatStatus>[0] = {
   stale: false,
   computerCopy: computerCopy("ko-KR"),
   activityLabel: (activity) => activityStatus(copy, activity),
+  progress: { kind: "thinking" },
+  progressLabel: (progress) => chatProgressStatus(copy, progress),
 };
 
-void test("retained native state survives observation gaps with only a refreshing flag", () => {
+void test("retained running observations cannot preserve the status chip in an observation gap", () => {
   for (const gap of [
     { computer: { ...computer, power: "unknown" as const } },
     { computer: { ...computer, connector: "disconnected" as const } },
@@ -40,11 +42,39 @@ void test("retained native state survives observation gaps with only a refreshin
     { stale: true, error: "Old read error" },
   ]) {
     assert.deepEqual(chatStatus({ ...base, ...gap }), {
-      label: "작업 중",
+      label: "",
       refreshing: true,
     });
   }
-  assert.deepEqual(chatStatus(base), { label: "작업 중", refreshing: false });
+  assert.deepEqual(chatStatus(base), { label: "생각 중", refreshing: false });
+});
+
+void test("localizes only positively observed activity and prioritizes waits", () => {
+  for (const [progress, label] of [
+    [{ kind: "thinking" }, "생각 중"],
+    [{ kind: "computer" }, "컴퓨터 사용 중"],
+    [{ kind: "writing" }, "작성 중"],
+    [{ kind: "otherBuiltin" }, "작업 중"],
+    [{ kind: "external" }, "외부 도구 사용 중"],
+    [{ kind: "external", displayName: "Notion" }, "Notion 사용 중"],
+  ] satisfies [Parameters<typeof chatProgressStatus>[1], string][]) {
+    assert.deepEqual(chatStatus({ ...base, progress }), {
+      label,
+      refreshing: false,
+    });
+    assert.equal(
+      chatStatus({ ...base, progress, waitingForInput: true }).label,
+      copy.requiresAction,
+    );
+    assert.equal(
+      chatStatus({ ...base, progress, withdrawing: true }).label,
+      "",
+    );
+  }
+  assert.deepEqual(chatStatus({ ...base, progress: void 0 }), {
+    label: "",
+    refreshing: true,
+  });
 });
 
 void test("known Computer lifecycle and stopped power supersede retained native work", () => {

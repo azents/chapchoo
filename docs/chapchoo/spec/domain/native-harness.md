@@ -269,6 +269,17 @@ retained. The server's settled checks, or denied body/grant reads for a consumed
 input, fence later dispatch, while the lease and
 single command-checking loop fence already-checked local duplicates.
 
+Chat's display projection selects the latest active classified root item from
+live native events, independently of captured records and physical retirement
+evidence. Codex command items and actual applied MCP declarations provide
+capability and provenance evidence. Product Send uses the same message-bearing
+action contract as the tool owner. Unsupported or ambiguous event types cannot
+imply a specific tool group. Only the selected group and, where needed, a
+scoped integration identifier enter the Connector report; the owner reads only
+the presentation group and the integration's configured display name. A short
+database-time lease is independently ordered and bound to the exact execution,
+connection, source and work. It is not replayed from history.
+
 Foreground observations create an execution-local work target that expires on
 idle. Stop verifies its snapshot/session/work identity immediately before native
 cancel publication; a delayed Stop cannot silently target a later known work
