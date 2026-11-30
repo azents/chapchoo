@@ -99,7 +99,7 @@ fn mcp_draft(endpoint: McpEndpoint, token: &str) -> Result<McpSettingsDraft, Sto
     })
 }
 
-async fn exercise(database: FixtureDatabase) -> Result<(), TestError> {
+async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Result<(), TestError> {
     let upstream = held_https::HeldHttps::open().await?;
     let client = database.open().await?;
     let control = database.open().await?;
@@ -854,6 +854,49 @@ async fn exercise(database: FixtureDatabase) -> Result<(), TestError> {
             .await,
         Err(StoreError::InvalidTransition)
     ));
+    if native_only_recovery {
+        let admissions = control
+            .admit_connection_startup(&f.agent.computer.id, &current_route)
+            .await?;
+        let [ConnectionStartupAdmission::Dispatch { operation_id, .. }] = admissions.as_slice()
+        else {
+            return Err("Expected ordinary retained setup on replacement connection".into());
+        };
+        let reconnect = ConversationInputPreparation {
+            operation_id,
+            ..draft
+        };
+        control
+            .seal_startup_project_instructions(
+                &current_route,
+                &reconnect,
+                &instructions,
+                catalogue,
+                f.now,
+            )
+            .await?;
+        control
+            .report_conversation_input_preparation(
+                &current_source,
+                &reconnect,
+                &ready,
+                Some(current_source.connection_id),
+                false,
+            )
+            .await?;
+        assert!(matches!(
+            client
+                .begin_conversation_input_forwarding(
+                    &owner,
+                    &current_route,
+                    &forwarding,
+                    f.now,
+                    &next_claim
+                )
+                .await,
+            Err(StoreError::InvalidTransition)
+        ));
+    }
     let Some(ConnectionStartupAdmission::Dispatch {
         operation_id: current,
         ..
@@ -878,6 +921,45 @@ async fn exercise(database: FixtureDatabase) -> Result<(), TestError> {
         },
         target: &target,
     };
+    if native_only_recovery {
+        let selected = ConversationInputPreparation {
+            operation_id: &current,
+            ..draft
+        };
+        control
+            .report_conversation_input_preparation(
+                &current_source,
+                &selected,
+                &ready,
+                Some(current_source.connection_id),
+                false,
+            )
+            .await?;
+        assert!(matches!(
+            control
+                .admit_mcp_settings_for_call(
+                    &current_source,
+                    &final_scope,
+                    &current_setting.id,
+                    &key,
+                )
+                .await,
+            Err(StoreError::InvalidTransition)
+        ));
+        assert!(matches!(
+            client
+                .begin_conversation_input_forwarding(
+                    &owner,
+                    &current_route,
+                    &forwarding,
+                    f.now,
+                    &next_claim,
+                )
+                .await?,
+            chapchoo_persistence::ConversationForwardingAdmission::Granted(_)
+        ));
+        return Ok(());
+    }
     let extra = client
         .change_agent_integration(
             &owner,
@@ -949,15 +1031,36 @@ async fn exercise(database: FixtureDatabase) -> Result<(), TestError> {
 
 #[test]
 fn sqlite_external_mcp_replace_delete_and_admit_across_connections() -> Result<(), TestError> {
+    sqlite_exercise(false)
+}
+
+#[test]
+fn sqlite_native_only_reconnect_unblocks_fifo_without_adopting_mcp() -> Result<(), TestError> {
+    sqlite_exercise(true)
+}
+
+fn sqlite_exercise(native_only_recovery: bool) -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("external_mcp.sqlite");
     let key = cipher()?;
     prepare_sqlite(&path, &key)?;
-    tokio::runtime::Runtime::new()?.block_on(exercise(FixtureDatabase::Sqlite(path)))
+    tokio::runtime::Runtime::new()?.block_on(exercise(
+        FixtureDatabase::Sqlite(path),
+        native_only_recovery,
+    ))
 }
 
 #[test]
 fn postgres_external_mcp_replace_delete_and_admit_across_connections() -> Result<(), TestError> {
+    postgres_exercise(false)
+}
+
+#[test]
+fn postgres_native_only_reconnect_unblocks_fifo_without_adopting_mcp() -> Result<(), TestError> {
+    postgres_exercise(true)
+}
+
+fn postgres_exercise(native_only_recovery: bool) -> Result<(), TestError> {
     let _lock = POSTGRES_CONVERSATION_LOCK
         .lock()
         .map_err(|_| "Fixture lock poisoned")?;
@@ -974,7 +1077,10 @@ fn postgres_external_mcp_replace_delete_and_admit_across_connections() -> Result
     let result = (|| -> Result<(), TestError> {
         let key = cipher()?;
         prepare_postgres(&url, &key)?;
-        tokio::runtime::Runtime::new()?.block_on(exercise(FixtureDatabase::Postgres(url)))
+        tokio::runtime::Runtime::new()?.block_on(exercise(
+            FixtureDatabase::Postgres(url),
+            native_only_recovery,
+        ))
     })();
     let cleanup = admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"));
     support::combine(result, cleanup.map_err(Into::into)).map(|_| ())

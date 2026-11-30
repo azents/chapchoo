@@ -182,7 +182,8 @@ fn valid_id(id: &str) -> Result<(), Error> {
     Ok(())
 }
 impl State {
-    /// Preserve any existing relay and record only setup evidence.
+    /// Preserve the exact live session when replacing it is not safe. Native
+    /// readiness is independent of optional tools on the new connection.
     pub(super) async fn try_reuse_setup(
         &mut self,
         operation: &NativeSetupOperation,
@@ -202,8 +203,11 @@ impl State {
         let NativeSetupIntent::Existing(target) = &operation.intent else {
             return Ok(None);
         };
-        let applied = if observe_only {
-            None
+        let confirmed = if observe_only {
+            tools
+                .confirm_external_reuse(target, None, true)
+                .await
+                .map_err(|_| Error::DeliveryUncertain)?
         } else {
             let provision = self
                 .live
@@ -211,18 +215,26 @@ impl State {
                 .and_then(|live| live.tools.as_ref())
                 .ok_or(Error::NotAdmitted)?;
             match (provision.external_supply(), provision.applied_external()) {
-                (None, None) => None,
-                (Some(supply), Some(preparation)) if preparation.connection_id == connection => {
-                    Some((preparation, supply))
+                (Some(_), Some(preparation)) if preparation.connection_id != connection => {
+                    // The live thread still matches the required setup. Report
+                    // native Ready only; an old optional relay is never rebound.
+                    true
                 }
-                _ => return Ok(None),
+                (supply, preparation) => {
+                    let applied = match (supply, preparation) {
+                        (None, None) => None,
+                        (Some(supply), Some(preparation)) => Some((preparation, supply)),
+                        _ => return Ok(None),
+                    };
+                    tools
+                        .confirm_external_reuse(target, applied, false)
+                        .await
+                        .map_err(|_| Error::DeliveryUncertain)?
+                        && self.can_reuse_setup(operation)
+                }
             }
         };
-        if !tools
-            .confirm_external_reuse(target, applied, observe_only)
-            .await
-            .map_err(|_| Error::DeliveryUncertain)?
-        {
+        if !confirmed {
             return Ok(None);
         }
         route.publish(|| {

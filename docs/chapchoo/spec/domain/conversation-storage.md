@@ -378,7 +378,9 @@ A previous-execution unresolved startup is settled as `RETIREMENT_UNKNOWN`, not
 redispatched or treated as unused fresh permission. READY records also retain the Connector connection that reported them. A new
 current connection is not that witness, even within the same Computer execution:
 it obtains another retained-only Setup for the exact source. An already-live
-native owner reuses its session; a replacement process resumes it. A matching
+native owner can report readiness for the same session without reporting
+optional tool application on the new connection; a replacement process resumes
+the session. A matching
 ready source may also be resumed on a new execution; missing or failed restoration
 cannot create a replacement. First input processing observes the current startup until its exact
 source is ready and then obtains the ordinary text-forwarding grant. It does not
