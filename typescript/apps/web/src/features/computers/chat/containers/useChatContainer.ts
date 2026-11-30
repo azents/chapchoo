@@ -51,6 +51,18 @@ export function useChatContainer(props: ChatInput): ChatProps {
   const secondaryOverlay = display.opened || Boolean(navigation?.overlayActive);
   const controlled = useChatFocus(baseProduct, secondaryOverlay);
   const product = controlled.product;
+  if (product.data.type !== "detail") {
+    throw new Error("Chat requires an admitted Agent detail snapshot");
+  }
+  const agent = product.data.agent;
+  const computer = agent.computer;
+  const effectAvailable =
+    product.access === "authorized" &&
+    !product.stale &&
+    !product.pending &&
+    computer.power === "running" &&
+    computer.connector === "connected" &&
+    computer.phase === "completed";
   const locale = useLocale();
   const copy = chatCopy(locale);
   const [input, setInput] = useState("");
@@ -99,6 +111,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
     product.access === "authorized",
     "activity",
     stop ?? void 0,
+    false,
+    effectAvailable && computer.intent === "running",
   );
   const region = reader.region;
   const messageReader = useMessageReader(
@@ -128,10 +142,6 @@ export function useChatContainer(props: ChatInput): ChatProps {
       tail: region.records.at(-1)?.anchor ?? null,
     },
   );
-  if (product.data.type !== "detail") {
-    throw new Error("Chat requires an admitted Agent detail snapshot");
-  }
-  const agent = product.data.agent;
   const supply = useSupplyContainer({
     agentId: agent.id,
     active:
@@ -177,14 +187,6 @@ export function useChatContainer(props: ChatInput): ChatProps {
     region.header.conversationId ?? null,
     product.access !== "authorized" || product.stale,
   );
-  const computer = agent.computer;
-  const effectAvailable =
-    product.access === "authorized" &&
-    !product.stale &&
-    !product.pending &&
-    computer.power === "running" &&
-    computer.connector === "connected" &&
-    computer.phase === "completed";
   const activity = conversationActivity(region);
   const writable =
     product.access === "authorized" &&

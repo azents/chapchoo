@@ -54,7 +54,10 @@ for (const width of [390, 1280]) {
     await page.goto(
       "/iframe.html?id=chat-conversation--connected&viewMode=story",
     );
-    const thinking = page.getByRole("status").filter({ hasText: "생각 중" });
+    const thinking = page
+      .getByRole("log")
+      .getByRole("status")
+      .filter({ hasText: "생각 중" });
     await expect(thinking).toBeVisible();
     const bounds = await thinking.boundingBox();
     const composer = await page

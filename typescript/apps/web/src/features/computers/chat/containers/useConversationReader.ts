@@ -25,6 +25,7 @@ export function useConversationReader(
     snapshotId: string;
   },
   initialFetch = false,
+  activityAvailable = false,
 ): {
   region: ConversationRegion;
   read: "ready" | "loading" | "error";
@@ -49,7 +50,19 @@ export function useConversationReader(
   }, [stopLookup]);
   const visibility = useDocumentVisibility();
   const [region, setRegion] = useState(initial);
-  const [activityRead, setActivityRead] = useState<object | null>({});
+  const [activityScope, setActivityScope] = useState({
+    available: activityAvailable,
+    generation: 0,
+  });
+  if (activityScope.available !== activityAvailable) {
+    setActivityScope({
+      available: activityAvailable,
+      generation: activityScope.generation + 1,
+    });
+  }
+  const [activityRead, setActivityRead] = useState<{
+    generation: number;
+  } | null>({ generation: 0 });
   const activityGeneration = useRef(0);
   const invalidateActivity = useCallback(() => {
     if (surface === "activity") {
@@ -202,11 +215,12 @@ export function useConversationReader(
         }
         if (
           surface === "activity" &&
+          activityScope.available &&
           navigator.onLine &&
           evidenceGeneration === activityGeneration.current &&
           performance.now() - readStarted < ACTIVITY_READ_WINDOW_MS
         ) {
-          setActivityRead({});
+          setActivityRead({ generation: activityScope.generation });
         }
         const changedSource =
           incoming.header.conversationId !==
@@ -310,7 +324,10 @@ export function useConversationReader(
     if (active.current) {
       timer.current = setTimeout(
         () => refresh.current(),
-        initialFetch ? 0 : 1000,
+        initialFetch ||
+          (activityScope.available && activityScope.generation > 0)
+          ? 0
+          : 1000,
       );
     }
     return () => {
@@ -325,6 +342,7 @@ export function useConversationReader(
     utils,
     surface,
     initialFetch,
+    activityScope,
   ]);
   useWindowEvent("offline", invalidateActivity);
   useWindowEvent("online", () => {
@@ -337,7 +355,10 @@ export function useConversationReader(
     region,
     read,
     currentActivity:
-      enabled && visibility === "visible" && activityRead !== null,
+      enabled &&
+      visibility === "visible" &&
+      activityScope.available &&
+      activityRead?.generation === activityScope.generation,
     olderRead,
     paginationReset,
     readingOlder,
