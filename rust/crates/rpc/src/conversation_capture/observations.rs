@@ -30,6 +30,7 @@ pub(super) async fn native(
         Ok(wire::Foreground::OtherActive) => F::OtherActive,
         _ => return Err(Status::invalid_argument("Native foreground is invalid")),
     };
+    let activity = value.activity.map(decode_activity).transpose()?;
     service
         .service
         .observe_native(
@@ -73,12 +74,40 @@ pub(super) async fn native(
                     .applied_supply
                     .map(|value| crate::conversations::supply(Some(value)))
                     .transpose()?,
+                chat_progress: None,
             },
+            activity.as_ref(),
         )
         .await
         .map_err(status)?;
     Ok(Response::new(()))
 }
+fn decode_activity(
+    value: wire::NativeActivitySample,
+) -> Result<chapchoo_service::NativeActivitySample, Status> {
+    use chapchoo_domain::NativeChatActivity as A;
+    use wire::ChatActivityKind as K;
+
+    let kind = K::try_from(value.kind)
+        .map_err(|_| Status::invalid_argument("Chat activity is invalid"))?;
+    if value.integration_id.is_some() && kind != K::External {
+        return Err(Status::invalid_argument(
+            "Chat activity integration is invalid",
+        ));
+    }
+    Ok(chapchoo_service::NativeActivitySample {
+        sequence: value.sequence,
+        activity: match kind {
+            K::Unspecified => None,
+            K::Thinking => Some(A::Thinking),
+            K::Computer => Some(A::Computer),
+            K::Writing => Some(A::Writing),
+            K::External => Some(A::External(value.integration_id)),
+            K::OtherBuiltin => Some(A::OtherBuiltin),
+        },
+    })
+}
+
 pub(super) async fn request(
     service: &ConversationCaptureServices,
     request: Request<wire::LiveRequestReport>,

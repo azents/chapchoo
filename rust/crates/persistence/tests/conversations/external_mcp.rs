@@ -432,7 +432,9 @@ async fn exercise(database: FixtureDatabase) -> Result<(), TestError> {
                     preparation: None,
                     authentication_id: None,
                     applied_supply: Some(HarnessSupply::Managed),
+                    chat_progress: None,
                 },
+                None,
             )
             .await?;
         if running {

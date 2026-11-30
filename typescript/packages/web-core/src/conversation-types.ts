@@ -166,6 +166,11 @@ export interface ConversationRecord {
     delivery: "accepted" | "possible" | "delivered" | "rejected";
   };
 }
+/** A current display group, never a native tool identifier. */
+export type ChatProgress =
+  | { kind: "thinking" | "computer" | "writing" | "otherBuiltin" }
+  | { kind: "external"; displayName?: string };
+
 export interface ConversationHeader {
   agentId: string;
   conversationId?: string;
@@ -173,6 +178,8 @@ export interface ConversationHeader {
   source?: ConversationSource;
   native?: z.infer<typeof nativeTarget>;
   foreground: "unavailable" | "idle" | "working" | "requiresAction";
+  progress?: ChatProgress;
+  waitingForInput?: boolean;
   workId?: string;
   work?: ConversationWorkSummary;
   appliedSupply?: HarnessSupplyChoice;

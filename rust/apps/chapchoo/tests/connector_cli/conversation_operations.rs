@@ -59,7 +59,9 @@ pub(super) async fn exercise(
                 preparation: None,
                 authentication_id: None,
                 applied_supply: None,
+                chat_progress: None,
             },
+            None,
         )
         .await?;
     let answers = ConversationAnswerService::new(

@@ -243,6 +243,18 @@ impl Store {
         scope: &ConversationMessageScope<'_>,
         now: i64,
     ) -> Result<Option<ConversationWorkSummary>, StoreError> {
+        Ok(self
+            .conversation_work_presentation(actor, scope, now)
+            .await?
+            .0)
+    }
+
+    pub async fn conversation_work_presentation(
+        &self,
+        actor: &SecretDigest,
+        scope: &ConversationMessageScope<'_>,
+        now: i64,
+    ) -> Result<(Option<ConversationWorkSummary>, bool), StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
         operation!(self, |connection, dialect| {
@@ -251,10 +263,15 @@ impl Store {
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
             }
-            open_work!(connection, dialect, id)
+            let work = open_work!(connection, dialect, id);
+            let waiting = work
+                .as_ref()
+                .is_some_and(|work| work.disposition == "waiting_for_input");
+            let summary = work
                 .filter(|work| !work.title.is_empty())
                 .map(WorkRow::summary)
-                .transpose()
+                .transpose()?;
+            Ok((summary, waiting))
         })
     }
 }

@@ -18,6 +18,7 @@ pub(super) struct CaptureSync {
     published: PublishedRequests,
     endings: Arc<tokio::sync::Mutex<endings::Delivery>>,
     tasks: JoinSet<Result<(), AppError>>,
+    sample_sequence: i64,
     stop: CancellationToken,
 }
 impl CaptureSync {
@@ -34,6 +35,7 @@ impl CaptureSync {
                 ordering, models,
             ))),
             tasks: JoinSet::new(),
+            sample_sequence: 0,
             stop: CancellationToken::new(),
         }
     }
@@ -61,6 +63,11 @@ impl CaptureSync {
         let models = self.models.clone();
         let key = BearerSecret::parse(key.expose().to_owned())?;
         let stop = self.stop.clone();
+        self.sample_sequence = self
+            .sample_sequence
+            .checked_add(1)
+            .ok_or("Chat activity sequence exhausted")?;
+        let sample_sequence = self.sample_sequence;
         self.tasks.spawn(async move {
             // Cooperative stop preserves ownership of any started blocking
             // source read. finish() awaits this task through physical completion.
@@ -84,7 +91,16 @@ impl CaptureSync {
                     .await?;
             }
             settlement?;
-            publish_live(native, channel, origin, &key, &stop, published).await
+            publish_live(
+                native,
+                channel,
+                origin,
+                &key,
+                &stop,
+                published,
+                sample_sequence,
+            )
+            .await
         });
         Ok(())
     }

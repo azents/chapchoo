@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import superjson from "superjson";
 import { containerInput, containerUser } from "./chatContainerFixture";
 import type {
+  ChatProgress,
   ConversationHeader,
   ConversationRecord,
 } from "@chapchoo/web-core/conversation-types";
@@ -13,6 +14,8 @@ test("current execution controls thinking across idle, attention, read failure a
   let failed = false;
   let activityReads = 0;
   let requests: ConversationRecord[] = [];
+  let progress: ChatProgress | null = null;
+  let waitingForInput = false;
   const unexpected: string[] = [];
   await page.route("**/api/trpc/**", async (route) => {
     const method = new URL(route.request().url()).pathname.split("/").at(-1);
@@ -51,7 +54,12 @@ test("current execution controls thinking across idle, attention, read failure a
         }
         value = {
           ...containerInput.initialConversation,
-          header: { ...containerInput.initialConversation.header, foreground },
+          header: {
+            ...containerInput.initialConversation.header,
+            foreground,
+            progress: progress ?? void 0,
+            waitingForInput,
+          },
           records: requests,
         };
         break;
@@ -73,11 +81,17 @@ test("current execution controls thinking across idle, attention, read failure a
   await page.goto(
     "/iframe.html?id=chat-container-transport--enqueue-failure&viewMode=story",
   );
-  const thinking = page.getByRole("status").filter({ hasText: "Thinking" });
+  const thinking = page
+    .getByRole("log")
+    .getByRole("status")
+    .filter({ hasText: "Thinking" });
+  const usingComputer = page.getByRole("button", { name: /Using computer/ });
   await expect.poll(() => activityReads).toBeGreaterThan(0);
   await expect(thinking).toHaveCount(0);
   foreground = "working";
+  progress = { kind: "computer" };
   await expect(thinking).toBeVisible();
+  await expect(usingComputer).toBeVisible();
   await expect(page.locator("[data-message-id]")).toHaveCount(0);
   for (const next of ["requiresAction", "idle"] as const) {
     foreground = next;
@@ -108,10 +122,24 @@ test("current execution controls thinking across idle, attention, read failure a
     page.getByRole("region", { name: "Approve this work" }),
   ).toBeVisible();
   await expect(thinking).toHaveCount(0);
+  await expect(usingComputer).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /Waiting for your answer/ }),
+  ).toBeVisible();
   requests = [];
   await expect(thinking).toBeVisible();
+  await expect(usingComputer).toBeVisible();
+  waitingForInput = true;
+  await expect(usingComputer).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /Waiting for your answer/ }),
+  ).toBeVisible();
+  waitingForInput = false;
+  progress = { kind: "thinking" };
+  await expect(page.getByRole("button", { name: /Thinking/ })).toBeVisible();
   failed = true;
   await expect(thinking).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Thinking/ })).toHaveCount(0);
   failed = false;
   await expect(thinking).toBeVisible();
   expect(unexpected).toEqual([]);

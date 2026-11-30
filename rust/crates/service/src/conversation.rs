@@ -192,10 +192,11 @@ impl ConversationService {
         source: &ConnectorSource<'_>,
         conversation: &str,
         observation: &chapchoo_persistence::ConversationNativeObservation,
+        activity: Option<&chapchoo_persistence::NativeActivitySample>,
     ) -> Result<(), ServiceError> {
         Ok(self
             .store
-            .observe_conversation_native(source, conversation, observation)
+            .observe_conversation_native(source, conversation, observation, activity)
             .await?)
     }
     pub async fn observe_request(

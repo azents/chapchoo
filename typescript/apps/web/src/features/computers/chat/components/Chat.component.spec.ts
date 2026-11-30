@@ -232,16 +232,18 @@ for (const width of [390, 1280]) {
     expect(measurements[0]).toEqual(measurements[1]);
   });
 
-  test(`retained native status has only a spinner during observation refresh at ${width}`, async ({
+  test(`retained activity is withdrawn during observation refresh at ${width}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(
       "/iframe.html?id=chat-conversation--status-refreshing&viewMode=story",
     );
-    const status = page.getByRole("button", { name: /코기.*작업 중/ });
+    const status = page.getByRole("button", { name: /코기.*작업 상태/ });
     await expect(status).toBeVisible();
     await expect(status.getByLabel("대화 불러오는 중…")).toBeVisible();
+    await expect(status.getByText("생각 중", { exact: true })).toHaveCount(0);
+    await expect(status.getByText("작업 중", { exact: true })).toHaveCount(0);
     await expect(page.getByText("확인되지 않음", { exact: true })).toHaveCount(
       0,
     );

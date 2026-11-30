@@ -20,7 +20,7 @@ import {
 import { useModelSelection } from "../components/ModelSelection";
 import { SupplyContent } from "../components/Supply";
 import { ConversationHistoryPage } from "../ConversationHistoryPage";
-import { activityStatus, chatCopy } from "../copy";
+import { activityStatus, chatCopy, chatProgressStatus } from "../copy";
 import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
 import { modelSelectionCopy } from "../modelSelectionCopy";
 import { useChatFocus } from "./useChatFocus";
@@ -197,17 +197,6 @@ export function useChatContainer(props: ChatInput): ChatProps {
     activity !== "authenticationRequired";
   const nativeWritable =
     writable && effectAvailable && region.header.state !== "loading";
-  const presentation = chatStatus({
-    computer,
-    activity,
-    foreground: region.header.foreground,
-    read: reader.read,
-    stale: product.stale,
-    error: product.error,
-    computerCopy: product.copy,
-    activityLabel: (value) => activityStatus(copy, value),
-  });
-  const status = presentation.label;
   const scope = JSON.stringify([
     region.header.agentId,
     region.header.conversationId,
@@ -539,6 +528,27 @@ export function useChatContainer(props: ChatInput): ChatProps {
       void answer(record, value);
     },
   };
+  const presentation = chatStatus({
+    computer,
+    activity,
+    foreground: region.header.foreground,
+    read: reader.read,
+    stale: product.stale || product.access !== "authorized" || product.pending,
+    error: product.error,
+    computerCopy: product.copy,
+    activityLabel: (value) => activityStatus(copy, value),
+    progress: reader.currentActivity ? region.header.progress : void 0,
+    progressLabel: (value) => chatProgressStatus(copy, value),
+    waitingForInput:
+      reader.currentActivity &&
+      (region.header.waitingForInput ||
+        region.records.some(
+          (record) =>
+            record.kind === "request" && record.responder && !record.answer,
+        )),
+    withdrawing:
+      conversation.stop !== "idle" && conversation.stop !== "rejected",
+  });
   return {
     product,
     agent,
@@ -596,7 +606,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     stoppable:
       effectAvailable && Boolean(region.header.native && region.header.workId),
     sendable: writable && !sendMutation.isPending && Boolean(input.trim()),
-    status,
+    status: presentation.label,
     statusLoading: presentation.refreshing,
     opened,
     ...chatNavigation,

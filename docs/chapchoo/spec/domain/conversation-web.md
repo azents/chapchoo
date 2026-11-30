@@ -149,9 +149,18 @@ portrait and **Chat Activity Indicator** open the **Activity Sheet**, titled
 **Activity**. When the indicator has no foreground to display and projects
 conversation startup from source loading, unresolved preparation, or input
 acceptance, it shows **Codex running** (`Codex 실행 중` in Korean) with a spinner.
-A refresh keeps any retained foreground label; an initial read without status
-evidence shows only the spinner. Current observed work has its separate
-**Thinking** status in the transcript. The Activity Sheet
+After a live turn starts, the indicator shows **Thinking** when there is no
+classified active call. The most recently started eligible call still running
+can show **Using computer**, **Writing**, or **Using external tool** (or the
+Agent's configured integration name). **Working** is reserved for a positively
+observed harness-built-in call whose activity is not identifiable; a producer
+that cannot establish provenance does not emit it. Current permission/form
+requests and actual Work input waits outrank progress. Running labels are
+withdrawn on terminal or stopped work, observation failure, or loss of current
+source/connection. Retained non-running status and startup remain separate.
+No conversation text or historical activity is used to reconstruct the chip.
+Current observed work still has its independent **Thinking** status in the
+transcript. The Activity Sheet
 provides a character/name identity row linking to the current Agent's canonical
 Team-scoped detail page. Its top bar and close action are outside the native body
 scroll viewport. The scrollbar starts below that bar, and browser-native body
@@ -280,8 +289,10 @@ delivery failure, and a delivery result the server has not received. In the last
 case, the status tells the user to check the chat before sending again rather
 than reporting failure or labeling the missing observation. Known Computer off/start/stop/restart states take
 precedence; replacement is restart to the user. During temporary read errors,
-stale reads, unknown current power or Connector disconnection, the same-source
-retained native foreground remains visible with only a spinner. Cold absence
+stale reads, unknown current power or Connector disconnection, running labels
+are cleared; retained non-running statuses may remain with a spinner. Returning
+to a visible or connected browser requires a fresh read before progress resumes.
+Cold absence
 has an empty label plus spinner, not an invented internal state or generic
 checking caption. Retained presentation never restores account or native-control
 authority. Ordinary text submission is independently admitted before native

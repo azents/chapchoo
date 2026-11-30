@@ -49,6 +49,16 @@ pub use conversation::{
     NativeConversationId, SnapshotId, SourcePosition,
 };
 pub use conversation_work::{SendAction, WorkTask, WorkTaskStatus};
+
+/// Display-safe classification of a live native observation, not a tool ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeChatActivity {
+    Thinking,
+    Computer,
+    Writing,
+    External(Option<String>),
+    OtherBuiltin,
+}
 pub use display::{DisplayPatch, DisplaySettings, InvalidDisplaySettings};
 pub use email::{EmailAddress, InvalidEmail};
 pub use form_text::{FormTextRule, InvalidFormTextRule};

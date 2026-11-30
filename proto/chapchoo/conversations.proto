@@ -133,6 +133,7 @@ message OwnerConversation {
   // Preparation owned by connection startup, not by an accepted input.
   InputPreparation startup = 4;
   ConversationWorkSummary work = 5;
+  bool waiting_for_input = 6;
 }
 message ConversationWorkSummary {
   string id = 1;
@@ -154,6 +155,23 @@ message ObservedNative {
   NativeTarget target = 1; SourcePosition position = 2; Foreground foreground = 3; optional string work_id = 4;
   HarnessSupply applied_supply = 5;
   NativePreparation preparation = 6; optional string authentication_id = 7;
+  ChatProgress progress = 8;
+}
+enum ChatActivityKind {
+  CHAT_ACTIVITY_KIND_UNSPECIFIED = 0;
+  CHAT_ACTIVITY_KIND_THINKING = 1;
+  CHAT_ACTIVITY_KIND_COMPUTER = 2;
+  CHAT_ACTIVITY_KIND_WRITING = 3;
+  CHAT_ACTIVITY_KIND_EXTERNAL = 4;
+  CHAT_ACTIVITY_KIND_OTHER_BUILTIN = 5;
+}
+// Owner presentation only. Display name is resolved from that Agent's settings.
+message ChatProgress { ChatActivityKind kind = 1; optional string display_name = 2; }
+// Independent sampling order; neither activity nor tool identity is captured history.
+message NativeActivitySample {
+  int64 sequence = 1;
+  ChatActivityKind kind = 2;
+  optional string integration_id = 3;
 }
 message NativePreparation {
   PreparationFreshness freshness = 1; string node = 2; string adapter = 3; string codex = 4;
@@ -531,6 +549,7 @@ message NativeStateReport {
   NativePreparation preparation = 8; optional string authentication_id = 9;
   // Observed actual-start choice, never the latest saved owner selection.
   HarnessSupply applied_supply = 7;
+  NativeActivitySample activity = 10;
 }
 enum RequestKind { REQUEST_KIND_UNSPECIFIED = 0; REQUEST_KIND_PERMISSION = 1; REQUEST_KIND_FORM = 2; }
 message LiveRequestReport {

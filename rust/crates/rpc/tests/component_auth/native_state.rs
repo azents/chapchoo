@@ -90,6 +90,7 @@ pub(super) async fn exercise(
         applied_supply: Some(c::HarnessSupply {
             choice: Some(c::harness_supply::Choice::Managed(())),
         }),
+        activity: None,
     };
     assert_eq!(
         client

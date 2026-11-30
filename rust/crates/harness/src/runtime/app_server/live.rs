@@ -47,6 +47,7 @@ struct Root {
     target: NativeTextTarget,
     insertions: events::Insertions,
     mcp_servers: std::collections::BTreeSet<String>,
+    activity_sources: super::progress::ToolSources,
 }
 
 pub(in crate::runtime) struct Connection {
@@ -165,6 +166,7 @@ impl Connection {
                     .iter()
                     .map(|declaration| declaration.name().to_owned())
                     .collect(),
+                activity_sources: super::progress::ToolSources::new(declarations),
             })
             .map_err(|_| Error::CaptureConflict)?;
         Ok(LiveThread {
@@ -286,6 +288,12 @@ impl Ingress {
                         turn,
                         &frame["params"]["item"],
                         method == "item/completed",
+                    )?;
+                    self.observations.record_chat_item(
+                        turn,
+                        &frame["params"]["item"],
+                        method == "item/completed",
+                        &root.activity_sources,
                     )?;
                 }
                 self.observations.with_work(|turn| {

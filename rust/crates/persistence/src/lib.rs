@@ -50,7 +50,7 @@ pub use connector_keys::{
 };
 pub use conversations::{
     AcceptConversationAnswer, AcceptConversationInput, AcceptConversationStop, CapturedEventPair,
-    ClaimedConversationInput, ConnectionStartupAdmission, ConnectionStartupContext,
+    ChatProgress, ClaimedConversationInput, ConnectionStartupAdmission, ConnectionStartupContext,
     ConnectionStartupObservation, ConversationAnswer, ConversationAnswerAdmission,
     ConversationAnswerChunk, ConversationAnswerDelivery, ConversationAnswerForwardingAdmission,
     ConversationAnswerQuestion, ConversationAnswerReceipt, ConversationAnswerReference,
@@ -76,10 +76,10 @@ pub use conversations::{
     ConversationWorkSummary, ConversationWorkTarget, EventChunkRead, EventMetadataRead,
     EventPairMetadata, EventPayloadChunk, EventPayloadKind, HarnessSupplyReceipt,
     HarnessSupplySelection, LiveConversationRequest, MAX_SYSTEM_PROMPT_BYTES, McpAppliedScope,
-    McpExecutionScope, McpPreparationScope, McpRetainedSelection, ProjectInstructionEvidence,
-    PublishConversationMessage, QueuedConversationCommand, QueuedSetupContext,
-    RetainedConversationInput, RetryConversationInput, SaveHarnessSupply, SavedMcpConnection,
-    SavedMcpPage, SourceBinding,
+    McpExecutionScope, McpPreparationScope, McpRetainedSelection, NativeActivitySample,
+    ProjectInstructionEvidence, PublishConversationMessage, QueuedConversationCommand,
+    QueuedSetupContext, RetainedConversationInput, RetryConversationInput, SaveHarnessSupply,
+    SavedMcpConnection, SavedMcpPage, SourceBinding,
 };
 pub use conversations::{
     ConversationModelChoice, ConversationModelObservation, ConversationModelProjection,
