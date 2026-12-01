@@ -393,6 +393,8 @@ function Fixture({
       : "working",
   );
   const [workStop, setWorkStop] = useState<"idle" | "published">("idle");
+  const [computerProgress, setComputerProgress] = useState(false);
+  const [waitingForInput, setWaitingForInput] = useState(false);
   const [failedDeleted, setFailedDeleted] = useState(false);
   const [retrySubmitted, setRetrySubmitted] = useState(false);
   const [nativeRecorded, setNativeRecorded] = useState(false);
@@ -552,8 +554,12 @@ function Fixture({
         : void 0,
     computerCopy: c,
     activityLabel: (value) => activityStatus(copy, value),
-    progress: activity === "working" ? { kind: "thinking" } : void 0,
+    progress:
+      activity === "working"
+        ? { kind: computerProgress ? "computer" : "thinking" }
+        : void 0,
     progressLabel: (value) => chatProgressStatus(copy, value),
+    waitingForInput: activity === "working" && waitingForInput,
   });
   function readOlderMessages(): void {
     floating.preserveHistory();
@@ -825,6 +831,7 @@ function Fixture({
         sendable={writable && Boolean(input.trim())}
         status={presentation.label}
         statusLoading={presentation.refreshing}
+        statusWorking={presentation.working}
         activityError={
           presentation.issue
             ? {
@@ -883,13 +890,28 @@ function Fixture({
         floating={floating}
       />
       {mode === "indicatorMotion" ? (
-        <button
-          type="button"
-          style={{ position: "fixed", right: 0, bottom: 0, zIndex: 1000 }}
-          onClick={() => setActivity(activity === "idle" ? "working" : "idle")}
-        >
-          Toggle fixture activity
-        </button>
+        <div style={{ position: "fixed", right: 0, bottom: 0, zIndex: 1000 }}>
+          <button
+            type="button"
+            onClick={() => setComputerProgress(!computerProgress)}
+          >
+            Change fixture progress
+          </button>
+          <button
+            type="button"
+            onClick={() => setWaitingForInput(!waitingForInput)}
+          >
+            Toggle fixture input wait
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setActivity(activity === "idle" ? "working" : "idle")
+            }
+          >
+            Toggle fixture activity
+          </button>
+        </div>
       ) : null}
       {mode === "pendingInput" ? (
         <button

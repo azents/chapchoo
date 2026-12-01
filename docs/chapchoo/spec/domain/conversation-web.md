@@ -241,6 +241,13 @@ status label. The chip stays centered and transitions its measured size when
 status content appears, changes or clears. Initial render and reduced motion
 settle without an animated transition.
 
+During current, positively observed work, the chip gently grows and settles in
+a repeating 4.4-second pulse with a softer second beat. The glow starts at the
+chip's actual border and fades outward without moving away from it, including
+while the status text changes the chip's size. The pulse is absent for startup,
+input waits, errors, idle and stale or unavailable work. Reduced motion leaves
+the chip and glow static.
+
 The return control uses the unchanged upper status-summary surface: translucent
 profile tint, blur, border and shallow highlight/shadow. Its icon/text gap remains
 fixed while measured label width transitions; outgoing and incoming labels do

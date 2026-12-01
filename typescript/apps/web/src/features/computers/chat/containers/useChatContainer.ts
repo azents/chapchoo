@@ -693,6 +693,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     sendable: writable && !sendMutation.isPending && Boolean(input.trim()),
     status: presentation.label,
     statusLoading: presentation.refreshing,
+    statusWorking: presentation.working,
     activityError: presentation.issue
       ? {
           title: presentation.label,

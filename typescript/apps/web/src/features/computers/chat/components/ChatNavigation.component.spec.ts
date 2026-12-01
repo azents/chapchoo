@@ -32,7 +32,9 @@ for (const width of [390, 1440]) {
       )
       .toBe(0);
     const material = await unread.evaluate((node) => {
-      const status = document.querySelector("[data-activity-indicator]");
+      const status = document.querySelector<HTMLElement>(
+        "[data-activity-indicator]",
+      );
       if (!status) {
         throw new Error("Missing status summary");
       }
@@ -40,7 +42,13 @@ for (const width of [390, 1440]) {
         const css = getComputedStyle(element);
         return [css.background, css.backdropFilter, css.border, css.boxShadow];
       };
-      return { button: surface(node), summary: surface(status) };
+      // Compare the shared base material, not the working chip's pulse overlay.
+      status.style.setProperty("animation", "none");
+      try {
+        return { button: surface(node), summary: surface(status) };
+      } finally {
+        status.style.removeProperty("animation");
+      }
     });
     expect(material.button).toEqual(material.summary);
     await page.evaluate(() => {

@@ -93,8 +93,9 @@ function ChatActivityIndicator({
   onOpen,
   status,
   statusLoading,
+  statusWorking,
   working,
-}: Pick<ChatProps, "onOpen" | "status" | "statusLoading"> & {
+}: Pick<ChatProps, "onOpen" | "status" | "statusLoading" | "statusWorking"> & {
   error: boolean;
   activityLabel: string;
   agentName: string;
@@ -108,6 +109,7 @@ function ChatActivityIndicator({
     <div
       className={`${classes.bubble} ${floatingSurfaceClassName}`}
       data-activity-indicator
+      data-pulsing={statusWorking}
       data-error={error || void 0}
       style={
         size && {
@@ -343,6 +345,7 @@ export function Chat(props: ChatProps): ReactElement {
                 onOpen={props.onOpen}
                 status={indicatorStatus}
                 statusLoading={!props.activityError && props.statusLoading}
+                statusWorking={props.statusWorking}
                 working={working}
               >
                 {agent.computer.power === "stopped" ? (

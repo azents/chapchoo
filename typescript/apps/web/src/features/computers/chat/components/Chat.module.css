@@ -112,6 +112,57 @@
     width 240ms ease-in-out,
     height 240ms ease-in-out;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .bubble[data-pulsing] {
+    --pulse-light: color-mix(
+      in srgb,
+      var(--profile-ink, currentColor) 72%,
+      var(--chapchoo-color-accent)
+    );
+    transform-origin: center;
+    animation: activity-pulse 4.4s cubic-bezier(0.37, 0, 0.63, 1) 280ms infinite;
+  }
+}
+/* The two falloffs share the chip's border box, including as it resizes.
+   Shift their relative intensity outward instead of moving a separate ring. */
+@keyframes activity-pulse {
+  0%,
+  39%,
+  74%,
+  100% {
+    transform: scale(1);
+    box-shadow:
+      var(--floating-surface-shadow),
+      0 0 0.5rem transparent,
+      0 0 1.5rem transparent;
+  }
+  13% {
+    transform: scale(1.042, 1.013);
+    box-shadow:
+      var(--floating-surface-shadow),
+      0 0 0.5rem color-mix(in srgb, var(--pulse-light) 24%, transparent),
+      0 0 1.5rem color-mix(in srgb, var(--pulse-light) 9%, transparent);
+  }
+  24% {
+    box-shadow:
+      var(--floating-surface-shadow),
+      0 0 0.5rem color-mix(in srgb, var(--pulse-light) 7%, transparent),
+      0 0 1.5rem color-mix(in srgb, var(--pulse-light) 16%, transparent);
+  }
+  50% {
+    transform: scale(1.024, 1.008);
+    box-shadow:
+      var(--floating-surface-shadow),
+      0 0 0.5rem color-mix(in srgb, var(--pulse-light) 15%, transparent),
+      0 0 1.5rem color-mix(in srgb, var(--pulse-light) 5%, transparent);
+  }
+  61% {
+    box-shadow:
+      var(--floating-surface-shadow),
+      0 0 0.5rem color-mix(in srgb, var(--pulse-light) 4%, transparent),
+      0 0 1.5rem color-mix(in srgb, var(--pulse-light) 10%, transparent);
+  }
+}
 .bubbleBody {
   display: flex;
   flex: none;
