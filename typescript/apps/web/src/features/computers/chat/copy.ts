@@ -30,7 +30,6 @@ export interface ChatCopy {
   expandSidebar: string;
   menu: string;
   detail: string;
-  readOnly: string;
   idle: string;
   working: string;
   thinking: string;
@@ -131,7 +130,6 @@ const en: ChatCopy = {
   expandSidebar: "Expand sidebar",
   menu: "Agents and conversations",
   detail: "Agent details",
-  readOnly: "Read-only",
   idle: "Ready to chat",
   working: "Working",
   thinking: "Thinking",
@@ -245,7 +243,6 @@ const ko: ChatCopy = {
   expandSidebar: "사이드바 펼치기",
   menu: "에이전트와 대화",
   detail: "에이전트 상세",
-  readOnly: "읽기 전용",
   idle: "대화 가능",
   working: "작업 중",
   thinking: "생각 중",
@@ -358,7 +355,6 @@ const ja: ChatCopy = {
   expandSidebar: "サイドバーを開く",
   menu: "エージェントと会話",
   detail: "エージェントの詳細",
-  readOnly: "閲覧のみ",
   idle: "会話できます",
   working: "作業中",
   thinking: "考え中",
@@ -475,7 +471,6 @@ const fr: ChatCopy = {
   expandSidebar: "Développer la barre latérale",
   menu: "Agents et conversations",
   detail: "Détails de l’agent",
-  readOnly: "Lecture seule",
   idle: "Disponible",
   working: "Travail en cours",
   thinking: "Réflexion en cours",

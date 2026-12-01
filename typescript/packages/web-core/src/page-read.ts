@@ -1,3 +1,4 @@
+import { status } from "@grpc/grpc-js";
 import {
   invalidSession,
   reportRpcFailure,
@@ -45,4 +46,15 @@ export async function requiredPageRead<T>(
     reportRpcFailure(failure);
     throw new SafeRenderFailure(failure);
   }
+}
+
+/** Private resource admission failures must still reach the route boundary. */
+export function isRecoverablePageReadFailure(error: unknown): boolean {
+  return (
+    error instanceof SafeRenderFailure &&
+    (error.code === status.UNAVAILABLE ||
+      error.code === status.DEADLINE_EXCEEDED ||
+      error.code === status.INTERNAL ||
+      error.code === status.ABORTED)
+  );
 }

@@ -331,9 +331,6 @@
   color: var(--chapchoo-color-muted);
   pointer-events: none;
 }
-.composer[data-readonly] {
-  background: var(--chapchoo-color-navigation);
-}
 .composerActions {
   display: flex;
   align-items: center;

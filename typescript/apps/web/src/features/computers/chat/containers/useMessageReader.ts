@@ -20,18 +20,21 @@ export interface MessageReader {
 export function useMessageReader(
   initial: ConversationMessageRegion,
   enabled: boolean,
+  initialError = false,
 ): MessageReader {
   const utils = trpc.useUtils();
   const visibility = useDocumentVisibility();
   const [region, setRegion] = useState(initial);
   const current = useRef(initial);
-  const [read, setRead] = useState<MessageReader["read"]>("ready");
+  const [read, setRead] = useState<MessageReader["read"]>(
+    initialError ? "error" : "ready",
+  );
   const [olderRead, setOlderRead] =
     useState<MessageReader["olderRead"]>("ready");
   const [readingOlder, setReadingOlder] = useState(false);
   const [paginationReset, setPaginationReset] = useState<object>({});
   const before = useRef<bigint | null>(null);
-  const latest = useRef(false);
+  const latest = useRef(initialError);
   const retryHead = useRef(false);
   const busy = useRef(false);
   const queued = useRef(false);
@@ -46,9 +49,9 @@ export function useMessageReader(
       current.current = initial;
       setRegion(initial);
       before.current = null;
-      latest.current = false;
+      latest.current = initialError;
       retryHead.current = false;
-      setRead("ready");
+      setRead(initialError ? "error" : "ready");
       setOlderRead("ready");
       setReadingOlder(false);
       setPaginationReset({});
@@ -170,7 +173,7 @@ export function useMessageReader(
       clearTimeout(timer ?? void 0);
       runNow.current = () => {};
     };
-  }, [enabled, visibility, initial, utils]);
+  }, [enabled, visibility, initial, initialError, utils]);
 
   const refresh = useCallback((): void => {
     runNow.current();

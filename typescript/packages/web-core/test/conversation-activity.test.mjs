@@ -3,132 +3,60 @@ import { test } from "node:test";
 import { conversationActivity } from "../dist/conversation-activity.js";
 import { inputPreparation } from "../dist/conversation.js";
 
-function region(change = {}) {
-  return {
-    header: {
-      agentId: "agent",
-      conversationId: "conversation",
-      state: "notStarted",
-      foreground: "unavailable",
-      savedAuthenticationId: "auth",
-    },
-    records: [],
-    inputs: [],
-    renderedAt: 1,
-    ...change,
-  };
-}
-function failure(reason = "nativeRejected") {
-  return {
-    requestId: "failed",
-    observation: "failed",
-    preparation: { type: "failed", reason },
-  };
-}
-test("missing native state alone is not execution failure; selection, startup and confirmed setup failures differ", () => {
-  assert.equal(conversationActivity(region()), "notStarted");
+const header = {
+  agentId: "agent",
+  conversationId: "conversation",
+  state: "notStarted",
+  foreground: "unavailable",
+  savedAuthenticationId: "auth",
+};
+
+test("native activity distinguishes absence, authentication and preparation", () => {
+  assert.equal(conversationActivity(header), "notStarted");
   assert.equal(
-    conversationActivity(
-      region({
-        header: { ...region().header, startup: { type: "preparing" } },
-      }),
-    ),
+    conversationActivity({ ...header, state: "ready" }),
+    "unavailable",
+  );
+  assert.equal(
+    conversationActivity({ ...header, state: "loading" }),
     "starting",
   );
   assert.equal(
-    conversationActivity(
-      region({
-        header: {
-          ...region().header,
-          startup: { type: "failed", reason: "nativeRejected" },
-        },
-      }),
-    ),
-    "startFailed",
-  );
-  assert.equal(
-    conversationActivity(
-      region({
-        header: {
-          ...region().header,
-          startup: { type: "failed", reason: "sourceUnavailable" },
-        },
-      }),
-    ),
-    "sourceUnavailable",
-  );
-  const unauthenticated = region({
-    header: {
-      ...region().header,
-      savedAuthenticationId: undefined,
-      startup: { type: "preparing" },
-    },
-  });
-  assert.equal(conversationActivity(unauthenticated), "authenticationRequired");
-  const missing = region();
-  delete missing.header.savedAuthenticationId;
-  assert.equal(conversationActivity(missing), "authenticationRequired");
-  assert.equal(
-    conversationActivity(
-      region({ latestInput: { requestId: "new", observation: "preparing" } }),
-    ),
+    conversationActivity({ ...header, startup: { type: "preparing" } }),
     "starting",
   );
   assert.equal(
-    conversationActivity(region({ latestInput: failure() })),
-    "startFailed",
+    conversationActivity({ ...header, savedAuthenticationId: undefined }),
+    "authenticationRequired",
   );
+});
+
+test("connection startup failure takes precedence over capture loading", () => {
   assert.equal(
-    conversationActivity(region({ latestInput: failure("notAdmitted") })),
-    "startFailed",
-  );
-  assert.equal(
-    conversationActivity(region({ latestInput: failure("launchFailed") })),
-    "startFailed",
-  );
-  assert.equal(
-    conversationActivity(region({ latestInput: failure("sourceUnavailable") })),
+    conversationActivity({
+      ...header,
+      state: "loading",
+      startup: { type: "failed", reason: "sourceUnavailable" },
+    }),
     "sourceUnavailable",
   );
-  assert.equal(
-    conversationActivity(region({ latestInput: failure("retirementUnknown") })),
-    "retirementUnknown",
-  );
-  assert.equal(
-    conversationActivity(
-      region({ latestInput: { requestId: "new", observation: "failed" } }),
-    ),
-    "deliveryFailed",
-  );
-  assert.equal(
-    conversationActivity(
-      region({ latestInput: { requestId: "new", observation: "uncertain" } }),
-    ),
-    "deliveryUnconfirmed",
-  );
 });
-test("failed connection startup remains visible during loading and after first acceptance", () => {
-  const value = region();
-  value.header.state = "loading";
-  value.header.startup = { type: "failed", reason: "sourceUnavailable" };
-  assert.equal(conversationActivity(value), "sourceUnavailable");
-  value.latestInput = { requestId: "first", observation: "accepted" };
-  assert.equal(conversationActivity(value), "sourceUnavailable");
-  value.latestInput.preparation = { type: "ready" };
-  assert.equal(conversationActivity(value), "sourceUnavailable");
-});
+
 test("fresh native observations win over historical failures and missing saved selection", () => {
   for (const foreground of ["idle", "working", "requiresAction"]) {
-    const value = region({ latestInput: failure() });
-    value.header = {
-      ...value.header,
+    assert.equal(
+      conversationActivity({
+        ...header,
+        foreground,
+        savedAuthenticationId: undefined,
+        startup: { type: "failed", reason: "nativeRejected" },
+        state: "ready",
+      }),
       foreground,
-      savedAuthenticationId: undefined,
-      state: "ready",
-    };
-    assert.equal(conversationActivity(value), foreground);
+    );
   }
 });
+
 test("typed setup decoding retains reported facts without guessing token or network causes", () => {
   for (const [failed, reason] of [
     [1, "notAdmitted"],

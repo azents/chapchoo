@@ -22,6 +22,7 @@ import type { ReactNode } from "react";
 export type ChatInput = AgentsInput & {
   initialConversation: ConversationRegion;
   initialMessages: ConversationMessageRegion;
+  initialReadErrors?: { activity: boolean; messages: boolean };
 };
 export type ChatSettingsPage = "supply" | "prompt";
 export type ChatSettingsPages = Record<

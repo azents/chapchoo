@@ -113,11 +113,13 @@ export function useChatContainer(props: ChatInput): ChatProps {
     stop ?? void 0,
     false,
     effectAvailable && computer.intent === "running",
+    props.initialReadErrors?.activity,
   );
   const region = reader.region;
   const messageReader = useMessageReader(
     props.initialMessages,
     product.access === "authorized",
+    props.initialReadErrors?.messages,
   );
   // Full records have their own lazy read owner; activity is not a history seed.
   const recentInitial = useRef<ConversationRegion>({
@@ -187,18 +189,22 @@ export function useChatContainer(props: ChatInput): ChatProps {
     region.header.conversationId ?? null,
     product.access !== "authorized" || product.stale,
   );
-  const activity = conversationActivity(region);
+  const activity = conversationActivity(region.header);
+  const visibleConversation = messageReader.region.conversationId;
+  // A retained transcript can lag a change of conversation. Never send into
+  // a different conversation than the one on screen.
   const writable =
     product.access === "authorized" &&
-    !product.stale &&
-    !product.pending &&
-    computer.intent !== "deleting" &&
+    (!visibleConversation ||
+      region.header.conversationId === visibleConversation);
+  const nativeWritable =
+    writable &&
+    effectAvailable &&
     reader.read === "ready" &&
     messageReader.read === "ready" &&
-    region.header.conversationId === messageReader.region.conversationId &&
+    region.header.conversationId === visibleConversation &&
+    region.header.state !== "loading" &&
     activity !== "authenticationRequired";
-  const nativeWritable =
-    writable && effectAvailable && region.header.state !== "loading";
   const scope = JSON.stringify([
     region.header.agentId,
     region.header.conversationId,

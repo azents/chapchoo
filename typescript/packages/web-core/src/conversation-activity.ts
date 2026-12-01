@@ -1,4 +1,4 @@
-import type { ConversationRegion } from "./conversation-types.js";
+import type { ConversationHeader } from "./conversation-types.js";
 
 export type ConversationActivity =
   | "idle"
@@ -14,19 +14,14 @@ export type ConversationActivity =
   | "deliveryUnconfirmed"
   | "unavailable";
 
-/** Project retained facts, never absence alone, into a failed-start diagnosis. */
+/** Project native activity independently of the outgoing message queue. */
 export function conversationActivity(
-  region: ConversationRegion,
+  header: ConversationHeader,
 ): ConversationActivity {
-  const header = region.header;
   if (header.foreground !== "unavailable") return header.foreground;
   if (header.state === "notStarted" && !header.savedAuthenticationId)
     return "authenticationRequired";
-  const latest = region.latestInput;
-  const preparation =
-    header.startup?.type === "failed" || header.startup?.type === "preparing"
-      ? header.startup
-      : latest?.preparation;
+  const preparation = header.startup;
   if (preparation?.type === "failed") {
     switch (preparation.reason) {
       case "sourceUnavailable":
@@ -39,10 +34,5 @@ export function conversationActivity(
   }
   if (header.state === "loading" || preparation?.type === "preparing")
     return "starting";
-  const observation = latest?.observation;
-  if (observation === "preparing" || observation === "accepted")
-    return "starting";
-  if (observation === "uncertain") return "deliveryUnconfirmed";
-  if (observation === "failed") return "deliveryFailed";
   return header.state === "notStarted" ? "notStarted" : "unavailable";
 }
