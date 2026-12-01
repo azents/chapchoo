@@ -236,6 +236,11 @@ intent can interrupt that return. Reaching the bottom acknowledges unread state
 and withdraws the action; its last displayed label remains unchanged through exit.
 Reduced motion returns immediately, and preference changes preserve detached reading.
 
+When the Agent is idle, the Activity Indicator shows its name without an idle
+status label. The chip stays centered and transitions its measured size when
+status content appears, changes or clears. Initial render and reduced motion
+settle without an animated transition.
+
 The return control uses the unchanged upper status-summary surface: translucent
 profile tint, blur, border and shallow highlight/shadow. Its icon/text gap remains
 fixed while measured label width transitions; outgoing and incoming labels do
@@ -321,8 +326,9 @@ operation. The current native foreground observation takes precedence over past
 startup failures. New queried queue items supersede older failure feedback without
 replaying it. Authentication setup links to the Agent detail page; automatic read
 recovery only refreshes observations. Ordinary input admission remains independent
-of Codex authentication. A source-open failure is shown in the conversation
-with its cause. Input-level preparation failures remain readable on reentry.
+of Codex authentication. A connection-startup source preparation failure for an
+existing session is shown in the conversation. A recorded source preparation
+failure owned by an input is explained beside that input's delivery result.
 A retained admission without a delivery result shows only admission, not active
 processing or failed delivery.
 
@@ -494,7 +500,9 @@ the draft is retained. After a communication error, read-only reconciliation
 runs automatically without issuing another save. Only an observed
 matching accepted Request ID confirms that operation; a different current choice
 is not proof that the earlier save never occurred. A post-save read failure does
-not revoke an acknowledged save. No mutation is automatically replayed.
+not revoke an acknowledged save. Codex setup returns the exact save receipt;
+the owner can read that receipt by Request ID even after another selection is
+saved. No mutation is automatically replayed.
 
 ## Connections
 

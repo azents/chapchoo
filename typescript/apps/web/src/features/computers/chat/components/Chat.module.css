@@ -82,6 +82,7 @@
   flex-direction: column;
   align-items: center;
   pointer-events: none;
+  container-type: inline-size;
 }
 .portrait {
   padding: 0;
@@ -100,15 +101,26 @@
 }
 .bubble {
   display: flex;
-  flex-direction: column;
-  align-items: center;
   justify-content: center;
   color: var(--profile-ink);
   border-radius: 1.75rem;
   margin-top: -0.0625rem;
-  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
   max-width: 100%;
+  overflow: clip;
   pointer-events: auto;
+  transition:
+    width 240ms ease-in-out,
+    height 240ms ease-in-out;
+}
+.bubbleBody {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  width: max-content;
+  max-width: calc(100cqi - 0.125rem);
 }
 .status {
   border: 0;
@@ -548,8 +560,10 @@
   }
   .bubble {
     max-width: 100%;
-    padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
     border-radius: 1.25rem;
+  }
+  .bubbleBody {
+    padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
   }
   .statusLine {
     gap: var(--mantine-spacing-xs);
@@ -583,7 +597,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar,
-  .sidebarInner {
+  .sidebarInner,
+  .bubble {
     transition: none;
   }
 }

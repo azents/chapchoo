@@ -15,6 +15,7 @@ export interface QuestionDraft {
   errors: Record<string, "required" | "invalid">;
   state: "editing" | "invalid" | "sending" | "accepted" | "rejected";
   answer?: ConversationAnswer;
+  delivery?: "accepted" | "delivered" | "rejected";
 }
 export function draftField(
   draft: QuestionDraft,

@@ -18,6 +18,18 @@ export async function readHarnessSupply(
     await call(client.getSupply.bind(client), { agentId }, token),
   );
 }
+export async function harnessSupplySaveResult(
+  client: ConversationsClient,
+  token: string | null,
+  input: { agentId: string; requestId: string },
+): Promise<SavedHarnessSupply | null> {
+  const { receipt } = await call(
+    client.supplySaveResult.bind(client),
+    input,
+    token,
+  );
+  return receipt ? decodeSavedSupply(receipt) : null;
+}
 export async function saveHarnessSupply(
   client: ConversationsClient,
   token: string | null,

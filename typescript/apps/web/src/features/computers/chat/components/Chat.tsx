@@ -23,6 +23,7 @@ import { ComputerControls } from "../../components/ComputerControls";
 import { profileStyle } from "../../profilePalette";
 import { ChatPresence } from "../ChatPresence";
 import { OlderRecordsContainer } from "../containers/OlderRecordsContainer";
+import { useActivityIndicatorSize } from "../containers/useActivityIndicatorSize";
 import { activityStatus, nativeStatus, requestErrorLabel } from "../copy";
 import { MessageEditor } from "../MessageEditor";
 import { ReturnToLatest } from "../ReturnToLatest";
@@ -87,9 +88,9 @@ function ChatActivityIndicator({
   activityLabel,
   agentName,
   buttonRef,
+  children,
   loadingLabel,
   onOpen,
-  showStatus,
   status,
   statusLoading,
   working,
@@ -98,27 +99,45 @@ function ChatActivityIndicator({
   activityLabel: string;
   agentName: string;
   buttonRef: Ref<HTMLButtonElement>;
+  children?: ReactNode;
   loadingLabel: string;
-  showStatus: boolean;
   working: boolean;
 }): ReactElement {
+  const { content, size } = useActivityIndicatorSize();
   return (
-    <button
-      className={classes.status}
-      ref={buttonRef}
-      onClick={onOpen}
-      aria-haspopup="dialog"
-      aria-label={`${agentName}${showStatus ? ` · ${status}` : ""} · ${activityLabel}`}
+    <div
+      className={`${classes.bubble} ${floatingSurfaceClassName}`}
+      data-activity-indicator
+      data-error={error || void 0}
+      style={
+        size && {
+          width: `calc(${size.width}px + 0.125rem)`,
+          height: `calc(${size.height}px + 0.125rem)`,
+        }
+      }
     >
-      <span className={classes.statusLine} data-error={error || void 0}>
-        {showStatus && !statusLoading ? (
-          <Icon name={error ? "error" : working ? "activity" : "chat"} />
-        ) : null}
-        <strong>{agentName}</strong>
-        {showStatus ? <span>{status}</span> : null}
-        {statusLoading ? <Loader size="xs" aria-label={loadingLabel} /> : null}
-      </span>
-    </button>
+      <div ref={content} className={classes.bubbleBody}>
+        <button
+          className={classes.status}
+          ref={buttonRef}
+          onClick={onOpen}
+          aria-haspopup="dialog"
+          aria-label={`${agentName}${status ? ` · ${status}` : ""} · ${activityLabel}`}
+        >
+          <span className={classes.statusLine} data-error={error || void 0}>
+            {status && !statusLoading ? (
+              <Icon name={error ? "error" : working ? "activity" : "chat"} />
+            ) : null}
+            <strong>{agentName}</strong>
+            {status ? <span>{status}</span> : null}
+            {statusLoading ? (
+              <Loader size="xs" aria-label={loadingLabel} />
+            ) : null}
+          </span>
+        </button>
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -245,16 +264,10 @@ export function Chat(props: ChatProps): ReactElement {
   const failedToOpen =
     props.conversation.read === "ready" &&
     startup?.type === "failed" &&
-    startup.reason === "sourceUnavailable";
+    startup.reason === "sourceUnavailable" &&
+    Boolean(props.conversation.region.header.native);
   const motionSource = `${agent.id}:${props.conversation.region.header.conversationId}:${props.conversation.region.header.source?.snapshotId ?? ""}`;
-  const showStatus =
-    Boolean(props.activityError) ||
-    props.statusLoading ||
-    props.activity !== "idle" ||
-    p.stale ||
-    Boolean(p.error) ||
-    agent.computer.power !== "running" ||
-    agent.computer.connector !== "connected";
+  const indicatorStatus = props.activityError?.title ?? props.status;
   return (
     <div className={classes.frame}>
       <aside
@@ -319,22 +332,17 @@ export function Chat(props: ChatProps): ReactElement {
                   className={classes.artwork}
                 />
               </button>
-              <div
-                className={`${classes.bubble} ${floatingSurfaceClassName}`}
-                data-error={Boolean(props.activityError) || void 0}
+              <ChatActivityIndicator
+                error={Boolean(props.activityError)}
+                activityLabel={c.activity}
+                agentName={agent.name}
+                buttonRef={props.focus.statusRef}
+                loadingLabel={c.loading}
+                onOpen={props.onOpen}
+                status={indicatorStatus}
+                statusLoading={!props.activityError && props.statusLoading}
+                working={working}
               >
-                <ChatActivityIndicator
-                  error={Boolean(props.activityError)}
-                  activityLabel={c.activity}
-                  agentName={agent.name}
-                  buttonRef={props.focus.statusRef}
-                  loadingLabel={c.loading}
-                  onOpen={props.onOpen}
-                  showStatus={showStatus}
-                  status={props.activityError?.title ?? props.status}
-                  statusLoading={!props.activityError && props.statusLoading}
-                  working={working}
-                />
                 {agent.computer.power === "stopped" ? (
                   <button
                     className={classes.power}
@@ -344,7 +352,7 @@ export function Chat(props: ChatProps): ReactElement {
                     {p.copy.start}
                   </button>
                 ) : null}
-              </div>
+              </ChatActivityIndicator>
               {agent.computer.power === "stopped" &&
               p.failedAction === "start" &&
               !p.confirmation ? (
@@ -353,9 +361,9 @@ export function Chat(props: ChatProps): ReactElement {
                   {p.error ? ` · ${p.error}` : null}
                 </span>
               ) : null}
-              {showStatus ? (
+              {indicatorStatus ? (
                 <span className={classes.srOnly} role="status">
-                  {props.activityError?.title ?? props.status}
+                  {indicatorStatus}
                 </span>
               ) : null}
             </div>
@@ -697,7 +705,9 @@ export function Chat(props: ChatProps): ReactElement {
                     {agent.name} · {c.codex}
                   </span>
                   <h2>{c.execution}</h2>
-                  {!props.activityError ? <p>{props.status}</p> : null}
+                  {!props.activityError && props.status ? (
+                    <p>{props.status}</p>
+                  ) : null}
                   {props.activity === "authenticationRequired" ? (
                     <Button component="a" href={detailHref} variant="default">
                       {c.authenticationSettings}

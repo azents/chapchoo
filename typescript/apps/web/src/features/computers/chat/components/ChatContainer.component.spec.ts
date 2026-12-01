@@ -405,7 +405,7 @@ for (const width of [390, 1280]) {
   });
 }
 
-for (const outcome of ["failed", "accepted"] as const) {
+for (const outcome of ["connection", "rejected", "accepted"] as const) {
   test(`actual Chat container preserves an in-flight draft until enqueue is ${outcome}`, async ({
     page,
   }) => {
@@ -419,8 +419,22 @@ for (const outcome of ["failed", "accepted"] as const) {
         sends.push(route.request().postDataJSON());
         admitted.resolve();
         await release.promise;
-        if (outcome === "failed") {
+        if (outcome === "connection") {
           await route.abort("failed");
+        } else if (outcome === "rejected") {
+          await route.fulfill({
+            status: 403,
+            json: {
+              error: superjson.serialize({
+                code: -32003,
+                message: "Sanitized",
+                data: {
+                  code: "FORBIDDEN",
+                  reason: "DOMAIN_REASON_PERMISSION_DENIED",
+                },
+              }),
+            },
+          });
         } else {
           await route.fulfill({
             contentType: "application/json",
@@ -492,8 +506,12 @@ for (const outcome of ["failed", "accepted"] as const) {
     await expect(input).toHaveText(draft);
     await input.press("Enter");
     release.resolve();
-    if (outcome === "failed") {
-      await expect(page.locator("#chat-input-error")).toBeVisible();
+    if (outcome !== "accepted") {
+      await expect(page.locator("#chat-input-error")).toHaveText(
+        outcome === "connection"
+          ? "A connection error interrupted the request."
+          : "The server rejected the request.",
+      );
       await expect(input).toHaveText(draft);
     } else {
       await expect(page.locator("#chat-input-error")).toHaveCount(0);

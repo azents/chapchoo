@@ -452,6 +452,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
           ...draft,
           state: result.delivery === "rejected" ? "rejected" : "accepted",
           answer: value,
+          delivery:
+            result.delivery === "possible" ? "accepted" : result.delivery,
         },
       }));
     } catch (error) {

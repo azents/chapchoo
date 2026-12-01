@@ -27,11 +27,18 @@ export function useSupplyContainer({
   const [submission, setSubmission] = useState<Submission>({ type: "ready" });
   const busy = useRef(false);
   const utils = trpc.useUtils();
-  const blocked =
-    submission.type === "error" && submission.error !== "rejected";
+  const receiptId =
+    submission.type === "error" && submission.error !== "rejected"
+      ? submission.requestId
+      : null;
+  const blocked = receiptId !== null;
   const query = trpc.conversations.supply.useQuery(
     { agentId },
-    { enabled: active, retry: false, refetchInterval: blocked ? 5_000 : false },
+    { enabled: active, retry: false },
+  );
+  const receipt = trpc.conversations.supplySaveResult.useQuery(
+    { agentId, requestId: receiptId ?? "" },
+    { enabled: active && blocked, retry: false, refetchInterval: 5_000 },
   );
   const mutation = trpc.conversations.saveSupply.useMutation({ retry: false });
   const saved = query.data;
@@ -39,14 +46,12 @@ export function useSupplyContainer({
   const editingLocked = unavailable || submission.type === "saving" || blocked;
   const locked = editingLocked || query.isError || query.isFetching;
   useEffect(() => {
-    if (
-      submission.type === "error" &&
-      saved?.requestId === submission.requestId
-    ) {
+    if (receiptId && receipt.data?.requestId === receiptId) {
       setDraft(null);
       setSubmission({ type: "saved" });
+      void utils.conversations.supply.invalidate({ agentId });
     }
-  }, [saved, submission]);
+  }, [agentId, receipt.data?.requestId, receiptId, utils]);
   async function save(): Promise<void> {
     if (
       busy.current ||

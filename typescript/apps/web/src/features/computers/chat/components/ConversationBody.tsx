@@ -412,6 +412,7 @@ export function ConversationQuestion({
     : controls.answerErrors?.[record.key];
   const retained = record.answer?.value ?? draft.answer;
   const completed = retained !== void 0;
+  const delivery = record.answer?.delivery ?? draft.delivery ?? "accepted";
   const disabled =
     !writable ||
     !record.responder ||
@@ -487,14 +488,8 @@ export function ConversationQuestion({
         </Text>
       ) : null}
       {completed ? (
-        <Text role="status">
-          {record.answer
-            ? copy[
-                record.answer.delivery === "possible"
-                  ? "accepted"
-                  : record.answer.delivery
-              ]
-            : copy.accepted}
+        <Text role={delivery === "rejected" ? "alert" : "status"}>
+          {copy[delivery === "possible" ? "accepted" : delivery]}
           {retained.type === "formDecline"
             ? ` · ${copy.decline}`
             : retained.type === "formCancel" ||
@@ -539,10 +534,6 @@ export function ConversationQuestion({
           {requestError.correctable
             ? copy.invalid
             : requestErrorLabel(copy, requestError.error)}
-        </Text>
-      ) : !record.answer && draft.state === "rejected" ? (
-        <Text c="red" role="alert">
-          {copy.rejected}
         </Text>
       ) : null}
     </section>
@@ -596,6 +587,10 @@ function InputResult({
   writable: boolean;
 }): ReactElement | null {
   const failed = input.observation === "failed";
+  const sourceFailed =
+    failed &&
+    input.preparation?.type === "failed" &&
+    input.preparation.reason === "sourceUnavailable";
   const action = failed ? controls.inputActions?.[input.requestId] : void 0;
   const actionBusy = action != null && action.error === void 0;
   if (!failed && !action) {
@@ -648,6 +643,11 @@ function InputResult({
             </Tooltip>
           </Group>
         </Group>
+      ) : null}
+      {sourceFailed ? (
+        <Text size="xs" c="red">
+          {copy.sourceUnavailableDetail}
+        </Text>
       ) : null}
       {action?.error ? (
         <Text size="xs" c="red" role="alert">

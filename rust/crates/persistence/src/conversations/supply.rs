@@ -83,6 +83,35 @@ macro_rules! current_supply {
 pub(super) use current_supply;
 
 impl Store {
+    pub async fn harness_supply_save_result(
+        &self,
+        actor: &SecretDigest,
+        agent_id: &str,
+        operation_id: &str,
+        now: i64,
+    ) -> Result<Option<HarnessSupplySelection>, StoreError> {
+        request_id(operation_id)?;
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        operation!(self, |connection, dialect| {
+            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            diesel::sql_query(dialect.query(
+                "SELECT * FROM agent_harness_supply_requests WHERE agent_id=? AND request_id=?",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<Text, _>(operation_id)
+            .get_result::<SupplyRow>(connection)
+            .await
+            .optional()?
+            .map(|row| {
+                Ok(HarnessSupplySelection {
+                    supply: row.supply()?,
+                    saved: Some(row.receipt()),
+                })
+            })
+            .transpose()
+        })
+    }
+
     pub async fn harness_supply(
         &self,
         actor: &SecretDigest,

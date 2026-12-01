@@ -74,6 +74,7 @@ type FixtureProps = {
     | "pagination"
     | "unread"
     | "idle"
+    | "indicatorMotion"
     | "pendingInput"
     | "inputError"
     | "queueError"
@@ -383,6 +384,7 @@ function Fixture({
   const [detailsOpened, setDetailsOpened] = useState(false);
   const [activity, setActivity] = useState<"working" | "idle">(
     mode === "idle" ||
+      mode === "indicatorMotion" ||
       mode === "inputError" ||
       mode === "queueError" ||
       mode === "queueWaiting"
@@ -879,6 +881,15 @@ function Fixture({
         onStop={() => setWorkStop("published")}
         floating={floating}
       />
+      {mode === "indicatorMotion" ? (
+        <button
+          type="button"
+          style={{ position: "fixed", right: 0, bottom: 0, zIndex: 1000 }}
+          onClick={() => setActivity(activity === "idle" ? "working" : "idle")}
+        >
+          Toggle fixture activity
+        </button>
+      ) : null}
       {mode === "pendingInput" ? (
         <button
           type="button"
@@ -1044,6 +1055,7 @@ export const ComputerRestarting: Story = {
   args: { mode: "computerRestarting" },
 };
 export const StatusRefreshing: Story = { args: { mode: "statusRefreshing" } };
+export const IndicatorMotion: Story = { args: { mode: "indicatorMotion" } };
 export const NativeFailed: Story = { args: { mode: "nativeFailed" } };
 export const AuthenticationRequired: Story = {
   args: { mode: "authenticationRequired" },

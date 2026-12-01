@@ -15,6 +15,7 @@ import {
   readConversationMessages,
 } from "@chapchoo/web-core/conversation-messages";
 import {
+  harnessSupplySaveResult,
   readHarnessSupply,
   saveHarnessSupply,
 } from "@chapchoo/web-core/conversation-supply-rpc";
@@ -190,6 +191,15 @@ export const conversationsRouter = router({
       attempt(() =>
         ctx.session.authenticated((token) =>
           readHarnessSupply(ctx.backend.conversations, token, input.agentId),
+        ),
+      ),
+    ),
+  supplySaveResult: procedure
+    .input(z.object({ agentId: id, requestId: id }).strict())
+    .query(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          harnessSupplySaveResult(ctx.backend.conversations, token, input),
         ),
       ),
     ),

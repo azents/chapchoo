@@ -406,6 +406,15 @@ export interface SaveSupplyRequest {
   supply: HarnessSupply | undefined;
 }
 
+export interface SupplySaveResultRequest {
+  agentId: string;
+  requestId: string;
+}
+
+export interface OptionalSavedSupply {
+  receipt: SavedSupply | undefined;
+}
+
 export interface InputTarget {
   notStarted?: Empty | undefined;
   snapshotId?: string | undefined;
@@ -3946,6 +3955,130 @@ export const SaveSupplyRequest: MessageFns<SaveSupplyRequest> = {
     message.expectedRequestId = object.expectedRequestId ?? undefined;
     message.supply = (object.supply !== undefined && object.supply !== null)
       ? HarnessSupply.fromPartial(object.supply)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSupplySaveResultRequest(): SupplySaveResultRequest {
+  return { agentId: "", requestId: "" };
+}
+
+export const SupplySaveResultRequest: MessageFns<SupplySaveResultRequest> = {
+  encode(message: SupplySaveResultRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.requestId !== "") {
+      writer.uint32(18).string(message.requestId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SupplySaveResultRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSupplySaveResultRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SupplySaveResultRequest>, I>>(base?: I): SupplySaveResultRequest {
+    return SupplySaveResultRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SupplySaveResultRequest>, I>>(object: I): SupplySaveResultRequest {
+    const message = createBaseSupplySaveResultRequest();
+    message.agentId = object.agentId ?? "";
+    message.requestId = object.requestId ?? "";
+    return message;
+  },
+};
+
+function createBaseOptionalSavedSupply(): OptionalSavedSupply {
+  return { receipt: undefined };
+}
+
+export const OptionalSavedSupply: MessageFns<OptionalSavedSupply> = {
+  encode(message: OptionalSavedSupply, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receipt !== undefined) {
+      SavedSupply.encode(message.receipt, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OptionalSavedSupply {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOptionalSavedSupply();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receipt = SavedSupply.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OptionalSavedSupply>, I>>(base?: I): OptionalSavedSupply {
+    return OptionalSavedSupply.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OptionalSavedSupply>, I>>(object: I): OptionalSavedSupply {
+    const message = createBaseOptionalSavedSupply();
+    message.receipt = (object.receipt !== undefined && object.receipt !== null)
+      ? SavedSupply.fromPartial(object.receipt)
       : undefined;
     return message;
   },
@@ -12998,6 +13131,16 @@ export const ConversationsService = {
     responseSerialize: (value: SavedSupply): Buffer => Buffer.from(SavedSupply.encode(value).finish()),
     responseDeserialize: (value: Buffer): SavedSupply => SavedSupply.decode(value),
   },
+  supplySaveResult: {
+    path: "/chapchoo.conversations.Conversations/SupplySaveResult" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SupplySaveResultRequest): Buffer =>
+      Buffer.from(SupplySaveResultRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SupplySaveResultRequest => SupplySaveResultRequest.decode(value),
+    responseSerialize: (value: OptionalSavedSupply): Buffer => Buffer.from(OptionalSavedSupply.encode(value).finish()),
+    responseDeserialize: (value: Buffer): OptionalSavedSupply => OptionalSavedSupply.decode(value),
+  },
   model: {
     path: "/chapchoo.conversations.Conversations/Model" as const,
     requestStream: false as const,
@@ -13209,6 +13352,7 @@ export interface ConversationsServer extends UntypedServiceImplementation {
   systemPrompt: handleUnaryCall<OwnerConversationRequest, CurrentSystemPrompt>;
   getSupply: handleUnaryCall<OwnerConversationRequest, SavedSupply>;
   saveSupply: handleUnaryCall<SaveSupplyRequest, SavedSupply>;
+  supplySaveResult: handleUnaryCall<SupplySaveResultRequest, OptionalSavedSupply>;
   model: handleUnaryCall<OwnerConversationRequest, OwnerConversationModel>;
   saveModel: handleUnaryCall<OwnerModelSave, ModelSaveReceipt>;
   modelSaveResult: handleUnaryCall<OwnerModelSaveResult, OptionalModelSaveReceipt>;
@@ -13293,6 +13437,21 @@ export interface ConversationsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SavedSupply) => void,
+  ): ClientUnaryCall;
+  supplySaveResult(
+    request: SupplySaveResultRequest,
+    callback: (error: ServiceError | null, response: OptionalSavedSupply) => void,
+  ): ClientUnaryCall;
+  supplySaveResult(
+    request: SupplySaveResultRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: OptionalSavedSupply) => void,
+  ): ClientUnaryCall;
+  supplySaveResult(
+    request: SupplySaveResultRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: OptionalSavedSupply) => void,
   ): ClientUnaryCall;
   model(
     request: OwnerConversationRequest,

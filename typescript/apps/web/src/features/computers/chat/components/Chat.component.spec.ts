@@ -190,7 +190,97 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("Activity Indicator changes size immediately with reduced motion", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(
+    "/iframe.html?id=chat-conversation--indicator-motion&viewMode=story",
+  );
+  const chip = page.locator("[data-activity-indicator]");
+  await expect(chip.getByRole("button")).toHaveText("코기");
+  await expect(chip).toHaveAttribute("style", /width:/);
+  const previous = await chip.getAttribute("style");
+  await page.getByRole("button", { name: "Toggle fixture activity" }).click();
+  await expect(chip.getByRole("button")).toContainText("생각 중");
+  await expect.poll(() => chip.getAttribute("style")).not.toBe(previous);
+  await expect(chip).toHaveCSS("transition-duration", "0s");
+});
+
 for (const width of [390, 1280]) {
+  test(`Activity Indicator stays centered as its label appears and clears at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(
+      "/iframe.html?id=chat-conversation--indicator-motion&viewMode=story",
+    );
+    const chip = page.locator("[data-activity-indicator]");
+    const toggle = page.getByRole("button", {
+      name: "Toggle fixture activity",
+    });
+    await expect(chip.getByRole("button")).toHaveText("코기");
+    await expect(chip).toHaveAttribute("style", /width:/);
+    const transition = () =>
+      chip.evaluate(
+        (node) =>
+          new Promise<{
+            start: number;
+            middle: number;
+            end: number;
+            drift: number;
+          }>((resolve) => {
+            const initial = node.getBoundingClientRect();
+            node.addEventListener("transitionrun", function capture(event) {
+              if (
+                !(event instanceof TransitionEvent) ||
+                event.propertyName !== "width"
+              ) {
+                return;
+              }
+              node.removeEventListener("transitionrun", capture);
+              const animation = node
+                .getAnimations()
+                .find(
+                  (entry) =>
+                    entry instanceof CSSTransition &&
+                    entry.transitionProperty === "width",
+                );
+              if (!animation) {
+                throw new Error("Missing width transition");
+              }
+              animation.pause();
+              animation.currentTime = 120;
+              const middle = node.getBoundingClientRect();
+              animation.finish();
+              const end = node.getBoundingClientRect();
+              resolve({
+                start: initial.width,
+                middle: middle.width,
+                end: end.width,
+                drift: Math.abs(
+                  middle.x + middle.width / 2 - initial.x - initial.width / 2,
+                ),
+              });
+            });
+          }),
+      );
+    const expand = transition();
+    await toggle.click();
+    const expanded = await expand;
+    expect(expanded.start).toBeLessThan(expanded.middle);
+    expect(expanded.middle).toBeLessThan(expanded.end);
+    expect(expanded.drift).toBeLessThan(1);
+    await expect(chip.getByRole("button")).toContainText("생각 중");
+    const shrink = transition();
+    await toggle.click();
+    const shrunk = await shrink;
+    expect(shrunk.start).toBeGreaterThan(shrunk.middle);
+    expect(shrunk.middle).toBeGreaterThan(shrunk.end);
+    expect(shrunk.drift).toBeLessThan(1);
+    await expect(chip.getByRole("button")).toHaveText("코기");
+  });
+
   test(`queued message becomes a normal receipt without changing bubble geometry at ${width}`, async ({
     page,
   }) => {

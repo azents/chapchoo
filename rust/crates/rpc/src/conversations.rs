@@ -556,27 +556,39 @@ impl Conversations for ConversationServices {
         self.admit()?;
         let actor = actor(&request)?;
         let value = request.into_inner();
-        self.conversation
-            .save_supply(
-                &actor,
-                &SaveHarnessSupply {
-                    agent_id: value.agent_id.clone(),
-                    request_id: value.request_id,
-                    expected_request_id: value.expected_request_id,
-                    supply: supply(value.supply)?,
-                },
-                now()?,
-            )
-            .await
-            .map_err(status)?;
+        let draft = SaveHarnessSupply {
+            agent_id: value.agent_id,
+            request_id: value.request_id,
+            expected_request_id: value.expected_request_id,
+            supply: supply(value.supply)?,
+        };
         let saved = self
             .conversation
-            .saved_supply(&actor, &value.agent_id, now()?)
+            .save_supply(&actor, &draft, now()?)
             .await
             .map_err(status)?;
         Ok(Response::new(wire::SavedSupply {
-            supply: Some(wire_supply(saved.supply)),
-            request_id: saved.saved.map(|saved| saved.request_id),
+            supply: Some(wire_supply(draft.supply)),
+            request_id: Some(saved.request_id),
+        }))
+    }
+    async fn supply_save_result(
+        &self,
+        request: Request<wire::SupplySaveResultRequest>,
+    ) -> Result<Response<wire::OptionalSavedSupply>, Status> {
+        self.admit()?;
+        let actor = actor(&request)?;
+        let value = request.into_inner();
+        let saved = self
+            .conversation
+            .supply_save_result(&actor, &value.agent_id, &value.request_id, now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(wire::OptionalSavedSupply {
+            receipt: saved.map(|saved| wire::SavedSupply {
+                supply: Some(wire_supply(saved.supply)),
+                request_id: saved.saved.map(|receipt| receipt.request_id),
+            }),
         }))
     }
     async fn stop(

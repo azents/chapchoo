@@ -159,7 +159,7 @@ const en: ChatCopy = {
   sourceUnavailable: "{harness} conversation could not be opened",
   retirementUnknown: "Could not prepare the {harness} conversation",
   sourceUnavailableDetail:
-    "Codex could not load the saved session for this conversation.",
+    "Codex could not prepare the data needed to continue this conversation.",
   authenticationSettings: "Codex authentication settings",
   stop: "Stop work",
   empty: "What shall we work on today?",
@@ -275,7 +275,7 @@ const ko: ChatCopy = {
   sourceUnavailable: "{harness} 대화를 열지 못했습니다",
   retirementUnknown: "{harness} 대화를 준비하지 못했습니다",
   sourceUnavailableDetail:
-    "Codex가 이 대화의 저장된 세션을 불러오지 못했습니다.",
+    "Codex가 이 대화를 이어가는 데 필요한 데이터를 준비하지 못했습니다.",
   authenticationSettings: "Codex 인증 설정",
   stop: "작업 중지",
   empty: "오늘은 어떤 일을 함께 해볼까요?",
@@ -394,7 +394,7 @@ const ja: ChatCopy = {
   sourceUnavailable: "{harness}の会話を開けませんでした",
   retirementUnknown: "{harness}の会話を準備できませんでした",
   sourceUnavailableDetail:
-    "Codexがこの会話の保存済みセッションを読み込めませんでした。",
+    "Codexがこの会話の続行に必要なデータを準備できませんでした。",
   authenticationSettings: "Codex認証の設定",
   stop: "作業を停止",
   empty: "今日は何を一緒にしましょうか？",
@@ -514,7 +514,7 @@ const fr: ChatCopy = {
   sourceUnavailable: "Impossible d’ouvrir la conversation {harness}",
   retirementUnknown: "Impossible de préparer la conversation {harness}",
   sourceUnavailableDetail:
-    "Codex n’a pas pu charger la session enregistrée de cette conversation.",
+    "Codex n’a pas pu préparer les données nécessaires pour reprendre cette conversation.",
   authenticationSettings: "Configurer l’authentification Codex",
   stop: "Arrêter le travail",
   empty: "Sur quoi allons-nous travailler aujourd’hui ?",

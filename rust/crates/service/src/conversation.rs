@@ -154,6 +154,18 @@ impl ConversationService {
     ) -> Result<chapchoo_persistence::HarnessSupplySelection, ServiceError> {
         Ok(self.store.harness_supply(actor, agent, now).await?)
     }
+    pub async fn supply_save_result(
+        &self,
+        actor: &chapchoo_crypto::SecretDigest,
+        agent: &str,
+        operation_id: &str,
+        now: i64,
+    ) -> Result<Option<chapchoo_persistence::HarnessSupplySelection>, ServiceError> {
+        Ok(self
+            .store
+            .harness_supply_save_result(actor, agent, operation_id, now)
+            .await?)
+    }
     pub async fn save_supply(
         &self,
         actor: &chapchoo_crypto::SecretDigest,

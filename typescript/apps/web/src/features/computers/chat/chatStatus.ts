@@ -121,6 +121,9 @@ export function chatStatus({
       refreshing: !progress,
     };
   }
+  if (foreground === "idle") {
+    return { label: "", refreshing };
+  }
   if (foreground !== "unavailable") {
     return { label: activityLabel(foreground), refreshing };
   }
