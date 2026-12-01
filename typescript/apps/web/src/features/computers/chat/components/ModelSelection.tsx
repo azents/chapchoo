@@ -296,6 +296,7 @@ export function useModelSelection(
         ? requestErrorLabel(chatCopy(locale), saving.error)
         : void 0,
     error: query.isError || (edit !== null && !stillCurrent),
+    readFailed: query.isError,
     loading: query.isPending && query.isFetching,
     canSave,
     tuning,
@@ -355,25 +356,39 @@ export function ModelSelectionEntry({
   const permission = kind === "permission";
   const value = permission ? controls.permissionLabel : controls.current?.label;
   return (
-    <Button
-      variant="default"
-      fullWidth
-      ref={buttonRef}
-      onClick={permission ? controls.editPermission : controls.edit}
-      disabled={permission ? !controls.canEditPermission : !controls.canEdit}
-      justify="space-between"
-      rightSection={
-        value ? (
-          <Text size="sm" c="dimmed">
-            {value}
+    <Stack gap="xs">
+      <Button
+        variant="default"
+        fullWidth
+        ref={buttonRef}
+        onClick={permission ? controls.editPermission : controls.edit}
+        disabled={permission ? !controls.canEditPermission : !controls.canEdit}
+        justify="space-between"
+        rightSection={
+          value ? (
+            <Text size="sm" c="dimmed">
+              {value}
+            </Text>
+          ) : (
+            void 0
+          )
+        }
+      >
+        {permission ? copy.permission : copy.model}
+      </Button>
+      {controls.readFailed ? (
+        <Group gap="xs" role="alert">
+          <Text size="sm" c="red">
+            {permission ? copy.permissionReadError : copy.unavailable}
           </Text>
-        ) : (
-          void 0
-        )
-      }
-    >
-      {permission ? copy.permission : copy.model}
-    </Button>
+          {!permission ? (
+            <Button size="xs" variant="subtle" onClick={controls.refresh}>
+              {copy.refresh}
+            </Button>
+          ) : null}
+        </Group>
+      ) : null}
+    </Stack>
   );
 }
 
@@ -397,8 +412,8 @@ export function ModelSelectionPage({
         </Text>
       ) : controls.error || !controls.choices ? (
         <Group justify="space-between">
-          <Text size="sm">
-            {permission ? copy.permissionUnavailable : copy.unavailable}
+          <Text size="sm" role="alert">
+            {permission ? copy.permissionReadError : copy.unavailable}
           </Text>
           <Button size="xs" variant="subtle" onClick={controls.refresh}>
             {copy.refresh}

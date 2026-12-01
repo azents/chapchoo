@@ -248,9 +248,11 @@ export function Chat(props: ChatProps): ReactElement {
     return (
       <PageFailure
         title={p.copy.agents}
-        message={p.copy.accessUnavailable}
+        message={
+          p.access === "signedOut" ? c.signInRequired : c.identityReadError
+        }
         appearance={p.appearance}
-        retryLabel={p.access === "signedOut" ? p.copy.signIn : p.copy.retry}
+        retryLabel={p.access === "signedOut" ? p.copy.signIn : p.copy.retryRead}
         onRetry={p.onRefresh}
       />
     );
@@ -671,7 +673,9 @@ export function Chat(props: ChatProps): ReactElement {
                     ) : null
                   }
                   permission={
-                    selection && selection.permissionChoices.length > 0 ? (
+                    selection &&
+                    (selection.permissionChoices.length > 0 ||
+                      selection.readFailed) ? (
                       <ModelSelectionEntry
                         controls={selection}
                         kind="permission"

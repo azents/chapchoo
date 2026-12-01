@@ -101,6 +101,29 @@ export function conversationApi(
     stopResult: (value) => call(client.stopResult.bind(client), value, token),
   };
 }
+export async function readConversationInputTarget(
+  client: Wire.ConversationsClient,
+  token: string,
+  agentId: string,
+): Promise<ConversationRegion> {
+  const { conversation } = await call(
+    client.inputTarget.bind(client),
+    { agentId },
+    token,
+  );
+  return {
+    header: conversationHeader(agentId, {
+      conversation,
+      observedNative: undefined,
+      startup: undefined,
+      work: undefined,
+      waitingForInput: false,
+      codexLaunchFailure: CodexLaunchFailure.CODEX_LAUNCH_FAILURE_UNSPECIFIED,
+    }),
+    records: [],
+    renderedAt: Date.now(),
+  };
+}
 export function conversationHeader(
   agentId: string,
   value: Wire.OwnerConversation,

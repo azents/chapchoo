@@ -386,6 +386,9 @@ the normal Agent/message hint, editor behavior and acceptance-only draft clear.
 The composer stays editable when conversation reads or Computer observations
 fail and when Codex authentication is absent. The server verifies account,
 private ownership, Team, deletion and exact conversation/source on submission.
+If the initial activity read fails, the server-rendered Chat reads only the
+persisted input target. This path neither reads native Work nor grants native
+authority and does not guess an input target when its own read fails.
 The browser does not silently retarget a draft to a conversation different from
 the displayed transcript. Queue admission is not native progress. Native
 answers and current-work Stop retain their own running/connected exact-target

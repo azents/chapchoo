@@ -21,6 +21,8 @@ export interface ChatCopy {
   settings: string;
   close: string;
   message: string;
+  signInRequired: string;
+  identityReadError: string;
   connectionError: string;
   serverRequestError: string;
   requestRejected: string;
@@ -125,6 +127,8 @@ const en: ChatCopy = {
   close: "Close",
   message: "Message",
   connectionError: "A connection error interrupted the request.",
+  signInRequired: "Sign in to open this conversation.",
+  identityReadError: "Could not load your sign-in information.",
   serverRequestError:
     "The server encountered an error while processing the request.",
   requestRejected: "The server rejected the request.",
@@ -243,6 +247,8 @@ const ko: ChatCopy = {
   close: "닫기",
   message: "메시지",
   connectionError: "요청을 보내는 중 연결 오류가 발생했습니다.",
+  signInRequired: "대화를 열려면 로그인해 주세요.",
+  identityReadError: "로그인 정보를 불러오지 못했습니다.",
   serverRequestError: "서버에서 요청을 처리하는 중 오류가 발생했습니다.",
   requestRejected: "서버가 요청을 거절했습니다.",
   you: "나",
@@ -359,6 +365,8 @@ const ja: ChatCopy = {
   close: "閉じる",
   message: "メッセージ",
   connectionError: "リクエストの送信中に接続エラーが発生しました。",
+  signInRequired: "会話を開くにはログインしてください。",
+  identityReadError: "ログイン情報を読み込めませんでした。",
   serverRequestError: "サーバーでリクエストの処理中にエラーが発生しました。",
   requestRejected: "サーバーがリクエストを拒否しました。",
   you: "あなた",
@@ -478,6 +486,8 @@ const fr: ChatCopy = {
   close: "Fermer",
   message: "Message",
   connectionError: "Erreur de connexion lors de l’envoi de la demande.",
+  signInRequired: "Connectez-vous pour ouvrir cette conversation.",
+  identityReadError: "Impossible de charger vos informations de connexion.",
   serverRequestError:
     "Le serveur a rencontré une erreur en traitant la demande.",
   requestRejected: "Le serveur a refusé la demande.",

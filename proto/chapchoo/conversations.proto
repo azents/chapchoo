@@ -4,6 +4,8 @@ import "google/protobuf/empty.proto";
 // Every owner request rechecks private Agent ownership and current Team admission.
 service Conversations {
   rpc Current(OwnerConversationRequest) returns (OwnerConversation);
+  // Read the persisted input target independently of native activity and Work.
+  rpc InputTarget(OwnerConversationRequest) returns (CurrentCaptureState);
   rpc SystemPrompt(OwnerConversationRequest) returns (CurrentSystemPrompt);
   rpc GetSupply(OwnerConversationRequest) returns (SavedSupply);
   rpc SaveSupply(SaveSupplyRequest) returns (SavedSupply);

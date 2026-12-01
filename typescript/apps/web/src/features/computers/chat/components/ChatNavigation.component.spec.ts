@@ -32,9 +32,7 @@ for (const width of [390, 1440]) {
       )
       .toBe(0);
     const material = await unread.evaluate((node) => {
-      const status = document.querySelector(
-        'header button[aria-haspopup="dialog"][aria-label*=" · "]',
-      )?.parentElement;
+      const status = document.querySelector("[data-activity-indicator]");
       if (!status) {
         throw new Error("Missing status summary");
       }

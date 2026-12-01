@@ -327,6 +327,32 @@ impl Conversations for ConversationServices {
     ) -> Result<Response<wire::OwnerInputStatus>, Status> {
         input::result(self, request).await
     }
+    async fn input_target(
+        &self,
+        request: Request<wire::OwnerConversationRequest>,
+    ) -> Result<Response<wire::CurrentCaptureState>, Status> {
+        self.admit()?;
+        let actor = actor(&request)?;
+        let value = request.into_inner();
+        let current = self
+            .conversation
+            .owner_conversation(&actor, &value.agent_id, now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(wire::CurrentCaptureState {
+            conversation: current.map(|current| wire::CaptureState {
+                conversation_id: current.id,
+                status: match current.source {
+                    ConversationSource::NotStarted => wire::CaptureStatus::NotStarted,
+                    ConversationSource::Loading { .. } => wire::CaptureStatus::Loading,
+                    ConversationSource::Ready { .. } => wire::CaptureStatus::Ready,
+                } as i32,
+                snapshot_id: current.source.snapshot().map(|value| value.as_str().into()),
+                native_session_id: None,
+                position: None,
+            }),
+        }))
+    }
     async fn current(
         &self,
         request: Request<wire::OwnerConversationRequest>,

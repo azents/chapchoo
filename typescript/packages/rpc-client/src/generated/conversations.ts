@@ -13102,6 +13102,17 @@ export const ConversationsService = {
     responseSerialize: (value: OwnerConversation): Buffer => Buffer.from(OwnerConversation.encode(value).finish()),
     responseDeserialize: (value: Buffer): OwnerConversation => OwnerConversation.decode(value),
   },
+  /** Read the persisted input target independently of native activity and Work. */
+  inputTarget: {
+    path: "/chapchoo.conversations.Conversations/InputTarget" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: OwnerConversationRequest): Buffer =>
+      Buffer.from(OwnerConversationRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): OwnerConversationRequest => OwnerConversationRequest.decode(value),
+    responseSerialize: (value: CurrentCaptureState): Buffer => Buffer.from(CurrentCaptureState.encode(value).finish()),
+    responseDeserialize: (value: Buffer): CurrentCaptureState => CurrentCaptureState.decode(value),
+  },
   systemPrompt: {
     path: "/chapchoo.conversations.Conversations/SystemPrompt" as const,
     requestStream: false as const,
@@ -13349,6 +13360,8 @@ export const ConversationsService = {
 
 export interface ConversationsServer extends UntypedServiceImplementation {
   current: handleUnaryCall<OwnerConversationRequest, OwnerConversation>;
+  /** Read the persisted input target independently of native activity and Work. */
+  inputTarget: handleUnaryCall<OwnerConversationRequest, CurrentCaptureState>;
   systemPrompt: handleUnaryCall<OwnerConversationRequest, CurrentSystemPrompt>;
   getSupply: handleUnaryCall<OwnerConversationRequest, SavedSupply>;
   saveSupply: handleUnaryCall<SaveSupplyRequest, SavedSupply>;
@@ -13392,6 +13405,22 @@ export interface ConversationsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: OwnerConversation) => void,
+  ): ClientUnaryCall;
+  /** Read the persisted input target independently of native activity and Work. */
+  inputTarget(
+    request: OwnerConversationRequest,
+    callback: (error: ServiceError | null, response: CurrentCaptureState) => void,
+  ): ClientUnaryCall;
+  inputTarget(
+    request: OwnerConversationRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: CurrentCaptureState) => void,
+  ): ClientUnaryCall;
+  inputTarget(
+    request: OwnerConversationRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: CurrentCaptureState) => void,
   ): ClientUnaryCall;
   systemPrompt(
     request: OwnerConversationRequest,

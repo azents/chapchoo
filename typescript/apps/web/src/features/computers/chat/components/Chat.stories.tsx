@@ -334,6 +334,7 @@ function Fixture({
     locked: false,
     saving: { state: "idle" },
     saveError: void 0,
+    readFailed: false,
     error: false,
     loading: false,
     canSave:

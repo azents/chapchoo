@@ -268,6 +268,19 @@ pub(super) async fn exercise(
         header.codex_launch_failure,
         c::CodexLaunchFailure::ExecutableMissing as i32
     );
+    let target = owner
+        .input_target(authenticated(
+            c::OwnerConversationRequest {
+                agent_id: context.agent.id.clone(),
+            },
+            context.user_key,
+        )?)
+        .await?
+        .into_inner()
+        .conversation
+        .ok_or("Accepted input has a persisted conversation target")?;
+    assert_eq!(target.conversation_id, conversation);
+    assert!(target.native_session_id.is_none());
     let status = owner
         .input_result(authenticated(
             c::OwnerInputResultRequest {
