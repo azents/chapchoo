@@ -74,6 +74,7 @@ type FixtureProps = {
     | "pagination"
     | "unread"
     | "idle"
+    | "indicatorMotion"
     | "pendingInput"
     | "inputError"
     | "queueError"
@@ -332,6 +333,8 @@ function Fixture({
     busy: false,
     locked: false,
     saving: { state: "idle" },
+    saveError: void 0,
+    readFailed: false,
     error: false,
     loading: false,
     canSave:
@@ -374,7 +377,6 @@ function Fixture({
       }
       setPicker(void 0);
     },
-    check: () => {},
     refresh: () => {},
   };
   const [historyOpened, setHistoryOpened] = useState(false);
@@ -383,6 +385,7 @@ function Fixture({
   const [detailsOpened, setDetailsOpened] = useState(false);
   const [activity, setActivity] = useState<"working" | "idle">(
     mode === "idle" ||
+      mode === "indicatorMotion" ||
       mode === "inputError" ||
       mode === "queueError" ||
       mode === "queueWaiting"
@@ -390,6 +393,8 @@ function Fixture({
       : "working",
   );
   const [workStop, setWorkStop] = useState<"idle" | "published">("idle");
+  const [computerProgress, setComputerProgress] = useState(false);
+  const [waitingForInput, setWaitingForInput] = useState(false);
   const [failedDeleted, setFailedDeleted] = useState(false);
   const [retrySubmitted, setRetrySubmitted] = useState(false);
   const [nativeRecorded, setNativeRecorded] = useState(false);
@@ -472,7 +477,7 @@ function Fixture({
     onCancelProfile: () => {},
     stale,
     pending: false,
-    error: mode === "startError" ? c.lostSubmission : null,
+    error: mode === "startError" ? copy.connectionError : null,
     failedAction: mode === "startError" ? "start" : void 0,
     confirmation: actions.confirmation?.action ?? null,
     onAction: (action) => actions.select(action, agent.computer.requestId),
@@ -549,8 +554,12 @@ function Fixture({
         : void 0,
     computerCopy: c,
     activityLabel: (value) => activityStatus(copy, value),
-    progress: activity === "working" ? { kind: "thinking" } : void 0,
+    progress:
+      activity === "working"
+        ? { kind: computerProgress ? "computer" : "thinking" }
+        : void 0,
     progressLabel: (value) => chatProgressStatus(copy, value),
+    waitingForInput: activity === "working" && waitingForInput,
   });
   function readOlderMessages(): void {
     floating.preserveHistory();
@@ -812,7 +821,7 @@ function Fixture({
         }}
         input={input}
         enqueuePending={false}
-        inputError={mode === "inputError" ? copy.enqueueFailed : void 0}
+        inputError={mode === "inputError" ? copy.connectionError : void 0}
         activity={mode === "readerError" ? "unavailable" : displayedActivity}
         writable={writable}
         nativeWritable={nativeWritable}
@@ -822,6 +831,7 @@ function Fixture({
         sendable={writable && Boolean(input.trim())}
         status={presentation.label}
         statusLoading={presentation.refreshing}
+        statusWorking={presentation.working}
         activityError={
           presentation.issue
             ? {
@@ -879,6 +889,30 @@ function Fixture({
         onStop={() => setWorkStop("published")}
         floating={floating}
       />
+      {mode === "indicatorMotion" ? (
+        <div style={{ position: "fixed", right: 0, bottom: 0, zIndex: 1000 }}>
+          <button
+            type="button"
+            onClick={() => setComputerProgress(!computerProgress)}
+          >
+            Change fixture progress
+          </button>
+          <button
+            type="button"
+            onClick={() => setWaitingForInput(!waitingForInput)}
+          >
+            Toggle fixture input wait
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setActivity(activity === "idle" ? "working" : "idle")
+            }
+          >
+            Toggle fixture activity
+          </button>
+        </div>
+      ) : null}
       {mode === "pendingInput" ? (
         <button
           type="button"
@@ -1044,6 +1078,7 @@ export const ComputerRestarting: Story = {
   args: { mode: "computerRestarting" },
 };
 export const StatusRefreshing: Story = { args: { mode: "statusRefreshing" } };
+export const IndicatorMotion: Story = { args: { mode: "indicatorMotion" } };
 export const NativeFailed: Story = { args: { mode: "nativeFailed" } };
 export const AuthenticationRequired: Story = {
   args: { mode: "authenticationRequired" },

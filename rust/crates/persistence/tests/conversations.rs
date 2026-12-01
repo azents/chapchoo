@@ -595,6 +595,30 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
         )
         .await?;
     store.save_harness_supply(&owner, &saved, f.now).await?;
+    let historical = store
+        .harness_supply_save_result(&owner, &f.agent.id, "existing-supply", f.now)
+        .await?
+        .ok_or("Superseded supply receipt must survive")?;
+    assert_eq!(historical.supply, saved.supply);
+    assert_eq!(
+        historical
+            .saved
+            .map(|receipt| receipt.request_id)
+            .as_deref(),
+        Some("existing-supply")
+    );
+    assert!(
+        store
+            .harness_supply_save_result(&owner, &f.agent.id, "not-saved", f.now)
+            .await?
+            .is_none()
+    );
+    assert!(matches!(
+        store
+            .harness_supply_save_result(&other, &f.agent.id, "existing-supply", f.now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
     assert_eq!(
         store
             .harness_supply(&owner, &f.agent.id, f.now)

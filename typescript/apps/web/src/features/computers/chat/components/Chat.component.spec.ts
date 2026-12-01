@@ -190,7 +190,217 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("Activity Indicator changes size immediately with reduced motion", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(
+    "/iframe.html?id=chat-conversation--indicator-motion&viewMode=story",
+  );
+  const chip = page.locator("[data-activity-indicator]");
+  await expect(chip.getByRole("button")).toHaveText("코기");
+  await expect(chip).toHaveAttribute("style", /width:/);
+  const previous = await chip.getAttribute("style");
+  await page.getByRole("button", { name: "Toggle fixture activity" }).click();
+  await expect(chip.getByRole("button")).toContainText("생각 중");
+  await expect.poll(() => chip.getAttribute("style")).not.toBe(previous);
+  await expect(chip).toHaveCSS("transition-duration", "0s");
+  await expect(chip).toHaveCSS("animation-name", "none");
+  await expect(chip).toHaveCSS("transform", "none");
+});
+
+test("Activity Indicator pulses only during current work", async ({ page }) => {
+  await page.goto(
+    "/iframe.html?id=chat-conversation--indicator-motion&viewMode=story",
+  );
+  const chip = page.locator("[data-activity-indicator]");
+  const toggle = page.getByRole("button", { name: "Toggle fixture activity" });
+  const wait = page.getByRole("button", { name: "Toggle fixture input wait" });
+  const baseShadow = await chip.evaluate(
+    (node) => getComputedStyle(node).boxShadow,
+  );
+  await expect(chip).toHaveCSS("animation-name", "none");
+  await toggle.click();
+  await expect(chip.getByRole("button")).toContainText("생각 중");
+  await expect(chip).toHaveCSS("animation-duration", "4.4s");
+  await expect
+    .poll(() =>
+      chip.evaluate((node) =>
+        node
+          .getAnimations()
+          .some((animation) => animation instanceof CSSAnimation),
+      ),
+    )
+    .toBe(true);
+
+  await wait.click();
+  await expect(chip.getByRole("button")).not.toContainText("생각 중");
+  await expect(chip).toHaveCSS("animation-name", "none");
+  await expect(chip).toHaveCSS("box-shadow", baseShadow);
+  await wait.click();
+  await expect(chip).toHaveCSS("animation-duration", "4.4s");
+  await toggle.click();
+  await expect(chip.getByRole("button")).toHaveText("코기");
+  await expect(chip).toHaveCSS("animation-name", "none");
+});
+
 for (const width of [390, 1280]) {
+  test(`Activity Indicator stays centered as its label appears and clears at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(
+      "/iframe.html?id=chat-conversation--indicator-motion&viewMode=story",
+    );
+    const chip = page.locator("[data-activity-indicator]");
+    const toggle = page.getByRole("button", {
+      name: "Toggle fixture activity",
+    });
+    await expect(chip.getByRole("button")).toHaveText("코기");
+    await expect(chip).toHaveAttribute("style", /width:/);
+    await chip.getByRole("button").evaluate(async (button) => {
+      const style = getComputedStyle(button);
+      await document.fonts.load(
+        `${style.fontSize} ${style.fontFamily}`,
+        "코기 생각 중 컴퓨터 사용 중",
+      );
+      await document.fonts.ready;
+    });
+    const transition = () =>
+      chip.evaluate(
+        (node) =>
+          new Promise<{
+            start: number;
+            middle: number;
+            end: number;
+            drift: number;
+            middleShadow: string;
+          }>((resolve, reject) => {
+            node.addEventListener("transitionrun", function capture(event) {
+              if (
+                !(event instanceof TransitionEvent) ||
+                event.propertyName !== "width"
+              ) {
+                return;
+              }
+              node.removeEventListener("transitionrun", capture);
+              const animation = node
+                .getAnimations()
+                .find(
+                  (entry) =>
+                    entry instanceof CSSTransition &&
+                    entry.transitionProperty === "width",
+                );
+              if (!animation) {
+                reject(new Error("Missing width transition"));
+                return;
+              }
+              animation.pause();
+              void animation.ready
+                .then(() => {
+                  animation.currentTime = 0;
+                  const initial = node.getBoundingClientRect();
+                  animation.currentTime = 120;
+                  const middle = node.getBoundingClientRect();
+                  const middleShadow = getComputedStyle(node).boxShadow;
+                  animation.finish();
+                  const end = node.getBoundingClientRect();
+                  resolve({
+                    start: initial.width,
+                    middle: middle.width,
+                    end: end.width,
+                    drift: Math.abs(
+                      middle.x +
+                        middle.width / 2 -
+                        initial.x -
+                        initial.width / 2,
+                    ),
+                    middleShadow,
+                  });
+                })
+                .catch(reject);
+            });
+          }),
+      );
+    const expand = transition();
+    await toggle.click();
+    const expanded = await expand;
+    expect(expanded.start).toBeLessThan(expanded.middle);
+    expect(expanded.middle).toBeLessThan(expanded.end);
+    expect(expanded.drift).toBeLessThan(1);
+    await expect(chip.getByRole("button")).toContainText("생각 중");
+    const shrink = transition();
+    await toggle.click();
+    const shrunk = await shrink;
+    expect(shrunk.start).toBeGreaterThan(shrunk.middle);
+    expect(shrunk.middle).toBeGreaterThan(shrunk.end);
+    expect(shrunk.drift).toBeLessThan(1);
+    await expect(chip.getByRole("button")).toHaveText("코기");
+
+    await toggle.click();
+    await expect(chip.getByRole("button")).toContainText("생각 중");
+    const heldPulse = await chip.evaluateHandle(async (node) => {
+      const pulse = node
+        .getAnimations()
+        .find((animation) => animation instanceof CSSAnimation);
+      if (!pulse) {
+        throw new Error("Missing activity pulse");
+      }
+      pulse.pause();
+      await pulse.ready;
+      await Promise.all(
+        node
+          .getAnimations()
+          .filter((animation) => animation instanceof CSSTransition)
+          .map((animation) => animation.finished),
+      );
+      return pulse;
+    });
+    const shadowAt = (phase: number) =>
+      chip.evaluate(
+        (node, { pulse, phase }) => {
+          pulse.currentTime = 280 + phase * 4400;
+          return getComputedStyle(node).boxShadow;
+        },
+        { pulse: heldPulse, phase },
+      );
+    const restingShadow = await shadowAt(0);
+    const glowingShadow = await shadowAt(0.24);
+    expect(glowingShadow).not.toBe(restingShadow);
+    const workingWidth = await chip.evaluate(
+      (node) => getComputedStyle(node).width,
+    );
+    const progress = page.getByRole("button", {
+      name: "Change fixture progress",
+    });
+    const growing = transition();
+    await progress.click();
+    const grown = await growing;
+    expect(grown.start).toBeLessThan(grown.middle);
+    expect(grown.middle).toBeLessThan(grown.end);
+    expect(grown.drift).toBeLessThan(1);
+    expect(grown.middleShadow).toBe(glowingShadow);
+    await expect(chip.getByRole("button")).toContainText("컴퓨터 사용 중");
+    expect(
+      await chip.evaluate(
+        (node, pulse) => node.getAnimations().includes(pulse),
+        heldPulse,
+      ),
+    ).toBe(true);
+
+    await progress.click();
+    await expect(chip.getByRole("button")).toContainText("생각 중");
+    await expect(chip).toHaveCSS("width", workingWidth);
+    await expect(chip).toHaveCSS("box-shadow", glowingShadow);
+    expect(
+      await chip.evaluate(
+        (node, pulse) => node.getAnimations().includes(pulse),
+        heldPulse,
+      ),
+    ).toBe(true);
+    await heldPulse.dispose();
+  });
+
   test(`queued message becomes a normal receipt without changing bubble geometry at ${width}`, async ({
     page,
   }) => {
@@ -451,7 +661,9 @@ test("failed Start is visible without opening activity", async ({ page }) => {
   await page.goto(
     "/iframe.html?id=chat-conversation--failed-start&viewMode=story",
   );
-  await expect(page.getByRole("alert")).toHaveText("컴퓨터 시작 요청 오류");
+  await expect(page.getByRole("alert")).toHaveText(
+    /컴퓨터 시작 요청 오류.*연결 오류/,
+  );
   await expect(
     page.getByRole("button", { name: /코기.*작업 상태/ }),
   ).not.toContainText(computerCopy("ko-KR").lostSubmission);

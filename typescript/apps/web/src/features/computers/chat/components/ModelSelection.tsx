@@ -2,16 +2,18 @@
 
 import { SingleChoiceRows } from "@chapchoo/ui/SingleChoiceRows";
 import { Alert, Button, Group, Stack, Text } from "@mantine/core";
-import { TRPCClientError } from "@trpc/client";
 import { useLocale } from "next-intl";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/shared/rpc/client";
+import { requestError } from "@/shared/rpc/request-error";
+import { chatCopy, requestErrorLabel } from "../copy";
 import { modelSelectionCopy } from "../modelSelectionCopy";
+import type { RequestError } from "@/shared/rpc/request-error";
 import type { ReactElement, Ref } from "react";
 
 type Saving =
-  | { state: "idle" | "rejected" }
-  | { state: "saving" | "uncertain"; requestId: string };
+  | { state: "idle" | "saving" }
+  | { state: "error"; requestId: string; error: RequestError };
 
 type ModelTarget = {
   conversationId: string;
@@ -60,27 +62,6 @@ function matchesEdit(
   );
 }
 
-function rejected(error: unknown): boolean {
-  if (!(error instanceof TRPCClientError)) {
-    return false;
-  }
-  const data: unknown = error.data;
-  return Boolean(
-    data &&
-    typeof data === "object" &&
-    "code" in data &&
-    typeof data.code === "string" &&
-    [
-      "BAD_REQUEST",
-      "CONFLICT",
-      "NOT_FOUND",
-      "FORBIDDEN",
-      "UNAUTHORIZED",
-      "PRECONDITION_FAILED",
-    ].includes(data.code),
-  );
-}
-
 export function useModelSelection(
   agentId: string,
   conversationId: string | null,
@@ -90,7 +71,8 @@ export function useModelSelection(
   const [draft, setDraft] = useState<string | null>(null);
   const [tuning, setTuning] = useState<Tuning>({});
   const [saving, setSaving] = useState<Saving>({ state: "idle" });
-  const copy = modelSelectionCopy(useLocale());
+  const locale = useLocale();
+  const copy = modelSelectionCopy(locale);
   const actionInFlight = useRef(false);
   const utils = trpc.useUtils();
   const query = trpc.conversations.model.useQuery(
@@ -102,6 +84,30 @@ export function useModelSelection(
     },
   );
   const mutation = trpc.conversations.saveModel.useMutation({ retry: false });
+  const receiptId =
+    saving.state === "error" && saving.error !== "rejected"
+      ? saving.requestId
+      : null;
+  const result = trpc.conversations.modelSaveResult.useQuery(
+    { agentId, requestId: receiptId ?? "" },
+    {
+      enabled: !unavailable && receiptId !== null,
+      retry: false,
+      refetchInterval: 5_000,
+    },
+  );
+  const savedRequestId = query.data?.savedRequestId;
+  const confirmedRequestId = result.data?.receipt?.requestId;
+  useEffect(() => {
+    if (
+      receiptId &&
+      (savedRequestId === receiptId || confirmedRequestId === receiptId)
+    ) {
+      setEdit(null);
+      setSaving({ state: "idle" });
+      void utils.conversations.model.invalidate({ agentId });
+    }
+  }, [agentId, confirmedRequestId, receiptId, savedRequestId, utils]);
   const scoped =
     query.data?.target?.conversationId === conversationId ? query.data : null;
   const scopedTarget = scoped?.target;
@@ -125,7 +131,6 @@ export function useModelSelection(
     3: copy.askForApproval,
   };
   const savedPermission = supportedPermission(saved?.permissionMode) ?? void 0;
-  const effectivePermission = savedPermission ?? permissionModes[0];
   const permissionChoices = permissionModes.map((mode) => ({
     id: String(mode),
     label: permissionLabels[mode],
@@ -159,7 +164,7 @@ export function useModelSelection(
   const recovery =
     query.isError || unavailable ? null : scoped?.recovery?.model;
   const busy = saving.state === "saving";
-  const locked = busy || saving.state === "uncertain";
+  const locked = busy || receiptId !== null;
   const permissionEdit = edit?.kind === "permission";
   const chosenPermission = tuning.permissionMode;
   const changed = permissionEdit
@@ -182,7 +187,7 @@ export function useModelSelection(
     }
     const requestId = crypto.randomUUID();
     actionInFlight.current = true;
-    setSaving({ state: "saving", requestId });
+    setSaving({ state: "saving" });
     try {
       const receipt = await mutation.mutateAsync({
         agentId,
@@ -198,10 +203,9 @@ export function useModelSelection(
         receipt.requestId !== requestId ||
         (permissionEdit
           ? receipt.tuning?.permissionMode !== chosenPermission
-          : !receipt.model)
+          : receipt.model?.id !== candidate?.id)
       ) {
-        setSaving({ state: "uncertain", requestId });
-        return;
+        throw new Error("Invalid model settings save receipt");
       }
       // The receipt is historical if the scope or accepted save has changed.
       utils.conversations.model.setData({ agentId }, (previous) => {
@@ -232,42 +236,16 @@ export function useModelSelection(
       });
       setEdit(null);
       setSaving({ state: "idle" });
-      await utils.conversations.model.invalidate({ agentId });
     } catch (error) {
-      setSaving(
-        rejected(error)
-          ? { state: "rejected" }
-          : { state: "uncertain", requestId },
-      );
-    } finally {
-      actionInFlight.current = false;
+      setSaving({ state: "error", error: requestError(error), requestId });
     }
-  }
-
-  async function checkSave(): Promise<void> {
-    if (saving.state !== "uncertain" || actionInFlight.current) {
-      return;
-    }
-    const { requestId } = saving;
-    actionInFlight.current = true;
-    setSaving({ state: "saving", requestId });
     try {
-      const result = await utils.conversations.modelSaveResult.fetch({
-        agentId,
-        requestId,
-      });
-      if (result.receipt?.requestId === requestId) {
-        setEdit(null);
-        setSaving({ state: "idle" });
-        await utils.conversations.model.invalidate({ agentId });
-        return;
-      }
-    } catch {
-      // A failed or missing receipt cannot establish a failed write.
+      await utils.conversations.model
+        .invalidate({ agentId })
+        .catch(() => void 0);
     } finally {
       actionInFlight.current = false;
     }
-    setSaving({ state: "uncertain", requestId });
   }
 
   function leave(): void {
@@ -313,17 +291,22 @@ export function useModelSelection(
     locked,
     saving,
     leave,
+    saveError:
+      saving.state === "error"
+        ? requestErrorLabel(chatCopy(locale), saving.error)
+        : void 0,
     error: query.isError || (edit !== null && !stillCurrent),
+    readFailed: query.isError,
     loading: query.isPending && query.isFetching,
     canSave,
     tuning,
     effortChoices,
     speedChoices,
     permissionChoices,
-    permissionLabel: effectivePermission
-      ? permissionLabels[effectivePermission]
-      : copy.permissionUnavailable,
-    permissionValue: tuning.permissionMode ?? permissionModes[0],
+    permissionLabel: savedPermission
+      ? permissionLabels[savedPermission]
+      : void 0,
+    permissionValue: tuning.permissionMode,
     canEditPermission: canEdit && permissionModes.length > 0,
     editPermission: () => enter(true, "permission"),
     choosePermission: (value: string): void => {
@@ -352,11 +335,8 @@ export function useModelSelection(
     save: () => {
       void save();
     },
-    check: () => {
-      void checkSave();
-    },
     refresh: () => {
-      void query.refetch();
+      void utils.conversations.model.invalidate({ agentId });
     },
   };
 }
@@ -374,24 +354,41 @@ export function ModelSelectionEntry({
 }): ReactElement {
   const { copy } = controls;
   const permission = kind === "permission";
+  const value = permission ? controls.permissionLabel : controls.current?.label;
   return (
-    <Button
-      variant="default"
-      fullWidth
-      ref={buttonRef}
-      onClick={permission ? controls.editPermission : controls.edit}
-      disabled={permission ? !controls.canEditPermission : !controls.canEdit}
-      justify="space-between"
-      rightSection={
-        <Text size="sm" c="dimmed">
-          {permission
-            ? controls.permissionLabel
-            : (controls.current?.label ?? copy.unknown)}
-        </Text>
-      }
-    >
-      {permission ? copy.permission : copy.model}
-    </Button>
+    <Stack gap="xs">
+      <Button
+        variant="default"
+        fullWidth
+        ref={buttonRef}
+        onClick={permission ? controls.editPermission : controls.edit}
+        disabled={permission ? !controls.canEditPermission : !controls.canEdit}
+        justify="space-between"
+        rightSection={
+          value ? (
+            <Text size="sm" c="dimmed">
+              {value}
+            </Text>
+          ) : (
+            void 0
+          )
+        }
+      >
+        {permission ? copy.permission : copy.model}
+      </Button>
+      {controls.readFailed ? (
+        <Group gap="xs" role="alert">
+          <Text size="sm" c="red">
+            {permission ? copy.permissionReadError : copy.unavailable}
+          </Text>
+          {!permission ? (
+            <Button size="xs" variant="subtle" onClick={controls.refresh}>
+              {copy.refresh}
+            </Button>
+          ) : null}
+        </Group>
+      ) : null}
+    </Stack>
   );
 }
 
@@ -415,8 +412,8 @@ export function ModelSelectionPage({
         </Text>
       ) : controls.error || !controls.choices ? (
         <Group justify="space-between">
-          <Text size="sm">
-            {permission ? copy.permissionUnavailable : copy.unavailable}
+          <Text size="sm" role="alert">
+            {permission ? copy.permissionReadError : copy.unavailable}
           </Text>
           <Button size="xs" variant="subtle" onClick={controls.refresh}>
             {copy.refresh}
@@ -459,25 +456,8 @@ export function ModelSelectionPage({
           onChange={controls.chooseSpeed}
         />
       ) : null}
-      {controls.saving.state === "rejected" ? (
-        <Alert color="red">
-          {permission ? copy.permissionRejected : copy.rejected}
-        </Alert>
-      ) : null}
-      {controls.saving.state === "uncertain" ? (
-        <Alert color="yellow">
-          <Stack gap="xs">
-            {copy.uncertain}
-            <Button
-              ref={actionRef}
-              variant="default"
-              onClick={controls.check}
-              data-autofocus
-            >
-              {copy.check}
-            </Button>
-          </Stack>
-        </Alert>
+      {controls.saveError ? (
+        <Alert color="red">{controls.saveError}</Alert>
       ) : null}
       <Group justify="flex-end">
         <Button

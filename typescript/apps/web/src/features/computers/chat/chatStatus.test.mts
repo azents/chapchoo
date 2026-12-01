@@ -46,7 +46,11 @@ void test("retained running observations cannot preserve the status chip in an o
       refreshing: true,
     });
   }
-  assert.deepEqual(chatStatus(base), { label: "생각 중", refreshing: false });
+  assert.deepEqual(chatStatus(base), {
+    label: "생각 중",
+    refreshing: false,
+    working: true,
+  });
 });
 
 void test("localizes only positively observed activity and prioritizes waits", () => {
@@ -61,15 +65,16 @@ void test("localizes only positively observed activity and prioritizes waits", (
     assert.deepEqual(chatStatus({ ...base, progress }), {
       label,
       refreshing: false,
+      working: true,
     });
-    assert.equal(
-      chatStatus({ ...base, progress, waitingForInput: true }).label,
-      copy.requiresAction,
-    );
-    assert.equal(
-      chatStatus({ ...base, progress, withdrawing: true }).label,
-      "",
-    );
+    assert.deepEqual(chatStatus({ ...base, progress, waitingForInput: true }), {
+      label: copy.requiresAction,
+      refreshing: false,
+    });
+    assert.deepEqual(chatStatus({ ...base, progress, withdrawing: true }), {
+      label: "",
+      refreshing: false,
+    });
   }
   assert.deepEqual(chatStatus({ ...base, progress: void 0 }), {
     label: "",
@@ -116,8 +121,6 @@ void test("only missing authentication and explicit current launch failures prod
     "startFailed",
     "sourceUnavailable",
     "retirementUnknown",
-    "deliveryFailed",
-    "deliveryUnconfirmed",
   ] as const) {
     assert.deepEqual(chatStatus({ ...inactive, activity }), {
       label: "",

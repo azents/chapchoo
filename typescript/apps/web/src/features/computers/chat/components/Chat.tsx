@@ -23,7 +23,8 @@ import { ComputerControls } from "../../components/ComputerControls";
 import { profileStyle } from "../../profilePalette";
 import { ChatPresence } from "../ChatPresence";
 import { OlderRecordsContainer } from "../containers/OlderRecordsContainer";
-import { nativeStatus } from "../copy";
+import { useActivityIndicatorSize } from "../containers/useActivityIndicatorSize";
+import { activityStatus, nativeStatus, requestErrorLabel } from "../copy";
 import { MessageEditor } from "../MessageEditor";
 import { ReturnToLatest } from "../ReturnToLatest";
 import { ActivitySettings } from "./ActivitySettings";
@@ -87,38 +88,58 @@ function ChatActivityIndicator({
   activityLabel,
   agentName,
   buttonRef,
+  children,
   loadingLabel,
   onOpen,
-  showStatus,
   status,
   statusLoading,
+  statusWorking,
   working,
-}: Pick<ChatProps, "onOpen" | "status" | "statusLoading"> & {
+}: Pick<ChatProps, "onOpen" | "status" | "statusLoading" | "statusWorking"> & {
   error: boolean;
   activityLabel: string;
   agentName: string;
   buttonRef: Ref<HTMLButtonElement>;
+  children?: ReactNode;
   loadingLabel: string;
-  showStatus: boolean;
   working: boolean;
 }): ReactElement {
+  const { content, size } = useActivityIndicatorSize();
   return (
-    <button
-      className={classes.status}
-      ref={buttonRef}
-      onClick={onOpen}
-      aria-haspopup="dialog"
-      aria-label={`${agentName}${showStatus ? ` · ${status}` : ""} · ${activityLabel}`}
+    <div
+      className={`${classes.bubble} ${floatingSurfaceClassName}`}
+      data-activity-indicator
+      data-pulsing={statusWorking}
+      data-error={error || void 0}
+      style={
+        size && {
+          width: `calc(${size.width}px + 0.125rem)`,
+          height: `calc(${size.height}px + 0.125rem)`,
+        }
+      }
     >
-      <span className={classes.statusLine} data-error={error || void 0}>
-        {showStatus && !statusLoading ? (
-          <Icon name={error ? "error" : working ? "activity" : "chat"} />
-        ) : null}
-        <strong>{agentName}</strong>
-        {showStatus ? <span>{status}</span> : null}
-        {statusLoading ? <Loader size="xs" aria-label={loadingLabel} /> : null}
-      </span>
-    </button>
+      <div ref={content} className={classes.bubbleBody}>
+        <button
+          className={classes.status}
+          ref={buttonRef}
+          onClick={onOpen}
+          aria-haspopup="dialog"
+          aria-label={`${agentName}${status ? ` · ${status}` : ""} · ${activityLabel}`}
+        >
+          <span className={classes.statusLine} data-error={error || void 0}>
+            {status && !statusLoading ? (
+              <Icon name={error ? "error" : working ? "activity" : "chat"} />
+            ) : null}
+            <strong>{agentName}</strong>
+            {status ? <span>{status}</span> : null}
+            {statusLoading ? (
+              <Loader size="xs" aria-label={loadingLabel} />
+            ) : null}
+          </span>
+        </button>
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -166,7 +187,6 @@ export function Chat(props: ChatProps): ReactElement {
   const picker = selection?.editing ? selection : null;
   const pickerOpen = picker !== null;
   const nestedOpen = pickerOpen || Boolean(p.confirmation) || p.detailsOpened;
-  const checkingNeeded = picker?.saving.state === "uncertain";
   const modelButton = useRef<HTMLButtonElement>(null);
   const permissionButton = useRef<HTMLButtonElement>(null);
   const pickerAction = useRef<HTMLButtonElement>(null);
@@ -211,7 +231,7 @@ export function Chat(props: ChatProps): ReactElement {
       permissionButton.current?.removeAttribute("data-autofocus");
     }
     if (props.opened) {
-      if (pickerOpen && (!wasPickerOpen.current || checkingNeeded)) {
+      if (pickerOpen && !wasPickerOpen.current) {
         pickerAction.current?.focus();
       } else if (!pickerOpen && wasPickerOpen.current) {
         const opener = (
@@ -225,14 +245,16 @@ export function Chat(props: ChatProps): ReactElement {
       }
     }
     wasPickerOpen.current = props.opened ? (pickerKind ?? null) : null;
-  }, [props.opened, pickerOpen, pickerKind, checkingNeeded]);
+  }, [props.opened, pickerOpen, pickerKind]);
   if (p.access !== "authorized") {
     return (
       <PageFailure
         title={p.copy.agents}
-        message={p.copy.accessUnavailable}
+        message={
+          p.access === "signedOut" ? c.signInRequired : c.identityReadError
+        }
         appearance={p.appearance}
-        retryLabel={p.access === "signedOut" ? p.copy.signIn : p.copy.retry}
+        retryLabel={p.access === "signedOut" ? p.copy.signIn : p.copy.retryRead}
         onRetry={p.onRefresh}
       />
     );
@@ -242,15 +264,14 @@ export function Chat(props: ChatProps): ReactElement {
   const working = props.stoppable && props.activity === "working";
   const records = props.recentRecords.records;
   const currentPlan = props.conversation.region.latestPlan;
+  const startup = props.conversation.region.header.startup;
+  const failedToOpen =
+    props.conversation.read === "ready" &&
+    startup?.type === "failed" &&
+    startup.reason === "sourceUnavailable" &&
+    Boolean(props.conversation.region.header.native);
   const motionSource = `${agent.id}:${props.conversation.region.header.conversationId}:${props.conversation.region.header.source?.snapshotId ?? ""}`;
-  const showStatus =
-    Boolean(props.activityError) ||
-    props.statusLoading ||
-    props.activity !== "idle" ||
-    p.stale ||
-    Boolean(p.error) ||
-    agent.computer.power !== "running" ||
-    agent.computer.connector !== "connected";
+  const indicatorStatus = props.activityError?.title ?? props.status;
   return (
     <div className={classes.frame}>
       <aside
@@ -315,22 +336,18 @@ export function Chat(props: ChatProps): ReactElement {
                   className={classes.artwork}
                 />
               </button>
-              <div
-                className={`${classes.bubble} ${floatingSurfaceClassName}`}
-                data-error={Boolean(props.activityError) || void 0}
+              <ChatActivityIndicator
+                error={Boolean(props.activityError)}
+                activityLabel={c.activity}
+                agentName={agent.name}
+                buttonRef={props.focus.statusRef}
+                loadingLabel={c.loading}
+                onOpen={props.onOpen}
+                status={indicatorStatus}
+                statusLoading={!props.activityError && props.statusLoading}
+                statusWorking={props.statusWorking}
+                working={working}
               >
-                <ChatActivityIndicator
-                  error={Boolean(props.activityError)}
-                  activityLabel={c.activity}
-                  agentName={agent.name}
-                  buttonRef={props.focus.statusRef}
-                  loadingLabel={c.loading}
-                  onOpen={props.onOpen}
-                  showStatus={showStatus}
-                  status={props.activityError?.title ?? props.status}
-                  statusLoading={!props.activityError && props.statusLoading}
-                  working={working}
-                />
                 {agent.computer.power === "stopped" ? (
                   <button
                     className={classes.power}
@@ -340,17 +357,18 @@ export function Chat(props: ChatProps): ReactElement {
                     {p.copy.start}
                   </button>
                 ) : null}
-              </div>
+              </ChatActivityIndicator>
               {agent.computer.power === "stopped" &&
               p.failedAction === "start" &&
               !p.confirmation ? (
                 <span className={classes.startRequestError} role="alert">
                   {c.computerStartRequestError}
+                  {p.error ? ` · ${p.error}` : null}
                 </span>
               ) : null}
-              {showStatus ? (
+              {indicatorStatus ? (
                 <span className={classes.srOnly} role="status">
-                  {props.activityError?.title ?? props.status}
+                  {indicatorStatus}
                 </span>
               ) : null}
             </div>
@@ -368,6 +386,15 @@ export function Chat(props: ChatProps): ReactElement {
               </ActionIcon>
             </div>
           </header>
+          {failedToOpen ? (
+            <Alert
+              color="red"
+              role="alert"
+              title={activityStatus(c, "sourceUnavailable")}
+            >
+              {c.sourceUnavailableDetail}
+            </Alert>
+          ) : null}
           {props.modelSelection?.recovery ? (
             <Alert color="yellow" role="status">
               <Group justify="space-between">
@@ -610,8 +637,12 @@ export function Chat(props: ChatProps): ReactElement {
                     {p.copy.stale}
                   </Alert>
                 ) : null}
-                {p.error && !p.confirmation ? (
+                {p.error && p.failedAction && !p.confirmation ? (
                   <Alert color="red" mb="lg">
+                    {p.failedAction === "force"
+                      ? p.copy.force
+                      : p.copy[p.failedAction]}
+                    {": "}
                     {p.error}
                   </Alert>
                 ) : null}
@@ -645,7 +676,9 @@ export function Chat(props: ChatProps): ReactElement {
                     ) : null
                   }
                   permission={
-                    selection && selection.permissionChoices.length > 0 ? (
+                    selection &&
+                    (selection.permissionChoices.length > 0 ||
+                      selection.readFailed) ? (
                       <ModelSelectionEntry
                         controls={selection}
                         kind="permission"
@@ -679,21 +712,39 @@ export function Chat(props: ChatProps): ReactElement {
                     {agent.name} · {c.codex}
                   </span>
                   <h2>{c.execution}</h2>
-                  {!props.activityError ? <p>{props.status}</p> : null}
+                  {!props.activityError && props.status ? (
+                    <p>{props.status}</p>
+                  ) : null}
                   {props.activity === "authenticationRequired" ? (
                     <Button component="a" href={detailHref} variant="default">
                       {c.authenticationSettings}
                     </Button>
                   ) : null}
-                  {props.conversation.stop !== "idle" ? (
-                    <p role="status">{c[props.conversation.stop]}</p>
+                  {props.conversation.stopError ? (
+                    <Text size="sm" c="red" role="alert">
+                      {requestErrorLabel(c, props.conversation.stopError)}
+                    </Text>
+                  ) : props.conversation.stop !== "idle" ? (
+                    <p
+                      role={
+                        props.conversation.stop === "rejected"
+                          ? "alert"
+                          : "status"
+                      }
+                    >
+                      {props.conversation.stop === "rejected"
+                        ? c.stopRejected
+                        : c[props.conversation.stop]}
+                    </p>
                   ) : null}
                   {props.conversation.region.header.workId ? (
                     <Button
                       variant="default"
                       onClick={props.onStop}
                       disabled={
-                        !props.stoppable || props.conversation.stop !== "idle"
+                        !props.stoppable ||
+                        props.stopDisabled ||
+                        props.conversation.stop !== "idle"
                       }
                       leftSection={<Icon name="stop" />}
                     >

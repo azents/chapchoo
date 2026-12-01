@@ -101,6 +101,29 @@ export function conversationApi(
     stopResult: (value) => call(client.stopResult.bind(client), value, token),
   };
 }
+export async function readConversationInputTarget(
+  client: Wire.ConversationsClient,
+  token: string,
+  agentId: string,
+): Promise<ConversationRegion> {
+  const { conversation } = await call(
+    client.inputTarget.bind(client),
+    { agentId },
+    token,
+  );
+  return {
+    header: conversationHeader(agentId, {
+      conversation,
+      observedNative: undefined,
+      startup: undefined,
+      work: undefined,
+      waitingForInput: false,
+      codexLaunchFailure: CodexLaunchFailure.CODEX_LAUNCH_FAILURE_UNSPECIFIED,
+    }),
+    records: [],
+    renderedAt: Date.now(),
+  };
+}
 export function conversationHeader(
   agentId: string,
   value: Wire.OwnerConversation,
@@ -547,23 +570,22 @@ async function readNativeRegion(
     retained.length === 24 && inputLast
       ? { acceptedAt: inputLast.acceptedAt, requestId: inputLast.requestId }
       : undefined;
-  const stop =
+  const stopReceipt =
     input.stop &&
     input.stop.snapshotId === header.source?.snapshotId &&
     input.stop.conversationId === header.conversationId
-      ? {
-          requestId: input.stop.requestId,
-          observation: stopObservation(
-            (
-              await api.stopResult({
-                agentId: input.agentId,
-                conversationId: input.stop.conversationId,
-                requestId: input.stop.requestId,
-              })
-            ).receipt,
-          ),
-        }
+      ? (
+          await api.stopResult({
+            agentId: input.agentId,
+            conversationId: input.stop.conversationId,
+            requestId: input.stop.requestId,
+          })
+        ).receipt
       : undefined;
+  const stop = stopReceipt && {
+    requestId: stopReceipt.requestId,
+    observation: stopObservation(stopReceipt),
+  };
   if (!header.source || header.state === "loading") {
     const final = conversationHeader(
       input.agentId,
@@ -837,7 +859,7 @@ export function inputObservation(
   value: Wire.OwnerInputStatus,
 ): InputObservation {
   if (value.failed) return "failed";
-  if (!value.acceptance) return "uncertain";
+  if (!value.acceptance) throw new Error("Input acceptance is missing");
   if (
     value.delivery?.failed !== undefined ||
     value.preparation?.failed !== undefined
@@ -849,7 +871,7 @@ export function inputObservation(
     value.ownership === InputOwnership.INPUT_OWNERSHIP_NOT_OBSERVED_HERE ||
     value.delivery?.possibleForwarding !== undefined
   )
-    return "uncertain";
+    return "accepted";
   if (value.preparation?.possibleForwarding !== undefined) return "preparing";
   return "accepted";
 }
@@ -883,10 +905,11 @@ function preparationView(
   return undefined;
 }
 export function stopObservation(
-  value: Wire.StopReceipt | undefined,
-): "pending" | "published" | "rejected" | "uncertain" {
-  if (!value) return "uncertain";
+  value: Wire.StopReceipt,
+): NonNullable<ConversationRegion["stop"]>["observation"] {
   if (value.state === StopState.STOP_STATE_CANCEL_PUBLISHED) return "published";
   if (value.state === StopState.STOP_STATE_REJECTED) return "rejected";
-  return "pending";
+  if (value.state === StopState.STOP_STATE_POSSIBLE_FORWARDING)
+    return "pending";
+  throw new Error("Invalid stop receipt state");
 }

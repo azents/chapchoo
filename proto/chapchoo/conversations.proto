@@ -4,9 +4,12 @@ import "google/protobuf/empty.proto";
 // Every owner request rechecks private Agent ownership and current Team admission.
 service Conversations {
   rpc Current(OwnerConversationRequest) returns (OwnerConversation);
+  // Read the persisted input target independently of native activity and Work.
+  rpc InputTarget(OwnerConversationRequest) returns (CurrentCaptureState);
   rpc SystemPrompt(OwnerConversationRequest) returns (CurrentSystemPrompt);
   rpc GetSupply(OwnerConversationRequest) returns (SavedSupply);
   rpc SaveSupply(SaveSupplyRequest) returns (SavedSupply);
+  rpc SupplySaveResult(SupplySaveResultRequest) returns (OptionalSavedSupply);
   rpc Model(OwnerConversationRequest) returns (OwnerConversationModel);
   rpc SaveModel(OwnerModelSave) returns (ModelSaveReceipt);
   rpc ModelSaveResult(OwnerModelSaveResult) returns (OptionalModelSaveReceipt);
@@ -185,6 +188,8 @@ enum PreparationFreshness {
 }
 message SavedSupply { HarnessSupply supply = 1; optional string request_id = 2; }
 message SaveSupplyRequest { string agent_id = 1; string request_id = 2; optional string expected_request_id = 3; HarnessSupply supply = 4; }
+message SupplySaveResultRequest { string agent_id = 1; string request_id = 2; }
+message OptionalSavedSupply { SavedSupply receipt = 1; }
 message InputTarget { oneof target { google.protobuf.Empty not_started = 1; string snapshot_id = 2; } }
 // Incomplete uploads are finite temporary bytes, not accepted product operations.
 // Repeat the exact identity on every piece; each piece is at most 32 KiB.

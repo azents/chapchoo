@@ -49,7 +49,8 @@ Display requires a ready conversation with `working` foreground, a successful
 current activity read, current owner access, and a completed running Computer
 intent with running power and a connected Connector. Idle, attention requests,
 loading, failed/stale observation, disconnection and stopped/retiring lifecycle
-withdraw the indicator. A pending, published or uncertain Stop withdraws it;
+withdraw the indicator. An in-flight Stop submission, an admitted Stop, or a
+published cancellation withdraws it;
 an unanswered live permission/form request also withdraws it even if the native
 engine still reports `working`. Historical requests without current responder
 authority and already answered requests do not suppress running feedback.
@@ -235,6 +236,18 @@ intent can interrupt that return. Reaching the bottom acknowledges unread state
 and withdraws the action; its last displayed label remains unchanged through exit.
 Reduced motion returns immediately, and preference changes preserve detached reading.
 
+When the Agent is idle, the Activity Indicator shows its name without an idle
+status label. The chip stays centered and transitions its measured size when
+status content appears, changes or clears. Initial render and reduced motion
+settle without an animated transition.
+
+During current, positively observed work, the chip gently grows and settles in
+a repeating 4.4-second pulse with a softer second beat. The glow starts at the
+chip's actual border and fades outward without moving away from it, including
+while the status text changes the chip's size. The pulse is absent for startup,
+input waits, errors, idle and stale or unavailable work. Reduced motion leaves
+the chip and glow static.
+
 The return control uses the unchanged upper status-summary surface: translucent
 profile tint, blur, border and shallow highlight/shadow. Its icon/text gap remains
 fixed while measured label width transitions; outgoing and incoming labels do
@@ -319,10 +332,12 @@ deleting a newer failure does not hide an earlier accepted or preparing
 operation. The current native foreground observation takes precedence over past
 startup failures. New queried queue items supersede older failure feedback without
 replaying it. Authentication setup links to the Agent detail page; automatic read
-recovery only refreshes observations. The composer is disabled when authentication must
-first be selected. Input-level reported startup failures remain readable on
-reentry rather than being reduced to generic delivery failure. Possible setup
-forwarding does not replace known delivery uncertainty in an input label.
+recovery only refreshes observations. Ordinary input admission remains independent
+of Codex authentication. A connection-startup source preparation failure for an
+existing session is shown in the conversation. A recorded source preparation
+failure owned by an input is explained beside that input's delivery result.
+A retained admission without a delivery result shows only admission, not active
+processing or failed delivery.
 
 Queried outgoing text uses the same right-aligned user-bubble presentation as
 ordinary user messages: a localized author label above padded Markdown.
@@ -378,6 +393,9 @@ the normal Agent/message hint, editor behavior and acceptance-only draft clear.
 The composer stays editable when conversation reads or Computer observations
 fail and when Codex authentication is absent. The server verifies account,
 private ownership, Team, deletion and exact conversation/source on submission.
+If the initial activity read fails, the server-rendered Chat reads only the
+persisted input target. This path neither reads native Work nor grants native
+authority and does not guess an input target when its own read fails.
 The browser does not silently retarget a draft to a conversation different from
 the displayed transcript. Queue admission is not native progress. Native
 answers and current-work Stop retain their own running/connected exact-target
@@ -404,7 +422,9 @@ and native validation remain authoritative, including bounded offline string
 patterns and supported formats. Native patterns are not compiled or executed as
 unbounded browser regular expressions. A definitive pre-admission validation
 rejection preserves an editable draft for manual correction with a new Request
-ID. Lost/unknown responses keep the responder frozen pending read-only recovery.
+ID. A communication error is shown beside the answer action. The exact request
+and its draft remain local, and a failed response does not make a single-use
+responder available for another effect.
 Unsupported required fields cannot be answered
 as an ordinary form. Password-format collection is rejected.
 
@@ -415,14 +435,16 @@ source and occurrence. Original choices and selected answers stay expanded rathe
 than being replaced by a summary. Lost mutation responses retain their exact
 operation/source and use read-only result recovery; there is no automatic effect
 retry or browser offline queue.
-Once the retained answer is discovered, it supersedes stale local uncertainty
-warnings and its obsolete read-recovery control without reopening the responder.
+Once the retained answer is discovered, it supersedes local request error
+feedback without reopening the responder.
 
 Current-work Stop is beside the execution summary and uses the exact native
 source/session/work token. Possible forwarding, cancellation publication and
 rejection remain distinct; publication does not prove termination. It neither
 powers off the Computer nor retires the harness. Computer power controls retain
 their existing eligibility and independent confirmation contracts.
+A Stop request without a response shows a communication error, not a native
+result. A receipt lookup without a recorded receipt supplies no new observation.
 Stop availability is independent of input upload/sending and general conversation
 reread activity. Current account/Computer admission and the exact observed target
 still apply, and the native owner remains final authority over that work token.
@@ -448,11 +470,12 @@ offer **Change model** in the same conversation without preselecting an
 alternative; saving never resends the affected request.
 
 Direct Codex conversations with reported permission modes show **Permissions**
-directly below **Model**. Without a saved choice, the row shows the first
-available mode in this order: **Approve for me**, **Full Access**, **Ask for
-approval**. The permission picker saves through the same target and request
-fences as the model picker, but can save without a model catalog. It neither
-changes model settings nor sends a message.
+directly below **Model**. The row displays the saved choice when present. With
+no saved choice, it shows only the field label and the picker starts without a
+selection. The options are ordered **Approve for me**, **Full Access**, then
+**Ask for approval**. The permission picker saves through the same target and
+request fences as the model picker, but can save without a model catalog. It
+neither changes model settings nor sends a message.
 The preference applies to new turns, not work already running.
 
 ## Owner supply settings
@@ -483,11 +506,14 @@ token-file updates do not change that identity, and record deletion is not proof
 of immediate offline native revocation. Credentials and source fingerprints are
 not exposed in this view.
 
-Known rejection preserves the draft and rereads current saved state. An uncertain
-save freezes editing and exposes read-only selection recovery. Only an observed
+Server rejection and communication errors are displayed at the save action while
+the draft is retained. After a communication error, read-only reconciliation
+runs automatically without issuing another save. Only an observed
 matching accepted Request ID confirms that operation; a different current choice
 is not proof that the earlier save never occurred. A post-save read failure does
-not revoke an acknowledged save. No mutation is automatically replayed.
+not revoke an acknowledged save. Codex setup returns the exact save receipt;
+the owner can read that receipt by Request ID even after another selection is
+saved. No mutation is automatically replayed.
 
 ## Connections
 

@@ -23,7 +23,8 @@ export type SupplyState =
       saved: SavedHarnessSupply;
       applied?: HarnessSupplyChoice;
       draft: HarnessSupplyChoice;
-      submission: "ready" | "saving" | "saved" | "uncertain" | "rejected";
+      submission: "ready" | "saving" | "saved";
+      saveError?: string;
       stale: boolean;
       writable: boolean;
       saveable: boolean;

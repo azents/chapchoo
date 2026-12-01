@@ -1,8 +1,8 @@
 import "server-only";
 import {
   conversationApi,
-  conversationHeader,
   readConversationActivity,
+  readConversationInputTarget,
 } from "@chapchoo/web-core/conversation";
 import {
   conversationMessageApi,
@@ -60,16 +60,9 @@ export async function loadChat(
   // Keep the admission target authoritative even before either read recovers.
   const region =
     activity ??
-    (await scope.read(async (token) => ({
-      header: conversationHeader(
-        agentId,
-        await conversationApi(backend.conversations, token).current({
-          agentId,
-        }),
-      ),
-      records: [],
-      renderedAt: Date.now(),
-    })));
+    (await scope.read((token) =>
+      readConversationInputTarget(backend.conversations, token, agentId),
+    ));
   return {
     initial,
     initialConversation: region,

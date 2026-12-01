@@ -16,6 +16,8 @@ import { createElement, useEffect, useRef, useState } from "react";
 import { useAppearanceControl } from "@/shared/appearance/useAppearanceControl";
 import { AgentAuthenticationPage } from "@/shared/authentications/AgentAuthenticationPage";
 import { trpc } from "@/shared/rpc/client";
+import { requestError } from "@/shared/rpc/request-error";
+import { chatCopy, requestErrorLabel } from "../chat/copy";
 import { creationCopy } from "../creationCopy";
 import { computerDetailCopy } from "../detailCopy";
 import { McpServersPage } from "../McpServersPage";
@@ -43,9 +45,10 @@ export function useAgentsContainer({
   const visibility = useDocumentVisibility();
   const enabled =
     visibility === "visible" && auth.state.type === "AUTHENTICATED";
-  const copy = computerCopy(useLocale());
-  const profileCopy = creationCopy(useLocale());
-  const detailCopy = computerDetailCopy(useLocale());
+  const locale = useLocale();
+  const copy = computerCopy(locale);
+  const profileCopy = creationCopy(locale);
+  const detailCopy = computerDetailCopy(locale);
   const [detailsOpened, setDetailsOpened] = useState(false);
   const { value: display } = useDisplay();
   const appearance = useAppearanceControl();
@@ -185,8 +188,15 @@ export function useAgentsContainer({
       actions.complete();
       setSubmission({ type: "ready" });
       void refresh();
-    } catch {
-      setSubmission({ type: "error", action, message: copy.lostSubmission });
+    } catch (error) {
+      setSubmission({
+        type: "error",
+        action,
+        message:
+          action === "delete" || action === "force"
+            ? copy.lostSubmission
+            : requestErrorLabel(chatCopy(locale), requestError(error)),
+      });
       await refresh();
     } finally {
       busy.current = false;

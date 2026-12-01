@@ -15,6 +15,7 @@ import {
   readConversationMessages,
 } from "@chapchoo/web-core/conversation-messages";
 import {
+  harnessSupplySaveResult,
   readHarnessSupply,
   saveHarnessSupply,
 } from "@chapchoo/web-core/conversation-supply-rpc";
@@ -190,6 +191,15 @@ export const conversationsRouter = router({
       attempt(() =>
         ctx.session.authenticated((token) =>
           readHarnessSupply(ctx.backend.conversations, token, input.agentId),
+        ),
+      ),
+    ),
+  supplySaveResult: procedure
+    .input(z.object({ agentId: id, requestId: id }).strict())
+    .query(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          harnessSupplySaveResult(ctx.backend.conversations, token, input),
         ),
       ),
     ),
@@ -378,7 +388,7 @@ export const conversationsRouter = router({
         return {
           delivery: result.acceptance
             ? answerDelivery(result.acceptance.delivery)
-            : ("uncertain" as const),
+            : void 0,
         };
       }),
     ),
@@ -400,15 +410,13 @@ export const conversationsRouter = router({
     ),
   stopResult: procedure.input(operation).query(({ ctx, input }) =>
     attempt(() =>
-      ctx.session.authenticated(async (token) => ({
-        observation: stopObservation(
-          (
-            await conversationApi(ctx.backend.conversations, token).stopResult(
-              input,
-            )
-          ).receipt,
-        ),
-      })),
+      ctx.session.authenticated(async (token) => {
+        const { receipt } = await conversationApi(
+          ctx.backend.conversations,
+          token,
+        ).stopResult(input);
+        return { observation: receipt && stopObservation(receipt) };
+      }),
     ),
   ),
 });

@@ -235,7 +235,7 @@ test("Stop result observation is read-only and limited to its exact source and c
   f.api.stopResult = async (input) => {
     reads++;
     assert.equal(input.requestId, "stop-request");
-    return { receipt: { state: 2 } };
+    return { receipt: { requestId: input.requestId, state: 2 } };
   };
   const result = await readConversationActivity(f.api, {
     agentId: "agent",

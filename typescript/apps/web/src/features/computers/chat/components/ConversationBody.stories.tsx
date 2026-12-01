@@ -135,8 +135,8 @@ function Fixture({
     | "permission"
     | "retained"
     | "unavailable"
-    | "uncertain"
-    | "retainedUncertain"
+    | "answerConnectionError"
+    | "retainedAfterConnectionError"
     | "validationRejected"
     | "loading"
     | "error"
@@ -165,17 +165,12 @@ function Fixture({
       owner: { type: "text", value: "owner@example.com" },
     },
   };
-  if (mode === "retained" || mode === "retainedUncertain") {
+  if (mode === "retained" || mode === "retainedAfterConnectionError") {
     request.answer = { value: retained, delivery: "delivered" };
   }
   const [draft, setDraft] = useState<QuestionDraft>({
     ...initialQuestionDraft(question),
-    state:
-      mode === "uncertain" || mode === "retainedUncertain"
-        ? "uncertain"
-        : mode === "validationRejected"
-          ? "invalid"
-          : "editing",
+    state: mode === "validationRejected" ? "invalid" : "editing",
   });
   const records =
     mode === "review"
@@ -329,6 +324,25 @@ function Fixture({
     readingOlder: false,
     stop: "idle",
     drafts: { [request.key]: draft },
+    answerErrors:
+      draft.state === "invalid"
+        ? {
+            [request.key]: {
+              requestId: "fixture",
+              error: "rejected",
+              correctable: true,
+            },
+          }
+        : mode === "answerConnectionError" ||
+            mode === "retainedAfterConnectionError"
+          ? {
+              [request.key]: {
+                requestId: "fixture",
+                error: "connection",
+                correctable: false,
+              },
+            }
+          : void 0,
     onRead: () => {},
     onOlder: () => {},
     onLatest: () => {},
@@ -421,9 +435,11 @@ export const Form: Story = {};
 export const Permission: Story = { args: { mode: "permission" } };
 export const Retained: Story = { args: { mode: "retained" } };
 export const Unavailable: Story = { args: { mode: "unavailable" } };
-export const Uncertain: Story = { args: { mode: "uncertain" } };
-export const RetainedAfterUncertainty: Story = {
-  args: { mode: "retainedUncertain" },
+export const AnswerConnectionError: Story = {
+  args: { mode: "answerConnectionError" },
+};
+export const RetainedAfterConnectionError: Story = {
+  args: { mode: "retainedAfterConnectionError" },
 };
 export const ValidationRejected: Story = {
   args: { mode: "validationRejected" },

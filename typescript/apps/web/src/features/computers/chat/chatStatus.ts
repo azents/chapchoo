@@ -48,6 +48,7 @@ export function chatThinking({
 export interface ChatStatusView {
   label: string;
   refreshing: boolean;
+  working?: true;
   issue?:
     | "authenticationRequired"
     | NonNullable<ConversationHeader["codexLaunchFailure"]>;
@@ -116,10 +117,12 @@ export function chatStatus({
     if (refreshing || withdrawing || computer.intent !== "running") {
       return { label: "", refreshing: refreshing && !withdrawing };
     }
-    return {
-      label: progress ? progressLabel(progress) : "",
-      refreshing: !progress,
-    };
+    return progress
+      ? { label: progressLabel(progress), refreshing: false, working: true }
+      : { label: "", refreshing: true };
+  }
+  if (foreground === "idle") {
+    return { label: "", refreshing };
   }
   if (foreground !== "unavailable") {
     return { label: activityLabel(foreground), refreshing };

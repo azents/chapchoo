@@ -17,7 +17,7 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChatPresence } from "../ChatPresence";
-import { nativeStatus, permissionScope } from "../copy";
+import { nativeStatus, permissionScope, requestErrorLabel } from "../copy";
 import { recordPublication } from "../recordPresentation";
 import classes from "./ConversationBody.module.css";
 import {
@@ -407,11 +407,16 @@ export function ConversationQuestion({
     return <Text role="alert">{copy.unsupported}</Text>;
   }
   const draft = controls.drafts[record.key] ?? initialQuestionDraft(question);
+  const requestError = record.answer
+    ? void 0
+    : controls.answerErrors?.[record.key];
   const retained = record.answer?.value ?? draft.answer;
   const completed = retained !== void 0;
+  const delivery = record.answer?.delivery ?? draft.delivery ?? "accepted";
   const disabled =
     !writable ||
     !record.responder ||
+    requestError?.correctable === false ||
     (draft.state !== "editing" && draft.state !== "invalid") ||
     completed;
   const prefix = `${idPrefix}-${encodeURIComponent(record.key)}`;
@@ -475,16 +480,16 @@ export function ConversationQuestion({
           />
         ))
       )}
-      {draft.errors.request ? <Text role="alert">{copy.invalid}</Text> : null}
+      {draft.errors.request ? (
+        <Text role="alert">
+          {question.type === "permission" && draft.errors.request === "required"
+            ? copy.selectPermission
+            : copy.invalid}
+        </Text>
+      ) : null}
       {completed ? (
-        <Text role="status">
-          {record.answer
-            ? copy[
-                record.answer.delivery === "possible"
-                  ? "uncertain"
-                  : record.answer.delivery
-              ]
-            : copy.accepted}
+        <Text role={delivery === "rejected" ? "alert" : "status"}>
+          {copy[delivery === "possible" ? "accepted" : delivery]}
           {retained.type === "formDecline"
             ? ` · ${copy.decline}`
             : retained.type === "formCancel" ||
@@ -524,11 +529,12 @@ export function ConversationQuestion({
           </Button>
         </Group>
       )}
-      {!record.answer &&
-      (draft.state === "uncertain" ||
-        draft.state === "rejected" ||
-        draft.state === "invalid") ? (
-        <Text role="alert">{copy[draft.state]}</Text>
+      {requestError ? (
+        <Text c="red" role="alert">
+          {requestError.correctable
+            ? copy.invalid
+            : requestErrorLabel(copy, requestError.error)}
+        </Text>
       ) : null}
     </section>
   );
@@ -581,12 +587,12 @@ function InputResult({
   writable: boolean;
 }): ReactElement | null {
   const failed = input.observation === "failed";
-  const action =
-    controls.inputAction?.requestId === input.requestId
-      ? controls.inputAction
-      : void 0;
-  const actionBusy =
-    action?.state === "deleting" || action?.state === "retrying";
+  const sourceFailed =
+    failed &&
+    input.preparation?.type === "failed" &&
+    input.preparation.reason === "sourceUnavailable";
+  const action = failed ? controls.inputActions?.[input.requestId] : void 0;
+  const actionBusy = action != null && action.error === void 0;
   if (!failed && !action) {
     return null;
   }
@@ -638,7 +644,20 @@ function InputResult({
           </Group>
         </Group>
       ) : null}
-      {action && action.state !== "retrying" ? (
+      {sourceFailed ? (
+        <Text size="xs" c="red">
+          {copy.sourceUnavailableDetail}
+        </Text>
+      ) : null}
+      {action?.error ? (
+        <Text size="xs" c="red" role="alert">
+          {action.operation === "delete"
+            ? copy.deleteMessage
+            : copy.retryMessage}
+          {": "}
+          {requestErrorLabel(copy, action.error)}
+        </Text>
+      ) : action?.operation === "delete" ? (
         <Text size="xs" role="status">
           {copy.deletingMessage}
         </Text>
