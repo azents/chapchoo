@@ -102,7 +102,18 @@ impl Report {
                         NativeSetupObservation::Failed(match c::SetupFailure::try_from(*failure)? {
                             c::SetupFailure::NotAdmitted => NativeSetupFailure::NotAdmitted,
                             c::SetupFailure::BeforeNativeLaunch => {
-                                NativeSetupFailure::BeforeNativeLaunch
+                                match c::CodexLaunchFailure::try_from(report.codex_launch_failure)?
+                                {
+                                    c::CodexLaunchFailure::Unspecified => {
+                                        NativeSetupFailure::BeforeNativeLaunch
+                                    }
+                                    c::CodexLaunchFailure::SpawnFailed => {
+                                        NativeSetupFailure::CodexSpawnFailed
+                                    }
+                                    c::CodexLaunchFailure::ExecutableMissing => {
+                                        NativeSetupFailure::CodexExecutableMissing
+                                    }
+                                }
                             }
                             c::SetupFailure::NativeRejected => NativeSetupFailure::NativeRejected,
                             c::SetupFailure::SourceUnavailable => {

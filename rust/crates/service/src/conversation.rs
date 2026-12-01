@@ -277,6 +277,19 @@ impl ConversationService {
             .begin_conversation_input_preparation(actor, route, draft, now, claim_id)
             .await?)
     }
+    pub async fn codex_launch_failure(
+        &self,
+        actor: &chapchoo_crypto::SecretDigest,
+        agent_id: &str,
+        conversation_id: &str,
+        now: i64,
+    ) -> Result<Option<chapchoo_persistence::CodexLaunchFailure>, ServiceError> {
+        Ok(self
+            .store
+            .codex_launch_failure(actor, agent_id, conversation_id, now)
+            .await?)
+    }
+
     pub async fn connection_startup(
         &self,
         actor: &chapchoo_crypto::SecretDigest,

@@ -283,12 +283,17 @@ The return action distinguishes reading above latest from unread arrivals throug
 its label. Acknowledgement occurs at latest rather than implying that clicking
 has already completed a smooth return.
 
-The status distinguishes a conversation that has not started, missing saved AI
-authentication, startup in progress, reported startup failure, an established
-delivery failure, and a delivery result the server has not received. In the last
-case, the status tells the user to check the chat before sending again rather
-than reporting failure or labeling the missing observation. Known Computer off/start/stop/restart states take
-precedence; replacement is restart to the user. During temporary read errors,
+The Activity Indicator distinguishes a conversation that has not started,
+startup in progress, and observed Codex activity. Its error variants are
+missing selected Codex authentication and a current, explicit Codex launch
+failure. Both show a short label and error glyph in the danger color. Activating
+the Indicator opens the existing Activity Sheet with a bounded error detail
+below Agent identity; Computer controls, settings and records remain available
+inside the Sheet. The authentication action still leads to Agent settings.
+Generic preparation and input-delivery failures are not Codex launch evidence.
+Computer action errors are shown with the Computer operation, not in the
+Indicator. Known Computer off/start/stop/restart states take precedence;
+replacement is restart to the user. During temporary read errors,
 stale reads, unknown current power or Connector disconnection, running labels
 are cleared; retained non-running statuses may remain with a spinner. Returning
 to a visible or connected browser requires a fresh read before progress resumes.
@@ -296,18 +301,18 @@ Cold absence
 has an empty label plus spinner, not an invented internal state or generic
 checking caption. Retained presentation never restores account or native-control
 authority. Ordinary text submission is independently admitted before native
-readiness. Missing native
-observations alone do not prove a failed start. Reported native rejection or
-pre-launch failure names the harness (currently Codex) as failing to start; it
-does not invent token-expiry or network diagnoses. An unavailable saved source
-and uncertain retirement retain their distinct user consequences.
+readiness. Missing native observations alone do not prove a failed start.
+Neither generic pre-launch errors nor protocol rejection establish that a
+process could not start.
 
 The read owner preserves typed setup results beside retained input operations.
 Connection-startup preparation is also carried in the owner header before an
-input exists. It projects starting or the reported failure without synthesizing
-a user message. A startup failure remains visible during source loading and when
-the first accepted input has no independent setup fact. Native foreground still
-wins; saved-authentication absence remains its own actionable condition.
+input exists. It projects preparation progress without synthesizing a user
+message. A separate launch failure record belongs to the current preparation
+and Computer execution, regardless of which route initiated the start. Removing
+the message that initiated a launch does not remove the launch result. A newer
+preparation or execution supersedes it. An observed native foreground takes
+precedence over the earlier launch error.
 A separate latest-input observation stays current even when the user pages older
 inputs. It follows the newest non-deleted operation for the exact source, so
 deleting a newer failure does not hide an earlier accepted or preparing

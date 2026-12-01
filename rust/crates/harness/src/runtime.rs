@@ -1287,7 +1287,10 @@ impl State {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = command.spawn().map_err(|_| Error::Process)?;
+        let mut child = command.spawn().map_err(|_| match transport {
+            Transport::CodexAppServer => Error::CodexSpawnFailed,
+            Transport::Acp => Error::Process,
+        })?;
         let stdin = child.stdin.take().ok_or(Error::Process)?;
         let stdout = child.stdout.take().ok_or(Error::Process)?;
         let mut stderr = child.stderr.take().ok_or(Error::Process)?;

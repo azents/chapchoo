@@ -152,6 +152,13 @@ export enum SetupFailure {
   UNRECOGNIZED = -1,
 }
 
+export enum CodexLaunchFailure {
+  CODEX_LAUNCH_FAILURE_UNSPECIFIED = 0,
+  CODEX_LAUNCH_FAILURE_SPAWN_FAILED = 1,
+  CODEX_LAUNCH_FAILURE_EXECUTABLE_MISSING = 2,
+  UNRECOGNIZED = -1,
+}
+
 export enum Foreground {
   FOREGROUND_UNSPECIFIED = 0,
   FOREGROUND_IDLE = 1,
@@ -340,6 +347,8 @@ export interface OwnerConversation {
   startup: InputPreparation | undefined;
   work: ConversationWorkSummary | undefined;
   waitingForInput: boolean;
+  /** Explicit launch failure for the current execution, independent of input delivery. */
+  codexLaunchFailure: CodexLaunchFailure;
 }
 
 export interface ConversationWorkSummary {
@@ -929,6 +938,7 @@ export interface SetupReport {
     | undefined;
   /** Positive optional-tool application evidence; requires a Ready and connection. */
   externalToolsApplied: boolean;
+  codexLaunchFailure: CodexLaunchFailure;
 }
 
 export interface InputCommand {
@@ -3088,6 +3098,7 @@ function createBaseOwnerConversation(): OwnerConversation {
     startup: undefined,
     work: undefined,
     waitingForInput: false,
+    codexLaunchFailure: 0,
   };
 }
 
@@ -3110,6 +3121,9 @@ export const OwnerConversation: MessageFns<OwnerConversation> = {
     }
     if (message.waitingForInput !== false) {
       writer.uint32(48).bool(message.waitingForInput);
+    }
+    if (message.codexLaunchFailure !== 0) {
+      writer.uint32(56).int32(message.codexLaunchFailure);
     }
     return writer;
   },
@@ -3175,6 +3189,14 @@ export const OwnerConversation: MessageFns<OwnerConversation> = {
             message.waitingForInput = reader.bool();
             continue;
           }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.codexLaunchFailure = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3206,6 +3228,7 @@ export const OwnerConversation: MessageFns<OwnerConversation> = {
       ? ConversationWorkSummary.fromPartial(object.work)
       : undefined;
     message.waitingForInput = object.waitingForInput ?? false;
+    message.codexLaunchFailure = object.codexLaunchFailure ?? 0;
     return message;
   },
 };
@@ -10359,6 +10382,7 @@ function createBaseSetupReport(): SetupReport {
     failed: undefined,
     applicationConnectionId: undefined,
     externalToolsApplied: false,
+    codexLaunchFailure: 0,
   };
 }
 
@@ -10387,6 +10411,9 @@ export const SetupReport: MessageFns<SetupReport> = {
     }
     if (message.externalToolsApplied !== false) {
       writer.uint32(64).bool(message.externalToolsApplied);
+    }
+    if (message.codexLaunchFailure !== 0) {
+      writer.uint32(72).int32(message.codexLaunchFailure);
     }
     return writer;
   },
@@ -10468,6 +10495,14 @@ export const SetupReport: MessageFns<SetupReport> = {
             message.externalToolsApplied = reader.bool();
             continue;
           }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.codexLaunchFailure = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -10497,6 +10532,7 @@ export const SetupReport: MessageFns<SetupReport> = {
     message.failed = object.failed ?? undefined;
     message.applicationConnectionId = object.applicationConnectionId ?? undefined;
     message.externalToolsApplied = object.externalToolsApplied ?? false;
+    message.codexLaunchFailure = object.codexLaunchFailure ?? 0;
     return message;
   },
 };

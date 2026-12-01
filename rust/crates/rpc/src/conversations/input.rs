@@ -180,7 +180,9 @@ pub(super) async fn result(
                 State::Known(Outcome::Failed(failure)) => {
                     wire::input_preparation::Observation::Failed(match failure {
                         Failure::NotAdmitted => wire::SetupFailure::NotAdmitted,
-                        Failure::BeforeNativeLaunch => wire::SetupFailure::BeforeNativeLaunch,
+                        Failure::BeforeNativeLaunch
+                        | Failure::CodexSpawnFailed
+                        | Failure::CodexExecutableMissing => wire::SetupFailure::BeforeNativeLaunch,
                         Failure::NativeRejected => wire::SetupFailure::NativeRejected,
                         Failure::SourceUnavailable => wire::SetupFailure::SourceUnavailable,
                         Failure::RetirementUnknown => wire::SetupFailure::RetirementUnknown,

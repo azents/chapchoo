@@ -163,13 +163,7 @@ impl ConversationControlProcessor {
             match state {
                 ConversationPreparationState::Known(ConversationPreparationOutcome::Failed(
                     failure,
-                )) if startup_operation.is_some()
-                    && matches!(
-                        failure,
-                        chapchoo_service::ConversationPreparationFailure::NotAdmitted
-                            | chapchoo_service::ConversationPreparationFailure::BeforeNativeLaunch
-                    ) =>
-                {
+                )) if startup_operation.is_some() && failure.safe_before_launch_rejection() => {
                     agent = self.conversation.queued_agent(&authority).await?;
                     let Some(route) = self
                         .computers

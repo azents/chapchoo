@@ -134,6 +134,8 @@ message OwnerConversation {
   InputPreparation startup = 4;
   ConversationWorkSummary work = 5;
   bool waiting_for_input = 6;
+  // Explicit launch failure for the current execution, independent of input delivery.
+  CodexLaunchFailure codex_launch_failure = 7;
 }
 message ConversationWorkSummary {
   string id = 1;
@@ -511,6 +513,11 @@ enum SetupFailure {
   SETUP_FAILURE_SOURCE_UNAVAILABLE = 4;
   SETUP_FAILURE_RETIREMENT_UNKNOWN = 5;
 }
+enum CodexLaunchFailure {
+  CODEX_LAUNCH_FAILURE_UNSPECIFIED = 0;
+  CODEX_LAUNCH_FAILURE_SPAWN_FAILED = 1;
+  CODEX_LAUNCH_FAILURE_EXECUTABLE_MISSING = 2;
+}
 message SetupReport {
   CaptureSource source = 1;
   string agent_id = 2; string conversation_id = 3; string operation_id = 4;
@@ -520,6 +527,7 @@ message SetupReport {
   optional string application_connection_id = 7;
   // Positive optional-tool application evidence; requires a Ready and connection.
   bool external_tools_applied = 8;
+  CodexLaunchFailure codex_launch_failure = 9;
 }
 message InputCommand {
   string agent_id = 1; string conversation_id = 2; string operation_id = 3;

@@ -42,6 +42,10 @@ export interface ChatCopy {
   unavailable: string;
   notStarted: string;
   authenticationRequired: string;
+  authenticationRequiredDetail: string;
+  computerStartRequestError: string;
+  codexExecutableMissingDetail: string;
+  codexSpawnFailedDetail: string;
   starting: string;
   startFailed: string;
   sourceUnavailable: string;
@@ -138,14 +142,20 @@ const en: ChatCopy = {
   requiresAction: "Waiting for your answer",
   unavailable: "Check {harness} connection",
   notStarted: "Send a message to start",
-  authenticationRequired: "AI authentication required",
+  authenticationRequired: "Codex authentication required",
+  authenticationRequiredDetail:
+    "No Codex authentication is selected for this agent.",
+  computerStartRequestError: "Computer start request error",
+  codexExecutableMissingDetail:
+    "The Codex executable was not found at the path configured on the computer.",
+  codexSpawnFailedDetail: "The computer could not start the Codex process.",
   starting: "{harness} running",
   startFailed: "{harness} failed to start",
   sourceUnavailable: "{harness} conversation could not be opened",
   retirementUnknown: "Previous {harness} process may still be running",
   deliveryFailed: "Message could not be delivered",
   deliveryUnconfirmed: "Check the chat before sending again",
-  authenticationSettings: "Set up AI authentication",
+  authenticationSettings: "Codex authentication settings",
   stop: "Stop work",
   empty: "What shall we work on today?",
   input: "Send a message",
@@ -246,14 +256,19 @@ const ko: ChatCopy = {
   requiresAction: "답변을 기다리는 중",
   unavailable: "{harness} 연결 확인 필요",
   notStarted: "메시지를 보내 대화 시작",
-  authenticationRequired: "AI 인증 필요",
+  authenticationRequired: "Codex 인증 필요",
+  authenticationRequiredDetail: "이 에이전트에 선택된 Codex 인증이 없습니다.",
+  computerStartRequestError: "컴퓨터 시작 요청 오류",
+  codexExecutableMissingDetail:
+    "컴퓨터에 설정된 경로에서 Codex 실행 파일을 찾지 못했습니다.",
+  codexSpawnFailedDetail: "컴퓨터에서 Codex 프로세스를 시작하지 못했습니다.",
   starting: "{harness} 실행 중",
   startFailed: "{harness} 실행 실패",
   sourceUnavailable: "{harness} 대화를 열지 못했습니다",
   retirementUnknown: "이전 {harness}가 아직 실행 중일 수 있습니다",
   deliveryFailed: "메시지 전달 실패",
   deliveryUnconfirmed: "다시 보내기 전에 대화 기록을 확인하세요",
-  authenticationSettings: "AI 인증 설정",
+  authenticationSettings: "Codex 인증 설정",
   stop: "작업 중지",
   empty: "오늘은 어떤 일을 함께 해볼까요?",
   input: "메시지 보내기",
@@ -354,14 +369,22 @@ const ja: ChatCopy = {
   requiresAction: "回答を待っています",
   unavailable: "{harness}の接続を確認してください",
   notStarted: "メッセージを送って会話を開始",
-  authenticationRequired: "AI認証が必要です",
+  authenticationRequired: "Codexの認証が必要です",
+  authenticationRequiredDetail:
+    "このエージェントのCodex認証が選択されていません。",
+  computerStartRequestError:
+    "コンピューターの起動リクエストでエラーが発生しました",
+  codexExecutableMissingDetail:
+    "コンピューターで設定されたパスにCodexの実行ファイルが見つかりませんでした。",
+  codexSpawnFailedDetail:
+    "コンピューターでCodexプロセスを起動できませんでした。",
   starting: "{harness} 実行中",
   startFailed: "{harness}の起動に失敗しました",
   sourceUnavailable: "{harness}の会話を開けませんでした",
   retirementUnknown: "以前の{harness}がまだ実行中の可能性があります",
   deliveryFailed: "メッセージを配信できませんでした",
   deliveryUnconfirmed: "再送する前にチャット履歴を確認してください",
-  authenticationSettings: "AI認証を設定",
+  authenticationSettings: "Codex認証の設定",
   stop: "作業を停止",
   empty: "今日は何を一緒にしましょうか？",
   input: "メッセージを送る",
@@ -463,7 +486,15 @@ const fr: ChatCopy = {
   requiresAction: "En attente de votre réponse",
   unavailable: "Vérifier la connexion à {harness}",
   notStarted: "Envoyez un message pour commencer",
-  authenticationRequired: "Authentification IA requise",
+  authenticationRequired: "Authentification Codex requise",
+  authenticationRequiredDetail:
+    "Aucune authentification Codex n’est sélectionnée pour cet agent.",
+  computerStartRequestError:
+    "Erreur de la demande de démarrage de l’ordinateur",
+  codexExecutableMissingDetail:
+    "L’exécutable Codex est introuvable à l’emplacement configuré sur l’ordinateur.",
+  codexSpawnFailedDetail:
+    "L’ordinateur n’a pas pu démarrer le processus Codex.",
   starting: "{harness} en cours d’exécution",
   startFailed: "Échec du démarrage de {harness}",
   sourceUnavailable: "Impossible d’ouvrir la conversation {harness}",
@@ -471,7 +502,7 @@ const fr: ChatCopy = {
     "Le processus {harness} précédent est peut-être encore actif",
   deliveryFailed: "Échec de l’envoi du message",
   deliveryUnconfirmed: "Vérifiez la conversation avant de renvoyer le message",
-  authenticationSettings: "Configurer l’authentification IA",
+  authenticationSettings: "Configurer l’authentification Codex",
   stop: "Arrêter le travail",
   empty: "Sur quoi allons-nous travailler aujourd’hui ?",
   input: "Envoyer un message",

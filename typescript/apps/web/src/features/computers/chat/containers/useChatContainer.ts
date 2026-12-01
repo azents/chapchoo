@@ -536,7 +536,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     foreground: region.header.foreground,
     read: reader.read,
     stale: product.stale || product.access !== "authorized" || product.pending,
-    error: product.error,
+    codexLaunchFailure: region.header.codexLaunchFailure,
     computerCopy: product.copy,
     activityLabel: (value) => activityStatus(copy, value),
     progress: reader.currentActivity ? region.header.progress : void 0,
@@ -610,6 +610,17 @@ export function useChatContainer(props: ChatInput): ChatProps {
     sendable: writable && !sendMutation.isPending && Boolean(input.trim()),
     status: presentation.label,
     statusLoading: presentation.refreshing,
+    activityError: presentation.issue
+      ? {
+          title: presentation.label,
+          description:
+            presentation.issue === "authenticationRequired"
+              ? copy.authenticationRequiredDetail
+              : presentation.issue === "executableMissing"
+                ? copy.codexExecutableMissingDetail
+                : copy.codexSpawnFailedDetail,
+        }
+      : void 0,
     opened,
     ...chatNavigation,
     floating,

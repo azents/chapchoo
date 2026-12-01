@@ -143,6 +143,25 @@
 .statusLine span {
   max-width: 20rem;
 }
+.bubble[data-error] {
+  background-color: color-mix(
+    in srgb,
+    var(--chapchoo-color-danger) 10%,
+    var(--chapchoo-color-overlay)
+  );
+}
+.statusLine[data-error] svg,
+.statusLine[data-error] span {
+  color: var(--chapchoo-color-danger);
+}
+.statusLine[data-error] span {
+  font-weight: 600;
+}
+.startRequestError {
+  color: var(--chapchoo-color-danger);
+  font-size: var(--mantine-font-size-xs);
+  text-align: center;
+}
 .power {
   border: 0;
   border-top: 0.0625rem solid var(--profile-border);
@@ -378,6 +397,38 @@
   max-width: 52rem;
   margin-inline: auto;
   padding: var(--mantine-spacing-xl);
+}
+.activityError {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  align-items: start;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md);
+  margin-bottom: var(--mantine-spacing-lg);
+  border-radius: var(--mantine-radius-md);
+  background-color: color-mix(
+    in srgb,
+    var(--chapchoo-color-danger) 9%,
+    var(--chapchoo-color-overlay)
+  );
+}
+.activityError svg {
+  margin-top: 0.125rem;
+  color: var(--chapchoo-color-danger);
+}
+.activityError h2 {
+  color: var(--chapchoo-color-danger);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 650;
+  line-height: 1.5;
+  margin: 0;
+}
+.activityError p {
+  color: var(--chapchoo-color-ink);
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.6;
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
 }
 .summary {
   padding: var(--mantine-spacing-xl) 0;

@@ -67,6 +67,15 @@ pub(super) async fn report(
     let origin = value
         .source
         .ok_or_else(|| Status::invalid_argument("Setup source is required"))?;
+    if value.codex_launch_failure != wire::CodexLaunchFailure::Unspecified as i32
+        && !matches!(
+            value.result,
+            Some(wire::setup_report::Result::Failed(failure))
+                if failure == wire::SetupFailure::BeforeNativeLaunch as i32
+        )
+    {
+        return Err(Status::invalid_argument("Codex launch evidence is invalid"));
+    }
     let outcome = match value.result {
         Some(wire::setup_report::Result::Ready(ready))
             if !value.external_tools_applied || value.application_connection_id.is_some() =>
@@ -78,7 +87,20 @@ pub(super) async fn report(
         {
             Outcome::Failed(match wire::SetupFailure::try_from(failure) {
                 Ok(wire::SetupFailure::NotAdmitted) => Failure::NotAdmitted,
-                Ok(wire::SetupFailure::BeforeNativeLaunch) => Failure::BeforeNativeLaunch,
+                Ok(wire::SetupFailure::BeforeNativeLaunch) => {
+                    match wire::CodexLaunchFailure::try_from(value.codex_launch_failure) {
+                        Ok(wire::CodexLaunchFailure::Unspecified) => Failure::BeforeNativeLaunch,
+                        Ok(wire::CodexLaunchFailure::SpawnFailed) => Failure::CodexSpawnFailed,
+                        Ok(wire::CodexLaunchFailure::ExecutableMissing) => {
+                            Failure::CodexExecutableMissing
+                        }
+                        Err(_) => {
+                            return Err(Status::invalid_argument(
+                                "Codex launch evidence is invalid",
+                            ));
+                        }
+                    }
+                }
                 Ok(wire::SetupFailure::NativeRejected) => Failure::NativeRejected,
                 Ok(wire::SetupFailure::SourceUnavailable) => Failure::SourceUnavailable,
                 Ok(wire::SetupFailure::RetirementUnknown) => Failure::RetirementUnknown,

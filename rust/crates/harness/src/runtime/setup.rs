@@ -32,6 +32,8 @@ pub enum NativeSetupFailure {
     BeforeNativeLaunch,
     NativeRejected,
     RetirementUnknown,
+    CodexSpawnFailed,
+    CodexExecutableMissing,
 }
 #[derive(Clone, PartialEq, Eq)]
 pub enum NativeSetupObservation {
@@ -359,6 +361,8 @@ impl State {
                 }
                 Error::ToolsProvision(_) => NativeSetupFailure::BeforeNativeLaunch,
                 Error::ToolsVerification(_) => NativeSetupFailure::NativeRejected,
+                Error::CodexSpawnFailed => NativeSetupFailure::CodexSpawnFailed,
+                Error::CodexExecutableMissing => NativeSetupFailure::CodexExecutableMissing,
                 Error::ToolsCleanup(_) | Error::CleanupFailed { .. } => {
                     NativeSetupFailure::RetirementUnknown
                 }

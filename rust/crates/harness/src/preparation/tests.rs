@@ -168,7 +168,7 @@ async fn missing_explicit_cli_is_rejected_before_any_managed_acquisition() -> Re
     )?);
     assert!(matches!(
         preparer.prepare(&supply).await,
-        Err(Error::Incompatible)
+        Err(Error::CodexExecutableMissing)
     ));
     assert_eq!(fs::read_dir(storage.installations())?.count(), 0);
     Ok(())

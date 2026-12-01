@@ -248,12 +248,26 @@ pub(super) async fn exercise(
                 )),
                 application_connection_id: None,
                 external_tools_applied: false,
+                codex_launch_failure: c::CodexLaunchFailure::ExecutableMissing as i32,
             },
             context.key,
         )?)
         .await?;
     let mut owner =
         c::conversations_client::ConversationsClient::connect(context.endpoint.to_owned()).await?;
+    let header = owner
+        .current(authenticated(
+            c::OwnerConversationRequest {
+                agent_id: context.agent.id.clone(),
+            },
+            context.user_key,
+        )?)
+        .await?
+        .into_inner();
+    assert_eq!(
+        header.codex_launch_failure,
+        c::CodexLaunchFailure::ExecutableMissing as i32
+    );
     let status = owner
         .input_result(authenticated(
             c::OwnerInputResultRequest {

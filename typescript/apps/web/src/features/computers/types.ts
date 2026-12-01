@@ -64,6 +64,7 @@ export interface AgentsProps extends AgentsInput {
   stale: boolean;
   pending: boolean;
   error: string | null;
+  failedAction?: OwnerAction | "force";
   confirmation: OwnerAction | "force" | null;
   onAction: (value: OwnerAction | "force") => void;
   onConfirm: () => void;

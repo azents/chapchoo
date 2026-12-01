@@ -64,7 +64,9 @@ export function useAgentsContainer({
     retry: false,
   });
   const [submission, setSubmission] = useState<
-    { type: "ready" } | { type: "pending" } | { type: "error"; message: string }
+    | { type: "ready" }
+    | { type: "pending" }
+    | { type: "error"; action: OwnerAction | "force"; message: string }
   >({ type: "ready" });
   const busy = useRef(false);
   const listInput = {
@@ -184,7 +186,7 @@ export function useAgentsContainer({
       setSubmission({ type: "ready" });
       void refresh();
     } catch {
-      setSubmission({ type: "error", message: copy.lostSubmission });
+      setSubmission({ type: "error", action, message: copy.lostSubmission });
       await refresh();
     } finally {
       busy.current = false;
@@ -295,6 +297,7 @@ export function useAgentsContainer({
     stale: initial.type === "list" ? list.isError : detail.isError,
     pending: submission.type === "pending",
     error: submission.type === "error" ? submission.message : null,
+    failedAction: submission.type === "error" ? submission.action : void 0,
     confirmation: actions.confirmation?.action ?? null,
     onAction: (value) => {
       if (data.type !== "detail") {

@@ -449,9 +449,10 @@ test("failed Start is visible without opening activity", async ({ page }) => {
   await page.goto(
     "/iframe.html?id=chat-conversation--failed-start&viewMode=story",
   );
+  await expect(page.getByRole("alert")).toHaveText("컴퓨터 시작 요청 오류");
   await expect(
     page.getByRole("button", { name: /코기.*작업 상태/ }),
-  ).toContainText(computerCopy("ko-KR").lostSubmission);
+  ).not.toContainText(computerCopy("ko-KR").lostSubmission);
 });
 
 test("measured input and overlay clearance honor enlarged root text", async ({
@@ -765,6 +766,14 @@ test("confirmed native startup failure is explained without claiming delivery or
     .click();
   const dialog = page.getByRole("dialog", { name: "작업 상태", exact: true });
   await expect(
+    dialog.getByRole("region", { name: "Codex 실행 실패" }),
+  ).toContainText(
+    "컴퓨터에 설정된 경로에서 Codex 실행 파일을 찾지 못했습니다.",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "전체 기록" }),
+  ).toBeAttached();
+  await expect(
     dialog.getByRole("link", { name: "코기 에이전트 상세", exact: true }),
   ).toHaveAttribute("href", "/teams/my/agents/corgi");
 });
@@ -777,16 +786,20 @@ test("authentication requirement has a reachable setup action, not an unexplaine
   await expect(
     page
       .locator('header button[aria-haspopup="dialog"]')
-      .getByText("AI 인증 필요", { exact: true }),
+      .getByText("Codex 인증 필요", { exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("textbox", { name: "메시지", exact: true }),
   ).toBeDisabled();
   await page
-    .getByRole("button", { name: /코기.*AI 인증 필요.*작업 상태/ })
+    .getByRole("button", { name: /코기.*Codex 인증 필요.*작업 상태/ })
     .click();
+  const dialog = page.getByRole("dialog", { name: "작업 상태", exact: true });
   await expect(
-    page.getByRole("link", { name: "AI 인증 설정", exact: true }),
+    dialog.getByRole("region", { name: "Codex 인증 필요" }),
+  ).toContainText("이 에이전트에 선택된 Codex 인증이 없습니다.");
+  await expect(
+    dialog.getByRole("link", { name: "Codex 인증 설정", exact: true }),
   ).toHaveAttribute("href", "/teams/my/agents/corgi");
 });
 test("not-started and preparing conversations never masquerade as execution failure", async ({

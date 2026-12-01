@@ -132,19 +132,15 @@ impl Preparer {
 
     /// Called only for a genuine authorized new native start.
     pub async fn prepare(&mut self, supply: &HarnessSupply) -> Result<AppliedSupply, Error> {
-        if let HarnessSupply::Existing(path) = supply
-            && !Path::new(path.as_str()).is_file()
-        {
-            return Err(Error::Incompatible);
+        if let HarnessSupply::Existing(path) = supply {
+            check_existing_codex(Path::new(path.as_str()))?;
         }
         let platform = platform()?;
         let prepared = self.acquire(platform).await;
         let mut applied = self.eligible_result(prepared, platform)?;
         if let HarnessSupply::Existing(absolute_path) = supply {
             let path = Path::new(absolute_path.as_str());
-            if !path.is_absolute() || !path.is_file() {
-                return Err(Error::Incompatible);
-            }
+            check_existing_codex(path)?;
             let version = probe_version(&self.storage, path, &applied.node, false).await?;
             if !compatible_codex(&version) {
                 return Err(Error::Incompatible);
@@ -450,6 +446,19 @@ fn compatible_adapter(value: &str) -> bool {
     Version::parse(value)
         .is_ok_and(|v| v.major == 2 && v >= Version::new(2, 5, 0) && v.pre.is_empty())
 }
+fn check_existing_codex(path: &Path) -> Result<(), Error> {
+    if !path.is_absolute() {
+        return Err(Error::Incompatible);
+    }
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(Error::CodexExecutableMissing)
+        }
+        _ => Err(Error::Incompatible),
+    }
+}
+
 fn compatible_codex(value: &str) -> bool {
     value == "0.171.0"
 }
