@@ -50,7 +50,7 @@ test("operation copy distinguishes shutdown, following target and unverified com
         },
         copy,
       ),
-      { label: copy.checkingStart, hint: copy.checkingStartHint },
+      { label: "", hint: null },
     );
     assert.deepEqual(
       computerOperation(
@@ -68,7 +68,7 @@ test("operation copy distinguishes shutdown, following target and unverified com
         },
         copy,
       ),
-      { label: copy.checkingDelete, hint: copy.checkingDeleteHint },
+      { label: "", hint: null },
     );
   }
 });

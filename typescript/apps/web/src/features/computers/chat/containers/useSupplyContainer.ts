@@ -1,41 +1,19 @@
 "use client";
 import { sameHarnessSupply } from "@chapchoo/web-core/conversation-supply";
 import { harnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
-import { TRPCClientError } from "@trpc/client";
 import { useLocale } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/shared/rpc/client";
+import { requestError } from "@/shared/rpc/request-error";
+import { chatCopy, requestErrorLabel } from "../copy";
 import { supplyCopy } from "../supplyCopy";
 import type { SupplyInput, SupplyProps } from "../supplyTypes";
+import type { RequestError } from "@/shared/rpc/request-error";
 import type { HarnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
 
 type Submission =
-  | { type: "ready" | "saved" | "rejected" }
-  | {
-      type: "saving" | "uncertain";
-      requestId: string;
-      choice: HarnessSupplyChoice;
-    };
-function rejected(error: unknown): boolean {
-  if (!(error instanceof TRPCClientError)) {
-    return false;
-  }
-  const data: unknown = error.data;
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    "code" in data &&
-    typeof data.code === "string" &&
-    [
-      "BAD_REQUEST",
-      "CONFLICT",
-      "NOT_FOUND",
-      "FORBIDDEN",
-      "UNAUTHORIZED",
-      "PRECONDITION_FAILED",
-    ].includes(data.code)
-  );
-}
+  | { type: "ready" | "saved" | "saving" }
+  | { type: "error"; requestId: string; error: RequestError };
 export function useSupplyContainer({
   agentId,
   active,
@@ -43,27 +21,26 @@ export function useSupplyContainer({
   unavailable,
   observation,
 }: SupplyInput): Omit<SupplyProps, "opened" | "onToggle"> {
-  const copy = supplyCopy(useLocale());
+  const locale = useLocale();
+  const copy = supplyCopy(locale);
   const [draft, setDraft] = useState<HarnessSupplyChoice | null>(null);
   const [submission, setSubmission] = useState<Submission>({ type: "ready" });
   const busy = useRef(false);
   const utils = trpc.useUtils();
+  const blocked =
+    submission.type === "error" && submission.error !== "rejected";
   const query = trpc.conversations.supply.useQuery(
     { agentId },
-    { enabled: active, retry: false },
+    { enabled: active, retry: false, refetchInterval: blocked ? 5_000 : false },
   );
   const mutation = trpc.conversations.saveSupply.useMutation({ retry: false });
   const saved = query.data;
   const current = draft ?? saved?.choice ?? { type: "managed" };
-  const locked =
-    unavailable ||
-    query.isError ||
-    query.isFetching ||
-    submission.type === "saving" ||
-    submission.type === "uncertain";
+  const editingLocked = unavailable || submission.type === "saving" || blocked;
+  const locked = editingLocked || query.isError || query.isFetching;
   useEffect(() => {
     if (
-      submission.type === "uncertain" &&
+      submission.type === "error" &&
       saved?.requestId === submission.requestId
     ) {
       setDraft(null);
@@ -82,34 +59,33 @@ export function useSupplyContainer({
     }
     busy.current = true;
     const requestId = crypto.randomUUID();
-    setSubmission({ type: "saving", requestId, choice: current });
-    let reread = false;
+    setSubmission({ type: "saving" });
     try {
       try {
-        await mutation.mutateAsync({
+        const result = await mutation.mutateAsync({
           agentId,
           requestId,
           expectedRequestId: saved.requestId,
           choice: current,
         });
-        setDraft(current);
-        setSubmission({ type: "saved" });
-        reread = true;
-      } catch (error) {
-        const knownRejection = rejected(error);
-        setSubmission(
-          knownRejection
-            ? { type: "rejected" }
-            : { type: "uncertain", requestId, choice: current },
+        if (
+          result.requestId !== requestId ||
+          !sameHarnessSupply(result.choice, current)
+        ) {
+          throw new Error("Invalid Codex setup save receipt");
+        }
+        utils.conversations.supply.setData({ agentId }, (previous) =>
+          previous?.requestId === saved.requestId ? result : previous,
         );
-        reread = knownRejection;
+        setDraft(null);
+        setSubmission({ type: "saved" });
+      } catch (error) {
+        setSubmission({ type: "error", requestId, error: requestError(error) });
       }
       // A subsequent read failure cannot erase an acknowledged save.
-      if (reread) {
-        await utils.conversations.supply
-          .invalidate({ agentId })
-          .catch(() => void 0);
-      }
+      await utils.conversations.supply
+        .invalidate({ agentId })
+        .catch(() => void 0);
     } finally {
       busy.current = false;
     }
@@ -123,9 +99,13 @@ export function useSupplyContainer({
           saved,
           applied,
           draft: current,
-          submission: submission.type,
+          submission: submission.type === "error" ? "ready" : submission.type,
+          saveError:
+            submission.type === "error"
+              ? requestErrorLabel(chatCopy(locale), submission.error)
+              : void 0,
           stale: query.isError,
-          writable: !locked,
+          writable: !editingLocked,
           saveable:
             !locked &&
             harnessSupplyChoice.safeParse(current).success &&
@@ -135,7 +115,7 @@ export function useSupplyContainer({
         ? { type: "error" }
         : { type: "loading" },
     onMode: (mode) => {
-      if (!locked) {
+      if (!editingLocked) {
         setDraft(
           mode === "managed"
             ? { type: "managed" }
@@ -148,7 +128,7 @@ export function useSupplyContainer({
       }
     },
     onPath: (path) => {
-      if (!locked) {
+      if (!editingLocked) {
         setDraft({ type: "existing", path });
         setSubmission({ type: "ready" });
       }

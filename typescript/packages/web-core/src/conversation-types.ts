@@ -218,7 +218,7 @@ export interface ConversationRegion {
   latestPlan?: ConversationRecord | null;
   stop?: {
     requestId: string;
-    observation: "pending" | "published" | "rejected" | "uncertain";
+    observation: "pending" | "published" | "rejected";
   };
 }
 export const inputHistoryAnchor = z
@@ -273,4 +273,4 @@ export interface InputReceipt {
   id: string;
 }
 export type InputObservation =
-  "accepted" | "preparing" | "inserted" | "steered" | "failed" | "uncertain";
+  "accepted" | "preparing" | "inserted" | "steered" | "failed";

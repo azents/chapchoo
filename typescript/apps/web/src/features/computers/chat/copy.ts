@@ -1,5 +1,6 @@
 import { recordCopy } from "./recordCopy.ts";
 import type { RecordCopy } from "./recordCopy";
+import type { RequestError } from "@/shared/rpc/request-error";
 import type { ConversationActivity } from "@chapchoo/web-core/conversation-activity";
 import type {
   InputPreparation,
@@ -20,7 +21,9 @@ export interface ChatCopy {
   settings: string;
   close: string;
   message: string;
-  enqueueFailed: string;
+  connectionError: string;
+  serverRequestError: string;
+  requestRejected: string;
   you: string;
   send: string;
   latest: string;
@@ -49,8 +52,7 @@ export interface ChatCopy {
   startFailed: string;
   sourceUnavailable: string;
   retirementUnknown: string;
-  deliveryFailed: string;
-  deliveryUnconfirmed: string;
+  sourceUnavailableDetail: string;
   authenticationSettings: string;
   stop: string;
   empty: string;
@@ -97,10 +99,12 @@ export interface ChatCopy {
   inserted: string;
   steered: string;
   failed: string;
-  uncertain: string;
   sending: string;
   delivered: string;
   rejected: string;
+  selectPermission: string;
+  submitting: string;
+  stopRejected: string;
   pending: string;
   published: string;
   nativeStatuses: Partial<Record<string, string>>;
@@ -120,7 +124,10 @@ const en: ChatCopy = {
   settings: "Settings",
   close: "Close",
   message: "Message",
-  enqueueFailed: "Could not send the request",
+  connectionError: "A connection error interrupted the request.",
+  serverRequestError:
+    "The server encountered an error while processing the request.",
+  requestRejected: "The server rejected the request.",
   send: "Send",
   you: "You",
   latest: "Jump to latest",
@@ -150,9 +157,9 @@ const en: ChatCopy = {
   starting: "{harness} running",
   startFailed: "{harness} failed to start",
   sourceUnavailable: "{harness} conversation could not be opened",
-  retirementUnknown: "Previous {harness} process may still be running",
-  deliveryFailed: "Message could not be delivered",
-  deliveryUnconfirmed: "Check the chat before sending again",
+  retirementUnknown: "Could not prepare the {harness} conversation",
+  sourceUnavailableDetail:
+    "Codex could not load the saved session for this conversation.",
   authenticationSettings: "Codex authentication settings",
   stop: "Stop work",
   empty: "What shall we work on today?",
@@ -199,10 +206,12 @@ const en: ChatCopy = {
   inserted: "Delivered to the agent",
   steered: "Steering delivered",
   failed: "Delivery failed",
-  uncertain: "No delivery result received. Refresh to load the result.",
   sending: "Sending…",
   delivered: "Response delivered",
   rejected: "Response rejected",
+  selectPermission: "Choose a permission option.",
+  submitting: "Sending stop request…",
+  stopRejected: "The stop request was rejected.",
   pending: "Stop requested",
   published: "Cancellation sent",
   nativeStatuses: {
@@ -233,7 +242,9 @@ const ko: ChatCopy = {
   settings: "설정",
   close: "닫기",
   message: "메시지",
-  enqueueFailed: "전송 요청 실패",
+  connectionError: "요청을 보내는 중 연결 오류가 발생했습니다.",
+  serverRequestError: "서버에서 요청을 처리하는 중 오류가 발생했습니다.",
+  requestRejected: "서버가 요청을 거절했습니다.",
   you: "나",
   send: "보내기",
   latest: "최신 대화로 이동",
@@ -262,9 +273,9 @@ const ko: ChatCopy = {
   starting: "{harness} 실행 중",
   startFailed: "{harness} 실행 실패",
   sourceUnavailable: "{harness} 대화를 열지 못했습니다",
-  retirementUnknown: "이전 {harness}가 아직 실행 중일 수 있습니다",
-  deliveryFailed: "메시지 전달 실패",
-  deliveryUnconfirmed: "다시 보내기 전에 대화 기록을 확인하세요",
+  retirementUnknown: "{harness} 대화를 준비하지 못했습니다",
+  sourceUnavailableDetail:
+    "Codex가 이 대화의 저장된 세션을 불러오지 못했습니다.",
   authenticationSettings: "Codex 인증 설정",
   stop: "작업 중지",
   empty: "오늘은 어떤 일을 함께 해볼까요?",
@@ -311,11 +322,13 @@ const ko: ChatCopy = {
   inserted: "에이전트에 전달됨",
   steered: "실행 중 지시로 전달됨",
   failed: "전달 실패",
-  uncertain: "전송 결과를 받지 못했습니다. 새로고침해 결과를 불러오세요.",
   sending: "보내는 중…",
   delivered: "응답 전달됨",
   rejected: "응답이 거부됨",
   pending: "중지 요청됨",
+  selectPermission: "권한 옵션을 선택해 주세요.",
+  submitting: "중지 요청을 보내는 중…",
+  stopRejected: "중지 요청이 거절되었습니다.",
   published: "취소 요청 전달됨",
   nativeStatuses: {
     pending: "시작 전",
@@ -345,7 +358,9 @@ const ja: ChatCopy = {
   settings: "設定",
   close: "閉じる",
   message: "メッセージ",
-  enqueueFailed: "送信リクエストに失敗しました",
+  connectionError: "リクエストの送信中に接続エラーが発生しました。",
+  serverRequestError: "サーバーでリクエストの処理中にエラーが発生しました。",
+  requestRejected: "サーバーがリクエストを拒否しました。",
   you: "あなた",
   send: "送信",
   latest: "最新の会話へ",
@@ -377,9 +392,9 @@ const ja: ChatCopy = {
   starting: "{harness} 実行中",
   startFailed: "{harness}の起動に失敗しました",
   sourceUnavailable: "{harness}の会話を開けませんでした",
-  retirementUnknown: "以前の{harness}がまだ実行中の可能性があります",
-  deliveryFailed: "メッセージを配信できませんでした",
-  deliveryUnconfirmed: "再送する前にチャット履歴を確認してください",
+  retirementUnknown: "{harness}の会話を準備できませんでした",
+  sourceUnavailableDetail:
+    "Codexがこの会話の保存済みセッションを読み込めませんでした。",
   authenticationSettings: "Codex認証の設定",
   stop: "作業を停止",
   empty: "今日は何を一緒にしましょうか？",
@@ -426,12 +441,13 @@ const ja: ChatCopy = {
   inserted: "エージェントへ配信済み",
   steered: "実行中の指示を配信済み",
   failed: "配信失敗",
-  uncertain:
-    "送信結果を受信できませんでした。再読み込みして結果を取得してください。",
   sending: "送信中…",
   delivered: "応答を配信済み",
   rejected: "応答が拒否されました",
   pending: "停止を要求しました",
+  selectPermission: "権限の選択肢を選んでください。",
+  submitting: "停止リクエストを送信中…",
+  stopRejected: "停止リクエストが拒否されました。",
   published: "キャンセルを送信しました",
   nativeStatuses: {
     pending: "未開始",
@@ -461,7 +477,10 @@ const fr: ChatCopy = {
   settings: "Paramètres",
   close: "Fermer",
   message: "Message",
-  enqueueFailed: "Échec de la demande d’envoi",
+  connectionError: "Erreur de connexion lors de l’envoi de la demande.",
+  serverRequestError:
+    "Le serveur a rencontré une erreur en traitant la demande.",
+  requestRejected: "Le serveur a refusé la demande.",
   send: "Envoyer",
   you: "Vous",
   latest: "Aller aux derniers messages",
@@ -493,10 +512,9 @@ const fr: ChatCopy = {
   starting: "{harness} en cours d’exécution",
   startFailed: "Échec du démarrage de {harness}",
   sourceUnavailable: "Impossible d’ouvrir la conversation {harness}",
-  retirementUnknown:
-    "Le processus {harness} précédent est peut-être encore actif",
-  deliveryFailed: "Échec de l’envoi du message",
-  deliveryUnconfirmed: "Vérifiez la conversation avant de renvoyer le message",
+  retirementUnknown: "Impossible de préparer la conversation {harness}",
+  sourceUnavailableDetail:
+    "Codex n’a pas pu charger la session enregistrée de cette conversation.",
   authenticationSettings: "Configurer l’authentification Codex",
   stop: "Arrêter le travail",
   empty: "Sur quoi allons-nous travailler aujourd’hui ?",
@@ -543,12 +561,13 @@ const fr: ChatCopy = {
   inserted: "Transmis à l’agent",
   steered: "Instruction transmise au travail en cours",
   failed: "Échec de transmission",
-  uncertain:
-    "Aucun résultat d’envoi reçu. Actualisez pour charger le résultat.",
   sending: "Envoi…",
   delivered: "Réponse transmise",
   rejected: "Réponse rejetée",
   pending: "Arrêt demandé",
+  selectPermission: "Choisissez une option d’autorisation.",
+  submitting: "Envoi de la demande d’arrêt…",
+  stopRejected: "La demande d’arrêt a été refusée.",
   published: "Annulation transmise",
   nativeStatuses: {
     pending: "Pas encore commencé",
@@ -564,6 +583,17 @@ const fr: ChatCopy = {
     reject_always: "Toujours refuser",
   },
 };
+export function requestErrorLabel(copy: ChatCopy, error: RequestError): string {
+  switch (error) {
+    case "connection":
+      return copy.connectionError;
+    case "rejected":
+      return copy.requestRejected;
+    case "server":
+      return copy.serverRequestError;
+  }
+}
+
 export function chatCopy(locale: string): ChatCopy {
   return locale.startsWith("ko")
     ? ko
@@ -626,11 +656,8 @@ export function inputStatus(
       preparationStatus(copy, input.preparation) ?? copy[input.observation]
     );
   }
-  // Possible forwarding is historical evidence, not a surviving processing owner.
-  if (input.observation === "uncertain") {
-    return copy.uncertain;
-  }
-  return preparationStatus(copy, input.preparation) ?? copy[input.observation];
+  // The retained admission is a fact even when no active owner is observed.
+  return copy[input.observation];
 }
 export function nativeStatus(copy: ChatCopy, status: string): string {
   return Object.hasOwn(copy.nativeStatuses, status)

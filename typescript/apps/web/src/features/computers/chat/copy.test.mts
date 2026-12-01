@@ -34,10 +34,10 @@ void test("startup diagnoses are localized, harness-specific and distinct from a
     assert.equal(preparationStatus(copy), null);
     assert.equal(
       inputStatus(copy, {
-        observation: "uncertain",
+        observation: "accepted",
         preparation: { type: "preparing" },
       }),
-      copy.uncertain,
+      copy.accepted,
     );
   }
 });

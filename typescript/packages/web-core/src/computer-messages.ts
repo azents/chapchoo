@@ -34,7 +34,7 @@ const english = {
   cannotCreate: "Creation not supported",
   retryPreparation: "Retry preparation",
   retryPreparationWarning:
-    "Retry this Agent’s preparation without creating another Agent or replacing any allocated saved environment.",
+    "Preparation uses the same Agent and saved environment.",
   name: "Agent name",
   provider: "Computer Provider",
   chooseProvider: "Choose a Computer Provider",
@@ -149,8 +149,7 @@ const korean: ComputerCopy = {
   canCreate: "에이전트 생성 가능",
   cannotCreate: "에이전트 생성 불가",
   retryPreparation: "준비 다시 시도",
-  retryPreparationWarning:
-    "같은 에이전트의 준비를 다시 시도합니다. 새 에이전트를 만들거나 이미 할당된 저장 환경을 바꾸지 않습니다.",
+  retryPreparationWarning: "기존 에이전트와 저장 환경을 그대로 사용합니다.",
   name: "에이전트 이름",
   provider: "Computer Provider",
   chooseProvider: "Computer Provider 선택",
@@ -263,8 +262,7 @@ const japanese: ComputerCopy = {
   canCreate: "エージェントを作成可能",
   cannotCreate: "エージェントを作成不可",
   retryPreparation: "準備を再試行",
-  retryPreparationWarning:
-    "同じエージェントの準備を再試行します。新しいエージェントを作成したり、割り当て済みの保存環境を置き換えたりはしません。",
+  retryPreparationWarning: "同じエージェントと保存環境を使います。",
   name: "エージェント名",
   provider: "Computer Provider",
   chooseProvider: "Computer Provider を選択",
@@ -380,7 +378,7 @@ const french: ComputerCopy = {
   cannotCreate: "Création d’Agents indisponible",
   retryPreparation: "Réessayer la préparation",
   retryPreparationWarning:
-    "La préparation du même Agent sera relancée. Aucun autre Agent ne sera créé et l’environnement persistant déjà alloué ne sera pas remplacé.",
+    "La préparation utilise le même Agent et le même environnement persistant.",
   name: "Nom de l’Agent",
   provider: "Computer Provider",
   chooseProvider: "Choisir un Computer Provider",
@@ -520,9 +518,9 @@ export function computerOperation(
       case "stopped":
         return { label: copy.checkingStop, hint: null };
       case "running":
-        return { label: copy.checkingStart, hint: copy.checkingStartHint };
+        return { label: "", hint: null };
       case "deleting":
-        return { label: copy.checkingDelete, hint: copy.checkingDeleteHint };
+        return { label: "", hint: null };
     }
   }
   return { label: copy[computer.phase], hint: null };

@@ -3,6 +3,7 @@ import type { ModelSelectionControls } from "./components/ModelSelection";
 import type { ChatFocus } from "./containers/useChatFocus";
 import type { FloatingChat } from "./containers/useFloatingChat";
 import type { ChatCopy } from "./copy";
+import type { RequestError } from "@/shared/rpc/request-error";
 import type { AppNavigation } from "@chapchoo/ui/AppNavigation";
 import type { AgentView } from "@chapchoo/web-core/computer";
 import type { ConversationActivity } from "@chapchoo/web-core/conversation-activity";
@@ -49,13 +50,12 @@ export interface ConversationControls {
   readingOlder: boolean;
   olderRead?: "ready" | "loading" | "error";
   paginationReset?: object;
-  stop: "idle" | "pending" | "published" | "rejected" | "uncertain";
+  stop: "idle" | "submitting" | "pending" | "published" | "rejected";
+  stopError?: RequestError;
   drafts: Partial<Record<string, QuestionDraft>>;
+  answerErrors?: Partial<Record<string, AnswerRequestError>>;
   onRead: () => void;
-  inputAction?: {
-    requestId: string;
-    state: "deleting" | "retrying";
-  };
+  inputActions?: Partial<Record<string, RetainedInputAction>>;
   inputDeletable?: boolean;
   onRetryInput?: (input: RetainedInputView) => void;
   onDeleteInput?: (input: RetainedInputView) => void;
@@ -69,6 +69,15 @@ export interface ConversationControls {
     value: DraftValue | null,
   ) => void;
   onAnswer: (record: ConversationRecord, answer?: ConversationAnswer) => void;
+}
+export interface RetainedInputAction {
+  operation: "delete" | "retry";
+  error?: RequestError;
+}
+export interface AnswerRequestError {
+  requestId: string;
+  error: RequestError;
+  correctable: boolean;
 }
 export interface ChatProps {
   product: AgentsProps;
@@ -93,6 +102,7 @@ export interface ChatProps {
   writable: boolean;
   nativeWritable: boolean;
   stoppable: boolean;
+  stopDisabled?: boolean;
   sendable: boolean;
   status: string;
   statusLoading?: boolean;

@@ -378,7 +378,7 @@ export const conversationsRouter = router({
         return {
           delivery: result.acceptance
             ? answerDelivery(result.acceptance.delivery)
-            : ("uncertain" as const),
+            : void 0,
         };
       }),
     ),
@@ -400,15 +400,13 @@ export const conversationsRouter = router({
     ),
   stopResult: procedure.input(operation).query(({ ctx, input }) =>
     attempt(() =>
-      ctx.session.authenticated(async (token) => ({
-        observation: stopObservation(
-          (
-            await conversationApi(ctx.backend.conversations, token).stopResult(
-              input,
-            )
-          ).receipt,
-        ),
-      })),
+      ctx.session.authenticated(async (token) => {
+        const { receipt } = await conversationApi(
+          ctx.backend.conversations,
+          token,
+        ).stopResult(input);
+        return { observation: receipt && stopObservation(receipt) };
+      }),
     ),
   ),
 });

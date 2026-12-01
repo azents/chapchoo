@@ -13,8 +13,7 @@ export interface QuestionDraft {
   optionId?: string;
   fields: Partial<Record<string, DraftValue>>;
   errors: Record<string, "required" | "invalid">;
-  state:
-    "editing" | "invalid" | "sending" | "accepted" | "uncertain" | "rejected";
+  state: "editing" | "invalid" | "sending" | "accepted" | "rejected";
   answer?: ConversationAnswer;
 }
 export function draftField(

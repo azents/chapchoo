@@ -7,10 +7,10 @@ import {
   reviewQuestionAnswer,
 } from "@chapchoo/web-core/conversation-form";
 import { useDisplay } from "@chapchoo/web-core/display-context";
-import { TRPCClientError } from "@trpc/client";
 import { useLocale } from "next-intl";
 import { createElement, useContext, useRef, useState } from "react";
 import { trpc } from "@/shared/rpc/client";
+import { requestCode, requestError } from "@/shared/rpc/request-error";
 import { useAgentsContainer } from "../../containers/useAgentsContainer";
 import { chatStatus, chatThinking } from "../chatStatus";
 import {
@@ -20,7 +20,12 @@ import {
 import { useModelSelection } from "../components/ModelSelection";
 import { SupplyContent } from "../components/Supply";
 import { ConversationHistoryPage } from "../ConversationHistoryPage";
-import { activityStatus, chatCopy, chatProgressStatus } from "../copy";
+import {
+  activityStatus,
+  chatCopy,
+  chatProgressStatus,
+  requestErrorLabel,
+} from "../copy";
 import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
 import { modelSelectionCopy } from "../modelSelectionCopy";
 import { useChatFocus } from "./useChatFocus";
@@ -30,11 +35,14 @@ import { useFloatingChat } from "./useFloatingChat";
 import { useMessageReader } from "./useMessageReader";
 import { useSupplyContainer } from "./useSupplyContainer";
 import type {
+  AnswerRequestError,
   ChatInput,
   ChatProps,
   ChatSettingsPage,
   ConversationControls,
+  RetainedInputAction,
 } from "../types";
+import type { RequestError } from "@/shared/rpc/request-error";
 import type { QuestionDraft } from "@chapchoo/web-core/conversation-form";
 import type {
   ConversationAnswer,
@@ -77,21 +85,31 @@ export function useChatContainer(props: ChatInput): ChatProps {
     initialFetch: boolean;
   } | null>(null);
   const chatNavigation = useChatNavigation();
-  const [inputError, setInputError] = useState(false);
+  const [inputError, setInputError] = useState<{
+    agentId: string;
+    conversationId?: string;
+    requestId: string;
+    error: RequestError;
+  }>();
   const [drafts, setDrafts] = useState<Partial<Record<string, QuestionDraft>>>(
     {},
   );
+  const [answerErrors, setAnswerErrors] = useState<
+    Partial<Record<string, AnswerRequestError>>
+  >({});
   const [stop, setStop] = useState<{
     workId: string;
     requestId: string;
     conversationId: string;
     snapshotId: string;
     state: ConversationControls["stop"];
+    error?: RequestError;
   } | null>(null);
   const inputBusy = useRef(false);
   const deletionBusy = useRef(false);
-  const [inputAction, setInputAction] =
-    useState<ConversationControls["inputAction"]>();
+  const [inputActions, setInputActions] = useState<
+    Partial<Record<string, RetainedInputAction>>
+  >({});
   const answerBusy = useRef(new Set<string>());
   const stopBusy = useRef(false);
   const utils = trpc.useUtils();
@@ -116,6 +134,18 @@ export function useChatContainer(props: ChatInput): ChatProps {
     props.initialReadErrors?.activity,
   );
   const region = reader.region;
+  const stopTarget = JSON.stringify([
+    region.header.conversationId,
+    region.header.native?.snapshotId,
+    region.header.workId,
+  ]);
+  const stopAttempts = useRef(new Set<string>());
+  const currentStop =
+    stop?.workId === region.header.workId &&
+    stop?.snapshotId === region.header.native?.snapshotId &&
+    stop?.conversationId === region.header.conversationId
+      ? stop
+      : null;
   const messageReader = useMessageReader(
     props.initialMessages,
     product.access === "authorized",
@@ -212,6 +242,19 @@ export function useChatContainer(props: ChatInput): ChatProps {
   ]);
   const draftKey = (record: ConversationRecord): string =>
     `${scope}:${record.key}`;
+  const inputKey = (value: RetainedInputView): string =>
+    JSON.stringify([scope, value.id, value.requestId]);
+  function setInputAction(key: string, action?: RetainedInputAction): void {
+    setInputActions((all) => {
+      const next = { ...all };
+      if (action) {
+        next[key] = action;
+      } else {
+        delete next[key];
+      }
+      return next;
+    });
+  }
   function currentDraft(record: ConversationRecord): QuestionDraft | null {
     return (
       drafts[draftKey(record)] ??
@@ -228,11 +271,13 @@ export function useChatContainer(props: ChatInput): ChatProps {
       !nativeWritable ||
       !record.responder ||
       answerBusy.current.has(key) ||
+      answerErrors[key]?.correctable === false ||
       record.answer
     ) {
       return;
     }
     const question = record.question;
+    setAnswerErrors((all) => ({ ...all, [key]: void 0 }));
     setDrafts((all) => {
       const current = all[key] ?? initialQuestionDraft(question);
       return current.state === "editing" || current.state === "invalid"
@@ -246,7 +291,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
       return;
     }
     inputBusy.current = true;
-    setInputError(false);
+    setInputError(void 0);
     const requestId = crypto.randomUUID();
     const target = {
       agentId: agent.id,
@@ -259,10 +304,15 @@ export function useChatContainer(props: ChatInput): ChatProps {
       await sendMutation.mutateAsync(target);
       setInput((current) => (current === text ? "" : current));
       floating.followLatest();
-    } catch {
+    } catch (error) {
       // Keep the draft. Only the server queue can introduce a pending bubble,
       // including when acceptance succeeded but its response was lost.
-      setInputError(true);
+      setInputError({
+        agentId: target.agentId,
+        conversationId: target.conversationId,
+        requestId,
+        error: requestError(error),
+      });
     } finally {
       inputBusy.current = false;
     }
@@ -288,7 +338,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
     }
     deletionBusy.current = true;
     const snapshotId = region.header.source?.snapshotId;
-    setInputAction({ requestId: current.requestId, state: "retrying" });
+    const key = inputKey(current);
+    setInputAction(key, { operation: "retry" });
     try {
       await retryMutation.mutateAsync({
         source: {
@@ -302,12 +353,13 @@ export function useChatContainer(props: ChatInput): ChatProps {
       });
       reader.removeInput(current.id, current.conversationId, snapshotId);
       floating.followLatest();
-    } catch {
+      setInputAction(key, void 0);
+    } catch (error) {
       // Atomic replacement keeps the original failed item if admission fails.
       // A lost response is resolved only by queried queue rows, never replay.
+      setInputAction(key, { operation: "retry", error: requestError(error) });
     } finally {
       deletionBusy.current = false;
-      setInputAction(void 0);
     }
     await refreshAfterEffect();
   }
@@ -324,7 +376,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
     }
     deletionBusy.current = true;
     const snapshotId = region.header.source?.snapshotId;
-    setInputAction({ requestId: current.requestId, state: "deleting" });
+    const key = inputKey(current);
+    setInputAction(key, { operation: "delete" });
     try {
       await deleteMutation.mutateAsync({
         source: {
@@ -335,12 +388,13 @@ export function useChatContainer(props: ChatInput): ChatProps {
         requestId: current.requestId,
       });
       reader.removeInput(current.id, current.conversationId, snapshotId);
-    } catch {
+      setInputAction(key, void 0);
+    } catch (error) {
       // Leave queried queue state authoritative. Repeating an explicit Delete
       // is idempotent; polling never repeats the mutation.
+      setInputAction(key, { operation: "delete", error: requestError(error) });
     } finally {
       deletionBusy.current = false;
-      setInputAction(void 0);
     }
     await refreshAfterEffect();
   }
@@ -361,6 +415,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
       record.answer ||
       !draft ||
       (draft.state !== "editing" && draft.state !== "invalid") ||
+      answerErrors[key]?.correctable === false ||
       answerBusy.current.has(key)
     ) {
       return;
@@ -378,6 +433,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     const value = reviewed.answer;
     const requestId = crypto.randomUUID();
     answerBusy.current.add(key);
+    setAnswerErrors((all) => ({ ...all, [key]: void 0 }));
     setDrafts((all) => ({
       ...all,
       [key]: { ...draft, errors: {}, state: "sending" },
@@ -400,16 +456,14 @@ export function useChatContainer(props: ChatInput): ChatProps {
       }));
     } catch (error) {
       // A missing response does not make a single-use native responder reusable.
-      const data: unknown =
-        error instanceof TRPCClientError ? error.data : null;
-      const invalid =
-        typeof data === "object" &&
-        data !== null &&
-        "code" in data &&
-        data.code === "BAD_REQUEST";
+      const invalid = requestCode(error) === "BAD_REQUEST";
+      setAnswerErrors((all) => ({
+        ...all,
+        [key]: { requestId, error: requestError(error), correctable: invalid },
+      }));
       setDrafts((all) => ({
         ...all,
-        [key]: { ...draft, state: invalid ? "invalid" : "uncertain" },
+        [key]: { ...draft, state: invalid ? "invalid" : "editing" },
       }));
     } finally {
       answerBusy.current.delete(key);
@@ -424,7 +478,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
       !conversationId ||
       !workId ||
       stopBusy.current ||
-      (stop?.workId === workId && stop.state !== "idle")
+      stopAttempts.current.has(stopTarget)
     ) {
       return;
     }
@@ -436,7 +490,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
       conversationId,
       snapshotId: source.snapshotId,
     };
-    setStop({ ...reference, state: "pending" });
+    stopAttempts.current.add(stopTarget);
+    setStop({ ...reference, state: "submitting" });
     try {
       const result = await stopMutation.mutateAsync({
         agentId: agent.id,
@@ -445,8 +500,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
         target: { source, workId },
       });
       setStop({ ...reference, state: result.observation });
-    } catch {
-      setStop({ ...reference, state: "uncertain" });
+    } catch (error) {
+      setStop({ ...reference, state: "idle", error: requestError(error) });
     } finally {
       stopBusy.current = false;
     }
@@ -467,19 +522,24 @@ export function useChatContainer(props: ChatInput): ChatProps {
     messageReader.refresh();
     recentReader.refresh();
   }
+  const retainedStop =
+    currentStop && region.stop?.requestId === currentStop.requestId
+      ? region.stop
+      : void 0;
   const conversation: ConversationControls = {
     region,
     read: reader.read,
     readingOlder: reader.readingOlder,
     olderRead: reader.olderRead,
     paginationReset: reader.paginationReset,
-    stop:
-      stop?.workId === region.header.workId &&
-      stop?.snapshotId === region.header.source?.snapshotId
-        ? region.stop && region.stop.requestId === stop?.requestId
-          ? region.stop.observation
-          : (stop?.state ?? "idle")
-        : "idle",
+    stop: retainedStop?.observation ?? currentStop?.state ?? "idle",
+    stopError: retainedStop ? void 0 : currentStop?.error,
+    answerErrors: Object.fromEntries(
+      region.records.map((record) => [
+        record.key,
+        answerErrors[draftKey(record)],
+      ]),
+    ),
     drafts: Object.fromEntries(
       region.records
         .map((record) => [record.key, currentDraft(record)])
@@ -489,7 +549,12 @@ export function useChatContainer(props: ChatInput): ChatProps {
         ),
     ),
     onRead: reader.refresh,
-    inputAction,
+    inputActions: Object.fromEntries(
+      (region.inputs ?? []).map((item) => [
+        item.requestId,
+        inputActions[inputKey(item)],
+      ]),
+    ),
     inputDeletable:
       product.access === "authorized" &&
       !product.stale &&
@@ -598,7 +663,16 @@ export function useChatContainer(props: ChatInput): ChatProps {
     onReadRecent: recentReader.refresh,
     input,
     enqueuePending: sendMutation.isPending,
-    inputError: inputError ? copy.enqueueFailed : void 0,
+    inputError:
+      inputError?.agentId === agent.id &&
+      (inputError.conversationId === region.header.conversationId ||
+        !inputError.conversationId) &&
+      !region.inputs?.some((item) => item.requestId === inputError.requestId) &&
+      !messageReader.region.messages.some(
+        (message) => message.sourceInputRequestId === inputError.requestId,
+      )
+        ? requestErrorLabel(copy, inputError.error)
+        : void 0,
     activity: reader.read === "error" ? "unavailable" : activity,
     thinking: chatThinking({
       computer,
@@ -613,6 +687,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     nativeWritable,
     stoppable:
       effectAvailable && Boolean(region.header.native && region.header.workId),
+    stopDisabled: stopAttempts.current.has(stopTarget),
     sendable: writable && !sendMutation.isPending && Boolean(input.trim()),
     status: presentation.label,
     statusLoading: presentation.refreshing,
@@ -656,7 +731,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     },
     onInput: (value) => {
       setInput(value);
-      setInputError(false);
+      setInputError(void 0);
     },
     onSend: () => {
       void send();

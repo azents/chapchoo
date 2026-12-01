@@ -10,8 +10,6 @@ export type ConversationActivity =
   | "startFailed"
   | "sourceUnavailable"
   | "retirementUnknown"
-  | "deliveryFailed"
-  | "deliveryUnconfirmed"
   | "unavailable";
 
 /** Project native activity independently of the outgoing message queue. */

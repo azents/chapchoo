@@ -451,7 +451,9 @@ test("failed Start is visible without opening activity", async ({ page }) => {
   await page.goto(
     "/iframe.html?id=chat-conversation--failed-start&viewMode=story",
   );
-  await expect(page.getByRole("alert")).toHaveText("컴퓨터 시작 요청 오류");
+  await expect(page.getByRole("alert")).toHaveText(
+    /컴퓨터 시작 요청 오류.*연결 오류/,
+  );
   await expect(
     page.getByRole("button", { name: /코기.*작업 상태/ }),
   ).not.toContainText(computerCopy("ko-KR").lostSubmission);

@@ -73,7 +73,7 @@ test("permissions can be saved independently of model discovery", async ({
   );
   await page.getByRole("button", { name: "Activity", exact: true }).click();
   const row = page.getByRole("button", { name: /^Permissions/ });
-  await expect(row).toContainText("Approve for me");
+  await expect(row).toHaveText("Permissions");
   await row.click();
   const picker = page.getByRole("dialog", {
     name: "Change permissions",
@@ -81,7 +81,7 @@ test("permissions can be saved independently of model discovery", async ({
   });
   await expect(
     picker.getByRole("radio", { name: "Approve for me" }),
-  ).toBeChecked();
+  ).not.toBeChecked();
   await picker.getByText("Ask for approval", { exact: true }).click();
   await picker.getByRole("button", { name: "Save", exact: true }).click();
   await expect(row).toContainText("Ask for approval");

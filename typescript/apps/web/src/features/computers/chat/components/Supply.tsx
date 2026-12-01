@@ -49,52 +49,45 @@ export function SupplyContent({
   onRead,
 }: Omit<SupplyProps, "opened" | "onToggle">): ReactElement {
   const ready = state.type === "ready" ? state : null;
-  const locked =
-    !ready?.writable ||
-    ready.submission === "saving" ||
-    ready.submission === "uncertain";
+  const locked = !ready?.writable || ready.submission === "saving";
   const changed =
     ready?.applied && !sameHarnessSupply(ready.saved.choice, ready.applied);
   return (
     <Stack gap="md" role="region" aria-label={copy.title}>
-      <section aria-label={copy.preparation}>
-        <Text size="sm" fw={600}>
-          {copy.preparation}
-        </Text>
-        {observation?.preparation ? (
-          <>
-            <Text>
-              {
-                copy[
-                  observation.preparation.freshness === "current"
-                    ? "current"
-                    : "cached"
-                ]
-              }
-            </Text>
-            <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-              Node {observation.preparation.node} · ACP{" "}
-              {observation.preparation.adapter} · Codex{" "}
-              {observation.preparation.codex}
-            </Text>
-          </>
-        ) : (
-          <Text>{copy.unknown}</Text>
-        )}
-      </section>
-      <section aria-label={copy.authentication}>
-        <Text size="sm" fw={600}>
-          {copy.authentication}
-        </Text>
-        <Text>
-          {!observation?.appliedAuthenticationId
-            ? copy.unknown
-            : observation.appliedAuthenticationId ===
-                observation.savedAuthenticationId
+      {observation?.preparation ? (
+        <section aria-label={copy.preparation}>
+          <Text size="sm" fw={600}>
+            {copy.preparation}
+          </Text>
+          <Text>
+            {
+              copy[
+                observation.preparation.freshness === "current"
+                  ? "current"
+                  : "cached"
+              ]
+            }
+          </Text>
+          <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+            Node {observation.preparation.node} · ACP{" "}
+            {observation.preparation.adapter} · Codex{" "}
+            {observation.preparation.codex}
+          </Text>
+        </section>
+      ) : null}
+      {observation?.appliedAuthenticationId ? (
+        <section aria-label={copy.authentication}>
+          <Text size="sm" fw={600}>
+            {copy.authentication}
+          </Text>
+          <Text>
+            {observation.appliedAuthenticationId ===
+            observation.savedAuthenticationId
               ? copy.authenticationMatches
               : copy.authenticationDiffers}
-        </Text>
-      </section>
+          </Text>
+        </section>
+      ) : null}
       {state.type === "loading" ? (
         <Text role="status">{copy.loading}</Text>
       ) : state.type === "error" ? (
@@ -114,16 +107,18 @@ export function SupplyContent({
               {choiceLabel(state.saved.choice, copy.managed)}
             </Text>
           </section>
-          <section aria-label={copy.applied}>
-            <Text size="sm" fw={600}>
-              {copy.applied}
-            </Text>
-            <Text style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
-              {state.applied
-                ? choiceLabel(state.applied, copy.managed)
-                : copy.unknown}
-            </Text>
-          </section>
+          {state.applied ? (
+            <section aria-label={copy.applied}>
+              <Text size="sm" fw={600}>
+                {copy.applied}
+              </Text>
+              <Text
+                style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
+              >
+                {choiceLabel(state.applied, copy.managed)}
+              </Text>
+            </section>
+          ) : null}
           {changed ? (
             <Alert color="blue">{copy.nextStart}</Alert>
           ) : (
@@ -176,10 +171,10 @@ export function SupplyContent({
           {state.stale ? <Text role="alert">{copy.error}</Text> : null}
           {state.submission === "saved" ? (
             <Text role="status">{copy.savedNotice}</Text>
-          ) : state.submission === "uncertain" ? (
-            <Text role="alert">{copy.uncertain}</Text>
-          ) : state.submission === "rejected" ? (
-            <Text role="alert">{copy.rejected}</Text>
+          ) : state.saveError ? (
+            <Text c="red" role="alert">
+              {state.saveError}
+            </Text>
           ) : null}
         </>
       )}

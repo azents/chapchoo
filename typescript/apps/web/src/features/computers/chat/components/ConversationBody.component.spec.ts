@@ -42,7 +42,9 @@ test("permission choices start unselected and remain expanded after an explicit 
     page.getByText("cat ./notes/release.txt", { exact: false }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Send answers", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("Check this answer");
+  await expect(page.getByRole("alert")).toHaveText(
+    "Choose a permission option.",
+  );
   await page
     .getByRole("radio", {
       name: "Allow for this session Current session",
@@ -123,14 +125,14 @@ test("retained answers are fully readable without a live responder or a disclosu
   ).toBeChecked();
 });
 
-test("uncertain response delivery does not offer another effect", async ({
+test("an answer connection error does not offer another effect", async ({
   page,
 }) => {
   await page.goto(
-    "/iframe.html?id=chat-conversation-body--uncertain&viewMode=story",
+    "/iframe.html?id=chat-conversation-body--answer-connection-error&viewMode=story",
   );
   await expect(page.getByRole("alert")).toHaveText(
-    "No delivery result received. Refresh to load the result.",
+    "A connection error interrupted the request.",
   );
   await expect(
     page.getByRole("button", { name: "Send answers", exact: true }),
@@ -207,9 +209,11 @@ test("tool-only original input and output render as independent complete fields"
     .toBe(true);
 });
 
-test("a retained answer supersedes local uncertainty", async ({ page }) => {
+test("a retained answer supersedes local request feedback", async ({
+  page,
+}) => {
   await page.goto(
-    "/iframe.html?id=chat-conversation-body--retained-after-uncertainty&viewMode=story",
+    "/iframe.html?id=chat-conversation-body--retained-after-connection-error&viewMode=story",
   );
   await expect(page.getByRole("status")).toHaveText("Response delivered");
   await expect(page.getByRole("alert")).toHaveCount(0);

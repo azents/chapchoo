@@ -83,8 +83,8 @@ void test("observation gaps and host lifecycle changes withdraw thinking without
   );
 });
 
-void test("stop submission or uncertainty withdraws thinking; rejected stop retains observed work", () => {
-  for (const stop of ["pending", "published", "uncertain"] as const) {
+void test("stop submission or publication withdraws thinking; rejected stop retains observed work", () => {
+  for (const stop of ["submitting", "pending", "published"] as const) {
     assert.equal(chatThinking({ ...current, stop }), false);
   }
   assert.equal(chatThinking({ ...current, stop: "rejected" }), true);

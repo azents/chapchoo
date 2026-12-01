@@ -49,7 +49,8 @@ Display requires a ready conversation with `working` foreground, a successful
 current activity read, current owner access, and a completed running Computer
 intent with running power and a connected Connector. Idle, attention requests,
 loading, failed/stale observation, disconnection and stopped/retiring lifecycle
-withdraw the indicator. A pending, published or uncertain Stop withdraws it;
+withdraw the indicator. An in-flight Stop submission, an admitted Stop, or a
+published cancellation withdraws it;
 an unanswered live permission/form request also withdraws it even if the native
 engine still reports `working`. Historical requests without current responder
 authority and already answered requests do not suppress running feedback.
@@ -319,10 +320,11 @@ deleting a newer failure does not hide an earlier accepted or preparing
 operation. The current native foreground observation takes precedence over past
 startup failures. New queried queue items supersede older failure feedback without
 replaying it. Authentication setup links to the Agent detail page; automatic read
-recovery only refreshes observations. The composer is disabled when authentication must
-first be selected. Input-level reported startup failures remain readable on
-reentry rather than being reduced to generic delivery failure. Possible setup
-forwarding does not replace known delivery uncertainty in an input label.
+recovery only refreshes observations. Ordinary input admission remains independent
+of Codex authentication. A source-open failure is shown in the conversation
+with its cause. Input-level preparation failures remain readable on reentry.
+A retained admission without a delivery result shows only admission, not active
+processing or failed delivery.
 
 Queried outgoing text uses the same right-aligned user-bubble presentation as
 ordinary user messages: a localized author label above padded Markdown.
@@ -404,7 +406,9 @@ and native validation remain authoritative, including bounded offline string
 patterns and supported formats. Native patterns are not compiled or executed as
 unbounded browser regular expressions. A definitive pre-admission validation
 rejection preserves an editable draft for manual correction with a new Request
-ID. Lost/unknown responses keep the responder frozen pending read-only recovery.
+ID. A communication error is shown beside the answer action. The exact request
+and its draft remain local, and a failed response does not make a single-use
+responder available for another effect.
 Unsupported required fields cannot be answered
 as an ordinary form. Password-format collection is rejected.
 
@@ -415,14 +419,16 @@ source and occurrence. Original choices and selected answers stay expanded rathe
 than being replaced by a summary. Lost mutation responses retain their exact
 operation/source and use read-only result recovery; there is no automatic effect
 retry or browser offline queue.
-Once the retained answer is discovered, it supersedes stale local uncertainty
-warnings and its obsolete read-recovery control without reopening the responder.
+Once the retained answer is discovered, it supersedes local request error
+feedback without reopening the responder.
 
 Current-work Stop is beside the execution summary and uses the exact native
 source/session/work token. Possible forwarding, cancellation publication and
 rejection remain distinct; publication does not prove termination. It neither
 powers off the Computer nor retires the harness. Computer power controls retain
 their existing eligibility and independent confirmation contracts.
+A Stop request without a response shows a communication error, not a native
+result. A receipt lookup without a recorded receipt supplies no new observation.
 Stop availability is independent of input upload/sending and general conversation
 reread activity. Current account/Computer admission and the exact observed target
 still apply, and the native owner remains final authority over that work token.
@@ -483,8 +489,9 @@ token-file updates do not change that identity, and record deletion is not proof
 of immediate offline native revocation. Credentials and source fingerprints are
 not exposed in this view.
 
-Known rejection preserves the draft and rereads current saved state. An uncertain
-save freezes editing and exposes read-only selection recovery. Only an observed
+Server rejection and communication errors are displayed at the save action while
+the draft is retained. After a communication error, read-only reconciliation
+runs automatically without issuing another save. Only an observed
 matching accepted Request ID confirms that operation; a different current choice
 is not proof that the earlier save never occurred. A post-save read failure does
 not revoke an acknowledged save. No mutation is automatically replayed.

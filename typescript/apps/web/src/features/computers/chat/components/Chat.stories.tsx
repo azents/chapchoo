@@ -332,6 +332,7 @@ function Fixture({
     busy: false,
     locked: false,
     saving: { state: "idle" },
+    saveError: void 0,
     error: false,
     loading: false,
     canSave:
@@ -374,7 +375,6 @@ function Fixture({
       }
       setPicker(void 0);
     },
-    check: () => {},
     refresh: () => {},
   };
   const [historyOpened, setHistoryOpened] = useState(false);
@@ -472,7 +472,7 @@ function Fixture({
     onCancelProfile: () => {},
     stale,
     pending: false,
-    error: mode === "startError" ? c.lostSubmission : null,
+    error: mode === "startError" ? copy.connectionError : null,
     failedAction: mode === "startError" ? "start" : void 0,
     confirmation: actions.confirmation?.action ?? null,
     onAction: (action) => actions.select(action, agent.computer.requestId),
@@ -812,7 +812,7 @@ function Fixture({
         }}
         input={input}
         enqueuePending={false}
-        inputError={mode === "inputError" ? copy.enqueueFailed : void 0}
+        inputError={mode === "inputError" ? copy.connectionError : void 0}
         activity={mode === "readerError" ? "unavailable" : displayedActivity}
         writable={writable}
         nativeWritable={nativeWritable}

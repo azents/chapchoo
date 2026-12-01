@@ -14,7 +14,7 @@ function Fixture({
     | "default"
     | "current"
     | "different"
-    | "uncertain"
+    | "connectionError"
     | "readonly"
     | "loading"
     | "error";
@@ -39,9 +39,13 @@ function Fixture({
             },
             applied: mode === "default" ? void 0 : { type: "managed" },
             draft,
-            submission: mode === "uncertain" ? "uncertain" : "ready",
+            submission: "ready",
+            saveError:
+              mode === "connectionError"
+                ? "A connection error interrupted the request."
+                : void 0,
             stale: false,
-            writable: mode !== "readonly" && mode !== "uncertain",
+            writable: mode !== "readonly" && mode !== "connectionError",
             saveable: draft.type === "existing" && draft.path.startsWith("/"),
           };
   return (
@@ -92,7 +96,7 @@ type Story = StoryObj<typeof meta>;
 export const ManagedDefault: Story = {};
 export const CurrentPreparation: Story = { args: { mode: "current" } };
 export const SavedDiffersFromApplied: Story = { args: { mode: "different" } };
-export const UncertainSave: Story = { args: { mode: "uncertain" } };
+export const SaveConnectionError: Story = { args: { mode: "connectionError" } };
 export const ReadOnly: Story = { args: { mode: "readonly" } };
 export const Loading: Story = { args: { mode: "loading" } };
 export const Error: Story = { args: { mode: "error" } };

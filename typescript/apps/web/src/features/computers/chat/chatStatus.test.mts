@@ -116,8 +116,6 @@ void test("only missing authentication and explicit current launch failures prod
     "startFailed",
     "sourceUnavailable",
     "retirementUnknown",
-    "deliveryFailed",
-    "deliveryUnconfirmed",
   ] as const) {
     assert.deepEqual(chatStatus({ ...inactive, activity }), {
       label: "",
