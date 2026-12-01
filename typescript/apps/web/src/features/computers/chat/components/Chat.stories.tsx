@@ -90,6 +90,7 @@ type FixtureProps = {
   name: string;
   initialActivityOpened?: boolean;
   initialRecentError?: boolean;
+  initialModelReadFailed?: boolean;
   underfilled?: boolean;
   reviewComputerPlacement?: boolean;
 };
@@ -144,6 +145,7 @@ function Fixture({
   name,
   initialActivityOpened = false,
   initialRecentError = false,
+  initialModelReadFailed = false,
   underfilled = false,
   reviewComputerPlacement = false,
 }: FixtureProps): ReactElement {
@@ -314,6 +316,9 @@ function Fixture({
   const [draftModel, setDraftModel] = useState(savedModel);
   const [savedPermission, setSavedPermission] = useState<1 | 2 | 3>(1);
   const [draftPermission, setDraftPermission] = useState(savedPermission);
+  const [modelReadFailed, setModelReadFailed] = useState(
+    initialModelReadFailed,
+  );
   const modelCopy = modelSelectionCopy(locale);
   const permissions = {
     1: modelCopy.approveForMe,
@@ -324,8 +329,8 @@ function Fixture({
     copy: modelCopy,
     editing: picker !== void 0,
     editKind: picker,
-    canEdit: true,
-    canEditPermission: true,
+    canEdit: !modelReadFailed,
+    canEditPermission: !modelReadFailed,
     draft: draftModel,
     choices: models,
     current: models.find((item) => item.id === savedModel),
@@ -334,8 +339,8 @@ function Fixture({
     locked: false,
     saving: { state: "idle" },
     saveError: void 0,
-    readFailed: false,
-    error: false,
+    readFailed: modelReadFailed,
+    error: modelReadFailed,
     loading: false,
     canSave:
       picker === "permission"
@@ -377,7 +382,7 @@ function Fixture({
       }
       setPicker(void 0);
     },
-    refresh: () => {},
+    refresh: () => setModelReadFailed(false),
   };
   const [historyOpened, setHistoryOpened] = useState(false);
   const [historyFocus, setHistoryFocus] = useState<string | null>(null);
@@ -1056,6 +1061,14 @@ export const ActivitySupply08NavigationLight: Story = {
   ...ActivitySupply07Navigation,
   name: "Settings 08 · In-sheet navigation (light)",
   globals: { locale: "ko-KR", colorScheme: "light" },
+};
+export const ActivityModelReadFailed: Story = {
+  ...ActivitySupply08NavigationLight,
+  name: "Activity model read failed",
+  args: {
+    ...ActivitySupply08NavigationLight.args,
+    initialModelReadFailed: true,
+  },
 };
 export const Idle: Story = { args: { mode: "idle" } };
 export const NoPlanActivity: Story = { args: { mode: "empty" } };

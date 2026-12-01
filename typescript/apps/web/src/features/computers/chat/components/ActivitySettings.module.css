@@ -10,6 +10,10 @@
   border-block-start: 0.0625rem solid var(--chapchoo-color-border);
 }
 
+.row > [role="alert"] {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
+}
+
 .list .row > button {
   display: flex;
   align-items: center;
@@ -28,6 +32,10 @@
   font-weight: 550;
   box-shadow: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.list .row > button:disabled {
+  color: var(--chapchoo-color-muted);
 }
 
 .row > button :global(.mantine-Button-inner) {
