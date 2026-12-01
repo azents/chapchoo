@@ -15,17 +15,20 @@ export function useActivityIndicatorSize(): {
     if (!node) {
       return;
     }
-    function measure(element: HTMLDivElement): void {
-      const { width, height } = element.getBoundingClientRect();
+    const observer = new ResizeObserver(([entry]) => {
+      // Use layout size so the enclosing chip's pulse cannot inflate it.
+      const box = entry?.borderBoxSize[0];
+      if (!box) {
+        return;
+      }
+      const { inlineSize: width, blockSize: height } = box;
       setSize((previous) =>
         previous?.width === width && previous.height === height
           ? previous
           : { width, height },
       );
-    }
-    const observer = new ResizeObserver(() => measure(node));
+    });
     observer.observe(node, { box: "border-box" });
-    measure(node);
     return () => observer.disconnect();
   }, []);
   return { content, size };

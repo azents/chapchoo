@@ -6,7 +6,7 @@
   );
   backdrop-filter: blur(0.25rem);
   border: 0.0625rem solid var(--profile-border, var(--chapchoo-color-border));
-  box-shadow:
+  --floating-surface-shadow:
     inset 0 0.0625rem 0
       color-mix(in srgb, var(--chapchoo-color-surface) 65%, transparent),
     0 0.125rem 0.5rem
@@ -15,4 +15,5 @@
         var(--profile-ink, var(--chapchoo-color-ink)) 4%,
         transparent
       );
+  box-shadow: var(--floating-surface-shadow);
 }
