@@ -140,14 +140,14 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     const permissionEntry = settings.getByRole("button", {
       name: /^Permissions/,
     });
-    await expect(permissionEntry).toContainText("Approve for me");
+    await expect(permissionEntry).toHaveText("Permissions");
     await permissionEntry.click();
     const permissions = page.getByRole("dialog", {
       name: "Change permissions",
     });
-    await expect(
-      permissions.getByRole("radio", { name: "Approve for me" }),
-    ).toBeChecked();
+    await expect(permissions.getByRole("radio", { checked: true })).toHaveCount(
+      0,
+    );
     stage = "select-manual-permissions";
     await permissions.getByText("Ask for approval", { exact: true }).click();
     await expect(
