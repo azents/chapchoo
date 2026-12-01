@@ -91,6 +91,10 @@ pub enum Error {
     },
     #[error("Native process operation failed")]
     Process,
+    #[error("The Codex process could not start")]
+    CodexSpawnFailed,
+    #[error("The configured Codex executable does not exist")]
+    CodexExecutableMissing,
     #[error("The captured source or requested cursor is unavailable")]
     CaptureUnavailable,
     #[error("The captured source is incomplete or malformed")]

@@ -25,7 +25,6 @@ use diesel::{
 };
 use diesel_async::RunQueryDsl;
 
-const PREPARATION_COLUMNS: &str = "execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,fresh_native_allowed,require_retained_source";
 const RUNNING_COMPUTER_PAGE: u32 = 100;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -204,11 +203,7 @@ pub(super) fn recover_startup(
 }
 
 fn retryable(failure: &super::ConversationPreparationFailure) -> bool {
-    matches!(
-        failure,
-        super::ConversationPreparationFailure::NotAdmitted
-            | super::ConversationPreparationFailure::BeforeNativeLaunch
-    )
+    failure.safe_before_launch_rejection()
 }
 
 /// Redispatch uses the sealed intent. A later source observation must not turn
@@ -316,9 +311,9 @@ macro_rules! latest_startup_head {
 
 macro_rules! startup_facts {
     ($connection:expr, $dialect:expr, $operation:expr) => {
-        diesel::sql_query($dialect.query(&format!(
-            "SELECT {PREPARATION_COLUMNS} FROM conversation_startups WHERE operation_id=?"
-        )))
+        diesel::sql_query(
+            $dialect.query("SELECT * FROM conversation_startups WHERE operation_id=?"),
+        )
         .bind::<IdentitySql, _>($operation)
         .get_result::<PreparationRow>($connection)
         .await?

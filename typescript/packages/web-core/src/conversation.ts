@@ -1,5 +1,6 @@
 import {
   CaptureStatus,
+  CodexLaunchFailure,
   ChatActivityKind,
   ConversationWorkTaskStatus,
   Foreground,
@@ -159,6 +160,14 @@ export function conversationHeader(
       : undefined,
     savedAuthenticationId: value.savedAuthenticationId,
     startup: preparationView(value.startup),
+    codexLaunchFailure:
+      value.codexLaunchFailure ===
+      CodexLaunchFailure.CODEX_LAUNCH_FAILURE_SPAWN_FAILED
+        ? "spawnFailed"
+        : value.codexLaunchFailure ===
+            CodexLaunchFailure.CODEX_LAUNCH_FAILURE_EXECUTABLE_MISSING
+          ? "executableMissing"
+          : void 0,
     appliedAuthenticationId: observed?.authenticationId,
     foreground: !observed
       ? "unavailable"

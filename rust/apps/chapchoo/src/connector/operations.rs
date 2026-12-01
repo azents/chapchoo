@@ -308,18 +308,21 @@ impl Operations {
                         observed.external_tools_applied,
                     )
                 };
-            let (result, application_connection_id) = match observed {
+            let (result, application_connection_id, codex_launch_failure) = match observed {
                 NativeSetupObservation::Ready(target) => (
                     c::setup_report::Result::Ready(c::NativeTarget {
                         snapshot_id: target.snapshot.as_str().into(),
                         native_session_id: target.native_session.as_str().into(),
                     }),
                     Some(connection_id?),
+                    c::CodexLaunchFailure::Unspecified,
                 ),
                 NativeSetupObservation::Failed(failure) => (
                     c::setup_report::Result::Failed(match failure {
                         NativeSetupFailure::NotAdmitted => c::SetupFailure::NotAdmitted,
-                        NativeSetupFailure::BeforeNativeLaunch => {
+                        NativeSetupFailure::BeforeNativeLaunch
+                        | NativeSetupFailure::CodexSpawnFailed
+                        | NativeSetupFailure::CodexExecutableMissing => {
                             c::SetupFailure::BeforeNativeLaunch
                         }
                         NativeSetupFailure::NativeRejected => c::SetupFailure::NativeRejected,
@@ -327,6 +330,13 @@ impl Operations {
                         NativeSetupFailure::RetirementUnknown => c::SetupFailure::RetirementUnknown,
                     } as i32),
                     None,
+                    match failure {
+                        NativeSetupFailure::CodexSpawnFailed => c::CodexLaunchFailure::SpawnFailed,
+                        NativeSetupFailure::CodexExecutableMissing => {
+                            c::CodexLaunchFailure::ExecutableMissing
+                        }
+                        _ => c::CodexLaunchFailure::Unspecified,
+                    },
                 ),
                 // A lost local result is possible delivery, not a known failure.
                 NativeSetupObservation::PossibleForwarding | NativeSetupObservation::Unseen => {
@@ -342,6 +352,7 @@ impl Operations {
                     result: Some(result),
                     application_connection_id,
                     external_tools_applied,
+                    codex_launch_failure: codex_launch_failure as i32,
                 }),
                 permit,
             ))

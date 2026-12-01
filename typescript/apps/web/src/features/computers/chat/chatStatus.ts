@@ -48,6 +48,9 @@ export function chatThinking({
 export interface ChatStatusView {
   label: string;
   refreshing: boolean;
+  issue?:
+    | "authenticationRequired"
+    | NonNullable<ConversationHeader["codexLaunchFailure"]>;
 }
 
 /** Retained presentation never restores current power or native effect authority. */
@@ -57,7 +60,7 @@ export function chatStatus({
   foreground,
   read,
   stale,
-  error,
+  codexLaunchFailure,
   computerCopy,
   activityLabel,
   progress,
@@ -70,7 +73,7 @@ export function chatStatus({
   foreground: ConversationHeader["foreground"];
   read: "ready" | "loading" | "error";
   stale: boolean;
-  error?: string | null;
+  codexLaunchFailure?: ConversationHeader["codexLaunchFailure"];
   computerCopy: ComputerCopy;
   activityLabel: (value: ConversationActivity) => string;
   progress?: ChatProgress;
@@ -78,11 +81,11 @@ export function chatStatus({
   waitingForInput?: boolean;
   withdrawing?: boolean;
 }): ChatStatusView {
-  if (error && !stale) {
-    return { label: error, refreshing: false };
-  }
   if (computer.phase !== "completed") {
-    if (computer.phase !== "blocked" && computer.intent === "running") {
+    if (computer.phase === "blocked") {
+      return { label: "", refreshing: false };
+    }
+    if (computer.intent === "running") {
       if (computer.operation === "restart" || computer.phase === "retiring") {
         return { label: computerCopy.checkingRestart, refreshing: false };
       }
@@ -90,7 +93,7 @@ export function chatStatus({
         return { label: computerCopy.starting, refreshing: false };
       }
     }
-    if (computer.phase !== "blocked" && computer.operation === "stop") {
+    if (computer.operation === "stop") {
       return { label: computerCopy.retiring, refreshing: false };
     }
     return {
@@ -121,20 +124,28 @@ export function chatStatus({
   if (foreground !== "unavailable") {
     return { label: activityLabel(foreground), refreshing };
   }
-  if (activity !== "unavailable") {
-    const failure = [
-      "startFailed",
-      "sourceUnavailable",
-      "retirementUnknown",
-      "deliveryFailed",
-      "deliveryUnconfirmed",
-      "authenticationRequired",
-    ].includes(activity);
+  if (!stale && read === "ready") {
+    if (activity === "authenticationRequired") {
+      return {
+        label: activityLabel(activity),
+        refreshing: false,
+        issue: "authenticationRequired",
+      };
+    }
+    if (codexLaunchFailure) {
+      return {
+        label: activityLabel("startFailed"),
+        refreshing: false,
+        issue: codexLaunchFailure,
+      };
+    }
+  }
+  if (activity === "starting" || activity === "notStarted") {
     return {
       label: activityLabel(activity),
-      refreshing: !failure && (refreshing || activity === "starting"),
+      refreshing: refreshing || activity === "starting",
     };
   }
-  // Initial absence supplies no previous state to invent a label from.
-  return { label: "", refreshing: true };
+  // Other failures belong to the operation that failed, not to the indicator.
+  return { label: "", refreshing: refreshing || activity === "unavailable" };
 }

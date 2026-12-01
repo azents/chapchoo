@@ -20,12 +20,29 @@ pub enum ConversationPreparationFailure {
     NativeRejected,
     SourceUnavailable,
     RetirementUnknown,
+    CodexSpawnFailed,
+    CodexExecutableMissing,
 }
 impl ConversationPreparationFailure {
+    pub fn launch_failure(self) -> Option<CodexLaunchFailure> {
+        match self {
+            Self::CodexSpawnFailed => Some(CodexLaunchFailure::SpawnFailed),
+            Self::CodexExecutableMissing => Some(CodexLaunchFailure::ExecutableMissing),
+            _ => None,
+        }
+    }
+
+    pub fn safe_before_launch_rejection(self) -> bool {
+        matches!(self, Self::NotAdmitted | Self::BeforeNativeLaunch)
+            || self.launch_failure().is_some()
+    }
+
     fn database(self) -> &'static str {
         match self {
             Self::NotAdmitted => "NOT_ADMITTED",
-            Self::BeforeNativeLaunch => "BEFORE_NATIVE_LAUNCH",
+            Self::BeforeNativeLaunch | Self::CodexSpawnFailed | Self::CodexExecutableMissing => {
+                "BEFORE_NATIVE_LAUNCH"
+            }
             Self::NativeRejected => "NATIVE_REJECTED",
             Self::SourceUnavailable => "SOURCE_UNAVAILABLE",
             Self::RetirementUnknown => "RETIREMENT_UNKNOWN",
@@ -41,6 +58,37 @@ impl ConversationPreparationFailure {
             _ => Err(StoreError::Integrity),
         }
     }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexLaunchFailure {
+    SpawnFailed,
+    ExecutableMissing,
+}
+impl CodexLaunchFailure {
+    fn database(self) -> &'static str {
+        match self {
+            Self::SpawnFailed => "SPAWN_FAILED",
+            Self::ExecutableMissing => "EXECUTABLE_MISSING",
+        }
+    }
+    fn parse(value: &str) -> Result<Self, StoreError> {
+        match value {
+            "SPAWN_FAILED" => Ok(Self::SpawnFailed),
+            "EXECUTABLE_MISSING" => Ok(Self::ExecutableMissing),
+            _ => Err(StoreError::Integrity),
+        }
+    }
+    fn preparation_failure(self) -> ConversationPreparationFailure {
+        match self {
+            Self::SpawnFailed => ConversationPreparationFailure::CodexSpawnFailed,
+            Self::ExecutableMissing => ConversationPreparationFailure::CodexExecutableMissing,
+        }
+    }
+}
+#[derive(diesel::QueryableByName)]
+struct LaunchFailureRow {
+    #[diesel(sql_type=Text)]
+    failure_kind: String,
 }
 #[derive(Clone, PartialEq, Eq)]
 pub enum ConversationPreparationOutcome {
@@ -105,6 +153,8 @@ pub(crate) struct PreparationRow {
     ready_native_session: Option<String>,
     #[diesel(sql_type=Nullable<Text>)]
     failure_kind: Option<String>,
+    #[diesel(sql_type=Nullable<Text>)]
+    launch_failure: Option<String>,
     #[diesel(sql_type=diesel::sql_types::Bool)]
     fresh_native_allowed: bool,
     #[diesel(sql_type=diesel::sql_types::Bool)]
@@ -130,9 +180,15 @@ impl PreparationRow {
                             .map_err(|_| StoreError::Integrity)?,
                     }))
                 }
-                ("FAILED", None, None, Some(kind)) => State::Known(Outcome::Failed(
-                    ConversationPreparationFailure::parse(kind)?,
-                )),
+                ("FAILED", None, None, Some(kind)) => {
+                    State::Known(Outcome::Failed(match self.launch_failure.as_deref() {
+                        Some(value) if kind == "BEFORE_NATIVE_LAUNCH" => {
+                            CodexLaunchFailure::parse(value)?.preparation_failure()
+                        }
+                        Some(_) => return Err(StoreError::Integrity),
+                        None => ConversationPreparationFailure::parse(kind)?,
+                    }))
+                }
                 _ => return Err(StoreError::Integrity),
             },
         )
@@ -248,7 +304,7 @@ impl Store {
             .await
             .optional()?;
             let startup = diesel::sql_query(dialect.query(
-                "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE conversation_id=? AND operation_id=?",
+                "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,launch_failure,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE conversation_id=? AND operation_id=?",
             ))
             .bind::<IdentitySql, _>(id)
             .bind::<IdentitySql, _>(operation)
@@ -411,7 +467,7 @@ impl Store {
                     break None;
                 };
                 let facts = diesel::sql_query(dialect.query(
-                    "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE operation_id=?",
+                    "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,launch_failure,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE operation_id=?",
                 ))
                 .bind::<IdentitySql, _>(head.operation_id)
                 .get_result::<PreparationRow>(connection)
@@ -688,6 +744,12 @@ impl Store {
                 ("FAILED", None, None, Some(kind.database()))
             }
         };
+        let launch_failure = match outcome {
+            ConversationPreparationOutcome::Failed(kind) => {
+                kind.launch_failure().map(CodexLaunchFailure::database)
+            }
+            ConversationPreparationOutcome::SessionReady(_) => None,
+        };
         operation!(self, |connection, dialect| {
             // This takes the same verified team lock as integration mutation.
             let row = super::records::source_conversation!(connection, dialect, source, id);
@@ -705,7 +767,7 @@ impl Store {
             .optional()?
             .is_some();
             let startup_exists = diesel::sql_query(dialect.query(
-                "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE conversation_id=? AND operation_id=?",
+                "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,launch_failure,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE conversation_id=? AND operation_id=?",
             ))
             .bind::<IdentitySql, _>(id)
             .bind::<IdentitySql, _>(operation)
@@ -847,8 +909,9 @@ impl Store {
                 ConversationPreparationState::PossibleForwarding => {}
             }
             if input_exists {
-                diesel::sql_query(dialect.query("UPDATE conversation_input_preparation SET preparation_state=?,ready_snapshot=?,ready_native_session=?,failure_kind=?,ready_connection_id=? WHERE operation_id=?"))
+                diesel::sql_query(dialect.query("UPDATE conversation_input_preparation SET preparation_state=?,ready_snapshot=?,ready_native_session=?,failure_kind=?,launch_failure=?,ready_connection_id=? WHERE operation_id=?"))
                     .bind::<Text,_>(state).bind::<Nullable<Text>,_>(snapshot).bind::<Nullable<Text>,_>(native).bind::<Nullable<Text>,_>(failure)
+                    .bind::<Nullable<Text>,_>(launch_failure)
                     .bind::<Nullable<IdentitySql>,_>(external_connection).bind::<IdentitySql,_>(operation).execute(connection).await?;
                 if state == "FAILED" {
                     diesel::sql_query(
@@ -870,11 +933,24 @@ impl Store {
                 } else {
                     None
                 };
-                diesel::sql_query(dialect.query("UPDATE conversation_startups SET preparation_state=?,ready_snapshot=?,ready_native_session=?,failure_kind=?,ready_connection_id=?,external_ready_connection_id=?,external_selection_reused=? WHERE operation_id=?"))
+                diesel::sql_query(dialect.query("UPDATE conversation_startups SET preparation_state=?,ready_snapshot=?,ready_native_session=?,failure_kind=?,launch_failure=?,ready_connection_id=?,external_ready_connection_id=?,external_selection_reused=? WHERE operation_id=?"))
                     .bind::<Text,_>(state).bind::<Nullable<Text>,_>(snapshot).bind::<Nullable<Text>,_>(native).bind::<Nullable<Text>,_>(failure)
+                    .bind::<Nullable<Text>,_>(launch_failure)
                     .bind::<Nullable<IdentitySql>,_>(ready_connection).bind::<Nullable<IdentitySql>,_>(external_connection)
                     .bind::<Bool,_>(retain_external_selection)
                     .bind::<IdentitySql,_>(operation).execute(connection).await?;
+            }
+            if let Some(failure) = launch_failure {
+                // The current launch result survives removal of its initiating message.
+                diesel::sql_query(dialect.query(
+                    "INSERT INTO conversation_codex_launch_failures(conversation_id,operation_id,execution_id,failure_kind) SELECT id,?,?,? FROM conversations WHERE id=? AND current_preparation_operation_id=? ON CONFLICT(conversation_id) DO UPDATE SET operation_id=excluded.operation_id,execution_id=excluded.execution_id,failure_kind=excluded.failure_kind",
+                ))
+                .bind::<IdentitySql,_>(operation)
+                .bind::<IdentitySql,_>(previous.execution_id)
+                .bind::<Text,_>(failure)
+                .bind::<IdentitySql,_>(id)
+                .bind::<IdentitySql,_>(operation)
+                .execute(connection).await?;
             }
             if state == "READY" {
                 let applied_at = crate::directory::database_now!(connection, dialect);
@@ -892,6 +968,35 @@ impl Store {
             Ok(true)
         })
     }
+    /// Project a failure only for the current conversation, preparation and execution.
+    pub async fn codex_launch_failure(
+        &self,
+        actor: &SecretDigest,
+        agent_id: &str,
+        conversation_id: &str,
+        now: i64,
+    ) -> Result<Option<CodexLaunchFailure>, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let conversation = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
+        operation!(self, |connection, dialect| {
+            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            if owner.desired_state != "RUNNING" {
+                return Ok(None);
+            }
+            diesel::sql_query(dialect.query(
+                "SELECT f.failure_kind FROM conversation_codex_launch_failures f JOIN conversations c ON c.id=f.conversation_id AND c.current_preparation_operation_id=f.operation_id JOIN agent_conversations a ON a.conversation_id=c.id AND a.agent_id=c.agent_id JOIN computers h ON h.id=? AND h.current_execution_id=f.execution_id WHERE c.id=? AND c.agent_id=?",
+            ))
+            .bind::<IdentitySql,_>(owner.computer_id)
+            .bind::<IdentitySql,_>(conversation)
+            .bind::<IdentitySql,_>(agent)
+            .get_result::<LaunchFailureRow>(connection)
+            .await
+            .optional()?
+            .map(|value| CodexLaunchFailure::parse(&value.failure_kind))
+            .transpose()
+        })
+    }
+
     /// Missing preparation facts do not authorize setup; this is a private read.
     pub async fn conversation_input_preparation(
         &self,

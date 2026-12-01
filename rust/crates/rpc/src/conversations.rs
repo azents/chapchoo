@@ -165,7 +165,9 @@ fn startup_preparation(facts: ConversationPreparationFacts) -> wire::InputPrepar
             State::Known(Outcome::Failed(failure)) => {
                 wire::input_preparation::Observation::Failed(match failure {
                     Failure::NotAdmitted => wire::SetupFailure::NotAdmitted,
-                    Failure::BeforeNativeLaunch => wire::SetupFailure::BeforeNativeLaunch,
+                    Failure::BeforeNativeLaunch
+                    | Failure::CodexSpawnFailed
+                    | Failure::CodexExecutableMissing => wire::SetupFailure::BeforeNativeLaunch,
                     Failure::NativeRejected => wire::SetupFailure::NativeRejected,
                     Failure::SourceUnavailable => wire::SetupFailure::SourceUnavailable,
                     Failure::RetirementUnknown => wire::SetupFailure::RetirementUnknown,
@@ -355,6 +357,20 @@ impl Conversations for ConversationServices {
             .await
             .map_err(status)?
             .map(|observed| startup_preparation(observed.facts));
+        let codex_launch_failure = match self
+            .conversation
+            .codex_launch_failure(&actor, &value.agent_id, &current.id, now)
+            .await
+            .map_err(status)?
+        {
+            Some(chapchoo_service::CodexLaunchFailure::SpawnFailed) => {
+                wire::CodexLaunchFailure::SpawnFailed
+            }
+            Some(chapchoo_service::CodexLaunchFailure::ExecutableMissing) => {
+                wire::CodexLaunchFailure::ExecutableMissing
+            }
+            None => wire::CodexLaunchFailure::Unspecified,
+        };
         let observed = self
             .conversation
             .native_observation(&actor, &value.agent_id, &current.id, now)
@@ -462,6 +478,7 @@ impl Conversations for ConversationServices {
             startup,
             work,
             waiting_for_input,
+            codex_launch_failure: codex_launch_failure as i32,
         }))
     }
     async fn model(

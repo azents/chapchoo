@@ -90,8 +90,9 @@ pub use native_state::{
 };
 pub use peer::{QueuedConversationCommand, QueuedSetupContext};
 pub use preparation::{
-    ConversationInputPreparation, ConversationPreparationAdmission, ConversationPreparationFacts,
-    ConversationPreparationFailure, ConversationPreparationOutcome, ConversationPreparationState,
+    CodexLaunchFailure, ConversationInputPreparation, ConversationPreparationAdmission,
+    ConversationPreparationFacts, ConversationPreparationFailure, ConversationPreparationOutcome,
+    ConversationPreparationState,
 };
 pub use projection::{
     ConversationFieldChange, ConversationFieldChunkRead, ConversationFieldMetadata,

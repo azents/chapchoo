@@ -387,6 +387,15 @@ source is ready and then obtains the ordinary text-forwarding grant. It does not
 send another Setup. Known non-admission/pre-launch failures may use a new ordinary
 setup operation under the combined history barrier.
 
+An explicit Codex launch failure is separately projected for the owner of the
+current conversation. Evidence is limited to a missing configured executable or
+a spawn failure; session initialization errors are not proof that spawning failed.
+It is recorded for the current preparation and Computer execution and is not
+removed with an input receipt. A subsequent preparation or Computer execution
+supersedes it. Setup still reports a failure under the existing result contract,
+with the launch detail in a separate field; it never includes a filesystem path
+or process output.
+
 `OwnerConversation.startup` exposes optional preparation evidence independently
 of accepted input and current native foreground. Authentication absence,
 preparation in progress and known failures remain distinguishable before any

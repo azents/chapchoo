@@ -1,0 +1,3 @@
+DROP TABLE conversation_codex_launch_failures;
+ALTER TABLE conversation_startups DROP COLUMN launch_failure;
+ALTER TABLE conversation_input_preparation DROP COLUMN launch_failure;

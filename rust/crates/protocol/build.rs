@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "chapchoo.authentication.ProviderFailure",
         "chapchoo.conversations.CaptureStatus",
         "chapchoo.conversations.SetupFailure",
+        "chapchoo.conversations.CodexLaunchFailure",
         "chapchoo.conversations.Foreground",
         "chapchoo.conversations.ChatActivityKind",
         "chapchoo.conversations.PreparationFreshness",

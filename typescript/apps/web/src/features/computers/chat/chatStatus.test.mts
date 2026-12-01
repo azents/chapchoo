@@ -39,7 +39,7 @@ void test("retained running observations cannot preserve the status chip in an o
     { computer: { ...computer, power: "unknown" as const } },
     { computer: { ...computer, connector: "disconnected" as const } },
     { read: "error" as const },
-    { stale: true, error: "Old read error" },
+    { stale: true },
   ]) {
     assert.deepEqual(chatStatus({ ...base, ...gap }), {
       label: "",
@@ -106,39 +106,47 @@ void test("known Computer lifecycle and stopped power supersede retained native 
   }
 });
 
-void test("initial absence invents no previous state and confirmed failures are not loading", () => {
+void test("only missing authentication and explicit current launch failures produce an error indicator", () => {
   assert.deepEqual(
     chatStatus({ ...base, foreground: "unavailable", activity: "unavailable" }),
     { label: "", refreshing: true },
   );
+  const inactive = { ...base, foreground: "unavailable" as const };
   for (const activity of [
     "startFailed",
     "sourceUnavailable",
     "retirementUnknown",
     "deliveryFailed",
-    "authenticationRequired",
+    "deliveryUnconfirmed",
   ] as const) {
-    const value = chatStatus({
-      ...base,
-      foreground: "unavailable",
-      activity,
-      read: "error",
+    assert.deepEqual(chatStatus({ ...inactive, activity }), {
+      label: "",
+      refreshing: false,
     });
-    assert.equal(value.label, activityStatus(copy, activity));
-    assert.equal(value.refreshing, false);
   }
-});
-
-void test("an unknown delivery outcome directs the user to the chat without reporting failure", () => {
   assert.deepEqual(
     chatStatus({
-      ...base,
-      foreground: "unavailable",
-      activity: "deliveryUnconfirmed",
+      ...inactive,
+      activity: "authenticationRequired",
     }),
     {
-      label: "다시 보내기 전에 대화 기록을 확인하세요",
+      label: "Codex 인증 필요",
       refreshing: false,
+      issue: "authenticationRequired",
     },
+  );
+  for (const issue of ["executableMissing", "spawnFailed"] as const) {
+    const launch = { ...inactive, codexLaunchFailure: issue };
+    assert.deepEqual(chatStatus(launch), {
+      label: "Codex 실행 실패",
+      refreshing: false,
+      issue,
+    });
+    assert.equal(chatStatus({ ...launch, read: "error" }).issue, void 0);
+    assert.equal(chatStatus({ ...launch, foreground: "idle" }).issue, void 0);
+  }
+  assert.deepEqual(
+    chatStatus({ ...inactive, computer: { ...computer, phase: "blocked" } }),
+    { label: "", refreshing: false },
   );
 });

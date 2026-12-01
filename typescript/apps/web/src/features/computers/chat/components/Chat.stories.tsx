@@ -483,6 +483,7 @@ function Fixture({
     stale,
     pending: false,
     error: mode === "startError" ? c.lostSubmission : null,
+    failedAction: mode === "startError" ? "start" : void 0,
     confirmation: actions.confirmation?.action ?? null,
     onAction: (action) => actions.select(action, agent.computer.requestId),
     onConfirm: actions.confirm,
@@ -551,7 +552,10 @@ function Fixture({
     foreground: startup ? startupRegion.header.foreground : activity,
     read: mode === "readerError" ? "error" : "ready",
     stale,
-    error: product.error,
+    codexLaunchFailure:
+      mode === "nativeFailed" && !failedDeleted && !retrySubmitted
+        ? "executableMissing"
+        : void 0,
     computerCopy: c,
     activityLabel: (value) => activityStatus(copy, value),
     progress: activity === "working" ? { kind: "thinking" } : void 0,
@@ -827,6 +831,17 @@ function Fixture({
         sendable={writable && Boolean(input.trim())}
         status={presentation.label}
         statusLoading={presentation.refreshing}
+        activityError={
+          presentation.issue
+            ? {
+                title: presentation.label,
+                description:
+                  presentation.issue === "authenticationRequired"
+                    ? copy.authenticationRequiredDetail
+                    : copy.codexExecutableMissingDetail,
+              }
+            : void 0
+        }
         opened={opened}
         historyOpened={historyOpened}
         historyContent={

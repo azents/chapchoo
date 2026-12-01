@@ -95,6 +95,7 @@ export interface ChatProps {
   sendable: boolean;
   status: string;
   statusLoading?: boolean;
+  activityError?: { title: string; description: string };
   opened: boolean;
   historyOpened: boolean;
   historyContent: ReactNode;
