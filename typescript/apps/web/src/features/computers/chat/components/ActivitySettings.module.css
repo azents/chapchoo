@@ -31,7 +31,6 @@
   font-size: var(--mantine-font-size-sm);
   font-weight: 550;
   box-shadow: none;
-  -webkit-tap-highlight-color: transparent;
 }
 
 .list .row > button:disabled {

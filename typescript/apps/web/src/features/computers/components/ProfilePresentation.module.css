@@ -165,6 +165,7 @@
   overflow-wrap: anywhere;
 }
 .imageChoice {
+  --chapchoo-press-hit-inset: -0.0625rem;
   position: relative;
   display: flex;
   align-items: center;
@@ -180,6 +181,7 @@
   height: 4.25rem;
 }
 .imageChoice[data-selected] {
+  --chapchoo-press-hit-inset: -0.125rem;
   border: 0.125rem solid var(--chapchoo-color-accentText);
   background: var(--chapchoo-profile-butter-surface);
 }
@@ -207,6 +209,7 @@
   font-size: 0.625rem;
 }
 .swatch {
+  --chapchoo-press-hit-inset: -0.0625rem;
   width: 2.75rem;
   height: 2.75rem;
   padding: 0.25rem;
@@ -227,6 +230,7 @@
   font-size: var(--mantine-font-size-sm);
 }
 .swatch[data-selected] {
+  --chapchoo-press-hit-inset: -0.125rem;
   border: 0.125rem solid currentColor;
 }
 .editorGrid {
@@ -303,6 +307,7 @@
   gap: var(--mantine-spacing-xl);
 }
 .card {
+  --chapchoo-press-hit-inset: -0.0625rem;
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-xl);

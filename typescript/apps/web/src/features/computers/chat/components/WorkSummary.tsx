@@ -1,6 +1,7 @@
 "use client";
 
 import { floatingSurfaceClassName } from "@chapchoo/ui/FloatingSurface";
+import { stablePressClassName } from "@chapchoo/ui/PressFeedback";
 import { VisuallyHidden } from "@mantine/core";
 import { useId, useState } from "react";
 import { useWorkSummarySize } from "../containers/useWorkSummarySize";
@@ -121,7 +122,7 @@ function WorkSurface({
     >
       <div ref={content} className={classes.content}>
         <button
-          className={classes.trigger}
+          className={`${classes.trigger} ${stablePressClassName}`}
           type="button"
           aria-expanded={expanded}
           aria-controls={detailsId}

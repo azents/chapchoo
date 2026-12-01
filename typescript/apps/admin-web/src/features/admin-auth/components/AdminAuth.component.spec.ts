@@ -1,6 +1,29 @@
 import { expect, test } from "@playwright/test";
 import messages from "../../../../messages/en-US.json" with { type: "json" };
 
+test("Admin actions retain the shared Mantine press and honor reduced motion", async ({
+  page,
+}) => {
+  await page.goto(
+    "/iframe.html?id=admin-authentication--password-login&viewMode=story",
+  );
+  const login = page.getByRole("button", { name: messages.AdminAuth.login });
+  await login.hover();
+  await expect(login).toHaveCSS("translate", "none");
+  await page.mouse.down();
+  await expect(login).toHaveCSS("translate", "0px 1px");
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  await expect(login).toHaveCSS("translate", "none");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await login.hover();
+  await page.mouse.down();
+  await expect(login).toHaveCSS("translate", "none");
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+});
+
 test("Admin login keeps its server-selected character during form re-renders", async ({
   page,
 }) => {

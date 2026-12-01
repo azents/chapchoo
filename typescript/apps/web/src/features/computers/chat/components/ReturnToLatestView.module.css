@@ -6,6 +6,8 @@
   pointer-events: auto;
 }
 .button {
+  --chapchoo-press-background: var(--profile-surface);
+  --chapchoo-press-hit-inset: -0.0625rem;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -1,4 +1,5 @@
 import classes from "./InteractiveSurface.module.css";
+import { stablePressClassName } from "./PressFeedback";
 import type { ComponentPropsWithRef, ReactElement } from "react";
 
 export type InteractiveSurfaceProps =
@@ -14,7 +15,9 @@ export function InteractiveSurface(
     return (
       <a
         {...link}
-        className={[classes.surface, className].filter(Boolean).join(" ")}
+        className={[classes.surface, stablePressClassName, className]
+          .filter(Boolean)
+          .join(" ")}
       />
     );
   }
@@ -23,7 +26,9 @@ export function InteractiveSurface(
     <button
       {...button}
       type="button"
-      className={[classes.surface, className].filter(Boolean).join(" ")}
+      className={[classes.surface, stablePressClassName, className]
+        .filter(Boolean)
+        .join(" ")}
     />
   );
 }

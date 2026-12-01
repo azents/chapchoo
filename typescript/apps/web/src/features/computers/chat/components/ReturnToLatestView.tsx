@@ -1,4 +1,5 @@
 import { floatingSurfaceClassName } from "@chapchoo/ui/FloatingSurface";
+import { pressSurfaceClassName } from "@chapchoo/ui/PressFeedback";
 import { Transition } from "@mantine/core";
 import classes from "./ReturnToLatestView.module.css";
 import type { ReturnToLatestProps } from "../containers/useReturnToLatest";
@@ -34,7 +35,7 @@ export function ReturnToLatestView({
         {(style) => (
           <button
             type="button"
-            className={`${classes.button} ${floatingSurfaceClassName ?? ""}`}
+            className={`${classes.button} ${floatingSurfaceClassName} ${pressSurfaceClassName}`}
             style={style}
             aria-label={shownUnread ? unreadLabel : label}
             data-return-to-latest={visible ? "visible" : "exiting"}

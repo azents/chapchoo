@@ -9,6 +9,7 @@
     "./ResponsiveDialog": "./src/ResponsiveDialog.tsx",
     "./DropdownButton": "./src/DropdownButton.tsx",
     "./InteractiveSurface": "./src/InteractiveSurface.tsx",
+    "./PressFeedback": "./src/PressFeedback.ts",
     "./FloatingSurface": "./src/FloatingSurface.tsx",
     "./ModalGlass": "./src/ModalGlass.tsx",
     "./NavigationIcon": "./src/NavigationIcon.tsx",

@@ -26,6 +26,7 @@ import { toneColors, darkToneColors, platformFonts } from "./designTokens";
 import { modalGlassSlots } from "./ModalGlass";
 import { agentThemeColors, profileVariables } from "./profileTokens";
 import classes from "./theme.module.css";
+import { pressFeedbackClassName, pressSurfaceClassName } from "./PressFeedback";
 import "./editors.css";
 import type { CSSVariablesResolver } from "@mantine/core";
 
@@ -165,6 +166,7 @@ export const theme = createTheme({
   defaultRadius: "md",
   focusRing: "auto",
   focusClassName: classes.focus,
+  activeClassName: pressFeedbackClassName,
   variantColorResolver: (input) => {
     const resolved = defaultVariantColorsResolver(input);
     const color = input.color ?? input.theme.primaryColor;
@@ -278,11 +280,17 @@ export const theme = createTheme({
       classNames: modalGlassSlots,
     }),
     NavLink: NavLink.extend({
-      classNames: { root: classes.navLink, label: classes.navLabel },
+      classNames: {
+        root: `${classes.navLink} ${pressSurfaceClassName}`,
+        label: classes.navLabel,
+      },
     }),
     Menu: Menu.extend({
       defaultProps: { radius: "md", shadow: "xs" },
-      classNames: { item: classes.menuItem, dropdown: classes.menuDropdown },
+      classNames: {
+        item: `${classes.menuItem} ${pressSurfaceClassName}`,
+        dropdown: classes.menuDropdown,
+      },
     }),
     Table: Table.extend({
       defaultProps: { horizontalSpacing: "lg" },

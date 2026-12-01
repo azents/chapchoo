@@ -33,6 +33,12 @@ replace; no current feature needs an invented minor selection.
 Admin issuance/expiry values use the account's independent regional format and
 time zone instead of fixed UTC formatting and its suffix.
 
+General and Admin share Mantine-style press feedback on product action
+surfaces: a slight downward movement while pressed, without a release bounce.
+Reduced motion suppresses movement. This momentary feedback does not change
+selection, keyboard focus, native click or scroll behavior. Content links and
+native inputs do not receive a global tap-highlight reset.
+
 Chat renders and hydrates the server's exact accepted-message region plus real
 activity controls. Its independent
 [active readers](conversation-web.md#initial-rendering-and-active-reads) continue

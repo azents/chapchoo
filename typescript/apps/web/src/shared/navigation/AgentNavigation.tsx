@@ -1,5 +1,6 @@
 import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
+import { pressSurfaceClassName } from "@chapchoo/ui/PressFeedback";
 import { ActionIcon, Anchor, Group, Loader, Stack, Text } from "@mantine/core";
 import classes from "./AgentNavigation.module.css";
 import type { AgentView } from "@chapchoo/web-core/computer";
@@ -42,7 +43,7 @@ export function AgentNavigation(props: AgentNavigationProps): ReactElement {
           <a
             key={agent.id}
             href={props.agentHref(agent.handle)}
-            className={classes.agent}
+            className={`${classes.agent} ${pressSurfaceClassName}`}
             onClick={props.onSelect}
             aria-current={
               agent.handle === props.selectedHandle ? "page" : void 0
@@ -62,7 +63,7 @@ export function AgentNavigation(props: AgentNavigationProps): ReactElement {
         <a
           href={props.titleHref}
           onClick={props.onSelect}
-          className={classes.agent}
+          className={`${classes.agent} ${pressSurfaceClassName}`}
         >
           <span className={classes.allIcon}>
             <NavigationIcon name="agents" />

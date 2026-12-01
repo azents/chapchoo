@@ -8,7 +8,6 @@
   overflow: clip;
   border-radius: 1.6875rem;
   color: var(--chapchoo-color-ink);
-  -webkit-tap-highlight-color: transparent;
 }
 .surface[data-expanded] {
   inline-size: min(100%, 49.375rem);
@@ -58,7 +57,6 @@
   padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
   text-align: start;
   cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
 }
 .trigger:focus-visible {
   outline: 0.125rem solid var(--chapchoo-color-focus);

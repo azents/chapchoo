@@ -1,4 +1,5 @@
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
+import { pressSurfaceClassName } from "@chapchoo/ui/PressFeedback";
 import { agentPaletteKeys } from "@chapchoo/web-core/agent-profile";
 import {
   Box,
@@ -44,7 +45,7 @@ export function ProfileImageChoices(props: {
             aria-pressed={image.id === props.selected}
             disabled={props.disabled}
             onClick={() => props.onChange(image.id)}
-            className={classes.imageChoice}
+            className={`${classes.imageChoice} ${pressSurfaceClassName}`}
             data-selected={image.id === props.selected || void 0}
           >
             <Image
@@ -104,7 +105,7 @@ export function ProfilePaletteChoices(props: {
             aria-pressed={props.selected === key}
             disabled={props.disabled}
             onClick={() => props.onChange(key)}
-            className={classes.swatch}
+            className={`${classes.swatch} ${pressSurfaceClassName}`}
             data-selected={props.selected === key || void 0}
             style={{ color: profilePalette[key].emphasis }}
           >

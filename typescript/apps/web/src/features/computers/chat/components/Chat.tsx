@@ -6,6 +6,11 @@ import { ContextSidebar } from "@chapchoo/ui/ContextSidebar";
 import { floatingSurfaceClassName } from "@chapchoo/ui/FloatingSurface";
 import { modalGlassBackdrop } from "@chapchoo/ui/ModalGlass";
 import { PageFailure } from "@chapchoo/ui/PageFailure";
+import {
+  pressSurfaceClassName,
+  pressTargetClassName,
+  pressTriggerClassName,
+} from "@chapchoo/ui/PressFeedback";
 import { Sheet, SheetViewport } from "@chapchoo/ui/Sheet";
 import { agentPath } from "@chapchoo/web-core/workspace";
 import {
@@ -107,7 +112,7 @@ function ChatActivityIndicator({
   const { content, size } = useActivityIndicatorSize();
   return (
     <div
-      className={`${classes.bubble} ${floatingSurfaceClassName}`}
+      className={`${classes.bubble} ${floatingSurfaceClassName} ${pressTargetClassName}`}
       data-activity-indicator
       data-pulsing={statusWorking}
       data-error={error || void 0}
@@ -120,7 +125,7 @@ function ChatActivityIndicator({
     >
       <div ref={content} className={classes.bubbleBody}>
         <button
-          className={classes.status}
+          className={`${classes.status} ${pressTriggerClassName}`}
           ref={buttonRef}
           onClick={onOpen}
           aria-haspopup="dialog"
@@ -325,7 +330,7 @@ export function Chat(props: ChatProps): ReactElement {
             <div className={classes.presence} ref={f.profileRef}>
               <button
                 type="button"
-                className={`${classes.portrait} ${floatingSurfaceClassName}`}
+                className={`${classes.portrait} ${floatingSurfaceClassName} ${pressSurfaceClassName}`}
                 onClick={props.onOpen}
                 aria-haspopup="dialog"
                 aria-label={`${c.activity}: ${agent.name}`}
@@ -350,7 +355,7 @@ export function Chat(props: ChatProps): ReactElement {
               >
                 {agent.computer.power === "stopped" ? (
                   <button
-                    className={classes.power}
+                    className={`${classes.power} ${pressSurfaceClassName}`}
                     disabled={p.stale || p.pending || !start?.available}
                     onClick={() => p.onAction("start")}
                   >
@@ -620,7 +625,10 @@ export function Chat(props: ChatProps): ReactElement {
                 aria-label={c.activity}
                 style={profileStyle(agent.paletteKey)}
               >
-                <a className={classes.detailIdentity} href={detailHref}>
+                <a
+                  className={`${classes.detailIdentity} ${pressSurfaceClassName}`}
+                  href={detailHref}
+                >
                   <CharacterArtwork
                     basePath={p.basePath}
                     assetKey={agent.profileImage.assetKey}

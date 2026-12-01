@@ -1,0 +1,82 @@
+.control,
+.trigger {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (forced-colors: active) {
+  .control,
+  .trigger {
+    -webkit-tap-highlight-color: revert;
+  }
+}
+
+.control.tint:active:where(
+    :not(
+      :disabled,
+      [data-disabled],
+      [aria-disabled="true"],
+      fieldset:disabled *
+    )
+  ),
+.target:has(
+  > * > .trigger:active:where(:not(:disabled, [aria-disabled="true"]))
+) {
+  background-color: var(
+    --chapchoo-press-background,
+    var(--chapchoo-color-accentSoft)
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(.stable, .control, .target) {
+    --chapchoo-press-distance: calc(0.0625rem * var(--mantine-scale, 1));
+  }
+
+  .control:active:where(
+      :not(
+        :disabled,
+        [data-disabled],
+        [aria-disabled="true"],
+        fieldset:disabled *
+      )
+    ),
+  .target:has(
+    > * > .trigger:active:where(:not(:disabled, [aria-disabled="true"]))
+  ) {
+    /* Compose with positioning and activity transforms rather than replacing them. */
+    translate: 0 var(--chapchoo-press-distance);
+  }
+
+  :where(.stable) {
+    position: relative;
+  }
+
+  /* Keep the original hit box while the paint is displaced. Opt in only on
+     single-action controls that do not already use their ::after layer. */
+  .stable:active:where(
+      :not(
+        :disabled,
+        [data-disabled],
+        [aria-disabled="true"],
+        fieldset:disabled *
+      )
+    ) {
+    pointer-events: none;
+  }
+
+  .stable:active:where(
+      :not(
+        :disabled,
+        [data-disabled],
+        [aria-disabled="true"],
+        fieldset:disabled *
+      )
+    )::after {
+    content: "";
+    position: absolute;
+    inset: var(--chapchoo-press-hit-inset, 0);
+    border-radius: inherit;
+    translate: 0 calc(-1 * var(--chapchoo-press-distance));
+    pointer-events: auto;
+  }
+}
