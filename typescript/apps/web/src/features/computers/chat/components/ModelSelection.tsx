@@ -356,7 +356,7 @@ export function ModelSelectionEntry({
   const permission = kind === "permission";
   const value = permission ? controls.permissionLabel : controls.current?.label;
   return (
-    <Stack gap="xs">
+    <>
       <Button
         variant="default"
         fullWidth
@@ -388,7 +388,7 @@ export function ModelSelectionEntry({
           ) : null}
         </Group>
       ) : null}
-    </Stack>
+    </>
   );
 }
 

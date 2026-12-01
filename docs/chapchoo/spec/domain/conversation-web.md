@@ -452,9 +452,11 @@ still apply, and the native owner remains final authority over that work token.
 ## Conversation model selection
 
 The desktop overflow, mobile character, and Chat Activity Indicator open the same
-Activity Sheet, with its Agent link. Its **Model** row reflects the
-current scoped saved choice or the harness's observed initial model.
-The row opens **Change model** in the same sheet. The selected candidate
+Activity Sheet, with its Agent link. Model and Permissions share the grouped
+settings surface, with an outline around the group and a visible focus outline
+on keyboard navigation. Its **Model** row reflects the current scoped saved
+choice or the harness's observed initial model and opens **Change model**
+in the same sheet. The selected candidate
 determines which reasoning levels and speeds are offered on that page. When
 available, the single-select speed list distinguishes Model default, Standard,
 Fast and Ultrafast. Changing models clears the draft tuning. One Save accepts

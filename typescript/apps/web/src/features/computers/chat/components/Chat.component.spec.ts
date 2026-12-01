@@ -122,6 +122,17 @@ for (const width of [390, 1280]) {
       });
       await expect(power).toBeInViewport();
       await expect(power).toBeEnabled();
+      // The settings group owns the outline; individual entry buttons are flat.
+      for (const entry of [model, permission, supply, systemPrompt]) {
+        await expect(entry).toHaveCSS("border-top-width", "0px");
+        await expect(entry).toHaveCSS("border-top-left-radius", "0px");
+        await expect(entry).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      }
+      await model.focus();
+      await expect(model).toHaveCSS("outline-style", "solid");
+      await page.keyboard.press("Tab");
+      await expect(permission).toBeFocused();
+      await expect(permission).toHaveCSS("outline-style", "solid");
       const layout = [detail, power, model, permission, supply, systemPrompt];
       let bottom = 0;
       for (const item of layout) {
@@ -189,6 +200,40 @@ for (const width of [390, 1280]) {
     await expect(activity).toBeVisible();
   });
 }
+
+test("Activity model and permissions rows stay flat and clearly disabled after a read error", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    "/iframe.html?id=chat-conversation--activity-model-read-failed&viewMode=story",
+  );
+  const activity = page.getByRole("dialog", { name: "작업 상태", exact: true });
+  const model = activity.getByRole("button", { name: /모델.*Terra/ });
+  const permission = activity.getByRole("button", { name: /권한 모드/ });
+  const supply = activity.getByRole("button", { name: "Codex 실행 설정" });
+  const enabledColor = await supply.evaluate(
+    (node) => getComputedStyle(node).color,
+  );
+  for (const entry of [model, permission]) {
+    await expect(entry).toBeDisabled();
+    await expect(entry).not.toHaveCSS("color", enabledColor);
+    await expect(entry).toHaveCSS("border-top-width", "0px");
+  }
+  const alerts = activity.getByRole("alert");
+  await expect(
+    alerts.filter({ hasText: "모델 선택지를 불러올 수 없습니다." }),
+  ).toBeVisible();
+  await expect(
+    alerts.filter({ hasText: "권한 모드를 불러오지 못했습니다." }),
+  ).toBeVisible();
+  await alerts.getByRole("button", { name: "새로고침", exact: true }).click();
+  await expect(alerts).toHaveCount(0);
+  for (const entry of [model, permission]) {
+    await expect(entry).toBeEnabled();
+    await expect(entry).toHaveCSS("color", enabledColor);
+  }
+});
 
 test("Activity Indicator changes size immediately with reduced motion", async ({
   page,
