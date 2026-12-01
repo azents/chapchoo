@@ -341,10 +341,12 @@ for (const story of [
       `/iframe.html?id=chat-conversation--${story}&viewMode=story`,
     );
     const input = page.getByRole("textbox", { name: "Message", exact: true });
+    await expect(input).toBeEnabled();
     if (story === "reader-error-with-active-work") {
-      await expect(input).toBeDisabled();
-    } else {
-      await expect(input).toBeEnabled();
+      await input.fill("Recorded history is unavailable, but I can write.");
+      await expect(
+        page.getByRole("button", { name: "Send", exact: true }),
+      ).toBeEnabled();
     }
     await page.getByRole("button", { name: /Corgi.*Activity/ }).click();
     const activity = page.getByRole("dialog", {
@@ -711,16 +713,18 @@ test("Computer readiness preserves ordinary composition and placeholder", async 
   }
 });
 
-test("stale authority keeps history readable and input read-only", async ({
+test("stale Computer information does not lock the retained conversation or composer", async ({
   page,
 }) => {
   for (const state of ["stale", "stale-stopped"]) {
     await page.goto(
       `/iframe.html?id=chat-conversation--${state}&viewMode=story`,
     );
+    const composer = page.getByRole("textbox", { name: "메시지", exact: true });
+    await composer.fill("조회 상태와 별개로 작성");
     await expect(
-      page.getByRole("textbox", { name: "메시지", exact: true }),
-    ).toBeDisabled();
+      page.getByRole("button", { name: "보내기", exact: true }),
+    ).toBeEnabled();
     await expect(
       page.getByText("I am checking the opening hours.", { exact: true }),
     ).toBeVisible();
@@ -736,7 +740,7 @@ test("stale authority keeps history readable and input read-only", async ({
     ).toHaveCount(0);
     await expect(
       main.getByRole("textbox", { name: "메시지", exact: true }),
-    ).toHaveAttribute("aria-placeholder", /읽기 전용/);
+    ).toHaveAttribute("aria-placeholder", /메시지 보내기/);
     await page.getByRole("button", { name: /코기.*작업 상태/ }).click();
     await expect(
       page.getByRole("dialog", { name: "작업 상태", exact: true }),
@@ -788,9 +792,11 @@ test("authentication requirement has a reachable setup action, not an unexplaine
       .locator('header button[aria-haspopup="dialog"]')
       .getByText("Codex 인증 필요", { exact: true }),
   ).toBeVisible();
+  const composer = page.getByRole("textbox", { name: "메시지", exact: true });
+  await composer.fill("Codex 인증과 별개로 작성");
   await expect(
-    page.getByRole("textbox", { name: "메시지", exact: true }),
-  ).toBeDisabled();
+    page.getByRole("button", { name: "보내기", exact: true }),
+  ).toBeEnabled();
   await page
     .getByRole("button", { name: /코기.*Codex 인증 필요.*작업 상태/ })
     .click();

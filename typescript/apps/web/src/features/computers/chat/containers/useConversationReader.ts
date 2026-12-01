@@ -26,6 +26,7 @@ export function useConversationReader(
   },
   initialFetch = false,
   activityAvailable = false,
+  initialError = false,
 ): {
   region: ConversationRegion;
   read: "ready" | "loading" | "error";
@@ -62,7 +63,7 @@ export function useConversationReader(
   }
   const [activityRead, setActivityRead] = useState<{
     generation: number;
-  } | null>({ generation: 0 });
+  } | null>(initialError ? null : { generation: 0 });
   const activityGeneration = useRef(0);
   const invalidateActivity = useCallback(() => {
     if (surface === "activity") {
@@ -88,10 +89,12 @@ export function useConversationReader(
     return () => window.clearTimeout(deadline);
   }, [surface, activityRead]);
   const [read, setRead] = useState<"ready" | "loading" | "error">(
-    initialFetch ||
-      (surface === "history" && initial.header.state === "loading")
-      ? "loading"
-      : "ready",
+    initialError
+      ? "error"
+      : initialFetch ||
+          (surface === "history" && initial.header.state === "loading")
+        ? "loading"
+        : "ready",
   );
   const current = useRef(initial);
   const before = useRef<ConversationAnchor | null>(null);

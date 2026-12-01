@@ -375,8 +375,11 @@ ledger.
 Stopped, starting, restoring and matching loading-source states do not disable
 ordinary composition or substitute a queue-specific placeholder. Send retains
 the normal Agent/message hint, editor behavior and acceptance-only draft clear.
-Current account/private owner/Team, fresh reader authority, matching conversation,
-deletion and missing selected AI authentication still fence submission. Native
+The composer stays editable when conversation reads or Computer observations
+fail and when Codex authentication is absent. The server verifies account,
+private ownership, Team, deletion and exact conversation/source on submission.
+The browser does not silently retarget a draft to a conversation different from
+the displayed transcript. Queue admission is not native progress. Native
 answers and current-work Stop retain their own running/connected exact-target
 admission; writable composition does not enable those effects. Cloud-only
 automatic Start remains server-owned, not a browser poll or extra Send.

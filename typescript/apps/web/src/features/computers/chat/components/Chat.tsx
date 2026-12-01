@@ -490,22 +490,17 @@ export function Chat(props: ChatProps): ReactElement {
               />
               <div
                 className={classes.composer}
-                data-readonly={!props.writable || void 0}
                 data-error={Boolean(props.inputError) || void 0}
               >
                 <MessageEditor
                   id={f.inputId}
                   editorRef={f.editorRef}
                   value={props.input}
-                  writable={props.writable}
+                  writable
                   pending={props.enqueuePending}
                   label={c.message}
                   error={Boolean(props.inputError)}
-                  placeholder={
-                    props.writable
-                      ? `${agent.name} · ${c.input}`
-                      : [props.status, c.readOnly].filter(Boolean).join(" · ")
-                  }
+                  placeholder={`${agent.name} · ${c.input}`}
                   onChange={props.onInput}
                   onSend={props.onSend}
                 />

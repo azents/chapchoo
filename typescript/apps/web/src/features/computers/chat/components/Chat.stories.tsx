@@ -439,17 +439,7 @@ function Fixture({
     mode === "nativeFailed" ||
     mode === "notStarted" ||
     mode === "nativeStarting";
-  const writable =
-    nativeWritable ||
-    mode === "stopped" ||
-    mode === "disconnected" ||
-    mode === "unknown" ||
-    mode === "startError" ||
-    mode === "sending" ||
-    mode === "computerStarting" ||
-    mode === "computerStopping" ||
-    mode === "computerRestarting" ||
-    mode === "statusRefreshing";
+  const writable = mode !== "signedOut";
   const actions = useComputerActions({
     pending: false,
     submit: () => {},
@@ -505,6 +495,7 @@ function Fixture({
       conversationId: "conversation",
       state: "notStarted",
       foreground: "unavailable",
+      startup: mode === "nativeStarting" ? { type: "preparing" } : void 0,
       savedAuthenticationId:
         mode === "authenticationRequired" ? void 0 : "saved-auth",
     },
@@ -544,7 +535,7 @@ function Fixture({
     renderedAt: initial.renderedAt,
   };
   const displayedActivity = startup
-    ? conversationActivity(startupRegion)
+    ? conversationActivity(startupRegion.header)
     : activity;
   const presentation = chatStatus({
     computer: agent.computer,
