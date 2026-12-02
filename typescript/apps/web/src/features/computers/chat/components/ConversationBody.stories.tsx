@@ -214,7 +214,7 @@ function Fixture({
                   record("user", "user", 1n, [
                     {
                       type: "text",
-                      text: "**User Markdown** with [a user reference](https://example.com/user).\n\n- First request\n- Second request\n\n`inline code`\n\n<script>alert('not executable')</script>",
+                      text: "**User Markdown** with [a user reference](https://example.com/user).\nA user line break.\n\n- First request\n- Second request\n\n`inline code`\n\n<script>alert('not executable')</script>",
                     },
                   ]),
                   record("assistant", "assistant-one", 2n, [
@@ -228,7 +228,10 @@ function Fixture({
                     },
                   ]),
                   record("assistant", "assistant-two", 3n, [
-                    { type: "text", text: "A distinct assistant utterance." },
+                    {
+                      type: "text",
+                      text: "A distinct assistant utterance.\nAn assistant soft break.",
+                    },
                   ]),
                   {
                     ...record("tool", "tool", 4n, [
@@ -297,7 +300,7 @@ function Fixture({
                   requestId: "preparing",
                   conversationId: "conversation",
                   acceptedAt: 1n,
-                  text: "대화 준비 중인 메시지",
+                  text: "대화 준비 중인 메시지\n두 번째 줄",
                   observation: "preparing",
                 },
                 {

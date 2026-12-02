@@ -15,6 +15,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import ReactMarkdown from "react-markdown";
+import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { ChatPresence } from "../ChatPresence";
 import { nativeStatus, permissionScope, requestErrorLabel } from "../copy";
@@ -43,11 +44,19 @@ import type {
 } from "@chapchoo/web-core/conversation-types";
 import type { ReactElement, ReactNode } from "react";
 
-function Markdown({ text }: { text: string }): ReactElement {
+function Markdown({
+  text,
+  preserveLineBreaks = false,
+}: {
+  text: string;
+  preserveLineBreaks?: boolean;
+}): ReactElement {
   return (
     <div className={classes.markdown}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={
+          preserveLineBreaks ? [remarkGfm, remarkBreaks] : [remarkGfm]
+        }
         skipHtml
         components={{
           a: (props) => (
@@ -743,7 +752,7 @@ export function ConversationBody({
             >
               {message.role === "user" ? (
                 <UserMessageBody copy={copy}>
-                  <Markdown text={message.text} />
+                  <Markdown text={message.text} preserveLineBreaks />
                 </UserMessageBody>
               ) : (
                 <>
@@ -960,7 +969,7 @@ export function ConversationBody({
           >
             {input.text ? (
               <UserMessageBody copy={copy}>
-                <Markdown text={input.text} />
+                <Markdown text={input.text} preserveLineBreaks />
               </UserMessageBody>
             ) : null}
             <InputResult
