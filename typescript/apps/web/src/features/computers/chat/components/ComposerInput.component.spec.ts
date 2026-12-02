@@ -69,7 +69,10 @@ for (const device of ["iPhone 15", "Pixel 7"] as const) {
       });
       await expect(bubble).toHaveCount(0);
       await page.getByRole("button", { name: "보내기", exact: true }).tap();
-      await expect(bubble).toHaveText("첫째 줄 둘째 줄");
+      await expect(bubble.locator("p br")).toHaveCount(1);
+      await expect
+        .poll(() => bubble.locator("p").innerText())
+        .toBe("첫째 줄\n둘째 줄");
       await expect(editor).toHaveText("");
       await expect(editor).toBeFocused();
     });
@@ -173,10 +176,9 @@ test("editor retains Korean composition, Unicode and line breaks without prematu
   await expect(input.locator("script")).toHaveCount(0);
   await input.press("Enter");
   await expect(input).toHaveText("");
-  await expect(page.locator("[data-user-bubble]").last()).toContainText("한글");
-  await expect(page.locator("[data-user-bubble]").last()).toContainText(
-    "둘째 줄",
-  );
+  const sent = page.locator("[data-user-bubble]").last().locator("p");
+  await expect(sent.locator("br")).toHaveCount(1);
+  expect(await sent.innerText()).toMatch(/^한글\n둘째 줄/);
 });
 
 test("paste inserts only original plain text at the selection", async ({

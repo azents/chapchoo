@@ -346,6 +346,8 @@ processing or failed delivery.
 
 Queried outgoing text uses the same right-aligned user-bubble presentation as
 ordinary user messages: a localized author label above padded Markdown.
+Single line breaks within paragraphs render as visible line breaks in these
+user bubbles, including pending or failed outgoing messages and accepted receipts.
 Both waiting and failed outgoing bubbles have opacity 0.6; completed messages
 retain normal contrast. Waiting has no lifecycle caption. Failure feedback is
 below and outside the bubble, with its own ordinary contrast. Retry and Delete

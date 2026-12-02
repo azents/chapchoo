@@ -9,6 +9,9 @@ test("pending Markdown user bubbles are dimmed and have no lifecycle caption", a
   );
   const messages = page.locator("[data-input-operation]");
   await expect(messages).toHaveCount(3);
+  const preparing = messages.first().locator("[data-user-bubble] p");
+  await expect(preparing.locator("br")).toHaveCount(1);
+  expect(await preparing.innerText()).toBe("대화 준비 중인 메시지\n두 번째 줄");
   await expect(messages.last().locator("strong")).toHaveText("확인");
   for (const message of await messages.all()) {
     await expect(message.locator("[data-user-bubble]")).toHaveCSS(
@@ -150,6 +153,11 @@ test("user and distinct assistant utterances render safe Markdown with activity 
   );
   const user = page.locator('[data-kind="user"]');
   await expect(user.locator("strong")).toHaveText("User Markdown");
+  const userParagraph = user.locator("[data-user-bubble] p").first();
+  await expect(userParagraph.locator("br")).toHaveCount(1);
+  expect(await userParagraph.innerText()).toBe(
+    "User Markdown with a user reference.\nA user line break.",
+  );
   await expect(user.getByRole("listitem")).toHaveCount(2);
   await expect(user.locator("code")).toHaveText("inline code");
   await expect(user.locator("script")).toHaveCount(0);
@@ -159,6 +167,15 @@ test("user and distinct assistant utterances render safe Markdown with activity 
   );
   await expect(user).toHaveAttribute("aria-label", "You");
   await expect(page.locator('[data-kind="agent"]')).toHaveCount(2);
+  const agentParagraph = page
+    .locator('[data-kind="agent"]')
+    .last()
+    .locator("p");
+  await expect(agentParagraph).toBeVisible();
+  await expect(agentParagraph.locator("br")).toHaveCount(0);
+  expect(await agentParagraph.innerText()).toBe(
+    "A distinct assistant utterance. An assistant soft break.",
+  );
   await expect(
     page.getByRole("heading", { name: "First utterance" }),
   ).toBeVisible();
