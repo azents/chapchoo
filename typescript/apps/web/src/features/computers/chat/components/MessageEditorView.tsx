@@ -14,6 +14,7 @@ export function MessageEditorView(props: MessageEditorViewProps): ReactElement {
         role="textbox"
         aria-multiline="true"
         inputMode="text"
+        enterKeyHint="enter"
         autoCorrect="on"
         autoCapitalize="sentences"
         spellCheck
