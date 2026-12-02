@@ -44,11 +44,13 @@ export function useWorkSummarySize({
   animateOnMount: boolean;
   onExited: () => void;
 }): {
-  surface: RefObject<HTMLElement | null>;
+  frame: RefObject<HTMLElement | null>;
   content: RefObject<HTMLDivElement | null>;
+  header: RefObject<HTMLDivElement | null>;
 } {
-  const surface = useRef<HTMLElement>(null);
+  const frame = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLDivElement>(null);
   const animation = useRef<Animation | null>(null);
   const target = useRef<Size | null>(null);
   const exit = useRef(onExited);
@@ -64,10 +66,11 @@ export function useWorkSummarySize({
     [],
   );
   useLayoutEffect(() => {
-    const panel = surface.current;
+    const panel = frame.current;
     const body = content.current;
+    const title = header.current;
     const parent = panel?.parentElement;
-    if (!panel || !body || !parent) {
+    if (!panel || !body || !title || !parent) {
       return;
     }
     const media = matchMedia("(prefers-reduced-motion: reduce)");
@@ -152,6 +155,12 @@ export function useWorkSummarySize({
         parseFloat(panelStyle.borderTopWidth) +
         parseFloat(panelStyle.borderBottomWidth);
       body.style.width = `${Math.max(0, width - borderWidth)}px`;
+      // The title and the stationary native button share a height, even when
+      // a long title wraps or the task list changes independently.
+      panel.style.setProperty(
+        "--work-summary-header-height",
+        `${title.getBoundingClientRect().height}px`,
+      );
       const to = {
         width,
         height: body.getBoundingClientRect().height + borderHeight,
@@ -200,6 +209,7 @@ export function useWorkSummarySize({
     if (!exiting) {
       resize.observe(parent, { box: "content-box" });
       resize.observe(body, { box: "border-box" });
+      resize.observe(title, { box: "border-box" });
     }
     const preference = (): void => sync("preference");
     media.addEventListener("change", preference);
@@ -209,5 +219,5 @@ export function useWorkSummarySize({
       media.removeEventListener("change", preference);
     };
   }, [animateOnMount, exiting, expanded]);
-  return { surface, content };
+  return { frame, content, header };
 }

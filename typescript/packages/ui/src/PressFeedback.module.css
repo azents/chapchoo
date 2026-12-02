@@ -28,14 +28,12 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :where(.stable, .control, .target) {
-    --chapchoo-press-distance: calc(0.0625rem * var(--mantine-scale, 1));
-  }
-
   .control:active:where(
       :not(
         :disabled,
         [data-disabled],
+        [data-loading],
+        :has(> .loader),
         [aria-disabled="true"],
         fieldset:disabled *
       )
@@ -51,12 +49,33 @@
     position: relative;
   }
 
+  /* Only relax the clip while pressed. Keep the loader clipped until its
+     exit transition unmounts it, even after Mantine restores the active class. */
+  :where(.clipped) {
+    --chapchoo-press-hit-inset: calc(-1 * var(--chapchoo-press-distance));
+  }
+
+  .control.clipped:active:where(
+      :not(
+        :disabled,
+        [data-disabled],
+        [data-loading],
+        :has(> .loader),
+        [aria-disabled="true"],
+        fieldset:disabled *
+      )
+    ) {
+    overflow: visible;
+  }
+
   /* Keep the original hit box while the paint is displaced. Opt in only on
      single-action controls that do not already use their ::after layer. */
   .stable:active:where(
       :not(
         :disabled,
         [data-disabled],
+        [data-loading],
+        :has(> .loader),
         [aria-disabled="true"],
         fieldset:disabled *
       )
@@ -68,6 +87,8 @@
       :not(
         :disabled,
         [data-disabled],
+        [data-loading],
+        :has(> .loader),
         [aria-disabled="true"],
         fieldset:disabled *
       )

@@ -35,9 +35,12 @@ time zone instead of fixed UTC formatting and its suffix.
 
 General and Admin share Mantine-style press feedback on product action
 surfaces: a slight downward movement while pressed, without a release bounce.
-Reduced motion suppresses movement. This momentary feedback does not change
-selection, keyboard focus, native click or scroll behavior. Content links and
-native inputs do not receive a global tap-highlight reset.
+The painted surface moves without displacing its original activation area,
+including on the Chat work summary. The pressed background preserves the
+control's color role, including destructive menu actions. Reduced motion
+suppresses movement. This momentary feedback does not change selection,
+keyboard focus, native click or scroll behavior. Content links and native inputs
+do not receive a global tap-highlight reset.
 
 Chat renders and hydrates the server's exact accepted-message region plus real
 activity controls. Its independent

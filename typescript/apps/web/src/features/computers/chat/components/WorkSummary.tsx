@@ -1,7 +1,7 @@
 "use client";
 
 import { floatingSurfaceClassName } from "@chapchoo/ui/FloatingSurface";
-import { stablePressClassName } from "@chapchoo/ui/PressFeedback";
+import { stationaryPressTriggerClassName } from "@chapchoo/ui/PressFeedback";
 import { VisuallyHidden } from "@mantine/core";
 import { useId, useState } from "react";
 import { useWorkSummarySize } from "../containers/useWorkSummarySize";
@@ -97,12 +97,13 @@ function WorkSurface({
   onExited: () => void;
 }): ReactElement {
   const detailsId = useId();
+  const headerId = useId();
   const [expanded, setExpanded] = useState(false);
   const [pressed, setPressed] = useState(false);
   const completed = work.tasks.filter(
     (task) => task.status === "completed",
   ).length;
-  const { surface, content } = useWorkSummarySize({
+  const { frame, content, header } = useWorkSummarySize({
     expanded,
     exiting,
     animateOnMount,
@@ -111,8 +112,8 @@ function WorkSurface({
   const release = (): void => setPressed(false);
   return (
     <section
-      ref={surface}
-      className={`${floatingSurfaceClassName} ${classes.surface}`}
+      ref={frame}
+      className={classes.frame}
       aria-label={copy.label}
       aria-hidden={exiting || void 0}
       inert={exiting}
@@ -120,63 +121,84 @@ function WorkSurface({
       data-exiting={exiting || void 0}
       data-pressed={(pressed && !exiting) || void 0}
     >
-      <div ref={content} className={classes.content}>
-        <button
-          className={`${classes.trigger} ${stablePressClassName}`}
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={detailsId}
-          onClick={() => setExpanded((open) => !open)}
-          onPointerDown={(event) => {
-            if (event.isPrimary && event.button === 0) {
-              setPressed(true);
-            }
-          }}
-          onPointerUp={release}
-          onPointerCancel={release}
-          onPointerLeave={release}
-          onLostPointerCapture={release}
-          onBlur={release}
-        >
-          <WorkIcon status={work.waitingForInput ? "waiting" : "inProgress"} />
-          <span className={classes.title}>{work.title}</span>
-          {work.waitingForInput ? (
-            <VisuallyHidden>{copy.waiting}</VisuallyHidden>
-          ) : null}
-          <span className={classes.count}>
-            {completed}/{work.tasks.length}
-          </span>
-          <svg
-            className={classes.chevron}
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            aria-hidden="true"
+      <button
+        className={`${classes.trigger} ${stationaryPressTriggerClassName}`}
+        type="button"
+        aria-labelledby={headerId}
+        aria-expanded={expanded}
+        aria-controls={detailsId}
+        onClick={() => setExpanded((open) => !open)}
+        onPointerDown={(event) => {
+          if (event.isPrimary && event.button === 0) {
+            setPressed(true);
+          }
+        }}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onPointerLeave={release}
+        onLostPointerCapture={release}
+        onBlur={release}
+        onKeyDown={(event) => {
+          if (event.key === " ") {
+            setPressed(true);
+          }
+        }}
+        onKeyUp={(event) => {
+          if (event.key === " ") {
+            release();
+          }
+        }}
+      />
+      <div className={`${floatingSurfaceClassName} ${classes.surface}`}>
+        <div ref={content} className={classes.content}>
+          <div
+            ref={header}
+            id={headerId}
+            className={classes.header}
+            aria-hidden
           >
-            <path d={expanded ? "m6 9 6 6 6-6" : "m6 15 6-6 6 6"} />
-          </svg>
-        </button>
-        <div id={detailsId} className={classes.details} hidden={!expanded}>
-          {work.tasks.length ? (
-            <ol className={classes.tasks}>
-              {work.tasks.map((task, index) => (
-                <li
-                  key={index}
-                  className={classes.task}
-                  data-status={task.status}
-                >
-                  <WorkIcon status={task.status} />
-                  <span>
-                    <VisuallyHidden>{copy[task.status]}: </VisuallyHidden>
-                    {task.text}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          ) : null}
+            <WorkIcon
+              status={work.waitingForInput ? "waiting" : "inProgress"}
+            />
+            <span className={classes.title}>{work.title}</span>
+            {work.waitingForInput ? (
+              <VisuallyHidden>{copy.waiting}</VisuallyHidden>
+            ) : null}
+            <span className={classes.count}>
+              {completed}/{work.tasks.length}
+            </span>
+            <svg
+              className={classes.chevron}
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              aria-hidden="true"
+            >
+              <path d={expanded ? "m6 9 6 6 6-6" : "m6 15 6-6 6 6"} />
+            </svg>
+          </div>
+          <div id={detailsId} className={classes.details} hidden={!expanded}>
+            {work.tasks.length ? (
+              <ol className={classes.tasks}>
+                {work.tasks.map((task, index) => (
+                  <li
+                    key={index}
+                    className={classes.task}
+                    data-status={task.status}
+                  >
+                    <WorkIcon status={task.status} />
+                    <span>
+                      <VisuallyHidden>{copy[task.status]}: </VisuallyHidden>
+                      {task.text}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+          </div>
         </div>
       </div>
     </section>

@@ -90,6 +90,10 @@
   font-size: var(--mantine-font-size-sm);
 }
 .menuItem.menuItem {
+  --chapchoo-press-background: var(
+    --menu-item-hover,
+    var(--chapchoo-color-accentSoft)
+  );
   min-height: 2.5rem;
   font-size: var(--mantine-font-size-sm);
   white-space: normal;

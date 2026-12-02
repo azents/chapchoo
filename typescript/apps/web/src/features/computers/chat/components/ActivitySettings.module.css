@@ -15,6 +15,7 @@
 }
 
 .list .row > button {
+  --chapchoo-press-hit-inset: 0;
   display: flex;
   align-items: center;
   width: 100%;
@@ -38,10 +39,12 @@
 }
 
 .row > button :global(.mantine-Button-inner) {
+  position: relative;
   flex: 1;
   min-width: 0;
   justify-content: space-between;
   gap: var(--mantine-spacing-xs);
+  padding-inline-end: calc(var(--mantine-spacing-xs) + 0.525rem);
 }
 
 @media (hover: hover) {
@@ -60,12 +63,12 @@
   outline-offset: -0.125rem;
 }
 
-.row > button::after {
+.row > button :global(.mantine-Button-inner)::after {
   content: "";
-  display: block;
-  flex: 0 0 0.4rem;
+  position: absolute;
+  inset-inline-end: 0.125rem;
+  width: 0.4rem;
   height: 0.4rem;
-  margin-inline: var(--mantine-spacing-xs) 0.125rem;
   border-block-start: 0.09rem solid var(--chapchoo-color-muted);
   border-inline-end: 0.09rem solid var(--chapchoo-color-muted);
   transform: rotate(45deg);
