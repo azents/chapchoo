@@ -199,12 +199,16 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     expect(afterInput.observedNative?.target).toEqual(prestartTarget);
     const workId = afterInput.work?.id;
     expect(workId).toBeTruthy();
-    await expect(summary.getByRole("button")).toContainText(
-      "Review conversation fixture",
-    );
-    await expect(summary.getByRole("button")).toContainText("0/2");
+    await expect(
+      summary.getByText("Review conversation fixture", { exact: true }),
+    ).toBeVisible();
+    await expect(summary.getByText("0/2", { exact: true })).toBeVisible();
+    const workToggle = summary.getByRole("button", {
+      name: "Review conversation fixture 0/2",
+      exact: true,
+    });
     const anchored = await message.boundingBox();
-    await summary.getByRole("button").click();
+    await workToggle.click();
     await expect(summary.getByRole("listitem")).toHaveCount(2);
     expect((await message.boundingBox())?.y).toBeCloseTo(anchored?.y ?? -1, 0);
     const initialPage = await context.newPage();
@@ -310,10 +314,13 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(log.locator("[data-message-id]")).toHaveCount(5);
     const continuationMarker = "[System-generated input]";
     await expect(log.getByText(continuationMarker)).toHaveCount(0);
-    await expect(summary.getByRole("button")).toContainText(
-      "Check revised conversation fixture",
+    await expect(
+      summary.getByText("Check revised conversation fixture", { exact: true }),
+    ).toBeVisible();
+    await expect(summary.getByText("1/2", { exact: true })).toBeVisible();
+    await expect(summary.getByRole("button")).toHaveAccessibleName(
+      /Check revised conversation fixture.*1\/2/,
     );
-    await expect(summary.getByRole("button")).toContainText("1/2");
     const waiting = await fixture.current();
     expect(waiting.work?.id).toBe(workId);
     expect(waiting.work?.waitingForInput).toBe(true);
