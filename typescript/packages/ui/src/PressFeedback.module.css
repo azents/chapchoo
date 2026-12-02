@@ -1,0 +1,103 @@
+.control,
+.trigger {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (forced-colors: active) {
+  .control,
+  .trigger {
+    -webkit-tap-highlight-color: revert;
+  }
+}
+
+.control.tint:active:where(
+    :not(
+      :disabled,
+      [data-disabled],
+      [aria-disabled="true"],
+      fieldset:disabled *
+    )
+  ),
+.target:has(
+  > * > .trigger:active:where(:not(:disabled, [aria-disabled="true"]))
+) {
+  background-color: var(
+    --chapchoo-press-background,
+    var(--chapchoo-color-accentSoft)
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .control:active:where(
+      :not(
+        :disabled,
+        [data-disabled],
+        [data-loading],
+        :has(> .loader),
+        [aria-disabled="true"],
+        fieldset:disabled *
+      )
+    ),
+  .target:has(
+    > * > .trigger:active:where(:not(:disabled, [aria-disabled="true"]))
+  ) {
+    /* Compose with positioning and activity transforms rather than replacing them. */
+    translate: 0 var(--chapchoo-press-distance);
+  }
+
+  :where(.stable) {
+    position: relative;
+  }
+
+  /* Only relax the clip while pressed. Keep the loader clipped until its
+     exit transition unmounts it, even after Mantine restores the active class. */
+  :where(.clipped) {
+    --chapchoo-press-hit-inset: calc(-1 * var(--chapchoo-press-distance));
+  }
+
+  .control.clipped:active:where(
+      :not(
+        :disabled,
+        [data-disabled],
+        [data-loading],
+        :has(> .loader),
+        [aria-disabled="true"],
+        fieldset:disabled *
+      )
+    ) {
+    overflow: visible;
+  }
+
+  /* Keep the original hit box while the paint is displaced. Opt in only on
+     single-action controls that do not already use their ::after layer. */
+  .stable:active:where(
+      :not(
+        :disabled,
+        [data-disabled],
+        [data-loading],
+        :has(> .loader),
+        [aria-disabled="true"],
+        fieldset:disabled *
+      )
+    ) {
+    pointer-events: none;
+  }
+
+  .stable:active:where(
+      :not(
+        :disabled,
+        [data-disabled],
+        [data-loading],
+        :has(> .loader),
+        [aria-disabled="true"],
+        fieldset:disabled *
+      )
+    )::after {
+    content: "";
+    position: absolute;
+    inset: var(--chapchoo-press-hit-inset, 0);
+    border-radius: inherit;
+    translate: 0 calc(-1 * var(--chapchoo-press-distance));
+    pointer-events: auto;
+  }
+}

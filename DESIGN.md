@@ -320,9 +320,14 @@ buttons inside it. Keep the purpose visible through its label and, for a drill-i
 row, a trailing navigation chevron. An avatar or name inside that row activates
 the same destination as its whitespace.
 
-Existing Mantine buttons retain their shared theme. Custom rows and banners use
-common `InteractiveSurface`: transparent at rest, a quiet selected-surface tint
-on hover-capable pointers, and the existing warm accent-soft tone while pressed.
+Mantine actions and custom action surfaces share the Mantine press motion:
+the visual target moves down one scaled CSS pixel while pressed and returns
+immediately on release or cancellation. There is no scale, bounce, or layout
+change. Retain each control's pressed color and shape. `InteractiveSurface`
+uses a quiet tint on hover-capable pointers and the warm accent-soft tone while
+pressed. Custom surfaces suppress the browser tap highlight only where that
+surface supplies equivalent feedback; do not reset ordinary content links or
+native input controls globally.
 The transient pressed state is not a persistent selection. Keyboard focus uses
 the existing two-pixel focus outline with three-pixel offset; never replace it
 with hover alone or hide it after a timer. Retain the native click/release event
@@ -330,9 +335,9 @@ so dragging away can cancel; do not navigate on pointer-down. Native disabled
 buttons remain inert and have no hover/pressed treatment. Navigation links are
 not simulated disabled buttons.
 
-Use the existing 44px minimum target and spacing/radius tokens. Feedback changes
-color without scaling, lifting or ripple; a short background-color transition is
-removed for reduced motion. Touch does not require hover. Forced-colors mode
+Use the existing 44px minimum target and spacing/radius tokens. Reduced motion
+removes the displacement and color transition without removing the pressed
+state. Touch does not require hover. Forced-colors mode
 retains a visible system-color focus outline. The default, hover, pressed,
 focus-visible and disabled examples live with the shared component; account
 profile banners use this same implementation in General and Admin.

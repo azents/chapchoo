@@ -89,6 +89,35 @@ test("owner workspace component fits a 375-wide viewport", async ({ page }) => {
   ).toBe(true);
 });
 
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`the Remove member menu keeps its danger background while held (${reducedMotion})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto("/iframe.html?id=accounts-workspace--owner&viewMode=story");
+    await page
+      .getByRole("button", { name: messages.accounts.actions, exact: true })
+      .first()
+      .click();
+    const remove = page.getByRole("menuitem", {
+      name: messages.accounts.remove,
+    });
+    await remove.hover();
+    const hover = await remove.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    expect(hover).not.toBe("rgba(0, 0, 0, 0)");
+    await page.mouse.down();
+    await expect(remove).toHaveCSS("background-color", hover);
+    await expect(remove).toHaveCSS(
+      "translate",
+      reducedMotion === "reduce" ? "none" : "0px 1px",
+    );
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
+  });
+}
+
 test("auth footer links lead to other modes rather than the current screen", async ({
   page,
 }) => {

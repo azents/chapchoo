@@ -235,6 +235,78 @@ test("Activity model and permissions rows stay flat and clearly disabled after a
   }
 });
 
+test("flat Activity Settings buttons retain their borderless hit area", async ({
+  page,
+}) => {
+  await page.goto(
+    "/iframe.html?id=chat-conversation--activity-model-read-failed&viewMode=story",
+  );
+  const activity = page.getByRole("dialog", { name: "작업 상태", exact: true });
+  const supply = activity.getByRole("button", { name: "Codex 실행 설정" });
+  await supply.hover();
+  const box = await supply.boundingBox();
+  if (!box) {
+    throw new Error("Expected a visible settings button");
+  }
+  const x = Math.floor(box.x + box.width / 2);
+  const y = Math.ceil(box.y + box.height);
+  const hitsOutside = (): Promise<boolean> =>
+    supply.evaluate(
+      (element, point) =>
+        element.contains(document.elementFromPoint(point.x, point.y)),
+      { x, y },
+    );
+  expect(await hitsOutside()).toBe(false);
+  await page.mouse.down();
+  await expect(supply).toHaveCSS("translate", "0px 1px");
+  expect(await hitsOutside()).toBe(false);
+  await page.mouse.move(x, y);
+  await page.mouse.up();
+  await expect(supply).toBeVisible();
+});
+
+test("the Activity Indicator press composes with its running pulse and opens on release", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    "/iframe.html?id=chat-conversation--indicator-motion&viewMode=story",
+  );
+  const chip = page.locator("[data-activity-indicator]");
+  const status = chip.getByRole("button");
+  await page.getByRole("button", { name: "Toggle fixture activity" }).click();
+  await expect(status).toContainText("생각 중");
+  const before = await chip.evaluate(async (node) => {
+    const pulse = node.getAnimations().find((a) => a instanceof CSSAnimation);
+    if (!pulse) {
+      throw new Error("Missing work pulse");
+    }
+    pulse.pause();
+    await pulse.ready;
+    pulse.currentTime = 280 + 0.13 * 4400;
+    const style = getComputedStyle(node);
+    return { scale: style.transform, shadow: style.boxShadow };
+  });
+  expect(before.scale).not.toBe("none");
+  const box = await status.boundingBox();
+  if (!box) {
+    throw new Error("Expected status target geometry");
+  }
+  await page.mouse.move(box.x + box.width / 2, Math.ceil(box.y));
+  await page.mouse.down();
+  await expect(chip).toHaveCSS("translate", "0px 1px");
+  await expect(chip).toHaveCSS("transform", before.scale);
+  await expect(chip).toHaveCSS("box-shadow", before.shadow);
+  await expect(status).toHaveCSS(
+    "-webkit-tap-highlight-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.getByRole("dialog", { name: "작업 상태" })).toBeVisible();
+  await expect(chip).toHaveCSS("translate", "none");
+});
+
 test("Activity Indicator changes size immediately with reduced motion", async ({
   page,
 }) => {

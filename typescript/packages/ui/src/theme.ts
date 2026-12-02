@@ -26,6 +26,12 @@ import { toneColors, darkToneColors, platformFonts } from "./designTokens";
 import { modalGlassSlots } from "./ModalGlass";
 import { agentThemeColors, profileVariables } from "./profileTokens";
 import classes from "./theme.module.css";
+import {
+  clippedPressClassName,
+  pressLoaderClassName,
+  pressSurfaceClassName,
+  stablePressClassName,
+} from "./PressFeedback";
 import "./editors.css";
 import type { CSSVariablesResolver } from "@mantine/core";
 
@@ -60,6 +66,7 @@ function modeVariables(colors: typeof toneColors): Record<string, string> {
 
 export const themeCssVariables: CSSVariablesResolver = () => ({
   variables: {
+    "--chapchoo-press-distance": rem(1),
     "--chapchoo-font-input-mobile": "max(16px, 1rem)",
     "--chapchoo-line-height-control": "1.5",
     "--chapchoo-control-height-xs": rem(36),
@@ -165,6 +172,7 @@ export const theme = createTheme({
   defaultRadius: "md",
   focusRing: "auto",
   focusClassName: classes.focus,
+  activeClassName: stablePressClassName,
   variantColorResolver: (input) => {
     const resolved = defaultVariantColorsResolver(input);
     const color = input.color ?? input.theme.primaryColor;
@@ -234,14 +242,18 @@ export const theme = createTheme({
         },
       }),
       classNames: {
-        root: classes.button,
+        root: `${classes.button} ${clippedPressClassName}`,
         inner: classes.buttonInner,
         label: classes.buttonLabel,
+        loader: pressLoaderClassName,
       },
     }),
     ActionIcon: ActionIcon.extend({
       defaultProps: { variant: "subtle" },
-      classNames: { root: classes.touchTarget },
+      classNames: {
+        root: `${classes.touchTarget} ${clippedPressClassName}`,
+        loader: pressLoaderClassName,
+      },
     }),
     Anchor: Anchor.extend({ classNames: { root: classes.anchor } }),
     Badge: Badge.extend({ defaultProps: { variant: "light" } }),
@@ -278,11 +290,17 @@ export const theme = createTheme({
       classNames: modalGlassSlots,
     }),
     NavLink: NavLink.extend({
-      classNames: { root: classes.navLink, label: classes.navLabel },
+      classNames: {
+        root: `${classes.navLink} ${pressSurfaceClassName}`,
+        label: classes.navLabel,
+      },
     }),
     Menu: Menu.extend({
       defaultProps: { radius: "md", shadow: "xs" },
-      classNames: { item: classes.menuItem, dropdown: classes.menuDropdown },
+      classNames: {
+        item: `${classes.menuItem} ${pressSurfaceClassName}`,
+        dropdown: classes.menuDropdown,
+      },
     }),
     Table: Table.extend({
       defaultProps: { horizontalSpacing: "lg" },

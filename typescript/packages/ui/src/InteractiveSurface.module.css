@@ -16,12 +16,16 @@
 }
 
 @media (hover: hover) {
-  .surface:not(:disabled):hover {
+  .surface:hover:where(
+      :not(:disabled, [aria-disabled="true"], fieldset:disabled *)
+    ) {
     background-color: var(--chapchoo-color-selected);
   }
 }
 
-.surface:not(:disabled):active {
+.surface:active:where(
+    :not(:disabled, [aria-disabled="true"], fieldset:disabled *)
+  ) {
   background-color: var(--chapchoo-color-accentSoft);
 }
 

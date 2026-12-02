@@ -8,6 +8,7 @@ import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { ConfirmationDialog } from "@chapchoo/ui/ConfirmationDialog";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { PageFailure } from "@chapchoo/ui/PageFailure";
+import { pressSurfaceClassName } from "@chapchoo/ui/PressFeedback";
 import { computerOperation } from "@chapchoo/web-core/computer-messages";
 import {
   agentChatPath,
@@ -160,7 +161,7 @@ export function Agents(props: AgentsProps): ReactElement {
                       item.handle,
                     )}
                     aria-label={item.name}
-                    className={classes.card}
+                    className={`${classes.card} ${pressSurfaceClassName}`}
                     style={profileStyle(item.paletteKey)}
                   >
                     <CharacterArtwork

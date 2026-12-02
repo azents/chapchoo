@@ -13,6 +13,7 @@ import {
 } from "@mantine/core";
 import { NavigationIcon } from "./NavigationIcon";
 import { DropdownButton } from "./DropdownButton";
+import { pressSurfaceClassName } from "./PressFeedback";
 import classes from "./WorkspaceSelector.module.css";
 import type { ReactElement, Ref } from "react";
 
@@ -56,7 +57,7 @@ function Choice({
     <UnstyledButton
       component="a"
       href={choice.href}
-      className={classes.choice}
+      className={`${classes.choice} ${pressSurfaceClassName}`}
       data-selected={choice.selected || void 0}
       aria-current={choice.selected ? "page" : void 0}
       onClick={() => onSelect(choice)}

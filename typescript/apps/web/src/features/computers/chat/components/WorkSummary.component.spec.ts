@@ -4,6 +4,10 @@ import type { Locator } from "@playwright/test";
 const story = (id: "initial" | "live"): string =>
   `/iframe.html?id=chat-work-summary--${id}&viewMode=story`;
 
+function paintedSurface(summary: Locator): Locator {
+  return summary.locator(":scope > div");
+}
+
 function sizeFrames(
   element: Locator,
   times: [number, number, number],
@@ -78,6 +82,51 @@ test("a live arrival grows and exit overshoots and retains content until removal
   expect((await composer.boundingBox())?.y).toEqual(anchor?.y);
 });
 
+test("the Work Summary card moves as one while its trigger and composer stay still", async ({
+  page,
+}) => {
+  await page.goto(story("initial"));
+  const summary = page.getByRole("region", { name: "Current work" });
+  const surface = paintedSurface(summary);
+  const trigger = summary.getByRole("button");
+  const composer = page.getByRole("textbox", { name: "Message" });
+  await expect(trigger).toBeVisible();
+  const anchor = await composer.boundingBox();
+  const button = await trigger.boundingBox();
+  const card = await surface.boundingBox();
+  if (!button || !card) {
+    throw new Error("Expected the visible trigger and painted card");
+  }
+  const title = surface.getByText("Review source changes", { exact: false });
+  const x = button.x + button.width / 2;
+  const y = Math.ceil(button.y);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(surface).toHaveCSS("translate", "0px 1px");
+  expect((await surface.boundingBox())?.y).toBeCloseTo(card.y + 1);
+  expect(await trigger.boundingBox()).toEqual(button);
+  expect(await composer.boundingBox()).toEqual(anchor);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await page.mouse.up();
+  await expect(surface).toHaveCSS("translate", "none");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(title).toBeVisible();
+  await trigger.hover();
+  await page.mouse.down();
+  await expect(surface).toHaveCSS("translate", "0px 1px");
+  await page.mouse.move(0, 0);
+  await expect(surface).toHaveCSS("translate", "none");
+  await page.mouse.up();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await trigger.focus();
+  await page.keyboard.down("Space");
+  await expect(surface).toHaveCSS("translate", "0px 1px");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.up("Space");
+  await expect(surface).toHaveCSS("translate", "none");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
 for (const theme of ["light", "dark"] as const) {
   test(`${theme} has an opaque title and a whole-surface press tint with reduced motion`, async ({
     page,
@@ -86,16 +135,22 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto(`${story("initial")}&globals=colorScheme:${theme}`);
     const summary = page.getByRole("region", { name: "Current work" });
     const trigger = summary.getByRole("button");
+    const surface = paintedSurface(summary);
     await expect(trigger).toBeVisible();
     const tint = (): Promise<string> =>
-      summary.evaluate(
+      surface.evaluate(
         (element) => getComputedStyle(element, "::before").opacity,
       );
     expect(await tint()).toBe("0");
-    await trigger.dispatchEvent("pointerdown", { button: 0, isPrimary: true });
+    await trigger.hover();
+    expect(await tint()).toBe("0.035");
+    await page.mouse.down();
     expect(await tint()).toBe("0.08");
+    await expect(surface).toHaveCSS("translate", "none");
     await expect(trigger).toHaveCSS("opacity", "1");
     await trigger.dispatchEvent("pointercancel", { isPrimary: true });
+    await page.mouse.move(0, 0);
+    await page.mouse.up();
     expect(await tint()).toBe("0");
     await trigger.click();
     expect(

@@ -85,6 +85,8 @@
   container-type: inline-size;
 }
 .portrait {
+  --chapchoo-press-background: var(--profile-surface);
+  --chapchoo-press-hit-inset: -0.0625rem;
   padding: 0;
   cursor: pointer;
   width: 4.125rem;
@@ -100,6 +102,7 @@
   height: 3.625rem;
 }
 .bubble {
+  --chapchoo-press-background: var(--profile-surface);
   display: flex;
   justify-content: center;
   color: var(--profile-ink);
@@ -207,6 +210,11 @@
   max-width: 20rem;
 }
 .bubble[data-error] {
+  --chapchoo-press-background: color-mix(
+    in srgb,
+    var(--chapchoo-color-danger) 18%,
+    var(--chapchoo-color-overlay)
+  );
   background-color: color-mix(
     in srgb,
     var(--chapchoo-color-danger) 10%,
@@ -226,6 +234,7 @@
   text-align: center;
 }
 .power {
+  --chapchoo-press-hit-inset: -0.0625rem 0 0;
   border: 0;
   border-top: 0.0625rem solid var(--profile-border);
   background: transparent;
@@ -417,6 +426,7 @@
   color: var(--profile-surface);
 }
 .detailIdentity {
+  border-radius: var(--mantine-radius-md);
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-md);

@@ -2,6 +2,7 @@
 
 import { rem } from "@mantine/core";
 import { Mascot } from "./Mascot";
+import { pressSurfaceClassName } from "./PressFeedback";
 import { defaultMascot } from "./designTokens";
 import { mascotArtwork } from "./mascotArtwork";
 import { useMascotPlayback } from "./useMascotPlayback";
@@ -40,7 +41,7 @@ export function AgentMascotMotion({
     <button
       ref={ref}
       type="button"
-      className={classes.trigger}
+      className={`${classes.trigger} ${pressSurfaceClassName}`}
       aria-label={replayLabel}
       disabled={reducedMotion}
       onClick={replay}

@@ -1,5 +1,6 @@
 "use client";
 import { createReactContainer } from "@chapchoo/ui/createReactContainer";
+import { pressSurfaceClassName } from "@chapchoo/ui/PressFeedback";
 import { Accordion, useMantineTheme } from "@mantine/core";
 import { useRecordDisclosure } from "../containers/useRecordDisclosure";
 import { nativeStatus } from "../copy";
@@ -129,7 +130,7 @@ export function RecentConversationRecord({
   return (
     <button
       type="button"
-      className={`${classes.control} ${classes.recent}`}
+      className={`${classes.control} ${classes.recent} ${pressSurfaceClassName}`}
       onClick={onOpen}
     >
       <span className={classes.chevron}>
@@ -171,14 +172,17 @@ function RecordDisclosureView({
       }}
     >
       <Accordion.Item value={record.key}>
-        <Accordion.Control ref={disclosure.headerRef}>
+        <Accordion.Control
+          ref={disclosure.headerRef}
+          className={pressSurfaceClassName}
+        >
           <RecordSummary record={record} copy={copy} />
         </Accordion.Control>
         <Accordion.Panel>
           <div className={classes.detailLayout}>
             <button
               type="button"
-              className={classes.collapseRail}
+              className={`${classes.collapseRail} ${pressSurfaceClassName}`}
               aria-label={copy.records.collapse}
               onClick={disclosure.close}
             />
