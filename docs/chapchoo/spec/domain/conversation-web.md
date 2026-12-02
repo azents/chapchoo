@@ -274,8 +274,13 @@ and touch activation, rather than transferring it to the button. An in-flight Se
 keeps the editor focusable but noneditable until acceptance or failure,
 preserving the submitted draft while disabling further Send activation; the container's
 synchronous admission guard also rejects repeated Enter submission. A failed
-request retains the draft and focus. Enter submits only outside active IME
-composition; Shift+Enter inserts a plain-text newline. The composer uses a
+request retains the draft and focus. On mobile web, Enter inserts a plain-text
+newline and sending requires the explicit Send action. On desktop web,
+Enter sends and Shift+Enter inserts a plain-text newline. Enter used by an
+active IME composition does not send. Viewport width does not select the
+shortcut. When a desktop-site browser identifies itself as Linux but reports
+both touch points and a coarse pointer, the editor favors a newline over an
+accidental send. The composer uses a
 `contenteditable="plaintext-only"` message editor with a localized accessible
 label and unchanged localized placeholder, text input mode, sentence capitalization,
 autocorrection and spellcheck. It does not disable autocomplete. Paste inserts

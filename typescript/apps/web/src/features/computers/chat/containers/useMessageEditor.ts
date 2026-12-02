@@ -21,6 +21,25 @@ export interface MessageEditorViewProps extends MessageEditorInput {
   onCompositionStart: () => void;
   onCompositionEnd: (event: FormEvent<HTMLDivElement>) => void;
 }
+function usesMobileEnter(view: Window): boolean {
+  const { userAgent, maxTouchPoints } = view.navigator;
+  // An iPad can identify as a Mac and have a fine pointer with a trackpad.
+  if (
+    /Android|iPhone|iPad|iPod/.test(userAgent) ||
+    (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
+  ) {
+    return true;
+  }
+  // Android Chrome in desktop-site mode can identify as Linux, even with a
+  // mouse attached. Prefer not to send when a coarse touch pointer remains.
+  return (
+    view.matchMedia("(hover: none) and (pointer: coarse)").matches ||
+    (/Linux/.test(userAgent) &&
+      maxTouchPoints > 0 &&
+      view.matchMedia("(any-pointer: coarse)").matches)
+  );
+}
+
 /** Keep native selection, composition and undo; synchronize only external draft changes. */
 export function useMessageEditor(
   props: MessageEditorInput,
@@ -116,6 +135,10 @@ export function useMessageEditor(
         return;
       }
       if (!editable || event.shiftKey) {
+        return;
+      }
+      const view = event.currentTarget.ownerDocument.defaultView;
+      if (!view || usesMobileEnter(view)) {
         return;
       }
       event.preventDefault();
