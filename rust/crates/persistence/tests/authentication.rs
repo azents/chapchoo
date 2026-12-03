@@ -135,6 +135,41 @@ async fn exercise(store: Store) -> Result<(), TestError> {
     assert_eq!(patched.display.time_zone(), "Asia/Tokyo");
     assert_eq!(patched.display.region(), "fr-FR");
     let actor = member.token.digest();
+    let admin_actor = admin.token.digest();
+    let limits = store.admin_attachment_limits(&admin_actor, NOW).await?;
+    assert_eq!(limits, chapchoo_domain::AttachmentLimits::default());
+    let updated = chapchoo_domain::AttachmentLimits {
+        count: std::num::NonZeroU64::new(4).ok_or("Invalid test count")?,
+        ..limits
+    };
+    assert!(matches!(
+        store.admin_attachment_limits(&actor, NOW).await,
+        Err(StoreError::Forbidden)
+    ));
+    assert!(matches!(
+        store.update_attachment_limits(&actor, updated, NOW).await,
+        Err(StoreError::Forbidden)
+    ));
+    assert_eq!(
+        store.admin_attachment_limits(&admin_actor, NOW).await?,
+        limits
+    );
+    assert_eq!(
+        store
+            .update_attachment_limits(&admin_actor, updated, NOW)
+            .await?,
+        updated
+    );
+    assert_eq!(
+        store.admin_attachment_limits(&admin_actor, NOW).await?,
+        updated
+    );
+    assert!(matches!(
+        store
+            .admin_attachment_limits(&admin_actor, admin.expires_at)
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
     let (zone, region) = tokio::join!(
         store.update_display(&actor, None, Some("America/New_York"), None, NOW),
         store.update_display(&actor, None, None, Some("en-US"), NOW),
