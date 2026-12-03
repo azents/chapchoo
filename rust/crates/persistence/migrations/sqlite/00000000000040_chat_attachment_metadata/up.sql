@@ -24,13 +24,23 @@ CREATE TABLE chat_attachments (
         OR (input_id IS NULL AND message_id IS NOT NULL AND ordinal IS NOT NULL)),
     UNIQUE(input_id,ordinal),
     UNIQUE(message_id,ordinal)
-);
+) WITHOUT ROWID;
 CREATE INDEX chat_attachments_conversation ON chat_attachments(conversation_id);
+CREATE TRIGGER refuse_chat_attachment_replacement BEFORE INSERT ON chat_attachments
+FOR EACH ROW
+WHEN EXISTS(SELECT 1 FROM chat_attachments WHERE id=NEW.id)
+    OR EXISTS(SELECT 1 FROM chat_attachments WHERE input_id=NEW.input_id AND ordinal=NEW.ordinal)
+    OR EXISTS(SELECT 1 FROM chat_attachments WHERE message_id=NEW.message_id AND ordinal=NEW.ordinal)
+BEGIN
+    SELECT RAISE(ABORT,'Chat attachment identity or slot already claimed');
+END;
 CREATE TRIGGER keep_chat_attachment_scope BEFORE UPDATE ON chat_attachments
 FOR EACH ROW
 WHEN NEW.id IS NOT OLD.id OR NEW.conversation_id IS NOT OLD.conversation_id OR NEW.uploader_user_id IS NOT OLD.uploader_user_id
+    OR EXISTS(SELECT 1 FROM chat_attachments WHERE input_id=NEW.input_id AND ordinal=NEW.ordinal AND id<>OLD.id)
+    OR EXISTS(SELECT 1 FROM chat_attachments WHERE message_id=NEW.message_id AND ordinal=NEW.ordinal AND id<>OLD.id)
 BEGIN
-    SELECT RAISE(ABORT,'Chat attachment identity and scope are immutable');
+    SELECT RAISE(ABORT,'Chat attachment identity, scope or slot conflict');
 END;
 
 -- The generated key also names the write attempt. External writes cannot precede
@@ -90,7 +100,19 @@ CREATE TABLE chat_attachment_retirements (
     write_started_at BIGINT NOT NULL CHECK(typeof(write_started_at)='integer'),
     write_context TEXT,
     completed_at BIGINT
-);
+) WITHOUT ROWID;
+CREATE TRIGGER refuse_chat_attachment_retirement_replacement BEFORE INSERT ON chat_attachment_retirements
+FOR EACH ROW
+WHEN EXISTS(SELECT 1 FROM chat_attachment_retirements WHERE object_id=NEW.object_id)
+BEGIN
+    SELECT RAISE(ABORT,'Chat attachment retirement already exists');
+END;
+CREATE TRIGGER keep_chat_attachment_retirement_key BEFORE UPDATE ON chat_attachment_retirements
+FOR EACH ROW
+WHEN NEW.object_id IS NOT OLD.object_id OR NEW.namespace IS NOT OLD.namespace
+BEGIN
+    SELECT RAISE(ABORT,'Chat attachment retirement identity is immutable');
+END;
 CREATE TRIGGER retire_chat_attachment_object
 BEFORE DELETE ON chat_attachment_objects
 FOR EACH ROW

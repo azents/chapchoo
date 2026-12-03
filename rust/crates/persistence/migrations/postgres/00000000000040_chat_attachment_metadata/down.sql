@@ -18,6 +18,7 @@ DROP FUNCTION reserve_chat_attachment_key();
 DROP TRIGGER keep_chat_attachment_key ON chat_attachment_objects;
 DROP FUNCTION keep_chat_attachment_key();
 DROP TABLE chat_attachment_retirements;
+DROP FUNCTION keep_chat_attachment_retirement_key();
 DROP TABLE chat_attachment_objects;
 DROP TABLE chat_attachment_used_keys;
 DROP TRIGGER keep_chat_attachment_scope ON chat_attachments;

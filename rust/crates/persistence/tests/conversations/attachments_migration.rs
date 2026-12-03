@@ -22,7 +22,7 @@ struct Count {
 }
 
 macro_rules! assert_ownership {
-    ($connection:expr, $migrations:expr, $key:literal, $digest:literal, $fresh:literal, $sqlite:literal) => {{
+    ($connection:expr, $migrations:expr, $key:literal, $digest:literal, $fresh:literal, $spare:literal, $sqlite:literal) => {{
         let connection = &mut *$connection;
         connection.batch_execute(
             "INSERT INTO conversations(id,agent_id,source_state,created_at)
@@ -92,6 +92,21 @@ macro_rules! assert_ownership {
         };
         if $sqlite {
             connection.batch_execute("PRAGMA recursive_triggers=OFF")?;
+            assert!(connection.batch_execute(
+                "INSERT OR REPLACE INTO chat_attachments(id,conversation_id,display_name)
+                 SELECT id,computer_id,'wrong-scope.txt' FROM agents WHERE handle='chat-fixture'"
+            ).is_err());
+            assert!(connection.batch_execute(concat!(
+                "INSERT OR REPLACE INTO chat_attachments(id,conversation_id,message_id,ordinal,display_name)
+                 SELECT ", $spare, ",id,id,0,'wrong-slot.txt' FROM agents WHERE handle='chat-fixture'"
+            )).is_err());
+            connection.batch_execute(concat!(
+                "INSERT INTO chat_attachments(id,conversation_id,uploader_user_id,display_name)
+                 SELECT ", $spare, ",id,owner_user_id,'same conversation.txt' FROM agents WHERE handle='chat-fixture'"
+            ))?;
+            assert!(connection.batch_execute(concat!(
+                "UPDATE OR REPLACE chat_attachments SET input_id=(SELECT id FROM agents WHERE handle='chat-fixture'),ordinal=0 WHERE id=", $spare
+            )).is_err());
             assert!(connection.batch_execute(concat!(
                 "INSERT OR REPLACE INTO chat_attachment_objects(object_id,attachment_id,namespace,write_started_at)
                  SELECT ", $fresh, ",id,'PENDING',1005 FROM agents WHERE handle='chat-fixture'"
@@ -116,6 +131,19 @@ macro_rules! assert_ownership {
         assert!(diesel::sql_query(retired).load::<OwnedObject>(connection)?.is_empty());
         assert_eq!(diesel::sql_query(live).load::<OwnedObject>(connection)?, originals);
         connection.batch_execute("DELETE FROM conversation_inputs WHERE request_id='attachment-fixture'")?;
+        assert_eq!(&diesel::sql_query(retired).get_result::<OwnedObject>(connection)?, pending);
+        assert!(connection.batch_execute(
+            "UPDATE chat_attachment_retirements SET namespace='PREVIEW' WHERE namespace='PENDING'"
+        ).is_err());
+        assert!(connection.batch_execute(concat!(
+            "UPDATE chat_attachment_retirements SET object_id=", $fresh, " WHERE namespace='PENDING'"
+        )).is_err());
+        if $sqlite {
+            assert!(connection.batch_execute(
+                "INSERT OR REPLACE INTO chat_attachment_retirements(object_id,namespace,write_started_at)
+                 SELECT id,'PREVIEW',1005 FROM agents WHERE handle='chat-fixture'"
+            ).is_err());
+        }
         assert_eq!(&diesel::sql_query(retired).get_result::<OwnedObject>(connection)?, pending);
         assert_eq!(diesel::sql_query(live).load::<OwnedObject>(connection)?.as_slice(), &originals[1..]);
 
@@ -154,6 +182,7 @@ fn sqlite_attachment_migration_preserves_exact_retirement() -> Result<(), TestEr
         "hex(object_id)",
         "zeroblob(32)",
         "X'01900000000070008000000000000042'",
+        "X'01900000000070008000000000000043'",
         true
     );
     Ok(())
@@ -183,6 +212,7 @@ fn postgres_attachment_migration_preserves_exact_retirement() -> Result<(), Test
             "CAST(object_id AS TEXT)",
             "decode(repeat('00',32),'hex')",
             "'01900000000070008000000000000042'::uuid",
+            "'01900000000070008000000000000043'::uuid",
             false
         );
         Ok(())

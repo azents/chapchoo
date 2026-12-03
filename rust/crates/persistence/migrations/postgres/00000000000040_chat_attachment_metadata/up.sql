@@ -97,6 +97,16 @@ CREATE TABLE chat_attachment_retirements (
     write_context TEXT,
     completed_at BIGINT
 );
+CREATE FUNCTION keep_chat_attachment_retirement_key() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF (NEW.object_id,NEW.namespace) IS DISTINCT FROM (OLD.object_id,OLD.namespace) THEN
+        RAISE EXCEPTION 'Chat attachment retirement identity is immutable' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER keep_chat_attachment_retirement_key BEFORE UPDATE ON chat_attachment_retirements
+FOR EACH ROW EXECUTE FUNCTION keep_chat_attachment_retirement_key();
 CREATE FUNCTION retire_chat_attachment_object() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO chat_attachment_retirements(object_id,namespace,write_started_at,write_context,completed_at)
