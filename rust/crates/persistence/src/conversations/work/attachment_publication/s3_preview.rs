@@ -37,6 +37,36 @@ impl IssuedAgentS3Preview {
 }
 
 impl Store {
+    /// Expire only exact derivative reservations that never granted a PUT.
+    /// The object deletion trigger records the unchanged Reserved write fact.
+    /// This neither deletes the Computer original nor decides publication.
+    pub async fn expire_unissued_s3_previews(&self, limit: i64) -> Result<usize, StoreError> {
+        if !(1..=1000).contains(&limit) {
+            return Err(StoreError::InvalidInput);
+        }
+        operation!(self, |connection, dialect| {
+            let now = crate::directory::database_now!(connection, dialect);
+            const RESERVED: &str = "namespace='PREVIEW' AND completed_at IS NULL
+                AND write_context='\"Reserved\"' AND s3_issue_before<=?";
+            let lock = match dialect {
+                Dialect::Postgres => " FOR UPDATE SKIP LOCKED",
+                Dialect::Sqlite => "",
+            };
+            let sql = format!(
+                "DELETE FROM chat_attachment_objects WHERE {RESERVED} AND object_id IN (
+                    SELECT object_id FROM chat_attachment_objects WHERE {RESERVED}
+                    ORDER BY s3_issue_before,object_id LIMIT ?{lock}
+                )"
+            );
+            Ok(diesel::sql_query(dialect.query(&sql))
+                .bind::<BigInt, _>(now)
+                .bind::<BigInt, _>(now)
+                .bind::<BigInt, _>(limit)
+                .execute(connection)
+                .await?)
+        })
+    }
+
     /// Own a key and first-grant deadline before permitting a remote write.
     pub async fn reserve_agent_s3_preview(
         &self,

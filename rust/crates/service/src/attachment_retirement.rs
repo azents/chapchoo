@@ -11,6 +11,7 @@ const CADENCE: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AttachmentRetirementReport {
     pub expired_pregrant_uploads: Option<usize>,
+    pub expired_pregrant_previews: Option<usize>,
     pub expired_uploads: Option<usize>,
     pub expired_failed_objects: Option<usize>,
     pub physically_deleted: Option<usize>,
@@ -47,6 +48,11 @@ impl AttachmentRetirementWorker {
                 } else {
                     Some(0)
                 };
+                let expired_pregrant_previews = if matches!(&bytes, AttachmentByteStore::S3(_)) {
+                    metadata.expire_unissued_s3_previews(BATCH).await.ok()
+                } else {
+                    Some(0)
+                };
                 let expired_uploads = metadata.expire_completed_chat_uploads(BATCH).await.ok();
                 let expired_failed_objects =
                     metadata.expire_failed_attachment_bytes(BATCH).await.ok();
@@ -56,6 +62,7 @@ impl AttachmentRetirementWorker {
                 };
                 updates.send_replace(Some(AttachmentRetirementReport {
                     expired_pregrant_uploads,
+                    expired_pregrant_previews,
                     expired_uploads,
                     expired_failed_objects,
                     physically_deleted,

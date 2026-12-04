@@ -38,6 +38,7 @@ async fn exercise(
     fixture: &Fixture,
     source: &ConnectorSource<'_>,
     publication: &AttachmentPublicationScope<'_>,
+    fixture_sql: impl AsyncFn(&str) -> Result<(), TestError>,
 ) -> Result<(), TestError> {
     let actor = fixture.owner.digest();
     let recipient = || ConversationMessageScope {
@@ -476,10 +477,73 @@ async fn exercise(
             .iter()
             .all(|item| item.object_key() != kept)
     );
+
+    let expiring = store
+        .reserve_agent_attachment_send(
+            source,
+            hosted_scope(),
+            action()?,
+            vec![
+                file("expired-preview.png", true),
+                file("issued-preview.png", true),
+            ],
+        )
+        .await?;
+    let waiting = store
+        .reserve_agent_s3_preview(source, &expiring, 0, intake)
+        .await?;
+    let live = store
+        .reserve_agent_s3_preview(source, &expiring, 1, intake)
+        .await?;
+    let issued = store
+        .issue_agent_s3_preview_put(source, &expiring, live)
+        .await?;
+    let issued_key = issued.object_key();
+    assert_eq!(store.expire_unissued_s3_previews(1).await?, 0);
+    fixture_sql(
+        "UPDATE chat_attachment_objects SET write_started_at=1,s3_issue_before=2
+        WHERE namespace='PREVIEW' AND attachment_id IN (
+            SELECT id FROM chat_attachments WHERE display_name='expired-preview.png'
+        )",
+    )
+    .await?;
+    assert_eq!(store.expire_unissued_s3_uploads(1).await?, 0);
+    assert_eq!(store.expire_unissued_s3_previews(1).await?, 1);
+    assert_eq!(store.expire_unissued_s3_previews(1).await?, 0);
+    assert!(matches!(
+        store
+            .issue_agent_s3_preview_put(source, &expiring, waiting)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    // The issued key remains live and can settle. The entire set is still
+    // unpublished, including the original with the expired derivative.
+    let settled = store
+        .settle_agent_s3_preview_put(issued, Some("fixture-live-version".into()))
+        .await?;
+    store
+        .finalize_agent_s3_preview(source, &expiring, settled, &derivative)
+        .await?;
+    assert!(matches!(
+        store.commit_agent_attachment_send(source, &expiring).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(messages().await?.through, before_hosted + 1);
+    assert!(
+        store
+            .chat_object_retirements(20)
+            .await?
+            .iter()
+            .all(|item| item.object_key() != issued_key)
+    );
+    assert_eq!(store.abandon_agent_attachment_send(&expiring).await?, 2);
     Ok(())
 }
 
-async fn scenario(store: &Store) -> Result<(), TestError> {
+async fn scenario(
+    store: &Store,
+    fixture_sql: impl AsyncFn(&str) -> Result<(), TestError>,
+) -> Result<(), TestError> {
     let f = fixture(store).await?;
     let input = preparation(store, &f, "agent-publication-fixture").await?;
     let key = f.connector.digest();
@@ -526,6 +590,7 @@ async fn scenario(store: &Store) -> Result<(), TestError> {
             launch_operation_id: &input.id,
             target: &target,
         },
+        fixture_sql,
     )
     .await
 }
@@ -538,7 +603,11 @@ fn sqlite_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
     prepare_sqlite(&path, &cipher)?;
     let runtime = tokio::runtime::Runtime::new()?;
     let store = runtime.block_on(Store::connect_sqlite(path.clone(), cipher))?;
-    runtime.block_on(scenario(&store))?;
+    runtime.block_on(scenario(&store, async |sql| {
+        diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?
+            .batch_execute(sql)?;
+        Ok(())
+    }))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
     Ok(())
@@ -560,7 +629,16 @@ fn postgres_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
         prepare_postgres(&url, &cipher)?;
         let runtime = tokio::runtime::Runtime::new()?;
         let store = runtime.block_on(Store::connect_postgres(url.clone(), cipher))?;
-        runtime.block_on(scenario(&store))?;
+        runtime.block_on(scenario(&store, async |sql| {
+            let url = url.clone();
+            let sql = sql.to_owned();
+            tokio::task::spawn_blocking(move || -> Result<(), TestError> {
+                AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?
+                    .batch_execute(&sql)?;
+                Ok(())
+            })
+            .await?
+        }))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         assert!(
             connection
