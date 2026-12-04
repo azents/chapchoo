@@ -450,7 +450,8 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
                 processor.clone(),
             )?),
             Arc::new(chapchoo_service::ConversationAnswerService::new(
-                core, processor,
+                core,
+                processor.clone(),
             )?),
             admission.clone(),
         );
@@ -526,6 +527,7 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
             },
             directory.path(),
             &upload_storage,
+            processor,
         )
         .await
         .map_err(|error| format!("Attachment upload fixture: {error}"))?;

@@ -5,12 +5,12 @@ mod retry_s3;
 use chapchoo_domain::{ConversationTarget, ConversationText};
 use chapchoo_persistence::{
     AcceptConversationInput, ConversationInputPreparation, ConversationInputScope,
-    RetryConversationInput,
 };
 use chapchoo_protocol::conversations::{
-    ChatUploadFrame, ChatUploadHeader, CompleteCaptureRequest,
-    chat_attachment_upload_client::ChatAttachmentUploadClient, chat_upload_frame::Part,
-    connector_capture_client::ConnectorCaptureClient,
+    ChatUploadFrame, ChatUploadHeader, CompleteCaptureRequest, InputTarget, OwnerInputScope,
+    OwnerRetryInput, chat_attachment_upload_client::ChatAttachmentUploadClient,
+    chat_upload_frame::Part, connector_capture_client::ConnectorCaptureClient,
+    conversations_client::ConversationsClient, input_target::Target,
 };
 use std::{
     num::{NonZeroU64, NonZeroUsize},
@@ -22,6 +22,7 @@ pub(super) async fn exercise(
     context: &capture::Context<'_>,
     app_data: &Path,
     storage: &chapchoo_service::FilesystemChatUploads,
+    processor: Arc<chapchoo_rpc::ConversationControlProcessor>,
 ) -> Result<(), TestError> {
     let now = AcceptanceTime::System.now()?;
     let conversation = context
@@ -191,7 +192,7 @@ pub(super) async fn exercise(
         .computer;
     assert_eq!(computer.current_request_id, observed.current_request_id);
     assert_eq!(computer.desired, observed.desired);
-    exercise_retry(context, &scope)
+    exercise_retry(context, &scope, processor)
         .await
         .map_err(|error| format!("Hosted attachment Retry fixture: {error}"))?;
     let limits = context
@@ -266,6 +267,7 @@ impl chapchoo_service::ConversationInputProcessor for ObserveRetry {
 async fn exercise_retry(
     context: &capture::Context<'_>,
     scope: &ConversationInputScope<'_>,
+    processor: Arc<chapchoo_rpc::ConversationControlProcessor>,
 ) -> Result<(), TestError> {
     // The preceding capture exercise leaves an empty replacement Loading.
     let snapshot = scope
@@ -349,22 +351,64 @@ async fn exercise_retry(
         2,
     )?
     .with_attachment_retry(verifier);
-    let retry = RetryConversationInput {
-        agent_id: scope.agent_id.into(),
-        conversation_id: scope.conversation_id.into(),
-        target: scope.target.clone(),
+    let retry = OwnerRetryInput {
+        scope: Some(OwnerInputScope {
+            agent_id: scope.agent_id.into(),
+            conversation_id: scope.conversation_id.into(),
+            target: Some(InputTarget {
+                target: Some(Target::SnapshotId(snapshot.as_str().into())),
+            }),
+        }),
         original_input_id: original.id.clone(),
         original_request_id: original.request_id,
         request_id: "wire-upload-retry".into(),
     };
-    let exercised: Result<(), TestError> = async {
-        use chapchoo_service::DomainReason;
-        let early = service
-            .retry(context.owner.clone(), retry.clone(), AcceptanceTime::System)
+    let exercised = support::scope(async |fixture| {
+        let core = Arc::new(chapchoo_service::ConversationService::new(
+            context.store.clone(),
+        ));
+        let rpc = chapchoo_rpc::ConversationServices::new(
+            core.clone(),
+            Arc::new(service),
+            Arc::new(chapchoo_service::ConversationStopService::new(
+                context.store.clone(),
+                processor.clone(),
+            )?),
+            Arc::new(chapchoo_service::ConversationAnswerService::new(
+                core, processor,
+            )?),
+            Arc::new(AtomicBool::new(true)),
+        );
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let endpoint = format!("http://{}", listener.local_addr()?);
+        let stopped = fixture.shutdown();
+        let cleanup = rpc.clone();
+        fixture.server(async move {
+            let _ = stopped.await;
+            cleanup.finish().await
+        });
+        let stopped = fixture.shutdown();
+        fixture.server(
+            Server::builder()
+                .add_service(rpc.server())
+                .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
+                    let _ = stopped.await;
+                }),
+        );
+        let mut client = ConversationsClient::connect(endpoint).await?;
+        let denied = client
+            .retry_input(authenticated(retry.clone(), context.key)?)
+            .await
+            .err()
+            .ok_or("Connector credential accepted at Client Retry")?;
+        assert_eq!(denied.code(), Code::Unauthenticated);
+
+        let early = client
+            .retry_input(authenticated(retry.clone(), context.user_key)?)
             .await
             .err()
             .ok_or("Retry accepted without confirmed non-delivery")?;
-        assert_eq!(early.reason(), DomainReason::InvalidTransition);
+        assert_eq!(early.code(), Code::FailedPrecondition);
         assert_eq!(remote.reads(), 1, "upload verification is the only GET");
         assert!(
             context
@@ -373,23 +417,17 @@ async fn exercise_retry(
                 .await?
         );
         for (reply, expected) in [
-            (retry_s3::ReadReply::Denied, DomainReason::Internal),
-            (
-                retry_s3::ReadReply::WrongVersion,
-                DomainReason::InvalidTransition,
-            ),
-            (
-                retry_s3::ReadReply::WrongBytes,
-                DomainReason::InvalidTransition,
-            ),
+            (retry_s3::ReadReply::Denied, Code::Internal),
+            (retry_s3::ReadReply::WrongVersion, Code::FailedPrecondition),
+            (retry_s3::ReadReply::WrongBytes, Code::FailedPrecondition),
         ] {
             remote.reply_with(reply);
-            let denied = service
-                .retry(context.owner.clone(), retry.clone(), AcceptanceTime::System)
+            let denied = client
+                .retry_input(authenticated(retry.clone(), context.user_key)?)
                 .await
                 .err()
                 .ok_or("Unverified attachment was accepted")?;
-            assert_eq!(denied.reason(), expected);
+            assert_eq!(denied.code(), expected);
             assert!(
                 context
                     .store
@@ -407,28 +445,27 @@ async fn exercise_retry(
         }
 
         remote.reply_with(retry_s3::ReadReply::Exact);
-        let accepted = service
-            .retry(context.owner.clone(), retry.clone(), AcceptanceTime::System)
+        let accepted = client
+            .retry_input(authenticated(retry.clone(), context.user_key)?)
             .await
-            .map_err(|error| format!("Admit byte-exact Retry: {error}"))?;
+            .map_err(|error| format!("Admit byte-exact Retry: {error}"))?
+            .into_inner();
         tokio::time::timeout(Duration::from_secs(5), observed.entered.acquire())
             .await??
             .forget();
         // Recovery is not another measurement or admission.
         remote.reply_with(retry_s3::ReadReply::Denied);
-        let recovered = service
-            .retry(context.owner.clone(), retry.clone(), AcceptanceTime::System)
-            .await?;
-        assert_eq!(accepted.id, recovered.id);
-        assert_eq!(accepted.accepted_at, recovered.accepted_at);
+        let recovered = client
+            .retry_input(authenticated(retry, context.user_key)?)
+            .await?
+            .into_inner();
+        assert_eq!(accepted, recovered);
         assert_eq!(remote.reads(), 5);
         Ok(())
-    }
+    })
     .await;
-    let finished = service.finish().await;
     let provider_finished = remote.finish().await;
     exercised?;
-    finished?;
     provider_finished?;
     assert_eq!(observed.dispatches.load(Ordering::SeqCst), 1);
     assert_eq!(observed.wakes.load(Ordering::SeqCst), 0);
