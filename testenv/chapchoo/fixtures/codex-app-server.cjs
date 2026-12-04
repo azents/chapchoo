@@ -114,7 +114,14 @@ let cwd = "/workspace";
 // These fixture-only literals contain no request, response or credential data.
 async function publishFixture(which, publication) {
   if (
-    !["first", "refresh", "question", "result", "implicit"].includes(which) ||
+    ![
+      "first",
+      "refresh",
+      "question",
+      "result",
+      "implicit",
+      "attachment",
+    ].includes(which) ||
     !mcp
   )
     throw new Error("Fixture publication owner is unavailable");
@@ -592,6 +599,34 @@ async function request(id, method, params) {
         };
         item("item/started", received);
         item("item/completed", received);
+        const image = "fixture-agent-return.gif";
+        writeFileSync(join(cwd, image), readFileSync(members[1].path), {
+          flag: "wx",
+          mode: 0o600,
+        });
+        const publication = {
+          type: "mcpToolCall",
+          id: "publication-attachment",
+          server: "chapchoo",
+          tool: "send",
+          arguments: {
+            action: "finish",
+            message: "Fixture attachment returned.",
+            files: [image],
+          },
+          status: "inProgress",
+          result: null,
+          error: null,
+          durationMs: null,
+        };
+        item("item/started", publication);
+        const result = await publishFixture("attachment", publication);
+        item("item/completed", {
+          ...publication,
+          result,
+          status: "completed",
+          durationMs: 0,
+        });
         active = false;
         notify("turn/completed", { threadId, turn: turn("completed") });
         break;

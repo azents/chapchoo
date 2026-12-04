@@ -75,14 +75,16 @@ retirements. It uses a controlled processor claim, modeled native insertion,
 and fixture-only identity; it does not cover the production command ACK/claim
 handoff or prove stock Codex file reads.
 
-The browser-free Hosted Docker integration builds a fixture derivative of the
-production backend image and starts its actual Control, Provider, Connector
-and private HTTPS RustFS adapter. The modeled App Server reads two
-saved-volume originals in the submitted order and emits a client-attributed
-user item. The test compares both object digests, expects one ordinary USER
-receipt with the exact submitted body, and recovers the same Send without a
-second input. This is not a stock Codex sandbox read, an active Agent
-attachment publication, or provider failure qualification.
+The browser-free Hosted integration passed against the backend image built
+from `a2e0c08`. With actual Control, Provider, Connector and private HTTPS
+RustFS, uploads leave the Computer stopped, and attached Send triggers the
+ordinary queue-owned Start. The modeled App Server reads the two saved-volume
+originals in submit order, emits an attributed user item, and calls the real
+built-in `send` tool with an image. Both original digests match; there is one
+ordinary USER receipt with the exact submitted body, exact Send recovery, and
+one ordinary AGENT receipt following USER in the same conversation. The test
+does not independently inspect preview objects, qualify stock Codex sandbox
+reads, or simulate a provider storage fault.
 
 No production or Home resource is a substitute. Keep PR 2 in draft while
 implementation, integrated validation and independent review remain

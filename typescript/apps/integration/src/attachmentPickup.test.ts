@@ -4,6 +4,14 @@ import test from "node:test";
 import { credentials, Metadata } from "@grpc/grpc-js";
 import { AuthenticationClient } from "@chapchoo/rpc-client/accounts";
 import {
+  Action,
+  AgentsClient,
+  ComputersClient,
+  Connectivity,
+  Phase,
+  Power,
+} from "@chapchoo/rpc-client/computers";
+import {
   ChatAttachmentUploadClient,
   ConversationsClient,
   MessageRole,
@@ -25,7 +33,7 @@ function required(key: string): string {
 }
 
 void test(
-  "actual Hosted Connector reads ordered RustFS attachments before one ordinary USER receipt",
+  "attached Send wakes a stopped Hosted Computer, delivers ordered originals, and accepts an Agent attachment",
   { timeout: 300_000 },
   async (context) => {
     const assembly = await Assembly.createDockerIntegration({
@@ -39,6 +47,8 @@ void test(
     const options = { "grpc.enable_retries": 0 };
     const auth = new AuthenticationClient(endpoint, transport, options);
     const conversations = new ConversationsClient(endpoint, transport, options);
+    const agents = new AgentsClient(endpoint, transport, options);
+    const computers = new ComputersClient(endpoint, transport, options);
     const uploads = new ChatAttachmentUploadClient(
       endpoint,
       transport,
@@ -52,6 +62,8 @@ void test(
         await (await starting.catch(() => undefined))?.close();
       } finally {
         auth.close();
+        agents.close();
+        computers.close();
         conversations.close();
         uploads.close();
         await assembly.close();
@@ -102,6 +114,24 @@ void test(
       assembly.administrator,
     );
     metadata.set("authorization", `Bearer ${login.token}`);
+    const getComputer = async () =>
+      (await call(agents.get.bind(agents), { agentId: selected.agentId }))
+        .computer;
+    const before = await getComputer();
+    assert.ok(before);
+    const stopId = "stop-before-attachment-send";
+    await call(computers.requestLifecycle.bind(computers), {
+      agentId: selected.agentId,
+      requestId: stopId,
+      expectedRequestId: before.requestId,
+      action: Action.ACTION_STOP,
+    });
+    const stopped = (computer: Awaited<ReturnType<typeof getComputer>>) =>
+      computer?.requestId === stopId &&
+      computer.phase === Phase.PHASE_COMPLETED &&
+      computer.power === Power.POWER_STOPPED &&
+      computer.connector === Connectivity.CONNECTIVITY_DISCONNECTED;
+    await poll(getComputer, stopped, context.signal, 45_000);
     const gif = Buffer.from(
       "47494638396101000100800000000000ffffff2c00000000010001000002024401003b",
       "hex",
@@ -140,6 +170,7 @@ void test(
       });
     const first = await upload("ordered-first.gif", gif);
     const second = await upload("ordered-second.bin", binary);
+    assert.ok(stopped(await getComputer()), "Upload alone must not wake");
     assert.equal(
       await selected.pendingInputs(),
       0,
@@ -162,13 +193,17 @@ void test(
       call(conversations.submitAttachedInput.bind(conversations), send);
     const accepted = (await submit()).accepted;
     assert.ok(accepted);
-    const receipts = async () =>
+    const messages = async () =>
       (
         await call(conversations.messages.bind(conversations), {
           scope,
           limit: 25,
         })
-      ).messages.filter((item) => item.sourceInputRequestId === requestId);
+      ).messages;
+    const receipts = async () =>
+      (await messages()).filter(
+        (item) => item.sourceInputRequestId === requestId,
+      );
     const [receipt] = await poll(
       receipts,
       (items) => items.length === 1,
@@ -178,6 +213,9 @@ void test(
     assert.ok(receipt);
     assert.equal(receipt.role, MessageRole.MESSAGE_ROLE_USER);
     assert.equal(receipt.sourceInputId, accepted.id);
+    const resumed = await getComputer();
+    assert.equal(resumed?.requestId, accepted.id);
+    assert.equal(resumed.action, Action.ACTION_START);
     const retained = await call(conversations.readMessage.bind(conversations), {
       scope,
       messageId: receipt.id,
@@ -194,5 +232,29 @@ void test(
     assert.deepEqual((await submit()).accepted, accepted);
     assert.equal((await receipts()).length, 1);
     assert.equal(await selected.pendingInputs(), 0);
+    const publications = async () =>
+      (await messages()).filter(
+        (item) => item.role === MessageRole.MESSAGE_ROLE_AGENT,
+      );
+    const [publication] = await poll(
+      publications,
+      (items) => items.length === 1,
+      context.signal,
+      45_000,
+    );
+    assert.ok(publication && publication.receiptOrder > receipt.receiptOrder);
+    const published = await call(
+      conversations.readMessage.bind(conversations),
+      {
+        scope,
+        messageId: publication.id,
+        offset: 0,
+        length: 1024,
+      },
+    );
+    assert.deepEqual(
+      published.content,
+      Buffer.from("Fixture attachment returned."),
+    );
   },
 );

@@ -90,9 +90,13 @@ then run `bash testenv/chapchoo/run-hosted-attachment-pickup.sh`. It uses the
 backend binary from that image, a fresh TLS RustFS bucket published only on
 an ephemeral loopback port, and a derivative fixture image with the repo's
 modeled App Server. Only the test backend receives storage credentials and the
-fixture CA. This test reads the actual saved-volume files in ordered pickup
-and checks one ordinary User receipt, unchanged text, and exact Send recovery.
-It does not qualify stock Codex sandbox access or provider fault settlement.
+fixture CA. Upload alone leaves the Computer stopped; attached Send wakes it
+on the ordinary queue path. The test reads the saved-volume files in submit
+order and checks one ordinary User receipt, unchanged text, and exact Send
+recovery. The modeled App Server then calls the built-in `send` tool with an
+image and checks for an ordinary Agent receipt after User in the same
+conversation. This does not qualify stock Codex sandbox access or provider
+fault settlement.
 
 Native support observes exact full IDs and the original volume, provides bounded
 non-root marker IO via SDK exec, and allocates unrelated labeled canaries.
