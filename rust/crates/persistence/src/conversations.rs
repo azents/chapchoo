@@ -89,9 +89,10 @@ pub use inputs::{
     ConversationInputReference,
 };
 pub use messages::{
-    ConversationMessageChunk, ConversationMessageMetadata, ConversationMessageRead,
-    ConversationMessageReceipt, ConversationMessageRegion, ConversationMessageRole,
-    ConversationMessageScope, ConversationMessageWindow, PublishConversationMessage,
+    ChatPreviewScope, ConversationMessageAttachment, ConversationMessageChunk,
+    ConversationMessageMetadata, ConversationMessageRead, ConversationMessageReceipt,
+    ConversationMessageRegion, ConversationMessageRole, ConversationMessageScope,
+    ConversationMessageWindow, PublishConversationMessage, StoredChatPreview,
 };
 pub use model_selection::{
     ConversationModelChoice, ConversationModelObservation, ConversationModelProjection,

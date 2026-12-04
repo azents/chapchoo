@@ -326,6 +326,13 @@ export interface MessageMetadata {
     | undefined;
   /** Read-only acknowledgement correlation. Never a publication resend key. */
   sourceInputRequestId?: string | undefined;
+  attachments: MessageAttachment[];
+}
+
+export interface MessageAttachment {
+  id: string;
+  displayName: string;
+  hasSavedPreview: boolean;
 }
 
 export interface MessageRegion {
@@ -745,6 +752,17 @@ export interface CaptureSource {
   sessionId: string;
   controlId: string;
   connectionId: string;
+}
+
+export interface ChatPreviewRequest {
+  scope: MessageScope | undefined;
+  attachmentId: string;
+  /** If absent, this must be the caller's unbound finalized upload. */
+  messageId?: string | undefined;
+}
+
+export interface ChatPreview {
+  png: Buffer;
 }
 
 export interface ChatUploadHeader {
@@ -2868,6 +2886,7 @@ function createBaseMessageMetadata(): MessageMetadata {
     sourceInputId: undefined,
     originalAcceptedAt: undefined,
     sourceInputRequestId: undefined,
+    attachments: [],
   };
 }
 
@@ -2908,6 +2927,9 @@ export const MessageMetadata: MessageFns<MessageMetadata> = {
     }
     if (message.sourceInputRequestId !== undefined) {
       writer.uint32(66).string(message.sourceInputRequestId);
+    }
+    for (const v of message.attachments) {
+      MessageAttachment.encode(v!, writer.uint32(74).fork()).join();
     }
     return writer;
   },
@@ -2989,6 +3011,14 @@ export const MessageMetadata: MessageFns<MessageMetadata> = {
             message.sourceInputRequestId = reader.string();
             continue;
           }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.attachments.push(MessageAttachment.decode(reader, reader.uint32()));
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3022,6 +3052,86 @@ export const MessageMetadata: MessageFns<MessageMetadata> = {
       ? BigInt(object.originalAcceptedAt)
       : undefined;
     message.sourceInputRequestId = object.sourceInputRequestId ?? undefined;
+    message.attachments = object.attachments?.map((e) => MessageAttachment.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseMessageAttachment(): MessageAttachment {
+  return { id: "", displayName: "", hasSavedPreview: false };
+}
+
+export const MessageAttachment: MessageFns<MessageAttachment> = {
+  encode(message: MessageAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.displayName !== "") {
+      writer.uint32(18).string(message.displayName);
+    }
+    if (message.hasSavedPreview !== false) {
+      writer.uint32(24).bool(message.hasSavedPreview);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MessageAttachment {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMessageAttachment();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.displayName = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.hasSavedPreview = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MessageAttachment>, I>>(base?: I): MessageAttachment {
+    return MessageAttachment.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MessageAttachment>, I>>(object: I): MessageAttachment {
+    const message = createBaseMessageAttachment();
+    message.id = object.id ?? "";
+    message.displayName = object.displayName ?? "";
+    message.hasSavedPreview = object.hasSavedPreview ?? false;
     return message;
   },
 };
@@ -8237,6 +8347,142 @@ export const CaptureSource: MessageFns<CaptureSource> = {
     message.sessionId = object.sessionId ?? "";
     message.controlId = object.controlId ?? "";
     message.connectionId = object.connectionId ?? "";
+    return message;
+  },
+};
+
+function createBaseChatPreviewRequest(): ChatPreviewRequest {
+  return { scope: undefined, attachmentId: "", messageId: undefined };
+}
+
+export const ChatPreviewRequest: MessageFns<ChatPreviewRequest> = {
+  encode(message: ChatPreviewRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      MessageScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.attachmentId !== "") {
+      writer.uint32(18).string(message.attachmentId);
+    }
+    if (message.messageId !== undefined) {
+      writer.uint32(26).string(message.messageId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ChatPreviewRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseChatPreviewRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = MessageScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.attachmentId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.messageId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ChatPreviewRequest>, I>>(base?: I): ChatPreviewRequest {
+    return ChatPreviewRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ChatPreviewRequest>, I>>(object: I): ChatPreviewRequest {
+    const message = createBaseChatPreviewRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? MessageScope.fromPartial(object.scope)
+      : undefined;
+    message.attachmentId = object.attachmentId ?? "";
+    message.messageId = object.messageId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseChatPreview(): ChatPreview {
+  return { png: Buffer.alloc(0) };
+}
+
+export const ChatPreview: MessageFns<ChatPreview> = {
+  encode(message: ChatPreview, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.png.length !== 0) {
+      writer.uint32(10).bytes(message.png);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ChatPreview {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseChatPreview();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.png = Buffer.from(reader.bytes());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ChatPreview>, I>>(base?: I): ChatPreview {
+    return ChatPreview.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ChatPreview>, I>>(object: I): ChatPreview {
+    const message = createBaseChatPreview();
+    message.png = object.png ?? Buffer.alloc(0);
     return message;
   },
 };
@@ -15825,10 +16071,20 @@ export const ChatAttachmentUploadService = {
     responseSerialize: (value: ChatUploadReceipt): Buffer => Buffer.from(ChatUploadReceipt.encode(value).finish()),
     responseDeserialize: (value: Buffer): ChatUploadReceipt => ChatUploadReceipt.decode(value),
   },
+  readPreview: {
+    path: "/chapchoo.conversations.ChatAttachmentUpload/ReadPreview" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ChatPreviewRequest): Buffer => Buffer.from(ChatPreviewRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ChatPreviewRequest => ChatPreviewRequest.decode(value),
+    responseSerialize: (value: ChatPreview): Buffer => Buffer.from(ChatPreview.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ChatPreview => ChatPreview.decode(value),
+  },
 } as const;
 
 export interface ChatAttachmentUploadServer extends UntypedServiceImplementation {
   upload: handleClientStreamingCall<ChatUploadFrame, ChatUploadReceipt>;
+  readPreview: handleUnaryCall<ChatPreviewRequest, ChatPreview>;
 }
 
 export interface ChatAttachmentUploadClient extends Client {
@@ -15848,6 +16104,21 @@ export interface ChatAttachmentUploadClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ChatUploadReceipt) => void,
   ): ClientWritableStream<ChatUploadFrame>;
+  readPreview(
+    request: ChatPreviewRequest,
+    callback: (error: ServiceError | null, response: ChatPreview) => void,
+  ): ClientUnaryCall;
+  readPreview(
+    request: ChatPreviewRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ChatPreview) => void,
+  ): ClientUnaryCall;
+  readPreview(
+    request: ChatPreviewRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ChatPreview) => void,
+  ): ClientUnaryCall;
 }
 
 export const ChatAttachmentUploadClient = makeGenericClientConstructor(

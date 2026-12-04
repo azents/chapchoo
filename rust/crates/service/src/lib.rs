@@ -88,8 +88,9 @@ pub use chapchoo_persistence::{
     McpAuthEdit, McpBearer, McpEndpoint, McpSettingsDraft,
 };
 pub use chapchoo_persistence::{
-    AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, ChatUploadScope,
-    PickedUpOriginal, QueuedAttachmentPreparation, StagedAttachment, VerifiedAttachmentPickup,
+    AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, ChatPreviewScope,
+    ChatUploadScope, PickedUpOriginal, QueuedAttachmentPreparation, StagedAttachment,
+    VerifiedAttachmentPickup,
 };
 pub use chapchoo_persistence::{McpAppliedScope, McpExecutionScope, McpPreparationScope};
 pub use computers::{ComputerPolicy, ComputersService, PreparedComponentConnection};

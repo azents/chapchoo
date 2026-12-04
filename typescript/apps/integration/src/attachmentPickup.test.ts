@@ -170,6 +170,16 @@ void test(
       });
     const first = await upload("ordered-first.gif", gif);
     const second = await upload("ordered-second.bin", binary);
+    const preview = (attachmentId: string, messageId?: string) =>
+      call(uploads.readPreview.bind(uploads), {
+        scope,
+        attachmentId,
+        messageId,
+      });
+    const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
+    const beforeSend = await preview(first.uploadId);
+    assert.deepEqual(beforeSend.png.subarray(0, 8), pngSignature);
+    await assert.rejects(preview(second.uploadId), /\(5\)/);
     assert.ok(stopped(await getComputer()), "Upload alone must not wake");
     assert.equal(
       await selected.pendingInputs(),
@@ -213,6 +223,22 @@ void test(
     assert.ok(receipt);
     assert.equal(receipt.role, MessageRole.MESSAGE_ROLE_USER);
     assert.equal(receipt.sourceInputId, accepted.id);
+    assert.deepEqual(
+      receipt.attachments.map(({ id, displayName, hasSavedPreview }) => [
+        id,
+        displayName,
+        hasSavedPreview,
+      ]),
+      [
+        [second.uploadId, "ordered-second.bin", false],
+        [first.uploadId, "ordered-first.gif", true],
+      ],
+    );
+    await assert.rejects(preview(first.uploadId), /\(5\)/);
+    assert.deepEqual(
+      (await preview(first.uploadId, receipt.id)).png,
+      beforeSend.png,
+    );
     const resumed = await getComputer();
     assert.equal(resumed?.requestId, accepted.id);
     assert.equal(resumed.action, Action.ACTION_START);
@@ -243,6 +269,16 @@ void test(
       45_000,
     );
     assert.ok(publication && publication.receiptOrder > receipt.receiptOrder);
+    const [returned] = publication.attachments;
+    assert.ok(
+      returned?.hasSavedPreview && publication.attachments.length === 1,
+    );
+    assert.equal(returned.displayName, "fixture-agent-return.gif");
+    await assert.rejects(preview(returned.id, receipt.id), /\(5\)/);
+    assert.deepEqual(
+      (await preview(returned.id, publication.id)).png.subarray(0, 8),
+      pngSignature,
+    );
     const published = await call(
       conversations.readMessage.bind(conversations),
       {

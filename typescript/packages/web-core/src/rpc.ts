@@ -11,7 +11,10 @@ import {
 } from "@chapchoo/rpc-client/accounts";
 import { Metadata, credentials } from "@grpc/grpc-js";
 import { AuthenticationsClient } from "@chapchoo/rpc-client/authentication";
-import { ConversationsClient } from "@chapchoo/rpc-client/conversations";
+import {
+  ChatAttachmentUploadClient,
+  ConversationsClient,
+} from "@chapchoo/rpc-client/conversations";
 import {
   AgentsClient,
   ComputersClient,
@@ -28,6 +31,7 @@ import { rpcFailure } from "./errors.js";
 
 export interface BackendClients {
   conversations: ConversationsClient;
+  chatAttachments: ChatAttachmentUploadClient;
   agents: AgentsClient;
   computers: ComputersClient;
   providerCatalog: ProviderCatalogClient;
@@ -61,7 +65,11 @@ export function createBackend(config: WebConfig): BackendClients {
     options,
   );
   const agents = new AgentsClient(endpoint.host, security, options);
-  const conversations = new ConversationsClient(
+  const conversations = new ConversationsClient(endpoint.host, security, {
+    ...options,
+    "grpc.max_receive_message_length": 16 * 1024 * 1024,
+  });
+  const chatAttachments = new ChatAttachmentUploadClient(
     endpoint.host,
     security,
     options,
@@ -116,6 +124,7 @@ export function createBackend(config: WebConfig): BackendClients {
   );
   return {
     conversations,
+    chatAttachments,
     agents,
     computers,
     providerCatalog,
@@ -132,6 +141,7 @@ export function createBackend(config: WebConfig): BackendClients {
     displayDefaults,
     close(): void {
       conversations.close();
+      chatAttachments.close();
       agents.close();
       computers.close();
       providerCatalog.close();

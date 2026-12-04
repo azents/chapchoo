@@ -111,6 +111,9 @@ export async function readConversationMessages(
       sourceInputId: metadata.sourceInputId,
       sourceInputRequestId: metadata.sourceInputRequestId,
       originalAcceptedAt: metadata.originalAcceptedAt,
+      ...(metadata.attachments?.length
+        ? { attachments: metadata.attachments }
+        : {}),
     });
   }
   const finalConversation = (await api.current({ agentId: input.agentId }))

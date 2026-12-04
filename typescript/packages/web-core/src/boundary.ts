@@ -54,6 +54,24 @@ export function privateResponse(
   return response;
 }
 
+export function privateAttachmentFailure(
+  error: unknown,
+  session: RequestSession,
+): Response {
+  const code = rpcFailure(error).code;
+  const http =
+    code === status.UNAUTHENTICATED
+      ? 401
+      : code === status.NOT_FOUND || code === status.PERMISSION_DENIED
+        ? 404
+        : code === status.INVALID_ARGUMENT
+          ? 400
+          : code === status.RESOURCE_EXHAUSTED
+            ? 413
+            : 503;
+  return privateResponse(new Response(null, { status: http }), session);
+}
+
 export async function attempt<Output>(
   operation: () => Promise<Output>,
 ): Promise<Output> {

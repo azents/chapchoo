@@ -6,8 +6,8 @@ use chapchoo_protocol::conversations::{
     chat_upload_frame::Part,
 };
 use chapchoo_service::{
-    AttachmentByteStore, AttachmentUploadError, ChatUploadScope, FilesystemUploadError,
-    S3UploadError,
+    AttachmentByteStore, AttachmentUploadError, ChatPreviewScope, ChatUploadScope,
+    ConversationMessageScope, FilesystemUploadError, S3ChatUploads, S3UploadError,
 };
 use prost::bytes::Bytes;
 use std::{
@@ -53,12 +53,52 @@ impl ChatAttachmentUploadServices {
     pub fn server(&self) -> ChatAttachmentUploadServer<Self> {
         ChatAttachmentUploadServer::new(self.clone())
             .max_decoding_message_size(MAX_MESSAGE)
-            .max_encoding_message_size(MAX_MESSAGE)
+            .max_encoding_message_size(S3ChatUploads::PREVIEW_BYTE_LIMIT + MAX_MESSAGE)
     }
 }
 
 #[tonic::async_trait]
 impl ChatAttachmentUpload for ChatAttachmentUploadServices {
+    async fn read_preview(
+        &self,
+        request: Request<wire::ChatPreviewRequest>,
+    ) -> Result<Response<wire::ChatPreview>, Status> {
+        let credential = actor(&request)?;
+        let query = request.into_inner();
+        let scope = query
+            .scope
+            .ok_or_else(|| Status::invalid_argument("Message scope is required"))?;
+        let AttachmentByteStore::S3(store) = &self.bytes else {
+            return Err(Status::unimplemented("Preview storage is unavailable"));
+        };
+        let _permit = self
+            .sessions
+            .try_acquire()
+            .map_err(|_| Status::resource_exhausted("Attachment reader is busy"))?;
+        let png = timeout(
+            self.deadline,
+            store.read_preview(
+                &credential,
+                &ChatPreviewScope {
+                    conversation: ConversationMessageScope {
+                        agent_id: &scope.agent_id,
+                        conversation_id: &scope.conversation_id,
+                    },
+                    attachment_id: &query.attachment_id,
+                    message_id: query.message_id.as_deref(),
+                },
+            ),
+        )
+        .await
+        .map_err(|_| Status::deadline_exceeded("Preview read timed out"))?
+        .map_err(|error| match error {
+            S3UploadError::Metadata(error) => status(error.into()),
+            S3UploadError::Missing => Status::not_found("Saved preview is absent"),
+            _ => Status::unavailable("Saved preview could not be verified"),
+        })?;
+        Ok(Response::new(wire::ChatPreview { png }))
+    }
+
     async fn upload(
         &self,
         request: Request<Streaming<wire::ChatUploadFrame>>,

@@ -84,7 +84,9 @@ impl ConversationServices {
     pub fn server(&self) -> ConversationsServer<Self> {
         ConversationsServer::new(self.clone())
             .max_decoding_message_size(64 * 1024)
-            .max_encoding_message_size(64 * 1024)
+            // At most 25 receipts, each with an attachment set bounded by
+            // admission's native envelope. Body reads keep their own bounds.
+            .max_encoding_message_size(16 * 1024 * 1024)
     }
     pub fn close(&self) {
         self.inputs.close();

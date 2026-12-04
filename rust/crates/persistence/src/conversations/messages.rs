@@ -22,10 +22,48 @@ pub struct ConversationMessageReceipt {
 pub struct ConversationMessageMetadata {
     pub receipt: ConversationMessageReceipt,
     pub bytes: i64,
+    pub attachments: Vec<ConversationMessageAttachment>,
+}
+#[derive(Debug)]
+pub struct ConversationMessageAttachment {
+    pub id: String,
+    pub display_name: String,
+    pub has_saved_preview: bool,
 }
 pub struct ConversationMessageScope<'a> {
     pub agent_id: &'a str,
     pub conversation_id: &'a str,
+}
+#[derive(Debug)]
+pub struct ChatPreviewScope<'a> {
+    pub conversation: ConversationMessageScope<'a>,
+    pub attachment_id: &'a str,
+    pub message_id: Option<&'a str>,
+}
+#[derive(PartialEq, Eq)]
+pub struct StoredChatPreview {
+    pub object_key: String,
+    pub size_bytes: u64,
+    pub sha256: [u8; 32],
+    pub version_id: Option<String>,
+}
+impl std::fmt::Debug for StoredChatPreview {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StoredChatPreview")
+            .finish_non_exhaustive()
+    }
+}
+#[derive(diesel::QueryableByName)]
+struct PreviewRow {
+    #[diesel(sql_type = IdentitySql)]
+    object_id: EntityId,
+    #[diesel(sql_type = BigInt)]
+    size_bytes: i64,
+    #[diesel(sql_type = Binary)]
+    sha256: Vec<u8>,
+    #[diesel(sql_type = Text)]
+    write_context: String,
 }
 /// Newer pages remain inside the finite head observed by their first page.
 #[derive(Debug, Clone, Copy)]
@@ -155,8 +193,20 @@ impl MetadataRow {
                 source_input_request_id: self.source_input_request_id,
             },
             bytes: self.bytes,
+            attachments: Vec::new(),
         })
     }
+}
+#[derive(diesel::QueryableByName)]
+struct AttachmentRow {
+    #[diesel(sql_type = IdentitySql)]
+    id: EntityId,
+    #[diesel(sql_type = BigInt)]
+    receipt_order: i64,
+    #[diesel(sql_type = Text)]
+    display_name: String,
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    has_saved_preview: bool,
 }
 #[derive(diesel::QueryableByName)]
 struct BodyChunk {
@@ -166,6 +216,62 @@ struct BodyChunk {
     total_bytes: i64,
 }
 impl Store {
+    /// Resolve only an owned, settled preview. No Computer or path authority.
+    pub async fn chat_preview(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatPreviewScope<'_>,
+    ) -> Result<StoredChatPreview, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, scope.conversation.agent_id)?;
+        let conversation =
+            EntityId::from_dto(EntityKind::Conversation, scope.conversation.conversation_id)?;
+        let attachment = EntityId::from_dto(EntityKind::ChatAttachment, scope.attachment_id)?;
+        let message = scope
+            .message_id
+            .map(|id| EntityId::from_dto(EntityKind::ConversationMessage, id))
+            .transpose()?;
+        operation!(self, |connection, dialect| {
+            let now = crate::directory::database_now!(connection, dialect);
+            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            if conversation!(connection, dialect, conversation).agent_id != agent {
+                return Err(StoreError::NotFound);
+            }
+            let user = crate::models::authenticate!(connection, dialect, actor, now);
+            let row = diesel::sql_query(dialect.query(
+                "SELECT p.object_id,p.size_bytes,p.sha256,p.write_context
+                 FROM chat_attachments a JOIN chat_attachment_objects p ON p.attachment_id=a.id
+                 WHERE a.conversation_id=? AND a.id=? AND p.namespace='PREVIEW'
+                 AND p.completed_at IS NOT NULL AND p.write_context IS NOT NULL
+                 AND (a.message_id=? OR (? IS NULL AND a.message_id IS NULL AND a.input_id IS NULL
+                      AND a.uploader_user_id=? AND EXISTS(
+                          SELECT 1 FROM chat_attachment_objects o WHERE o.attachment_id=a.id
+                          AND o.namespace='PENDING' AND o.completed_at>?
+                      )))",
+            ))
+            .bind::<IdentitySql, _>(conversation)
+            .bind::<IdentitySql, _>(attachment)
+            .bind::<Nullable<IdentitySql>, _>(message)
+            .bind::<Nullable<IdentitySql>, _>(message)
+            .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
+            .bind::<BigInt, _>(now.saturating_sub(super::attachments::UNBOUND_UPLOAD_LIFETIME_MS))
+            .get_result::<PreviewRow>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+            let Ok(super::PendingS3Write::Published { version_id }) =
+                serde_json::from_str(&row.write_context)
+            else {
+                return Err(StoreError::Integrity);
+            };
+            Ok(StoredChatPreview {
+                object_key: row.object_id.to_dto(EntityKind::ChatAttachmentObject),
+                size_bytes: u64::try_from(row.size_bytes).map_err(|_| StoreError::Integrity)?,
+                sha256: row.sha256.try_into().map_err(|_| StoreError::Integrity)?,
+                version_id,
+            })
+        })
+    }
+
     /// Current domain authority for discovery, dispatch and protected disclosure.
     /// Native restoration/capture IDs are deliberately outside this boundary.
     pub async fn check_conversation_tool_scope(
@@ -271,6 +377,40 @@ impl Store {
                 .into_iter()
                 .map(|row| row.metadata(conversation))
                 .collect::<Result<Vec<_>, _>>()?;
+            if let (Some(first), Some(last)) = (messages.as_slice().first(), messages.last()) {
+                let low = first.receipt.receipt_order.min(last.receipt.receipt_order);
+                let high = first.receipt.receipt_order.max(last.receipt.receipt_order);
+                let rows = diesel::sql_query(dialect.query(
+                    "SELECT a.id,m.receipt_order,a.display_name,EXISTS(
+                        SELECT 1 FROM chat_attachment_objects p
+                        WHERE p.attachment_id=a.id AND p.namespace='PREVIEW' AND p.completed_at IS NOT NULL
+                    ) AS has_saved_preview
+                    FROM conversation_messages m JOIN chat_attachments a
+                    ON a.conversation_id=m.conversation_id AND a.message_id=m.id
+                    WHERE m.conversation_id=? AND m.receipt_order BETWEEN ? AND ?
+                    ORDER BY m.receipt_order,a.ordinal",
+                ))
+                .bind::<IdentitySql,_>(conversation)
+                .bind::<BigInt,_>(low)
+                .bind::<BigInt,_>(high)
+                .load::<AttachmentRow>(connection)
+                .await?;
+                let mut by_order = std::collections::BTreeMap::<_, Vec<_>>::new();
+                for row in rows {
+                    by_order.entry(row.receipt_order).or_default().push(
+                        ConversationMessageAttachment {
+                            id: row.id.to_dto(EntityKind::ChatAttachment),
+                            display_name: row.display_name,
+                            has_saved_preview: row.has_saved_preview,
+                        },
+                    );
+                }
+                for message in &mut messages {
+                    message.attachments = by_order
+                        .remove(&message.receipt.receipt_order)
+                        .unwrap_or_default();
+                }
+            }
             if !newer {
                 messages.reverse();
             }

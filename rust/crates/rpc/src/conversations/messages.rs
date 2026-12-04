@@ -57,6 +57,15 @@ pub(super) async fn list(
             source_input_id: message.receipt.source_input_id,
             source_input_request_id: message.receipt.source_input_request_id,
             original_accepted_at: message.receipt.original_accepted_at,
+            attachments: message
+                .attachments
+                .into_iter()
+                .map(|attachment| wire::MessageAttachment {
+                    id: attachment.id,
+                    display_name: attachment.display_name,
+                    has_saved_preview: attachment.has_saved_preview,
+                })
+                .collect(),
         })
         .collect();
     Ok(Response::new(wire::MessageRegion {
