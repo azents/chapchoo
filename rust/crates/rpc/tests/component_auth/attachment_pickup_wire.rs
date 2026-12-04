@@ -3,7 +3,7 @@
 use super::*;
 use chapchoo_domain::NativeConversationId;
 use chapchoo_persistence::{
-    AttachmentForwardingStage, ConnectorSource, ConversationDeliveryTarget,
+    AttachmentForwardingStage, AttachmentPickup, ConnectorSource, ConversationDeliveryTarget,
     ConversationForwardingAdmission, ConversationInputPreparation, ConversationInputScope,
     ConversationMessageRead, ConversationMessageRole, ConversationMessageScope,
     ConversationMessageWindow, ConversationOperationForwarding, QueuedAttachmentPreparation,
@@ -138,6 +138,14 @@ pub(super) async fn exercise(
         .await?
         .computer
         .current_request_id;
+    let reading = AttachmentPickup {
+        operation: &operation,
+        claim_id: &authority.claim_id,
+    };
+    let manifest = context
+        .store
+        .connector_attachment_manifest(&source, &reading)
+        .await?;
     let QueuedAttachmentPreparation::Stage { execution_id, .. } = context
         .store
         .queued_attachment_preparation(&authority, &route, &operation, &request)
@@ -201,6 +209,18 @@ pub(super) async fn exercise(
             )
             .await?,
         ConversationForwardingAdmission::Granted(_)
+    ));
+    assert!(matches!(
+        context
+            .store
+            .confirm_missing_pending_attachment(
+                &source,
+                &reading,
+                &manifest,
+                manifest.first().ok_or("Missing staged fixture member")?,
+            )
+            .await,
+        Err(chapchoo_persistence::StoreError::InvalidTransition)
     ));
     let budget = 1024 * 1024;
     let prompt = files.native_prompt(BODY, budget, Arc::new(Semaphore::new(budget)))?;

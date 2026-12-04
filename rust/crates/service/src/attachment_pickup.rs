@@ -31,6 +31,8 @@ pub enum AttachmentPullError {
     Io(#[from] io::Error),
     #[error("Hosted attachment read failed")]
     Hosted(#[from] S3UploadError),
+    #[error("The exact pending representation is absent; input could not be sent")]
+    ConfirmedMissing,
     #[error("Attachment storage length did not match the manifest")]
     LengthMismatch,
 }
@@ -155,18 +157,30 @@ impl ConnectorAttachmentData {
             .checked_add(self.lifetime)
             .ok_or(AttachmentPullError::Deadline)?;
         timeout_at(deadline, async {
-            let member = self
+            let manifest = self
                 .store
                 .connector_attachment_manifest(source, pickup)
-                .await?
-                .into_iter()
+                .await?;
+            let member = manifest
+                .iter()
                 .find(|member| member.attachment_id == attachment_id)
                 .ok_or(AttachmentPullError::NotInManifest)?;
             let reader: Pin<Box<dyn AsyncRead + Send>> = match &self.bytes {
                 AttachmentByteStore::Filesystem(storage) => {
-                    Box::pin(storage.open_pending(&member).await?)
+                    Box::pin(storage.open_pending(member).await?)
                 }
-                AttachmentByteStore::S3(storage) => Box::pin(storage.open_pending(&member).await?),
+                AttachmentByteStore::S3(storage) => match storage.open_pending(member).await {
+                    Ok(reader) => Box::pin(reader),
+                    Err(S3UploadError::Missing)
+                        if matches!(member.s3_version(), Some(Some(version)) if !version.is_empty()) =>
+                    {
+                        self.store
+                            .confirm_missing_pending_attachment(source, pickup, &manifest, member)
+                            .await?;
+                        return Err(AttachmentPullError::ConfirmedMissing);
+                    }
+                    Err(error) => return Err(error.into()),
+                },
             };
             // A storage open may have waited across a route/claim change.
             let current = self

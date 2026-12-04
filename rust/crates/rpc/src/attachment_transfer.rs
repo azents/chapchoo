@@ -129,6 +129,9 @@ fn read_status(error: AttachmentPullError) -> Status {
         AttachmentPullError::LengthMismatch => {
             Status::data_loss("Attachment length did not match its manifest")
         }
+        AttachmentPullError::ConfirmedMissing => {
+            Status::data_loss("Exact pending attachment unavailable; input was not sent")
+        }
         AttachmentPullError::Io(_) | AttachmentPullError::Hosted(_) => {
             Status::unavailable("Attachment storage read not confirmed")
         }

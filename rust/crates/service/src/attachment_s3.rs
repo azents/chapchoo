@@ -231,12 +231,19 @@ impl S3ChatUploads {
             .send()
             .await
             .map_err(|error| {
-                match error
-                    .as_service_error()
-                    .and_then(ProvideErrorMetadata::code)
+                if error
+                    .raw_response()
+                    .is_some_and(|raw| raw.status().as_u16() == 404)
+                    && matches!(
+                        error
+                            .as_service_error()
+                            .and_then(ProvideErrorMetadata::code),
+                        Some("NoSuchKey" | "NoSuchVersion")
+                    )
                 {
-                    Some("NoSuchKey" | "NoSuchVersion") => S3UploadError::Missing,
-                    _ => S3UploadError::Unconfirmed,
+                    S3UploadError::Missing
+                } else {
+                    S3UploadError::Unconfirmed
                 }
             })?;
         if object.version_id() != version

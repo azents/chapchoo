@@ -142,6 +142,10 @@ pub(super) struct ManifestRow {
 
 impl ManifestRow {
     pub(super) fn attachment(self) -> Result<PendingAttachment, StoreError> {
+        // A settled loss or retirement leaves the ordered attachment record
+        // but removes its pending representation. This is an unavailable set,
+        // not malformed metadata for a representation that still exists.
+        let object = self.object_id.ok_or(StoreError::InvalidTransition)?;
         let sha256 = self
             .sha256
             .ok_or(StoreError::Integrity)?
@@ -162,10 +166,7 @@ impl ManifestRow {
             size_bytes: u64::try_from(self.size_bytes.ok_or(StoreError::Integrity)?)
                 .map_err(|_| StoreError::Integrity)?,
             sha256,
-            object_key: self
-                .object_id
-                .ok_or(StoreError::Integrity)?
-                .to_dto(EntityKind::ChatAttachmentObject),
+            object_key: object.to_dto(EntityKind::ChatAttachmentObject),
             s3_version,
         })
     }
@@ -293,9 +294,28 @@ impl Store {
         pickup: &AttachmentPickup<'_>,
     ) -> Result<Vec<PendingAttachment>, StoreError> {
         Ok(self
-            .attachment_pickup_snapshot(PickupRoute::Connector(source), pickup)
+            .attachment_pickup_snapshot(PickupRoute::Connector(source), pickup, None)
             .await?
             .0)
+    }
+
+    /// The backend byte reader observed exact storage absence. No Connector
+    /// request can assert this evidence. Re-check the live claim, original
+    /// route, full manifest and absence of a grant in the same transaction.
+    pub async fn confirm_missing_pending_attachment(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        pickup: &AttachmentPickup<'_>,
+        observed_manifest: &[PendingAttachment],
+        missing: &PendingAttachment,
+    ) -> Result<(), StoreError> {
+        self.attachment_pickup_snapshot(
+            PickupRoute::Connector(source),
+            pickup,
+            Some((observed_manifest, missing)),
+        )
+        .await?;
+        Ok(())
     }
 
     pub async fn verify_connector_attachment_pickup(
@@ -305,7 +325,7 @@ impl Store {
         reported: &[StagedAttachment],
     ) -> Result<VerifiedAttachmentPickup, StoreError> {
         let (manifest, authority) = self
-            .attachment_pickup_snapshot(PickupRoute::Connector(source), pickup)
+            .attachment_pickup_snapshot(PickupRoute::Connector(source), pickup, None)
             .await?;
         if !matches_manifest(&manifest, reported) {
             return Err(StoreError::Conflict);
@@ -342,6 +362,7 @@ impl Store {
                     execution: EntityId::from_dto(EntityKind::Execution, expected_execution)?,
                 },
                 &pickup,
+                None,
             )
             .await?;
         if !matches_manifest(&manifest, reported) {
@@ -355,6 +376,7 @@ impl Store {
         &self,
         pickup_route: PickupRoute<'_>,
         pickup: &AttachmentPickup<'_>,
+        missing_in_manifest: Option<(&[PendingAttachment], &PendingAttachment)>,
     ) -> Result<(Vec<PendingAttachment>, VerifiedAttachmentPickup), StoreError> {
         let draft = pickup.operation;
         let (agent, conversation, operation) = super::delivery::ids(draft)?;
@@ -436,6 +458,44 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             let manifest = pending_manifest!(connection, dialect, conversation, operation);
+            if let Some((observed, missing)) = missing_in_manifest {
+                if manifest != observed || !manifest.contains(missing) {
+                    return Err(StoreError::Conflict);
+                }
+                if !matches!(missing.s3_version(), Some(Some(version)) if !version.is_empty()) {
+                    return Err(StoreError::InvalidInput);
+                }
+                let confirmed_at = crate::directory::database_now!(connection, dialect);
+                // require_consumer locked this input before checking grants.
+                // This closes the current attempt without deleting any bytes.
+                let changed = diesel::sql_query(dialect.query(
+                    "UPDATE conversation_inputs SET queue_state='ERROR',attachment_non_delivery_at=? WHERE id=? AND queue_state='PENDING' AND attachment_non_delivery_at IS NULL",
+                ))
+                .bind::<BigInt, _>(confirmed_at)
+                .bind::<IdentitySql, _>(operation)
+                .execute(connection)
+                .await?;
+                if changed != 1 {
+                    return Err(StoreError::InvalidTransition);
+                }
+                // Keep the attachment/order and all other objects. The
+                // missing member's metadata goes through ordinary exact
+                // retirement so a later Retry cannot resurrect this set.
+                let object =
+                    EntityId::from_dto(EntityKind::ChatAttachmentObject, missing.object_key())?;
+                let attachment =
+                    EntityId::from_dto(EntityKind::ChatAttachment, &missing.attachment_id)?;
+                let removed = diesel::sql_query(dialect.query(
+                    "DELETE FROM chat_attachment_objects WHERE object_id=? AND attachment_id=? AND namespace='PENDING' AND completed_at IS NOT NULL",
+                ))
+                .bind::<IdentitySql, _>(object)
+                .bind::<IdentitySql, _>(attachment)
+                .execute(connection)
+                .await?;
+                if removed != 1 {
+                    return Err(StoreError::Conflict);
+                }
+            }
             Ok((
                 manifest,
                 VerifiedAttachmentPickup {

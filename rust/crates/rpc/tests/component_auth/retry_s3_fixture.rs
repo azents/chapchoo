@@ -20,6 +20,7 @@ const BUDGET: Duration = Duration::from_secs(5);
 pub(super) enum ReadReply {
     Exact,
     Denied,
+    Missing,
     WrongVersion,
     WrongBytes,
 }
@@ -127,6 +128,11 @@ async fn serve(
                         "403 Forbidden",
                         None,
                         b"<Error><Code>AccessDenied</Code></Error>",
+                    ),
+                    ReadReply::Missing => (
+                        "404 Not Found",
+                        None,
+                        b"<Error><Code>NoSuchVersion</Code></Error>",
                     ),
                     ReadReply::WrongVersion => ("200 OK", Some("fixture-other-version"), &BYTES),
                     ReadReply::WrongBytes => ("200 OK", Some(VERSION), &[0, 1, 254, 3, 4, 5]),

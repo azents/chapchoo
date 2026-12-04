@@ -194,9 +194,13 @@ pub(super) async fn exercise(
         .computer;
     assert_eq!(computer.current_request_id, observed.current_request_id);
     assert_eq!(computer.desired, observed.desired);
-    exercise_retry(context, &scope, processor.clone())
-        .await
-        .map_err(|error| format!("Hosted attachment Retry fixture: {error}"))?;
+    for confirmed_loss in [true, false] {
+        exercise_retry(context, &scope, processor.clone(), confirmed_loss)
+            .await
+            .map_err(|error| {
+                format!("Hosted attachment Retry fixture (loss={confirmed_loss}): {error}")
+            })?;
+    }
     let limits = context
         .store
         .admin_attachment_limits(context.owner, now)
@@ -278,7 +282,15 @@ async fn exercise_retry(
     context: &capture::Context<'_>,
     scope: &ConversationInputScope<'_>,
     processor: Arc<chapchoo_rpc::ConversationControlProcessor>,
+    confirmed_loss: bool,
 ) -> Result<(), TestError> {
+    use chapchoo_persistence::{
+        AttachmentPickup, ConnectorSource, ConversationDeliveryTarget,
+        ConversationOperationForwarding,
+    };
+    use chapchoo_service::{
+        AttachmentByteStore, AttachmentPullError, ConnectorAttachmentData, S3UploadError,
+    };
     // The preceding capture exercise leaves an empty replacement Loading.
     let snapshot = scope
         .target
@@ -314,13 +326,18 @@ async fn exercise_retry(
     let draft = AcceptConversationInput {
         agent_id: scope.agent_id.into(),
         conversation_id: Some(scope.conversation_id.into()),
-        request_id: "wire-upload-before-native".into(),
+        request_id: format!("wire-upload-before-native-loss-{confirmed_loss}"),
         target: scope.target.clone(),
         text: ConversationText::parse("Retry fixture; do not forward to a model".into())?,
     };
     let original = context
         .store
-        .admit_conversation_input_with_uploads(context.owner, &draft, &[upload.upload_id], now)
+        .admit_conversation_input_with_uploads(
+            context.owner,
+            &draft,
+            std::slice::from_ref(&upload.upload_id),
+            now,
+        )
         .await
         .map_err(|error| format!("Admit attachment Retry original: {error:?}"))?
         .into_receipt();
@@ -371,7 +388,7 @@ async fn exercise_retry(
         }),
         original_input_id: original.id.clone(),
         original_request_id: original.request_id,
-        request_id: "wire-upload-retry".into(),
+        request_id: format!("wire-upload-retry-loss-{confirmed_loss}"),
     };
     let exercised = support::scope(async |fixture| {
         let core = Arc::new(chapchoo_service::ConversationService::new(
@@ -420,6 +437,104 @@ async fn exercise_retry(
             .ok_or("Retry accepted without confirmed non-delivery")?;
         assert_eq!(early.code(), Code::FailedPrecondition);
         assert_eq!(remote.reads(), 1, "upload verification is the only GET");
+        let data = ConnectorAttachmentData::new(
+            context.store.clone(),
+            AttachmentByteStore::S3(remote.storage.clone()),
+            NonZeroUsize::MIN,
+            Duration::from_secs(5),
+        )
+        .ok_or("Missing transfer adapter")?;
+        let credential = BearerSecret::parse(context.key.into())?.digest();
+        let source = ConnectorSource {
+            session_id: &context.source.session_id,
+            control_id: &context.source.control_id,
+            connection_id: &context.source.connection_id,
+            credential: &credential,
+        };
+        let target = ConversationDeliveryTarget {
+            snapshot: snapshot.clone(),
+            native_session: chapchoo_domain::NativeConversationId::parse("native-fixture".into())?,
+        };
+        if confirmed_loss {
+            // Production stages only after native preparation reaches Ready.
+            // An unrelated POSSIBLE launch must never be cleared by this path.
+            let core = chapchoo_service::ConversationService::new(context.store.clone());
+            let instructions = core
+                .project_instructions_for_owner(context.owner, scope.agent_id, now)
+                .await?;
+            context
+                .store
+                .seal_project_instructions(
+                    context.owner,
+                    &route,
+                    &preparation,
+                    &instructions,
+                    br#"{"tools":[]}"#,
+                    now,
+                )
+                .await?;
+            context
+                .store
+                .complete_conversation_input_preparation(
+                    &source,
+                    &preparation,
+                    &chapchoo_persistence::ConversationPreparationOutcome::SessionReady(
+                        target.clone(),
+                    ),
+                )
+                .await?;
+        }
+        let operation = ConversationOperationForwarding {
+            agent_id: scope.agent_id,
+            conversation_id: scope.conversation_id,
+            operation_id: &original.id,
+            target: &target,
+        };
+        let pickup = AttachmentPickup {
+            operation: &operation,
+            claim_id: &claim,
+        };
+        remote.reply_with(retry_s3::ReadReply::Denied);
+        assert!(matches!(
+            data.open(&source, &pickup, &upload.upload_id).await,
+            Err(AttachmentPullError::Hosted(S3UploadError::Unconfirmed))
+        ));
+        assert_eq!(
+            context
+                .store
+                .conversation_input_queue_state(scope.conversation_id, &original.id)
+                .await?,
+            chapchoo_persistence::ConversationInputQueueState::Pending,
+        );
+        if confirmed_loss {
+            let retirements = context.store.chat_object_retirements(25).await?.len();
+            remote.reply_with(retry_s3::ReadReply::Missing);
+            let missing = data.open(&source, &pickup, &upload.upload_id).await;
+            assert!(
+                matches!(missing, Err(AttachmentPullError::ConfirmedMissing)),
+                "{missing:?}"
+            );
+            assert_eq!(
+                context
+                    .store
+                    .conversation_input_queue_state(scope.conversation_id, &original.id)
+                    .await?,
+                chapchoo_persistence::ConversationInputQueueState::Error,
+            );
+            assert_eq!(
+                context.store.chat_object_retirements(25).await?.len(),
+                retirements + 1
+            );
+            remote.reply_with(retry_s3::ReadReply::Exact);
+            let retry = client
+                .retry_input(authenticated(retry, context.user_key)?)
+                .await
+                .err()
+                .ok_or("Retry accepted a set with a confirmed missing member")?;
+            assert_eq!(retry.code(), Code::FailedPrecondition);
+            assert_eq!(remote.reads(), 3, "Retry must not read the retired member");
+            return Ok(());
+        }
         assert!(
             context
                 .store
@@ -427,6 +542,7 @@ async fn exercise_retry(
                 .await?
         );
         for (reply, expected) in [
+            (retry_s3::ReadReply::Missing, Code::FailedPrecondition),
             (retry_s3::ReadReply::Denied, Code::Internal),
             (retry_s3::ReadReply::WrongVersion, Code::FailedPrecondition),
             (retry_s3::ReadReply::WrongBytes, Code::FailedPrecondition),
@@ -470,14 +586,17 @@ async fn exercise_retry(
             .await?
             .into_inner();
         assert_eq!(accepted, recovered);
-        assert_eq!(remote.reads(), 5);
+        assert_eq!(remote.reads(), 7);
         Ok(())
     })
     .await;
     let provider_finished = remote.finish().await;
     exercised?;
     provider_finished?;
-    assert_eq!(observed.dispatches.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        observed.dispatches.load(Ordering::SeqCst),
+        usize::from(!confirmed_loss)
+    );
     assert_eq!(observed.wakes.load(Ordering::SeqCst), 0);
     Ok(())
 }
