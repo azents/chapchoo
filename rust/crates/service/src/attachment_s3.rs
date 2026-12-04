@@ -144,6 +144,8 @@ pub struct S3ChatUploads {
     bucket: String,
     prefix: String,
     permits: Arc<Semaphore>,
+    upload_closed: Arc<parking_lot::Mutex<bool>>,
+    upload_capacity: u32,
     raster_permits: Arc<Semaphore>,
     ceiling: u64,
     deadline: Duration,
@@ -156,6 +158,30 @@ impl fmt::Debug for S3ChatUploads {
 }
 
 impl S3ChatUploads {
+    fn admit_upload(&self) -> Result<OwnedSemaphorePermit, S3UploadError> {
+        let closed = self.upload_closed.lock();
+        if *closed {
+            return Err(S3UploadError::Busy);
+        }
+        self.permits
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| S3UploadError::Busy)
+    }
+
+    /// Close upload admission and wait for all admitted work holding
+    /// capacity, including independently owned write attempts. Losing this
+    /// waiter cannot reopen admission or establish provider settlement.
+    pub async fn drain_uploads(&self) -> Result<(), S3UploadError> {
+        *self.upload_closed.lock() = true;
+        let _drained = self
+            .permits
+            .acquire_many(self.upload_capacity)
+            .await
+            .map_err(|_| S3UploadError::Unconfirmed)?;
+        Ok(())
+    }
+
     pub(super) fn metadata(&self) -> &Store {
         &self.metadata
     }
@@ -231,12 +257,16 @@ impl S3ChatUploads {
         {
             return Err(S3UploadError::Configuration);
         }
+        let upload_capacity =
+            u32::try_from(concurrency.get()).map_err(|_| S3UploadError::Configuration)?;
         Ok(Self {
             metadata,
             s3,
             bucket,
             prefix,
             permits: Arc::new(Semaphore::new(concurrency.get())),
+            upload_closed: Arc::new(parking_lot::Mutex::new(false)),
+            upload_capacity,
             raster_permits: Arc::new(Semaphore::new(concurrency.get().min(2))),
             ceiling: ceiling.get(),
             deadline,
@@ -299,11 +329,7 @@ impl S3ChatUploads {
         if declared_bytes.is_some_and(|bytes| bytes > self.ceiling) {
             return Err(S3UploadError::TooLarge);
         }
-        let permit = self
-            .permits
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| S3UploadError::Busy)?;
+        let permit = self.admit_upload()?;
         timeout(self.deadline, async {
             let reservation = Arc::new(
                 self.metadata
@@ -383,11 +409,7 @@ impl S3ChatUploads {
             return Err(S3UploadError::TooLarge);
         }
         timeout(self.deadline, async {
-            let permit = self
-                .permits
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| S3UploadError::Busy)?;
+            let permit = self.admit_upload()?;
             let bytes = read_part(&mut derivative, 0, ceiling, Some(size_bytes)).await?;
             require_length(bytes.len() as u64, Some(size_bytes))?;
             let expected = VerifiedPendingBytes {

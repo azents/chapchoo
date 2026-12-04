@@ -52,6 +52,13 @@ impl Hosted {
         else {
             return Ok(None);
         };
+        let draining = storage.clone();
+        let shutdown = stop.clone();
+        tasks.spawn(async move {
+            shutdown.cancelled().await;
+            draining.drain_uploads().await?;
+            Ok(())
+        });
         let bytes = AttachmentByteStore::S3(storage);
         // Client owns pending expiry and retirement. A co-selected Control
         // shares the same adapter, not another worker.

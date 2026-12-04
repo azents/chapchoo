@@ -78,6 +78,16 @@ async fn exercise(held: Held) -> Result<(), TestError> {
     upload.abort();
     assert!(matches!(upload.await, Err(join) if join.is_cancelled()));
     assert_eq!(adapter.permits.available_permits(), 0);
+    {
+        let mut drain = std::pin::pin!(adapter.drain_uploads());
+        tokio::select! {
+            biased;
+            result = &mut drain => return Err(format!("Premature drain: {result:?}").into()),
+            () = std::future::ready(()) => {}
+        }
+        // End this waiter without permitting another upload.
+    }
+    assert!(matches!(adapter.admit_upload(), Err(S3UploadError::Busy)));
     let now = crate::AcceptanceTime::System.now()?;
     store
         .request_lifecycle(
@@ -112,8 +122,8 @@ async fn exercise(held: Held) -> Result<(), TestError> {
         Held::Complete => reply(&mut pending, "200 OK", "x-amz-version-id: late-complete\r\n",
             b"<CompleteMultipartUploadResult><ETag>fixture-complete</ETag></CompleteMultipartUploadResult>").await?,
     }
-    let permit = adapter.permits.acquire().await?;
-    drop(permit);
+    adapter.drain_uploads().await?;
+    assert!(matches!(adapter.admit_upload(), Err(S3UploadError::Busy)));
     let reopened = Store::connect_sqlite(path, cipher).await?;
     let records = reopened.chat_object_retirements(10).await?;
     assert_eq!(records.len(), 1);
