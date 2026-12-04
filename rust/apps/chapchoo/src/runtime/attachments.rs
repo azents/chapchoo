@@ -82,9 +82,7 @@ impl Hosted {
     ) -> Result<chapchoo_service::ConversationInputService, AppError> {
         let retry = AttachmentRetryVerifier::new(self.bytes.clone(), CAPACITY, TRANSFER_DEADLINE)
             .ok_or("Invalid attachment Retry resource bounds")?;
-        Ok(input
-            .with_attachment_retry(retry)
-            .with_hosted_receiver_admission())
+        Ok(input.with_attachment_retry(retry))
     }
 
     pub(super) fn conversations(

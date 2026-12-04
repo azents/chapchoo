@@ -88,11 +88,14 @@ async fn delete_settled_representation(
     key: &str,
     version_id: Option<String>,
 ) -> Result<(), S3UploadError> {
-    // An unqualified DELETE can create a delete marker if bucket versioning
-    // changed since the write. An unqualified 404 is not proof of deletion.
-    let version_id = version_id
-        .filter(|version| !version.is_empty())
-        .ok_or(S3UploadError::Unconfirmed)?;
+    // A settled write without a provider version is S3's null object. Name
+    // it explicitly so enabling versioning later cannot hide it with a
+    // delete marker. Providers that reject null targeting remain unresolved.
+    let version_id = match version_id {
+        Some(version) if !version.is_empty() => version,
+        Some(_) => return Err(S3UploadError::Unconfirmed),
+        None => "null".to_owned(),
+    };
     s3.delete_object()
         .bucket(bucket)
         .key(key)
@@ -900,6 +903,8 @@ mod tests {
                 Some("403 Forbidden"),
                 Some("204 No Content"),
                 Some("200 OK"),
+                Some("204 No Content"),
+                Some("404 Not Found"),
                 None, // Provider closes the connection before acknowledging DELETE.
             ]
             .into_iter();
@@ -923,28 +928,30 @@ mod tests {
         });
         let version = "version+/=";
         let outcome = timeout(Duration::from_secs(10), async {
-            // An unversioned legacy response must not issue DELETE/HEAD
-            // even when the provider could return 204/404 for the current key.
-            for unqualified in [None, Some(String::new())] {
-                assert!(matches!(
-                    delete_settled_representation(
-                        &client,
-                        "fixture-bucket",
-                        "prefix/previews/object",
-                        unqualified,
-                    )
-                    .await,
-                    Err(S3UploadError::Unconfirmed)
-                ));
-            }
+            assert!(matches!(
+                delete_settled_representation(
+                    &client,
+                    "fixture-bucket",
+                    "prefix/previews/object",
+                    Some(String::new()),
+                )
+                .await,
+                Err(S3UploadError::Unconfirmed)
+            ));
             let mut confirmed = Vec::new();
-            for _ in 0..4 {
+            for target in [
+                Some(version),
+                Some(version),
+                Some(version),
+                None,
+                Some(version),
+            ] {
                 confirmed.push(
                     delete_settled_representation(
                         &client,
                         "fixture-bucket",
                         "prefix/previews/object",
-                        Some(version.to_owned()),
+                        target.map(str::to_owned),
                     )
                     .await,
                 );
@@ -961,12 +968,21 @@ mod tests {
                 Ok(()),
                 Err(S3UploadError::Unconfirmed),
                 Err(S3UploadError::Unconfirmed),
+                Ok(()),
                 Err(S3UploadError::Unconfirmed)
             ]
         ));
-        assert_eq!(requests.len(), 7);
-        for (request, method) in requests.iter().zip([
-            "DELETE", "HEAD", "DELETE", "HEAD", "DELETE", "HEAD", "DELETE",
+        assert_eq!(requests.len(), 9);
+        for (request, (method, expected_version)) in requests.iter().zip([
+            ("DELETE", version),
+            ("HEAD", version),
+            ("DELETE", version),
+            ("HEAD", version),
+            ("DELETE", version),
+            ("HEAD", version),
+            ("DELETE", "null"),
+            ("HEAD", "null"),
+            ("DELETE", version),
         ]) {
             let mut fields = request.split_ascii_whitespace();
             assert_eq!(fields.next(), Some(method));
@@ -979,7 +995,7 @@ mod tests {
                 .filter(|(name, _)| name == "versionId")
                 .map(|(_, version)| version)
                 .collect::<Vec<_>>();
-            assert_eq!(versions, [version]);
+            assert_eq!(versions, [expected_version]);
         }
         Ok(())
     }

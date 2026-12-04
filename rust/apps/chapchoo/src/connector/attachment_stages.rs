@@ -77,10 +77,6 @@ impl<T> VerifiedFiles<T> {
 }
 
 impl AttachmentStages {
-    pub(super) fn receiver_available(&self) -> bool {
-        self.identify.is_some()
-    }
-
     pub(super) fn new(
         workspace: PathBuf,
         body_capacity: Arc<Semaphore>,

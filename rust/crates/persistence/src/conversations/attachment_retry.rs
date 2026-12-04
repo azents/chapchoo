@@ -269,17 +269,6 @@ impl Store {
         plan: &AttachmentRetryPlan,
         measured: &[StagedAttachment],
     ) -> Result<ConversationInputAdmission, StoreError> {
-        self.commit_attachment_retry_with_receiver(actor, plan, measured, false)
-            .await
-    }
-
-    pub async fn commit_attachment_retry_with_receiver(
-        &self,
-        actor: &SecretDigest,
-        plan: &AttachmentRetryPlan,
-        measured: &[StagedAttachment],
-        require_receiver: bool,
-    ) -> Result<ConversationInputAdmission, StoreError> {
         let draft = &plan.request;
         let ids = RetryIds::parse(draft)?;
         let RetryIds {
@@ -291,13 +280,6 @@ impl Store {
             let (owner, row) = lock_owner!(connection, dialect, actor, ids.agent, conversation);
             if let Some(receipt) = recover_retry!(connection, dialect, draft, ids) {
                 return Ok(ConversationInputAdmission::Existing(receipt));
-            }
-            if require_receiver {
-                super::authority::require_attachment_receiver!(
-                    connection,
-                    dialect,
-                    owner.computer_id
-                );
             }
             let (now, expires_at, members) =
                 lock_retry!(connection, dialect, actor, draft, ids, owner, row);

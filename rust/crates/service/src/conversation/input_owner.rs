@@ -84,7 +84,6 @@ pub struct ConversationInputStatus {
 pub struct ConversationInputService {
     store: Store,
     attachment_retry: Option<AttachmentRetryVerifier>,
-    require_attachment_receiver: bool,
     work: Arc<InputWork>,
     consumer: Arc<super::input_consumer::Consumer>,
     dispatcher: Arc<super::input_dispatcher::Dispatcher>,
@@ -123,7 +122,6 @@ impl ConversationInputService {
         Ok(Self {
             store,
             attachment_retry: None,
-            require_attachment_receiver: false,
             work,
             consumer,
             dispatcher,
@@ -132,10 +130,6 @@ impl ConversationInputService {
     /// Unconfigured services retain the existing text-only Retry guard.
     pub fn with_attachment_retry(mut self, verifier: AttachmentRetryVerifier) -> Self {
         self.attachment_retry = Some(verifier);
-        self
-    }
-    pub fn with_hosted_receiver_admission(mut self) -> Self {
-        self.require_attachment_receiver = true;
         self
     }
     /// Capacity and task ownership precede database acceptance. The response
@@ -189,7 +183,6 @@ impl ConversationInputService {
     ) -> Result<ConversationInputAcceptance, ServiceError> {
         let store = self.store.clone();
         let attachment_retry = self.attachment_retry.clone();
-        let require_attachment_receiver = self.require_attachment_receiver;
         self.consumer.check()?;
         self.work
             .run(bytes, move |owner, sender| async move {
@@ -199,16 +192,6 @@ impl ConversationInputService {
                         Submission::New(value) => {
                             store
                                 .admit_conversation_input(&actor, value, clock.now()?)
-                                .await?
-                        }
-                        Submission::Attached(value, uploads) if require_attachment_receiver => {
-                            store
-                                .admit_hosted_conversation_input_with_uploads(
-                                    &actor,
-                                    value,
-                                    uploads,
-                                    clock.now()?,
-                                )
                                 .await?
                         }
                         Submission::Attached(value, uploads) => {
@@ -222,15 +205,8 @@ impl ConversationInputService {
                                 .await?
                         }
                         Submission::Retry(value) => {
-                            admit_retry(
-                                &store,
-                                attachment_retry.as_ref(),
-                                &actor,
-                                value,
-                                clock,
-                                require_attachment_receiver,
-                            )
-                            .await?
+                            admit_retry(&store, attachment_retry.as_ref(), &actor, value, clock)
+                                .await?
                         }
                     })
                 }
@@ -350,7 +326,6 @@ async fn admit_retry(
     actor: &SecretDigest,
     draft: &RetryConversationInput,
     clock: AcceptanceTime,
-    require_attachment_receiver: bool,
 ) -> Result<ConversationInputAdmission, ServiceError> {
     let Some(verifier) = verifier else {
         return Ok(store
@@ -386,12 +361,7 @@ async fn admit_retry(
                 }
             };
             Ok(store
-                .commit_attachment_retry_with_receiver(
-                    actor,
-                    &plan,
-                    &measured,
-                    require_attachment_receiver,
-                )
+                .commit_attachment_retry(actor, &plan, &measured)
                 .await?)
         }
     }

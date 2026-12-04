@@ -65,10 +65,11 @@ pub(super) async fn exercise(
         ));
         let rpc = chapchoo_rpc::ConversationServices::new(
             core.clone(),
-            Arc::new(
-                ConversationInputService::new(context.store.clone(), observe.clone(), 4)?
-                    .with_hosted_receiver_admission(),
-            ),
+            Arc::new(ConversationInputService::new(
+                context.store.clone(),
+                observe.clone(),
+                4,
+            )?),
             Arc::new(chapchoo_service::ConversationStopService::new(
                 context.store.clone(),
                 processor.clone(),

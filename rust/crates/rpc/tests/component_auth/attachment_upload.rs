@@ -377,8 +377,7 @@ async fn exercise_retry(
         observed.clone(),
         2,
     )?
-    .with_attachment_retry(verifier)
-    .with_hosted_receiver_admission();
+    .with_attachment_retry(verifier);
     let retry = OwnerRetryInput {
         scope: Some(OwnerInputScope {
             agent_id: scope.agent_id.into(),

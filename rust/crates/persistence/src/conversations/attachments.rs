@@ -842,19 +842,20 @@ impl Store {
                 "SELECT a.id,o.object_id,o.write_context FROM chat_attachment_objects o
                  JOIN chat_attachments a ON a.id=o.attachment_id
                  WHERE o.namespace='PENDING' AND o.completed_at IS NULL AND o.s3_finalize_before<=?
-                 AND o.write_context LIKE ? AND a.uploader_user_id IS NOT NULL
+                 AND (o.write_context LIKE ? OR o.write_context=?) AND a.uploader_user_id IS NOT NULL
                  AND a.input_id IS NULL AND a.message_id IS NULL
                  ORDER BY o.s3_finalize_before,a.id LIMIT ?{lock}"
             )))
             .bind::<BigInt, _>(now)
             .bind::<Text, _>(r#"{"Published":{"version_id":"_%"}}"#)
+            .bind::<Text, _>(r#"{"Published":{"version_id":null}}"#)
             .bind::<BigInt, _>(limit)
             .load::<Candidate>(connection)
             .await?;
             let mut removed = 0;
             for row in candidates {
                 if !matches!(serde_json::from_str(&row.write_context),
-                    Ok(PendingS3Write::Published { version_id: Some(version) }) if !version.is_empty()
+                    Ok(PendingS3Write::Published { version_id }) if version_id.as_deref().is_none_or(|version| !version.is_empty())
                 ) {
                     return Err(StoreError::Integrity);
                 }

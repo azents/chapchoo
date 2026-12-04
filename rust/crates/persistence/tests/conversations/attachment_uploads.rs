@@ -124,6 +124,7 @@ async fn exercise(
         ("restart-settled.txt", true, false),
         ("restart-possible.txt", false, false),
         ("restart-finalized.txt", true, true),
+        ("restart-unversioned.txt", true, false),
     ] {
         let object = store
             .reserve_pending_s3_upload(&actor, &scope, name, intake)
@@ -141,7 +142,8 @@ async fn exercise(
                     &object,
                     Some(&PendingS3Write::PutMayRun),
                     &PendingS3Write::Published {
-                        version_id: Some("restart-exact".into()),
+                        version_id: (name != "restart-unversioned.txt")
+                            .then(|| "restart-exact".into()),
                     },
                 )
                 .await?;
@@ -156,7 +158,7 @@ async fn exercise(
     assert_eq!(store.expire_settled_unfinished_s3_uploads(10).await?, 0);
     fixture_sql("UPDATE chat_attachment_objects SET write_started_at=1,s3_finalize_before=2
                  WHERE namespace='PENDING' AND attachment_id IN (SELECT id FROM chat_attachments WHERE display_name LIKE 'restart-%')").await?;
-    let [settled, possible, finalized] = restart_objects.as_slice() else {
+    let [settled, possible, finalized, unversioned] = restart_objects.as_slice() else {
         return Err("Missing restart cases".into());
     };
     assert!(matches!(
@@ -165,13 +167,21 @@ async fn exercise(
             .await,
         Err(StoreError::InvalidTransition)
     ));
-    assert_eq!(store.expire_settled_unfinished_s3_uploads(10).await?, 1);
+    assert_eq!(store.expire_settled_unfinished_s3_uploads(10).await?, 2);
     assert_eq!(store.expire_settled_unfinished_s3_uploads(10).await?, 0);
     let retired = store.chat_object_retirements(25).await?;
-    assert_eq!(retired.len(), 1);
-    assert_eq!(retired[0].object_key(), settled.object_key());
-    assert!(matches!(retired[0].s3_write(),
-        Some(PendingS3Write::Published { version_id: Some(version) }) if version == "restart-exact"));
+    assert_eq!(retired.len(), 2);
+    assert!(retired.iter().any(|row| row.object_key() == settled.object_key() &&
+        matches!(row.s3_write(), Some(PendingS3Write::Published { version_id: Some(version) }) if version == "restart-exact")));
+    assert!(
+        retired
+            .iter()
+            .any(|row| row.object_key() == unversioned.object_key()
+                && matches!(
+                    row.s3_write(),
+                    Some(PendingS3Write::Published { version_id: None })
+                ))
+    );
     store
         .finalize_pending_chat_upload(&actor, &scope, finalized, &verified)
         .await?;
@@ -181,9 +191,9 @@ async fn exercise(
             .await,
         Err(StoreError::InvalidTransition)
     ));
-    store
-        .acknowledge_chat_object_retirement(&retired[0])
-        .await?;
+    for row in retired {
+        store.acknowledge_chat_object_retirement(&row).await?;
+    }
     let unwritten = store
         .reserve_pending_s3_upload(&actor, &scope, "hosted-before-write.txt", intake)
         .await?;
@@ -406,26 +416,6 @@ async fn exercise(
         target: ConversationTarget::NotStarted,
         text: ConversationText::parse("Keep the entire set".to_owned())?,
     };
-    // No compatible live receiver: reject a valid upload without admitting
-    // an input or reserving a Computer wake.
-    assert!(matches!(
-        store
-            .admit_hosted_conversation_input_with_uploads(&actor, &send, &uploads[..1], f.now)
-            .await,
-        Err(StoreError::InvalidTransition)
-    ));
-    assert!(
-        store
-            .conversation_input_reference(
-                &actor,
-                scope.agent_id,
-                scope.conversation_id,
-                &send.request_id,
-                f.now
-            )
-            .await?
-            .is_none()
-    );
     // Partner remains unbound when the other upload is ineligible.
     assert!(matches!(
         store
@@ -1627,6 +1617,42 @@ async fn exercise(
             .await?
             .is_some()
     );
+    // Attachment Send to a stopped Cloud Computer uses the ordinary queue
+    // wake. It does not need a live Connector, and a later Stop still wins.
+    fixture_sql("UPDATE computers SET desired_state='STOPPED',current_execution_id=NULL,current_request_id='attachment-stop',current_action='STOP',current_phase='COMPLETED' WHERE id IN (SELECT computer_id FROM agents WHERE id IN (SELECT agent_id FROM conversations WHERE source_snapshot='attachment-snapshot'))").await?;
+    let upload = store
+        .reserve_pending_chat_upload(&actor, &scope, "stopped-send.bin")
+        .await?;
+    let upload = store
+        .finalize_pending_chat_upload(&actor, &scope, &upload, &verified)
+        .await?;
+    let attached = store
+        .admit_conversation_input_with_uploads(
+            &actor,
+            &AcceptConversationInput {
+                agent_id: scope.agent_id.into(),
+                conversation_id: Some(scope.conversation_id.into()),
+                target: ConversationTarget::Snapshot(target.snapshot.clone()),
+                request_id: "attached-send-to-stopped".into(),
+                text: ConversationText::parse("Send one file to the stopped Computer".into())?,
+            },
+            &[upload.upload_id],
+            f.now,
+        )
+        .await?
+        .into_receipt();
+    let candidate = chapchoo_persistence::ConversationInputCandidate {
+        id: attached.id,
+        agent_id: scope.agent_id.into(),
+        conversation_id: attached.conversation_id,
+    };
+    let wake = store
+        .conversation_input_wake(&candidate)
+        .await?
+        .ok_or("Missing ordinary attachment wake")?;
+    assert_eq!(wake.predecessor, "attachment-stop");
+    fixture_sql("UPDATE computers SET current_request_id='attachment-newer-stop' WHERE current_request_id='attachment-stop'").await?;
+    assert!(store.conversation_input_wake(&candidate).await?.is_none());
     Ok(())
 }
 
