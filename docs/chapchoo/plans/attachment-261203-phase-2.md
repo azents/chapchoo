@@ -51,6 +51,8 @@ tags: [conversation, attachments, computer]
 
 ### Remaining Hosted qualification gates
 
+The targeted re-review found that losing a route or claim could show a sealed, possibly forwarded attachment as failed. The owner projection now keeps it pending while the queue still blocks replay and deletion without positive non-delivery. Pre-forward positive S3 loss requires a read of the exact settled representation, including the explicit null version; denied or unqualified reads cannot trigger the loss transition. Independent rollout qualification for the selected deployment and stopped targets remains a release blocker; storage configuration alone is not rollout qualification. Do not turn on production routes or reintroduce the Running prerequisite.
+
 | Boundary | Current result | Required isolated fixture |
 | --- | --- | --- |
 | I1 — Distributed Hosted original identity | Not run; no selected actual Hosted volume | An isolated Hosted Computer using the existing runtime restrictions and normal saved-volume profile; use disposable resources for restart/remount and volume replacement |

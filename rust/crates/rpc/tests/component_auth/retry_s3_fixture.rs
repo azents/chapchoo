@@ -34,7 +34,7 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    pub(super) async fn start(store: Store) -> Result<Self, TestError> {
+    pub(super) async fn start(store: Store, null_version: bool) -> Result<Self, TestError> {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let sdk = Client::from_conf(
             Builder::new()
@@ -58,7 +58,13 @@ impl Fixture {
         let reads = Arc::new(AtomicUsize::new(0));
         let (reply, replies) = watch::channel(ReadReply::Exact);
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(serve(listener, replies, reads.clone(), stopped));
+        let task = tokio::spawn(serve(
+            listener,
+            replies,
+            reads.clone(),
+            stopped,
+            null_version,
+        ));
         Ok(Self {
             storage,
             reply,
@@ -88,7 +94,9 @@ async fn serve(
     replies: watch::Receiver<ReadReply>,
     reads: Arc<AtomicUsize>,
     mut stopped: oneshot::Receiver<()>,
+    null_version: bool,
 ) -> io::Result<()> {
+    let version = (!null_version).then_some(VERSION);
     let mut uploaded = None;
     loop {
         let (socket, _) = tokio::select! {
@@ -110,20 +118,25 @@ async fn serve(
             ));
         }
         let reply = *replies.borrow();
-        let (status, version, body): (&str, Option<&str>, &[u8]) = match method {
+        let requested = if null_version && reads.load(Ordering::SeqCst) > 0 {
+            Some("null")
+        } else {
+            version
+        };
+        let (status, response_version, body): (&str, Option<&str>, &[u8]) = match method {
             Some("PUT") if uploaded.is_none() => {
                 uploaded = Some(path.to_owned());
-                ("200 OK", Some(VERSION), &[])
+                ("200 OK", version, &[])
             }
             Some("GET")
                 if uploaded.as_deref() == Some(path)
                     && url::form_urlencoded::parse(query.as_bytes())
                         .filter_map(|(key, value)| (key == "versionId").then_some(value))
-                        .eq([VERSION]) =>
+                        .eq(requested) =>
             {
                 reads.fetch_add(1, Ordering::SeqCst);
                 match reply {
-                    ReadReply::Exact => ("200 OK", Some(VERSION), &BYTES),
+                    ReadReply::Exact => ("200 OK", version, &BYTES),
                     ReadReply::Denied => (
                         "403 Forbidden",
                         None,
@@ -140,7 +153,8 @@ async fn serve(
             }
             _ => return Err(io::Error::other("Unexpected method, key or version")),
         };
-        let version = version.map_or_else(String::new, |id| format!("x-amz-version-id: {id}\r\n"));
+        let version =
+            response_version.map_or_else(String::new, |id| format!("x-amz-version-id: {id}\r\n"));
         let header = format!(
             "HTTP/1.1 {status}\r\n{version}Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()

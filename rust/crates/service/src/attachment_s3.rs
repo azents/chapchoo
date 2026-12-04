@@ -215,7 +215,7 @@ impl S3ChatUploads {
     ) -> Result<impl AsyncRead + Send + use<>, S3UploadError> {
         let version = member.s3_version().ok_or(S3UploadError::Configuration)?;
         let key = self.storage_key(ChatObjectNamespace::Pending, member.object_key());
-        self.open_representation(&key, version, member.size_bytes)
+        self.open_representation(&key, version, member.size_bytes, true)
             .await
     }
 
@@ -224,19 +224,25 @@ impl S3ChatUploads {
         key: &str,
         version: Option<&str>,
         size_bytes: u64,
+        exact: bool,
     ) -> Result<impl AsyncRead + Send + use<>, S3UploadError> {
+        if version == Some("") {
+            return Err(S3UploadError::Unconfirmed);
+        }
+        let requested = version.or(exact.then_some("null"));
         let object = self
             .s3
             .get_object()
             .bucket(&self.bucket)
             .key(key)
-            .set_version_id(version.map(str::to_owned))
+            .set_version_id(requested.map(str::to_owned))
             .send()
             .await
             .map_err(|error| {
-                if error
-                    .raw_response()
-                    .is_some_and(|raw| raw.status().as_u16() == 404)
+                if requested.is_some()
+                    && error
+                        .raw_response()
+                        .is_some_and(|raw| raw.status().as_u16() == 404)
                     && matches!(
                         error
                             .as_service_error()
@@ -249,7 +255,9 @@ impl S3ChatUploads {
                     S3UploadError::Unconfirmed
                 }
             })?;
-        if object.version_id() != version
+        let exact_version = object.version_id() == version
+            || (requested == Some("null") && matches!(object.version_id(), None | Some("null")));
+        if !exact_version
             || object
                 .content_length()
                 .and_then(|size| u64::try_from(size).ok())
@@ -720,7 +728,7 @@ impl S3ChatUploads {
         expected: &VerifiedPendingBytes,
     ) -> Result<(), S3UploadError> {
         let mut data = self
-            .open_representation(key, version, expected.size_bytes)
+            .open_representation(key, version, expected.size_bytes, false)
             .await?
             .take(expected.size_bytes.saturating_add(1));
         let mut digest = Sha256::new();

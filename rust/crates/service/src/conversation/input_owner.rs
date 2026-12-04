@@ -5,7 +5,7 @@ use chapchoo_crypto::SecretDigest;
 use chapchoo_domain::ConversationTarget;
 use chapchoo_persistence::{
     AcceptConversationInput, AttachmentRetryDisposition, ConversationInputAdmission,
-    ConversationInputQueueState, ConversationInputReceipt, RetryConversationInput,
+    ConversationInputReceipt, RetryConversationInput,
 };
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -299,9 +299,8 @@ impl ConversationInputService {
         Ok(Some(ConversationInputStatus {
             failed: self
                 .store
-                .conversation_input_queue_state(conversation_id, &receipt.id)
-                .await?
-                == ConversationInputQueueState::Error,
+                .conversation_input_failed_for_owner(conversation_id, &receipt.id)
+                .await?,
             acceptance: receipt.into(),
             ownership,
             delivery,

@@ -462,7 +462,10 @@ impl Store {
                 if manifest != observed || !manifest.contains(missing) {
                     return Err(StoreError::Conflict);
                 }
-                if !matches!(missing.s3_version(), Some(Some(version)) if !version.is_empty()) {
+                if !missing
+                    .s3_version()
+                    .is_some_and(|version| version.is_none_or(|version| !version.is_empty()))
+                {
                     return Err(StoreError::InvalidInput);
                 }
                 let confirmed_at = crate::directory::database_now!(connection, dialect);

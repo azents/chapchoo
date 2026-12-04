@@ -171,9 +171,7 @@ impl ConnectorAttachmentData {
                 }
                 AttachmentByteStore::S3(storage) => match storage.open_pending(member).await {
                     Ok(reader) => Box::pin(reader),
-                    Err(S3UploadError::Missing)
-                        if matches!(member.s3_version(), Some(Some(version)) if !version.is_empty()) =>
-                    {
+                    Err(S3UploadError::Missing) => {
                         self.store
                             .confirm_missing_pending_attachment(source, pickup, &manifest, member)
                             .await?;

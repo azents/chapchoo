@@ -782,11 +782,38 @@ async fn exercise(
     store
         .fail_conversation_input(scope.conversation_id, &accepted.id)
         .await?;
+    assert!(
+        store
+            .conversation_input_failed_for_owner(scope.conversation_id, &accepted.id)
+            .await?
+    );
+    // Model the settled queue disposition after losing a route with a sealed
+    // native command but no pickup receipt. It is not a public failure.
+    fixture_sql("UPDATE conversation_input_delivery SET attachment_pickup_key='fixture-possible-stage'
+        WHERE operation_id IN (SELECT id FROM conversation_inputs WHERE request_id='attachment-send')").await?;
+    assert!(
+        !store
+            .conversation_input_failed_for_owner(scope.conversation_id, &accepted.id)
+            .await?
+    );
     let failed_scope = ConversationInputScope {
         target: &ConversationTarget::Snapshot(target.snapshot.clone()),
         ..queue_scope
     };
     let retirement_count = store.chat_object_retirements(25).await?.len();
+    assert!(
+        store
+            .claim_conversation_input(
+                &chapchoo_persistence::ConversationInputCandidate {
+                    agent_id: scope.agent_id.into(),
+                    conversation_id: scope.conversation_id.into(),
+                    id: accepted.id.clone(),
+                },
+                DirectoryPolicy::default()
+            )
+            .await?
+            .is_none()
+    );
     for remove_delivery in [false, true] {
         if remove_delivery {
             fixture_sql(REMOVE_POSSIBLE_PICKUP_FIXTURE).await?;

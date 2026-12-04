@@ -309,7 +309,9 @@ async fn exercise_retry(
         )?)
         .await?;
     let now = AcceptanceTime::System.now()?;
-    let remote = retry_s3::Fixture::start(context.store.clone()).await?;
+    // Exercise exact null-version absence in pickup and retain the versioned
+    // read/verification in the Retry case.
+    let remote = retry_s3::Fixture::start(context.store.clone(), confirmed_loss).await?;
     let upload = remote
         .storage
         .upload(

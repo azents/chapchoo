@@ -15,7 +15,7 @@ impl S3ChatUploads {
         permit: Arc<OwnedSemaphorePermit>,
     ) -> Result<(Option<Vec<u8>>, Arc<OwnedSemaphorePermit>), S3UploadError> {
         let data = self
-            .open_representation(key, version, expected.size_bytes)
+            .open_representation(key, version, expected.size_bytes, false)
             .await?;
         let Some(work) = self.read_raster(data, expected).await? else {
             return Ok((None, permit));
