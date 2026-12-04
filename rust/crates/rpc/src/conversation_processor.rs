@@ -645,13 +645,24 @@ impl ConversationControlProcessor {
             peer_is_capable,
             acquire,
             |invocation| async move {
-                // Pinned PeerDelivery never reacquires a replacement connection.
-                // Neither the reply nor its absence settles native pickup.
-                self.delivery
-                    .connector(invocation, deadline)
-                    .await
-                    .map(|_| ())
-                    .map_err(ServiceError::infrastructure)
+                let sent = self.delivery.connector(invocation, deadline).await;
+                observe_attachment_attempt(sent, &self.admission, || async {
+                    if !self
+                        .conversation
+                        .queued_input_pending(authority, &computer.execution_id)
+                        .await?
+                    {
+                        return Ok(false);
+                    }
+                    Ok(self
+                        .computers
+                        .resolve_connector_route(&computer.computer_id)
+                        .await?
+                        .is_some_and(|current| {
+                            current.component.owner() == route.component.owner()
+                        }))
+                })
+                .await
             },
         )
         .await
@@ -798,6 +809,41 @@ where
         return Ok(());
     }
     dispatch(command).await
+}
+
+async fn observe_attachment_attempt<F>(
+    sent: Result<control::ConnectorInvocationResult, tonic::Status>,
+    admission: &AtomicBool,
+    mut pending_on_original_route: impl FnMut() -> F,
+) -> Result<(), ServiceError>
+where
+    F: Future<Output = Result<bool, ServiceError>>,
+{
+    use control::ForwardingOutcome;
+    if let Ok(reply) = sent {
+        match ForwardingOutcome::try_from(reply.outcome).ok() {
+            Some(
+                ForwardingOutcome::NotOwner
+                | ForwardingOutcome::Unavailable
+                | ForwardingOutcome::Overloaded,
+            ) => return Ok(()),
+            Some(ForwardingOutcome::Completed)
+                if reply
+                    .result
+                    .is_some_and(|result| result.admitted == Some(false)) =>
+            {
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    // A positive command ACK only admitted the Connector's spawned task.
+    // A missing ACK could have admitted it too. Keep the renewing claim
+    // through the original route's body read and receipt; never send again.
+    while admission.load(Ordering::Acquire) && pending_on_original_route().await? {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Ok(())
 }
 
 async fn stage_then_observe<F>(
@@ -1098,6 +1144,40 @@ mod attachment_coordination_tests {
         )
         .await?;
         assert_eq!(calls, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn command_ack_or_lost_ack_preserves_claim_until_receipt_observation()
+    -> Result<(), ServiceError> {
+        let admission = AtomicBool::new(true);
+        for reply in [
+            Ok(control::ConnectorInvocationResult {
+                outcome: ForwardingOutcome::Completed as i32,
+                result: Some(control::ConnectorResult {
+                    admitted: Some(true),
+                    ..Default::default()
+                }),
+            }),
+            Err(tonic::Status::unavailable("fixture lost ACK")),
+        ] {
+            let observations = std::cell::Cell::new(0);
+            let mut waiting = std::pin::pin!(observe_attachment_attempt(reply, &admission, || {
+                let observed = observations.get();
+                observations.set(observed + 1);
+                // The first observation precedes the body read, the second
+                // precedes receipt, and the third sees the consumed input.
+                ready(Ok(observed < 2))
+            }));
+            std::future::poll_fn(|cx| {
+                assert!(waiting.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            assert_eq!(observations.get(), 1);
+            waiting.await?;
+            assert_eq!(observations.get(), 3);
+        }
         Ok(())
     }
 

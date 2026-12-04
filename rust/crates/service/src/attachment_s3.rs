@@ -88,10 +88,15 @@ async fn delete_settled_representation(
     key: &str,
     version_id: Option<String>,
 ) -> Result<(), S3UploadError> {
+    // An unqualified DELETE can create a delete marker if bucket versioning
+    // changed since the write. An unqualified 404 is not proof of deletion.
+    let version_id = version_id
+        .filter(|version| !version.is_empty())
+        .ok_or(S3UploadError::Unconfirmed)?;
     s3.delete_object()
         .bucket(bucket)
         .key(key)
-        .set_version_id(version_id.clone())
+        .version_id(version_id.clone())
         .customize()
         .config_override(single_attempt())
         .send()
@@ -101,7 +106,7 @@ async fn delete_settled_representation(
         .head_object()
         .bucket(bucket)
         .key(key)
-        .set_version_id(version_id)
+        .version_id(version_id)
         .send()
         .await
     {
@@ -305,20 +310,25 @@ impl S3ChatUploads {
     /// in the durable queue; an absent key is not a late-write fence.
     pub async fn retire_settled_batch(&self, limit: i64) -> Result<usize, S3UploadError> {
         let mut removed = 0;
+        let mut failure = None;
         for object in self.metadata.take_chat_retirement_batch(limit).await? {
             if matches!(object.s3_write(), Some(PendingS3Write::Reserved)) {
                 // The DB has removed the owner before any remote grant.
                 // Nothing was physically deleted; do not count it as such.
-                self.metadata
+                if let Err(error) = self
+                    .metadata
                     .acknowledge_chat_object_retirement(&object)
-                    .await?;
+                    .await
+                {
+                    failure.get_or_insert_with(|| error.into());
+                }
                 continue;
             }
             let Some(PendingS3Write::Published { version_id }) = object.s3_write() else {
                 continue;
             };
             let key = self.storage_key(object.namespace(), &object.object_key());
-            timeout(self.deadline, async {
+            let result = timeout(self.deadline, async {
                 delete_settled_representation(&self.s3, &self.bucket, &key, version_id.clone())
                     .await?;
                 self.metadata
@@ -326,11 +336,18 @@ impl S3ChatUploads {
                     .await?;
                 Ok::<_, S3UploadError>(())
             })
-            .await
-            .map_err(|_| S3UploadError::Deadline)??;
-            removed += 1;
+            .await;
+            match result {
+                Ok(Ok(())) => removed += 1,
+                Ok(Err(error)) => {
+                    failure.get_or_insert(error);
+                }
+                Err(_) => {
+                    failure.get_or_insert(S3UploadError::Deadline);
+                }
+            }
         }
-        Ok(removed)
+        failure.map_or(Ok(removed), Err)
     }
 
     /// Absence of a write acknowledgment is never successful finalization.
@@ -891,6 +908,20 @@ mod tests {
         });
         let version = "version+/=";
         let outcome = timeout(Duration::from_secs(10), async {
+            // An unversioned legacy response must not issue DELETE/HEAD
+            // even when the provider could return 204/404 for the current key.
+            for unqualified in [None, Some(String::new())] {
+                assert!(matches!(
+                    delete_settled_representation(
+                        &client,
+                        "fixture-bucket",
+                        "prefix/previews/object",
+                        unqualified,
+                    )
+                    .await,
+                    Err(S3UploadError::Unconfirmed)
+                ));
+            }
             let mut confirmed = Vec::new();
             for _ in 0..4 {
                 confirmed.push(
