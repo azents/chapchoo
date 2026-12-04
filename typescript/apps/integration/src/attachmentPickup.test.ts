@@ -18,7 +18,7 @@ import {
 } from "@chapchoo/rpc-client/conversations";
 import { Assembly } from "@chapchoo/testenv/assembly";
 import { nativeConversation } from "@chapchoo/testenv/nativeConversation";
-import { poll } from "./readiness.ts";
+import { lifecycleReady, poll } from "./readiness.ts";
 import type {
   ClientUnaryCall,
   requestCallback,
@@ -82,6 +82,9 @@ void test(
     const conversationId = initial.conversation?.conversationId;
     const snapshotId = initial.startup?.sessionReady?.snapshotId;
     assert.ok(conversationId && snapshotId);
+    const initialExecution = (await selected.systemPrompt()).prompt
+      ?.executionId;
+    assert.ok(initialExecution, "Missing initial execution evidence");
     const scope = { agentId: selected.agentId, conversationId };
     const metadata = new Metadata();
     const call = <I, O>(
@@ -224,41 +227,68 @@ void test(
       (await messages()).filter(
         (item) => item.sourceInputRequestId === requestId,
       );
+    const diagnose =
+      (stage: string) =>
+      async (cause: unknown): Promise<never> => {
+        const [computer, state, input, diagnostics] = await Promise.allSettled([
+          getComputer(),
+          selected.current(),
+          call(conversations.inputResult.bind(conversations), {
+            ...scope,
+            requestId,
+          }),
+          selected.diagnostics(),
+        ]);
+        const current = computer.status === "fulfilled" ? computer.value : null;
+        const observed = state.status === "fulfilled" ? state.value : null;
+        const delivery = input.status === "fulfilled" ? input.value : null;
+        throw new Error(
+          `Waiting for ${stage}: ${JSON.stringify({
+            queueStart: current?.requestId === accepted.id,
+            action: current?.action,
+            phase: current?.phase,
+            power: current?.power,
+            connector: current?.connector,
+            snapshotChanged: observed?.conversation?.snapshotId !== snapshotId,
+            startupReady: observed?.startup?.sessionReady != null,
+            startupFailed: observed?.startup?.failed != null,
+            failed: delivery?.failed,
+            ownership: delivery?.ownership,
+            possibleForwarding: delivery?.delivery?.possibleForwarding != null,
+          })}; ${diagnostics.status === "fulfilled" ? diagnostics.value : "fixture diagnostics unavailable"}`,
+          { cause },
+        );
+      };
+    // A cold Start and Codex resume use the normal native readiness budget.
+    // Measure attachment delivery from the ready successor, not Send.
+    await poll(
+      async () => {
+        const computer = await getComputer();
+        if (computer?.requestId !== accepted.id) return false;
+        if (!lifecycleReady(computer, accepted.id, Power.POWER_RUNNING, true)) {
+          return false;
+        }
+        const [state, prompt] = await Promise.all([
+          selected.current(),
+          selected.systemPrompt(),
+        ]);
+        assert.equal(state.startup?.failed, undefined, "Fixture resume failed");
+        return (
+          state.startup?.sessionReady?.snapshotId === snapshotId &&
+          prompt.prompt != null &&
+          prompt.prompt.executionId !== initialExecution &&
+          prompt.prompt.appliedTarget?.snapshotId === snapshotId
+        );
+      },
+      Boolean,
+      context.signal,
+    ).catch(diagnose("queue-owned native readiness"));
     const [receipt] = await poll(
       receipts,
       (items) => items.length === 1,
       context.signal,
       45_000,
-    ).catch(async (cause: unknown) => {
-      const [computer, state, input, diagnostics] = await Promise.allSettled([
-        getComputer(),
-        selected.current(),
-        call(conversations.inputResult.bind(conversations), {
-          ...scope,
-          requestId,
-        }),
-        selected.diagnostics(),
-      ]);
-      const current = computer.status === "fulfilled" ? computer.value : null;
-      const observed = state.status === "fulfilled" ? state.value : null;
-      const delivery = input.status === "fulfilled" ? input.value : null;
-      throw new Error(
-        `Waiting for attached receipt: ${JSON.stringify({
-          queueStart: current?.requestId === accepted.id,
-          action: current?.action,
-          phase: current?.phase,
-          power: current?.power,
-          connector: current?.connector,
-          snapshotChanged: observed?.conversation?.snapshotId !== snapshotId,
-          startupReady: observed?.startup?.sessionReady != null,
-          startupFailed: observed?.startup?.failed != null,
-          failed: delivery?.failed,
-          ownership: delivery?.ownership,
-          possibleForwarding: delivery?.delivery?.possibleForwarding != null,
-        })}; ${diagnostics.status === "fulfilled" ? diagnostics.value : "fixture diagnostics unavailable"}`,
-        { cause },
-      );
-    });
+    ).catch(diagnose("attached receipt after native readiness"));
     assert.ok(receipt);
     assert.equal(receipt.role, MessageRole.MESSAGE_ROLE_USER);
     assert.equal(receipt.sourceInputId, accepted.id);
