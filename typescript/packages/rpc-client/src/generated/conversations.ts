@@ -1048,8 +1048,8 @@ export interface InputReport {
 export interface AttachmentPickupReport {
   pickup: AttachmentPickupRequest | undefined;
   stageCallId: string;
-  insertedNativeMessageId?: string | undefined;
-  steered?: Empty | undefined;
+  /** Both start and steer must identify the exact inserted native user item. */
+  insertedNativeMessageId: string;
   originals: PickedUpOriginal[];
 }
 
@@ -11986,7 +11986,7 @@ export const InputReport: MessageFns<InputReport> = {
 };
 
 function createBaseAttachmentPickupReport(): AttachmentPickupReport {
-  return { pickup: undefined, stageCallId: "", insertedNativeMessageId: undefined, steered: undefined, originals: [] };
+  return { pickup: undefined, stageCallId: "", insertedNativeMessageId: "", originals: [] };
 }
 
 export const AttachmentPickupReport: MessageFns<AttachmentPickupReport> = {
@@ -11997,11 +11997,8 @@ export const AttachmentPickupReport: MessageFns<AttachmentPickupReport> = {
     if (message.stageCallId !== "") {
       writer.uint32(18).string(message.stageCallId);
     }
-    if (message.insertedNativeMessageId !== undefined) {
+    if (message.insertedNativeMessageId !== "") {
       writer.uint32(26).string(message.insertedNativeMessageId);
-    }
-    if (message.steered !== undefined) {
-      Empty.encode(message.steered, writer.uint32(34).fork()).join();
     }
     for (const v of message.originals) {
       PickedUpOriginal.encode(v!, writer.uint32(42).fork()).join();
@@ -12046,14 +12043,6 @@ export const AttachmentPickupReport: MessageFns<AttachmentPickupReport> = {
             message.insertedNativeMessageId = reader.string();
             continue;
           }
-          case 4: {
-            if (tag !== 34) {
-              break;
-            }
-
-            message.steered = Empty.decode(reader, reader.uint32());
-            continue;
-          }
           case 5: {
             if (tag !== 42) {
               break;
@@ -12083,10 +12072,7 @@ export const AttachmentPickupReport: MessageFns<AttachmentPickupReport> = {
       ? AttachmentPickupRequest.fromPartial(object.pickup)
       : undefined;
     message.stageCallId = object.stageCallId ?? "";
-    message.insertedNativeMessageId = object.insertedNativeMessageId ?? undefined;
-    message.steered = (object.steered !== undefined && object.steered !== null)
-      ? Empty.fromPartial(object.steered)
-      : undefined;
+    message.insertedNativeMessageId = object.insertedNativeMessageId ?? "";
     message.originals = object.originals?.map((e) => PickedUpOriginal.fromPartial(e)) || [];
     return message;
   },

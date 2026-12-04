@@ -623,10 +623,10 @@ message InputReport {
 message AttachmentPickupReport {
   AttachmentPickupRequest pickup = 1;
   string stage_call_id = 2;
-  oneof result {
-    string inserted_native_message_id = 3;
-    google.protobuf.Empty steered = 4;
-  }
+  // Both start and steer must identify the exact inserted native user item.
+  string inserted_native_message_id = 3;
+  reserved 4;
+  reserved "steered";
   repeated PickedUpOriginal originals = 5;
 }
 message PickedUpOriginal {

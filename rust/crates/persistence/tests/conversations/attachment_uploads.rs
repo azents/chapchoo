@@ -892,7 +892,7 @@ async fn exercise(
     let report = AttachmentPickupCompletion {
         claim_id: pickup.claim_id,
         stage_call_id: stage,
-        inserted_native_message_id: Some("native-message"),
+        inserted_native_message_id: "native-message",
         originals: &originals,
     };
     assert!(matches!(
@@ -985,7 +985,7 @@ async fn exercise(
                 &source,
                 &operation,
                 &AttachmentPickupCompletion {
-                    inserted_native_message_id: None,
+                    inserted_native_message_id: "other-native-message",
                     ..report
                 }
             )
@@ -1348,7 +1348,7 @@ async fn exercise(
             &AttachmentPickupCompletion {
                 claim_id: &retry_claim,
                 stage_call_id: retry_stage,
-                inserted_native_message_id: Some("native-retry-message"),
+                inserted_native_message_id: "native-retry-message",
                 originals: &retry_originals,
             },
         )

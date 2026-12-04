@@ -109,17 +109,6 @@ pub(super) async fn report_attachment_pickup(
         .operation
         .ok_or_else(|| Status::invalid_argument("Input operation is required"))?;
     let target = target(&command)?;
-    let inserted_native_message_id = match report.result.as_ref() {
-        Some(wire::attachment_pickup_report::Result::InsertedNativeMessageId(id)) => {
-            Some(id.as_str())
-        }
-        Some(wire::attachment_pickup_report::Result::Steered(())) => None,
-        None => {
-            return Err(Status::invalid_argument(
-                "Positive native pickup is required",
-            ));
-        }
-    };
     let originals = report
         .originals
         .iter()
@@ -144,7 +133,7 @@ pub(super) async fn report_attachment_pickup(
             &AttachmentPickupCompletion {
                 claim_id: &pickup.claim_id,
                 stage_call_id: &report.stage_call_id,
-                inserted_native_message_id,
+                inserted_native_message_id: &report.inserted_native_message_id,
                 originals: &originals,
             },
         )

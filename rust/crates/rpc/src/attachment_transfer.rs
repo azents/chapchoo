@@ -355,9 +355,7 @@ mod tests {
         let receipt = wire::AttachmentPickupReport {
             pickup: Some(pickup),
             stage_call_id: "s".repeat(128),
-            result: Some(
-                wire::attachment_pickup_report::Result::InsertedNativeMessageId("m".repeat(512)),
-            ),
+            inserted_native_message_id: "m".repeat(512),
             originals: (0..count)
                 .map(|ordinal| wire::PickedUpOriginal {
                     attachment_id: member_id(ordinal),

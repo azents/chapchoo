@@ -75,7 +75,7 @@ pub(super) async fn exercise(
     let report = c::AttachmentPickupReport {
         pickup: Some(pickup.clone()),
         stage_call_id: stage.into(),
-        result: Some(c::attachment_pickup_report::Result::Steered(())),
+        inserted_native_message_id: "wire-native-user-item".into(),
         originals: upload_ids
             .iter()
             .enumerate()
@@ -200,7 +200,7 @@ pub(super) async fn exercise(
         (report.clone(), context.user_key, Code::Unauthenticated),
         (
             c::AttachmentPickupReport {
-                result: None,
+                inserted_native_message_id: String::new(),
                 ..report.clone()
             },
             context.key,

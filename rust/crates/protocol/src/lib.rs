@@ -144,7 +144,6 @@ pub mod conversations {
         AuthenticationPiece,
         AuthenticationHandoffCheck,
         input_report::Result,
-        attachment_pickup_report::Result,
         InitialNativeContext,
         HarnessSupply,
         harness_supply::Choice,

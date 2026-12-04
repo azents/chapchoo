@@ -47,7 +47,7 @@ pub struct ConversationInputChunk {
 pub struct AttachmentPickupCompletion<'a> {
     pub claim_id: &'a str,
     pub stage_call_id: &'a str,
-    pub inserted_native_message_id: Option<&'a str>,
+    pub inserted_native_message_id: &'a str,
     pub originals: &'a [PickedUpOriginal<'a>],
 }
 
@@ -821,10 +821,11 @@ impl Store {
         report: &AttachmentPickupCompletion<'_>,
     ) -> Result<ConversationInputReportAcknowledgement, StoreError> {
         let (agent, conversation, operation_id) = ids(draft)?;
+        let native_id = report.inserted_native_message_id;
         if report.originals.is_empty()
-            || report
-                .inserted_native_message_id
-                .is_some_and(|id| id.is_empty() || id.len() > 512 || id.contains('\0'))
+            || native_id.is_empty()
+            || native_id.len() > 512
+            || native_id.contains('\0')
         {
             return Err(StoreError::InvalidInput);
         }
@@ -865,7 +866,7 @@ impl Store {
             .get_result::<RetainedPickup>(connection).await.optional()?;
             if let Some(receipt) = retained {
                 if receipt.pickup_key.as_deref() != Some(key.as_str())
-                    || receipt.native_message_id.as_deref() != report.inserted_native_message_id
+                    || receipt.native_message_id.as_deref() != Some(native_id)
                 {
                     return Err(StoreError::Conflict);
                 }
@@ -934,7 +935,7 @@ impl Store {
                  SELECT ?,?,?,?,CASE WHEN attachment_retry_of_request IS NOT NULL THEN replaces_input_id END,
                      attachment_retry_of_request FROM conversation_inputs WHERE id=? AND conversation_id=?",
             )).bind::<IdentitySql,_>(message).bind::<Nullable<Text>,_>(receipt.target.snapshot().map(SnapshotId::as_str))
-                .bind::<Text,_>(&key).bind::<Nullable<Text>,_>(report.inserted_native_message_id)
+                .bind::<Text,_>(&key).bind::<Nullable<Text>,_>(Some(native_id))
                 .bind::<IdentitySql,_>(operation_id).bind::<IdentitySql,_>(conversation)
                 .execute(connection).await?;
             let moved = diesel::sql_query(dialect.query(
