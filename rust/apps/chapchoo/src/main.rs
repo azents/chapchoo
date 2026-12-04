@@ -23,6 +23,15 @@ type AppError = Box<dyn Error + Send + Sync>;
 fn main() -> ExitCode {
     diagnostics::initialize();
     let cli = Cli::parse();
+    // The S3 SDK selects AWS-LC for its own transport. Preserve ring for
+    // clients that use the application's implicit rustls provider (e.g. kube).
+    if rustls::crypto::ring::default_provider()
+        .install_default()
+        .is_err()
+    {
+        tracing::error!("Could not initialize the process TLS crypto provider");
+        return ExitCode::FAILURE;
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
