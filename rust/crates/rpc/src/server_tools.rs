@@ -1,7 +1,9 @@
 //! Dedicated bounded component tool streams, never Control command frames.
+mod attachment;
 mod external;
 
 use crate::{ingress, status::status};
+pub use attachment::AgentAttachmentPreviewServices;
 use chapchoo_crypto::SecretDigest;
 use chapchoo_protocol::server_tools::{
     self as wire,
@@ -31,6 +33,7 @@ use tonic::{Request, Response, Status, Streaming};
 #[derive(Clone)]
 pub struct ServerToolServices {
     owner: ServerTools,
+    attachments: Option<AgentAttachmentPreviewServices>,
     external: Option<chapchoo_service::ExternalMcpRuntime>,
     external_ingress: Arc<Semaphore>,
     admission: Arc<AtomicBool>,
@@ -47,6 +50,7 @@ impl ServerToolServices {
     pub fn new(owner: ServerTools, admission: Arc<AtomicBool>) -> Self {
         Self {
             owner,
+            attachments: None,
             external: None,
             external_ingress: Arc::new(Semaphore::new(24)),
             admission,
@@ -54,6 +58,12 @@ impl ServerToolServices {
             streams: Arc::new(Mutex::new(JoinSet::new())),
             failures: Arc::new(std::sync::Mutex::new(Vec::new())),
         }
+    }
+    /// Return the paired derivative-only endpoint for explicit registration.
+    pub fn with_attachment_ingress(mut self) -> (Self, AgentAttachmentPreviewServices) {
+        let endpoint = AgentAttachmentPreviewServices::new(self.admission.clone());
+        self.attachments = Some(endpoint.clone());
+        (self, endpoint)
     }
     pub fn with_external(mut self, runtime: chapchoo_service::ExternalMcpRuntime) -> Self {
         self.external = Some(runtime);
@@ -204,6 +214,16 @@ fn not_executed(mut status: Status, reason: wire::Rejection) -> Status {
     status
 }
 
+fn submit_error(error: ServiceError) -> Status {
+    use wire::Rejection as R;
+    let reason = match error.reason() {
+        DomainReason::InvalidInput => R::InvalidEnvelope,
+        DomainReason::CapacityExhausted => R::Capacity,
+        _ => R::Closing,
+    };
+    not_executed(status(error), reason)
+}
+
 #[tonic::async_trait]
 impl WireTools for ServerToolServices {
     type PrepareExternalStream = external::CatalogStream;
@@ -282,14 +302,14 @@ impl WireTools for ServerToolServices {
                 R::InvalidEnvelope,
             ));
         }
-        let Some(wire::invocation_control::Control::Submit(submit)) = first.control else {
+        use wire::invocation_control::Control;
+        let Some(first @ (Control::Submit(_) | Control::SubmitAttachment(_))) = first.control
+        else {
             return Err(not_executed(
                 Status::invalid_argument("The first tool frame must be Submit"),
                 R::InvalidEnvelope,
             ));
         };
-        let scope = scope(submit.scope, credential)
-            .map_err(|error| not_executed(error, R::InvalidEnvelope))?;
         let mut streams = self.streams.try_lock().map_err(|_| {
             not_executed(
                 Status::resource_exhausted("Server tools are busy"),
@@ -301,22 +321,38 @@ impl WireTools for ServerToolServices {
         }
         self.admit()
             .map_err(|error| not_executed(error, R::Closing))?;
-        let mut invocation = self
-            .owner
-            .submit(ServerToolRequest {
-                scope,
-                name: submit.name,
-                arguments: submit.arguments_json,
-            })
-            .map_err(|error| {
-                let reason = match error.reason() {
-                    DomainReason::InvalidInput => R::InvalidEnvelope,
-                    DomainReason::CapacityExhausted => R::Capacity,
-                    // No owner accepted the call, including worker failure.
-                    _ => R::Closing,
-                };
-                not_executed(status(error), reason)
-            })?;
+        let (mut invocation, mut attachment) = match first {
+            Control::Submit(submit) => {
+                let scope = scope(submit.scope, credential)
+                    .map_err(|error| not_executed(error, R::InvalidEnvelope))?;
+                (
+                    self.owner
+                        .submit(ServerToolRequest {
+                            scope,
+                            name: submit.name,
+                            arguments: submit.arguments_json,
+                        })
+                        .map_err(submit_error)?,
+                    None,
+                )
+            }
+            Control::SubmitAttachment(submit) => {
+                let ingress = self.attachments.as_ref().ok_or_else(|| {
+                    not_executed(
+                        Status::unimplemented("Attachment tool transport is disabled"),
+                        R::Closing,
+                    )
+                })?;
+                let (invocation, attachment) = ingress.submit(&self.owner, submit, credential)?;
+                (invocation, Some(attachment))
+            }
+            _ => {
+                return Err(not_executed(
+                    Status::invalid_argument("The first tool frame must be Submit"),
+                    R::InvalidEnvelope,
+                ));
+            }
+        };
         let control = invocation.control();
         let (sender, receiver) = mpsc::channel(3);
         streams.spawn(async move {
@@ -325,13 +361,34 @@ impl WireTools for ServerToolServices {
             let mut cancelled = false;
             loop {
                 tokio::select! {
+                    _ = sender.closed(), if attachment.is_some() => break,
                     next = input.message(), if !input_closed => match next {
-                        Ok(None) => input_closed = true,
+                        Ok(None) => {
+                            input_closed = true;
+                            if let Some(attachment) = &mut attachment {
+                                attachment.input_closed();
+                            }
+                        }
                         Ok(Some(wire::InvocationControl {
-                            control: Some(wire::invocation_control::Control::Cancel(())),
+                            control: Some(Control::Cancel(())),
                         })) if !cancelled => {
                             cancelled = true;
-                            control.cancel();
+                            if let Some(attachment) = &mut attachment {
+                                attachment.cancel();
+                            } else {
+                                control.cancel();
+                            }
+                        }
+                        Ok(Some(wire::InvocationControl {
+                            control: Some(Control::CommitAttachment(())),
+                        })) if !cancelled && attachment.is_some() => {
+                            if let Some(attachment) = &mut attachment
+                                && let Err(error) = attachment.commit()
+                            {
+                                attachment.cancel();
+                                let _ = sender.send(Err(error)).await;
+                                break;
+                            }
                         }
                         _ => {
                             // A malformed later frame or transport loss cannot
@@ -345,7 +402,19 @@ impl WireTools for ServerToolServices {
                     event = invocation.next() => {
                         let Some(event) = event else { break; };
                         let terminal = matches!(event, ServerToolObservation::Final(_));
-                        if sender.send(Ok(observation(event))).await.is_err() || terminal { break; }
+                        let frame = if terminal {
+                            drop(attachment.take());
+                            Ok(observation(event))
+                        } else if let (ServerToolObservation::Started, Some(attachment)) =
+                            (&event, &mut attachment)
+                        {
+                            if cancelled || input_closed { continue; }
+                            attachment.start()
+                        } else {
+                            Ok(observation(event))
+                        };
+                        let failed = frame.is_err();
+                        if sender.send(frame).await.is_err() || terminal || failed { break; }
                     }
                 }
             }

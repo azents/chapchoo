@@ -33,7 +33,7 @@ allowed = {
     },
     "chapchoo-service": {
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "tokio",
-        "zeroize", "url", "base64", "tempfile", "parking_lot",
+        "zeroize", "url", "base64", "tempfile", "parking_lot", "sha2", "aws-sdk-s3",
         "agent-client-protocol", "serde", "serde_json", "reqwest", "rustls",
         "rustls-platform-verifier", "thiserror", "rmcp", "futures-util", "mime", "sse-stream",
         "rcgen", "tokio-rustls",
@@ -41,7 +41,7 @@ allowed = {
     "chapchoo-rpc": {
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-protocol", "chapchoo-service",
         "prost-types", "prost", "tonic", "tracing", "zeroize", "chapchoo-persistence",
-        "base64", "tempfile", "tokio", "tokio-stream", "tower", "hyper-util", "url", "serde",
+        "base64", "tempfile", "tokio", "tokio-stream", "tokio-util", "tower", "hyper-util", "url", "serde", "serde_json", "sha2", "thiserror",
     },
     "chapchoo-mail": {
         "chapchoo-service", "lettre", "tokio", "chapchoo-domain", "rcgen", "tokio-rustls",
@@ -61,7 +61,7 @@ allowed = {
     "chapchoo-harness": {
         "agent-client-protocol", "chapchoo-domain", "chapchoo-crypto", "tokio", "tokio-util",
         "futures-util", "nix", "reqwest", "rustls", "rustls-platform-verifier",
-        "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff",
+        "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff", "image",
     },
     "chapchoo": {
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "chapchoo-service",
@@ -75,6 +75,8 @@ allowed = {
 dev_only = {
     # The held-response fixture starts real TLS; Store never owns runtime I/O.
     "chapchoo-persistence": {"rcgen", "rustls", "tokio-rustls"},
+    # The RPC publication fixture generates a preview through the real decoder.
+    "chapchoo-rpc": {"chapchoo-harness"},
 }
 for name, dependencies in allowed.items():
     actual = {d["name"] for d in packages[name]["dependencies"]}

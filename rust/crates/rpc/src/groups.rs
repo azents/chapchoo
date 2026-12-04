@@ -115,13 +115,13 @@ impl ServiceGroups {
                     Status::failed_precondition("Backend authentication services are required")
                 })?;
                 routes.add_service(authentication.server());
-                routes.add_service(
-                    conversations
-                        .ok_or_else(|| {
-                            Status::failed_precondition("Conversation services are required")
-                        })?
-                        .server(),
-                );
+                let conversations = conversations.ok_or_else(|| {
+                    Status::failed_precondition("Conversation services are required")
+                })?;
+                routes.add_service(conversations.server());
+                if let Some(uploads) = conversations.attachment_uploads() {
+                    routes.add_service(uploads.server());
+                }
                 routes
                     .add_service(accounts.account_lifecycle_server())
                     .add_service(accounts.teams_server())
@@ -150,6 +150,12 @@ impl ServiceGroups {
                 .add_service(connections.connector_server())
                 .add_service(capture.server())
                 .add_service(tools.server());
+            if let Some(attachments) = capture.attachments() {
+                routes.add_service(attachments.server());
+            }
+            if let Some(pickup) = capture.attachment_pickup_server() {
+                routes.add_service(pickup);
+            }
         }
         Ok(routes.routes())
     }

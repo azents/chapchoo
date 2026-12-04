@@ -12,6 +12,10 @@ service ServerTools {
   rpc ConfirmExternalReuse(ExternalReuse) returns (ExternalReuseObservation);
   rpc InvokeExternal(ExternalInvocation) returns (Final);
 }
+// Optional Connector-only derivative ingress. Cannot submit or commit Send.
+service AgentAttachmentPreview {
+  rpc Upload(stream PreviewFrame) returns (google.protobuf.Empty);
+}
 // The published operation is selected on the current component route.
 message ExternalPreparation {
   CallerScope scope = 1;
@@ -74,11 +78,51 @@ message Submit {
   string name = 2;
   bytes arguments_json = 3;
 }
+message AttachmentLaunch {
+  string execution_id = 1;
+  string operation_id = 2;
+  chapchoo.conversations.NativeTarget target = 3;
+}
+message AttachmentOriginal {
+  string display_name = 1;
+  string original_path = 2;
+  uint64 size_bytes = 3;
+  string identity_kind = 4;
+  bytes volume_identity = 5;
+  bytes file_identity = 6;
+  bool needs_preview = 7;
+}
+message SubmitAttachment {
+  CallerScope scope = 1;
+  AttachmentLaunch launch = 2;
+  bytes send_arguments_json = 3;
+  repeated AttachmentOriginal originals = 4;
+}
 message InvocationControl {
-  // Exactly one Submit first; the only later frame is one request-local cancel.
+  // Exactly one opening Submit. Attachment calls additionally accept one
+  // explicit CommitAttachment after preparation; neither frame carries bodies.
   oneof control {
     Submit submit = 1;
     google.protobuf.Empty cancel = 2;
+    SubmitAttachment submit_attachment = 3;
+    google.protobuf.Empty commit_attachment = 4;
+  }
+}
+message PreviewIngress {
+  // Correlation for this live invocation, not standalone storage authority.
+  string invocation = 1;
+}
+message PreviewHeader {
+  string invocation = 1;
+  CallerScope scope = 2;
+  uint32 ordinal = 3;
+  uint64 declared_bytes = 4;
+}
+message PreviewFrame {
+  oneof part {
+    PreviewHeader header = 1;
+    bytes content = 2;
+    google.protobuf.Empty complete = 3;
   }
 }
 enum Rejection {
@@ -113,5 +157,6 @@ message InvocationObservation {
     google.protobuf.Empty waiting = 1;
     google.protobuf.Empty started = 2;
     Final final = 3;
+    PreviewIngress attachment_started = 4;
   }
 }

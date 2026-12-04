@@ -83,6 +83,15 @@ pub use conversations::{
     RetryConversationInput, SaveHarnessSupply, SavedMcpConnection, SavedMcpPage, SourceBinding,
 };
 pub use conversations::{
+    AgentAttachmentFile, AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion,
+    AttachmentPublicationScope, AttachmentRetryDisposition, AttachmentRetryPlan,
+    ChatObjectNamespace, ChatUploadScope, FinalizedPendingUpload, IssuedAgentS3Preview,
+    PendingAttachment, PendingS3Write, PickedUpOriginal, PreparedAgentAttachmentSend,
+    QueuedAttachmentPreparation, ReservedAgentFilesystemPreview, ReservedAgentS3Preview,
+    ReservedPendingUpload, RetiredChatObject, SettledAgentS3Preview, StagedAttachment,
+    VerifiedAttachmentPickup, VerifiedPendingBytes,
+};
+pub use conversations::{
     ConversationModelChoice, ConversationModelObservation, ConversationModelProjection,
     ConversationModelSave, ConversationModelSaveReceipt, ConversationModelStart,
     ConversationModelStartAdmission, ConversationModelStartOutcome, ConversationModelTarget,

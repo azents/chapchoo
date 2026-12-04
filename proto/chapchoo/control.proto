@@ -308,6 +308,25 @@ message ProviderCommand {
   }
 }
 message ObserveConnector {}
+// Requests provisional staging only. Files move on ConnectorAttachmentTransfer.
+message StageInputAttachments {
+  chapchoo.conversations.InputCommand input = 1;
+  string claim_id = 2;
+}
+// Reads positive verification for one earlier staging call, never starts work.
+message ObserveStagedAttachments {
+  StageInputAttachments stage = 1;
+  string stage_call_id = 2;
+}
+message StagedAttachmentSet {
+  string stage_call_id = 1;
+  repeated chapchoo.conversations.StagedInputAttachment members = 2;
+}
+// Uses a sealed attachment grant. Never interpreted as a text-only input.
+message ForwardStagedAttachments {
+  StageInputAttachments stage = 1;
+  string stage_call_id = 2;
+}
 message ConnectorCommand {
   CallIdentity identity = 1;
   ComputerContext computer = 2;
@@ -318,6 +337,9 @@ message ConnectorCommand {
     chapchoo.conversations.InputCommand input = 6;
     chapchoo.conversations.StopCommand stop = 7;
     chapchoo.conversations.AnswerCommand answer = 8;
+    StageInputAttachments stage_attachments = 9;
+    ObserveStagedAttachments observe_staged_attachments = 10;
+    ForwardStagedAttachments forward_staged_attachments = 11;
   }
 }
 enum CommandOutcome {
@@ -342,6 +364,7 @@ message ConnectorResult {
   string execution_id = 2;
   bool ready = 3;
   optional bool admitted = 4;
+  StagedAttachmentSet staged_attachments = 5;
 }
 message ProviderFrame {
   oneof payload {

@@ -1,11 +1,11 @@
 //! Short product acceptance and process-owned input processing are separate lifetimes.
 use super::{input_work::InputWork, *};
-use crate::AcceptanceTime;
+use crate::{AcceptanceTime, AttachmentRetryVerificationError, AttachmentRetryVerifier};
 use chapchoo_crypto::SecretDigest;
 use chapchoo_domain::ConversationTarget;
 use chapchoo_persistence::{
-    AcceptConversationInput, ConversationInputAdmission, ConversationInputQueueState,
-    ConversationInputReceipt, RetryConversationInput,
+    AcceptConversationInput, AttachmentRetryDisposition, ConversationInputAdmission,
+    ConversationInputQueueState, ConversationInputReceipt, RetryConversationInput,
 };
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -82,6 +82,7 @@ pub struct ConversationInputStatus {
 #[derive(Clone)]
 pub struct ConversationInputService {
     store: Store,
+    attachment_retry: Option<AttachmentRetryVerifier>,
     work: Arc<InputWork>,
     consumer: Arc<super::input_consumer::Consumer>,
     dispatcher: Arc<super::input_dispatcher::Dispatcher>,
@@ -119,10 +120,16 @@ impl ConversationInputService {
         )?);
         Ok(Self {
             store,
+            attachment_retry: None,
             work,
             consumer,
             dispatcher,
         })
+    }
+    /// Unconfigured services retain the existing text-only Retry guard.
+    pub fn with_attachment_retry(mut self, verifier: AttachmentRetryVerifier) -> Self {
+        self.attachment_retry = Some(verifier);
+        self
     }
     /// Capacity and task ownership precede database acceptance. The response
     /// contains a small reference, never the full submitted body or native result.
@@ -154,6 +161,7 @@ impl ConversationInputService {
         clock: AcceptanceTime,
     ) -> Result<ConversationInputAcceptance, ServiceError> {
         let store = self.store.clone();
+        let attachment_retry = self.attachment_retry.clone();
         self.consumer.check()?;
         self.work
             .run(bytes, move |owner, sender| async move {
@@ -166,8 +174,7 @@ impl ConversationInputService {
                                 .await?
                         }
                         Submission::Retry(value) => {
-                            store
-                                .retry_failed_conversation_input(&actor, value, clock.now()?)
+                            admit_retry(&store, attachment_retry.as_ref(), &actor, value, clock)
                                 .await?
                         }
                     })
@@ -279,5 +286,52 @@ impl ConversationInputService {
         let work = self.work.finish().await;
         let consumer = self.consumer.finish().await;
         super::input_consumer::combine(dispatcher, super::input_consumer::combine(work, consumer))
+    }
+}
+
+async fn admit_retry(
+    store: &Store,
+    verifier: Option<&AttachmentRetryVerifier>,
+    actor: &SecretDigest,
+    draft: &RetryConversationInput,
+    clock: AcceptanceTime,
+) -> Result<ConversationInputAdmission, ServiceError> {
+    let Some(verifier) = verifier else {
+        return Ok(store
+            .retry_failed_conversation_input(actor, draft, clock.now()?)
+            .await?);
+    };
+    match store.attachment_retry_disposition(actor, draft).await? {
+        AttachmentRetryDisposition::Existing(receipt) => {
+            Ok(ConversationInputAdmission::Existing(receipt))
+        }
+        AttachmentRetryDisposition::Text => Ok(store
+            .retry_failed_conversation_input(actor, draft, clock.now()?)
+            .await?),
+        AttachmentRetryDisposition::Verify(plan) => {
+            let measured = match verifier.verify(&plan).await {
+                Ok(measured) => measured,
+                Err(error) => {
+                    // Another exact Retry may have committed and retired its
+                    // pending bytes while this attempt was reading them.
+                    if let Some(receipt) = store.recover_attachment_retry(actor, draft).await? {
+                        return Ok(ConversationInputAdmission::Existing(receipt));
+                    }
+                    return Err(match error {
+                        AttachmentRetryVerificationError::Missing
+                        | AttachmentRetryVerificationError::Mismatch => {
+                            ServiceError::domain(crate::DomainReason::InvalidTransition)
+                        }
+                        AttachmentRetryVerificationError::Busy => {
+                            ServiceError::domain(crate::DomainReason::CapacityExhausted)
+                        }
+                        error => ServiceError::infrastructure(error),
+                    });
+                }
+            };
+            Ok(store
+                .commit_attachment_retry(actor, &plan, &measured)
+                .await?)
+        }
     }
 }

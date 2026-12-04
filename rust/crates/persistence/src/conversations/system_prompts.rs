@@ -203,6 +203,21 @@ impl Store {
                 .bind::<IdentitySql, _>(operation)
                 .execute(connection)
                 .await?;
+                // The failed preparation could not yield native setup. With
+                // the queue row locked and fenced against new forwarding,
+                // independently rule out any existing grant before recording
+                // the first confirmed non-delivery. Generic errors never use
+                // this transition.
+                let confirmed_at = crate::directory::database_now!(connection, dialect);
+                diesel::sql_query(dialect.query(
+                    "UPDATE conversation_inputs SET attachment_non_delivery_at=? WHERE id=? AND attachment_non_delivery_at IS NULL
+                     AND EXISTS(SELECT 1 FROM chat_attachments a WHERE a.input_id=conversation_inputs.id)
+                     AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id)",
+                ))
+                .bind::<BigInt, _>(confirmed_at)
+                .bind::<IdentitySql, _>(operation)
+                .execute(connection)
+                .await?;
             }
             Ok(true)
         })

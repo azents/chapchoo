@@ -347,6 +347,8 @@ service ConnectorCapture {
   rpc CheckSetup(SetupCheck) returns (google.protobuf.Empty);
   rpc ReportSetup(SetupReport) returns (google.protobuf.Empty);
   rpc PullInput(InputChunkRequest) returns (InputChunk);
+  // Sealed attachment input body only. Attachment bytes use the separate transfer service.
+  rpc PullStagedInput(StagedInputChunkRequest) returns (InputChunk);
   rpc ReportInput(InputReport) returns (InputReportAcknowledgement);
   rpc ReportNative(NativeStateReport) returns (google.protobuf.Empty);
   rpc ReportModel(ModelObservationReport) returns (google.protobuf.Empty);
@@ -373,6 +375,71 @@ message CaptureSource {
   string session_id = 1;
   string control_id = 2;
   string connection_id = 3;
+}
+// Private client upload only. An upload receipt does not accept Send.
+service ChatAttachmentUpload {
+  rpc Upload(stream ChatUploadFrame) returns (ChatUploadReceipt);
+}
+message ChatUploadHeader {
+  string agent_id = 1;
+  string conversation_id = 2;
+  string display_name = 3;
+  optional uint64 declared_bytes = 4;
+}
+message ChatUploadFrame {
+  oneof part {
+    ChatUploadHeader header = 1;
+    bytes content = 2;
+    google.protobuf.Empty complete = 3;
+  }
+}
+message ChatUploadReceipt {
+  string upload_id = 1;
+}
+
+// Component-only byte plane. This service cannot authorize native dispatch.
+service ConnectorAttachmentTransfer {
+  rpc Manifest(AttachmentPickupRequest) returns (InputAttachmentManifest);
+  rpc Pull(PullInputAttachmentRequest) returns (stream InputAttachmentFrame);
+  // Confirms the measured set under the live claim. This does not grant dispatch.
+  rpc VerifyStaging(VerifyInputAttachmentStaging) returns (google.protobuf.Empty);
+}
+// Separately bounded Control ingress; no method grants native dispatch.
+service ConnectorAttachmentPickup {
+  // Positive native pickup only; success records the ordinary user receipt.
+  rpc ReportAttachmentPickup(AttachmentPickupReport) returns (InputReportAcknowledgement);
+}
+message AttachmentPickupRequest {
+  CaptureSource source = 1;
+  InputCommand operation = 2;
+  string claim_id = 3;
+}
+message InputAttachmentManifest {
+  repeated InputAttachmentMember members = 1;
+}
+message InputAttachmentMember {
+  string attachment_id = 1;
+  string display_name = 2;
+  uint64 size_bytes = 3;
+  bytes sha256 = 4;
+}
+message PullInputAttachmentRequest {
+  AttachmentPickupRequest pickup = 1;
+  string attachment_id = 2;
+}
+message InputAttachmentFrame {
+  bytes content = 1;
+  // Only a positively completed read carries this terminal frame.
+  bool complete = 2;
+}
+message VerifyInputAttachmentStaging {
+  AttachmentPickupRequest pickup = 1;
+  repeated StagedInputAttachment members = 2;
+}
+message StagedInputAttachment {
+  string attachment_id = 1;
+  uint64 size_bytes = 2;
+  bytes sha256 = 3;
 }
 message ModelObservationReport {
   CaptureSource source = 1;
@@ -542,11 +609,32 @@ message InputChunkRequest {
   CaptureSource source = 1; InputCommand command = 2; uint32 offset = 3;
   bool guards_model_start = 4;
 }
+message StagedInputChunkRequest {
+  AttachmentPickupRequest pickup = 1;
+  string stage_call_id = 2;
+  uint32 offset = 3;
+}
 message InputChunk { bytes content = 1; uint32 total_bytes = 2; uint32 offset = 3; }
 message InputReport {
   CaptureSource source = 1; InputCommand command = 2;
   // Attempt error is queue failure, not evidence of physical nonexecution.
   oneof result { string inserted_native_message_id = 3; google.protobuf.Empty steered = 4; google.protobuf.Empty failed = 5; google.protobuf.Empty attempt_error = 6; }
+}
+message AttachmentPickupReport {
+  AttachmentPickupRequest pickup = 1;
+  string stage_call_id = 2;
+  oneof result {
+    string inserted_native_message_id = 3;
+    google.protobuf.Empty steered = 4;
+  }
+  repeated PickedUpOriginal originals = 5;
+}
+message PickedUpOriginal {
+  string attachment_id = 1;
+  string path = 2;
+  string identity_kind = 3;
+  bytes volume_identity = 4;
+  bytes file_identity = 5;
 }
 message InputReportAcknowledgement {
   // Closure after explicit deletion does not establish a normal user receipt.

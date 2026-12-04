@@ -23,6 +23,11 @@ impl Drop for ContinuationRouteLease {
     }
 }
 impl ContinuationRoute {
+    /// Two observations belong to the same admitted connection lifetime.
+    pub fn same_generation(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn is_open(&self) -> bool {
         self.0.lock().is_ok_and(|open| *open)
     }

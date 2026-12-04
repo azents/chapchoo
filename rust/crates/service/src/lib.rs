@@ -1,4 +1,10 @@
 //! Explicit application orchestration without persistence handles or transport types.
+mod attachment_filesystem;
+mod attachment_pickup;
+mod attachment_retirement;
+mod attachment_retry;
+mod attachment_s3;
+mod attachment_upload;
 mod authentication;
 mod computers;
 mod conversation;
@@ -10,6 +16,14 @@ mod server_tools;
 mod service;
 mod time;
 
+pub use attachment_filesystem::{FilesystemChatUploads, FilesystemUploadError};
+pub use attachment_pickup::{
+    AttachmentByteStore, AttachmentPull, AttachmentPullError, ConnectorAttachmentData,
+};
+pub use attachment_retirement::{AttachmentRetirementReport, AttachmentRetirementWorker};
+pub use attachment_retry::{AttachmentRetryVerificationError, AttachmentRetryVerifier};
+pub use attachment_s3::{S3ChatUploads, S3UploadError};
+pub use attachment_upload::AttachmentUploadError;
 pub use authentication::{
     AuthenticationProgress, AuthenticationRefreshProgress, AuthenticationRefreshService,
     AuthenticationService, ChatGptRefreshProvider, DEVICE_VERIFICATION_URI, DeviceApproval,
@@ -25,13 +39,14 @@ pub use chapchoo_domain::{
     ProviderSubstrate, TeamKind, TeamRole,
 };
 pub use chapchoo_persistence::{
-    AcceptConversationInput, AgentAuthenticationSelection, AgentCreationResult, AgentProfileImage,
-    AgentRemoval, AgentSummary, AppliedExecutionAuthentication, AuthenticationAcceptedResult,
-    AuthenticationCredentialSource, AuthenticationKind, AuthenticationOperation,
-    AuthenticationRefreshState, AuthenticationRequestResult, AuthenticationScope,
-    AuthenticationSummary, ChatProgress, CodexLaunchFailure, ComponentKeyPolicy,
-    ComponentKeyResult, ComponentRoute, ComputerInventorySummary, ComputerRequest, ComputerSummary,
-    ConnectionOwner, ConnectionStartupAdmission, ConnectionStartupContext, ConnectorIdentity,
+    AcceptConversationInput, AgentAttachmentFile, AgentAuthenticationSelection,
+    AgentCreationResult, AgentProfileImage, AgentRemoval, AgentSummary,
+    AppliedExecutionAuthentication, AuthenticationAcceptedResult, AuthenticationCredentialSource,
+    AuthenticationKind, AuthenticationOperation, AuthenticationRefreshState,
+    AuthenticationRequestResult, AuthenticationScope, AuthenticationSummary, ChatProgress,
+    CodexLaunchFailure, ComponentKeyPolicy, ComponentKeyResult, ComponentRoute,
+    ComputerInventorySummary, ComputerRequest, ComputerSummary, ConnectionOwner,
+    ConnectionStartupAdmission, ConnectionStartupContext, ConnectorIdentity,
     ConnectorSessionResult, ConnectorSource, ControlRegistration, ConversationAnswer,
     ConversationAnswerChunk, ConversationAnswerDelivery, ConversationAnswerForwardingAdmission,
     ConversationAnswerResult, ConversationAnswerValue, ConversationContinuationDecision,
@@ -72,6 +87,10 @@ pub use chapchoo_persistence::{
     AgentIntegrationAction, AgentIntegrationChange, AgentIntegrationReceipt, AgentMcpPage,
     McpAuthEdit, McpBearer, McpEndpoint, McpSettingsDraft,
 };
+pub use chapchoo_persistence::{
+    AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, ChatUploadScope,
+    PickedUpOriginal, QueuedAttachmentPreparation, StagedAttachment, VerifiedAttachmentPickup,
+};
 pub use chapchoo_persistence::{McpAppliedScope, McpExecutionScope, McpPreparationScope};
 pub use computers::{ComputerPolicy, ComputersService, PreparedComponentConnection};
 pub use conversation::{
@@ -94,6 +113,7 @@ pub use external_mcp::{
 pub use mail::{MailFailure, MailFuture, MailMessage, MailPurpose, Mailer};
 pub use password::PasswordWork;
 pub use server_tools::{
+    AgentAttachmentCall, AgentAttachmentCommit, AgentAttachmentLaunch, AgentPreviewIngress,
     ConversationToolBackend, MAX_TOOL_PAYLOAD, ServerToolBackend, ServerToolFuture,
     ServerToolObservation, ServerToolOutcome, ServerToolRejection, ServerToolRequest,
     ServerToolScope, ServerToolValidation, ServerTools, ToolCancellation, ToolInvocation,

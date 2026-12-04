@@ -48,7 +48,12 @@ pub use conversation::{
     ExistingCodexPath, HarnessSupply, InvalidConversationValue, LaunchCapture,
     NativeConversationId, SnapshotId, SourcePosition,
 };
+mod attachment_input;
 mod attachment_limits;
+pub use attachment_input::{
+    ATTACHMENT_CONTEXT_CLOSE, ATTACHMENT_CONTEXT_OPEN, AttachmentInputBudgetExceeded,
+    MAX_NATIVE_INPUT_FRAME_BYTES, MAX_STAGED_ATTACHMENT_PATH_BYTES, check_attachment_input_budget,
+};
 pub use attachment_limits::{AttachmentLimitExceeded, AttachmentLimits};
 pub use conversation_work::{SendAction, WorkTask, WorkTaskStatus};
 

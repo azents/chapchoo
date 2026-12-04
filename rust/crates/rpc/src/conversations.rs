@@ -51,6 +51,7 @@ pub struct ConversationServices {
     uploads: Arc<transfer::Assembler<input::Identity>>,
     answer_uploads: Arc<transfer::Assembler<answers::Identity>>,
     answer_readers: Arc<tokio::sync::Semaphore>,
+    attachment_uploads: Option<crate::ChatAttachmentUploadServices>,
 }
 impl ConversationServices {
     pub fn new(
@@ -69,7 +70,16 @@ impl ConversationServices {
             uploads: Arc::default(),
             answer_uploads: Arc::default(),
             answer_readers: Arc::new(tokio::sync::Semaphore::new(1)),
+            attachment_uploads: None,
         }
+    }
+    /// Composition installs this only with a configured attachment byte store.
+    pub fn with_attachment_uploads(mut self, uploads: crate::ChatAttachmentUploadServices) -> Self {
+        self.attachment_uploads = Some(uploads);
+        self
+    }
+    pub(crate) fn attachment_uploads(&self) -> Option<&crate::ChatAttachmentUploadServices> {
+        self.attachment_uploads.as_ref()
     }
     pub fn server(&self) -> ConversationsServer<Self> {
         ConversationsServer::new(self.clone())

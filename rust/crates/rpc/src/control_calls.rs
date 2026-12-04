@@ -45,6 +45,7 @@ struct Expected {
     identity: wire::CallIdentity,
     computer: wire::ComputerContext,
     kind: Kind,
+    observed_stage: Option<String>,
 }
 impl Command {
     fn expected(&self) -> Result<Expected, CallFailure> {
@@ -68,10 +69,23 @@ impl Command {
         {
             return Err(CallFailure::Invalid);
         }
+        let observed_stage = match self {
+            Self::Connector(value) => match &value.operation {
+                Some(wire::connector_command::Operation::ObserveStagedAttachments(observe)) => {
+                    if !valid_id(&observe.stage_call_id) {
+                        return Err(CallFailure::Invalid);
+                    }
+                    Some(observe.stage_call_id.clone())
+                }
+                _ => None,
+            },
+            Self::Provider(_) => None,
+        };
         Ok(Expected {
             identity: identity.clone(),
             computer: computer.clone(),
             kind,
+            observed_stage,
         })
     }
     fn lifecycle(&self) -> bool {
@@ -326,6 +340,21 @@ impl ConnectionCalls {
         {
             return false;
         }
+        if let Reply::Connector(result) = &reply {
+            if expected.observed_stage.is_some() && result.admitted.is_some() {
+                return false;
+            }
+            if let Some(staged) = &result.staged_attachments
+                && (expected.observed_stage.as_deref() != Some(&staged.stage_call_id)
+                    || staged.members.is_empty()
+                    || staged
+                        .members
+                        .iter()
+                        .any(|member| member.sha256.len() != 32))
+            {
+                return false;
+            }
+        }
         let Some(current) = pending.remove(&identity.call_id) else {
             return false;
         };
@@ -434,6 +463,75 @@ mod tests {
             execution: wire::ExecutionFact::Running as i32,
             execution_terminal: false,
         }
+    }
+    #[tokio::test]
+    async fn staging_observation_requires_the_exact_verified_call() -> Result<(), TestError> {
+        let (connection, mut output) =
+            ConnectionCalls::new("connection".into(), 1, 4, Arc::new(Semaphore::new(4)))
+                .map_err(|_| "Invalid fixture")?;
+        let fixture = result("observe");
+        let identity = fixture.identity.clone();
+        let pending = {
+            let connection = connection.clone();
+            tokio::spawn(async move {
+                connection
+                    .invoke(
+                        Command::Connector(Box::new(wire::ConnectorCommand {
+                            identity: fixture.identity,
+                            computer: fixture.computer,
+                            remaining_ms: 5_000,
+                            operation: Some(
+                                wire::connector_command::Operation::ObserveStagedAttachments(
+                                    wire::ObserveStagedAttachments {
+                                        stage_call_id: "staging".into(),
+                                        stage: None,
+                                    },
+                                ),
+                            ),
+                        })),
+                        Instant::now() + Duration::from_secs(5),
+                    )
+                    .await
+            })
+        };
+        assert!(output.commands.recv().await.is_some());
+        let expected = wire::ConnectorResult {
+            identity,
+            execution_id: "execution".into(),
+            ready: true,
+            admitted: None,
+            staged_attachments: Some(wire::StagedAttachmentSet {
+                stage_call_id: "staging".into(),
+                members: vec![chapchoo_protocol::conversations::StagedInputAttachment {
+                    attachment_id: "id".into(),
+                    size_bytes: 1,
+                    sha256: vec![7; 32],
+                }],
+            }),
+        };
+        assert!(!connection.connector_result(wire::ConnectorResult {
+            admitted: Some(true),
+            staged_attachments: None,
+            ..expected.clone()
+        }));
+        let mut wrong = expected.clone();
+        wrong
+            .staged_attachments
+            .as_mut()
+            .ok_or("Missing proof")?
+            .stage_call_id = "old-staging".into();
+        assert!(!connection.connector_result(wrong));
+        let mut partial = expected.clone();
+        partial
+            .staged_attachments
+            .as_mut()
+            .ok_or("Missing proof")?
+            .members
+            .clear();
+        assert!(!connection.connector_result(partial));
+        assert!(connection.connector_result(expected));
+        assert!(matches!(pending.await?, Ok(Reply::Connector(_))));
+        Ok(())
     }
     #[test]
     fn cancellation_and_stale_responses_are_call_local() -> Result<(), TestError> {

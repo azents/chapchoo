@@ -1,4 +1,6 @@
 //! Execution-local native preparation and physical ownership. No server authority.
+mod attachment_files;
+mod attachment_preview;
 mod authentication;
 mod capture;
 mod preparation;
@@ -7,6 +9,8 @@ mod runtime;
 mod server_tools;
 mod storage;
 
+pub use attachment_files::{AttachmentDirectory, AttachmentRasterFormat, OpenAttachmentFile};
+pub use attachment_preview::{AttachmentPreview, AttachmentPreviewError, AttachmentPreviewWorkers};
 pub use authentication::{
     NativeAuthentication, NativeAuthenticationBinding, NativeAuthenticationFuture,
     NativeAuthenticationProvider, NativeCredentials,
@@ -27,6 +31,7 @@ pub use runtime::{
     NativeSetupObservation, NativeSetupOperation, NativeSetupRecovery, NativeSetupRequest,
     NativeStopObservation, NativeTextTarget, NativeWorkTarget, Retirement, ScopeEvidence,
 };
+pub use runtime::{MAX_NATIVE_INPUT_FRAME_BYTES, check_codex_attachment_prompt_budget};
 pub use server_tools::{
     NativeExternalPreparation, NativeExternalSupply, NativeGoalContext, NativeGoalRestore,
     NativeMcpDeclaration, NativeOptionalTools, NativeToolLifetime, NativeToolProvision,

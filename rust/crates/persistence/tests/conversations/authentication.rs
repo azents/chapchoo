@@ -1,8 +1,11 @@
 use super::*;
+#[path = "agent_attachment_publication.rs"]
+mod publication_test;
 #[path = "authentication_refresh.rs"]
 mod refresh;
 use chapchoo_persistence::{
-    ConversationInputPreparation as Draft, DeleteAuthentication, DeleteAuthenticationOutcome,
+    AttachmentPublicationScope, ConversationDeliveryTarget, ConversationInputPreparation as Draft,
+    ConversationMessageScope, DeleteAuthentication, DeleteAuthenticationOutcome,
     ExpectedAgentAuthentication, ReplaceApiKey, SelectAgentAuthentication,
 };
 
@@ -307,6 +310,19 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
     ));
     let native = NativeConversationId::parse("authentication-native".into())?;
     let original = snapshot("authentication-native-copy")?;
+    let target = ConversationDeliveryTarget {
+        snapshot: original.clone(),
+        native_session: native.clone(),
+    };
+    let publication = AttachmentPublicationScope {
+        recipient: ConversationMessageScope {
+            agent_id: &f.agent.id,
+            conversation_id: &next.conversation_id,
+        },
+        execution_id: &f.execution,
+        launch_operation_id: &next.id,
+        target: &target,
+    };
     store
         .bind_conversation_source(
             &source,
@@ -318,9 +334,49 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
             },
         )
         .await?;
+    assert!(matches!(
+        store
+            .check_attachment_publication_scope(&source, &publication)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     store
         .complete_conversation_source(&source, &next.conversation_id, &original, None)
         .await?;
+    store
+        .check_attachment_publication_scope(&source, &publication)
+        .await?;
+    assert!(matches!(
+        store
+            .check_attachment_publication_scope(
+                &source,
+                &AttachmentPublicationScope {
+                    launch_operation_id: &first.id,
+                    recipient: ConversationMessageScope {
+                        agent_id: &f.agent.id,
+                        conversation_id: &next.conversation_id,
+                    },
+                    ..publication
+                }
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        store
+            .check_attachment_publication_scope(
+                &source,
+                &AttachmentPublicationScope {
+                    recipient: ConversationMessageScope {
+                        agent_id: &f.other_agent,
+                        conversation_id: &next.conversation_id
+                    },
+                    ..publication
+                }
+            )
+            .await,
+        Err(StoreError::NotFound)
+    ));
     let replacement = snapshot("authentication-new-copy")?;
     store
         .bind_conversation_source(
@@ -336,6 +392,12 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
     store
         .complete_conversation_source(&source, &next.conversation_id, &replacement, None)
         .await?;
+    assert!(matches!(
+        store
+            .check_attachment_publication_scope(&source, &publication)
+            .await,
+        Err(StoreError::Conflict)
+    ));
     // D19 clears input/preparation history, not the live execution's applied
     // authentication. These old operation IDs no longer grant a new start.
     assert!(matches!(

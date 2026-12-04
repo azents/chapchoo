@@ -1,5 +1,10 @@
 //! Native-owner-local MCP. Credentials stay in Connector memory; HTTP access
 //! never grants server authority independently of the current component route.
+#[allow(
+    dead_code,
+    reason = "Attachment admission remains gated on qualified original identity"
+)]
+mod attachment;
 mod external;
 mod handler;
 mod http;

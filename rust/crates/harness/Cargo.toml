@@ -27,6 +27,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
 jiff.workspace = true
+image.workspace = true
 
 [lints]
 workspace = true

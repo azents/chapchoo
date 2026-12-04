@@ -1,4 +1,5 @@
 //! Independently authenticated execution connectivity; never substrate power proof.
+mod attachment_stages;
 mod authentication;
 mod authentication_sync;
 mod capture_sync;
@@ -63,11 +64,15 @@ pub async fn run(
     session_id: String,
     initial_key: BearerSecret,
     stop: CancellationToken,
-    native: chapchoo_harness::NativeOwner,
+    storage: chapchoo_harness::NativeStorage,
 ) -> Result<(), AppError> {
+    let workspace = storage.workspace();
+    let native = chapchoo_harness::NativeOwner::new(storage)?;
     // This owner survives every operational key/stream replacement. Reads and
     // connectivity do not start native work; source-qualified commands do later.
     let mut operations = operations::Operations::new(native.handle());
+    let mut stages =
+        attachment_stages::AttachmentStages::new(workspace, operations.input_payload_capacity());
     let mut capture_sync = capture_sync::CaptureSync::new(
         native.handle(),
         operations.input_ordering(),
@@ -79,13 +84,18 @@ pub async fn run(
         initial_key,
         stop,
         &mut capture_sync,
-        &mut operations,
+        (&mut operations, &mut stages),
     )
     .await;
-    let (capture_cleanup, operation_cleanup, cleanup) =
-        tokio::join!(capture_sync.finish(), operations.finish(), native.finish());
+    let (capture_cleanup, operation_cleanup, staging_cleanup, cleanup) = tokio::join!(
+        capture_sync.finish(),
+        operations.finish(),
+        stages.finish(),
+        native.finish()
+    );
     let primary = crate::completion::complete(primary, capture_cleanup);
     let primary = crate::completion::complete(primary, operation_cleanup);
+    let primary = crate::completion::complete(primary, staging_cleanup);
     match (primary, cleanup) {
         (Err(primary), Err(cleanup)) => Err(ConnectorCleanupFailure { primary, cleanup }.into()),
         (Err(primary), Ok(_)) => Err(primary),
@@ -120,8 +130,12 @@ async fn reconnect(
     initial_key: BearerSecret,
     stop: CancellationToken,
     capture_sync: &mut capture_sync::CaptureSync,
-    operations: &mut operations::Operations,
+    workers: (
+        &mut operations::Operations,
+        &mut attachment_stages::AttachmentStages,
+    ),
 ) -> Result<(), AppError> {
+    let (operations, stages) = workers;
     let channel = endpoint(endpoint_url)?.connect_lazy();
     // Long tool streams must not occupy the Control/auth channel's eight slots.
     let tools_channel = endpoint(endpoint_url)?
@@ -148,9 +162,12 @@ async fn reconnect(
             &mut key,
             &mut proactive,
             &stop,
-            (capture_sync, operations),
+            (capture_sync, operations, stages),
         )
         .await;
+        // The process retains in-flight writes until completion, but this
+        // stream no longer owns or may use its staged paths.
+        stages.withdraw();
         if let Err(error) = outcome
             && (error.downcast_ref::<tokio::task::JoinError>().is_some()
                 || error.downcast_ref::<Status>().is_some_and(|e| {
@@ -186,10 +203,14 @@ async fn connected(
     key: &mut BearerSecret,
     proactive: &mut tokio::time::Instant,
     stop: &CancellationToken,
-    workers: (&mut capture_sync::CaptureSync, &mut operations::Operations),
+    workers: (
+        &mut capture_sync::CaptureSync,
+        &mut operations::Operations,
+        &mut attachment_stages::AttachmentStages,
+    ),
 ) -> Result<(), AppError> {
     let (channel, tools_channel) = channels;
-    let (capture_sync, operations) = workers;
+    let (capture_sync, operations, stages) = workers;
     let (sender, receiver) = mpsc::channel(8);
     sender
         .send(wire::ConnectorFrame {
@@ -245,6 +266,7 @@ async fn connected(
         tokio::select! {
             _=stop.cancelled()=>return Ok(()),
             _=capture_tick.tick()=>{
+                stages.sweep().await?;
                 capture_sync.schedule(channel.clone(),chapchoo_protocol::conversations::CaptureSource {
                     session_id:session.into(),control_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone(),
                 },key,continuation_route.route())?;
@@ -270,12 +292,34 @@ async fn connected(
                     Some(wire::control_frame::Payload::Heartbeat(heartbeat)) if heartbeat.connection_id==connected.connection_id=>last_heartbeat=tokio::time::Instant::now(),
                     Some(wire::control_frame::Payload::Connector(command))=>{
                         if command.remaining_ms==0||command.identity.as_ref().is_none_or(|id|id.connection_id!=connected.connection_id){continue;}
+                        let command_window=Duration::from_millis(u64::from(command.remaining_ms.min(10_000)));
+                        let command_deadline=tokio::time::Instant::now()+command_window;
                         let mut check=request(wire::ConnectorCommandCheck{source:Some(wire::ConnectorConnectionCheck{session_id:session.into(),instance_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone()}),command:Some(command.clone())},key)?;
-                        check.set_timeout(Duration::from_millis(u64::from(command.remaining_ms.min(10_000))));
+                        check.set_timeout(command_window);
                         if authentication.check_command(check).await.is_err(){continue;}
                         let context=command.computer.ok_or("Connector Computer context is missing")?;
+                        let source=chapchoo_protocol::conversations::CaptureSource {
+                            session_id:session.into(),control_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone(),
+                        };
+                        let mut staged_attachments=None;
                         let admitted=match command.operation {
                             Some(wire::connector_command::Operation::Observe(_))=>None,
+                            Some(wire::connector_command::Operation::StageAttachments(stage))=>Some(stages.admit(
+                                command.identity.as_ref(),stage,source,key,channel.clone(),
+                                (&context.execution_id,Duration::from_millis(u64::from(connected.validity_ms)),continuation_route.route()),
+                            )?),
+                            Some(wire::connector_command::Operation::ObserveStagedAttachments(observation))=>{
+                                staged_attachments=stages.observe(&observation,&source,(&context.execution_id,&continuation_route.route()));
+                                None
+                            },
+                            // Native file dispatch stays disabled until the
+                            // exact staged originals can be retained and reported.
+                            Some(wire::connector_command::Operation::ForwardStagedAttachments(forward))=>{
+                                if let Some(call)=command.identity.as_ref() {
+                                    stages.prepare_forward(forward,&source,(call,&context.execution_id,command_deadline,&continuation_route.route()),channel.clone(),key)?;
+                                }
+                                Some(false)
+                            },
                             Some(wire::connector_command::Operation::Stop(stop_command))=>{
                                 let mut client=chapchoo_protocol::conversations::connector_capture_client::ConnectorCaptureClient::new(channel.clone())
                                     .max_decoding_message_size(64*1024).max_encoding_message_size(64*1024);
@@ -293,9 +337,9 @@ async fn connected(
                             },key)?),
                             None=>continue,
                         };
-                        sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Result(wire::ConnectorResult{identity:command.identity,execution_id:context.execution_id,ready:true,admitted}))})?;
+                        sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Result(wire::ConnectorResult{identity:command.identity,execution_id:context.execution_id,ready:true,admitted,staged_attachments}))})?;
                     }
-                    Some(wire::control_frame::Payload::Cancel(_))=>{},
+                    Some(wire::control_frame::Payload::Cancel(cancel))=>stages.cancel_call(cancel.identity.as_ref()),
                     _=>return Err("Unexpected Connector frame".into()),
                 }
             }

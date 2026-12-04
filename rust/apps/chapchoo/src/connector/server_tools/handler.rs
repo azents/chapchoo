@@ -8,30 +8,30 @@ use rmcp::{
     },
     service::{NotificationContext, RequestContext},
 };
-use std::{
-    borrow::Cow,
-    collections::HashMap,
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use std::{borrow::Cow, collections::HashMap, sync::atomic::Ordering, time::Duration};
 use tokio::sync::oneshot;
 
 #[derive(Default)]
 pub(super) struct Cancel {
-    sent: AtomicBool,
+    sent: Mutex<bool>,
     changed: Notify,
 }
 impl Cancel {
-    fn notify(&self) {
-        self.sent.store(true, Ordering::Release);
+    pub(super) fn notify(&self) {
+        *lock(&self.sent) = true;
         self.changed.notify_waiters();
+    }
+    #[allow(dead_code, reason = "Used by the gated attachment dispatch path")]
+    pub(super) fn before_cancel<T>(&self, emit: impl FnOnce() -> T) -> Option<T> {
+        let sent = lock(&self.sent);
+        (!*sent).then(emit)
     }
     pub(super) async fn cancelled(&self) {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            if self.sent.load(Ordering::Acquire) {
+            if *lock(&self.sent) {
                 return;
             }
             changed.await;

@@ -1,0 +1,229 @@
+//! Private bounded binary ingress, never a Send or a Computer operation.
+use crate::{ingress::actor, status::status};
+use chapchoo_protocol::conversations::{
+    self as wire,
+    chat_attachment_upload_server::{ChatAttachmentUpload, ChatAttachmentUploadServer},
+    chat_upload_frame::Part,
+};
+use chapchoo_service::{
+    AttachmentByteStore, AttachmentUploadError, ChatUploadScope, FilesystemUploadError,
+    S3UploadError,
+};
+use prost::bytes::Bytes;
+use std::{
+    io,
+    num::NonZeroUsize,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context, Poll},
+    time::Duration,
+};
+use tokio::{sync::Semaphore, time::timeout};
+use tokio_stream::Stream;
+use tokio_util::io::StreamReader;
+use tonic::{Request, Response, Status, Streaming};
+
+const MAX_MESSAGE: usize = 64 * 1024;
+const MAX_CONTENT: usize = 32 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct ChatAttachmentUploadServices {
+    bytes: AttachmentByteStore,
+    admission: Arc<AtomicBool>,
+    sessions: Arc<Semaphore>,
+    deadline: Duration,
+}
+impl ChatAttachmentUploadServices {
+    pub fn new(
+        bytes: AttachmentByteStore,
+        admission: Arc<AtomicBool>,
+        sessions: NonZeroUsize,
+        deadline: Duration,
+    ) -> Self {
+        Self {
+            bytes,
+            admission,
+            sessions: Arc::new(Semaphore::new(sessions.get())),
+            deadline,
+        }
+    }
+    pub fn server(&self) -> ChatAttachmentUploadServer<Self> {
+        ChatAttachmentUploadServer::new(self.clone())
+            .max_decoding_message_size(MAX_MESSAGE)
+            .max_encoding_message_size(MAX_MESSAGE)
+    }
+}
+
+#[tonic::async_trait]
+impl ChatAttachmentUpload for ChatAttachmentUploadServices {
+    async fn upload(
+        &self,
+        request: Request<Streaming<wire::ChatUploadFrame>>,
+    ) -> Result<Response<wire::ChatUploadReceipt>, Status> {
+        if !self.admission.load(Ordering::Acquire) {
+            return Err(Status::unavailable("Client admission is closed"));
+        }
+        let credential = actor(&request)?;
+        let _permit = self
+            .sessions
+            .try_acquire()
+            .map_err(|_| Status::resource_exhausted("Attachment ingress is busy"))?;
+        let mut stream = request.into_inner();
+        timeout(self.deadline, async {
+            let header = match stream.message().await?.and_then(|frame| frame.part) {
+                Some(Part::Header(header)) => header,
+                _ => return Err(Status::invalid_argument("Upload header must come first")),
+            };
+            if !self.admission.load(Ordering::Acquire) {
+                return Err(Status::unavailable("Client admission is closed"));
+            }
+            let scope = ChatUploadScope {
+                agent_id: &header.agent_id,
+                conversation_id: &header.conversation_id,
+            };
+            let body = StreamReader::new(UploadFrames::new(stream));
+            let result = self
+                .bytes
+                .upload(
+                    &credential,
+                    &scope,
+                    &header.display_name,
+                    header.declared_bytes,
+                    body,
+                )
+                .await
+                .map_err(upload_error)?;
+            Ok(Response::new(wire::ChatUploadReceipt {
+                upload_id: result.upload_id,
+            }))
+        })
+        .await
+        .map_err(|_| Status::deadline_exceeded("Attachment upload timed out"))?
+    }
+}
+
+/// Each poll advances at most one data frame; no detached producer or
+/// unbounded channel. EOF is positive only after the explicit terminal.
+pub(crate) struct UploadFrames<S> {
+    stream: S,
+    terminal: bool,
+    finished: bool,
+}
+impl<S> UploadFrames<S> {
+    pub(crate) fn new(stream: S) -> Self {
+        Self {
+            stream,
+            terminal: false,
+            finished: false,
+        }
+    }
+}
+impl<S: Stream<Item = Result<wire::ChatUploadFrame, Status>> + Unpin> Stream for UploadFrames<S> {
+    type Item = io::Result<Bytes>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.finished {
+            return Poll::Ready(None);
+        }
+        // At most a terminal and the following EOF/frame are needed here.
+        loop {
+            let value = match Pin::new(&mut self.stream).poll_next(cx) {
+                Poll::Ready(value) => value,
+                Poll::Pending => return Poll::Pending,
+            };
+            match value {
+                Some(Ok(frame)) if !self.terminal => match frame.part {
+                    Some(Part::Content(bytes))
+                        if !bytes.is_empty() && bytes.len() <= MAX_CONTENT =>
+                    {
+                        return Poll::Ready(Some(Ok(bytes.into())));
+                    }
+                    Some(Part::Complete(())) => self.terminal = true,
+                    _ => break,
+                },
+                None if self.terminal => {
+                    self.finished = true;
+                    return Poll::Ready(None);
+                }
+                _ => break,
+            }
+        }
+        self.finished = true;
+        Poll::Ready(Some(Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Incomplete or malformed attachment upload",
+        ))))
+    }
+}
+
+fn upload_error(error: AttachmentUploadError) -> Status {
+    use AttachmentUploadError::{Filesystem, Hosted};
+    match error {
+        Filesystem(FilesystemUploadError::Metadata(error))
+        | Hosted(S3UploadError::Metadata(error)) => status(error.into()),
+        Filesystem(FilesystemUploadError::TooLarge) | Hosted(S3UploadError::TooLarge) => {
+            Status::resource_exhausted("Attachment byte limit exceeded")
+        }
+        Filesystem(FilesystemUploadError::Busy) | Hosted(S3UploadError::Busy) => {
+            Status::resource_exhausted("Attachment storage is busy")
+        }
+        Filesystem(FilesystemUploadError::Deadline) | Hosted(S3UploadError::Deadline) => {
+            Status::deadline_exceeded("Attachment upload timed out")
+        }
+        Filesystem(FilesystemUploadError::LengthMismatch)
+        | Hosted(S3UploadError::LengthMismatch) => {
+            Status::invalid_argument("Attachment length differs from declared length")
+        }
+        Filesystem(FilesystemUploadError::Io(error)) | Hosted(S3UploadError::Stream(error))
+            if error.kind() == io::ErrorKind::InvalidData =>
+        {
+            Status::invalid_argument("Malformed attachment upload")
+        }
+        _ => Status::unavailable("Attachment write not confirmed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    async fn read(parts: Vec<Part>) -> io::Result<Vec<u8>> {
+        let frames = parts
+            .into_iter()
+            .map(|part| Ok(wire::ChatUploadFrame { part: Some(part) }));
+        let mut reader = StreamReader::new(UploadFrames {
+            stream: tokio_stream::iter(frames),
+            terminal: false,
+            finished: false,
+        });
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        Ok(bytes)
+    }
+
+    #[tokio::test]
+    async fn only_exact_terminal_then_eof_exposes_end_of_body() -> io::Result<()> {
+        let data = || Part::Content(b"body".to_vec());
+        assert_eq!(read(vec![data(), Part::Complete(())]).await?, b"body");
+        assert!(read(vec![data()]).await.is_err());
+        assert!(read(vec![Part::Complete(()), data()]).await.is_err());
+        assert!(
+            read(vec![Part::Complete(()), Part::Complete(())])
+                .await
+                .is_err()
+        );
+        assert!(
+            read(vec![
+                Part::Content(vec![0; MAX_CONTENT + 1]),
+                Part::Complete(())
+            ])
+            .await
+            .is_err()
+        );
+        Ok(())
+    }
+}

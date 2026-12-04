@@ -10,7 +10,7 @@ pub struct ConversationInputAnchor {
     pub accepted_at: i64,
     pub request_id: String,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RetryConversationInput {
     pub agent_id: String,
     pub conversation_id: String,
@@ -32,7 +32,7 @@ safe_debug!(
     RetryConversationInput,
     RetainedConversationInput
 );
-fn matches(
+pub(super) fn matches(
     row: &ConversationRow,
     scope: &ConversationInputScope<'_>,
     agent: EntityId,
@@ -82,6 +82,8 @@ impl Store {
         struct Replacement {
             #[diesel(sql_type=Nullable<IdentitySql>)]
             replaces_input_id: Option<EntityId>,
+            #[diesel(sql_type=Nullable<Text>)]
+            attachment_retry_of_request: Option<String>,
         }
         operation!(self, |connection, dialect| {
             let owner = owned_agent!(connection, dialect, actor, agent, now);
@@ -105,13 +107,18 @@ impl Store {
             .optional()?;
             if let Some(previous) = previous {
                 let replacement = diesel::sql_query(dialect.query(
-                    "SELECT replaces_input_id FROM conversation_inputs WHERE conversation_id=? AND request_id=?",
+                    "SELECT replaces_input_id,attachment_retry_of_request FROM conversation_inputs WHERE conversation_id=? AND request_id=?",
                 ))
                 .bind::<IdentitySql, _>(conversation)
                 .bind::<Text, _>(&draft.request_id)
                 .get_result::<Replacement>(connection)
                 .await?;
-                if replacement.replaces_input_id != Some(original) {
+                if replacement.replaces_input_id != Some(original)
+                    || replacement
+                        .attachment_retry_of_request
+                        .as_deref()
+                        .is_some_and(|request| request != draft.original_request_id)
+                {
                     return Err(StoreError::Conflict);
                 }
                 let previous = previous.receipt()?;
@@ -133,7 +140,10 @@ impl Store {
             .await
             .optional()?
             .ok_or(StoreError::NotFound)?;
-            if !failure.failed {
+            // Attachment retry must rebind the full set, never retry its text alone.
+            if !failure.failed
+                || !super::attachments::input_uploads!(connection, dialect, original).is_empty()
+            {
                 return Err(StoreError::InvalidTransition);
             }
             let old = diesel::sql_query(
@@ -317,20 +327,54 @@ impl Store {
             id: EntityId,
             #[diesel(sql_type=diesel::sql_types::Bool)]
             failed: bool,
+            #[diesel(sql_type=Nullable<BigInt>)]
+            attachment_non_delivery_at: Option<i64>,
         }
         operation!(self, |connection, dialect| {
             let _ = owned_agent!(connection, dialect, actor, agent, now);
             let row = conversation!(connection, dialect, conversation);
             matches(&row, scope, agent)?;
-            let input = diesel::sql_query(dialect.query("SELECT id,(queue_state='ERROR') AS failed FROM conversation_inputs WHERE conversation_id=? AND request_id=?"))
-                .bind::<IdentitySql,_>(conversation).bind::<Text,_>(request)
-                .get_result::<FailedInput>(connection).await.optional()?;
+            const INPUT: &str = "SELECT id,(queue_state='ERROR') AS failed,attachment_non_delivery_at FROM conversation_inputs WHERE conversation_id=? AND request_id=?";
+            let sql = match dialect {
+                Dialect::Postgres => format!("{INPUT} FOR UPDATE"),
+                Dialect::Sqlite => INPUT.to_owned(),
+            };
+            let input = diesel::sql_query(dialect.query(&sql))
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<Text, _>(request)
+                .get_result::<FailedInput>(connection)
+                .await
+                .optional()?;
             let Some(input) = input else {
                 // Exact deletion response recovery performs no new effect.
                 return Ok(());
             };
             if !input.failed {
                 return Err(StoreError::InvalidTransition);
+            }
+            if !super::attachments::input_uploads!(connection, dialect, input.id).is_empty() {
+                let now = crate::directory::database_now!(connection, dialect);
+                let _ = crate::models::authenticate!(connection, dialect, actor, now);
+                #[derive(diesel::QueryableByName)]
+                struct Grant {
+                    #[diesel(sql_type=diesel::sql_types::Bool)]
+                    sealed: bool,
+                }
+                let grant = diesel::sql_query(dialect.query(
+                    "SELECT EXISTS(SELECT 1 FROM conversation_input_delivery WHERE operation_id=?) AS sealed",
+                ))
+                .bind::<IdentitySql,_>(input.id)
+                .get_result::<Grant>(connection)
+                .await?;
+                // An attempt error, expired claim, or missing acknowledgement
+                // cannot retire attached bytes while an effect is possible.
+                if grant.sealed
+                    || !input
+                        .attachment_non_delivery_at
+                        .is_some_and(|confirmed| confirmed <= now)
+                {
+                    return Err(StoreError::InvalidTransition);
+                }
             }
             diesel::sql_query(dialect.query("DELETE FROM conversation_inputs WHERE id=?"))
                 .bind::<IdentitySql, _>(input.id)

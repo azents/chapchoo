@@ -1,0 +1,1498 @@
+use super::*;
+use chapchoo_persistence::{
+    AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, ChatUploadScope,
+    ConversationDeliveryTarget, ConversationInputAdmission, ConversationInputOutcome,
+    ConversationInputScope, ConversationOperationForwarding, PendingS3Write, PickedUpOriginal,
+    QueuedAttachmentPreparation, StagedAttachment, VerifiedPendingBytes,
+};
+
+async fn exercise(
+    store: &Store,
+    fixture_sql: impl AsyncFn(&str) -> Result<(), TestError>,
+) -> Result<(), TestError> {
+    let f = fixture(store).await?;
+    let actor = f.owner.digest();
+    let baseline = store
+        .accept_conversation_input(
+            &actor,
+            &AcceptConversationInput {
+                agent_id: f.agent.id.clone(),
+                conversation_id: None,
+                request_id: "seed-chat".to_owned(),
+                target: ConversationTarget::NotStarted,
+                text: ConversationText::parse("Fixture text".to_owned())?,
+            },
+            f.now,
+        )
+        .await?;
+    let scope = ChatUploadScope {
+        agent_id: &f.agent.id,
+        conversation_id: &baseline.conversation_id,
+    };
+    let queue_scope = ConversationInputScope {
+        agent_id: scope.agent_id,
+        conversation_id: scope.conversation_id,
+        target: &ConversationTarget::NotStarted,
+    };
+    let before = store
+        .conversation_inputs(&actor, &queue_scope, None, 25, f.now)
+        .await?;
+    assert_eq!(before.len(), 1);
+    assert!(matches!(
+        store
+            .reserve_pending_chat_upload(&f.other.digest(), &scope, "private.txt")
+            .await,
+        Err(StoreError::NotFound)
+    ));
+
+    let reservation = store
+        .reserve_pending_chat_upload(&actor, &scope, "private.txt")
+        .await?;
+    let verified = VerifiedPendingBytes {
+        size_bytes: 9,
+        sha256: [11; 32],
+    };
+    let interrupted = store
+        .reserve_pending_chat_upload(&actor, &scope, "interrupted.txt")
+        .await?;
+    for _ in 0..2 {
+        store
+            .abandon_unfinished_filesystem_upload(&interrupted)
+            .await?;
+    }
+    assert!(matches!(
+        store
+            .check_pending_chat_write(&actor, &scope, &interrupted)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store
+            .finalize_pending_chat_upload(&actor, &scope, &interrupted, &verified)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    let retirements = store.chat_object_retirements(25).await?;
+    assert_eq!(retirements.len(), 1);
+    assert_eq!(retirements[0].object_key(), interrupted.object_key());
+    // Fixture has no external bytes or writer for this reservation.
+    store
+        .acknowledge_chat_object_retirement(&retirements[0])
+        .await?;
+    assert!(matches!(
+        store
+            .finalize_pending_chat_upload(&f.other.digest(), &scope, &reservation, &verified)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    let upload = store
+        .finalize_pending_chat_upload(&actor, &scope, &reservation, &verified)
+        .await?;
+    store
+        .abandon_unfinished_filesystem_upload(&reservation)
+        .await?;
+    assert!(store.chat_object_retirements(25).await?.is_empty());
+    let recovered = store
+        .finalize_pending_chat_upload(&actor, &scope, &reservation, &verified)
+        .await?;
+    assert_eq!(upload.upload_id, recovered.upload_id);
+    assert_ne!(upload.upload_id, reservation.object_key());
+    assert_eq!(upload.completed_at, recovered.completed_at);
+    assert!(matches!(
+        store
+            .finalize_pending_chat_upload(
+                &actor,
+                &scope,
+                &reservation,
+                &VerifiedPendingBytes {
+                    size_bytes: 10,
+                    ..verified
+                },
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    let after = store
+        .conversation_inputs(&actor, &queue_scope, None, 25, f.now)
+        .await?;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].reference.id, baseline.id);
+
+    let intake = std::time::Duration::from_secs(60);
+    let unwritten = store
+        .reserve_pending_s3_upload(&actor, &scope, "hosted-before-write.txt", intake)
+        .await?;
+    assert!(matches!(
+        store
+            .advance_pending_s3_write(&unwritten, None, &PendingS3Write::PutMayRun)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    store.abandon_unissued_s3_upload(&unwritten).await?;
+    assert!(matches!(
+        store
+            .advance_pending_s3_write(
+                &unwritten,
+                Some(&PendingS3Write::Reserved),
+                &PendingS3Write::PutMayRun
+            )
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    let retired = store.chat_object_retirements(25).await?;
+    assert_eq!(retired.len(), 1);
+    assert_eq!(retired[0].object_key(), unwritten.object_key());
+    assert!(matches!(
+        retired[0].s3_write(),
+        Some(PendingS3Write::Reserved)
+    ));
+    store
+        .acknowledge_chat_object_retirement(&retired[0])
+        .await?;
+    let aged = store
+        .reserve_pending_s3_upload(&actor, &scope, "hosted-expired-pregrant.txt", intake)
+        .await?;
+    assert_eq!(store.expire_unissued_s3_uploads(10).await?, 0);
+    fixture_sql("UPDATE chat_attachment_objects SET write_started_at=1,s3_issue_before=2 WHERE attachment_id IN (SELECT id FROM chat_attachments WHERE display_name='hosted-expired-pregrant.txt')").await?;
+    assert!(matches!(
+        store
+            .advance_pending_s3_write(
+                &aged,
+                Some(&PendingS3Write::Reserved),
+                &PendingS3Write::PutMayRun
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert_eq!(store.expire_unissued_s3_uploads(10).await?, 1);
+    assert_eq!(store.expire_unissued_s3_uploads(10).await?, 0);
+    let retired = store.chat_object_retirements(25).await?;
+    assert_eq!(retired.len(), 1);
+    assert_eq!(retired[0].object_key(), aged.object_key());
+    assert!(matches!(
+        retired[0].s3_write(),
+        Some(PendingS3Write::Reserved)
+    ));
+    store
+        .acknowledge_chat_object_retirement(&retired[0])
+        .await?;
+
+    let mut uploads = vec![upload.upload_id];
+    for name in ["second.txt", "age-for-expiry.txt"] {
+        let reservation = if name == "second.txt" {
+            store
+                .reserve_pending_s3_upload(&actor, &scope, name, intake)
+                .await?
+        } else {
+            store
+                .reserve_pending_chat_upload(&actor, &scope, name)
+                .await?
+        };
+        if name == "second.txt" {
+            let put = PendingS3Write::PutMayRun;
+            store
+                .advance_pending_s3_write(&reservation, Some(&PendingS3Write::Reserved), &put)
+                .await?;
+            assert_eq!(store.expire_unissued_s3_uploads(10).await?, 0);
+            store.abandon_unissued_s3_upload(&reservation).await?;
+            store
+                .abandon_unfinished_filesystem_upload(&reservation)
+                .await?;
+            assert!(store.chat_object_retirements(25).await?.is_empty());
+            assert!(matches!(
+                store
+                    .finalize_pending_chat_upload(&actor, &scope, &reservation, &verified)
+                    .await,
+                Err(StoreError::InvalidTransition)
+            ));
+            assert!(matches!(
+                store
+                    .advance_pending_s3_write(&reservation, Some(&PendingS3Write::Reserved), &put)
+                    .await,
+                Err(StoreError::Conflict)
+            ));
+            store
+                .advance_pending_s3_write(
+                    &reservation,
+                    Some(&put),
+                    &PendingS3Write::Published {
+                        version_id: Some("fixture-version".to_owned()),
+                    },
+                )
+                .await?;
+        }
+        uploads.push(
+            store
+                .finalize_pending_chat_upload(&actor, &scope, &reservation, &verified)
+                .await?
+                .upload_id,
+        );
+    }
+    fixture_sql(AGE_FIXTURE).await?;
+    let send = AcceptConversationInput {
+        agent_id: f.agent.id.clone(),
+        conversation_id: Some(baseline.conversation_id.clone()),
+        request_id: "attachment-send".to_owned(),
+        target: ConversationTarget::NotStarted,
+        text: ConversationText::parse("Keep the entire set".to_owned())?,
+    };
+    // Partner remains unbound when the other upload is ineligible.
+    assert!(matches!(
+        store
+            .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(store.expire_completed_chat_uploads(10).await?, 1);
+    assert!(matches!(
+        store
+            .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(
+        store
+            .conversation_input_reference(
+                &actor,
+                scope.agent_id,
+                scope.conversation_id,
+                &send.request_id,
+                f.now
+            )
+            .await?
+            .is_none()
+    );
+    uploads.pop();
+    let old_limits = store.admin_attachment_limits(&actor, f.now).await?;
+    let one = std::num::NonZeroU64::new(1).ok_or("Expected fixture count")?;
+    store
+        .update_attachment_limits(
+            &actor,
+            chapchoo_domain::AttachmentLimits {
+                count: one,
+                ..old_limits
+            },
+            f.now,
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
+            .await,
+        Err(StoreError::AttachmentLimit(
+            chapchoo_domain::AttachmentLimitExceeded::Count
+        ))
+    ));
+    store
+        .update_attachment_limits(&actor, old_limits, f.now)
+        .await?;
+    let oversized = AcceptConversationInput {
+        agent_id: send.agent_id.clone(),
+        conversation_id: send.conversation_id.clone(),
+        request_id: send.request_id.clone(),
+        target: send.target.clone(),
+        text: ConversationText::parse(
+            "\"".repeat(chapchoo_domain::MAX_NATIVE_INPUT_FRAME_BYTES / 2),
+        )?,
+    };
+    assert!(matches!(
+        store
+            .admit_conversation_input_with_uploads(&actor, &oversized, &uploads, f.now)
+            .await,
+        Err(StoreError::InvalidInput)
+    ));
+    assert!(
+        store
+            .conversation_input_reference(
+                &actor,
+                scope.agent_id,
+                scope.conversation_id,
+                &send.request_id,
+                f.now,
+            )
+            .await?
+            .is_none()
+    );
+    let accepted = store
+        .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
+        .await?;
+    assert!(matches!(accepted, ConversationInputAdmission::Accepted(_)));
+    let recovered = store
+        .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
+        .await?;
+    assert!(matches!(recovered, ConversationInputAdmission::Existing(_)));
+    let accepted = accepted.into_receipt();
+    assert_eq!(accepted.id, recovered.into_receipt().id);
+    uploads.reverse();
+    assert!(matches!(
+        store
+            .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        store.admit_conversation_input(&actor, &send, f.now).await,
+        Err(StoreError::Conflict)
+    ));
+    fixture_sql(PICKUP_READY_FIXTURE).await?;
+    let claim = f
+        .claim(store, &accepted.conversation_id, &accepted.id)
+        .await?;
+    let target = ConversationDeliveryTarget {
+        snapshot: snapshot("attachment-snapshot")?,
+        native_session: NativeConversationId::parse("attachment-native".to_owned())?,
+    };
+    let operation = ConversationOperationForwarding {
+        agent_id: &f.agent.id,
+        conversation_id: &accepted.conversation_id,
+        operation_id: &accepted.id,
+        target: &target,
+    };
+    let pickup = AttachmentPickup {
+        operation: &operation,
+        claim_id: &claim,
+    };
+    let computer = ComputerRequest {
+        computer_id: &f.agent.computer.id,
+        request_id: &f.agent.computer.current_request_id,
+    };
+    let stage = chapchoo_persistence::QueuedConversationCommand::StageAttachments(
+        ConversationOperationForwarding { ..operation },
+    );
+    let authority = chapchoo_persistence::ConversationInputAuthority {
+        agent_id: f.agent.id.clone(),
+        conversation_id: accepted.conversation_id.clone(),
+        input_id: accepted.id.clone(),
+        claim_id: claim.clone(),
+    };
+    store
+        .queued_connector_delivery_snapshot(&authority, computer, &f.execution, &stage)
+        .await?;
+    let key = f.connector.digest();
+    let source = f.source(&key);
+    let wrong_key = BearerSecret::generate()?.digest();
+    assert!(matches!(
+        store
+            .connector_attachment_manifest(&f.source(&wrong_key), &pickup)
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
+    let manifest = store
+        .connector_attachment_manifest(&source, &pickup)
+        .await?;
+    assert_eq!(manifest.len(), 2);
+    let mut staged: Vec<_> = manifest
+        .into_iter()
+        .map(|member| StagedAttachment {
+            attachment_id: member.attachment_id,
+            size_bytes: member.size_bytes,
+            sha256: member.sha256,
+        })
+        .collect();
+    assert_eq!(staged[0].attachment_id, uploads[1]);
+    assert_eq!(staged[1].attachment_id, uploads[0]);
+    assert!(matches!(
+        store
+            .verify_connector_attachment_pickup(&source, &pickup, &staged[..1])
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    staged.reverse();
+    assert!(matches!(
+        store
+            .verify_connector_attachment_pickup(&source, &pickup, &staged)
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    staged.reverse();
+    let evidence = store
+        .verify_connector_attachment_pickup(&source, &pickup, &staged)
+        .await?;
+    let route = store
+        .resolve_connector_route(&f.agent.computer.id)
+        .await?
+        .ok_or("Missing route")?;
+    let observed = store
+        .verify_queued_attachment_observation(
+            &authority,
+            &route,
+            &f.execution,
+            &operation,
+            "observed-stage",
+            &staged,
+        )
+        .await?;
+    assert!(observed.binds(
+        &operation,
+        &claim,
+        &f.execution,
+        &f.session,
+        &route.component
+    ));
+    assert!(matches!(
+        store
+            .verify_queued_attachment_observation(
+                &authority,
+                &route,
+                &f.execution,
+                &operation,
+                "observed-stage",
+                &staged[..1],
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        store
+            .queued_begin_conversation_input_forwarding(&authority, &route, &operation)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(evidence.binds(
+        &operation,
+        &claim,
+        &f.execution,
+        &f.session,
+        &route.component
+    ));
+    assert!(!evidence.binds(
+        &operation,
+        &baseline.id,
+        &f.execution,
+        &f.session,
+        &route.component
+    ));
+    assert!(!evidence.binds(
+        &operation,
+        &claim,
+        &f.execution,
+        "obsolete-session",
+        &route.component
+    ));
+    let replacement = store
+        .prepare_connector_connection(&f.session, &key, &f.control)
+        .await?;
+    let replacement_route = store
+        .admit_connector_connection(
+            &f.session,
+            &key,
+            replacement.expected.as_ref(),
+            &replacement.owner,
+            DirectoryPolicy::default(),
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .verify_queued_attachment_observation(
+                &authority,
+                &route,
+                &f.execution,
+                &operation,
+                "observed-stage",
+                &staged
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(!evidence.binds(
+        &operation,
+        &claim,
+        &f.execution,
+        &f.session,
+        &replacement_route
+    ));
+    assert!(matches!(
+        store.connector_attachment_manifest(&source, &pickup).await,
+        Err(StoreError::Unauthenticated)
+    ));
+    let source = ConnectorSource {
+        connection_id: &replacement.owner.connection_id,
+        ..source
+    };
+    store
+        .verify_connector_attachment_pickup(&source, &pickup, &staged)
+        .await?;
+    store
+        .release_conversation_input_claim(&accepted.conversation_id, &accepted.id, &claim, false)
+        .await?;
+    let reclaimed = store
+        .claim_conversation_input(
+            &chapchoo_persistence::ConversationInputCandidate {
+                id: accepted.id.clone(),
+                conversation_id: accepted.conversation_id.clone(),
+                agent_id: f.agent.id.clone(),
+            },
+            DirectoryPolicy::default(),
+        )
+        .await?
+        .ok_or("Expected replacement claim")?;
+    assert_ne!(reclaimed.claim_id, claim);
+    let current_route = store
+        .resolve_connector_route(&f.agent.computer.id)
+        .await?
+        .ok_or("Missing replacement route")?;
+    assert!(matches!(
+        store
+            .verify_queued_attachment_observation(
+                &authority,
+                &current_route,
+                &f.execution,
+                &operation,
+                "observed-stage",
+                &staged
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .queued_connector_delivery_snapshot(&authority, computer, &f.execution, &stage)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let authority = chapchoo_persistence::ConversationInputAuthority {
+        claim_id: reclaimed.claim_id.clone(),
+        ..authority
+    };
+    assert!(matches!(
+        store
+            .verify_connector_attachment_pickup(&source, &pickup, &staged)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let pickup = AttachmentPickup {
+        operation: &operation,
+        claim_id: &reclaimed.claim_id,
+    };
+    store
+        .verify_connector_attachment_pickup(&source, &pickup, &staged)
+        .await?;
+    fixture_sql(REVOKE_SUBMITTER_FIXTURE).await?;
+    assert!(matches!(
+        store.connector_attachment_manifest(&source, &pickup).await,
+        Err(StoreError::Unauthenticated)
+    ));
+    assert!(matches!(
+        store
+            .verify_connector_attachment_pickup(&source, &pickup, &staged)
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
+    fixture_sql(RESTORE_SUBMITTER_FIXTURE).await?;
+
+    // A legacy result must not give a file input a receipt or retire its bytes,
+    // even with a matching delivery row and a live route.
+    fixture_sql(POSSIBLE_PICKUP_FIXTURE).await?;
+    assert!(matches!(
+        store
+            .queued_connector_delivery_snapshot(&authority, computer, &f.execution, &stage)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .complete_conversation_input_forwarding(
+                &source,
+                &operation,
+                &ConversationInputOutcome::Steered,
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    store
+        .fail_conversation_input(scope.conversation_id, &accepted.id)
+        .await?;
+    let failed_scope = ConversationInputScope {
+        target: &ConversationTarget::Snapshot(target.snapshot.clone()),
+        ..queue_scope
+    };
+    let retirement_count = store.chat_object_retirements(25).await?.len();
+    for remove_delivery in [false, true] {
+        if remove_delivery {
+            fixture_sql(REMOVE_POSSIBLE_PICKUP_FIXTURE).await?;
+        }
+        assert!(matches!(
+            store
+                .delete_failed_conversation_input(&actor, &failed_scope, &send.request_id, f.now)
+                .await,
+            Err(StoreError::InvalidTransition)
+        ));
+        assert_eq!(
+            store.chat_object_retirements(25).await?.len(),
+            retirement_count
+        );
+    }
+    fixture_sql(
+        "UPDATE conversation_inputs SET queue_state='PENDING' WHERE request_id='attachment-send'",
+    )
+    .await?;
+    store
+        .verify_connector_attachment_pickup(&source, &pickup, &staged)
+        .await?;
+
+    // Use the ordinary preparation and native/source acknowledgements before
+    // asking the Store to grant forwarding for the measured set.
+    fixture_sql("UPDATE conversations SET source_state='NOT_STARTED',source_snapshot=NULL,native_session_id=NULL").await?;
+    let setup = chapchoo_persistence::ConversationInputPreparation {
+        agent_id: operation.agent_id,
+        conversation_id: operation.conversation_id,
+        operation_id: operation.operation_id,
+    };
+    store
+        .queued_begin_conversation_input_preparation(&authority, &current_route, &setup)
+        .await?;
+    let instructions =
+        chapchoo_domain::ProjectInstructions::new(vec![chapchoo_domain::InstructionSource {
+            kind: chapchoo_domain::InstructionSourceKind::Product,
+            text: "Preserve user files.".into(),
+        }])?;
+    store
+        .seal_queued_project_instructions(
+            &authority,
+            &current_route,
+            &setup,
+            &instructions,
+            br#"{"tools":[]}"#,
+        )
+        .await?;
+    store
+        .complete_conversation_input_preparation(
+            &source,
+            &setup,
+            &chapchoo_persistence::ConversationPreparationOutcome::SessionReady(target.clone()),
+        )
+        .await?;
+    store
+        .bind_conversation_source(
+            &source,
+            &SourceBinding {
+                conversation_id: accepted.conversation_id.clone(),
+                expected_previous: None,
+                snapshot: target.snapshot.clone(),
+                native_session: target.native_session.clone(),
+            },
+        )
+        .await?;
+    store
+        .complete_conversation_source(&source, &accepted.conversation_id, &target.snapshot, None)
+        .await?;
+    let stage = "staging-fixture";
+    assert!(matches!(
+        store.queued_attachment_preparation(&authority, &current_route, &operation, computer.request_id).await?,
+        QueuedAttachmentPreparation::Stage { computer_id, execution_id }
+            if computer_id == computer.computer_id && execution_id == f.execution
+    ));
+    assert!(matches!(
+        store
+            .queued_attachment_preparation(
+                &authority,
+                &current_route,
+                &operation,
+                "changed-request"
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    let proof = store
+        .verify_queued_attachment_observation(
+            &authority,
+            &current_route,
+            &f.execution,
+            &operation,
+            stage,
+            &staged,
+        )
+        .await?;
+    let forwarding = AttachmentForwardingStage {
+        call_id: stage,
+        verification: &proof,
+        measured: &staged,
+    };
+    assert!(matches!(
+        store
+            .queued_begin_attachment_forwarding(
+                &authority,
+                &current_route,
+                &operation,
+                &AttachmentForwardingStage {
+                    call_id: "other-stage",
+                    ..forwarding
+                },
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        store
+            .queued_begin_attachment_forwarding(
+                &authority,
+                &current_route,
+                &operation,
+                &AttachmentForwardingStage {
+                    measured: &staged[..1],
+                    ..forwarding
+                }
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        store
+            .queued_begin_attachment_forwarding(
+                &authority,
+                &current_route,
+                &operation,
+                &AttachmentForwardingStage {
+                    verification: &evidence,
+                    ..forwarding
+                }
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        store
+            .queued_begin_attachment_forwarding(&authority, &current_route, &operation, &forwarding)
+            .await?,
+        chapchoo_persistence::ConversationForwardingAdmission::Granted(_)
+    ));
+    assert!(matches!(
+        store
+            .queued_attachment_preparation(
+                &authority,
+                &current_route,
+                &operation,
+                computer.request_id
+            )
+            .await?,
+        QueuedAttachmentPreparation::AlreadyAttempted
+    ));
+    assert!(matches!(
+        store
+            .queued_begin_attachment_forwarding(&authority, &current_route, &operation, &forwarding)
+            .await?,
+        chapchoo_persistence::ConversationForwardingAdmission::Existing(_)
+    ));
+    assert!(matches!(
+        store.connector_input_chunk(&source, &operation, 0).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let text_command =
+        chapchoo_persistence::QueuedConversationCommand::Input(ConversationOperationForwarding {
+            ..operation
+        });
+    assert!(matches!(
+        store
+            .queued_connector_delivery_snapshot(&authority, computer, &f.execution, &text_command)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    use chapchoo_persistence::QueuedConversationCommand::ForwardAttachments;
+    store
+        .queued_connector_delivery_snapshot(
+            &authority,
+            computer,
+            &f.execution,
+            &ForwardAttachments {
+                draft: ConversationOperationForwarding { ..operation },
+                stage_call_id: stage,
+                route: &current_route,
+            },
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .queued_connector_delivery_snapshot(
+                &authority,
+                computer,
+                &f.execution,
+                &ForwardAttachments {
+                    draft: ConversationOperationForwarding { ..operation },
+                    stage_call_id: "different-stage",
+                    route: &current_route,
+                }
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .queued_connector_delivery_snapshot(
+                &authority,
+                computer,
+                &f.execution,
+                &ForwardAttachments {
+                    draft: ConversationOperationForwarding { ..operation },
+                    stage_call_id: stage,
+                    route: &route,
+                }
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    let body = store
+        .connector_staged_input_chunk(&source, &pickup, stage, 0)
+        .await?;
+    assert_eq!(body.bytes, b"Keep the entire set");
+    let terminal = store
+        .connector_staged_input_chunk(&source, &pickup, stage, body.total_bytes)
+        .await?;
+    assert_eq!(terminal.offset, body.total_bytes);
+    assert!(terminal.bytes.is_empty());
+    assert!(matches!(
+        store
+            .connector_staged_input_chunk(&source, &pickup, "different-stage", 0)
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        store
+            .connector_staged_input_chunk(
+                &source,
+                &AttachmentPickup {
+                    claim_id: &claim,
+                    ..pickup
+                },
+                stage,
+                0,
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .connector_staged_input_chunk(&f.source(source.credential), &pickup, stage, 0)
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
+    fixture_sql(REVOKE_SUBMITTER_FIXTURE).await?;
+    assert!(matches!(
+        store
+            .connector_staged_input_chunk(&source, &pickup, stage, body.total_bytes)
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
+    fixture_sql(RESTORE_SUBMITTER_FIXTURE).await?;
+    let originals = [
+        PickedUpOriginal {
+            attachment_id: &staged[0].attachment_id,
+            path: "/fixture/0",
+            identity_kind: "fixture-only",
+            volume_identity: b"volume",
+            file_identity: b"first",
+        },
+        PickedUpOriginal {
+            attachment_id: &staged[1].attachment_id,
+            path: "/fixture/1",
+            identity_kind: "fixture-only",
+            volume_identity: b"volume",
+            file_identity: b"second",
+        },
+    ];
+    let report = AttachmentPickupCompletion {
+        claim_id: pickup.claim_id,
+        stage_call_id: stage,
+        inserted_native_message_id: Some("native-message"),
+        originals: &originals,
+    };
+    assert!(matches!(
+        store
+            .complete_attachment_pickup(
+                &source,
+                &operation,
+                &AttachmentPickupCompletion {
+                    originals: &originals[..1],
+                    ..report
+                }
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        store
+            .complete_attachment_pickup(
+                &source,
+                &operation,
+                &AttachmentPickupCompletion {
+                    stage_call_id: "obsolete-stage",
+                    ..report
+                }
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    let before = store.chat_object_retirements(25).await?.len();
+    fixture_sql(
+        "CREATE UNIQUE INDEX fixture_reject_same_file ON chat_attachment_originals(file_identity)",
+    )
+    .await?;
+    let duplicate = [
+        PickedUpOriginal { ..originals[0] },
+        PickedUpOriginal {
+            file_identity: originals[0].file_identity,
+            ..originals[1]
+        },
+    ];
+    assert!(
+        store
+            .complete_attachment_pickup(
+                &source,
+                &operation,
+                &AttachmentPickupCompletion {
+                    originals: &duplicate,
+                    ..report
+                }
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(store.chat_object_retirements(25).await?.len(), before);
+    fixture_sql("DROP INDEX fixture_reject_same_file").await?;
+    assert!(matches!(
+        store
+            .fail_conversation_input_attempt(&source, &operation)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .conversation_input_queue_state(operation.conversation_id, operation.operation_id)
+            .await?,
+        chapchoo_persistence::ConversationInputQueueState::Pending
+    ));
+    for _ in 0..2 {
+        assert_eq!(
+            store
+                .complete_attachment_pickup(&source, &operation, &report)
+                .await?,
+            chapchoo_persistence::ConversationInputReportAcknowledgement::Recorded
+        );
+    }
+    assert_eq!(store.chat_object_retirements(25).await?.len(), before + 2);
+    assert!(matches!(
+        store
+            .complete_conversation_input_forwarding(
+                &source,
+                &operation,
+                &chapchoo_persistence::ConversationInputOutcome::Steered,
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .complete_attachment_pickup(
+                &source,
+                &operation,
+                &AttachmentPickupCompletion {
+                    inserted_native_message_id: None,
+                    ..report
+                }
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    let recovered = store
+        .conversation_input_reference(
+            &actor,
+            scope.agent_id,
+            scope.conversation_id,
+            &send.request_id,
+            f.now,
+        )
+        .await?
+        .ok_or("Expected retained receipt reference")?;
+    assert_eq!(recovered.id, accepted.id);
+    assert_eq!(recovered.accepted_at, accepted.accepted_at);
+    assert!(matches!(
+        store
+            .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    uploads.reverse();
+    let recovered = store
+        .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
+        .await?;
+    assert!(matches!(recovered, ConversationInputAdmission::Existing(_)));
+    assert_eq!(recovered.into_receipt().id, accepted.id);
+
+    let reservation = store
+        .reserve_pending_chat_upload(&actor, &scope, "before-native.txt")
+        .await
+        .map_err(|error| format!("Reserve before-native fixture: {error:?}"))?;
+    let completed = store
+        .finalize_pending_chat_upload(&actor, &scope, &reservation, &verified)
+        .await?;
+    let rejected = store
+        .admit_conversation_input_with_uploads(
+            &actor,
+            &AcceptConversationInput {
+                request_id: "attachment-before-native".into(),
+                target: ConversationTarget::Snapshot(target.snapshot.clone()),
+                ..send
+            },
+            std::slice::from_ref(&completed.upload_id),
+            f.now,
+        )
+        .await
+        .map_err(|error| format!("Admit before-native input: {error:?}"))?
+        .into_receipt();
+    let prepare = chapchoo_persistence::ConversationInputPreparation {
+        agent_id: scope.agent_id,
+        conversation_id: scope.conversation_id,
+        operation_id: &rejected.id,
+    };
+    let claim = f
+        .claim(store, scope.conversation_id, &rejected.id)
+        .await
+        .map_err(|error| format!("Claim before-native input: {error}"))?;
+    store
+        .begin_conversation_input_preparation(&actor, &current_route, &prepare, f.now, &claim)
+        .await
+        .map_err(|error| format!("Begin before-native preparation: {error:?}"))?;
+    let retry = chapchoo_persistence::RetryConversationInput {
+        agent_id: scope.agent_id.into(),
+        conversation_id: scope.conversation_id.into(),
+        target: ConversationTarget::Snapshot(target.snapshot.clone()),
+        original_input_id: rejected.id.clone(),
+        original_request_id: rejected.request_id,
+        request_id: "retry-before-native".into(),
+    };
+    assert!(matches!(
+        store.plan_attachment_retry(&actor, &retry).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(
+        store
+            .reject_unsealed_preparation(&current_route, &prepare)
+            .await
+            .map_err(|error| format!("Reject unsealed preparation: {error:?}"))?
+    );
+    assert!(
+        !store
+            .reject_unsealed_preparation(&current_route, &prepare)
+            .await?
+    );
+    fixture_sql(
+        "CREATE TEMP TABLE fixture_assert_non_delivery (verified INTEGER NOT NULL CHECK(verified=1));
+         INSERT INTO fixture_assert_non_delivery SELECT CASE WHEN count(*)=1 THEN 1 ELSE 0 END
+         FROM conversation_inputs WHERE request_id='attachment-before-native'
+         AND queue_state='ERROR' AND attachment_non_delivery_at>=accepted_at;",
+    )
+    .await?;
+    assert!(matches!(
+        store.plan_attachment_retry(&f.other.digest(), &retry).await,
+        Err(StoreError::NotFound)
+    ));
+    let plan = store.plan_attachment_retry(&actor, &retry).await?;
+    assert_eq!(plan.members().len(), 1);
+    let member = &plan.members()[0];
+    assert_eq!(member.attachment_id, completed.upload_id);
+    assert_eq!(member.object_key(), reservation.object_key());
+    assert_eq!(member.sha256, verified.sha256);
+    assert!(plan.expires_at() > rejected.accepted_at);
+    assert_eq!(store.expire_failed_attachment_bytes(10).await?, 0);
+    let measured = [StagedAttachment {
+        attachment_id: member.attachment_id.clone(),
+        size_bytes: member.size_bytes,
+        sha256: member.sha256,
+    }];
+    assert!(matches!(
+        store.commit_attachment_retry(&actor, &plan, &[]).await,
+        Err(StoreError::Conflict)
+    ));
+    fixture_sql(
+        "INSERT INTO chat_attachment_objects(object_id,attachment_id,namespace,write_started_at,completed_at,size_bytes,sha256)
+         SELECT i.id,a.id,'PREVIEW',o.write_started_at,o.completed_at,o.size_bytes,o.sha256
+         FROM conversation_inputs i JOIN chat_attachments a ON a.input_id=i.id
+         JOIN chat_attachment_objects o ON o.attachment_id=a.id AND o.namespace='PENDING'
+         WHERE i.request_id='attachment-before-native';
+         UPDATE conversation_inputs SET accepted_at=0,attachment_non_delivery_at=1
+         WHERE request_id='attachment-before-native';",
+    )
+    .await?;
+    assert!(matches!(
+        store.plan_attachment_retry(&actor, &retry).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(store.expire_failed_attachment_bytes(10).await?, 1);
+    assert_eq!(store.expire_failed_attachment_bytes(10).await?, 0);
+    assert!(matches!(
+        store
+            .commit_attachment_retry(&actor, &plan, &measured)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let new_retirements = store.chat_object_retirements(25).await?;
+    assert_eq!(new_retirements.len(), before + 3);
+    assert!(
+        new_retirements
+            .iter()
+            .any(|object| object.object_key() == member.object_key())
+    );
+    fixture_sql(
+        "CREATE TEMP TABLE fixture_assert_preserved (verified INTEGER NOT NULL CHECK(verified=1));
+         INSERT INTO fixture_assert_preserved SELECT CASE WHEN count(*)=1 THEN 1 ELSE 0 END
+         FROM conversation_inputs i JOIN chat_attachments a ON a.input_id=i.id
+         JOIN chat_attachment_objects o ON o.attachment_id=a.id AND o.namespace='PREVIEW'
+         WHERE i.request_id='attachment-before-native' AND i.queue_state='ERROR'
+         AND a.display_name='before-native.txt' AND a.ordinal=0;",
+    )
+    .await?;
+    let mut same_set = Vec::new();
+    for name in ["retry-second.txt", "retry-first.txt"] {
+        let reservation = store
+            .reserve_pending_chat_upload(&actor, &scope, name)
+            .await?;
+        same_set.push(
+            store
+                .finalize_pending_chat_upload(&actor, &scope, &reservation, &verified)
+                .await?
+                .upload_id,
+        );
+    }
+    let original = store
+        .admit_conversation_input_with_uploads(
+            &actor,
+            &AcceptConversationInput {
+                agent_id: scope.agent_id.into(),
+                conversation_id: Some(scope.conversation_id.into()),
+                request_id: "attachment-rebind-original".into(),
+                target: retry.target.clone(),
+                text: ConversationText::parse("Keep my exact retry body".into())?,
+            },
+            &same_set,
+            f.now,
+        )
+        .await?
+        .into_receipt();
+    let before_replacement = chapchoo_persistence::ConversationInputPreparation {
+        operation_id: &original.id,
+        ..prepare
+    };
+    let claim = f.claim(store, scope.conversation_id, &original.id).await?;
+    store
+        .begin_conversation_input_preparation(
+            &actor,
+            &current_route,
+            &before_replacement,
+            f.now,
+            &claim,
+        )
+        .await?;
+    assert!(
+        store
+            .reject_unsealed_preparation(&current_route, &before_replacement)
+            .await?
+    );
+    let retry_request = chapchoo_persistence::RetryConversationInput {
+        request_id: "attachment-rebind-replacement".into(),
+        original_request_id: original.request_id.clone(),
+        original_input_id: original.id.clone(),
+        ..retry
+    };
+    let plan = store.plan_attachment_retry(&actor, &retry_request).await?;
+    assert_eq!(
+        plan.members()
+            .iter()
+            .map(|member| &member.attachment_id)
+            .collect::<Vec<_>>(),
+        same_set.iter().collect::<Vec<_>>()
+    );
+    let mut measured = plan
+        .members()
+        .iter()
+        .rev()
+        .map(|member| StagedAttachment {
+            attachment_id: member.attachment_id.clone(),
+            size_bytes: member.size_bytes,
+            sha256: member.sha256,
+        })
+        .collect::<Vec<_>>();
+    assert!(matches!(
+        store
+            .commit_attachment_retry(&actor, &plan, &measured)
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    measured.reverse();
+    let replacement = store
+        .commit_attachment_retry(&actor, &plan, &measured)
+        .await?;
+    assert!(matches!(
+        replacement,
+        ConversationInputAdmission::Accepted(_)
+    ));
+    let replacement = replacement.into_receipt();
+    assert_ne!(replacement.id, original.id);
+    assert_eq!(replacement.text, original.text);
+    let repeated = store.commit_attachment_retry(&actor, &plan, &[]).await?;
+    assert!(matches!(repeated, ConversationInputAdmission::Existing(_)));
+    assert_eq!(repeated.into_receipt().id, replacement.id);
+    let recovered = store
+        .recover_attachment_retry(&actor, &retry_request)
+        .await?
+        .ok_or("Expected retained attachment Retry")?;
+    assert_eq!(recovered.id, replacement.id);
+    assert_eq!(recovered.accepted_at, replacement.accepted_at);
+    let mismatched = chapchoo_persistence::RetryConversationInput {
+        original_request_id: "mistaken-original-request".into(),
+        ..retry_request.clone()
+    };
+    assert!(matches!(
+        store.recover_attachment_retry(&actor, &mismatched).await,
+        Err(StoreError::Conflict)
+    ));
+    assert_eq!(
+        store.chat_object_retirements(25).await?.len(),
+        new_retirements.len()
+    );
+    fixture_sql(
+        "CREATE TEMP TABLE fixture_assert_rebound (verified INTEGER NOT NULL CHECK(verified=1));
+         INSERT INTO fixture_assert_rebound
+         SELECT CASE WHEN count(*)=2 THEN 1 ELSE 0 END
+         FROM conversation_inputs i JOIN chat_attachments a ON a.input_id=i.id
+         JOIN chat_attachment_objects o ON o.attachment_id=a.id AND o.namespace='PENDING'
+         WHERE i.request_id='attachment-rebind-replacement' AND i.queue_state='PENDING'
+         AND ((a.ordinal=0 AND a.display_name='retry-second.txt') OR (a.ordinal=1 AND a.display_name='retry-first.txt'));
+         INSERT INTO fixture_assert_rebound
+         SELECT CASE WHEN count(*)=0 THEN 1 ELSE 0 END
+         FROM conversation_inputs WHERE request_id='attachment-rebind-original';",
+    ).await?;
+    let retry_claim = f
+        .claim(store, scope.conversation_id, &replacement.id)
+        .await?;
+    let retry_authority = chapchoo_persistence::ConversationInputAuthority {
+        agent_id: scope.agent_id.into(),
+        conversation_id: scope.conversation_id.into(),
+        input_id: replacement.id.clone(),
+        claim_id: retry_claim.clone(),
+    };
+    let retry_prepare = chapchoo_persistence::ConversationInputPreparation {
+        operation_id: &replacement.id,
+        ..prepare
+    };
+    store
+        .queued_begin_conversation_input_preparation(
+            &retry_authority,
+            &current_route,
+            &retry_prepare,
+        )
+        .await?;
+    store
+        .seal_queued_project_instructions(
+            &retry_authority,
+            &current_route,
+            &retry_prepare,
+            &instructions,
+            br#"{"tools":[]}"#,
+        )
+        .await?;
+    store
+        .complete_conversation_input_preparation(
+            &source,
+            &retry_prepare,
+            &chapchoo_persistence::ConversationPreparationOutcome::SessionReady(target.clone()),
+        )
+        .await?;
+    let retry_operation = ConversationOperationForwarding {
+        operation_id: &replacement.id,
+        ..operation
+    };
+    let retry_stage = "retry-stage-fixture";
+    let proof = store
+        .verify_queued_attachment_observation(
+            &retry_authority,
+            &current_route,
+            &f.execution,
+            &retry_operation,
+            retry_stage,
+            &measured,
+        )
+        .await?;
+    let grant = store
+        .queued_begin_attachment_forwarding(
+            &retry_authority,
+            &current_route,
+            &retry_operation,
+            &AttachmentForwardingStage {
+                call_id: retry_stage,
+                verification: &proof,
+                measured: &measured,
+            },
+        )
+        .await?;
+    assert!(matches!(
+        grant,
+        chapchoo_persistence::ConversationForwardingAdmission::Granted(_)
+    ));
+    let retry_originals = [
+        PickedUpOriginal {
+            attachment_id: &measured[0].attachment_id,
+            path: "/fixture/retry/0",
+            file_identity: b"retry-first",
+            ..originals[0]
+        },
+        PickedUpOriginal {
+            attachment_id: &measured[1].attachment_id,
+            path: "/fixture/retry/1",
+            file_identity: b"retry-second",
+            ..originals[1]
+        },
+    ];
+    store
+        .complete_attachment_pickup(
+            &source,
+            &retry_operation,
+            &AttachmentPickupCompletion {
+                claim_id: &retry_claim,
+                stage_call_id: retry_stage,
+                inserted_native_message_id: Some("native-retry-message"),
+                originals: &retry_originals,
+            },
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .conversation_input_queue_state(scope.conversation_id, &replacement.id)
+            .await?,
+        chapchoo_persistence::ConversationInputQueueState::Absent
+    ));
+    let after_receipt = store
+        .recover_attachment_retry(&actor, &retry_request)
+        .await?
+        .ok_or("Expected Retry recovery after pickup")?;
+    assert_eq!(after_receipt.id, replacement.id);
+    assert_eq!(after_receipt.text, replacement.text);
+    assert_eq!(after_receipt.accepted_at, replacement.accepted_at);
+    assert!(matches!(
+        store.recover_attachment_retry(&actor, &mismatched).await,
+        Err(StoreError::Conflict)
+    ));
+    assert_eq!(
+        store.chat_object_retirements(25).await?.len(),
+        new_retirements.len() + 2
+    );
+    // Expiration kept the preview while the failed message still owned it.
+    // Explicit removal retires it, but cannot retire a newer receipt's data.
+    let old_preview_key = format!(
+        "CB{}",
+        rejected
+            .id
+            .strip_prefix("CO")
+            .ok_or("Expected fixture operation identifier")?
+    );
+    for _ in 0..2 {
+        store
+            .delete_failed_conversation_input(
+                &actor,
+                &failed_scope,
+                "attachment-before-native",
+                f.now,
+            )
+            .await?;
+    }
+    let retired = store.chat_object_retirements(25).await?;
+    assert_eq!(retired.len(), new_retirements.len() + 3);
+    let preview = retired
+        .iter()
+        .find(|object| object.object_key() == old_preview_key)
+        .ok_or("Expected retirement for removed preview owner")?;
+    assert_eq!(
+        preview.namespace(),
+        chapchoo_persistence::ChatObjectNamespace::Preview
+    );
+    let taken = store.take_chat_retirement_batch(1).await?;
+    assert_eq!(taken.len(), 1);
+    let later = store.take_chat_retirement_batch(25).await?;
+    assert_eq!(later.len(), retired.len() - 1);
+    assert!(
+        !later
+            .iter()
+            .any(|item| item.object_key() == taken[0].object_key())
+    );
+    assert!(store.take_chat_retirement_batch(25).await?.is_empty());
+    assert_eq!(
+        store.chat_object_retirements(25).await?.len(),
+        retired.len()
+    );
+    // Simulate elapsed backoff without making the test depend on wall time.
+    fixture_sql("UPDATE chat_attachment_retirements SET retire_not_before=0").await?;
+    assert_eq!(
+        store.take_chat_retirement_batch(25).await?.len(),
+        retired.len()
+    );
+    assert!(
+        store
+            .recover_attachment_retry(&actor, &retry_request)
+            .await?
+            .is_some()
+    );
+    Ok(())
+}
+
+const AGE_FIXTURE: &str = "UPDATE chat_attachment_objects SET write_started_at=0,completed_at=0 WHERE attachment_id IN (SELECT id FROM chat_attachments WHERE display_name='age-for-expiry.txt')";
+const PICKUP_READY_FIXTURE: &str = "
+    DELETE FROM conversation_inputs WHERE request_id='seed-chat';
+    UPDATE conversations SET source_state='READY',source_snapshot='attachment-snapshot',native_session_id='attachment-native'
+    WHERE id IN (SELECT conversation_id FROM conversation_inputs WHERE request_id='attachment-send');";
+const REVOKE_SUBMITTER_FIXTURE: &str = "UPDATE auth_sessions SET revoked_at=created_at WHERE id IN (SELECT submitting_session_id FROM conversation_inputs WHERE request_id='attachment-send')";
+const RESTORE_SUBMITTER_FIXTURE: &str = "UPDATE auth_sessions SET revoked_at=NULL WHERE id IN (SELECT submitting_session_id FROM conversation_inputs WHERE request_id='attachment-send')";
+const POSSIBLE_PICKUP_FIXTURE: &str = "
+    INSERT INTO conversation_input_delivery(operation_id,execution_id,source_snapshot,native_session_id,delivery_state)
+    SELECT i.id,pc.current_execution_id,c.source_snapshot,c.native_session_id,'POSSIBLE'
+    FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id
+    JOIN agents a ON a.id=c.agent_id JOIN computers pc ON pc.id=a.computer_id
+    WHERE i.request_id='attachment-send';";
+const REMOVE_POSSIBLE_PICKUP_FIXTURE: &str = "DELETE FROM conversation_input_delivery WHERE operation_id IN (SELECT id FROM conversation_inputs WHERE request_id='attachment-send')";
+
+#[test]
+fn sqlite_pending_upload_is_private_and_does_not_enqueue() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("uploads.sqlite");
+    let cipher = cipher()?;
+    prepare_sqlite(&path, &cipher)?;
+    tokio::runtime::Runtime::new()?.block_on(async {
+        let store = Store::connect_sqlite(path.clone(), cipher).await?;
+        exercise(&store, async move |sql| {
+            diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?
+                .batch_execute(sql)?;
+            Ok(())
+        })
+        .await
+    })
+}
+
+#[test]
+fn postgres_pending_upload_is_private_and_does_not_enqueue() -> Result<(), TestError> {
+    let _lock = POSTGRES_CONVERSATION_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
+    let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
+    let mut control = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
+    let schema = format!("attachment_uploads_{}", std::process::id());
+    control.batch_execute(&format!("CREATE SCHEMA {schema}"))?;
+    let separator = if base.contains('?') { '&' } else { '?' };
+    let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
+    let result = (|| -> Result<(), TestError> {
+        let cipher = cipher()?;
+        prepare_postgres(&url, &cipher)?;
+        tokio::runtime::Runtime::new()?.block_on(async {
+            let store = Store::connect_postgres(url.clone(), cipher).await?;
+            exercise(&store, async move |sql: &str| {
+                let url = url.clone();
+                let sql = sql.to_owned();
+                tokio::task::spawn_blocking(move || -> Result<(), TestError> {
+                    AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?
+                        .batch_execute(&sql)?;
+                    Ok(())
+                })
+                .await?
+            })
+            .await
+        })
+    })();
+    let cleanup = control.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"));
+    support::combine(result, cleanup.map_err(Into::into)).map(|_| ())
+}

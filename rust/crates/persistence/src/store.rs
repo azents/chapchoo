@@ -52,6 +52,8 @@ pub enum StoreError {
     InvalidTransition,
     #[error("Invalid input")]
     InvalidInput,
+    #[error(transparent)]
+    AttachmentLimit(#[from] chapchoo_domain::AttachmentLimitExceeded),
     #[error("Invalid or unusable proof")]
     InvalidProof,
     #[error("Email does not match the proof recipient")]

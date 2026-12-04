@@ -9,6 +9,7 @@ mod observations;
 mod setup;
 mod stops;
 use crate::{
+    ConnectorAttachmentServices,
     ingress::{actor, id},
     status::status,
 };
@@ -18,11 +19,14 @@ use chapchoo_domain::{
 };
 use chapchoo_protocol::conversations::{
     self as wire,
+    connector_attachment_pickup_server::{
+        ConnectorAttachmentPickup, ConnectorAttachmentPickupServer,
+    },
     connector_capture_server::{ConnectorCapture, ConnectorCaptureServer},
 };
 use chapchoo_service::{
-    ConnectorSource, ConversationService, ConversationSummary, ExecutionAuthenticationService,
-    SourceBinding,
+    ConnectorAttachmentData, ConnectorSource, ConversationService, ConversationSummary,
+    ExecutionAuthenticationService, SourceBinding,
 };
 use std::{
     sync::{
@@ -39,6 +43,8 @@ pub struct ConversationCaptureServices {
     admission: Arc<AtomicBool>,
     assembly: Arc<assembly::Assembler>,
     authentication: Arc<ExecutionAuthenticationService>,
+    attachments: Option<ConnectorAttachmentServices>,
+    attachment_pickup: bool,
 }
 impl ConversationCaptureServices {
     pub fn new(
@@ -51,7 +57,36 @@ impl ConversationCaptureServices {
             admission,
             assembly: Arc::default(),
             authentication,
+            attachments: None,
+            attachment_pickup: false,
         }
+    }
+    /// Configure the companion byte plane only in compositions with an
+    /// attachment store. The optional service shares Control's drain gate.
+    pub fn with_attachment_data(mut self, data: ConnectorAttachmentData) -> Self {
+        self.attachments = Some(ConnectorAttachmentServices::new(
+            data,
+            self.admission.clone(),
+        ));
+        self
+    }
+    pub(crate) fn attachments(&self) -> Option<&ConnectorAttachmentServices> {
+        self.attachments.as_ref()
+    }
+    /// This does not enable device forwarding. Compose only with Connectors
+    /// qualified to retain and report the originals of a proven native pickup.
+    pub fn with_attachment_pickup(mut self) -> Self {
+        self.attachment_pickup = true;
+        self
+    }
+    pub fn attachment_pickup_server(
+        &self,
+    ) -> Option<ConnectorAttachmentPickupServer<AttachmentPickupServices>> {
+        self.attachment_pickup.then(|| {
+            ConnectorAttachmentPickupServer::new(AttachmentPickupServices(self.clone()))
+                .max_decoding_message_size(ATTACHMENT_PICKUP_REPORT_BYTES)
+                .max_encoding_message_size(64 * 1024)
+        })
     }
     pub fn server(&self) -> ConnectorCaptureServer<Self> {
         ConnectorCaptureServer::new(self.clone())
@@ -66,6 +101,23 @@ impl ConversationCaptureServices {
         }
     }
 }
+// Fewer than 586 members can fit the native admission estimate. Even with
+// current worst-case distinct paths and both identity tokens, 4 MiB suffices.
+pub const ATTACHMENT_PICKUP_REPORT_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct AttachmentPickupServices(ConversationCaptureServices);
+
+#[tonic::async_trait]
+impl ConnectorAttachmentPickup for AttachmentPickupServices {
+    async fn report_attachment_pickup(
+        &self,
+        request: Request<wire::AttachmentPickupReport>,
+    ) -> Result<Response<wire::InputReportAcknowledgement>, Status> {
+        input::report_attachment_pickup(&self.0, request).await
+    }
+}
+
 fn source<'a>(value: &'a wire::CaptureSource, credential: &'a SecretDigest) -> ConnectorSource<'a> {
     ConnectorSource {
         session_id: &value.session_id,
@@ -241,6 +293,12 @@ impl ConnectorCapture for ConversationCaptureServices {
         request: Request<wire::InputChunkRequest>,
     ) -> Result<Response<wire::InputChunk>, Status> {
         input::pull(self, request).await
+    }
+    async fn pull_staged_input(
+        &self,
+        request: Request<wire::StagedInputChunkRequest>,
+    ) -> Result<Response<wire::InputChunk>, Status> {
+        input::pull_staged(self, request).await
     }
     async fn report_input(
         &self,

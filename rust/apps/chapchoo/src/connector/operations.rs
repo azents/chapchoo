@@ -110,6 +110,9 @@ impl Operations {
     pub(super) fn model_reports(&self) -> super::models::Reports {
         self.models.clone()
     }
+    pub(super) fn input_payload_capacity(&self) -> Arc<Semaphore> {
+        self.payload.clone()
+    }
     pub(super) fn tool_route(
         &self,
         channel: Channel,

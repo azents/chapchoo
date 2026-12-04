@@ -149,6 +149,79 @@ struct TurnOptions<'a> {
     permissions: Option<permissions::Preset>,
 }
 
+const MAX_NATIVE_KEY_BYTES: usize = 256;
+const TURN_START: &str = "turn/start";
+const TURN_STEER: &str = "turn/steer";
+
+#[derive(Serialize)]
+struct TextPart<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    text: &'a str,
+}
+fn text_part(text: &str) -> [TextPart<'_>; 1] {
+    [TextPart { kind: "text", text }]
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Start<'a> {
+    thread_id: &'a str,
+    client_user_message_id: &'a str,
+    input: [TextPart<'a>; 1],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier_for_turn: Option<&'a str>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    permissions: Option<permissions::Preset>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Steer<'a> {
+    thread_id: &'a str,
+    expected_turn_id: &'a str,
+    client_user_message_id: &'a str,
+    input: [TextPart<'a>; 1],
+}
+
+/// Conservative preflight for both turn shapes. The writer still checks the
+/// exact encoded frame with live turn/model/permission values.
+pub fn check_codex_attachment_prompt_budget(
+    thread_id: &NativeConversationId,
+    prompt: &str,
+) -> Result<(), Error> {
+    let max_key = "\\".repeat(MAX_NATIVE_KEY_BYTES);
+    let marker = super::observations::token("insertion")?;
+    for mode in chapchoo_domain::ConversationPermissionMode::DEFAULT_ORDER {
+        wire::check_frame(wire::Request {
+            id: u64::MAX,
+            method: TURN_START,
+            params: Start {
+                thread_id: thread_id.as_str(),
+                client_user_message_id: &marker,
+                input: text_part(prompt),
+                model: Some(&max_key),
+                effort: Some(&max_key),
+                service_tier_for_turn: Some(service_tier(ConversationSpeed::Ultrafast)),
+                permissions: Some(mode.into()),
+            },
+        })?;
+    }
+    wire::check_frame(wire::Request {
+        id: u64::MAX,
+        method: TURN_STEER,
+        params: Steer {
+            thread_id: thread_id.as_str(),
+            expected_turn_id: &max_key,
+            client_user_message_id: &marker,
+            input: text_part(prompt),
+        },
+    })
+}
+
 const MAX_CANDIDATES: usize = 128;
 const MAX_OPTIONS: usize = 32;
 
@@ -230,7 +303,9 @@ fn validate_options(values: impl ExactSizeIterator<Item = String>) -> Result<Vec
 }
 
 fn valid_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= 256 && key.bytes().all(|byte| byte.is_ascii_graphic())
+    !key.is_empty()
+        && key.len() <= MAX_NATIVE_KEY_BYTES
+        && key.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 impl<'a> Thread<'a> {
@@ -334,13 +409,13 @@ impl<'a> Thread<'a> {
         }
         let (reply, receipt) = insertions.publish(Some(expected_turn), |marker| {
             self.link.enqueue(
-                "turn/steer",
-                json!({
-                    "threadId": self.id.as_str(),
-                    "expectedTurnId": expected_turn,
-                    "clientUserMessageId": marker,
-                    "input": [{"type": "text", "text": input.as_str()}],
-                }),
+                TURN_STEER,
+                Steer {
+                    thread_id: self.id.as_str(),
+                    expected_turn_id: expected_turn,
+                    client_user_message_id: marker,
+                    input: text_part(input.as_str()),
+                },
             )
         })?;
         Ok(attributed_insertion(reply, receipt, "/turnId"))
@@ -362,27 +437,12 @@ impl<'a> Thread<'a> {
         input: &ConversationText,
         options: TurnOptions<'_>,
     ) -> Result<Reply, Error> {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Start<'a> {
-            thread_id: &'a str,
-            client_user_message_id: &'a str,
-            input: [Value; 1],
-            #[serde(skip_serializing_if = "Option::is_none")]
-            model: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            effort: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            service_tier_for_turn: Option<&'a str>,
-            #[serde(flatten, skip_serializing_if = "Option::is_none")]
-            permissions: Option<permissions::Preset>,
-        }
         self.link.enqueue(
-            "turn/start",
+            TURN_START,
             Start {
                 thread_id: self.id.as_str(),
                 client_user_message_id: client_message_id,
-                input: [json!({"type": "text", "text": input.as_str()})],
+                input: text_part(input.as_str()),
                 model: options.model,
                 effort: options.effort,
                 service_tier_for_turn: options.tier,

@@ -229,6 +229,9 @@ async fn oauth(context: &capture::Context<'_>) -> Result<String, TestError> {
 pub(super) async fn exercise(
     context: &capture::Context<'_>,
     provider: &support::authentication::Provider,
+    storage: &chapchoo_service::FilesystemChatUploads,
+    app_data: &std::path::Path,
+    execution: &str,
 ) -> Result<(), TestError> {
     let mut client = Client::connect(context.endpoint.to_owned())
         .await?
@@ -543,5 +546,7 @@ pub(super) async fn exercise(
     assert!(!file.contains("fixture-refreshed-server-bundle"));
     acquire(&mut client, &oauth_target, context.key).await?;
     assert_eq!(provider.refreshes.load(Ordering::SeqCst), 1);
+    super::attachment_preview::exercise(context, storage, app_data, execution, &oauth_target)
+        .await?;
     Ok(())
 }

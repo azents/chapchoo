@@ -6,7 +6,7 @@ use diesel_async::RunQueryDsl;
 use std::num::NonZeroU64;
 
 #[derive(diesel::QueryableByName)]
-struct AttachmentLimitsRow {
+pub(crate) struct AttachmentLimitsRow {
     #[diesel(sql_type = BigInt)]
     file_bytes: i64,
     #[diesel(sql_type = BigInt)]
@@ -16,7 +16,7 @@ struct AttachmentLimitsRow {
 }
 
 impl AttachmentLimitsRow {
-    fn value(self) -> Result<AttachmentLimits, StoreError> {
+    pub(crate) fn value(self) -> Result<AttachmentLimits, StoreError> {
         fn positive(value: i64) -> Result<NonZeroU64, StoreError> {
             u64::try_from(value)
                 .ok()
@@ -30,6 +30,24 @@ impl AttachmentLimitsRow {
         })
     }
 }
+
+macro_rules! lock_attachment_limits {
+    ($connection:expr, $dialect:expr) => {{
+        let sql = match $dialect {
+            crate::store::Dialect::Postgres => {
+                "SELECT file_bytes,message_bytes,attachment_count FROM chat_attachment_limits WHERE singleton=1 FOR SHARE"
+            }
+            crate::store::Dialect::Sqlite => {
+                "SELECT file_bytes,message_bytes,attachment_count FROM chat_attachment_limits WHERE singleton=1"
+            }
+        };
+        diesel::sql_query(sql)
+            .get_result::<crate::attachment_limits::AttachmentLimitsRow>($connection)
+            .await?
+            .value()?
+    }};
+}
+pub(crate) use lock_attachment_limits;
 
 impl Store {
     pub async fn admin_attachment_limits(

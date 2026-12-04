@@ -221,6 +221,9 @@ impl NativeToolLifetime for Lifetime {
     ) {
         self.0.bind_external(target, preparation);
     }
+    fn bind_verified_target(&self, target: NativeTextTarget) {
+        self.0.state.ordering.bind_verified_target(target);
+    }
     fn quiescent(&self) -> bool {
         self.0.quiescent()
     }

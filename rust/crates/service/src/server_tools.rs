@@ -1,10 +1,14 @@
 //! Process-owned server tool calls, independent of native readiness and Control.
+mod attachment;
 mod backend;
 mod owner;
 #[cfg(test)]
 mod tests;
 
 use crate::{ConnectorSource, SecretDigest, ServiceError};
+pub use attachment::{
+    AgentAttachmentCall, AgentAttachmentCommit, AgentAttachmentLaunch, AgentPreviewIngress,
+};
 pub use backend::ConversationToolBackend;
 pub use owner::{ServerTools, ToolInvocation, ToolInvocationControl};
 use std::{

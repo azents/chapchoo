@@ -1,6 +1,9 @@
 //! Private conversation storage; no native effects or credential payloads belong here.
 
 mod answers;
+mod attachment_pickup;
+mod attachment_retry;
+mod attachments;
 pub(crate) mod authority;
 mod continuation;
 mod delivery;
@@ -53,12 +56,22 @@ pub use answers::{
     ConversationAnswerResult, ConversationAnswerValue, ConversationFormAnswer,
     ConversationLiveRequestReference, ConversationRequestKind, LiveConversationRequest,
 };
+pub use attachment_pickup::{
+    AttachmentPickup, PendingAttachment, QueuedAttachmentPreparation, StagedAttachment,
+    VerifiedAttachmentPickup,
+};
+pub use attachment_retry::{AttachmentRetryDisposition, AttachmentRetryPlan};
+pub use attachments::{
+    ChatObjectNamespace, ChatUploadScope, FinalizedPendingUpload, PendingS3Write,
+    ReservedPendingUpload, RetiredChatObject, VerifiedPendingBytes,
+};
 use authority::{connector, owned_agent};
 pub use continuation::{ConversationContinuationDecision, ConversationNormalEnding};
 pub use delivery::{
-    ConversationDeliveryTarget, ConversationForwardingAdmission, ConversationForwardingGrant,
-    ConversationInputChunk, ConversationInputDelivery, ConversationInputOutcome,
-    ConversationInputReportAcknowledgement, ConversationOperationForwarding,
+    AttachmentForwardingStage, AttachmentPickupCompletion, ConversationDeliveryTarget,
+    ConversationForwardingAdmission, ConversationForwardingGrant, ConversationInputChunk,
+    ConversationInputDelivery, ConversationInputOutcome, ConversationInputReportAcknowledgement,
+    ConversationOperationForwarding, PickedUpOriginal,
 };
 pub use external_mcp::{
     McpAppliedScope, McpExecutionScope, McpPreparationScope, McpRetainedSelection,
@@ -112,7 +125,11 @@ pub use stops::{
     ConversationStopState, ConversationWorkTarget,
 };
 pub use supply::{HarnessSupplyReceipt, HarnessSupplySelection, SaveHarnessSupply};
-pub use work::ConversationWorkSummary;
+pub use work::{
+    AgentAttachmentFile, AttachmentPublicationScope, ConversationWorkSummary, IssuedAgentS3Preview,
+    PreparedAgentAttachmentSend, ReservedAgentFilesystemPreview, ReservedAgentS3Preview,
+    SettledAgentS3Preview,
+};
 
 pub struct ConversationSummary {
     pub id: String,

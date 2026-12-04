@@ -35,6 +35,7 @@ use answers::AnswerRegistry;
 pub use answers::{NativeAnswerObservation, NativeAnswerOperation};
 mod activity;
 mod app_server;
+pub use app_server::check_codex_attachment_prompt_budget;
 mod chat_items;
 mod continuation_route;
 pub use continuation_route::{ContinuationRoute, ContinuationRouteLease};
@@ -65,7 +66,8 @@ pub use setup::{
 pub use stops::NativeStopObservation;
 use stops::StopRegistry;
 
-const MAX_LINE: usize = 16 * 1024 * 1024;
+pub use chapchoo_domain::MAX_NATIVE_INPUT_FRAME_BYTES;
+const MAX_LINE: usize = MAX_NATIVE_INPUT_FRAME_BYTES;
 const MAX_REQUESTS: usize = 32;
 type Recorder = Arc<dyn Fn(&str) -> Result<(), Error> + Send + Sync>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1424,13 +1426,11 @@ impl State {
         live.session = Some(session);
         let provision = live.tools.as_mut().ok_or(Error::NotAdmitted)?;
         let preparation = provision.external_preparation().cloned();
-        provision.bind_external(
-            NativeTextTarget {
-                snapshot,
-                native_session: id.clone(),
-            },
-            preparation.as_ref(),
-        );
+        let target = NativeTextTarget {
+            snapshot,
+            native_session: id.clone(),
+        };
+        provision.bind_external(target.clone(), preparation.as_ref());
         tokio::time::timeout_at(deadline, provision.verify())
             .await
             .map_err(|_| Error::ProtocolRejected {
@@ -1438,11 +1438,8 @@ impl State {
                 code: -32603,
             })?
             .map_err(Error::ToolsVerification)?;
-        self.live
-            .as_ref()
-            .ok_or(Error::Process)?
-            .observations
-            .enable_normal_endings()?;
+        live.observations.enable_normal_endings()?;
+        provision.bind_verified_target(target);
         Ok(id)
     }
     async fn respond(&self, response: InteractiveResponse) -> Result<(), Error> {

@@ -139,16 +139,26 @@ impl Store {
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
             }
-            diesel::sql_query(dialect.query(
+            let pending = diesel::sql_query(dialect.query(
                 "SELECT id,conversation_id,request_id,target_snapshot,accepted_at FROM conversation_inputs WHERE conversation_id=? AND request_id=?",
             ))
             .bind::<IdentitySql, _>(id)
             .bind::<Text, _>(request)
             .get_result::<InputReferenceRow>(connection)
             .await
-            .optional()?
-            .map(InputReferenceRow::reference)
-            .transpose()
+            .optional()?;
+            let retained = match pending {
+                Some(pending) => Some(pending),
+                None => diesel::sql_query(dialect.query(
+                    "SELECT m.source_input_id AS id,m.conversation_id,m.source_input_request_id AS request_id,r.target_snapshot,m.original_accepted_at AS accepted_at FROM conversation_messages m JOIN chat_attachment_input_receipts r ON r.message_id=m.id WHERE m.conversation_id=? AND m.source_input_request_id=? AND m.role='USER'",
+                ))
+                .bind::<IdentitySql, _>(id)
+                .bind::<Text, _>(request)
+                .get_result::<InputReferenceRow>(connection)
+                .await
+                .optional()?,
+            };
+            retained.map(InputReferenceRow::reference).transpose()
         })
     }
     /// Persist product acceptance only. No forwarding/native success is implied.
@@ -171,6 +181,18 @@ impl Store {
         draft: &AcceptConversationInput,
         now: i64,
     ) -> Result<ConversationInputAdmission, StoreError> {
+        self.admit_conversation_input_with_uploads(actor, draft, &[], now)
+            .await
+    }
+
+    /// Admit the text and complete ordered set through the same queue boundary.
+    pub async fn admit_conversation_input_with_uploads(
+        &self,
+        actor: &SecretDigest,
+        draft: &AcceptConversationInput,
+        upload_ids: &[String],
+        now: i64,
+    ) -> Result<ConversationInputAdmission, StoreError> {
         request_id(&draft.request_id)?;
         let agent = EntityId::from_dto(EntityKind::Agent, &draft.agent_id)?;
         let expected = draft
@@ -178,6 +200,10 @@ impl Store {
             .as_deref()
             .map(|id| EntityId::from_dto(EntityKind::Conversation, id))
             .transpose()?;
+        if !upload_ids.is_empty() && expected.is_none() {
+            return Err(StoreError::InvalidInput);
+        }
+        let uploads = super::attachments::parse_uploads(upload_ids)?;
         operation!(self, |connection, dialect| {
             let owner = owned_agent!(connection, dialect, actor, agent, now);
             let current = diesel::sql_query(dialect.query("SELECT c.* FROM conversations c JOIN agent_conversations a ON a.conversation_id=c.id AND a.agent_id=c.agent_id WHERE a.agent_id=?"))
@@ -216,11 +242,46 @@ impl Store {
             .await
             .optional()?;
             if let Some(previous) = previous {
+                let bound = super::attachments::input_uploads!(connection, dialect, previous.id);
                 let previous = previous.receipt()?;
-                if previous.target != draft.target || previous.text != draft.text {
+                if previous.target != draft.target
+                    || previous.text != draft.text
+                    || bound != uploads
+                {
                     return Err(StoreError::Conflict);
                 }
                 return Ok(ConversationInputAdmission::Existing(previous));
+            }
+            let retained = diesel::sql_query(dialect.query(
+                "SELECT m.source_input_id AS id,m.conversation_id,m.source_input_request_id AS request_id,r.target_snapshot,m.body AS submitted_text,m.original_accepted_at AS accepted_at FROM conversation_messages m JOIN chat_attachment_input_receipts r ON r.message_id=m.id WHERE m.conversation_id=? AND m.source_input_request_id=? AND m.role='USER'",
+            ))
+            .bind::<IdentitySql, _>(row.id)
+            .bind::<Text, _>(&draft.request_id)
+            .get_result::<InputRow>(connection)
+            .await
+            .optional()?;
+            if let Some(retained) = retained {
+                let bound = diesel::sql_query(dialect.query(
+                    "SELECT a.id FROM chat_attachments a JOIN conversation_messages m ON m.id=a.message_id WHERE a.conversation_id=? AND m.source_input_id=? ORDER BY a.ordinal",
+                ))
+                .bind::<IdentitySql, _>(row.id)
+                .bind::<IdentitySql, _>(retained.id)
+                .load::<super::attachments::BoundUpload>(connection)
+                .await?
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>();
+                let retained = retained.receipt()?;
+                if bound.is_empty() {
+                    return Err(StoreError::Integrity);
+                }
+                if retained.target != draft.target
+                    || retained.text != draft.text
+                    || bound != uploads
+                {
+                    return Err(StoreError::Conflict);
+                }
+                return Ok(ConversationInputAdmission::Existing(retained));
             }
             let source = row.source()?;
             let joins_startup = if draft.target.matches(&source)
@@ -279,6 +340,18 @@ impl Store {
             if expected.is_none() && draft.target != ConversationTarget::NotStarted {
                 return Err(StoreError::InvalidInput);
             }
+            let now = if uploads.is_empty() {
+                now
+            } else {
+                super::attachments::validate_input_uploads!(
+                    connection,
+                    dialect,
+                    actor,
+                    row.id,
+                    &uploads,
+                    draft.text.as_str()
+                )
+            };
             let id = EntityId::generate(now)?;
             super::waiting::insert_waiting_input!(
                 connection,
@@ -293,6 +366,21 @@ impl Store {
                 now,
                 None::<EntityId>
             );
+            for (ordinal, upload) in uploads.iter().enumerate() {
+                let ordinal = i64::try_from(ordinal).map_err(|_| StoreError::InvalidInput)?;
+                let changed = diesel::sql_query(dialect.query(
+                    "UPDATE chat_attachments SET input_id=?,ordinal=? WHERE id=? AND conversation_id=? AND input_id IS NULL AND message_id IS NULL",
+                ))
+                .bind::<IdentitySql, _>(id)
+                .bind::<BigInt, _>(ordinal)
+                .bind::<IdentitySql, _>(*upload)
+                .bind::<IdentitySql, _>(row.id)
+                .execute(connection)
+                .await?;
+                if changed != 1 {
+                    return Err(StoreError::Conflict);
+                }
+            }
             super::work::accept_reply_work!(connection, dialect, row.id, now);
             Ok(ConversationInputAdmission::Accepted(
                 ConversationInputReceipt {

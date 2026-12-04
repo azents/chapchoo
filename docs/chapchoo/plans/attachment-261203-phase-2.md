@@ -1,0 +1,47 @@
+---
+title: "Chat File Exchange Phase 2 Execution Plan"
+created: 2026-12-04
+tags: [conversation, attachments, computer]
+---
+
+## Phase Execution Plan
+
+- Phase: 2 — Submission and Computer exchange
+- Branch/base: `feat/chat-file-exchange-backend` → `feat/chat-file-exchange-foundation` (`c0d8780`)
+- PR boundary: implement backend ingress/store and atomic acceptance, exact Retry, current-Connector staging and native pickup, and explicit Agent publication, without activating an incomplete product route.
+- Inputs: [implementation plan](attachment-261203-implementation.md), [Phase 1](attachment-261203-phase-1.md), [approved Design Revision 1](../design/attachment-261203-chat-file-exchange.md#design-approval).
+- Approved Design mechanisms: M1–M6, M9, M10, M13–M17 (backend portions).
+- Authority references: `attachment-261203/REQ-1` through `REQ-3`, `REQ-5` through `REQ-7`; `attachment-261203/ADR-D1` through `ADR-D5`, `ADR-D7`, `ADR-D9` through `ADR-D11`; [current queue boundaries](../spec/domain/conversation-storage.md), [launch-bound tools](../spec/domain/server-tools.md), [route authority](../spec/domain/peer-delivery.md).
+- Scope delta from Revision 1: [Distributed Hosted only for this stack](attachment-261203-implementation.md). Standalone is a future capability. Keep common contracts and ownership/authorization rules deployment-neutral; select storage, file/volume identity, and runtime at the deployment boundary. No Standalone implementation or test gate in this phase; no replacement mechanism proposed. Tracked Requirements and Design approval still name both profiles and must be reconciled before the snapshot is marked implemented.
+- Removal obligations: none; retain native input and receipt ordering, exact recovery, and text-only delivery authority.
+- Absence verification: no pending bodies in SQL, direct store grants or Hosted filesystem fallback; no body-only partial admission/forward, stale-execution staging or automatic retry on uncertain outcomes; no original transfer for Agent preview.
+- Non-goals: browsing UI, original read HTTP surface, Admin UI, cutover/release qualification, changed error/cancellation policy or rollout before capable peers.
+
+| Workstream | Owner | Owned paths | Fixed interface | Validation |
+| --- | --- | --- | --- | --- |
+| Authority and lifetime | Primary agent | `rust/crates/persistence/`, focused engine fixtures | Scope-bound write reservation and verification, current-policy commit, ordered exact-set binding, pre-forward gate, retirement and success/known-failure facts | Real SQLite and PostgreSQL transaction tests |
+| Binary paths and stores | Primary agent | `rust/crates/{service,rpc,protocol}/`, `proto/chapchoo/`, generated Node client, store adapter/composition in `rust/apps/chapchoo/` | Separately bounded streams, current scope, independently confirmed write/delete, no generic file proxy | Owned adapter faults, generated contracts, Node/Rust interop |
+| Computer and stock harness | Primary agent | Connector/native `rust/apps/chapchoo/` modules, `rust/crates/harness/` and product fixtures as needed | Exact claim manifest, complete staging, one start/steer, current-launch `send` with derivative-only preparation | Stale claim, native uncertainty, explicit whole-set publication, normal stock harness tool read |
+
+- Integration order: transactional upload and admission → adapter/ingress and retry/retirement → Connector staging and forwarding fence → share preparation and publication → integrated validation and scope check.
+- Independent review: `/root/chat-file-exchange-reviewer`, read-only on the integrated stable diff.
+- Final validation: affected domain/store/transport/native tests, full Rust and generated RPC checks, deterministic faults; record actual S3 and stock harness prerequisites separately. Current Specs only describe verified reachable changes.
+- Scope-drift check: safe transport/readiness evidence is not native acceptance; no permission by URL, no resend, no new wake lane. If an actual product/ADR conflict appears, isolate the affected lane and retain independently approved work.
+- Initial checkpoint: phase 1 is open on PR #178. Do not inspect GitHub CI until all three PRs are open.
+
+### Phase 2 verification checkpoint
+
+- The queue classifies attachment work apart from text and uses separate opt-in staging and forwarding predicates. Only a fresh grant for the pinned execution can send one attachment command; an existing grant or uncertain response does not authorize another command. Local and database tests for this boundary do not prove native pickup.
+- The available development runtime is Linux/ext4 with Codex 0.166.0. No conclusion about the supported Hosted Computer volumes follows from this local mount. Qualify identity on the opened descriptor after in-place edit, equal-byte replacement, reuse where observable, rename, process restart, same-volume remount and volume replacement on the normal Hosted profile. Stock-harness pickup still needs a fixture for the target Codex release.
+- Keep the native lane disabled until an exact staged set has a durable Computer owner before possible native delivery, and actual pickup is attributable to that one authorized attempt. Verify that uncertainty preserves live bytes without replay, and that positive pickup alone closes the admitted input and records the ordinary receipt, ordered original/preview references, and exact pending retirement. Neither an RPC acknowledgement nor keeping a temporary directory establishes those facts.
+- The local Agent derivative fixture verifies real PNG generation plus private publication, not the active Agent `send` handler. The local Hosted fixture verifies a late pending PUT, exact SQLite settlement, and retirement after reopening SQLite against scripted HTTP, not real S3 behavior.
+
+### Remaining Hosted qualification gates
+
+| Boundary | Current result | Required isolated fixture |
+| --- | --- | --- |
+| I1 — Distributed Hosted original identity | Not run; no selected actual Hosted volume | An isolated Hosted Computer using the existing runtime restrictions and normal saved-volume profile; use disposable resources for restart/remount and volume replacement |
+| I1 — Stock Codex `start`/`steer` | Not run; local Codex is 0.166.0 and the released-process fixture is not configured | Codex 0.171.0 and an authorized isolated process/home for testing the supported harness interfaces; do not use a personal Home or add sandbox privileges |
+| I2 — Hosted storage settlement | Partial scripted HTTP/DB evidence only | An operator-approved, isolated S3-compatible store and scoped test namespace, with its actual versioning/write/abort semantics; verify delayed writes, uncertain multipart operations and exact retirement in that fixture |
+
+No production or Home resource is a substitute. Qualify Hosted opened-file and volume evidence, then complete durable Connector ownership, attributable native pickup, and active Agent publication. Open PR 2 as a draft while implementation, integrated validation and independent review remain outstanding. Keep production attachment routes off; do not inspect GitHub CI out of sequence.

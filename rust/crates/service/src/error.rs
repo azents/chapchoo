@@ -171,7 +171,7 @@ impl From<StoreError> for ServiceError {
             StoreError::NotFound => DomainReason::NotFound,
             StoreError::Conflict => DomainReason::Conflict,
             StoreError::InvalidTransition => DomainReason::InvalidTransition,
-            StoreError::InvalidInput => DomainReason::InvalidInput,
+            StoreError::InvalidInput | StoreError::AttachmentLimit(_) => DomainReason::InvalidInput,
             StoreError::InvalidProof => DomainReason::InvalidProof,
             StoreError::RegistrationRequired => DomainReason::RegistrationRequired,
             StoreError::EmailMismatch => DomainReason::EmailMismatch,

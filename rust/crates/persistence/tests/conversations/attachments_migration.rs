@@ -24,6 +24,7 @@ struct Count {
 macro_rules! assert_ownership {
     ($connection:expr, $migrations:expr, $key:literal, $digest:literal, $fresh:literal, $spare:literal, $sqlite:literal) => {{
         let connection = &mut *$connection;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000041");
         connection.batch_execute(
             "INSERT INTO conversations(id,agent_id,source_state,created_at)
              SELECT id,id,'NOT_STARTED',1000 FROM agents WHERE handle='chat-fixture';
@@ -43,6 +44,7 @@ macro_rules! assert_ownership {
         ).get_result::<Count>(connection)?;
         assert_eq!(text_rows.n, 1);
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000041");
 
         assert!(connection.batch_execute(
             "INSERT INTO chat_attachments(id,conversation_id,message_id,ordinal,display_name)
@@ -60,6 +62,40 @@ macro_rules! assert_ownership {
             "INSERT INTO chat_attachments(id,conversation_id,message_id,ordinal,display_name)
              SELECT ", $fresh, ",id,id,0,'duplicate-slot.txt' FROM agents WHERE handle='chat-fixture'"
         )).is_err());
+        connection.run_pending_migrations($migrations)?;
+        let insert_original = concat!(
+            "INSERT INTO chat_attachment_originals
+                (attachment_id,message_id,computer_id,original_path,identity_kind,volume_identity,file_identity)
+             SELECT computer_id,id,computer_id,'/fixture/receipt.png','fixture-only',", $digest, ",", $digest,
+            " FROM agents WHERE handle='chat-fixture'"
+        );
+        // Reject pending attachments, unrelated Computers and an unbounded or
+        // absent identity. Fixture bytes prove ownership, not actual identity.
+        for invalid in [
+            insert_original.replace("SELECT computer_id,id,computer_id", "SELECT id,id,computer_id"),
+            insert_original.replace("SELECT computer_id,id,computer_id", "SELECT computer_id,id,id"),
+            insert_original.replace("'/fixture/receipt.png'", "'relative.png'"),
+            insert_original.replace($digest, "NULL"),
+        ] {
+            assert!(connection.batch_execute(&invalid).is_err(), "{invalid}");
+        }
+        connection.batch_execute(insert_original)?;
+        assert!(connection.batch_execute(insert_original).is_err());
+        assert!(connection.batch_execute("UPDATE chat_attachment_originals SET original_path='/replacement.png'").is_err());
+        if $sqlite {
+            connection.batch_execute("PRAGMA recursive_triggers=OFF")?;
+            let replace = insert_original.replace("INSERT INTO", "INSERT OR REPLACE INTO")
+                .replace("/fixture/receipt.png", "/replacement.png");
+            assert!(connection.batch_execute(&replace).is_err());
+        }
+        assert!(connection.revert_last_migration($migrations).is_err());
+        connection.batch_execute("BEGIN; DELETE FROM conversation_messages WHERE body='Receipt remains independent'")?;
+        assert_eq!(diesel::sql_query("SELECT CAST(count(*) AS BIGINT) AS n FROM chat_attachment_originals").get_result::<Count>(connection)?.n, 0);
+        connection.batch_execute("ROLLBACK")?;
+        assert_eq!(diesel::sql_query("SELECT CAST(count(*) AS BIGINT) AS n FROM chat_attachment_originals WHERE original_path='/fixture/receipt.png'").get_result::<Count>(connection)?.n, 1);
+        connection.batch_execute("DELETE FROM chat_attachment_originals")?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000041");
+
         assert!(connection.batch_execute(concat!(
             "INSERT INTO chat_attachment_objects(object_id,attachment_id,namespace,write_started_at)
              SELECT ", $fresh, ",owner_user_id,'PENDING',1005 FROM agents WHERE handle='chat-fixture'"
