@@ -906,6 +906,7 @@ dependencies = [
 name = "chapchoo"
 version = "0.1.0"
 dependencies = [
+ "aws-sdk-s3",
  "base64 0.22.1",
  "chapchoo-crypto",
  "chapchoo-docker",

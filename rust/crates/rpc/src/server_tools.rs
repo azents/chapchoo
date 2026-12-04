@@ -65,6 +65,9 @@ impl ServerToolServices {
         self.attachments = Some(endpoint.clone());
         (self, endpoint)
     }
+    pub(crate) fn attachment_previews(&self) -> Option<&AgentAttachmentPreviewServices> {
+        self.attachments.as_ref()
+    }
     pub fn with_external(mut self, runtime: chapchoo_service::ExternalMcpRuntime) -> Self {
         self.external = Some(runtime);
         self
@@ -262,7 +265,14 @@ impl WireTools for ServerToolServices {
         let credential = ingress::actor(&request)?;
         let scope = scope(request.into_inner().scope, credential)?;
         let catalog_json = self.owner.catalog(scope).await.map_err(status)?;
-        Ok(Response::new(wire::CatalogResponse { catalog_json }))
+        let mut response = Response::new(wire::CatalogResponse { catalog_json });
+        if self.attachments.is_some() {
+            response.metadata_mut().insert(
+                wire::ATTACHMENT_SEND_METADATA,
+                tonic::metadata::MetadataValue::from_static("1"),
+            );
+        }
+        Ok(response)
     }
     type InvokeStream = ReceiverStream<Result<wire::InvocationObservation, Status>>;
     async fn invoke(

@@ -67,14 +67,22 @@ pub async fn run(
     storage: chapchoo_harness::NativeStorage,
 ) -> Result<(), AppError> {
     let workspace = storage.workspace();
+    // A deployment-qualified identity implementation is required on both
+    // attachment lanes. An unqualified execution keeps its text tools.
+    let identify: Option<std::sync::Arc<chapchoo_rpc::StagedOriginalIdentifier>> = None;
+    let agent_files = identify
+        .clone()
+        .map(|identify| server_tools::AgentFiles::new(&storage, identify))
+        .transpose()?;
     let native = chapchoo_harness::NativeOwner::new(storage)?;
     // This owner survives every operational key/stream replacement. Reads and
     // connectivity do not start native work; source-qualified commands do later.
     let mut operations = operations::Operations::new(native.handle());
+    operations.set_agent_files(agent_files);
     let mut stages = attachment_stages::AttachmentStages::new(
         workspace,
         operations.input_payload_capacity(),
-        None,
+        identify,
     );
     let mut capture_sync = capture_sync::CaptureSync::new(
         native.handle(),

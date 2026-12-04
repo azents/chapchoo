@@ -46,6 +46,7 @@ pub(super) struct Operations {
     tools_route: super::server_tools::CurrentRoute,
     ordering: super::server_tools::Ordering,
     models: super::models::Reports,
+    agent_files: Option<super::server_tools::AgentFiles>,
 }
 impl Operations {
     pub(super) fn stop(&mut self, command: c::StopCommand) -> Result<bool, AppError> {
@@ -94,6 +95,7 @@ impl Operations {
             tools_route: super::server_tools::CurrentRoute::default(),
             ordering: super::server_tools::Ordering::default(),
             models: super::models::Reports::default(),
+            agent_files: None,
             native,
             slots: Arc::new(Semaphore::new(32)),
             tasks: JoinSet::new(),
@@ -105,6 +107,9 @@ impl Operations {
             payload: Arc::new(Semaphore::new(32 * 1024 * 1024)),
             stop: CancellationToken::new(),
         }
+    }
+    pub(super) fn set_agent_files(&mut self, files: Option<super::server_tools::AgentFiles>) {
+        self.agent_files = files;
     }
     pub(super) fn input_ordering(&self) -> super::server_tools::Ordering {
         self.ordering.clone()
@@ -169,6 +174,7 @@ impl Operations {
         let native = self.native.clone();
         let route = self.tools_route.clone();
         let ordering = self.ordering.clone();
+        let agent_files = self.agent_files.clone();
         let key = BearerSecret::parse(key.expose().to_owned())?;
         self.tasks.spawn(async move {
             // The authenticated Control command already passed check_command.
@@ -263,6 +269,7 @@ impl Operations {
                         }
                         let tools = Arc::new(
                             super::server_tools::Provider::new(route, scope.clone(), ordering)
+                                .with_agent_files(agent_files)
                                 .with_expected_catalog(&evidence.tool_catalog)?
                                 .with_setup_route(setup_route.clone(), connection_id.clone())
                                 .select_external(

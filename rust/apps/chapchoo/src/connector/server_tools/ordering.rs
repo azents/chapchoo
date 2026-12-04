@@ -107,7 +107,6 @@ impl Ordering {
     }
 }
 impl Owner {
-    #[allow(dead_code, reason = "Used by the gated attachment dispatch path")]
     pub(super) fn with_attachment_target<T>(
         &self,
         recipient: &Recipient,

@@ -17,6 +17,7 @@ use std::{
     fmt,
     fs::Metadata,
     io,
+    os::fd::{AsFd, BorrowedFd},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::Duration,
@@ -96,7 +97,7 @@ impl fmt::Debug for StagedOriginalIdentity {
 }
 
 pub type StagedOriginalIdentifier =
-    dyn Fn(&tokio::fs::File) -> io::Result<StagedOriginalIdentity> + Send + Sync;
+    dyn Fn(BorrowedFd<'_>) -> io::Result<StagedOriginalIdentity> + Send + Sync;
 
 impl fmt::Debug for StagedNativePrompt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -248,7 +249,7 @@ impl StagedInput {
         self.revalidate(deadline, withdrawn).await?;
         let mut originals = Vec::with_capacity(self.members.len());
         for member in &self.members {
-            let identity = identify(&member.opened)?;
+            let identity = identify(member.opened.as_fd())?;
             if identity.kind.is_empty()
                 || identity.kind.len() > 64
                 || identity.kind.contains('\0')

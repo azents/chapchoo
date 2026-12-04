@@ -156,6 +156,9 @@ impl ServiceGroups {
             if let Some(pickup) = capture.attachment_pickup_server() {
                 routes.add_service(pickup);
             }
+            if let Some(previews) = tools.attachment_previews() {
+                routes.add_service(previews.server());
+            }
         }
         Ok(routes.routes())
     }

@@ -5,6 +5,7 @@ use std::{
     fmt,
     fs::{File, Metadata},
     io,
+    os::fd::{AsFd, BorrowedFd},
     os::unix::fs::{FileExt, MetadataExt},
     path::Path,
     sync::Arc,
@@ -56,6 +57,24 @@ impl AttachmentDirectory {
         Ok(Self(Arc::new(directory)))
     }
 
+    /// Blocking. Verify that the stored absolute location still names the
+    /// authorized workspace before recording paths under it.
+    pub fn check_location(&self, location: &Path) -> io::Result<()> {
+        if !location.is_absolute() || std::fs::canonicalize(location)? != location {
+            return Err(changed());
+        }
+        let directory = nix::fcntl::open(
+            location,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            nix::sys::stat::Mode::empty(),
+        )
+        .map(File::from)?;
+        if !same_object(&self.0.metadata()?, &directory.metadata()?) {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
     /// Blocking. Resolve only exact relative selectors; neither symlinks nor
     /// special files are sources. Do not silently try a broader filesystem view.
     pub fn open_regular(&self, relative: &str) -> io::Result<OpenAttachmentFile> {
@@ -92,6 +111,11 @@ impl AttachmentDirectory {
 }
 
 impl OpenAttachmentFile {
+    /// Compare identity on this descriptor, not on a second path lookup.
+    pub fn descriptor(&self) -> BorrowedFd<'_> {
+        self.file.as_fd()
+    }
+
     pub fn size_bytes(&self) -> u64 {
         self.initial.len()
     }
@@ -214,9 +238,11 @@ fn open_beneath(root: &File, relative: &Path, view: View) -> io::Result<File> {
             View::Metadata => OFlag::O_PATH,
             View::Read => OFlag::O_RDONLY | OFlag::O_NONBLOCK,
         };
-    let how = OpenHow::new()
-        .flags(flags)
-        .resolve(ResolveFlag::RESOLVE_BENEATH | ResolveFlag::RESOLVE_NO_SYMLINKS);
+    let how = OpenHow::new().flags(flags).resolve(
+        ResolveFlag::RESOLVE_BENEATH
+            | ResolveFlag::RESOLVE_NO_SYMLINKS
+            | ResolveFlag::RESOLVE_NO_XDEV,
+    );
     openat2(root, relative, how)
         .map(File::from)
         .map_err(Into::into)

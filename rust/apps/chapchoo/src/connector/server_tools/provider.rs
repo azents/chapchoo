@@ -11,6 +11,7 @@ pub(in crate::connector) struct Provider {
     setup_route: Option<(chapchoo_harness::ContinuationRoute, String)>,
     scope: NativeToolScope,
     ordering: Ordering,
+    agent_files: Option<AgentFiles>,
     expected_catalog: Option<rmcp::model::ListToolsResult>,
     external_request: Option<ExternalRequest>,
     external: PreparedExternal,
@@ -108,6 +109,7 @@ impl Provider {
             route,
             scope,
             ordering,
+            agent_files: None,
             expected_catalog: None,
             external: PreparedExternal::default(),
             external_request: None,
@@ -141,6 +143,10 @@ impl Provider {
     ) -> Result<Self, AppError> {
         self.expected_catalog = Some(serde_json::from_slice(bytes)?);
         Ok(self)
+    }
+    pub(in crate::connector) fn with_agent_files(mut self, files: Option<AgentFiles>) -> Self {
+        self.agent_files = files;
+        self
     }
 }
 enum OptionalSelection {
@@ -294,6 +300,7 @@ impl NativeToolsProvider for Provider {
                 setup_route: self.setup_route.clone(),
                 scope: self.scope.clone(),
                 ordering: self.ordering.clone(),
+                agent_files: self.agent_files.clone(),
                 expected_catalog: self.expected_catalog.clone(),
                 external_request: None,
                 external,
@@ -325,6 +332,7 @@ impl NativeToolsProvider for Provider {
                     conversation_id: self.scope.conversation_id.clone(),
                 },
                 self.ordering.open(binding.clone()),
+                self.agent_files.clone(),
             )
             .await
             .map_err(NativeToolsError::new)?;

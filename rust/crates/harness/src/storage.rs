@@ -111,6 +111,11 @@ impl NativeStorage {
     pub fn workspace(&self) -> PathBuf {
         self.root.join(PrivateClass::Workspace.name())
     }
+    pub fn attachment_workspace(&self) -> Result<crate::AttachmentDirectory, Error> {
+        let native = private_directory(&self.saved_handle, ".chapchoo-native")?;
+        let workspace = private_directory(&native, PrivateClass::Workspace.name())?;
+        crate::AttachmentDirectory::from_authorized_directory(workspace).map_err(|_| Error::Storage)
+    }
     pub(crate) fn installations(&self) -> PathBuf {
         self.root.join(PrivateClass::Installations.name())
     }

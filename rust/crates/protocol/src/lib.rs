@@ -13,6 +13,9 @@ pub mod server_tools {
     /// Canonical Rejection names on received pre-submission RPC errors.
     /// This marker is never attached after the effect owner accepts Submit.
     pub const NOT_EXECUTED_METADATA: &str = "chapchoo-tool-not-executed";
+    /// A successful catalog response from a Control with derivative ingress.
+    /// This is capability discovery, not authority to publish.
+    pub const ATTACHMENT_SEND_METADATA: &str = "chapchoo-tool-attachment-send";
     macro_rules! redacted_debug {
         ($($message:ty),+ $(,)?) => {$(
             impl std::fmt::Debug for $message {

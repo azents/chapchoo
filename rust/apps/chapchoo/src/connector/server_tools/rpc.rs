@@ -29,26 +29,27 @@ pub(super) fn client(route: &Route) -> ServerToolsClient<Channel> {
         .max_encoding_message_size(64 * 1024)
 }
 pub(super) async fn catalog(
-    route: &CurrentRoute,
+    route: &Route,
     recipient: &Recipient,
-) -> Result<ListToolsResult, AppError> {
-    let route = route.snapshot()?;
+) -> Result<(ListToolsResult, bool), AppError> {
     let mut query = request(
         wire::CatalogRequest {
-            scope: Some(scope(&route, recipient)),
+            scope: Some(scope(route, recipient)),
         },
-        &route,
+        route,
     )?;
     query.set_timeout(std::time::Duration::from_secs(10));
-    let value = client(&route)
-        .catalog(query)
-        .await?
-        .into_inner()
-        .catalog_json;
+    let response = client(route).catalog(query).await?;
+    let mut values = response
+        .metadata()
+        .get_all(wire::ATTACHMENT_SEND_METADATA)
+        .iter();
+    let attachments = values.next().is_some_and(|value| value == "1") && values.next().is_none();
+    let value = response.into_inner().catalog_json;
     if value.len() > chapchoo_service::MAX_TOOL_PAYLOAD {
         return Err("Tool catalog is too large".into());
     }
-    Ok(serde_json::from_slice(&value)?)
+    Ok((serde_json::from_slice(&value)?, attachments))
 }
 pub(super) fn unavailable() -> ErrorData {
     ErrorData::internal_error(
@@ -81,9 +82,21 @@ pub(super) fn opening_error(status: tonic::Status) -> ErrorData {
     tracing::warn!(code=?status.code(), "Server tool invocation stream could not be established");
     unavailable()
 }
-struct EffectBoundary<'a> {
+pub(super) struct EffectBoundary<'a> {
     state: &'a State,
     finished: bool,
+}
+impl<'a> EffectBoundary<'a> {
+    pub(super) fn started(state: &'a State) -> Self {
+        Self {
+            state,
+            finished: false,
+        }
+    }
+
+    pub(super) fn settled(&mut self) {
+        self.finished = true;
+    }
 }
 impl Drop for EffectBoundary<'_> {
     fn drop(&mut self) {
@@ -114,10 +127,7 @@ pub(super) async fn invoke(
         })
         .map_err(|_| ErrorData::internal_error("Tool Submit was not sent", None))?;
     let open = request(ReceiverStream::new(receiver), &route).map_err(|_| unavailable())?;
-    let mut effect = EffectBoundary {
-        state,
-        finished: false,
-    };
+    let mut effect = EffectBoundary::started(state);
     let mut client = client(&route);
     // This dedicated stream has no Control unary helper/ten-second deadline.
     let opening = client.invoke(open);

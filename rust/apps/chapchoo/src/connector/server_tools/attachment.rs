@@ -1,11 +1,155 @@
 //! Locally fenced dispatch of an already qualified Agent attachment set.
 use super::*;
-use chapchoo_harness::{ContinuationRoute, NativeTextTarget};
+use chapchoo_harness::{
+    AttachmentDirectory, AttachmentPreviewWorkers, ContinuationRoute, NativeStorage,
+    NativeTextTarget, OpenAttachmentFile,
+};
 use chapchoo_protocol::{conversations::NativeTarget, server_tools as wire};
 use chapchoo_rpc::{
-    AttachmentPublicationClient, AttachmentPublicationError as Error, AttachmentPublicationOutcome,
-    PreviewDerivative,
+    AttachmentPublicationClient, AttachmentPublicationError as Error, PreviewDerivative,
+    StagedOriginalIdentifier,
 };
+
+const MAX_FILES: usize = 10;
+const MAX_PATH_BYTES: usize = 4096;
+
+#[derive(Clone)]
+pub(in crate::connector) struct AgentFiles {
+    directory: AttachmentDirectory,
+    workspace: std::path::PathBuf,
+    identify: Arc<StagedOriginalIdentifier>,
+    previews: AttachmentPreviewWorkers,
+    capacity: Arc<Semaphore>,
+}
+
+impl AgentFiles {
+    pub(in crate::connector) fn new(
+        storage: &NativeStorage,
+        identify: Arc<StagedOriginalIdentifier>,
+    ) -> Result<Self, AppError> {
+        Ok(Self {
+            directory: storage.attachment_workspace()?,
+            workspace: storage.workspace(),
+            identify,
+            previews: AttachmentPreviewWorkers::default(),
+            capacity: Arc::new(Semaphore::new(1)),
+        })
+    }
+}
+
+pub(super) fn selectors(value: serde_json::Value) -> Result<Vec<String>, rmcp::ErrorData> {
+    let invalid = || {
+        rmcp::ErrorData::invalid_params(
+            "Files must be a nonempty ordered list of distinct workspace-relative paths",
+            None,
+        )
+    };
+    let paths: Vec<String> = serde_json::from_value(value).map_err(|_| invalid())?;
+    let unique: std::collections::BTreeSet<_> = paths.iter().collect();
+    if !(1..=MAX_FILES).contains(&paths.len())
+        || unique.len() != paths.len()
+        || paths.iter().any(|path| {
+            path.len() > MAX_PATH_BYTES
+                || path.chars().any(char::is_control)
+                || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(paths)
+}
+
+pub(super) fn advertise(catalog: &mut rmcp::model::ListToolsResult) -> Result<(), AppError> {
+    let send = catalog
+        .tools
+        .first_mut()
+        .ok_or("No built-in send declaration")?;
+    let properties = Arc::make_mut(&mut send.input_schema)
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or("Invalid built-in send properties")?;
+    properties.insert("files".into(), serde_json::json!({
+        "type": "array", "minItems": 1, "maxItems": MAX_FILES, "uniqueItems": true,
+        "description": "Files to publish with the message in this conversation, relative to the current workspace.",
+        "items": {"type": "string", "minLength": 1, "maxLength": MAX_PATH_BYTES}
+    }));
+    Ok(())
+}
+
+async fn prepare_files(
+    files: &AgentFiles,
+    paths: Vec<String>,
+    fence: &Fence,
+    target: &NativeTextTarget,
+    permit: &Arc<tokio::sync::OwnedSemaphorePermit>,
+) -> Result<Preparation, Error> {
+    let mut batch = Preparation {
+        descriptors: Vec::with_capacity(paths.len()),
+        originals: Vec::with_capacity(paths.len()),
+        previews: Vec::with_capacity(paths.len()),
+    };
+    let mut unique = std::collections::BTreeSet::new();
+    for path in paths {
+        fence.while_current(target, || ())?;
+        let name = path
+            .rsplit('/')
+            .next()
+            .ok_or(Error::InvalidPreparation)?
+            .to_owned();
+        let full_path = files.workspace.join(&path);
+        let full_path = full_path
+            .to_str()
+            .filter(|value| value.len() <= MAX_PATH_BYTES)
+            .ok_or(Error::InvalidPreparation)?
+            .to_owned();
+        let directory = files.directory.clone();
+        let identify = files.identify.clone();
+        let charge = permit.clone();
+        let (file, identity) = tokio::task::spawn_blocking(move || {
+            let _charge = charge;
+            let file = directory.open_regular(&path)?;
+            let identity = identify(file.descriptor())?;
+            Ok::<_, std::io::Error>((file, identity))
+        })
+        .await
+        .map_err(|_| Error::InvalidPreparation)?
+        .map_err(|_| Error::InvalidPreparation)?;
+        if !unique.insert((
+            identity.kind.clone(),
+            identity.volume.clone(),
+            identity.file.clone(),
+        )) {
+            return Err(Error::InvalidPreparation);
+        }
+        fence.while_current(target, || ())?;
+        let (file, preview) = files
+            .previews
+            .prepare(file)
+            .await
+            .map_err(|_| Error::InvalidPreparation)?;
+        let preview = preview
+            .map(|result| PreviewDerivative::from_prepared_png(result.into_png()))
+            .transpose()?;
+        batch.originals.push(wire::AttachmentOriginal {
+            display_name: name,
+            original_path: full_path,
+            size_bytes: file.size_bytes(),
+            identity_kind: identity.kind,
+            volume_identity: identity.volume,
+            file_identity: identity.file,
+            needs_preview: preview.is_some(),
+        });
+        batch.descriptors.push(file);
+        batch.previews.push(preview);
+    }
+    Ok(batch)
+}
+
+struct Preparation {
+    descriptors: Vec<OpenAttachmentFile>,
+    originals: Vec<wire::AttachmentOriginal>,
+    previews: Vec<Option<PreviewDerivative>>,
+}
 
 #[derive(Clone)]
 struct Fence {
@@ -42,16 +186,55 @@ impl Fence {
     }
 }
 
-/// The invocation task must retain the returned observation until settlement.
-/// File metadata passed here must come from the authorized retained originals.
-pub(super) async fn dispatch(
+pub(super) fn not_published() -> rmcp::ErrorData {
+    rmcp::ErrorData::internal_error("Attachment send stopped before publication", None)
+}
+
+pub(super) async fn invoke(
     state: &State,
     cancellation: Arc<handler::Cancel>,
     receipts: ordering::Wait,
     arguments: Vec<u8>,
-    originals: Vec<wire::AttachmentOriginal>,
-    previews: Vec<Option<PreviewDerivative>>,
-) -> Result<AttachmentPublicationOutcome, Error> {
+    paths: Vec<String>,
+) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+    let Dispatched { outcome, .. } = dispatch(state, cancellation, receipts, arguments, paths)
+        .await
+        .map_err(|_| not_published())?;
+    // No suspension point between commit enqueue and marking the effect.
+    let mut effect = rpc::EffectBoundary::started(state);
+    let result = match outcome.observe().await {
+        Ok(result) => result,
+        Err(Error::Rejected) => {
+            effect.settled();
+            return Err(rmcp::ErrorData::invalid_params(
+                "Attachment publication rejected",
+                None,
+            ));
+        }
+        Err(_) => return Err(rpc::unavailable()),
+    };
+    effect.settled();
+    let result: rmcp::model::CallToolResult =
+        serde_json::from_slice(&result).map_err(|_| rpc::representation())?;
+    if result.result_type.is_some() {
+        return Err(rpc::representation());
+    }
+    Ok(result)
+}
+
+struct Dispatched {
+    outcome: chapchoo_rpc::AttachmentPublicationOutcome,
+    _descriptors: Vec<OpenAttachmentFile>,
+    _permit: Arc<tokio::sync::OwnedSemaphorePermit>,
+}
+
+async fn dispatch(
+    state: &State,
+    cancellation: Arc<handler::Cancel>,
+    receipts: ordering::Wait,
+    arguments: Vec<u8>,
+    paths: Vec<String>,
+) -> Result<Dispatched, Error> {
     if state.external.is_some() || state.stop.is_cancelled() {
         return Err(Error::OwnerChanged);
     }
@@ -75,13 +258,46 @@ pub(super) async fn dispatch(
     let scope = rpc::scope(&route, &state.recipient);
     let fence = Fence {
         current: state.route.clone(),
-        route: route.restore_route,
+        route: route.restore_route.clone(),
         owner: state.ordering.clone(),
         recipient: state.recipient.clone(),
         cancel: cancellation.clone(),
     };
     let preflight = fence.clone();
     let expected = target.clone();
+    let files = state.agent_files.as_ref().ok_or(Error::OwnerChanged)?;
+    let permit = Arc::new(
+        files
+            .capacity
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::BeforeCommit)?,
+    );
+    let Preparation {
+        descriptors,
+        originals,
+        previews,
+    } = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return Err(Error::OwnerChanged),
+        result = prepare_files(files, paths, &fence, &target, &permit) => result?,
+    };
+    // Wait before opening the server invocation: it owns an execution slot
+    // until commitment, and a preceding input receipt must be free to settle.
+    tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return Err(Error::OwnerChanged),
+        ready = receipts.ready() => ready.map_err(|_| Error::OwnerChanged)?,
+    }
+    // A refreshed Control route must affirm the same built-in contract and
+    // byte ingress. Check the pinned route, never a replacement mid-call.
+    if !rpc::catalog(&route, &state.recipient)
+        .await
+        .is_ok_and(|(catalog, supported)| supported && catalog == state.catalog)
+    {
+        return Err(Error::OwnerChanged);
+    }
+    fence.while_current(&target, || ())?;
     let client = AttachmentPublicationClient::new(route.channel, route.key);
     let prepared = tokio::select! {
         biased;
@@ -91,13 +307,27 @@ pub(super) async fn dispatch(
             scope: Some(scope), launch: Some(launch), send_arguments_json: arguments, originals,
         }, previews, move || preflight.while_current(&expected, || ()).is_ok()) => result?,
     };
-    tokio::select! {
-        biased;
-        _ = cancellation.cancelled() => return Err(Error::OwnerChanged),
-        _ = state.stop.cancelled() => return Err(Error::OwnerChanged),
-        ready = receipts.ready() => ready.map_err(|_| Error::OwnerChanged)?,
-    }
-    fence.while_current(&target, || prepared.dispatch())?
+    fence.while_current(&target, || ())?;
+    let directory = files.directory.clone();
+    let workspace = files.workspace.clone();
+    let charge = permit.clone();
+    let descriptors = tokio::task::spawn_blocking(move || {
+        let _charge = charge;
+        directory.check_location(&workspace)?;
+        descriptors
+            .iter()
+            .try_for_each(OpenAttachmentFile::check_unchanged)?;
+        Ok::<_, std::io::Error>(descriptors)
+    })
+    .await
+    .map_err(|_| Error::InvalidPreparation)?
+    .map_err(|_| Error::InvalidPreparation)?;
+    let outcome = fence.while_current(&target, || prepared.dispatch())??;
+    Ok(Dispatched {
+        outcome,
+        _descriptors: descriptors,
+        _permit: permit,
+    })
 }
 
 #[cfg(test)]
@@ -106,6 +336,8 @@ mod tests {
     use chapchoo_domain::{NativeConversationId, SnapshotId};
     use chapchoo_harness::NativeAuthenticationBinding;
     use std::cell::Cell;
+
+    mod wire_round_trip;
 
     #[tokio::test]
     async fn only_current_route_launch_target_and_uncancelled_call_can_enqueue()
