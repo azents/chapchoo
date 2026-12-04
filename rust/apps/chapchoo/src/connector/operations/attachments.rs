@@ -3,7 +3,7 @@ use super::*;
 use chapchoo_harness::{
     ContinuationRoute, NativeInputOperation, NativePromptAcceptance, NativeReportedOperation,
 };
-use chapchoo_rpc::StagedNativePrompt;
+use chapchoo_rpc::{PreparedStagedOriginals, StagedNativePrompt};
 use tokio::time::{Instant, timeout_at};
 
 const REPORT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -45,6 +45,7 @@ impl AttachmentDispatch {
         self,
         mut report: c::AttachmentPickupReport,
         prompt: StagedNativePrompt,
+        originals: PreparedStagedOriginals,
         transport: AttachmentRoute,
     ) -> Result<(), AppError> {
         let AttachmentRoute {
@@ -86,10 +87,14 @@ impl AttachmentDispatch {
             },
             text: chapchoo_domain::ConversationText::parse(text)?,
         };
-        let models = self
-            .models
-            .dispatch(channel.clone(), origin, &credential, dispatch)?;
+        let models =
+            self.models
+                .dispatch(channel.clone(), origin, &credential, dispatch.clone())?;
         let mut ticket = self.ordering.begin(&binding, &operation.operation_id)?;
+        if !dispatch.is_open() {
+            return Ok(());
+        }
+        report.originals = originals.preserve();
         ticket.attempting(true);
         // Do not cancel the native waiter once submitted, fall back to text,
         // retry after an uncertain outcome, or promote a native RPC ACK.

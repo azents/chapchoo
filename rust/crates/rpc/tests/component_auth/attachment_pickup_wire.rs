@@ -225,7 +225,7 @@ pub(super) async fn exercise(
     let budget = 1024 * 1024;
     let prompt = files.native_prompt(BODY, budget, Arc::new(Semaphore::new(budget)))?;
     report.originals = files
-        .retain_for_delivery(
+        .prepare_delivery(
             Arc::new(|fd: BorrowedFd<'_>| {
                 // Mock only the deployment identity mechanism, not the transfer,
                 // descriptor revalidation, custody, route, or persistence.
@@ -240,7 +240,8 @@ pub(super) async fn exercise(
             deadline,
             &cancelled,
         )
-        .await?;
+        .await?
+        .preserve();
     assert!(prompt.as_str().starts_with(BODY));
     for (original, id) in report.originals.iter().zip(upload_ids) {
         assert_eq!(&original.attachment_id, id);

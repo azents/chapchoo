@@ -37,8 +37,8 @@ pub use attachment_publication_client::{
     PreparedAttachmentPublication, PreviewDerivative,
 };
 pub use attachment_staging::{
-    AttachmentStagingClient, StagedInput, StagedNativePrompt, StagedOriginalIdentifier,
-    StagedOriginalIdentity, StagingError,
+    AttachmentStagingClient, PreparedStagedOriginals, StagedInput, StagedNativePrompt,
+    StagedOriginalIdentifier, StagedOriginalIdentity, StagingError,
 };
 pub use attachment_transfer::ConnectorAttachmentServices;
 pub use attachment_upload::ChatAttachmentUploadServices;

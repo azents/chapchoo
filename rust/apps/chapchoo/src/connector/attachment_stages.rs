@@ -271,7 +271,7 @@ impl AttachmentStages {
                     return Ok(());
                 }
                 let originals = files
-                    .retain_for_delivery(identify, deadline, &withdrawn)
+                    .prepare_delivery(identify, deadline, &withdrawn)
                     .await?;
                 dispatch
                     .deliver(
@@ -279,9 +279,10 @@ impl AttachmentStages {
                             pickup: Some(pickup),
                             stage_call_id: observation.stage_call_id,
                             inserted_native_message_id: String::new(),
-                            originals,
+                            originals: Vec::new(),
                         },
                         prompt,
+                        originals,
                         super::operations::AttachmentRoute {
                             channel,
                             credential,

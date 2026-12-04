@@ -83,6 +83,21 @@ pub struct StagedNativePrompt {
     _permit: OwnedSemaphorePermit,
 }
 
+/// Verified and synced, but still disposable until native submission.
+#[derive(Debug)]
+pub struct PreparedStagedOriginals {
+    stage: StagedInput,
+    originals: Vec<chapchoo_protocol::conversations::PickedUpOriginal>,
+}
+
+impl PreparedStagedOriginals {
+    /// Transfer custody to the saved workspace before a possible effect.
+    pub fn preserve(self) -> Vec<chapchoo_protocol::conversations::PickedUpOriginal> {
+        let _retained_path = self.stage.directory.keep();
+        self.originals
+    }
+}
+
 /// Deployment-qualified evidence for an ordinarily opened original.
 pub struct StagedOriginalIdentity {
     pub kind: String,
@@ -286,15 +301,14 @@ impl StagedInput {
         Ok((stage, originals))
     }
 
-    /// Leave verified originals on the saved workspace before native
-    /// publication becomes possible. A qualified reader supplies the evidence
-    /// using the still-open descriptors; this method never guesses identity.
-    pub async fn retain_for_delivery(
+    /// Prepare the saved workspace for native publication while retaining
+    /// cleanup ownership. A qualified reader supplies descriptor evidence.
+    pub async fn prepare_delivery(
         self,
         identify: Arc<StagedOriginalIdentifier>,
         deadline: Instant,
         withdrawn: &CancellationToken,
-    ) -> Result<Vec<chapchoo_protocol::conversations::PickedUpOriginal>, StagingError> {
+    ) -> Result<PreparedStagedOriginals, StagingError> {
         let (stage, originals) = self
             .inspect_originals(identify, deadline, withdrawn)
             .await?;
@@ -303,8 +317,7 @@ impl StagedInput {
         tokio::fs::File::open(directory).await?.sync_all().await?;
         tokio::fs::File::open(parent).await?.sync_all().await?;
         stage.revalidate(deadline, withdrawn).await?;
-        let _retained_path = stage.directory.keep();
-        Ok(originals)
+        Ok(PreparedStagedOriginals { stage, originals })
     }
 }
 
@@ -930,10 +943,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_qualified_provisional_files_survive_owner_drop() -> Result<(), StagingError> {
+    async fn only_preserved_qualified_originals_survive_owner_drop() -> Result<(), StagingError> {
         let root = tempfile::tempdir()?;
-        let token = CancellationToken::new();
-        for qualified in [false, true] {
+        for (qualified, submit) in [(false, false), (true, false), (true, true)] {
+            let token = CancellationToken::new();
             let directory = tempfile::tempdir_in(root.path())?;
             let path = directory.path().join("0");
             let window = test_window(&token);
@@ -948,7 +961,7 @@ mod tests {
                 directory,
                 members: vec![staged],
             }
-            .retain_for_delivery(
+            .prepare_delivery(
                 Arc::new(move |_: BorrowedFd<'_>| {
                     Ok(StagedOriginalIdentity {
                         kind: "test-only".into(),
@@ -960,13 +973,20 @@ mod tests {
                 &token,
             )
             .await;
-            if qualified {
-                let originals = result?;
+            if submit {
+                let originals = result?.preserve();
                 assert_eq!(originals.len(), 1);
                 assert_eq!(Path::new(&originals[0].path), path);
                 assert_eq!(tokio::fs::read(&path).await?, b"exact");
-            } else {
+            } else if !qualified {
                 assert!(matches!(result, Err(StagingError::Integrity)));
+                assert!(!path.exists());
+            } else {
+                let provisional = result?;
+                assert!(path.exists());
+                token.cancel();
+                // Dropped by any proven pre-submit exit, e.g. route withdrawal.
+                drop(provisional);
                 assert!(!path.exists());
             }
         }

@@ -441,10 +441,18 @@ impl S3ChatUploads {
         if size_bytes > ceiling {
             return Err(S3UploadError::TooLarge);
         }
-        timeout(self.deadline, async {
+        let deadline = tokio::time::Instant::now() + self.deadline;
+        tokio::time::timeout_at(deadline, async {
             let permit = self.admit_upload()?;
             let bytes = read_part(&mut derivative, 0, ceiling, Some(size_bytes)).await?;
             require_length(bytes.len() as u64, Some(size_bytes))?;
+            // The worker holds the admitted slot even if the RPC times out.
+            let (bytes, permit) = tokio::task::spawn_blocking(move || {
+                chapchoo_attachment_raster::validate_preview_png(&bytes, deadline.into_std())?;
+                Ok::<_, S3UploadError>((bytes, permit))
+            })
+            .await
+            .map_err(|_| S3UploadError::Unconfirmed)??;
             let expected = VerifiedPendingBytes {
                 size_bytes,
                 sha256: Sha256::digest(&bytes).into(),
