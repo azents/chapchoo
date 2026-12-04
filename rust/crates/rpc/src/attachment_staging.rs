@@ -55,7 +55,6 @@ pub enum StagingError {
 #[derive(Debug, Clone)]
 pub struct AttachmentStagingClient {
     rpc: ConnectorAttachmentTransferClient<Channel>,
-    deadline: Duration,
 }
 
 struct StagedMember {
@@ -219,51 +218,31 @@ impl StagedInput {
 }
 
 impl AttachmentStagingClient {
-    pub fn new(channel: Channel, deadline: Duration) -> Result<Self, StagingError> {
-        if deadline.is_zero() {
-            return Err(StagingError::Budget);
-        }
-        Ok(Self {
+    pub fn new(channel: Channel) -> Self {
+        Self {
             rpc: ConnectorAttachmentTransferClient::new(channel)
                 .max_decoding_message_size(MAX_ATTACHMENT_RPC_BYTES)
                 .max_encoding_message_size(MAX_ATTACHMENT_RPC_BYTES),
-            deadline,
-        })
-    }
-
-    /// The caller supplies an application-owned, harness-readable parent, not
-    /// a path, file name or extension from an attachment payload.
-    pub async fn stage(
-        &mut self,
-        pickup: AttachmentPickupRequest,
-        credential: &BearerSecret,
-        managed_parent: &Path,
-    ) -> Result<StagedInput, StagingError> {
-        self.stage_on_route(
-            pickup,
-            credential,
-            managed_parent,
-            &CancellationToken::new(),
-        )
-        .await
+        }
     }
 
     /// Interrupt only network waits. The caller still owns started file work
     /// and must drain it before releasing the provisional stage's capacity.
+    /// The caller supplies the original transfer deadline and an owned,
+    /// harness-readable parent, never a path from an attachment payload.
     pub async fn stage_on_route(
         &mut self,
         pickup: AttachmentPickupRequest,
         credential: &BearerSecret,
         managed_parent: &Path,
+        deadline: Instant,
         withdrawn: &CancellationToken,
     ) -> Result<StagedInput, StagingError> {
         if !managed_parent.is_absolute() {
             return Err(StagingError::Manifest);
         }
         let window = TransferWindow {
-            deadline: Instant::now()
-                .checked_add(self.deadline)
-                .ok_or(StagingError::Deadline)?,
+            deadline,
             withdrawn,
         };
         let mut manifest_rpc = self
@@ -271,7 +250,7 @@ impl AttachmentStagingClient {
             .clone()
             .max_decoding_message_size(MAX_ATTACHMENT_MANIFEST_BYTES);
         let manifest = window
-            .wait(manifest_rpc.manifest(request(pickup.clone(), credential, self.deadline)?))
+            .wait(manifest_rpc.manifest(request(pickup.clone(), credential, window.remaining()?)?))
             .await??
             .into_inner();
         if manifest.members.is_empty() {
@@ -281,6 +260,7 @@ impl AttachmentStagingClient {
         // request to apply present installation limits. Pull bounds every file
         // by its exact declared length; final approval rechecks the whole set.
         validate_manifest(&manifest.members)?;
+        window.check()?;
         let directory = tempfile::Builder::new()
             .prefix("chat-input-")
             .tempdir_in(managed_parent)?;
@@ -295,7 +275,7 @@ impl AttachmentStagingClient {
                         attachment_id: member.attachment_id.clone(),
                     },
                     credential,
-                    self.deadline,
+                    window.remaining()?,
                 )?))
                 .await??
                 .into_inner();
@@ -316,7 +296,7 @@ impl AttachmentStagingClient {
                             .collect(),
                     },
                     credential,
-                    self.deadline,
+                    window.remaining()?,
                 )?),
             )
             .await??;
@@ -331,14 +311,19 @@ struct TransferWindow<'a> {
     withdrawn: &'a CancellationToken,
 }
 impl TransferWindow<'_> {
-    fn check(&self) -> Result<(), StagingError> {
+    fn remaining(&self) -> Result<Duration, StagingError> {
         if self.withdrawn.is_cancelled() {
-            Err(StagingError::Withdrawn)
-        } else if Instant::now() >= self.deadline {
-            Err(StagingError::Deadline)
-        } else {
-            Ok(())
+            return Err(StagingError::Withdrawn);
         }
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(StagingError::Deadline);
+        }
+        Ok(remaining)
+    }
+
+    fn check(&self) -> Result<(), StagingError> {
+        self.remaining().map(|_| ())
     }
 
     async fn wait<T>(&self, operation: impl Future<Output = T>) -> Result<T, StagingError> {
@@ -588,19 +573,34 @@ mod tests {
             .connect()
             .await?;
         let key = BearerSecret::generate()?;
-        let mut client = AttachmentStagingClient::new(channel, Duration::from_secs(5))?;
+        let mut client = AttachmentStagingClient::new(channel);
+        let token = CancellationToken::new();
         let scope = AttachmentPickupRequest {
             source: None,
             operation: None,
             claim_id: "fixture-claim".to_owned(),
         };
         assert!(matches!(
-            client.stage(scope.clone(), &key, parent.path()).await,
+            client
+                .stage_on_route(scope.clone(), &key, parent.path(), Instant::now(), &token)
+                .await,
+            Err(StagingError::Deadline)
+        ));
+        assert!(matches!(
+            client.stage_on_route(scope.clone(), &key, parent.path(), Instant::now() + Duration::from_secs(5), &token).await,
             Err(StagingError::Transport(ref status)) if status.code() == tonic::Code::FailedPrecondition
         ));
         assert!(parent.path().read_dir()?.next().is_none());
         accept_proof.store(true, Ordering::Release);
-        let staged = client.stage(scope, &key, parent.path()).await?;
+        let staged = client
+            .stage_on_route(
+                scope,
+                &key,
+                parent.path(),
+                Instant::now() + Duration::from_secs(5),
+                &token,
+            )
+            .await?;
         let (_, name, generated, size, _) =
             staged.attachments().next().ok_or(StagingError::Manifest)?;
         assert_eq!(name, "../../display-only.txt");
@@ -655,16 +655,18 @@ mod tests {
         let channel = tonic::transport::Endpoint::from_shared(endpoint)?
             .connect()
             .await?;
-        let mut client = AttachmentStagingClient::new(channel, Duration::from_secs(10))?;
+        let mut client = AttachmentStagingClient::new(channel);
         let key = BearerSecret::generate()?;
         let stage = client
-            .stage(
+            .stage_on_route(
                 AttachmentPickupRequest {
                     claim_id: "fixture-claim".into(),
                     ..Default::default()
                 },
                 &key,
                 parent.path(),
+                Instant::now() + Duration::from_secs(10),
+                &CancellationToken::new(),
             )
             .await;
         drop(client);

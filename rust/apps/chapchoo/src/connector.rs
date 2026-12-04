@@ -306,7 +306,12 @@ async fn connected(
                             Some(wire::connector_command::Operation::Observe(_))=>None,
                             Some(wire::connector_command::Operation::StageAttachments(stage))=>Some(stages.admit(
                                 command.identity.as_ref(),stage,source,key,channel.clone(),
-                                (&context.execution_id,Duration::from_millis(u64::from(connected.validity_ms)),continuation_route.route()),
+                                attachment_stages::StageAdmission{
+                                    execution_id:&context.execution_id,
+                                    command_deadline,
+                                    transfer_window:Duration::from_millis(u64::from(connected.validity_ms)),
+                                    generation:continuation_route.route(),
+                                },
                             )?),
                             Some(wire::connector_command::Operation::ObserveStagedAttachments(observation))=>{
                                 staged_attachments=stages.observe(&observation,&source,(&context.execution_id,&continuation_route.route()));

@@ -15,6 +15,14 @@ pub(super) struct AttachmentStages {
     slot: Option<Stage>,
 }
 
+pub(super) struct StageAdmission<'a> {
+    pub(super) execution_id: &'a str,
+    pub(super) command_deadline: Instant,
+    // Separately bounded work once the command is admitted.
+    pub(super) transfer_window: Duration,
+    pub(super) generation: ContinuationRoute,
+}
+
 struct Stage {
     scope: StageScope,
     withdrawn: CancellationToken,
@@ -88,21 +96,26 @@ impl AttachmentStages {
         source: CaptureSource,
         key: &BearerSecret,
         channel: Channel,
-        route: (&str, Duration, ContinuationRoute),
+        admission: StageAdmission<'_>,
     ) -> Result<bool, AppError> {
         let (Some(call), Some(operation)) = (identity, stage.input) else {
             return Ok(false);
         };
-        let (execution, route_window, generation) = route;
+        let now = Instant::now();
+        let Some(expires) = now.checked_add(admission.transfer_window) else {
+            return Ok(false);
+        };
         if self.slot.is_some()
-            || !generation.is_open()
+            || !admission.generation.is_open()
+            || now >= admission.command_deadline
+            || now >= expires
             || call.connection_id != source.connection_id
             || stage.claim_id.is_empty()
             || operation.target.is_none()
         {
             return Ok(false);
         }
-        let mut client = AttachmentStagingClient::new(channel, route_window)?;
+        let mut client = AttachmentStagingClient::new(channel);
         let pickup = AttachmentPickupRequest {
             source: Some(source),
             operation: Some(operation),
@@ -112,22 +125,24 @@ impl AttachmentStages {
         let workspace = self.workspace.clone();
         let withdrawn = CancellationToken::new();
         let effect = withdrawn.clone();
-        let expires = Instant::now() + route_window;
         let scope = StageScope {
             call: call.clone(),
             forward_call: None,
             pickup: pickup.clone(),
-            execution_id: execution.into(),
-            generation,
+            execution_id: admission.execution_id.into(),
+            generation: admission.generation,
         };
         let job = tokio::spawn(async move {
+            if Instant::now() >= expires || effect.is_cancelled() {
+                return Err("Attachment staging window expired or was withdrawn".into());
+            }
             // The workspace belongs to NativeStorage, never a caller-supplied
             // path. Refuse a redirected workspace before creating entries.
             if tokio::fs::canonicalize(&workspace).await? != workspace {
                 return Err("Attachment workspace no longer matches native storage".into());
             }
             Ok(client
-                .stage_on_route(pickup, &key, &workspace, &effect)
+                .stage_on_route(pickup, &key, &workspace, expires, &effect)
                 .await?)
         });
         self.slot = Some(Stage {
@@ -349,6 +364,45 @@ impl AttachmentStages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn expired_stage_command_cannot_occupy_the_transfer_slot() -> Result<(), AppError> {
+        let workspace = tempfile::tempdir()?;
+        let route = chapchoo_harness::ContinuationRouteLease::open();
+        let mut stages =
+            AttachmentStages::new(workspace.path().into(), Arc::new(Semaphore::new(32)));
+        let channel = tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+        let key = BearerSecret::generate()?;
+        let admitted = stages.admit(
+            Some(&wire::CallIdentity {
+                connection_id: "route".into(),
+                ..Default::default()
+            }),
+            wire::StageInputAttachments {
+                input: Some(chapchoo_protocol::conversations::InputCommand {
+                    target: Some(Default::default()),
+                    ..Default::default()
+                }),
+                claim_id: "claim".into(),
+            },
+            CaptureSource {
+                connection_id: "route".into(),
+                ..Default::default()
+            },
+            &key,
+            channel,
+            StageAdmission {
+                execution_id: "execution",
+                command_deadline: Instant::now(),
+                transfer_window: Duration::from_secs(10),
+                generation: route.route(),
+            },
+        )?;
+        assert!(!admitted);
+        assert!(stages.slot.is_none());
+        assert_eq!(std::fs::read_dir(workspace.path())?.count(), 0);
+        Ok(())
+    }
 
     #[test]
     fn verified_files_transfer_to_preflight_only_once() {
