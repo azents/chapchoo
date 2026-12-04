@@ -246,6 +246,7 @@ enum Command {
         NativeInputOperation,
         Option<NativeAuthenticationBinding>,
         Option<NativeModelDispatch>,
+        bool,
         OwnedSemaphorePermit,
         oneshot::Sender<Result<NativePromptAcceptance, Error>>,
     ),
@@ -511,7 +512,14 @@ impl NativeOwner {
                         };
                         let _ = result.send(observed);
                     }
-                    Command::Prompt(operation, expected, models, _permit, result) => {
+                    Command::Prompt(
+                        operation,
+                        expected,
+                        models,
+                        requires_app_server,
+                        _permit,
+                        result,
+                    ) => {
                         if let Some(expected) = expected.as_ref() {
                             match state.current_authentication() {
                                 Ok(Some(current))
@@ -528,7 +536,7 @@ impl NativeOwner {
                         }
                         let outcome = tokio::select! {
                             _=stopping.cancelled()=>Err(Error::DeliveryUncertain),
-                            outcome=state.input(operation,expected.is_some(),models.as_ref())=>outcome,
+                            outcome=state.input(operation,expected.is_some(),models.as_ref(),requires_app_server)=>outcome,
                         };
                         let _ = result.send(outcome);
                     }
@@ -683,7 +691,7 @@ impl NativeHandle {
         &self,
         operation: NativeInputOperation,
     ) -> Result<NativePromptAcceptance, Error> {
-        self.submit_input(operation, None, None).await
+        self.submit_input(operation, None, None, false).await
     }
     /// Bind dispatch to the launch whose tool publication fence was installed.
     pub async fn prompt_for_owner(
@@ -692,7 +700,17 @@ impl NativeHandle {
         owner: NativeAuthenticationBinding,
         models: NativeModelDispatch,
     ) -> Result<NativePromptAcceptance, Error> {
-        self.submit_input(operation, Some(owner), Some(models))
+        self.submit_input(operation, Some(owner), Some(models), false)
+            .await
+    }
+    /// Attachments require the Codex App Server's attributed input event.
+    pub async fn prompt_attachment_for_owner(
+        &self,
+        operation: NativeInputOperation,
+        owner: NativeAuthenticationBinding,
+        models: NativeModelDispatch,
+    ) -> Result<NativePromptAcceptance, Error> {
+        self.submit_input(operation, Some(owner), Some(models), true)
             .await
     }
     /// Consume a caller-authorized continuation at its exact live ending. A
@@ -731,6 +749,7 @@ impl NativeHandle {
         operation: NativeInputOperation,
         owner: Option<NativeAuthenticationBinding>,
         models: Option<NativeModelDispatch>,
+        requires_app_server: bool,
     ) -> Result<NativePromptAcceptance, Error> {
         operation.validate()?;
         let bytes = u32::try_from(operation.text.as_str().len()).map_err(|_| Error::NotAdmitted)?;
@@ -741,7 +760,14 @@ impl NativeHandle {
             .map_err(|_| Error::NotAdmitted)?;
         let (result, rx) = oneshot::channel();
         self.sender
-            .try_send(Command::Prompt(operation, owner, models, permit, result))
+            .try_send(Command::Prompt(
+                operation,
+                owner,
+                models,
+                requires_app_server,
+                permit,
+                result,
+            ))
             .map_err(|_| Error::NotAdmitted)?;
         rx.await.map_err(|_| Error::Process)?
     }
@@ -969,8 +995,12 @@ impl State {
         operation: NativeInputOperation,
         managed: bool,
         models: Option<&NativeModelDispatch>,
+        requires_app_server: bool,
     ) -> Result<NativePromptAcceptance, Error> {
         if let Some(previous) = self.inputs.recover(&operation)? {
+            if requires_app_server {
+                return Err(Error::NotAdmitted);
+            }
             return Ok(previous);
         }
         let live = self.live.as_ref().ok_or(Error::NotAdmitted)?;
@@ -978,6 +1008,7 @@ impl State {
         if self.blocked
             || live.protocol.is_finished()
             || session.is_closed()
+            || (requires_app_server && !matches!(session, Session::AppServer(_)))
             || live.capture.snapshot()? != operation.target.snapshot
             || session.id() != operation.target.native_session.as_str()
         {

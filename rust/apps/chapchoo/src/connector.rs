@@ -71,8 +71,11 @@ pub async fn run(
     // This owner survives every operational key/stream replacement. Reads and
     // connectivity do not start native work; source-qualified commands do later.
     let mut operations = operations::Operations::new(native.handle());
-    let mut stages =
-        attachment_stages::AttachmentStages::new(workspace, operations.input_payload_capacity());
+    let mut stages = attachment_stages::AttachmentStages::new(
+        workspace,
+        operations.input_payload_capacity(),
+        None,
+    );
     let mut capture_sync = capture_sync::CaptureSync::new(
         native.handle(),
         operations.input_ordering(),
@@ -317,13 +320,12 @@ async fn connected(
                                 staged_attachments=stages.observe(&observation,&source,(&context.execution_id,&continuation_route.route()));
                                 None
                             },
-                            // Native file dispatch stays disabled until the
-                            // exact staged originals can be retained and reported.
                             Some(wire::connector_command::Operation::ForwardStagedAttachments(forward))=>{
                                 if let Some(call)=command.identity.as_ref() {
-                                    stages.prepare_forward(forward,&source,(call,&context.execution_id,command_deadline,&continuation_route.route()),channel.clone(),key)?;
+                                    Some(stages.prepare_forward(forward,&source,(call,&context.execution_id,command_deadline,&continuation_route.route()),(channel.clone(),key),operations)?)
+                                } else {
+                                    Some(false)
                                 }
-                                Some(false)
                             },
                             Some(wire::connector_command::Operation::Stop(stop_command))=>{
                                 let mut client=chapchoo_protocol::conversations::connector_capture_client::ConnectorCaptureClient::new(channel.clone())

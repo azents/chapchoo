@@ -82,6 +82,22 @@ pub struct StagedNativePrompt {
     _permit: OwnedSemaphorePermit,
 }
 
+/// Deployment-qualified evidence for an ordinarily opened original.
+pub struct StagedOriginalIdentity {
+    pub kind: String,
+    pub volume: Vec<u8>,
+    pub file: Vec<u8>,
+}
+
+impl fmt::Debug for StagedOriginalIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("StagedOriginalIdentity([REDACTED])")
+    }
+}
+
+pub type StagedOriginalIdentifier =
+    dyn Fn(&tokio::fs::File) -> io::Result<StagedOriginalIdentity> + Send + Sync;
+
 impl fmt::Debug for StagedNativePrompt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("StagedNativePrompt([REDACTED])")
@@ -91,6 +107,10 @@ impl fmt::Debug for StagedNativePrompt {
 impl StagedNativePrompt {
     pub fn as_str(&self) -> &str {
         &self.text
+    }
+
+    pub fn into_text_and_budget(self) -> (String, OwnedSemaphorePermit) {
+        (self.text, self._permit)
     }
 }
 
@@ -214,6 +234,44 @@ impl StagedInput {
 
     pub fn discard(self) -> io::Result<()> {
         self.directory.close()
+    }
+
+    /// Leave verified originals on the saved workspace before native
+    /// publication becomes possible. A qualified reader supplies the evidence
+    /// using the still-open descriptors; this method never guesses identity.
+    pub async fn retain_for_delivery(
+        self,
+        identify: &StagedOriginalIdentifier,
+        deadline: Instant,
+        withdrawn: &CancellationToken,
+    ) -> Result<Vec<chapchoo_protocol::conversations::PickedUpOriginal>, StagingError> {
+        self.revalidate(deadline, withdrawn).await?;
+        let mut originals = Vec::with_capacity(self.members.len());
+        for member in &self.members {
+            let identity = identify(&member.opened)?;
+            if identity.kind.is_empty()
+                || identity.kind.len() > 64
+                || identity.kind.contains('\0')
+                || !(1..=1024).contains(&identity.volume.len())
+                || !(1..=1024).contains(&identity.file.len())
+            {
+                return Err(StagingError::Integrity);
+            }
+            originals.push(chapchoo_protocol::conversations::PickedUpOriginal {
+                attachment_id: member.attachment_id.clone(),
+                path: member.path.to_str().ok_or(StagingError::Manifest)?.into(),
+                identity_kind: identity.kind,
+                volume_identity: identity.volume,
+                file_identity: identity.file,
+            });
+        }
+        let directory = self.directory.path();
+        let parent = directory.parent().ok_or(StagingError::Manifest)?;
+        tokio::fs::File::open(directory).await?.sync_all().await?;
+        tokio::fs::File::open(parent).await?.sync_all().await?;
+        self.revalidate(deadline, withdrawn).await?;
+        let _retained_path = self.directory.keep();
+        Ok(originals)
     }
 }
 
@@ -834,6 +892,50 @@ mod tests {
                 set.revalidate(window.deadline, &token).await.is_err(),
                 "{change} passed provisional revalidation",
             );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_qualified_provisional_files_survive_owner_drop() -> Result<(), StagingError> {
+        let root = tempfile::tempdir()?;
+        let token = CancellationToken::new();
+        for qualified in [false, true] {
+            let directory = tempfile::tempdir_in(root.path())?;
+            let path = directory.path().join("0");
+            let window = test_window(&token);
+            let staged = write_member(
+                path.clone(),
+                member(b"exact"),
+                tokio_stream::iter([data(b"exact"), complete()]),
+                &window,
+            )
+            .await?;
+            let result = StagedInput {
+                directory,
+                members: vec![staged],
+            }
+            .retain_for_delivery(
+                &move |_| {
+                    Ok(StagedOriginalIdentity {
+                        kind: "test-only".into(),
+                        volume: if qualified { vec![1] } else { vec![] },
+                        file: vec![2],
+                    })
+                },
+                window.deadline,
+                &token,
+            )
+            .await;
+            if qualified {
+                let originals = result?;
+                assert_eq!(originals.len(), 1);
+                assert_eq!(Path::new(&originals[0].path), path);
+                assert_eq!(tokio::fs::read(&path).await?, b"exact");
+            } else {
+                assert!(matches!(result, Err(StagingError::Integrity)));
+                assert!(!path.exists());
+            }
         }
         Ok(())
     }

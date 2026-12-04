@@ -5,7 +5,9 @@ use chapchoo_harness::ContinuationRoute;
 use chapchoo_protocol::conversations::{
     AttachmentPickupRequest, CaptureSource, StagedInputAttachment,
 };
-use chapchoo_rpc::{AttachmentStagingClient, StagedInput, StagedInputBody, StagedNativePrompt};
+use chapchoo_rpc::{
+    AttachmentStagingClient, StagedInput, StagedInputBody, StagedOriginalIdentifier,
+};
 use std::{path::PathBuf, sync::Arc};
 use tokio::{sync::Semaphore, task::JoinHandle, time::Instant};
 
@@ -13,6 +15,7 @@ pub(super) struct AttachmentStages {
     workspace: PathBuf,
     body_capacity: Arc<Semaphore>,
     slot: Option<Stage>,
+    identify: Option<Arc<StagedOriginalIdentifier>>,
 }
 
 pub(super) struct StageAdmission<'a> {
@@ -61,8 +64,7 @@ enum StageJob {
     Running(JoinHandle<Result<StagedInput, AppError>>),
     // Do not release the one-set budget while verified provisional bytes exist.
     Verified(VerifiedFiles<StagedInput>),
-    Preparing(JoinHandle<Result<Option<PreparedFiles>, AppError>>),
-    Prepared(PreparedFiles),
+    Forwarding(JoinHandle<()>),
     Cleaning(JoinHandle<std::io::Result<()>>),
 }
 
@@ -74,18 +76,17 @@ impl<T> VerifiedFiles<T> {
     }
 }
 
-struct PreparedFiles {
-    files: StagedInput,
-    // Retain the budget through the lifetime of the prepared native input.
-    prompt: StagedNativePrompt,
-}
-
 impl AttachmentStages {
-    pub(super) fn new(workspace: PathBuf, body_capacity: Arc<Semaphore>) -> Self {
+    pub(super) fn new(
+        workspace: PathBuf,
+        body_capacity: Arc<Semaphore>,
+        identify: Option<Arc<StagedOriginalIdentifier>>,
+    ) -> Self {
         Self {
             workspace,
             body_capacity,
             slot: None,
+            identify,
         }
     }
 
@@ -184,23 +185,26 @@ impl AttachmentStages {
         })
     }
 
-    /// Local preflight only. No native effect or receipt follows here until
-    /// original identity has been qualified by the native caller.
+    /// Accept only a verified stage and a deployment-qualified original reader.
     pub(super) fn prepare_forward(
         &mut self,
         forward: wire::ForwardStagedAttachments,
         source: &CaptureSource,
         scope: (&wire::CallIdentity, &str, Instant, &ContinuationRoute),
-        channel: Channel,
-        key: &BearerSecret,
-    ) -> Result<(), AppError> {
+        transport: (Channel, &BearerSecret),
+        operations: &super::operations::Operations,
+    ) -> Result<bool, AppError> {
+        let (channel, key) = transport;
+        let Some(identify) = self.identify.clone() else {
+            return Ok(false);
+        };
         let (call, execution, deadline, generation) = scope;
         let observation = wire::ObserveStagedAttachments {
             stage_call_id: forward.stage_call_id,
             stage: forward.stage,
         };
         let Some(stage) = &mut self.slot else {
-            return Ok(());
+            return Ok(false);
         };
         let deadline = deadline.min(stage.expires);
         if stage.withdrawn.is_cancelled()
@@ -211,34 +215,39 @@ impl AttachmentStages {
                 .scope
                 .matches(&observation, source, (execution, generation))
         {
-            return Ok(());
+            return Ok(false);
         }
         let StageJob::Verified(files) = &mut stage.job else {
-            return Ok(());
+            return Ok(false);
         };
         let credential = BearerSecret::parse(key.expose().to_owned())?;
         let pickup = stage.scope.pickup.clone();
-        let Some(target) = pickup
-            .operation
-            .as_ref()
-            .and_then(|operation| operation.target.as_ref())
-        else {
-            return Ok(());
+        let Some(operation) = pickup.operation.as_ref() else {
+            return Ok(false);
+        };
+        let Some(target) = operation.target.as_ref() else {
+            return Ok(false);
         };
         let thread =
             chapchoo_domain::NativeConversationId::parse(target.native_session_id.clone())?;
         let withdrawn = stage.withdrawn.clone();
-        let generation = stage.scope.generation.clone();
+        let generation = stage
+            .scope
+            .generation
+            .for_attachment(deadline, withdrawn.clone());
         let capacity = self.body_capacity.clone();
+        let Some(dispatch) = operations.attachment_dispatch(&operation.operation_id)? else {
+            return Ok(false);
+        };
         let Some(files) = files.checkout() else {
-            return Ok(());
+            return Ok(false);
         };
         stage.scope.forward_call = Some(call.clone());
         stage.expires = deadline;
-        stage.job = StageJob::Preparing(tokio::spawn(async move {
-            let prepared = async {
+        stage.job = StageJob::Forwarding(tokio::spawn(async move {
+            let outcome: Result<(), AppError> = async {
                 let body = StagedInputBody::pull(
-                    channel,
+                    channel.clone(),
                     &credential,
                     &pickup,
                     &observation.stage_call_id,
@@ -254,22 +263,31 @@ impl AttachmentStages {
                 )?;
                 drop(body);
                 chapchoo_harness::check_codex_attachment_prompt_budget(&thread, prompt.as_str())?;
-                files.revalidate(deadline, &withdrawn).await?;
                 if !generation.is_open() {
-                    return Err("Attachment stage connection was withdrawn".into());
+                    return Ok(());
                 }
-                Ok::<StagedNativePrompt, AppError>(prompt)
+                let originals = files
+                    .retain_for_delivery(identify.as_ref(), deadline, &withdrawn)
+                    .await?;
+                dispatch
+                    .deliver(
+                        chapchoo_protocol::conversations::AttachmentPickupReport {
+                            pickup: Some(pickup),
+                            stage_call_id: observation.stage_call_id,
+                            inserted_native_message_id: String::new(),
+                            originals,
+                        },
+                        prompt,
+                        (channel, credential, generation, deadline),
+                    )
+                    .await
             }
             .await;
-            match prepared {
-                Ok(prompt) => Ok(Some(PreparedFiles { files, prompt })),
-                Err(_) => {
-                    tokio::task::spawn_blocking(move || files.discard()).await??;
-                    Ok(None)
-                }
+            if outcome.is_err() {
+                tracing::debug!("Attachment dispatch did not settle on its original route");
             }
         }));
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn withdraw(&self) {
@@ -312,24 +330,23 @@ impl AttachmentStages {
         else {
             return Ok(());
         };
-        let (files, prompt) = match job {
+        let files = match job {
             StageJob::Running(job) if drain || job.is_finished() => match job.await? {
-                Ok(files) => (files, None),
+                Ok(files) => files,
                 // No stage is available. This does not settle any Send result.
                 Err(_) => return Ok(()),
             },
-            StageJob::Verified(VerifiedFiles(Some(files))) => (files, None),
+            StageJob::Verified(VerifiedFiles(Some(files))) => files,
             StageJob::Verified(VerifiedFiles(None)) => return Ok(()),
-            StageJob::Preparing(job) if drain || job.is_finished() => match job.await?? {
-                Some(prepared) => (prepared.files, Some(prepared.prompt)),
-                None => return Ok(()),
-            },
-            StageJob::Prepared(prepared) => (prepared.files, Some(prepared.prompt)),
+            StageJob::Forwarding(job) if drain || job.is_finished() => {
+                job.await?;
+                return Ok(());
+            }
             StageJob::Cleaning(job) if drain || job.is_finished() => {
                 job.await??;
                 return Ok(());
             }
-            job @ (StageJob::Running(_) | StageJob::Preparing(_) | StageJob::Cleaning(_)) => {
+            job @ (StageJob::Running(_) | StageJob::Forwarding(_) | StageJob::Cleaning(_)) => {
                 self.slot = Some(Stage {
                     scope,
                     withdrawn,
@@ -346,8 +363,6 @@ impl AttachmentStages {
                 return Ok(());
             }
             StageJob::Cleaning(cleanup)
-        } else if let Some(prompt) = prompt {
-            StageJob::Prepared(PreparedFiles { files, prompt })
         } else {
             StageJob::Verified(VerifiedFiles(Some(files)))
         };
@@ -370,7 +385,7 @@ mod tests {
         let workspace = tempfile::tempdir()?;
         let route = chapchoo_harness::ContinuationRouteLease::open();
         let mut stages =
-            AttachmentStages::new(workspace.path().into(), Arc::new(Semaphore::new(32)));
+            AttachmentStages::new(workspace.path().into(), Arc::new(Semaphore::new(32)), None);
         let channel = tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
         let key = BearerSecret::generate()?;
         let admitted = stages.admit(
@@ -485,7 +500,8 @@ mod tests {
     async fn withdrawn_stage_still_owns_in_flight_work() -> Result<(), AppError> {
         let root = tempfile::tempdir()?;
         let route = chapchoo_harness::ContinuationRouteLease::open();
-        let mut stages = AttachmentStages::new(root.path().into(), Arc::new(Semaphore::new(32)));
+        let mut stages =
+            AttachmentStages::new(root.path().into(), Arc::new(Semaphore::new(32)), None);
         let call = wire::CallIdentity {
             request_id: "computer-request".into(),
             call_id: "stage-call".into(),
