@@ -183,6 +183,7 @@ impl Store {
         let sizes = files.iter().map(|file| file.size_bytes).collect::<Vec<_>>();
         let tasks = prepare_send_work(&action)?;
         let ids = PublicationIds::parse(&scope)?;
+        let control = EntityId::from_dto(EntityKind::ControlInstance, source.control_id)?;
         let (batch, members) = operation!(self, |connection, dialect| {
             let _ = publication_owner!(connection, dialect, source, scope.target, ids);
             let limits = crate::attachment_limits::lock_attachment_limits!(connection, dialect);
@@ -202,10 +203,11 @@ impl Store {
                 .execute(connection)
                 .await?;
                 diesel::sql_query(dialect.query(
-                    "INSERT INTO chat_agent_attachment_stages(attachment_id,batch_id,ordinal,needs_preview) VALUES(?,?,?,?)",
+                    "INSERT INTO chat_agent_attachment_stages(attachment_id,batch_id,ordinal,needs_preview,owner_control_id) VALUES(?,?,?,?,?)",
                 ))
                 .bind::<IdentitySql,_>(attachment).bind::<IdentitySql,_>(batch)
                 .bind::<BigInt,_>(ordinal).bind::<Bool,_>(file.needs_preview)
+                .bind::<IdentitySql,_>(control)
                 .execute(connection).await?;
                 members.push(attachment);
             }
@@ -257,6 +259,61 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             Ok(removed)
+        })
+    }
+
+    /// A restarted Control cannot resume an invocation owned by the old
+    /// registration. Its irreversible withdrawal also fences publication.
+    /// Retire the exact unpublished set; remote write evidence is unchanged.
+    pub async fn retire_withdrawn_agent_attachment_sends(
+        &self,
+        limit: i64,
+    ) -> Result<usize, StoreError> {
+        if !(1..=1000).contains(&limit) {
+            return Err(StoreError::InvalidInput);
+        }
+        #[derive(diesel::QueryableByName)]
+        struct Batch {
+            #[diesel(sql_type = IdentitySql)]
+            batch_id: EntityId,
+            #[diesel(sql_type = IdentitySql)]
+            owner_control_id: EntityId,
+        }
+        operation!(self, |connection, dialect| {
+            let now = crate::directory::database_now!(connection, dialect);
+            let lock = match dialect {
+                Dialect::Postgres => " FOR UPDATE OF c SKIP LOCKED",
+                Dialect::Sqlite => "",
+            };
+            let batches = diesel::sql_query(dialect.query(&format!(
+                "SELECT s.batch_id,s.owner_control_id FROM chat_agent_attachment_stages s
+                 JOIN control_instances c ON c.id=s.owner_control_id
+                 WHERE s.ordinal=0 AND (c.draining=TRUE OR c.expires_at<=?)
+                 ORDER BY s.owner_control_id,s.batch_id LIMIT ?{lock}"
+            )))
+            .bind::<BigInt, _>(now)
+            .bind::<BigInt, _>(limit)
+            .load::<Batch>(connection)
+            .await?;
+            let mut retired = 0;
+            for batch in batches {
+                let removed = diesel::sql_query(dialect.query(
+                    "DELETE FROM chat_attachments WHERE uploader_user_id IS NULL
+                     AND input_id IS NULL AND message_id IS NULL
+                     AND id IN (
+                         SELECT s.attachment_id FROM chat_agent_attachment_stages s
+                         JOIN control_instances c ON c.id=s.owner_control_id
+                         WHERE s.batch_id=? AND c.id=? AND (c.draining=TRUE OR c.expires_at<=?)
+                     )",
+                ))
+                .bind::<IdentitySql, _>(batch.batch_id)
+                .bind::<IdentitySql, _>(batch.owner_control_id)
+                .bind::<BigInt, _>(now)
+                .execute(connection)
+                .await?;
+                retired += usize::from(removed != 0);
+            }
+            Ok(retired)
         })
     }
 

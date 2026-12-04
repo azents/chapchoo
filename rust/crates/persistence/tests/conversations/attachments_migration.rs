@@ -24,6 +24,7 @@ struct Count {
 macro_rules! assert_ownership {
     ($connection:expr, $migrations:expr, $key:literal, $digest:literal, $fresh:literal, $spare:literal, $sqlite:literal) => {{
         let connection = &mut *$connection;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000042");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000041");
         connection.batch_execute(
             "INSERT INTO conversations(id,agent_id,source_state,created_at)
@@ -44,6 +45,7 @@ macro_rules! assert_ownership {
         ).get_result::<Count>(connection)?;
         assert_eq!(text_rows.n, 1);
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000042");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000041");
 
         assert!(connection.batch_execute(
@@ -63,6 +65,7 @@ macro_rules! assert_ownership {
              SELECT ", $fresh, ",id,id,0,'duplicate-slot.txt' FROM agents WHERE handle='chat-fixture'"
         )).is_err());
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000042");
         let insert_original = concat!(
             "INSERT INTO chat_attachment_originals
                 (attachment_id,message_id,computer_id,original_path,identity_kind,volume_identity,file_identity)

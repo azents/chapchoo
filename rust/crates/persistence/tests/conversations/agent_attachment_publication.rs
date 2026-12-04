@@ -537,6 +537,77 @@ async fn exercise(
             .all(|item| item.object_key() != issued_key)
     );
     assert_eq!(store.abandon_agent_attachment_send(&expiring).await?, 2);
+    let lost_owner = store
+        .reserve_agent_attachment_send(
+            source,
+            hosted_scope(),
+            action()?,
+            vec![
+                file("restart-confirmed.png", true),
+                file("restart-unknown.png", true),
+            ],
+        )
+        .await?;
+    let mut issued = Vec::new();
+    for ordinal in 0..2 {
+        let reserved = store
+            .reserve_agent_s3_preview(source, &lost_owner, ordinal, intake)
+            .await?;
+        issued.push(
+            store
+                .issue_agent_s3_preview_put(source, &lost_owner, reserved)
+                .await?,
+        );
+    }
+    let unknown = issued.pop().ok_or("Missing possible fixture write")?;
+    let confirmed = issued.pop().ok_or("Missing confirmed fixture write")?;
+    let unknown_key = unknown.object_key();
+    let confirmed_key = confirmed.object_key();
+    let settled = store
+        .settle_agent_s3_preview_put(confirmed, Some("withdrawn-exact".into()))
+        .await?;
+    assert_eq!(store.retire_withdrawn_agent_attachment_sends(10).await?, 0);
+    store.drain_control(source.control_id).await?;
+    assert_eq!(store.retire_withdrawn_agent_attachment_sends(10).await?, 1);
+    assert_eq!(store.retire_withdrawn_agent_attachment_sends(10).await?, 0);
+    assert!(
+        store
+            .finalize_agent_s3_preview(source, &lost_owner, settled, &derivative)
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .commit_agent_attachment_send(source, &lost_owner)
+            .await
+            .is_err()
+    );
+    assert_eq!(messages().await?.through, before_hosted + 1);
+    let records = store.chat_object_retirements(25).await?;
+    assert!(records.iter().all(|record| record.object_key() != kept));
+    assert!(records.iter().any(|record| record.object_key() == confirmed_key
+        && matches!(record.s3_write(), Some(PendingS3Write::Published { version_id: Some(version) })
+            if version == "withdrawn-exact")));
+    let uncertain = records
+        .iter()
+        .find(|record| record.object_key() == unknown_key)
+        .ok_or("Missing unresolved retirement")?;
+    assert!(matches!(
+        uncertain.s3_write(),
+        Some(PendingS3Write::PutMayRun)
+    ));
+    assert!(
+        store
+            .acknowledge_chat_object_retirement(uncertain)
+            .await
+            .is_err()
+    );
+    store
+        .settle_agent_s3_preview_put(unknown, Some("late-confirmed".into()))
+        .await?;
+    assert!(store.chat_object_retirements(25).await?.iter().any(|record| record.object_key() == unknown_key
+         && matches!(record.s3_write(), Some(PendingS3Write::Published { version_id: Some(version) })
+             if version == "late-confirmed")));
     Ok(())
 }
 
@@ -609,6 +680,12 @@ fn sqlite_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
         Ok(())
     }))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
+    assert_eq!(
+        connection
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
+        "00000000000042"
+    );
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
     Ok(())
 }
@@ -640,6 +717,12 @@ fn postgres_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
             .await?
         }))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
+        assert_eq!(
+            connection
+                .revert_last_migration(POSTGRES_MIGRATIONS)?
+                .to_string(),
+            "00000000000042"
+        );
         assert!(
             connection
                 .revert_last_migration(POSTGRES_MIGRATIONS)

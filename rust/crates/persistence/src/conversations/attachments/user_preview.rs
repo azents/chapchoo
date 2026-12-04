@@ -43,7 +43,8 @@ macro_rules! current_upload {
         if $reservation.conversation != conversation || $reservation.user != user {
             return Err(StoreError::NotFound);
         }
-        const OWNER: &str = "SELECT o.completed_at,o.size_bytes,o.sha256,o.write_context
+        const OWNER: &str =
+            "SELECT o.completed_at,o.size_bytes,o.sha256,o.write_context,o.s3_finalize_before
             FROM chat_attachment_objects o JOIN chat_attachments a ON a.id=o.attachment_id
             WHERE o.object_id=? AND o.namespace='PENDING' AND a.id=? AND a.conversation_id=?
               AND a.uploader_user_id=? AND a.input_id IS NULL AND a.message_id IS NULL

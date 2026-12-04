@@ -502,6 +502,7 @@ fn sqlite_conversation_work_transition() -> Result<(), TestError> {
     rt.block_on(exercise(&store, &fixture))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     for expected in [
+        "00000000000042",
         "00000000000041",
         "00000000000040",
         "00000000000039",
@@ -549,6 +550,7 @@ fn postgres_conversation_work_transition() -> Result<(), TestError> {
         rt.block_on(exercise(&store, &fixture))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         for expected in [
+            "00000000000042",
             "00000000000041",
             "00000000000040",
             "00000000000039",

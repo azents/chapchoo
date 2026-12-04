@@ -119,6 +119,71 @@ async fn exercise(
     assert_eq!(after[0].reference.id, baseline.id);
 
     let intake = std::time::Duration::from_secs(60);
+    let mut restart_objects = Vec::new();
+    for (name, settle, finish) in [
+        ("restart-settled.txt", true, false),
+        ("restart-possible.txt", false, false),
+        ("restart-finalized.txt", true, true),
+    ] {
+        let object = store
+            .reserve_pending_s3_upload(&actor, &scope, name, intake)
+            .await?;
+        store
+            .advance_pending_s3_write(
+                &object,
+                Some(&PendingS3Write::Reserved),
+                &PendingS3Write::PutMayRun,
+            )
+            .await?;
+        if settle {
+            store
+                .advance_pending_s3_write(
+                    &object,
+                    Some(&PendingS3Write::PutMayRun),
+                    &PendingS3Write::Published {
+                        version_id: Some("restart-exact".into()),
+                    },
+                )
+                .await?;
+        }
+        if finish {
+            store
+                .finalize_pending_chat_upload(&actor, &scope, &object, &verified)
+                .await?;
+        }
+        restart_objects.push(object);
+    }
+    assert_eq!(store.expire_settled_unfinished_s3_uploads(10).await?, 0);
+    fixture_sql("UPDATE chat_attachment_objects SET write_started_at=1,s3_finalize_before=2
+                 WHERE namespace='PENDING' AND attachment_id IN (SELECT id FROM chat_attachments WHERE display_name LIKE 'restart-%')").await?;
+    let [settled, possible, finalized] = restart_objects.as_slice() else {
+        return Err("Missing restart cases".into());
+    };
+    assert!(matches!(
+        store
+            .finalize_pending_chat_upload(&actor, &scope, settled, &verified)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(store.expire_settled_unfinished_s3_uploads(10).await?, 1);
+    assert_eq!(store.expire_settled_unfinished_s3_uploads(10).await?, 0);
+    let retired = store.chat_object_retirements(25).await?;
+    assert_eq!(retired.len(), 1);
+    assert_eq!(retired[0].object_key(), settled.object_key());
+    assert!(matches!(retired[0].s3_write(),
+        Some(PendingS3Write::Published { version_id: Some(version) }) if version == "restart-exact"));
+    store
+        .finalize_pending_chat_upload(&actor, &scope, finalized, &verified)
+        .await?;
+    assert!(matches!(
+        store
+            .finalize_pending_chat_upload(&actor, &scope, possible, &verified)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    store
+        .acknowledge_chat_object_retirement(&retired[0])
+        .await?;
     let unwritten = store
         .reserve_pending_s3_upload(&actor, &scope, "hosted-before-write.txt", intake)
         .await?;

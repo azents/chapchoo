@@ -177,6 +177,8 @@ redacted_debug!(
 #[derive(diesel::QueryableByName)]
 struct PendingObject {
     #[diesel(sql_type = Nullable<BigInt>)]
+    s3_finalize_before: Option<i64>,
+    #[diesel(sql_type = Nullable<BigInt>)]
     completed_at: Option<i64>,
     #[diesel(sql_type = Nullable<BigInt>)]
     size_bytes: Option<i64>,
@@ -544,12 +546,13 @@ impl Store {
             .execute(connection)
             .await?;
             diesel::sql_query(dialect.query(
-                "INSERT INTO chat_attachment_objects(object_id,attachment_id,namespace,write_started_at,write_context,s3_issue_before) VALUES(?,?,'PENDING',?,?,?)",
+                "INSERT INTO chat_attachment_objects(object_id,attachment_id,namespace,write_started_at,write_context,s3_issue_before,s3_finalize_before) VALUES(?,?,'PENDING',?,?,?,?)",
             ))
             .bind::<IdentitySql, _>(object)
             .bind::<IdentitySql, _>(attachment)
             .bind::<BigInt, _>(now)
             .bind::<Nullable<Text>, _>(context.as_deref())
+            .bind::<Nullable<BigInt>, _>(issue_before)
             .bind::<Nullable<BigInt>, _>(issue_before)
             .execute(connection)
             .await?;
@@ -577,7 +580,7 @@ impl Store {
                 return Err(StoreError::NotFound);
             }
             diesel::sql_query(dialect.query(
-                "SELECT o.completed_at,o.size_bytes,o.sha256,o.write_context FROM chat_attachment_objects o JOIN chat_attachments a ON a.id=o.attachment_id WHERE o.object_id=? AND o.namespace='PENDING' AND a.id=? AND a.conversation_id=? AND a.uploader_user_id=? AND a.input_id IS NULL AND a.message_id IS NULL AND o.completed_at IS NULL AND o.write_context IS NULL",
+                "SELECT o.completed_at,o.size_bytes,o.sha256,o.write_context,o.s3_finalize_before FROM chat_attachment_objects o JOIN chat_attachments a ON a.id=o.attachment_id WHERE o.object_id=? AND o.namespace='PENDING' AND a.id=? AND a.conversation_id=? AND a.uploader_user_id=? AND a.input_id IS NULL AND a.message_id IS NULL AND o.completed_at IS NULL AND o.write_context IS NULL",
             ))
             .bind::<IdentitySql, _>(reservation.object)
             .bind::<IdentitySql, _>(reservation.attachment)
@@ -639,7 +642,7 @@ impl Store {
             if reservation.conversation != conversation || reservation.user != user {
                 return Err(StoreError::NotFound);
             }
-            const SCOPE: &str = "SELECT o.completed_at,o.size_bytes,o.sha256,o.write_context FROM chat_attachment_objects o JOIN chat_attachments a ON a.id=o.attachment_id WHERE o.object_id=? AND o.namespace='PENDING' AND a.id=? AND a.conversation_id=? AND a.uploader_user_id=? AND a.input_id IS NULL AND a.message_id IS NULL";
+            const SCOPE: &str = "SELECT o.completed_at,o.size_bytes,o.sha256,o.write_context,o.s3_finalize_before FROM chat_attachment_objects o JOIN chat_attachments a ON a.id=o.attachment_id WHERE o.object_id=? AND o.namespace='PENDING' AND a.id=? AND a.conversation_id=? AND a.uploader_user_id=? AND a.input_id IS NULL AND a.message_id IS NULL";
             let sql = match dialect {
                 Dialect::Postgres => format!("{SCOPE} FOR UPDATE OF a"),
                 Dialect::Sqlite => SCOPE.to_owned(),
@@ -674,6 +677,9 @@ impl Store {
                 }
                 completed_at
             } else {
+                if object.s3_finalize_before.is_some_and(|end| end <= now) {
+                    return Err(StoreError::InvalidTransition);
+                }
                 user_preview::bind_preview!(connection, dialect, reservation, preview, now);
                 diesel::sql_query(dialect.query(
                     "UPDATE chat_attachment_objects SET completed_at=?,size_bytes=?,sha256=? WHERE object_id=?",
@@ -805,6 +811,69 @@ impl Store {
                 .await?;
             }
             Ok(expired)
+        })
+    }
+
+    /// Recover expired Hosted finalization owners without a live waiter.
+    /// Time ends finalization authority; it does not settle a remote write.
+    pub async fn expire_settled_unfinished_s3_uploads(
+        &self,
+        limit: i64,
+    ) -> Result<usize, StoreError> {
+        if !(1..=1000).contains(&limit) {
+            return Err(StoreError::InvalidInput);
+        }
+        #[derive(diesel::QueryableByName)]
+        struct Candidate {
+            #[diesel(sql_type = IdentitySql)]
+            id: EntityId,
+            #[diesel(sql_type = IdentitySql)]
+            object_id: EntityId,
+            #[diesel(sql_type = Text)]
+            write_context: String,
+        }
+        operation!(self, |connection, dialect| {
+            let now = database_now!(connection, dialect);
+            let lock = match dialect {
+                Dialect::Postgres => " FOR UPDATE OF a SKIP LOCKED",
+                Dialect::Sqlite => "",
+            };
+            let candidates = diesel::sql_query(dialect.query(&format!(
+                "SELECT a.id,o.object_id,o.write_context FROM chat_attachment_objects o
+                 JOIN chat_attachments a ON a.id=o.attachment_id
+                 WHERE o.namespace='PENDING' AND o.completed_at IS NULL AND o.s3_finalize_before<=?
+                 AND o.write_context LIKE ? AND a.uploader_user_id IS NOT NULL
+                 AND a.input_id IS NULL AND a.message_id IS NULL
+                 ORDER BY o.s3_finalize_before,a.id LIMIT ?{lock}"
+            )))
+            .bind::<BigInt, _>(now)
+            .bind::<Text, _>(r#"{"Published":{"version_id":"_%"}}"#)
+            .bind::<BigInt, _>(limit)
+            .load::<Candidate>(connection)
+            .await?;
+            let mut removed = 0;
+            for row in candidates {
+                if !matches!(serde_json::from_str(&row.write_context),
+                    Ok(PendingS3Write::Published { version_id: Some(version) }) if !version.is_empty()
+                ) {
+                    return Err(StoreError::Integrity);
+                }
+                // Recheck under the owner lock used by finalization too.
+                // The trigger records each exact object being retired.
+                removed += diesel::sql_query(dialect.query(
+                    "DELETE FROM chat_attachments WHERE id=? AND uploader_user_id IS NOT NULL
+                     AND input_id IS NULL AND message_id IS NULL AND EXISTS (
+                         SELECT 1 FROM chat_attachment_objects WHERE object_id=? AND attachment_id=chat_attachments.id
+                         AND namespace='PENDING' AND completed_at IS NULL AND s3_finalize_before<=? AND write_context=?
+                     )",
+                ))
+                .bind::<IdentitySql, _>(row.id)
+                .bind::<IdentitySql, _>(row.object_id)
+                .bind::<BigInt, _>(now)
+                .bind::<Text, _>(row.write_context)
+                .execute(connection).await?;
+            }
+            Ok(removed)
         })
     }
 

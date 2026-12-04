@@ -12,6 +12,8 @@ const CADENCE: Duration = Duration::from_secs(10);
 pub struct AttachmentRetirementReport {
     pub expired_pregrant_uploads: Option<usize>,
     pub expired_pregrant_previews: Option<usize>,
+    pub expired_settled_uploads: Option<usize>,
+    pub withdrawn_agent_sends: Option<usize>,
     pub expired_uploads: Option<usize>,
     pub expired_failed_objects: Option<usize>,
     pub physically_deleted: Option<usize>,
@@ -53,9 +55,25 @@ impl AttachmentRetirementWorker {
                 } else {
                     Some(0)
                 };
+                let expired_settled_uploads = if matches!(&bytes, AttachmentByteStore::S3(_)) {
+                    metadata
+                        .expire_settled_unfinished_s3_uploads(BATCH)
+                        .await
+                        .ok()
+                } else {
+                    Some(0)
+                };
                 let expired_uploads = metadata.expire_completed_chat_uploads(BATCH).await.ok();
                 let expired_failed_objects =
                     metadata.expire_failed_attachment_bytes(BATCH).await.ok();
+                let withdrawn_agent_sends = if matches!(&bytes, AttachmentByteStore::S3(_)) {
+                    metadata
+                        .retire_withdrawn_agent_attachment_sends(BATCH)
+                        .await
+                        .ok()
+                } else {
+                    Some(0)
+                };
                 let physically_deleted = match &bytes {
                     AttachmentByteStore::Filesystem(store) => store.retire_batch(BATCH).await.ok(),
                     AttachmentByteStore::S3(store) => store.retire_settled_batch(BATCH).await.ok(),
@@ -63,6 +81,8 @@ impl AttachmentRetirementWorker {
                 updates.send_replace(Some(AttachmentRetirementReport {
                     expired_pregrant_uploads,
                     expired_pregrant_previews,
+                    expired_settled_uploads,
+                    withdrawn_agent_sends,
                     expired_uploads,
                     expired_failed_objects,
                     physically_deleted,
