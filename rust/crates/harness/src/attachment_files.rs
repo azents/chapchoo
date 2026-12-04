@@ -1,5 +1,6 @@
 //! Local, descriptor-scoped file selection. Not durable identity or launch authority.
 
+use crate::AttachmentRasterFormat;
 use nix::fcntl::OFlag;
 use std::{
     fmt,
@@ -23,15 +24,6 @@ pub struct OpenAttachmentFile {
     relative: String,
     file: File,
     initial: Metadata,
-}
-
-/// Signature classification for decoder selection only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AttachmentRasterFormat {
-    Jpeg,
-    Png,
-    WebP,
-    Gif,
 }
 
 impl fmt::Debug for AttachmentDirectory {
@@ -123,24 +115,13 @@ impl OpenAttachmentFile {
     /// Blocking. The fixed-size probe does not read general file bodies.
     /// A signature match does not imply a complete or safe image.
     pub fn raster_format(&self) -> io::Result<Option<AttachmentRasterFormat>> {
-        use AttachmentRasterFormat as Format;
         self.check_unchanged()?;
         let mut prefix = [0_u8; 12];
         let n = usize::try_from(self.initial.len().min(12)).map_err(|_| over_budget())?;
         self.file.read_exact_at(&mut prefix[..n], 0)?;
         self.check_unchanged()?;
         let prefix = &prefix[..n];
-        Ok(if prefix.starts_with(b"\xff\xd8\xff") {
-            Some(Format::Jpeg)
-        } else if prefix.starts_with(b"\x89PNG\r\n\x1a\n") {
-            Some(Format::Png)
-        } else if prefix.starts_with(b"GIF87a") || prefix.starts_with(b"GIF89a") {
-            Some(Format::Gif)
-        } else if prefix.starts_with(b"RIFF") && prefix.get(8..12) == Some(b"WEBP") {
-            Some(Format::WebP)
-        } else {
-            None
-        })
+        Ok(chapchoo_attachment_raster::classify(prefix))
     }
 
     /// Blocking. Read only the already-open source, with a caller-owned byte

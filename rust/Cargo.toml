@@ -3,6 +3,7 @@ members = [
     "crates/domain",
     "crates/crypto",
     "crates/persistence",
+    "crates/attachment-raster",
     "crates/protocol",
     "crates/service",
     "crates/rpc",
@@ -33,6 +34,7 @@ chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 email_address = { version = "0.2.9", default-features = false }
 jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 image = { version = "0.25.9", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+chapchoo-attachment-raster = { path = "crates/attachment-raster" }
 hkdf = "0.12.4"
 getrandom = { version = "0.4.3", features = ["std"] }
 uuid = { version = "1.29.0", default-features = false, features = ["std"] }

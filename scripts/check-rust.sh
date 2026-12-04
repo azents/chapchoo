@@ -18,6 +18,7 @@ import json, sys
 packages = {p["name"]: p for p in json.load(sys.stdin)["packages"]}
 allowed = {
     "chapchoo-domain": {"email_address", "jiff", "thiserror", "zeroize", "jsonschema", "serde", "serde_json"},
+    "chapchoo-attachment-raster": {"image", "thiserror"},
     "chapchoo-crypto": {
         "base64", "bcrypt", "chacha20poly1305", "chapchoo-domain", "getrandom", "hkdf",
         "hmac", "sha2", "subtle", "thiserror", "zeroize",
@@ -61,7 +62,7 @@ allowed = {
     "chapchoo-harness": {
         "agent-client-protocol", "chapchoo-domain", "chapchoo-crypto", "tokio", "tokio-util",
         "futures-util", "nix", "reqwest", "rustls", "rustls-platform-verifier",
-        "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff", "image",
+        "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff", "chapchoo-attachment-raster",
     },
     "chapchoo": {
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "chapchoo-service",
@@ -77,6 +78,7 @@ dev_only = {
     "chapchoo-persistence": {"rcgen", "rustls", "tokio-rustls"},
     # RPC fixtures exercise the real preview decoder and Hosted storage client.
     "chapchoo-rpc": {"aws-sdk-s3", "chapchoo-harness"},
+    "chapchoo-harness": {"image"},
 }
 for name, dependencies in allowed.items():
     actual = {d["name"] for d in packages[name]["dependencies"]}

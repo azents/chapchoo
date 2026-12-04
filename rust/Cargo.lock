@@ -947,6 +947,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chapchoo-attachment-raster"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "chapchoo-crypto"
 version = "0.1.0"
 dependencies = [
@@ -1008,6 +1016,7 @@ name = "chapchoo-harness"
 version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
+ "chapchoo-attachment-raster",
  "chapchoo-crypto",
  "chapchoo-domain",
  "flate2",
