@@ -6,6 +6,17 @@ use chapchoo_harness::{
 use chapchoo_rpc::StagedNativePrompt;
 use tokio::time::{Instant, timeout_at};
 
+const REPORT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_REPORT_ATTEMPTS: usize = 2;
+
+pub(in crate::connector) struct AttachmentRoute {
+    pub(in crate::connector) channel: Channel,
+    pub(in crate::connector) credential: BearerSecret,
+    pub(in crate::connector) dispatch: ContinuationRoute,
+    pub(in crate::connector) original: ContinuationRoute,
+    pub(in crate::connector) dispatch_deadline: Instant,
+}
+
 pub(in crate::connector) struct AttachmentDispatch {
     native: NativeHandle,
     ordering: super::super::server_tools::Ordering,
@@ -34,9 +45,15 @@ impl AttachmentDispatch {
         self,
         mut report: c::AttachmentPickupReport,
         prompt: StagedNativePrompt,
-        transport: (Channel, BearerSecret, ContinuationRoute, Instant),
+        transport: AttachmentRoute,
     ) -> Result<(), AppError> {
-        let (channel, key, route, deadline) = transport;
+        let AttachmentRoute {
+            channel,
+            credential,
+            dispatch,
+            original,
+            dispatch_deadline,
+        } = transport;
         let pickup = report
             .pickup
             .as_ref()
@@ -50,17 +67,17 @@ impl AttachmentDispatch {
             .target
             .as_ref()
             .ok_or("Attachment target is absent")?;
-        let binding = timeout_at(deadline, self.native.authentication_binding())
+        let binding = timeout_at(dispatch_deadline, self.native.authentication_binding())
             .await??
             .filter(|owner| {
                 owner.agent_id == command.agent_id
                     && owner.conversation_id == command.conversation_id
             })
             .ok_or("Attachment input owner conflicts")?;
-        if !route.is_open() {
+        if !dispatch.is_open() {
             return Ok(());
         }
-        let (text, _budget) = prompt.into_text_and_budget();
+        let (text, budget) = prompt.into_text_and_budget();
         let operation = NativeInputOperation {
             operation_id: command.operation_id.clone(),
             target: NativeTextTarget {
@@ -71,7 +88,7 @@ impl AttachmentDispatch {
         };
         let models = self
             .models
-            .dispatch(channel.clone(), origin, &key, route.clone())?;
+            .dispatch(channel.clone(), origin, &credential, dispatch)?;
         let mut ticket = self.ordering.begin(&binding, &operation.operation_id)?;
         ticket.attempting(true);
         // Do not cancel the native waiter once submitted, fall back to text,
@@ -88,7 +105,8 @@ impl AttachmentDispatch {
             return Ok(());
         }
         report.inserted_native_message_id = native_message_id.clone();
-        if report_exact(channel, &key, &route, report, deadline).await? {
+        drop(budget);
+        if report_exact(channel, &credential, &original, &report).await? {
             ticket.recorded();
             self.native
                 .admit_reported(NativeReportedOperation::Input {
@@ -105,27 +123,35 @@ async fn report_exact(
     channel: Channel,
     key: &BearerSecret,
     route: &ContinuationRoute,
-    report: c::AttachmentPickupReport,
-    deadline: Instant,
+    report: &c::AttachmentPickupReport,
 ) -> Result<bool, AppError> {
     use c::connector_attachment_pickup_client::ConnectorAttachmentPickupClient;
     let mut client = ConnectorAttachmentPickupClient::new(channel)
         .max_encoding_message_size(chapchoo_rpc::ATTACHMENT_PICKUP_REPORT_BYTES)
         .max_decoding_message_size(64 * 1024);
-    if !route.is_open() {
-        return Ok(false);
+    for _ in 0..MAX_REPORT_ATTEMPTS {
+        if !route.is_open() {
+            return Ok(false);
+        }
+        let mut request = request(report.clone(), key)?;
+        request.set_timeout(REPORT_ATTEMPT_TIMEOUT);
+        let deadline = Instant::now() + REPORT_ATTEMPT_TIMEOUT;
+        // The native effect is already known. Recover only the exact
+        // idempotent report, not native execution and not a different route.
+        match timeout_at(deadline, client.report_attachment_pickup(request)).await {
+            Ok(Ok(reply)) => return Ok(reply.get_ref().user_receipt_recorded),
+            Err(_) => {}
+            Ok(Err(status))
+                if matches!(
+                    status.code(),
+                    tonic::Code::Cancelled
+                        | tonic::Code::DeadlineExceeded
+                        | tonic::Code::Unavailable
+                ) => {}
+            Ok(Err(_)) => return Ok(false),
+        }
     }
-    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-        return Ok(false);
-    };
-    let mut request = request(report, key)?;
-    request.set_timeout(remaining);
-    // The report keeps its original source, claim, and stage. A replacement
-    // route cannot publish it or gain permission for a second native effect.
-    Ok(matches!(
-        timeout_at(deadline, client.report_attachment_pickup(request)).await,
-        Ok(Ok(reply)) if reply.get_ref().user_receipt_recorded
-    ))
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -154,14 +180,24 @@ mod tests {
                 return Err(Status::invalid_argument("Attachment report was retargeted"));
             }
             let call = self.calls.fetch_add(1, Ordering::SeqCst);
-            Ok(Response::new(c::InputReportAcknowledgement {
-                user_receipt_recorded: call != 0,
-            }))
+            match call {
+                0 => Ok(Response::new(c::InputReportAcknowledgement {
+                    user_receipt_recorded: false,
+                })),
+                1 => Err(Status::unavailable("Fixture lost the receipt response")),
+                2 => Ok(Response::new(c::InputReportAcknowledgement {
+                    user_receipt_recorded: true,
+                })),
+                _ => Err(Status::permission_denied(
+                    "Fixture revoked receipt authority",
+                )),
+            }
         }
     }
 
     #[tokio::test]
-    async fn only_positive_ack_settles_exact_original_route() -> Result<(), AppError> {
+    async fn exact_receipt_recovers_on_original_route_after_dispatch_expires()
+    -> Result<(), AppError> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let channel =
             tonic::transport::Endpoint::from_shared(format!("http://{}", listener.local_addr()?))?
@@ -195,17 +231,22 @@ mod tests {
         );
         let scope = chapchoo_harness::ContinuationRouteLease::open();
         let route = scope.route();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let negatives = report_exact(channel.clone(), &key, &route, report.clone(), deadline).await;
-        let positive = report_exact(channel.clone(), &key, &route, report.clone(), deadline).await;
+        let expired_dispatch = route.for_attachment(Instant::now(), CancellationToken::new());
+        assert!(!expired_dispatch.is_open());
+        let negatives = report_exact(channel.clone(), &key, &route, &report).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let recovered = report_exact(channel.clone(), &key, &route, &report).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        let rejected = report_exact(channel.clone(), &key, &route, &report).await;
         drop(scope);
-        let withdrawn = report_exact(channel, &key, &route, report, deadline).await;
+        let withdrawn = report_exact(channel, &key, &route, &report).await;
         let _ = close.send(());
         server.await??;
         assert!(!negatives?);
-        assert!(positive?);
+        assert!(recovered?);
+        assert!(!rejected?);
         assert!(!withdrawn?);
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
         Ok(())
     }
 }

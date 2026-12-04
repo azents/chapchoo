@@ -231,10 +231,8 @@ impl AttachmentStages {
         let thread =
             chapchoo_domain::NativeConversationId::parse(target.native_session_id.clone())?;
         let withdrawn = stage.withdrawn.clone();
-        let generation = stage
-            .scope
-            .generation
-            .for_attachment(deadline, withdrawn.clone());
+        let original_route = stage.scope.generation.clone();
+        let dispatch_route = original_route.for_attachment(deadline, withdrawn.clone());
         let capacity = self.body_capacity.clone();
         let Some(dispatch) = operations.attachment_dispatch(&operation.operation_id)? else {
             return Ok(false);
@@ -263,7 +261,7 @@ impl AttachmentStages {
                 )?;
                 drop(body);
                 chapchoo_harness::check_codex_attachment_prompt_budget(&thread, prompt.as_str())?;
-                if !generation.is_open() {
+                if !dispatch_route.is_open() {
                     return Ok(());
                 }
                 let originals = files
@@ -278,7 +276,13 @@ impl AttachmentStages {
                             originals,
                         },
                         prompt,
-                        (channel, credential, generation, deadline),
+                        super::operations::AttachmentRoute {
+                            channel,
+                            credential,
+                            dispatch: dispatch_route,
+                            original: original_route,
+                            dispatch_deadline: deadline,
+                        },
                     )
                     .await
             }

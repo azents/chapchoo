@@ -1,6 +1,7 @@
 //! Stream-independent native operation waiters and bounded later-result publication.
 mod answers;
 mod attachments;
+pub(super) use attachments::AttachmentRoute;
 mod leases;
 mod reported;
 use super::*;
