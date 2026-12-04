@@ -37,6 +37,14 @@ pub struct FinalizedPendingUpload {
     pub completed_at: i64,
 }
 
+/// Where positive write evidence was recorded. Retirement is not an
+/// authorization to issue more writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingS3WriteOwner {
+    Live,
+    Retired,
+}
+
 /// Durable evidence about issued S3 mutations, not an upload receipt.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum PendingS3Write {
@@ -300,6 +308,36 @@ impl Store {
         previous: Option<&PendingS3Write>,
         next: &PendingS3Write,
     ) -> Result<(), StoreError> {
+        // Creation settlement must observe whether the upload is still live.
+        if matches!(next, PendingS3Write::Parts { .. }) {
+            return Err(StoreError::InvalidTransition);
+        }
+        self.transition_pending_s3_write(reservation, previous, next)
+            .await?;
+        Ok(())
+    }
+
+    /// Preserve the upload ID from the one issued Create request even if
+    /// its key moved to retirement before the positive response arrived.
+    pub async fn record_pending_s3_creation(
+        &self,
+        reservation: &ReservedPendingUpload,
+        upload_id: String,
+    ) -> Result<PendingS3WriteOwner, StoreError> {
+        self.transition_pending_s3_write(
+            reservation,
+            Some(&PendingS3Write::CreateMayRun),
+            &PendingS3Write::Parts { upload_id },
+        )
+        .await
+    }
+
+    async fn transition_pending_s3_write(
+        &self,
+        reservation: &ReservedPendingUpload,
+        previous: Option<&PendingS3Write>,
+        next: &PendingS3Write,
+    ) -> Result<PendingS3WriteOwner, StoreError> {
         if !next.valid_after(previous) {
             return Err(StoreError::InvalidTransition);
         }
@@ -321,7 +359,8 @@ impl Store {
                 .get_result::<BoundUpload>(connection)
                 .await
                 .optional()?;
-            let changed = if owner.is_some() {
+            let live = owner.is_some();
+            let changed = if live {
                 let first_grant = matches!(previous, Some(PendingS3Write::Reserved));
                 let now = database_now!(connection, dialect);
                 diesel::sql_query(dialect.query(
@@ -334,7 +373,10 @@ impl Store {
                 .bind::<diesel::sql_types::Bool,_>(first_grant)
                 .bind::<BigInt,_>(now)
                 .execute(connection).await?
-            } else if matches!(next, PendingS3Write::Published { .. }) {
+            } else if matches!(
+                next,
+                PendingS3Write::Published { .. } | PendingS3Write::Parts { .. }
+            ) {
                 // A positive acknowledgement remains evidence after removal,
                 // but it never recreates attachment ownership.
                 diesel::sql_query(dialect.query(
@@ -350,7 +392,11 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::Conflict);
             }
-            Ok(())
+            Ok(if live {
+                PendingS3WriteOwner::Live
+            } else {
+                PendingS3WriteOwner::Retired
+            })
         })
     }
 

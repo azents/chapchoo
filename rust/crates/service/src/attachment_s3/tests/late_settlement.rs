@@ -339,6 +339,133 @@ async fn fixture_reply(
 }
 
 #[tokio::test]
+async fn late_multipart_create_records_upload_id_without_continuing_after_removal()
+-> Result<(), TestError> {
+    for cancel_waiter in [true, false] {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("multipart.sqlite");
+        let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
+            URL_SAFE.encode([29; 32]),
+        )?)?);
+        prepare_sqlite(&path, &cipher)?;
+        let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
+        let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let adapter = S3ChatUploads::new(
+            store.clone(),
+            loopback_client(format!("http://{}", listener.local_addr()?)),
+            "fixture-bucket".into(),
+            "fixture".into(),
+            num::NonZeroUsize::MIN,
+            num::NonZeroU64::new(PART_BYTES as u64).ok_or("Invalid fixture ceiling")?,
+            Duration::from_secs(20),
+        )?;
+        let upload = tokio::spawn({
+            let (adapter, owner, agent_id) = (adapter.clone(), owner.clone(), agent_id.clone());
+            async move {
+                let original = vec![0_u8; PART_BYTES];
+                adapter
+                    .upload(
+                        &owner,
+                        &ChatUploadScope {
+                            agent_id: &agent_id,
+                            conversation_id: &conversation_id,
+                        },
+                        "multipart.bin",
+                        Some(PART_BYTES as u64),
+                        original.as_slice(),
+                    )
+                    .await
+            }
+        });
+        let (target, body, mut socket) = timeout(
+            Duration::from_secs(5),
+            user_preview_request(&listener, "POST"),
+        )
+        .await??;
+        assert!(body.is_empty());
+        let (object_path, query) = target.split_once('?').ok_or("Expected multipart query")?;
+        assert!(
+            query
+                .split('&')
+                .any(|field| matches!(field, "uploads" | "uploads="))
+        );
+        let key = object_path
+            .strip_prefix("/fixture-bucket/fixture/pending/")
+            .ok_or("Expected exact pending key")?;
+        if cancel_waiter {
+            upload.abort();
+        }
+        assert_eq!(adapter.permits.available_permits(), 0);
+
+        let now = crate::AcceptanceTime::System.now()?;
+        store
+            .request_lifecycle(
+                &owner,
+                &agent_id,
+                &LifecycleRequest {
+                    request_id: "remove-multipart".into(),
+                    expected_request_id: "create".into(),
+                    action: LifecycleAction::Delete,
+                },
+                now,
+            )
+            .await?;
+        assert_eq!(
+            store
+                .force_remove_agent(&owner, &agent_id, "remove-multipart", now)
+                .await?,
+            AgentRemoval::Removed
+        );
+        assert!(
+            matches!(store.chat_object_retirements(10).await?.as_slice(), [record] if
+            record.object_key() == key
+            && matches!(record.s3_write(), Some(PendingS3Write::CreateMayRun)))
+        );
+
+        let result = b"<InitiateMultipartUploadResult><UploadId>fixture-multipart-id</UploadId></InitiateMultipartUploadResult>";
+        socket.write_all(format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            result.len(),
+        ).as_bytes()).await?;
+        socket.write_all(result).await?;
+        socket.shutdown().await?;
+        let outcome = timeout(Duration::from_secs(5), upload).await?;
+        if cancel_waiter {
+            assert!(matches!(outcome, Err(join) if join.is_cancelled()));
+        } else {
+            assert!(matches!(
+                outcome,
+                Ok(Err(S3UploadError::Metadata(StoreError::NotFound)))
+            ));
+        }
+        // Capacity returns only after the detached observer finishes the DB write.
+        let permit = timeout(Duration::from_secs(5), adapter.permits.acquire()).await??;
+        drop(permit);
+        let reopened = Store::connect_sqlite(path, cipher).await?;
+        let records = reopened.chat_object_retirements(10).await?;
+        assert!(
+            matches!(records.as_slice(), [record] if record.object_key() == key
+            && record.namespace() == ChatObjectNamespace::Pending
+            && matches!(record.s3_write(), Some(PendingS3Write::Parts { upload_id }) if upload_id == "fixture-multipart-id"))
+        );
+        assert!(matches!(
+            reopened
+                .acknowledge_chat_object_retirement(&records[0])
+                .await,
+            Err(StoreError::InvalidTransition)
+        ));
+        assert_eq!(adapter.retire_settled_batch(10).await?, 0);
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn late_put_settles_and_reopened_worker_retires_only_the_exact_version()
 -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;

@@ -12,8 +12,8 @@ use aws_sdk_s3::{
 use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
     ChatObjectNamespace, ChatUploadScope, ConnectorSource, FinalizedPendingUpload,
-    PendingAttachment, PendingS3Write, PreparedAgentAttachmentSend, ReservedPendingUpload, Store,
-    StoreError, VerifiedPendingBytes,
+    PendingAttachment, PendingS3Write, PendingS3WriteOwner, PreparedAgentAttachmentSend,
+    ReservedPendingUpload, Store, StoreError, VerifiedPendingBytes,
 };
 use sha2::{Digest, Sha256};
 use std::{fmt, future::Future, io, num, sync::Arc, time::Duration};
@@ -451,26 +451,12 @@ impl S3ChatUploads {
             self.metadata
                 .advance_pending_s3_write(reservation, Some(&PendingS3Write::Reserved), &create)
                 .await?;
-            let init = self
-                .s3
-                .create_multipart_upload()
-                .bucket(&self.bucket)
-                .key(key)
-                .customize()
-                .config_override(single_attempt())
-                .send()
-                .await
-                .map_err(|_| S3UploadError::Unconfirmed)?;
-            let id = init
-                .upload_id()
-                .filter(|value| !value.is_empty())
-                .ok_or(S3UploadError::Unconfirmed)?;
-            let part_stage = PendingS3Write::Parts {
-                upload_id: id.to_owned(),
-            };
-            self.metadata
-                .advance_pending_s3_write(reservation, Some(&create), &part_stage)
+            let (id, permit) = self
+                .create_multipart(reservation.clone(), key, permit)
                 .await?;
+            let part_stage = PendingS3Write::Parts {
+                upload_id: id.clone(),
+            };
             let mut parts = Vec::new();
             let mut chunk = first;
             let multipart = async {
@@ -485,7 +471,7 @@ impl S3ChatUploads {
                         .upload_part()
                         .bucket(&self.bucket)
                         .key(key)
-                        .upload_id(id)
+                        .upload_id(&id)
                         .part_number(part)
                         .body(ByteStream::from(chunk))
                         .customize()
@@ -522,7 +508,7 @@ impl S3ChatUploads {
                     .abort_multipart_upload()
                     .bucket(&self.bucket)
                     .key(key)
-                    .upload_id(id)
+                    .upload_id(&id)
                     .customize()
                     .config_override(single_attempt())
                     .send()
@@ -534,7 +520,7 @@ impl S3ChatUploads {
                 return Err(error);
             }
             let complete = PendingS3Write::CompleteMayRun {
-                upload_id: id.to_owned(),
+                upload_id: id.clone(),
             };
             self.metadata
                 .advance_pending_s3_write(reservation, Some(&part_stage), &complete)
@@ -568,6 +554,45 @@ impl S3ChatUploads {
             version_id,
             permit,
         ))
+    }
+
+    async fn create_multipart(
+        &self,
+        reservation: Arc<ReservedPendingUpload>,
+        key: &str,
+        permit: OwnedSemaphorePermit,
+    ) -> Result<(String, OwnedSemaphorePermit), S3UploadError> {
+        let request = self
+            .s3
+            .create_multipart_upload()
+            .bucket(&self.bucket)
+            .key(key)
+            .customize()
+            .config_override(single_attempt())
+            .send();
+        let metadata = self.metadata.clone();
+        let limit = self.deadline;
+        // This task owns only one Create and its evidence. It never owns the
+        // input stream and cannot send parts, Complete or Abort on its own.
+        own_issued_write(permit, async move {
+            let response = timeout(limit, request)
+                .await
+                .map_err(|_| S3UploadError::Deadline)?
+                .map_err(|_| S3UploadError::Unconfirmed)?;
+            let id = response
+                .upload_id()
+                .filter(|value| !value.is_empty())
+                .ok_or(S3UploadError::Unconfirmed)?
+                .to_owned();
+            match metadata
+                .record_pending_s3_creation(&reservation, id.clone())
+                .await?
+            {
+                PendingS3WriteOwner::Live => Ok(id),
+                PendingS3WriteOwner::Retired => Err(StoreError::NotFound.into()),
+            }
+        })
+        .await
     }
 
     async fn settle_pending_write(
