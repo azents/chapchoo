@@ -62,8 +62,9 @@ pub use attachment_pickup::{
 };
 pub use attachment_retry::{AttachmentRetryDisposition, AttachmentRetryPlan};
 pub use attachments::{
-    ChatObjectNamespace, ChatUploadScope, FinalizedPendingUpload, PendingS3Write,
-    ReservedPendingUpload, RetiredChatObject, VerifiedPendingBytes,
+    ChatObjectNamespace, ChatUploadScope, FinalizedPendingUpload, IssuedUserS3Preview,
+    PendingS3Write, ReservedPendingUpload, ReservedUserS3Preview, RetiredChatObject,
+    SettledUserS3Preview, VerifiedPendingBytes,
 };
 use authority::{connector, owned_agent};
 pub use continuation::{ConversationContinuationDecision, ConversationNormalEnding};

@@ -39,7 +39,9 @@ impl IssuedAgentS3Preview {
 impl Store {
     /// Expire only exact derivative reservations that never granted a PUT.
     /// The object deletion trigger records the unchanged Reserved write fact.
-    /// This neither deletes the Computer original nor decides publication.
+    /// For an unfinished user upload, also withdraw the original so an
+    /// expired derivative cannot convert a recognized raster into a card.
+    /// No Computer original or published attachment is removed.
     pub async fn expire_unissued_s3_previews(&self, limit: i64) -> Result<usize, StoreError> {
         if !(1..=1000).contains(&limit) {
             return Err(StoreError::InvalidInput);
@@ -48,6 +50,31 @@ impl Store {
             let now = crate::directory::database_now!(connection, dialect);
             const RESERVED: &str = "namespace='PREVIEW' AND completed_at IS NULL
                 AND write_context='\"Reserved\"' AND s3_issue_before<=?";
+            let user_lock = match dialect {
+                Dialect::Postgres => " FOR UPDATE OF a SKIP LOCKED",
+                Dialect::Sqlite => "",
+            };
+            let users = diesel::sql_query(dialect.query(&format!(
+                "SELECT a.id FROM chat_attachment_objects o JOIN chat_attachments a ON a.id=o.attachment_id
+                 WHERE {RESERVED} AND a.uploader_user_id IS NOT NULL
+                   AND a.input_id IS NULL AND a.message_id IS NULL
+                 ORDER BY o.s3_issue_before,a.id LIMIT ?{user_lock}"
+            )))
+            .bind::<BigInt,_>(now).bind::<BigInt,_>(limit)
+            .load::<crate::conversations::attachments::BoundUpload>(connection).await?;
+            let mut expired = 0_usize;
+            for owner in users {
+                expired += diesel::sql_query(dialect.query(&format!(
+                    "DELETE FROM chat_attachments WHERE id=? AND input_id IS NULL AND message_id IS NULL
+                     AND EXISTS (SELECT 1 FROM chat_attachment_objects WHERE attachment_id=chat_attachments.id AND {RESERVED})"
+                )))
+                .bind::<IdentitySql,_>(owner.id).bind::<BigInt,_>(now)
+                .execute(connection).await?;
+            }
+            let remaining = limit - i64::try_from(expired).map_err(|_| StoreError::Integrity)?;
+            if remaining == 0 {
+                return Ok(expired);
+            }
             let lock = match dialect {
                 Dialect::Postgres => " FOR UPDATE SKIP LOCKED",
                 Dialect::Sqlite => "",
@@ -55,15 +82,18 @@ impl Store {
             let sql = format!(
                 "DELETE FROM chat_attachment_objects WHERE {RESERVED} AND object_id IN (
                     SELECT object_id FROM chat_attachment_objects WHERE {RESERVED}
+                    AND EXISTS (SELECT 1 FROM chat_attachments
+                        WHERE id=chat_attachment_objects.attachment_id AND uploader_user_id IS NULL)
                     ORDER BY s3_issue_before,object_id LIMIT ?{lock}
                 )"
             );
-            Ok(diesel::sql_query(dialect.query(&sql))
-                .bind::<BigInt, _>(now)
-                .bind::<BigInt, _>(now)
-                .bind::<BigInt, _>(limit)
-                .execute(connection)
-                .await?)
+            Ok(expired
+                + diesel::sql_query(dialect.query(&sql))
+                    .bind::<BigInt, _>(now)
+                    .bind::<BigInt, _>(now)
+                    .bind::<BigInt, _>(remaining)
+                    .execute(connection)
+                    .await?)
         })
     }
 

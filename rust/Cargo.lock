@@ -1160,6 +1160,7 @@ dependencies = [
  "agent-client-protocol",
  "aws-sdk-s3",
  "base64 0.22.1",
+ "chapchoo-attachment-raster",
  "chapchoo-crypto",
  "chapchoo-domain",
  "chapchoo-persistence",

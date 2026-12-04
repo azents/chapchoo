@@ -152,6 +152,193 @@ async fn seed_conversation(store: &Store) -> Result<(SecretDigest, String, Strin
 }
 
 #[tokio::test]
+async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Result<(), TestError> {
+    use base64::engine::general_purpose::STANDARD;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("user-preview.sqlite");
+    let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
+        URL_SAFE.encode([17; 32]),
+    )?)?);
+    prepare_sqlite(&path, &cipher)?;
+    let store = Store::connect_sqlite(path, cipher).await?;
+    let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
+    let scope = ChatUploadScope {
+        agent_id: &agent_id,
+        conversation_id: &conversation_id,
+    };
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let adapter = S3ChatUploads::new(
+        store.clone(),
+        loopback_client(format!("http://{}", listener.local_addr()?)),
+        "fixture-bucket".into(),
+        "fixture".into(),
+        num::NonZeroUsize::MIN,
+        num::NonZeroU64::new(4096).ok_or("Invalid fixture ceiling")?,
+        Duration::from_secs(10),
+    )?;
+    let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgEnzw1IUNAAclAiP4mmERAAAAAElFTkSuQmCC")?;
+    let damaged = b"\x89PNG\r\n\x1a\n";
+    let server = async {
+        let (pending, body, mut socket) = user_preview_request(&listener, "PUT").await?;
+        assert!(pending.starts_with("/fixture-bucket/fixture/pending/"));
+        assert_eq!(body, png);
+        fixture_reply(&mut socket, "original-version", &[]).await?;
+        let (key, _, mut socket) = user_preview_request(&listener, "GET").await?;
+        expect_exact_read(&key, &pending, "original-version");
+        fixture_reply(&mut socket, "original-version", &png).await?;
+        let (preview, derivative, mut socket) = user_preview_request(&listener, "PUT").await?;
+        assert!(preview.starts_with("/fixture-bucket/fixture/previews/"));
+        assert_eq!(
+            chapchoo_attachment_raster::classify(&derivative),
+            Some(chapchoo_attachment_raster::AttachmentRasterFormat::Png)
+        );
+        assert_ne!(derivative, png);
+        fixture_reply(&mut socket, "preview-version", &[]).await?;
+        let (key, _, mut socket) = user_preview_request(&listener, "GET").await?;
+        expect_exact_read(&key, &preview, "preview-version");
+        fixture_reply(&mut socket, "preview-version", &derivative).await?;
+        let (bad, body, mut socket) = user_preview_request(&listener, "PUT").await?;
+        assert_eq!(body, damaged);
+        fixture_reply(&mut socket, "bad-version", &[]).await?;
+        let (key, _, mut socket) = user_preview_request(&listener, "GET").await?;
+        expect_exact_read(&key, &bad, "bad-version");
+        fixture_reply(&mut socket, "bad-version", damaged).await?;
+        Ok::<_, TestError>((pending, preview, bad))
+    };
+    let client = async {
+        adapter
+            .upload(
+                &owner,
+                &scope,
+                "not-an-image.txt",
+                Some(png.len() as u64),
+                png.as_slice(),
+            )
+            .await?;
+        assert!(store.chat_object_retirements(10).await?.is_empty());
+        let error = adapter
+            .upload(&owner, &scope, "damaged", None, damaged.as_slice())
+            .await;
+        assert!(matches!(
+            error,
+            Err(S3UploadError::RasterPreview(
+                chapchoo_attachment_raster::RasterError::InvalidRaster
+            ))
+        ));
+        Ok::<_, TestError>(())
+    };
+    let ((pending, preview, bad), ()) = timeout(Duration::from_secs(10), async {
+        tokio::try_join!(server, client)
+    })
+    .await??;
+    assert!(
+        matches!(store.chat_object_retirements(10).await?.as_slice(), [record] if
+        bad.ends_with(&record.object_key()) && record.namespace() == ChatObjectNamespace::Pending)
+    );
+    assert!(
+        timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
+    let now = crate::AcceptanceTime::System.now()?;
+    store
+        .request_lifecycle(
+            &owner,
+            &agent_id,
+            &LifecycleRequest {
+                request_id: "remove-preview".into(),
+                expected_request_id: "create".into(),
+                action: LifecycleAction::Delete,
+            },
+            now,
+        )
+        .await?;
+    assert_eq!(
+        store
+            .force_remove_agent(&owner, &agent_id, "remove-preview", now)
+            .await?,
+        AgentRemoval::Removed
+    );
+    let states = store.chat_object_retirements(10).await?;
+    for (path, namespace, expected) in [
+        (pending, ChatObjectNamespace::Pending, "original-version"),
+        (preview, ChatObjectNamespace::Preview, "preview-version"),
+    ] {
+        assert!(states.iter().any(|row| row.namespace() == namespace
+            && path.ends_with(&row.object_key())
+            && matches!(row.s3_write(), Some(PendingS3Write::Published { version_id: Some(version) }) if version == expected)));
+    }
+    Ok(())
+}
+
+fn expect_exact_read(target: &str, path: &str, version: &str) {
+    let (actual, query) = target.split_once('?').unwrap_or((target, ""));
+    assert_eq!(actual, path);
+    let versions = query
+        .split('&')
+        .filter_map(|field| field.strip_prefix("versionId="))
+        .collect::<Vec<_>>();
+    assert_eq!(versions, [version]);
+}
+
+async fn user_preview_request(
+    listener: &TcpListener,
+    method: &str,
+) -> Result<(String, Vec<u8>, tokio::net::TcpStream), TestError> {
+    let (socket, _) = listener.accept().await?;
+    let mut socket = BufReader::new(socket);
+    let mut line = String::new();
+    socket.read_line(&mut line).await?;
+    let mut parts = line.split_ascii_whitespace();
+    assert_eq!(parts.next(), Some(method));
+    let key = parts
+        .next()
+        .ok_or("Missing fixture request target")?
+        .to_owned();
+    let mut length = 0;
+    let mut conditional = false;
+    loop {
+        line.clear();
+        if socket.read_line(&mut line).await? == 0 {
+            return Err("Missing fixture request headers".into());
+        }
+        let value = line.trim().to_ascii_lowercase();
+        if value.is_empty() {
+            break;
+        }
+        if let Some(value) = value.strip_prefix("content-length:") {
+            length = value.trim().parse()?;
+        }
+        if value == "if-none-match: *" {
+            conditional = true;
+        }
+    }
+    if method == "PUT" {
+        assert!(conditional);
+    }
+    assert!(length <= 4096);
+    let mut body = vec![0; length];
+    socket.read_exact(&mut body).await?;
+    // The SDK may add a checksum query to a mutation; GET version is exact.
+    let key = if method == "PUT" {
+        key.split('?').next().ok_or("Missing PUT key")?.to_owned()
+    } else {
+        key
+    };
+    Ok((key, body, socket.into_inner()))
+}
+
+async fn fixture_reply(
+    socket: &mut tokio::net::TcpStream,
+    version: &str,
+    body: &[u8],
+) -> io::Result<()> {
+    socket.write_all(format!("HTTP/1.1 200 OK\r\nx-amz-version-id: {version}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await?;
+    socket.write_all(body).await?;
+    socket.shutdown().await
+}
+
+#[tokio::test]
 async fn late_put_settles_and_reopened_worker_retires_only_the_exact_version()
 -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;

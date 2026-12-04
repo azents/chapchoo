@@ -34,6 +34,7 @@ allowed = {
     },
     "chapchoo-service": {
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "tokio",
+        "chapchoo-attachment-raster",
         "zeroize", "url", "base64", "tempfile", "parking_lot", "sha2", "aws-sdk-s3",
         "agent-client-protocol", "serde", "serde_json", "reqwest", "rustls",
         "rustls-platform-verifier", "thiserror", "rmcp", "futures-util", "mime", "sse-stream",

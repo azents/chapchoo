@@ -177,6 +177,61 @@ async fn exercise(
         .acknowledge_chat_object_retirement(&retired[0])
         .await?;
 
+    let aging_preview = store
+        .reserve_pending_s3_upload(&actor, &scope, "hosted-expired-preview.png", intake)
+        .await?;
+    store
+        .advance_pending_s3_write(
+            &aging_preview,
+            Some(&PendingS3Write::Reserved),
+            &PendingS3Write::PutMayRun,
+        )
+        .await?;
+    store
+        .advance_pending_s3_write(
+            &aging_preview,
+            Some(&PendingS3Write::PutMayRun),
+            &PendingS3Write::Published {
+                version_id: Some("expired-preview-source".into()),
+            },
+        )
+        .await?;
+    let waiting = store
+        .reserve_user_s3_preview(&actor, &scope, &aging_preview, intake)
+        .await?;
+    fixture_sql(
+        "UPDATE chat_attachment_objects SET write_started_at=1,s3_issue_before=2
+        WHERE namespace='PREVIEW' AND attachment_id IN (
+            SELECT id FROM chat_attachments WHERE display_name='hosted-expired-preview.png'
+        )",
+    )
+    .await?;
+    assert_eq!(store.expire_unissued_s3_previews(1).await?, 1);
+    assert_eq!(store.expire_unissued_s3_previews(1).await?, 0);
+    assert!(matches!(
+        store
+            .issue_user_s3_preview(&actor, &scope, &aging_preview, waiting)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(
+        store
+            .finalize_pending_chat_upload(&actor, &scope, &aging_preview, &verified)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    let retired = store.chat_object_retirements(25).await?;
+    assert_eq!(retired.len(), 2);
+    assert!(retired.iter().any(|record| record.object_key() == aging_preview.object_key()
+        && matches!(record.s3_write(), Some(PendingS3Write::Published { version_id: Some(version) })
+            if version == "expired-preview-source")));
+    assert!(retired.iter().any(|record| record.namespace()
+        == chapchoo_persistence::ChatObjectNamespace::Preview
+        && matches!(record.s3_write(), Some(PendingS3Write::Reserved))));
+    for record in retired {
+        store.acknowledge_chat_object_retirement(&record).await?;
+    }
+
     let mut uploads = vec![upload.upload_id];
     for name in ["second.txt", "age-for-expiry.txt"] {
         let reservation = if name == "second.txt" {
@@ -220,6 +275,50 @@ async fn exercise(
                     },
                 )
                 .await?;
+            assert!(matches!(
+                store
+                    .reserve_user_s3_preview(&f.other.digest(), &scope, &reservation, intake)
+                    .await,
+                Err(StoreError::NotFound)
+            ));
+            let preview = store
+                .reserve_user_s3_preview(&actor, &scope, &reservation, intake)
+                .await?;
+            assert!(matches!(
+                store
+                    .finalize_pending_chat_upload(&actor, &scope, &reservation, &verified)
+                    .await,
+                Err(StoreError::InvalidTransition)
+            ));
+            let issued = store
+                .issue_user_s3_preview(&actor, &scope, &reservation, preview)
+                .await?;
+            let settled = store
+                .settle_user_s3_preview(issued, Some("fixture-preview-version".into()))
+                .await?;
+            assert!(matches!(
+                store
+                    .finalize_pending_chat_upload(&actor, &scope, &reservation, &verified)
+                    .await,
+                Err(StoreError::InvalidTransition)
+            ));
+            uploads.push(
+                store
+                    .finalize_s3_upload_with_preview(
+                        &actor,
+                        &scope,
+                        &reservation,
+                        &verified,
+                        settled,
+                        &VerifiedPendingBytes {
+                            size_bytes: 16,
+                            sha256: [9; 32],
+                        },
+                    )
+                    .await?
+                    .upload_id,
+            );
+            continue;
         }
         uploads.push(
             store
@@ -968,6 +1067,14 @@ async fn exercise(
             chapchoo_persistence::ConversationInputReportAcknowledgement::Recorded
         );
     }
+    fixture_sql(
+        "CREATE TEMP TABLE fixture_assert_pickup_preview (verified INTEGER NOT NULL CHECK(verified=1));
+         INSERT INTO fixture_assert_pickup_preview SELECT CASE WHEN count(*)=1 THEN 1 ELSE 0 END
+         FROM chat_attachments a JOIN chat_attachment_objects o ON o.attachment_id=a.id
+         WHERE a.display_name='second.txt' AND a.message_id IS NOT NULL
+           AND o.namespace='PREVIEW' AND o.completed_at IS NOT NULL AND o.size_bytes=16;",
+    )
+    .await?;
     assert_eq!(store.chat_object_retirements(25).await?.len(), before + 2);
     assert!(matches!(
         store

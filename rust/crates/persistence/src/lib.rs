@@ -86,10 +86,11 @@ pub use conversations::{
     AgentAttachmentFile, AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion,
     AttachmentPublicationScope, AttachmentRetryDisposition, AttachmentRetryPlan,
     ChatObjectNamespace, ChatUploadScope, FinalizedPendingUpload, IssuedAgentS3Preview,
-    PendingAttachment, PendingS3Write, PickedUpOriginal, PreparedAgentAttachmentSend,
-    QueuedAttachmentPreparation, ReservedAgentFilesystemPreview, ReservedAgentS3Preview,
-    ReservedPendingUpload, RetiredChatObject, SettledAgentS3Preview, StagedAttachment,
-    VerifiedAttachmentPickup, VerifiedPendingBytes,
+    IssuedUserS3Preview, PendingAttachment, PendingS3Write, PickedUpOriginal,
+    PreparedAgentAttachmentSend, QueuedAttachmentPreparation, ReservedAgentFilesystemPreview,
+    ReservedAgentS3Preview, ReservedPendingUpload, ReservedUserS3Preview, RetiredChatObject,
+    SettledAgentS3Preview, SettledUserS3Preview, StagedAttachment, VerifiedAttachmentPickup,
+    VerifiedPendingBytes,
 };
 pub use conversations::{
     ConversationModelChoice, ConversationModelObservation, ConversationModelProjection,

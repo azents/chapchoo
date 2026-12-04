@@ -1,5 +1,7 @@
 //! Distributed Hosted attachment bytes. No filesystem fallback.
 
+mod user_preview;
+
 use aws_sdk_s3::{
     Client,
     config::{Builder as S3Config, retry::RetryConfig},
@@ -113,6 +115,8 @@ pub enum S3UploadError {
     Missing,
     #[error("Attachment storage returned different bytes")]
     Verification,
+    #[error("Recognized raster preview preparation failed")]
+    RasterPreview(#[from] chapchoo_attachment_raster::RasterError),
     #[error("Attachment input or verification stream failed")]
     Stream(#[from] io::Error),
     #[error("Attachment metadata operation failed")]
@@ -132,6 +136,7 @@ pub struct S3ChatUploads {
     bucket: String,
     prefix: String,
     permits: Arc<Semaphore>,
+    raster_permits: Arc<Semaphore>,
     ceiling: u64,
     deadline: Duration,
 }
@@ -224,6 +229,7 @@ impl S3ChatUploads {
             bucket,
             prefix,
             permits: Arc::new(Semaphore::new(concurrency.get())),
+            raster_permits: Arc::new(Semaphore::new(concurrency.get().min(2))),
             ceiling: ceiling.get(),
             deadline,
         })
@@ -297,7 +303,7 @@ impl S3ChatUploads {
                     .await?,
             );
             let key = self.storage_key(ChatObjectNamespace::Pending, &reservation.object_key());
-            let (expected, version_id, _permit) = match self
+            let (expected, version_id, permit) = match self
                 .write(&reservation, &key, declared_bytes, source, permit)
                 .await
             {
@@ -314,11 +320,36 @@ impl S3ChatUploads {
                     return Err(upload);
                 }
             };
-            self.verify(&key, version_id.as_deref(), &expected).await?;
-            Ok(self
-                .metadata
-                .finalize_pending_chat_upload(actor, scope, &reservation, &expected)
-                .await?)
+            let outcome = async {
+                let (preview, permit) = self
+                    .prepare_user_preview(&key, version_id.as_deref(), &expected, permit)
+                    .await?;
+                if let Some(png) = preview {
+                    self.publish_user_upload(actor, scope, &reservation, &expected, png, permit)
+                        .await
+                } else {
+                    let _permit = permit;
+                    Ok(self
+                        .metadata
+                        .finalize_pending_chat_upload(actor, scope, &reservation, &expected)
+                        .await?)
+                }
+            }
+            .await;
+            if let Err(upload) = outcome {
+                if let Err(retirement) = self
+                    .metadata
+                    .abandon_settled_s3_upload(&reservation, version_id)
+                    .await
+                {
+                    return Err(S3UploadError::Retirement {
+                        upload: Box::new(upload),
+                        retirement,
+                    });
+                }
+                return Err(upload);
+            }
+            outcome
         })
         .await
         .map_err(|_| S3UploadError::Deadline)?

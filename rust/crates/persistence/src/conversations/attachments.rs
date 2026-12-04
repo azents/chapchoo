@@ -3,6 +3,8 @@
 use super::*;
 use crate::directory::database_now;
 
+pub use user_preview::{IssuedUserS3Preview, ReservedUserS3Preview, SettledUserS3Preview};
+
 pub struct ChatUploadScope<'a> {
     pub agent_id: &'a str,
     pub conversation_id: &'a str,
@@ -289,6 +291,8 @@ macro_rules! upload_owner {
     }};
 }
 
+mod user_preview;
+
 impl Store {
     pub async fn advance_pending_s3_write(
         &self,
@@ -549,6 +553,37 @@ impl Store {
         reservation: &ReservedPendingUpload,
         verified: &VerifiedPendingBytes,
     ) -> Result<FinalizedPendingUpload, StoreError> {
+        self.finalize_upload(actor, scope, reservation, verified, None)
+            .await
+    }
+
+    pub async fn finalize_s3_upload_with_preview(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatUploadScope<'_>,
+        reservation: &ReservedPendingUpload,
+        verified: &VerifiedPendingBytes,
+        preview: SettledUserS3Preview,
+        derivative: &VerifiedPendingBytes,
+    ) -> Result<FinalizedPendingUpload, StoreError> {
+        self.finalize_upload(
+            actor,
+            scope,
+            reservation,
+            verified,
+            Some((preview, derivative)),
+        )
+        .await
+    }
+
+    async fn finalize_upload(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatUploadScope<'_>,
+        reservation: &ReservedPendingUpload,
+        verified: &VerifiedPendingBytes,
+        preview: Option<(SettledUserS3Preview, &VerifiedPendingBytes)>,
+    ) -> Result<FinalizedPendingUpload, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
         let size_bytes =
@@ -588,8 +623,12 @@ impl Store {
                 {
                     return Err(StoreError::Conflict);
                 }
+                if preview.is_some() {
+                    return Err(StoreError::InvalidTransition);
+                }
                 completed_at
             } else {
+                user_preview::bind_preview!(connection, dialect, reservation, preview, now);
                 diesel::sql_query(dialect.query(
                     "UPDATE chat_attachment_objects SET completed_at=?,size_bytes=?,sha256=? WHERE object_id=?",
                 ))
@@ -626,6 +665,20 @@ impl Store {
         let reserved =
             serde_json::to_string(&PendingS3Write::Reserved).map_err(|_| StoreError::Integrity)?;
         self.abandon_unfinished_upload(reservation, Some(&reserved))
+            .await
+    }
+
+    /// A known failed finalization can retire the exact settled original
+    /// and its owned derivative. Neither a completed upload nor an issued
+    /// but unsettled derivative becomes eligible for physical deletion here.
+    pub async fn abandon_settled_s3_upload(
+        &self,
+        reservation: &ReservedPendingUpload,
+        version_id: Option<String>,
+    ) -> Result<(), StoreError> {
+        let context = serde_json::to_string(&PendingS3Write::Published { version_id })
+            .map_err(|_| StoreError::Integrity)?;
+        self.abandon_unfinished_upload(reservation, Some(&context))
             .await
     }
 
