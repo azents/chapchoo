@@ -75,12 +75,14 @@ listeners. Use a disposable trusted host/network; this is not production wiring.
 
 Run `bash testenv/chapchoo/run-rustfs-attachments.sh` from the repository root
 on an authorized disposable Docker daemon that can bind mount the runtime's
-temporary directory and public CA bundle. The runner uses a fresh volume and
-test credentials, publishes no ports, and drops capabilities. It uses the
-real Chapchoo S3 adapter to upload a PNG and a multipart file, then verifies
+temporary directory. The runner uses a fresh volume and test credentials,
+publishes no ports, and drops capabilities. It signs an IP-address certificate
+with a fixture-only CA and trusts that CA only in the test client. The real
+Chapchoo S3 adapter uploads a PNG and a multipart file over HTTPS, then verifies
 the exact original and preview versions and their retirement. The script
 removes only its own named containers and volume. It tests the storage
-adapter, not the HTTPS deployment entry point, Connector delivery, or Codex.
+adapter with TLS verification, not the deployment entry point, Connector
+delivery, or Codex.
 
 Native support observes exact full IDs and the original volume, provides bounded
 non-root marker IO via SDK exec, and allocates unrelated labeled canaries.

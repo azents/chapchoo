@@ -56,10 +56,11 @@ tags: [conversation, attachments, computer]
 | I2 — Hosted storage settlement | Partial scripted HTTP/DB evidence only | An operator-approved, isolated S3-compatible store and scoped test namespace, with its actual versioning/write/abort semantics; verify delayed writes, uncertain multipart operations and exact retirement in that fixture |
 
 The opt-in `bash testenv/chapchoo/run-rustfs-attachments.sh` runs the actual
-Chapchoo adapter against RustFS 1.0.0. PNG original/derivative and multipart
-upload completed with exact verified bytes, and the worker retired three
-versions after SQLite reopen. Delayed writes, Abort ambiguity, RustFS process
-restart and the deployed HTTPS route are not covered by this run.
+Chapchoo adapter against RustFS 1.0.0 over TLS verified with a disposable,
+fixture-only CA. PNG original/derivative and multipart upload completed with
+exact verified bytes, and the worker retired three versions after SQLite
+reopen. Delayed writes, Abort ambiguity, RustFS process restart and the
+production runtime entry point are not covered by this run.
 
 The local `component_auth` integration submits finalized uploads through the
 authenticated `SubmitAttachedInput` RPC and takes a normal dispatcher claim.

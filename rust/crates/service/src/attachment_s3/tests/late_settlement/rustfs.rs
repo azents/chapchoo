@@ -23,7 +23,7 @@ async fn actual_rustfs_keeps_verified_uploads_and_retires_exact_versions() -> Re
                 None,
                 "disposable-rustfs",
             ))
-            .endpoint_url("http://127.0.0.1:9000")
+            .endpoint_url("https://127.0.0.1:9000")
             .force_path_style(true)
             .build(),
     );
