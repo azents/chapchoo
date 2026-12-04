@@ -75,8 +75,8 @@ allowed = {
 dev_only = {
     # The held-response fixture starts real TLS; Store never owns runtime I/O.
     "chapchoo-persistence": {"rcgen", "rustls", "tokio-rustls"},
-    # The RPC publication fixture generates a preview through the real decoder.
-    "chapchoo-rpc": {"chapchoo-harness"},
+    # RPC fixtures exercise the real preview decoder and Hosted storage client.
+    "chapchoo-rpc": {"aws-sdk-s3", "chapchoo-harness"},
 }
 for name, dependencies in allowed.items():
     actual = {d["name"] for d in packages[name]["dependencies"]}
