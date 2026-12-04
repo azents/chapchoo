@@ -96,6 +96,11 @@ impl NativeStorage {
     pub fn saved_root(&self) -> &Path {
         &self.saved
     }
+    /// Duplicate the mount descriptor retained at NativeStorage startup.
+    pub fn saved_descriptor(&self) -> std::io::Result<std::os::fd::OwnedFd> {
+        use std::os::fd::AsFd;
+        self.saved_handle.as_fd().try_clone_to_owned()
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }

@@ -237,41 +237,73 @@ impl StagedInput {
         self.directory.close()
     }
 
+    /// Keep the complete stage owned while blocking descriptor inspection runs.
+    /// No verified observation is available until every file has evidence.
+    pub async fn inspect_originals(
+        self,
+        identify: Arc<StagedOriginalIdentifier>,
+        deadline: Instant,
+        withdrawn: &CancellationToken,
+    ) -> Result<
+        (
+            Self,
+            Vec<chapchoo_protocol::conversations::PickedUpOriginal>,
+        ),
+        StagingError,
+    > {
+        self.revalidate(deadline, withdrawn).await?;
+        let effect = withdrawn.clone();
+        let (stage, originals) = tokio::task::spawn_blocking(move || {
+            let window = TransferWindow {
+                deadline,
+                withdrawn: &effect,
+            };
+            let mut originals = Vec::with_capacity(self.members.len());
+            for member in &self.members {
+                window.check()?;
+                let identity = identify(member.opened.as_fd())?;
+                if identity.kind.is_empty()
+                    || identity.kind.len() > 64
+                    || identity.kind.contains('\0')
+                    || !(1..=1024).contains(&identity.volume.len())
+                    || !(1..=1024).contains(&identity.file.len())
+                {
+                    return Err(StagingError::Integrity);
+                }
+                originals.push(chapchoo_protocol::conversations::PickedUpOriginal {
+                    attachment_id: member.attachment_id.clone(),
+                    path: member.path.to_str().ok_or(StagingError::Manifest)?.into(),
+                    identity_kind: identity.kind,
+                    volume_identity: identity.volume,
+                    file_identity: identity.file,
+                });
+            }
+            Ok::<_, StagingError>((self, originals))
+        })
+        .await
+        .map_err(io::Error::other)??;
+        stage.revalidate(deadline, withdrawn).await?;
+        Ok((stage, originals))
+    }
+
     /// Leave verified originals on the saved workspace before native
     /// publication becomes possible. A qualified reader supplies the evidence
     /// using the still-open descriptors; this method never guesses identity.
     pub async fn retain_for_delivery(
         self,
-        identify: &StagedOriginalIdentifier,
+        identify: Arc<StagedOriginalIdentifier>,
         deadline: Instant,
         withdrawn: &CancellationToken,
     ) -> Result<Vec<chapchoo_protocol::conversations::PickedUpOriginal>, StagingError> {
-        self.revalidate(deadline, withdrawn).await?;
-        let mut originals = Vec::with_capacity(self.members.len());
-        for member in &self.members {
-            let identity = identify(member.opened.as_fd())?;
-            if identity.kind.is_empty()
-                || identity.kind.len() > 64
-                || identity.kind.contains('\0')
-                || !(1..=1024).contains(&identity.volume.len())
-                || !(1..=1024).contains(&identity.file.len())
-            {
-                return Err(StagingError::Integrity);
-            }
-            originals.push(chapchoo_protocol::conversations::PickedUpOriginal {
-                attachment_id: member.attachment_id.clone(),
-                path: member.path.to_str().ok_or(StagingError::Manifest)?.into(),
-                identity_kind: identity.kind,
-                volume_identity: identity.volume,
-                file_identity: identity.file,
-            });
-        }
-        let directory = self.directory.path();
+        let (stage, originals) = self
+            .inspect_originals(identify, deadline, withdrawn)
+            .await?;
+        let directory = stage.directory.path();
         let parent = directory.parent().ok_or(StagingError::Manifest)?;
         tokio::fs::File::open(directory).await?.sync_all().await?;
         tokio::fs::File::open(parent).await?.sync_all().await?;
-        self.revalidate(deadline, withdrawn).await?;
-        let _retained_path = self.directory.keep();
+        stage.revalidate(deadline, withdrawn).await?;
+        let _retained_path = stage.directory.keep();
         Ok(originals)
     }
 }
@@ -917,13 +949,13 @@ mod tests {
                 members: vec![staged],
             }
             .retain_for_delivery(
-                &move |_| {
+                Arc::new(move |_: BorrowedFd<'_>| {
                     Ok(StagedOriginalIdentity {
                         kind: "test-only".into(),
                         volume: if qualified { vec![1] } else { vec![] },
                         file: vec![2],
                     })
-                },
+                }),
                 window.deadline,
                 &token,
             )

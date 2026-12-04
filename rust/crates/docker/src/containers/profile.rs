@@ -5,7 +5,10 @@ use bollard::models::{
     MountVolumeOptions, RestartPolicy, RestartPolicyNameEnum,
 };
 use chapchoo_protocol::control as wire;
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt};
+
+const SAVED_VOLUME: &str = "CHAPCHOO_DOCKER_SAVED_VOLUME";
 
 /// Restricted admission tolerates only predefined descriptive OCI metadata.
 /// Extension/operational labels can trigger host-side effects and are not metadata authority.
@@ -81,7 +84,7 @@ fn environment(values: &[String]) -> Result<BTreeMap<&str, &str>, Error> {
             return Err(Error::Ownership);
         }
     }
-    if selected.len() != 4
+    if selected.len() != 4 + usize::from(selected.contains_key(SAVED_VOLUME))
         || ![
             "CHAPCHOO_CONNECTOR_SESSION_ID",
             "CHAPCHOO_CONNECTOR_INITIAL_KEY",
@@ -100,6 +103,36 @@ fn none_or_empty<T>(value: &Option<Vec<T>>) -> bool {
 }
 
 impl Docker {
+    fn saved_volume_witness(&self, saved: &wire::ManagedResource) -> Result<Option<String>, Error> {
+        use fmt::Write as _;
+        let native = self.volume_target(saved)?;
+        let Some(identity) = native.identity.as_ref() else {
+            return Ok(None);
+        };
+        let identity = crate::volumes::volume_identity(identity)?;
+        let Some(created) = identity.created_at() else {
+            return Ok(None);
+        };
+        let mut digest = Sha256::new();
+        digest.update(b"chapchoo-docker-saved-volume-v1\0");
+        let mut field = |value: &str| {
+            digest.update((value.len() as u64).to_be_bytes());
+            digest.update(value.as_bytes());
+        };
+        field(self.daemon.as_str());
+        field(&saved.name);
+        field(created);
+        for (key, value) in identity.labels() {
+            field(key);
+            field(value);
+        }
+        let mut token = String::with_capacity(64);
+        for byte in digest.finalize() {
+            write!(&mut token, "{byte:02x}").map_err(|_| Error::Configuration)?;
+        }
+        Ok(Some(token))
+    }
+
     pub(crate) fn container_profile(
         &self,
         context: &wire::ComputerContext,
@@ -110,12 +143,16 @@ impl Docker {
     ) -> Result<ContainerCreateBody, Error> {
         self.volume_target(saved)?;
         self.labels(context, saved)?;
+        let mut environment = bootstrap.environment(&self.config.saved_mount)?;
+        if let Some(witness) = self.saved_volume_witness(saved)? {
+            environment.push(format!("{SAVED_VOLUME}={witness}"));
+        }
         Ok(ContainerCreateBody {
             image: Some(self.config.image.clone()),
             user: Some("10001:10001".into()),
             entrypoint: Some(vec!["/opt/chapchoo/chapchoo".into()]),
             cmd: Some(vec!["computer-connector".into()]),
-            env: Some(bootstrap.environment(&self.config.saved_mount)?),
+            env: Some(environment),
             labels: Some(self.labels(context, resource)?),
             stop_signal: Some("SIGTERM".into()),
             stop_timeout: Some(30),
@@ -247,7 +284,12 @@ impl Docker {
         {
             return Err(Error::Ownership);
         }
-        let vars = environment(config.env.as_deref().ok_or(Error::Ownership)?)?;
+        let mut vars = environment(config.env.as_deref().ok_or(Error::Ownership)?)?;
+        if let Some(witness) = vars.remove(SAVED_VOLUME)
+            && self.saved_volume_witness(saved)?.as_deref() != Some(witness)
+        {
+            return Err(Error::Ownership);
+        }
         if vars.get("CHAPCHOO_COMPUTER_SAVED_ROOT") != Some(&self.config.saved_mount.as_str()) {
             return Err(Error::Ownership);
         }

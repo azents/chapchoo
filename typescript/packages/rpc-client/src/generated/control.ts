@@ -407,6 +407,11 @@ export interface ObserveStagedAttachments {
 export interface StagedAttachmentSet {
   stageCallId: string;
   members: StagedInputAttachment[];
+  /**
+   * The currently bound Connector inspected every opened original with its
+   * deployment identity reader. Not a byte-read or native-pickup receipt.
+   */
+  originalsQualified: boolean;
 }
 
 /** Uses a sealed attachment grant. Never interpreted as a text-only input. */
@@ -4458,7 +4463,7 @@ export const ObserveStagedAttachments: MessageFns<ObserveStagedAttachments> = {
 };
 
 function createBaseStagedAttachmentSet(): StagedAttachmentSet {
-  return { stageCallId: "", members: [] };
+  return { stageCallId: "", members: [], originalsQualified: false };
 }
 
 export const StagedAttachmentSet: MessageFns<StagedAttachmentSet> = {
@@ -4468,6 +4473,9 @@ export const StagedAttachmentSet: MessageFns<StagedAttachmentSet> = {
     }
     for (const v of message.members) {
       StagedInputAttachment.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.originalsQualified !== false) {
+      writer.uint32(24).bool(message.originalsQualified);
     }
     return writer;
   },
@@ -4501,6 +4509,14 @@ export const StagedAttachmentSet: MessageFns<StagedAttachmentSet> = {
             message.members.push(StagedInputAttachment.decode(reader, reader.uint32()));
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.originalsQualified = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -4520,6 +4536,7 @@ export const StagedAttachmentSet: MessageFns<StagedAttachmentSet> = {
     const message = createBaseStagedAttachmentSet();
     message.stageCallId = object.stageCallId ?? "";
     message.members = object.members?.map((e) => StagedInputAttachment.fromPartial(e)) || [];
+    message.originalsQualified = object.originalsQualified ?? false;
     return message;
   },
 };

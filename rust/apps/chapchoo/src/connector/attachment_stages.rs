@@ -102,6 +102,9 @@ impl AttachmentStages {
         let (Some(call), Some(operation)) = (identity, stage.input) else {
             return Ok(false);
         };
+        let Some(identify) = self.identify.clone() else {
+            return Ok(false);
+        };
         let now = Instant::now();
         let Some(expires) = now.checked_add(admission.transfer_window) else {
             return Ok(false);
@@ -142,9 +145,11 @@ impl AttachmentStages {
             if tokio::fs::canonicalize(&workspace).await? != workspace {
                 return Err("Attachment workspace no longer matches native storage".into());
             }
-            Ok(client
+            let files = client
                 .stage_on_route(pickup, &key, &workspace, expires, &effect)
-                .await?)
+                .await?;
+            let (files, _) = files.inspect_originals(identify, expires, &effect).await?;
+            Ok(files)
         });
         self.slot = Some(Stage {
             scope,
@@ -174,6 +179,7 @@ impl AttachmentStages {
         };
         Some(wire::StagedAttachmentSet {
             stage_call_id: stage.scope.call.call_id.clone(),
+            originals_qualified: true,
             members: files
                 .attachments()
                 .map(|(id, _, _, size_bytes, sha256)| StagedInputAttachment {
@@ -265,7 +271,7 @@ impl AttachmentStages {
                     return Ok(());
                 }
                 let originals = files
-                    .retain_for_delivery(identify.as_ref(), deadline, &withdrawn)
+                    .retain_for_delivery(identify, deadline, &withdrawn)
                     .await?;
                 dispatch
                     .deliver(

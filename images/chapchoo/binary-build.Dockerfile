@@ -10,6 +10,7 @@ WORKDIR /src/rust
 RUN --mount=type=cache,id=chapchoo-release-${TARGETARCH},target=/src/rust/target \
     cargo build --locked --release --package chapchoo --timings \
     && mkdir -p /out/timings && cp target/release/chapchoo /out/ \
+    && cc -std=c17 -O2 -Wall -Wextra -Werror -static apps/chapchoo/native/attachment_identity.c -o /out/chapchoo-attachment-identity \
     && cp target/cargo-timings/*.html /out/timings/ \
     && printf '%s\n' "$TARGETARCH" > /out/architecture
 

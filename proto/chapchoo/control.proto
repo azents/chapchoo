@@ -321,6 +321,9 @@ message ObserveStagedAttachments {
 message StagedAttachmentSet {
   string stage_call_id = 1;
   repeated chapchoo.conversations.StagedInputAttachment members = 2;
+  // The currently bound Connector inspected every opened original with its
+  // deployment identity reader. Not a byte-read or native-pickup receipt.
+  bool originals_qualified = 3;
 }
 // Uses a sealed attachment grant. Never interpreted as a text-only input.
 message ForwardStagedAttachments {

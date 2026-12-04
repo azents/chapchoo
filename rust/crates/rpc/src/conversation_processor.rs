@@ -846,6 +846,9 @@ where
                             "Staging result does not match its call",
                         ));
                     }
+                    if !set.originals_qualified {
+                        return Ok(None);
+                    }
                     return Ok(Some(set));
                 }
             }
@@ -1179,6 +1182,7 @@ mod attachment_coordination_tests {
                             result: Some(control::ConnectorResult {
                                 staged_attachments: Some(control::StagedAttachmentSet {
                                     stage_call_id: observation.stage_call_id,
+                                    originals_qualified: true,
                                     members: vec![wire::StagedInputAttachment {
                                         attachment_id: "file".into(),
                                         size_bytes: 1,

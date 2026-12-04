@@ -141,6 +141,7 @@ async fn execute(cli: Cli) -> Result<(), AppError> {
                 initial,
                 stop.clone(),
                 storage,
+                options.docker_saved_volume,
             );
             tokio::pin!(task);
             tokio::select! {

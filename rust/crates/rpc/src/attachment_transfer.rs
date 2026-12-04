@@ -329,6 +329,7 @@ mod tests {
             ready: true,
             admitted: Some(true),
             staged_attachments: Some(control::StagedAttachmentSet {
+                originals_qualified: true,
                 stage_call_id: "s".repeat(128),
                 members: proof.members.clone(),
             }),

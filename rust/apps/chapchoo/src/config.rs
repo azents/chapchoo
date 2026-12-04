@@ -179,6 +179,8 @@ pub struct ConnectorOptions {
     pub session_id: String,
     #[arg(long, env = "CHAPCHOO_COMPUTER_SAVED_ROOT")]
     pub saved_root: PathBuf,
+    #[arg(long, env = "CHAPCHOO_DOCKER_SAVED_VOLUME", hide = true)]
+    pub docker_saved_volume: Option<String>,
 }
 pub fn connector_initial_key() -> Result<BearerSecret, ConfigError> {
     BearerSecret::parse(required("CHAPCHOO_CONNECTOR_INITIAL_KEY")?)

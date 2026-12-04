@@ -502,6 +502,7 @@ mod tests {
             admitted: None,
             staged_attachments: Some(wire::StagedAttachmentSet {
                 stage_call_id: "staging".into(),
+                originals_qualified: true,
                 members: vec![chapchoo_protocol::conversations::StagedInputAttachment {
                     attachment_id: "id".into(),
                     size_bytes: 1,

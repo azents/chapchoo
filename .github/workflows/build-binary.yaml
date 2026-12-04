@@ -41,6 +41,8 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/binary-artifacts"
           cp rust/target/release/chapchoo "$RUNNER_TEMP/binary-artifacts/"
+          cc -std=c17 -O2 -Wall -Wextra -Werror -static rust/apps/chapchoo/native/attachment_identity.c \
+            -o "$RUNNER_TEMP/binary-artifacts/chapchoo-attachment-identity"
           case "$MACHINE" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac
           printf '%s\n' "$arch" > "$RUNNER_TEMP/binary-artifacts/architecture"
           tar -cf "$RUNNER_TEMP/binary-artifacts.tar" -C "$RUNNER_TEMP/binary-artifacts" .

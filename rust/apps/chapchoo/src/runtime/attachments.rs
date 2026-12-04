@@ -1,14 +1,11 @@
 //! One private Hosted byte plane per process; logical roles share its adapter.
 use super::*;
-use chapchoo_persistence::{ResolvedRoute, Store};
-use chapchoo_protocol::control::ComputerContext;
+use chapchoo_persistence::Store;
 use chapchoo_service::{
     AttachmentByteStore, AttachmentRetirementWorker, AttachmentRetryVerifier,
     ConnectorAttachmentData,
 };
 use std::num::{NonZeroU64, NonZeroUsize};
-
-type QualifiedPeer = fn(&ResolvedRoute, &ComputerContext) -> bool;
 
 const CAPACITY: NonZeroUsize = NonZeroUsize::new(4).unwrap();
 const MAX_OBJECT_BYTES: NonZeroU64 = NonZeroU64::new(25 * 1024 * 1024).unwrap();
@@ -18,13 +15,6 @@ const TRANSFER_DEADLINE: Duration = Duration::from_secs(120);
 pub(super) struct Hosted {
     store: Store,
     bytes: AttachmentByteStore,
-    peer: QualifiedPeer,
-}
-
-fn qualified_hosted_peer() -> Option<QualifiedPeer> {
-    // Credentials and route reachability cannot certify volume identity,
-    // original custody or native pickup under the deployment profile.
-    None
 }
 
 impl Hosted {
@@ -40,9 +30,6 @@ impl Hosted {
         {
             return Ok(None);
         }
-        let Some(peer) = qualified_hosted_peer() else {
-            return Ok(None);
-        };
         let Some(storage) = crate::config::attachment_s3(
             store.clone(),
             CAPACITY,
@@ -74,7 +61,6 @@ impl Hosted {
         Ok(Some(Self {
             store: store.clone(),
             bytes,
-            peer,
         }))
     }
 
@@ -82,9 +68,12 @@ impl Hosted {
         &self,
         processor: chapchoo_rpc::ConversationControlProcessor,
     ) -> chapchoo_rpc::ConversationControlProcessor {
+        // This composition supplies the private store. The pinned live
+        // Connector must still opt in to staging and affirm original identity
+        // on the exact observation before the processor can request a grant.
         processor
-            .with_attachment_staging(self.peer)
-            .with_attachment_forwarding(self.peer)
+            .with_attachment_staging(|_, _| true)
+            .with_attachment_forwarding(|_, _| true)
     }
 
     pub(super) fn input(
