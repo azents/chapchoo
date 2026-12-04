@@ -369,6 +369,14 @@ impl Conversations for ConversationServices {
                 native_session_id: None,
                 position: None,
             }),
+            attachment_upload_available: match self.attachment_uploads() {
+                Some(attachments) => Some(
+                    attachments
+                        .upload_available(&actor, &value.agent_id)
+                        .await?,
+                ),
+                None => None,
+            },
         }))
     }
     async fn current(
@@ -392,6 +400,14 @@ impl Conversations for ConversationServices {
         else {
             return Ok(Response::new(wire::OwnerConversation {
                 saved_authentication_id,
+                attachment_upload_available: match self.attachment_uploads() {
+                    Some(attachments) => Some(
+                        attachments
+                            .upload_available(&actor, &value.agent_id)
+                            .await?,
+                    ),
+                    None => None,
+                },
                 ..Default::default()
             }));
         };

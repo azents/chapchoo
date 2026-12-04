@@ -16,7 +16,7 @@ const id = z.string().min(1).max(128);
 const scope = z
   .object({
     agentId: id,
-    conversationId: id,
+    conversationId: id.optional(),
     displayName: z.string().min(1).max(1024),
     declaredBytes: z
       .string()
@@ -42,14 +42,20 @@ export async function POST(request: Request): Promise<Response> {
   const limit = 25n * 1024n * 1024n;
   const header = parsed.data;
   if (header.declaredBytes > limit) {
-    return privateResponse(new Response(null, { status: 413 }), session);
+    return privateResponse(
+      Response.json(
+        { reason: "DOMAIN_REASON_ATTACHMENT_FILE_BYTES" },
+        { status: 413 },
+      ),
+      session,
+    );
   }
   const body = request.body;
   try {
     const receipt = await session.authenticated((token) =>
       uploadChatAttachment(
         backend.chatAttachments,
-        header,
+        { ...header, conversationId: header.conversationId ?? "" },
         body,
         token,
         request.signal,

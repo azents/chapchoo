@@ -26,6 +26,7 @@ export type ChatInput = AgentsInput & {
   initialReadErrors?: { activity: boolean; messages: boolean };
 };
 export type ChatSettingsPage = "supply" | "prompt";
+export type ChatFileError = "upload" | "fileBytes" | "messageBytes" | "count";
 export type ChatSettingsPages = Record<
   ChatSettingsPage,
   { title: string; content: ReactNode }
@@ -98,7 +99,7 @@ export interface ChatProps {
   files?: {
     selected: File[];
     selecting: boolean;
-    failed: boolean;
+    error: ChatFileError | null;
     add: (files: File[]) => void;
     remove: (index: number) => void;
   };

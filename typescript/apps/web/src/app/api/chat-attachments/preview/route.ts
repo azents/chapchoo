@@ -18,10 +18,12 @@ const scope = z
     conversationId: id,
     attachmentId: id,
     messageId: id.optional(),
+    inputId: id.optional(),
   })
-  .strict();
+  .strict()
+  .refine(({ messageId, inputId }) => !(messageId && inputId));
 
-export async function GET(request: Request): Promise<Response> {
+async function read(request: Request, head: boolean): Promise<Response> {
   const config = getConfig();
   const backend = getBackend(config);
   const { session } = createContext(request, config, backend);
@@ -32,17 +34,27 @@ export async function GET(request: Request): Promise<Response> {
     return privateResponse(new Response(null, { status: 400 }), session);
   }
   try {
-    const { agentId, conversationId, attachmentId, messageId } = parsed.data;
+    const { agentId, conversationId, attachmentId, messageId, inputId } =
+      parsed.data;
     const preview = await session.authenticated((token) =>
       call(
         backend.chatAttachments.readPreview.bind(backend.chatAttachments),
-        { scope: { agentId, conversationId }, attachmentId, messageId },
+        {
+          scope: { agentId, conversationId },
+          attachmentId,
+          messageId,
+          inputId,
+        },
         token,
       ),
     );
     return privateResponse(
-      new Response(new Uint8Array(preview.png), {
+      new Response(head ? null : new Uint8Array(preview.png), {
+        status: preview.confirmedMissing ? 404 : 200,
         headers: {
+          ...(preview.confirmedMissing
+            ? { "X-Chapchoo-Attachment": "missing" }
+            : {}),
           "Content-Type": "image/png",
           "X-Content-Type-Options": "nosniff",
           "Cross-Origin-Resource-Policy": "same-origin",
@@ -54,3 +66,6 @@ export async function GET(request: Request): Promise<Response> {
     return privateAttachmentFailure(error, session);
   }
 }
+
+export const GET = (request: Request) => read(request, false);
+export const HEAD = (request: Request) => read(request, true);

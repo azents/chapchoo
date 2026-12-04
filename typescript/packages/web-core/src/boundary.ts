@@ -58,7 +58,10 @@ export function privateAttachmentFailure(
   error: unknown,
   session: RequestSession,
 ): Response {
-  const code = rpcFailure(error).code;
+  const { code, reason } = rpcFailure(error);
+  if (reason === "DOMAIN_REASON_ATTACHMENT_FILE_BYTES") {
+    return privateResponse(Response.json({ reason }, { status: 413 }), session);
+  }
   const http =
     code === status.UNAUTHENTICATED
       ? 401
@@ -66,9 +69,7 @@ export function privateAttachmentFailure(
         ? 404
         : code === status.INVALID_ARGUMENT
           ? 400
-          : code === status.RESOURCE_EXHAUSTED
-            ? 413
-            : 503;
+          : 503;
   return privateResponse(new Response(null, { status: http }), session);
 }
 

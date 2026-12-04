@@ -23,3 +23,28 @@ tags: [conversation, attachments]
 - Order: scoped metadata and reads → Chat wiring → Admin and Hosted settings → integrated checks and review. Open this stacked PR without merging any phase; check exact heads once the stack is open.
 - Reviewer: `/root/chat-file-exchange-reviewer`, read-only on the stable integrated diff.
 - Checkpoint: prior real Hosted application fixture proved stopped-Cloud wake, ordered pickup and Agent `send` through a modeled App Server. No stock Codex sandbox file-read or live provider mutation-fault proof. Do not weaken sandbox, TLS, identity or settlement to obtain a passing fixture; keep incomplete paths off in production.
+
+## Product review and qualification
+
+- First upload resolves the exact private conversation without accepting input or
+  waking the Computer; subsequent members and Send use the returned identity.
+  An ambiguous Send is checked by the original request and does not replay or
+  re-upload. A missing lookup is not proof of rejection.
+- Ordered waiting and failed attachments can read settled saved previews under
+  exact input ownership, not Computer originals. Receipt reads use independent
+  preview and original checks. Confirmed absence stays distinct from denial or
+  temporary failure. The Chat boundary distinguishes per-file, aggregate and
+  count limits from capacity errors.
+- Focused SQLite and PostgreSQL tests cover ordered retained metadata, the saved
+  preview and rejection of wrong input and owner scopes. Playwright covers the
+  first and existing conversation cases, exact lost-ack lookup, an input preview
+  without original network access, and explicit receipt download.
+- Hosted activation remains off. The stopped-Cloud integration is intermittent:
+  both passing runs and failures exist. On the instrumented failure, the exact
+  queue-owned Start completed, the Connector reconnected and startup remained
+  possible without a ready acknowledgement; attachment setup, delivery and USER
+  receipt were not observed. Do not infer stable delivery from a passing run.
+- Storage location changes remain prohibited for populated namespaces until exact
+  version remapping and the real provider cutover procedure are implemented and
+  qualified. This is not a claim that the approved cutover or both execution
+  profiles have shipped.

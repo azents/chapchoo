@@ -140,6 +140,7 @@ void test(
     const upload = (
       displayName: string,
       bytes: Buffer,
+      conversationId: string,
     ): Promise<ChatUploadReceipt> =>
       new Promise((resolve, reject) => {
         const stream = uploads.upload(
@@ -161,6 +162,7 @@ void test(
         stream.write({
           header: {
             ...scope,
+            conversationId,
             displayName,
             declaredBytes: BigInt(bytes.length),
           },
@@ -170,8 +172,14 @@ void test(
         }
         stream.end({ complete: {} });
       });
-    const first = await upload("ordered-first.gif", gif);
-    const second = await upload("ordered-second.bin", binary);
+    const first = await upload("ordered-first.gif", gif, "");
+    assert.equal(first.conversationId, conversationId);
+    const second = await upload(
+      "ordered-second.bin",
+      binary,
+      first.conversationId,
+    );
+    assert.equal(second.conversationId, conversationId);
     const preview = (attachmentId: string, messageId?: string) =>
       call(uploads.readPreview.bind(uploads), {
         scope,
@@ -221,7 +229,36 @@ void test(
       (items) => items.length === 1,
       context.signal,
       45_000,
-    );
+    ).catch(async (cause: unknown) => {
+      const [computer, state, input, diagnostics] = await Promise.allSettled([
+        getComputer(),
+        selected.current(),
+        call(conversations.inputResult.bind(conversations), {
+          ...scope,
+          requestId,
+        }),
+        selected.diagnostics(),
+      ]);
+      const current = computer.status === "fulfilled" ? computer.value : null;
+      const observed = state.status === "fulfilled" ? state.value : null;
+      const delivery = input.status === "fulfilled" ? input.value : null;
+      throw new Error(
+        `Waiting for attached receipt: ${JSON.stringify({
+          queueStart: current?.requestId === accepted.id,
+          action: current?.action,
+          phase: current?.phase,
+          power: current?.power,
+          connector: current?.connector,
+          snapshotChanged: observed?.conversation?.snapshotId !== snapshotId,
+          startupReady: observed?.startup?.sessionReady != null,
+          startupFailed: observed?.startup?.failed != null,
+          failed: delivery?.failed,
+          ownership: delivery?.ownership,
+          possibleForwarding: delivery?.delivery?.possibleForwarding != null,
+        })}; ${diagnostics.status === "fulfilled" ? diagnostics.value : "fixture diagnostics unavailable"}`,
+        { cause },
+      );
+    });
     assert.ok(receipt);
     assert.equal(receipt.role, MessageRole.MESSAGE_ROLE_USER);
     assert.equal(receipt.sourceInputId, accepted.id);

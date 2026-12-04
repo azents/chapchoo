@@ -1,5 +1,8 @@
 //! Private bounded binary ingress, never a Send or a Computer operation.
-use crate::{ingress::actor, status::status};
+use crate::{
+    ingress::actor,
+    status::{DOMAIN_REASON_METADATA, status},
+};
 use chapchoo_protocol::conversations::{
     self as wire,
     chat_attachment_upload_server::{ChatAttachmentUpload, ChatAttachmentUploadServer},
@@ -139,17 +142,25 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
                     },
                     attachment_id: &query.attachment_id,
                     message_id: query.message_id.as_deref(),
+                    input_id: query.input_id.as_deref(),
                 },
             ),
         )
         .await
-        .map_err(|_| Status::deadline_exceeded("Preview read timed out"))?
-        .map_err(|error| match error {
-            S3UploadError::Metadata(error) => status(error.into()),
-            S3UploadError::Missing => Status::not_found("Saved preview is absent"),
-            _ => Status::unavailable("Saved preview could not be verified"),
-        })?;
-        Ok(Response::new(wire::ChatPreview { png }))
+        .map_err(|_| Status::deadline_exceeded("Preview read timed out"))?;
+        let response = match png {
+            Ok(png) => wire::ChatPreview {
+                png,
+                confirmed_missing: None,
+            },
+            Err(S3UploadError::Missing) => wire::ChatPreview {
+                confirmed_missing: Some(true),
+                ..Default::default()
+            },
+            Err(S3UploadError::Metadata(error)) => return Err(status(error.into())),
+            Err(_) => return Err(Status::unavailable("Saved preview could not be verified")),
+        };
+        Ok(Response::new(response))
     }
 
     async fn upload(
@@ -173,15 +184,26 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
             if !self.admission.load(Ordering::Acquire) {
                 return Err(Status::unavailable("Client admission is closed"));
             }
-            let scope = ChatUploadScope {
-                agent_id: &header.agent_id,
-                conversation_id: &header.conversation_id,
-            };
-            if !self.upload_available(&credential, scope.agent_id).await? {
+            if !self.upload_available(&credential, &header.agent_id).await? {
                 return Err(Status::failed_precondition(
                     "New attachments are unavailable for this Computer",
                 ));
             }
+            let conversation_id = if header.conversation_id.is_empty() {
+                let Some((true, computers)) = &self.hosted else {
+                    return Err(Status::invalid_argument("Conversation scope is required"));
+                };
+                computers
+                    .ensure_chat_upload_conversation(&credential, &header.agent_id)
+                    .await
+                    .map_err(status)?
+            } else {
+                header.conversation_id
+            };
+            let scope = ChatUploadScope {
+                agent_id: &header.agent_id,
+                conversation_id: &conversation_id,
+            };
             let body = StreamReader::new(UploadFrames::new(stream));
             let result = self
                 .bytes
@@ -196,6 +218,7 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
                 .map_err(upload_error)?;
             Ok(Response::new(wire::ChatUploadReceipt {
                 upload_id: result.upload_id,
+                conversation_id: Some(conversation_id),
             }))
         })
         .await
@@ -263,7 +286,14 @@ fn upload_error(error: AttachmentUploadError) -> Status {
         Filesystem(FilesystemUploadError::Metadata(error))
         | Hosted(S3UploadError::Metadata(error)) => status(error.into()),
         Filesystem(FilesystemUploadError::TooLarge) | Hosted(S3UploadError::TooLarge) => {
-            Status::resource_exhausted("Attachment byte limit exceeded")
+            let mut rejection = Status::resource_exhausted("Attachment byte limit exceeded");
+            rejection.metadata_mut().insert(
+                DOMAIN_REASON_METADATA,
+                tonic::metadata::MetadataValue::from_static(
+                    chapchoo_protocol::accounts::DomainReason::AttachmentFileBytes.as_str_name(),
+                ),
+            );
+            rejection
         }
         Filesystem(FilesystemUploadError::Busy) | Hosted(S3UploadError::Busy) => {
             Status::resource_exhausted("Attachment storage is busy")

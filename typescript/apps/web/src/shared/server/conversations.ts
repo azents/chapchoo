@@ -291,6 +291,18 @@ export const conversationsRouter = router({
         ),
       ),
     ),
+  inputAcceptance: procedure.input(operation).query(({ ctx, input }) =>
+    attempt(() =>
+      ctx.session.authenticated(async (token) => {
+        const result = await call(
+          ctx.backend.conversations.inputResult.bind(ctx.backend.conversations),
+          input,
+          token,
+        );
+        return result.acceptance ?? null;
+      }),
+    ),
+  ),
   deleteInput: procedure
     .input(
       z

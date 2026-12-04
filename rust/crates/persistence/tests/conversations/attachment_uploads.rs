@@ -1,9 +1,10 @@
 use super::*;
 use chapchoo_persistence::{
-    AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, ChatUploadScope,
-    ConversationDeliveryTarget, ConversationInputAdmission, ConversationInputOutcome,
-    ConversationInputScope, ConversationOperationForwarding, PendingS3Write, PickedUpOriginal,
-    QueuedAttachmentPreparation, StagedAttachment, VerifiedPendingBytes,
+    AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, ChatPreviewScope,
+    ChatUploadScope, ConversationDeliveryTarget, ConversationInputAdmission,
+    ConversationInputOutcome, ConversationInputScope, ConversationOperationForwarding,
+    PendingS3Write, PickedUpOriginal, QueuedAttachmentPreparation, StagedAttachment,
+    VerifiedPendingBytes,
 };
 
 async fn exercise(
@@ -503,6 +504,49 @@ async fn exercise(
     assert!(matches!(recovered, ConversationInputAdmission::Existing(_)));
     let accepted = accepted.into_receipt();
     assert_eq!(accepted.id, recovered.into_receipt().id);
+    let retained = store
+        .conversation_inputs(&actor, &queue_scope, None, 25, f.now)
+        .await?;
+    let files = &retained
+        .iter()
+        .find(|input| input.reference.id == accepted.id)
+        .ok_or("Attached send not retained")?
+        .attachments;
+    assert_eq!(
+        files.iter().map(|file| &file.id).collect::<Vec<_>>(),
+        uploads.iter().collect::<Vec<_>>(),
+    );
+    assert!(!files[0].has_saved_preview);
+    assert!(files[1].has_saved_preview);
+    let mut preview = ChatPreviewScope {
+        conversation: chapchoo_persistence::ConversationMessageScope {
+            agent_id: scope.agent_id,
+            conversation_id: scope.conversation_id,
+        },
+        attachment_id: &files[1].id,
+        message_id: None,
+        input_id: Some(&accepted.id),
+    };
+    assert_eq!(
+        store
+            .chat_preview(&actor, &preview)
+            .await?
+            .version_id
+            .as_deref(),
+        Some("fixture-preview-version"),
+    );
+    for input_id in [None, Some(baseline.id.as_str())] {
+        preview.input_id = input_id;
+        assert!(matches!(
+            store.chat_preview(&actor, &preview).await,
+            Err(StoreError::NotFound)
+        ));
+    }
+    preview.input_id = Some(&accepted.id);
+    assert!(matches!(
+        store.chat_preview(&f.other.digest(), &preview).await,
+        Err(StoreError::NotFound)
+    ));
     uploads.reverse();
     assert!(matches!(
         store

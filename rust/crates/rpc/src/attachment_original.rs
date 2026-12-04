@@ -87,7 +87,8 @@ impl OriginalReader {
             let finished = timeout_at(deadline, async {
                 let size = first.size_bytes;
                 let mut offset = first.content.len() as u64;
-                if tx.send(Ok(first)).await.is_err() || transfer.request.probe {
+                let missing = first.confirmed_missing == Some(true);
+                if tx.send(Ok(first)).await.is_err() || transfer.request.probe || missing {
                     return Ok(());
                 }
                 while offset < size {
@@ -211,12 +212,16 @@ impl Transfer {
             .and_then(|result| result.shared_original)
             .ok_or_else(incomplete)?;
         if result.missing && result.chunk.is_none() && offset == 0 {
-            return Err(Status::not_found("Shared original is absent"));
+            return Ok(wire::ChatOriginalChunk {
+                confirmed_missing: Some(true),
+                ..Default::default()
+            });
         }
         let mut chunk = result
             .chunk
             .filter(|_| !result.missing)
             .ok_or_else(incomplete)?;
+        chunk.confirmed_missing = None;
         let expected = if self.request.probe {
             0
         } else {

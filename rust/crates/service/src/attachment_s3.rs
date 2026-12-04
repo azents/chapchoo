@@ -222,10 +222,15 @@ impl S3ChatUploads {
             return Err(S3UploadError::Verification);
         }
         let key = self.storage_key(ChatObjectNamespace::Preview, &stored.object_key);
-        let mut source = self
+        let source = self
             .open_representation(&key, stored.version_id.as_deref(), stored.size_bytes, true)
-            .await?
-            .take(stored.size_bytes + 1);
+            .await;
+        if matches!(&source, Err(S3UploadError::Missing))
+            && self.metadata.chat_preview(actor, scope).await? != stored
+        {
+            return Err(S3UploadError::Verification);
+        }
+        let mut source = source?.take(stored.size_bytes + 1);
         let mut png = Vec::new();
         source.read_to_end(&mut png).await?;
         let observed: [u8; 32] = Sha256::digest(&png).into();

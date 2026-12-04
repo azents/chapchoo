@@ -253,6 +253,7 @@ export interface RetainedInputView {
   conversationId: string;
   acceptedAt: bigint;
   text?: string;
+  attachments?: { id: string; displayName: string; hasSavedPreview: boolean }[];
   observation: InputObservation;
   preparation?: InputPreparation;
   insertedNativeMessageId?: string;

@@ -39,6 +39,7 @@ pub struct ChatPreviewScope<'a> {
     pub conversation: ConversationMessageScope<'a>,
     pub attachment_id: &'a str,
     pub message_id: Option<&'a str>,
+    pub input_id: Option<&'a str>,
 }
 #[derive(PartialEq, Eq)]
 pub struct StoredChatPreview {
@@ -230,6 +231,13 @@ impl Store {
             .message_id
             .map(|id| EntityId::from_dto(EntityKind::ConversationMessage, id))
             .transpose()?;
+        let input = scope
+            .input_id
+            .map(|id| EntityId::from_dto(EntityKind::ConversationOperation, id))
+            .transpose()?;
+        if message.is_some() && input.is_some() {
+            return Err(StoreError::InvalidInput);
+        }
         operation!(self, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
             let _ = owned_agent!(connection, dialect, actor, agent, now);
@@ -242,7 +250,8 @@ impl Store {
                  FROM chat_attachments a JOIN chat_attachment_objects p ON p.attachment_id=a.id
                  WHERE a.conversation_id=? AND a.id=? AND p.namespace='PREVIEW'
                  AND p.completed_at IS NOT NULL AND p.write_context IS NOT NULL
-                 AND (a.message_id=? OR (? IS NULL AND a.message_id IS NULL AND a.input_id IS NULL
+                 AND (a.message_id=? OR (a.input_id=? AND a.message_id IS NULL)
+                      OR (? IS NULL AND ? IS NULL AND a.message_id IS NULL AND a.input_id IS NULL
                       AND a.uploader_user_id=? AND EXISTS(
                           SELECT 1 FROM chat_attachment_objects o WHERE o.attachment_id=a.id
                           AND o.namespace='PENDING' AND o.completed_at>?
@@ -251,7 +260,9 @@ impl Store {
             .bind::<IdentitySql, _>(conversation)
             .bind::<IdentitySql, _>(attachment)
             .bind::<Nullable<IdentitySql>, _>(message)
+            .bind::<Nullable<IdentitySql>, _>(input)
             .bind::<Nullable<IdentitySql>, _>(message)
+            .bind::<Nullable<IdentitySql>, _>(input)
             .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
             .bind::<BigInt, _>(now.saturating_sub(super::attachments::UNBOUND_UPLOAD_LIFETIME_MS))
             .get_result::<PreviewRow>(connection)

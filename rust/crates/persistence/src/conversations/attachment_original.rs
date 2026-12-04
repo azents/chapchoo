@@ -72,6 +72,52 @@ struct OriginalRow {
 }
 
 impl Store {
+    /// Establish only the private conversation that owns an upload. The
+    /// Agent lifecycle lock serializes this with ordinary first Send.
+    pub async fn ensure_chat_upload_conversation(
+        &self,
+        actor: &SecretDigest,
+        agent_id: &str,
+    ) -> Result<String, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        operation!(self, |connection, dialect| {
+            let now = crate::directory::database_now!(connection, dialect);
+            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            if !hosted_target!(connection, dialect, owner.computer_id) {
+                return Err(StoreError::InvalidTransition);
+            }
+            #[derive(diesel::QueryableByName)]
+            struct Current {
+                #[diesel(sql_type = IdentitySql)]
+                conversation_id: EntityId,
+            }
+            let current = diesel::sql_query(
+                dialect.query("SELECT conversation_id FROM agent_conversations WHERE agent_id=?"),
+            )
+            .bind::<IdentitySql, _>(agent)
+            .get_result::<Current>(connection)
+            .await
+            .optional()?;
+            if let Some(current) = current {
+                return Ok(current.conversation_id.to_dto(EntityKind::Conversation));
+            }
+            let id = EntityId::generate(now)?;
+            diesel::sql_query(dialect.query(
+                "INSERT INTO conversations(id,agent_id,source_state,created_at) VALUES(?,?,'NOT_STARTED',?)",
+            )).bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(agent).bind::<BigInt,_>(now)
+            .execute(connection).await?;
+            diesel::sql_query(
+                dialect
+                    .query("INSERT INTO agent_conversations(agent_id,conversation_id) VALUES(?,?)"),
+            )
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(id)
+            .execute(connection)
+            .await?;
+            Ok(id.to_dto(EntityKind::Conversation))
+        })
+    }
+
     pub async fn hosted_chat_attachment_target(
         &self,
         actor: &SecretDigest,

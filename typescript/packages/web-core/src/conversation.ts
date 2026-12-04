@@ -111,7 +111,7 @@ export async function readConversationInputTarget(
   token: string,
   agentId: string,
 ): Promise<ConversationRegion> {
-  const { conversation } = await call(
+  const { conversation, attachmentUploadAvailable } = await call(
     client.inputTarget.bind(client),
     { agentId },
     token,
@@ -119,6 +119,7 @@ export async function readConversationInputTarget(
   return {
     header: conversationHeader(agentId, {
       conversation,
+      attachmentUploadAvailable,
       observedNative: undefined,
       startup: undefined,
       work: undefined,
@@ -540,6 +541,7 @@ async function readNativeRegion(
       text,
       observation: inputObservation(status),
       preparation: inputPreparation(status),
+      ...(item.attachments?.length ? { attachments: item.attachments } : {}),
       insertedNativeMessageId: status.delivery?.insertedNativeMessageId,
     });
   }

@@ -233,6 +233,7 @@ message RetainedInput {
   InputAcceptance acceptance = 1; int64 total_bytes = 2;
   reserved 3;
   reserved "deleted";
+  repeated MessageAttachment attachments = 4;
 }
 message OwnerDeleteInput { OwnerInputScope scope = 1; string request_id = 2; }
 message OwnerRetryInput {
@@ -408,14 +409,20 @@ message ChatOriginalChunk {
   bytes content = 3;
   string display_name = 4;
   string raster_content_type = 5;
+  optional bool confirmed_missing = 6;
 }
 message ChatPreviewRequest {
   MessageScope scope = 1;
   string attachment_id = 2;
-  // If absent, this must be the caller's unbound finalized upload.
+  // Message and input are mutually exclusive. With neither, require the
+  // caller's unbound finalized upload.
   optional string message_id = 3;
+  optional string input_id = 4;
 }
-message ChatPreview { bytes png = 1; }
+message ChatPreview {
+  bytes png = 1;
+  optional bool confirmed_missing = 2;
+}
 message ChatUploadHeader {
   string agent_id = 1;
   string conversation_id = 2;
@@ -431,6 +438,7 @@ message ChatUploadFrame {
 }
 message ChatUploadReceipt {
   string upload_id = 1;
+  optional string conversation_id = 2;
 }
 
 // Component-only byte plane. This service cannot authorize native dispatch.
@@ -518,7 +526,10 @@ message ModelStartReport {
 message SourcePosition { int64 ordinal = 1; string occurrence_id = 2; }
 message CaptureRequest { CaptureSource source = 1; string conversation_id = 2; }
 message CurrentCaptureRequest { CaptureSource source = 1; }
-message CurrentCaptureState { CaptureState conversation = 1; }
+message CurrentCaptureState {
+  CaptureState conversation = 1;
+  optional bool attachment_upload_available = 2;
+}
 enum CaptureStatus {
   CAPTURE_STATUS_UNSPECIFIED = 0;
   CAPTURE_STATUS_NOT_STARTED = 1;

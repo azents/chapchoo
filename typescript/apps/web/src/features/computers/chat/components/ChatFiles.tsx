@@ -40,6 +40,20 @@ export function ComposerFiles({
   files: NonNullable<ChatProps["files"]>;
 }) {
   const ko = useLocale().startsWith("ko");
+  const errors = {
+    upload: ko
+      ? "첨부를 올리지 못했습니다. 잠시 후 다시 보내세요."
+      : "Could not upload the attachments. Try sending again.",
+    fileBytes: ko
+      ? "파일당 용량 한도를 초과했습니다. 더 작은 파일로 바꿔 주세요."
+      : "An attachment exceeds the per-file limit. Replace it with a smaller file.",
+    messageBytes: ko
+      ? "첨부 파일의 총 용량이 메시지 한도를 초과했습니다. 파일 수를 줄여 주세요."
+      : "The attachments exceed the total size limit for a message. Remove some files.",
+    count: ko
+      ? "메시지에 첨부할 수 있는 파일 수를 초과했습니다. 파일 수를 줄여 주세요."
+      : "There are too many attachments for one message. Remove some files.",
+  };
   return (
     <Stack gap="xs">
       {files.selected.length ? (
@@ -75,11 +89,9 @@ export function ComposerFiles({
           </Button>
         )}
       </FileButton>
-      {files.failed ? (
+      {files.error ? (
         <Text size="xs" c="red" role="alert">
-          {ko
-            ? "첨부를 올리지 못했습니다. 파일과 용량을 확인한 뒤 다시 보내세요."
-            : "Could not upload the attachments. Check the files and their sizes before trying again."}
+          {errors[files.error]}
         </Text>
       ) : null}
     </Stack>
@@ -96,11 +108,11 @@ export interface AttachmentAccess {
 
 export function ChatFiles({
   access,
-  messageId,
+  owner,
   files,
 }: {
   access: AttachmentAccess;
-  messageId: string;
+  owner: { messageId: string } | { inputId: string };
   files: ConversationMessageAttachment[];
 }) {
   const [index, select] = useState<number | null>(null);
@@ -113,7 +125,7 @@ export function ChatFiles({
     const query = new URLSearchParams({
       agentId: access.agentId,
       conversationId: access.conversationId,
-      messageId,
+      ...owner,
       attachmentId: file.id,
     });
     return `${access.basePath}/api/chat-attachments/${kind}?${query}`;
@@ -153,10 +165,35 @@ export function ChatFiles({
               preview={
                 selected.hasSavedPreview ? url(selected, "preview") : void 0
               }
-              original={url(selected, "original")}
+              original={
+                "messageId" in owner ? url(selected, "original") : void 0
+              }
               access={access}
               ko={ko}
             />
+            {files.length > 1 && index != null ? (
+              <Group justify="space-between">
+                <Button
+                  variant="subtle"
+                  size="xs"
+                  disabled={index === 0}
+                  onClick={() => select(index - 1)}
+                >
+                  {ko ? "이전" : "Previous"}
+                </Button>
+                <Text size="xs">
+                  {index + 1} / {files.length}
+                </Text>
+                <Button
+                  variant="subtle"
+                  size="xs"
+                  disabled={index + 1 >= files.length}
+                  onClick={() => select(index + 1)}
+                >
+                  {ko ? "다음" : "Next"}
+                </Button>
+              </Group>
+            ) : null}
             <Group gap="xs">
               {files.map((file, position) => (
                 <Button
@@ -183,7 +220,7 @@ function FileDetail({
   ko,
 }: {
   preview?: string;
-  original: string;
+  original?: string;
   access: AttachmentAccess;
   ko: boolean;
 }) {
@@ -191,9 +228,11 @@ function FileDetail({
     url: string;
     result: "ready" | "image" | "missing" | "unavailable";
   }>();
-  const [previewError, setPreviewError] = useState(false);
+  const [previewError, setPreviewError] = useState<
+    "missing" | "unavailable" | null
+  >(null);
   useEffect(() => {
-    if (access.power !== "running") {
+    if (!original || access.power !== "running") {
       return;
     }
     const abort = new AbortController();
@@ -208,7 +247,7 @@ function FileDetail({
           ? safeImage.has(type)
             ? "image"
             : "ready"
-          : response.status === 404
+          : response.headers.get("x-chapchoo-attachment") === "missing"
             ? "missing"
             : "unavailable";
         if (!abort.signal.aborted) {
@@ -224,7 +263,7 @@ function FileDetail({
     return () => abort.abort();
   }, [original, access.power]);
   const result =
-    access.power === "running" && probe?.url === original
+    original && access.power === "running" && probe?.url === original
       ? probe.result
       : void 0;
   return (
@@ -235,45 +274,61 @@ function FileDetail({
           alt=""
           mah="40vh"
           fit="contain"
-          onError={() => setPreviewError(true)}
+          onError={() => {
+            void fetch(preview, { method: "HEAD" })
+              .then((response) => {
+                setPreviewError(
+                  response.headers.get("x-chapchoo-attachment") === "missing"
+                    ? "missing"
+                    : "unavailable",
+                );
+              })
+              .catch(() => setPreviewError("unavailable"));
+          }}
         />
       ) : previewError ? (
         <Text size="sm">
-          {ko
-            ? "미리보기를 불러올 수 없습니다."
-            : "Saved preview is unavailable."}
+          {previewError === "missing"
+            ? ko
+              ? "저장된 미리보기가 없습니다."
+              : "The saved preview is missing."
+            : ko
+              ? "미리보기를 불러올 수 없습니다."
+              : "Saved preview is unavailable."}
         </Text>
       ) : null}
-      <Group>
-        {access.power === "stopped" ? (
-          <>
-            <Text size="sm">
-              {ko ? "Computer가 꺼져 있습니다." : "The Computer is off."}
-            </Text>
-            <Button size="xs" disabled={!access.start} onClick={access.start}>
-              {ko ? "Computer 켜기" : "Turn on Computer"}
+      {original ? (
+        <Group>
+          {access.power === "stopped" ? (
+            <>
+              <Text size="sm">
+                {ko ? "Computer가 꺼져 있습니다." : "The Computer is off."}
+              </Text>
+              <Button size="xs" disabled={!access.start} onClick={access.start}>
+                {ko ? "Computer 켜기" : "Turn on Computer"}
+              </Button>
+            </>
+          ) : null}
+          {result === "image" || result === "ready" ? (
+            <Button
+              component="a"
+              href={original}
+              target={result === "image" ? "_blank" : void 0}
+              rel="noopener noreferrer"
+            >
+              {result === "image"
+                ? ko
+                  ? "원본 열기"
+                  : "Open original"
+                : ko
+                  ? "다운로드"
+                  : "Download"}
             </Button>
-          </>
-        ) : null}
-        {result === "image" || result === "ready" ? (
-          <Button
-            component="a"
-            href={original}
-            target={result === "image" ? "_blank" : void 0}
-            rel="noopener noreferrer"
-          >
-            {result === "image"
-              ? ko
-                ? "원본 열기"
-                : "Open original"
-              : ko
-                ? "다운로드"
-                : "Download"}
-          </Button>
-        ) : (
-          <Button disabled>{ko ? "원본 열기" : "Open original"}</Button>
-        )}
-      </Group>
+          ) : (
+            <Button disabled>{ko ? "원본 열기" : "Open original"}</Button>
+          )}
+        </Group>
+      ) : null}
       {result === "missing" ? (
         <Text size="sm">
           {ko
@@ -281,7 +336,8 @@ function FileDetail({
             : "The shared original could not be found."}
         </Text>
       ) : null}
-      {access.power === "unavailable" || result === "unavailable" ? (
+      {original &&
+      (access.power === "unavailable" || result === "unavailable") ? (
         <Text size="sm">
           {ko
             ? "지금은 원본을 열 수 없습니다."

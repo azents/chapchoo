@@ -351,6 +351,17 @@ impl ComputersService {
             .await?)
     }
 
+    pub async fn ensure_chat_upload_conversation(
+        &self,
+        actor: &SecretDigest,
+        agent_id: &str,
+    ) -> Result<String, ServiceError> {
+        Ok(self
+            .store
+            .ensure_chat_upload_conversation(actor, agent_id)
+            .await?)
+    }
+
     /// Trusted peer handlers supply either a current user session or a separately
     /// verified live reconciliation owner, never an asserted user ID.
     pub async fn delivery_snapshot(

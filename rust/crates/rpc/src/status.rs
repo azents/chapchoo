@@ -29,6 +29,7 @@ pub(crate) fn status(error: ServiceError) -> Status {
         DomainReason::PermissionDenied => Code::PermissionDenied,
         DomainReason::NotFound => Code::NotFound,
         DomainReason::InvalidInput
+        | DomainReason::AttachmentLimit(_)
         | DomainReason::InvalidProof
         | DomainReason::EmailMismatch
         | DomainReason::WeakPassword => Code::InvalidArgument,
@@ -85,6 +86,13 @@ fn wire_reason(reason: DomainReason) -> WireReason {
         DomainReason::AuthenticationCapacityExhausted => {
             WireReason::AuthenticationCapacityExhausted
         }
+        DomainReason::AttachmentLimit(limit) => match limit {
+            chapchoo_domain::AttachmentLimitExceeded::FileBytes => WireReason::AttachmentFileBytes,
+            chapchoo_domain::AttachmentLimitExceeded::MessageBytes => {
+                WireReason::AttachmentMessageBytes
+            }
+            chapchoo_domain::AttachmentLimitExceeded::Count => WireReason::AttachmentCount,
+        },
         DomainReason::Internal => WireReason::Internal,
     }
 }

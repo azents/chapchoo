@@ -37,6 +37,15 @@ async function read(request: Request, probe: boolean): Promise<Response> {
         request.signal,
       ),
     );
+    if (first.confirmedMissing) {
+      return privateResponse(
+        new Response(null, {
+          status: 404,
+          headers: { "X-Chapchoo-Attachment": "missing" },
+        }),
+        session,
+      );
+    }
     const inline = raster.has(first.rasterContentType);
     const filename = encodeURIComponent(first.displayName).replace(
       /[!'()*]/g,

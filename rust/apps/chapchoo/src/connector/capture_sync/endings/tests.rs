@@ -41,7 +41,7 @@ macro_rules! capture_fixture {
                     snapshot_id: Some("snapshot".into()),
                     native_session_id: Some("native".into()),
                     position: state.through.clone(),
-                }) }))
+                }), attachment_upload_available: None }))
             }
 
             async fn report_native_hook(&self, req: Request<captured::NativeHookReport>) -> Result<Response<captured::NativeHookOutcome>, Status> {

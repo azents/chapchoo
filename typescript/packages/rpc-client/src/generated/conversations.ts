@@ -496,6 +496,7 @@ export interface OwnerInputsRequest {
 export interface RetainedInput {
   acceptance: InputAcceptance | undefined;
   totalBytes: bigint;
+  attachments: MessageAttachment[];
 }
 
 export interface OwnerDeleteInput {
@@ -768,17 +769,23 @@ export interface ChatOriginalChunk {
   content: Buffer;
   displayName: string;
   rasterContentType: string;
+  confirmedMissing?: boolean | undefined;
 }
 
 export interface ChatPreviewRequest {
   scope: MessageScope | undefined;
   attachmentId: string;
-  /** If absent, this must be the caller's unbound finalized upload. */
+  /**
+   * Message and input are mutually exclusive. With neither, require the
+   * caller's unbound finalized upload.
+   */
   messageId?: string | undefined;
+  inputId?: string | undefined;
 }
 
 export interface ChatPreview {
   png: Buffer;
+  confirmedMissing?: boolean | undefined;
 }
 
 export interface ChatUploadHeader {
@@ -796,6 +803,7 @@ export interface ChatUploadFrame {
 
 export interface ChatUploadReceipt {
   uploadId: string;
+  conversationId?: string | undefined;
 }
 
 export interface AttachmentPickupRequest {
@@ -904,6 +912,7 @@ export interface CurrentCaptureRequest {
 
 export interface CurrentCaptureState {
   conversation: CaptureState | undefined;
+  attachmentUploadAvailable?: boolean | undefined;
 }
 
 export interface CaptureState {
@@ -5097,7 +5106,7 @@ export const OwnerInputsRequest: MessageFns<OwnerInputsRequest> = {
 };
 
 function createBaseRetainedInput(): RetainedInput {
-  return { acceptance: undefined, totalBytes: 0n };
+  return { acceptance: undefined, totalBytes: 0n, attachments: [] };
 }
 
 export const RetainedInput: MessageFns<RetainedInput> = {
@@ -5110,6 +5119,9 @@ export const RetainedInput: MessageFns<RetainedInput> = {
         throw new globalThis.Error("value provided for field message.totalBytes of type int64 too large");
       }
       writer.uint32(16).int64(message.totalBytes);
+    }
+    for (const v of message.attachments) {
+      MessageAttachment.encode(v!, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -5143,6 +5155,14 @@ export const RetainedInput: MessageFns<RetainedInput> = {
             message.totalBytes = reader.int64() as bigint;
             continue;
           }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.attachments.push(MessageAttachment.decode(reader, reader.uint32()));
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5166,6 +5186,7 @@ export const RetainedInput: MessageFns<RetainedInput> = {
     message.totalBytes = (object.totalBytes !== undefined && object.totalBytes !== null)
       ? BigInt(object.totalBytes)
       : 0n;
+    message.attachments = object.attachments?.map((e) => MessageAttachment.fromPartial(e)) || [];
     return message;
   },
 };
@@ -8474,7 +8495,14 @@ export const ChatOriginalRequest: MessageFns<ChatOriginalRequest> = {
 };
 
 function createBaseChatOriginalChunk(): ChatOriginalChunk {
-  return { sizeBytes: 0n, offset: 0n, content: Buffer.alloc(0), displayName: "", rasterContentType: "" };
+  return {
+    sizeBytes: 0n,
+    offset: 0n,
+    content: Buffer.alloc(0),
+    displayName: "",
+    rasterContentType: "",
+    confirmedMissing: undefined,
+  };
 }
 
 export const ChatOriginalChunk: MessageFns<ChatOriginalChunk> = {
@@ -8499,6 +8527,9 @@ export const ChatOriginalChunk: MessageFns<ChatOriginalChunk> = {
     }
     if (message.rasterContentType !== "") {
       writer.uint32(42).string(message.rasterContentType);
+    }
+    if (message.confirmedMissing !== undefined) {
+      writer.uint32(48).bool(message.confirmedMissing);
     }
     return writer;
   },
@@ -8556,6 +8587,14 @@ export const ChatOriginalChunk: MessageFns<ChatOriginalChunk> = {
             message.rasterContentType = reader.string();
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.confirmedMissing = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8578,12 +8617,13 @@ export const ChatOriginalChunk: MessageFns<ChatOriginalChunk> = {
     message.content = object.content ?? Buffer.alloc(0);
     message.displayName = object.displayName ?? "";
     message.rasterContentType = object.rasterContentType ?? "";
+    message.confirmedMissing = object.confirmedMissing ?? undefined;
     return message;
   },
 };
 
 function createBaseChatPreviewRequest(): ChatPreviewRequest {
-  return { scope: undefined, attachmentId: "", messageId: undefined };
+  return { scope: undefined, attachmentId: "", messageId: undefined, inputId: undefined };
 }
 
 export const ChatPreviewRequest: MessageFns<ChatPreviewRequest> = {
@@ -8596,6 +8636,9 @@ export const ChatPreviewRequest: MessageFns<ChatPreviewRequest> = {
     }
     if (message.messageId !== undefined) {
       writer.uint32(26).string(message.messageId);
+    }
+    if (message.inputId !== undefined) {
+      writer.uint32(34).string(message.inputId);
     }
     return writer;
   },
@@ -8637,6 +8680,14 @@ export const ChatPreviewRequest: MessageFns<ChatPreviewRequest> = {
             message.messageId = reader.string();
             continue;
           }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.inputId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8659,18 +8710,22 @@ export const ChatPreviewRequest: MessageFns<ChatPreviewRequest> = {
       : undefined;
     message.attachmentId = object.attachmentId ?? "";
     message.messageId = object.messageId ?? undefined;
+    message.inputId = object.inputId ?? undefined;
     return message;
   },
 };
 
 function createBaseChatPreview(): ChatPreview {
-  return { png: Buffer.alloc(0) };
+  return { png: Buffer.alloc(0), confirmedMissing: undefined };
 }
 
 export const ChatPreview: MessageFns<ChatPreview> = {
   encode(message: ChatPreview, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.png.length !== 0) {
       writer.uint32(10).bytes(message.png);
+    }
+    if (message.confirmedMissing !== undefined) {
+      writer.uint32(16).bool(message.confirmedMissing);
     }
     return writer;
   },
@@ -8696,6 +8751,14 @@ export const ChatPreview: MessageFns<ChatPreview> = {
             message.png = Buffer.from(reader.bytes());
             continue;
           }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.confirmedMissing = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8714,6 +8777,7 @@ export const ChatPreview: MessageFns<ChatPreview> = {
   fromPartial<I extends Exact<DeepPartial<ChatPreview>, I>>(object: I): ChatPreview {
     const message = createBaseChatPreview();
     message.png = object.png ?? Buffer.alloc(0);
+    message.confirmedMissing = object.confirmedMissing ?? undefined;
     return message;
   },
 };
@@ -8898,13 +8962,16 @@ export const ChatUploadFrame: MessageFns<ChatUploadFrame> = {
 };
 
 function createBaseChatUploadReceipt(): ChatUploadReceipt {
-  return { uploadId: "" };
+  return { uploadId: "", conversationId: undefined };
 }
 
 export const ChatUploadReceipt: MessageFns<ChatUploadReceipt> = {
   encode(message: ChatUploadReceipt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.uploadId !== "") {
       writer.uint32(10).string(message.uploadId);
+    }
+    if (message.conversationId !== undefined) {
+      writer.uint32(18).string(message.conversationId);
     }
     return writer;
   },
@@ -8930,6 +8997,14 @@ export const ChatUploadReceipt: MessageFns<ChatUploadReceipt> = {
             message.uploadId = reader.string();
             continue;
           }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8948,6 +9023,7 @@ export const ChatUploadReceipt: MessageFns<ChatUploadReceipt> = {
   fromPartial<I extends Exact<DeepPartial<ChatUploadReceipt>, I>>(object: I): ChatUploadReceipt {
     const message = createBaseChatUploadReceipt();
     message.uploadId = object.uploadId ?? "";
+    message.conversationId = object.conversationId ?? undefined;
     return message;
   },
 };
@@ -10220,13 +10296,16 @@ export const CurrentCaptureRequest: MessageFns<CurrentCaptureRequest> = {
 };
 
 function createBaseCurrentCaptureState(): CurrentCaptureState {
-  return { conversation: undefined };
+  return { conversation: undefined, attachmentUploadAvailable: undefined };
 }
 
 export const CurrentCaptureState: MessageFns<CurrentCaptureState> = {
   encode(message: CurrentCaptureState, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.conversation !== undefined) {
       CaptureState.encode(message.conversation, writer.uint32(10).fork()).join();
+    }
+    if (message.attachmentUploadAvailable !== undefined) {
+      writer.uint32(16).bool(message.attachmentUploadAvailable);
     }
     return writer;
   },
@@ -10252,6 +10331,14 @@ export const CurrentCaptureState: MessageFns<CurrentCaptureState> = {
             message.conversation = CaptureState.decode(reader, reader.uint32());
             continue;
           }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.attachmentUploadAvailable = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -10272,6 +10359,7 @@ export const CurrentCaptureState: MessageFns<CurrentCaptureState> = {
     message.conversation = (object.conversation !== undefined && object.conversation !== null)
       ? CaptureState.fromPartial(object.conversation)
       : undefined;
+    message.attachmentUploadAvailable = object.attachmentUploadAvailable ?? undefined;
     return message;
   },
 };

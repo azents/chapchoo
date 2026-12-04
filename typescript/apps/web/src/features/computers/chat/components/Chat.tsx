@@ -189,6 +189,9 @@ function ActivitySheet({
 
 export function Chat(props: ChatProps): ReactElement {
   const { product: p, copy: c, floating: f, agent } = props;
+  const attachmentConversation =
+    props.messages.region.conversationId ??
+    props.conversation.region.header.conversationId;
   const selection = props.modelSelection;
   const picker = selection?.editing ? selection : null;
   const pickerOpen = picker !== null;
@@ -483,11 +486,11 @@ export function Chat(props: ChatProps): ReactElement {
                   nativeWritable={props.nativeWritable}
                   agentName={agent.name}
                   attachmentAccess={
-                    props.messages.region.conversationId
+                    attachmentConversation
                       ? {
                           basePath: p.basePath,
                           agentId: agent.id,
-                          conversationId: props.messages.region.conversationId,
+                          conversationId: attachmentConversation,
                           power:
                             agent.computer.power === "stopped"
                               ? "stopped"

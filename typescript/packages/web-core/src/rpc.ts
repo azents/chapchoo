@@ -65,7 +65,7 @@ export async function openChatOriginal(
       throw new Error("Original response is incomplete");
     }
     const first = result.value;
-    if (request.probe) {
+    if (request.probe || first.confirmedMissing) {
       if (!(await iterator.next()).done) {
         throw new Error("Unexpected probe data");
       }

@@ -335,6 +335,7 @@ impl ConnectorCapture for ConversationCaptureServices {
             .map_err(status)?;
         Ok(Response::new(wire::CurrentCaptureState {
             conversation: conversation.map(state),
+            attachment_upload_available: None,
         }))
     }
     async fn inspect(

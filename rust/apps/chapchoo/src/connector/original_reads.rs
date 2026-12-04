@@ -153,6 +153,7 @@ fn piece(
                 content,
                 display_name: String::new(),
                 raster_content_type: raster_content_type.into(),
+                confirmed_missing: None,
             }),
         }),
         (!probe && read.next < size_bytes).then_some(read),

@@ -22,6 +22,7 @@ pub struct RetryConversationInput {
 pub struct RetainedConversationInput {
     pub reference: ConversationInputReference,
     pub bytes: i64,
+    pub attachments: Vec<super::messages::ConversationMessageAttachment>,
 }
 macro_rules! safe_debug { ($($name:ty),+) => { $(impl fmt::Debug for $name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(concat!(stringify!($name), "([REDACTED])")) }
@@ -293,21 +294,47 @@ impl Store {
                 .bind::<BigInt, _>(limit)
                 .load::<Row>(connection)
                 .await?;
-            rows.into_iter()
-                .map(|value| {
-                    Ok(RetainedConversationInput {
-                        reference: super::inputs::InputReferenceRow {
-                            id: value.id,
-                            conversation_id: conversation,
-                            request_id: value.request_id,
-                            target_snapshot: value.target_snapshot,
-                            accepted_at: value.accepted_at,
-                        }
-                        .reference()?,
-                        bytes: value.bytes,
-                    })
-                })
-                .collect()
+            #[derive(diesel::QueryableByName)]
+            struct AttachmentName {
+                #[diesel(sql_type=IdentitySql)]
+                id: EntityId,
+                #[diesel(sql_type=Text)]
+                display_name: String,
+                #[diesel(sql_type=diesel::sql_types::Bool)]
+                has_saved_preview: bool,
+            }
+            let mut retained = Vec::with_capacity(rows.len());
+            for value in rows {
+                let attachments = diesel::sql_query(dialect.query(
+                    "SELECT a.id,a.display_name, EXISTS(
+                        SELECT 1 FROM chat_attachment_objects p WHERE p.attachment_id=a.id
+                        AND p.namespace='PREVIEW' AND p.completed_at IS NOT NULL AND p.write_context IS NOT NULL
+                    ) AS has_saved_preview FROM chat_attachments a
+                    WHERE a.conversation_id=? AND a.input_id=? AND a.message_id IS NULL ORDER BY a.ordinal",
+                ))
+                .bind::<IdentitySql,_>(conversation)
+                .bind::<IdentitySql,_>(value.id)
+                .load::<AttachmentName>(connection)
+                .await?
+                .into_iter().map(|row| super::messages::ConversationMessageAttachment {
+                    id: row.id.to_dto(EntityKind::ChatAttachment),
+                    display_name: row.display_name,
+                    has_saved_preview: row.has_saved_preview,
+                }).collect();
+                retained.push(RetainedConversationInput {
+                    reference: super::inputs::InputReferenceRow {
+                        id: value.id,
+                        conversation_id: conversation,
+                        request_id: value.request_id,
+                        target_snapshot: value.target_snapshot,
+                        accepted_at: value.accepted_at,
+                    }
+                    .reference()?,
+                    bytes: value.bytes,
+                    attachments,
+                });
+            }
+            Ok(retained)
         })
     }
     /// Remove a settled failed outgoing item, not a recorded Chat message.

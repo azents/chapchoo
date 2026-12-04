@@ -9,6 +9,13 @@ export function requestCode(error: unknown): unknown {
     : null;
 }
 
+export function requestReason(error: unknown): unknown {
+  const data: unknown = error instanceof TRPCClientError ? error.data : null;
+  return data !== null && typeof data === "object" && "reason" in data
+    ? data.reason
+    : null;
+}
+
 /** Classifies the request itself, never the result of the operation it asked for. */
 export function requestError(error: unknown): RequestError {
   if (!(error instanceof TRPCClientError)) {

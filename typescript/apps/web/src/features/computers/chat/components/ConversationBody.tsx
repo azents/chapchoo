@@ -776,7 +776,7 @@ export function ConversationBody({
               {attachmentAccess && message.attachments?.length ? (
                 <ChatFiles
                   access={attachmentAccess}
-                  messageId={message.id}
+                  owner={{ messageId: message.id }}
                   files={message.attachments}
                 />
               ) : null}
@@ -982,6 +982,16 @@ export function ConversationBody({
               <UserMessageBody copy={copy}>
                 <Markdown text={input.text} preserveLineBreaks />
               </UserMessageBody>
+            ) : null}
+            {attachmentAccess && input.attachments?.length ? (
+              <ChatFiles
+                access={{
+                  ...attachmentAccess,
+                  conversationId: input.conversationId,
+                }}
+                owner={{ inputId: input.id }}
+                files={input.attachments}
+              />
             ) : null}
             <InputResult
               input={input}
