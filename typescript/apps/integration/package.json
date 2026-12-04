@@ -6,6 +6,7 @@
   "scripts": {
     "test:integration": "pnpm --filter @chapchoo/testenv... build && node --experimental-strip-types --test src/docker.test.ts",
     "test:server-tools": "pnpm --filter @chapchoo/testenv... build && node --experimental-strip-types --test src/serverTools.test.ts",
+    "test:attachment-pickup": "pnpm --filter @chapchoo/testenv... build && node --experimental-strip-types --test src/attachmentPickup.test.ts",
     "test:project-instructions": "python3 native_project_instructions.py --program-root .",
     "test:unit": "node --experimental-strip-types --test src/nativeEvidence.test.ts src/readiness.test.ts",
     "build": "tsc --noEmit",

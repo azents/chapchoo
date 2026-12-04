@@ -3,6 +3,7 @@
 // Select it explicitly as an existing CLI in an isolated test Computer only.
 const { createInterface } = require("node:readline");
 const { existsSync, readFileSync, writeFileSync, watch } = require("node:fs");
+const { createHash } = require("node:crypto");
 const { join } = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
@@ -535,6 +536,66 @@ async function request(id, method, params) {
         break;
       }
       const prompt = params?.input?.[0]?.text;
+      const attachmentBody = "  첨부 fixture: verify saved bytes.\n";
+      const boundary = "\n\n<chapchoo-attachments>\n";
+      if (prompt?.startsWith(attachmentBody + boundary)) {
+        if (
+          !authenticated ||
+          active ||
+          params.threadId !== threadId ||
+          params.input.length !== 1 ||
+          params.input[0].type !== "text" ||
+          !params.clientUserMessageId ||
+          !prompt.endsWith("\n</chapchoo-attachments>")
+        ) {
+          throw new Error("Attachment fixture requires one attributed input");
+        }
+        const members = JSON.parse(
+          prompt.slice(
+            (attachmentBody + boundary).length,
+            -"\n</chapchoo-attachments>".length,
+          ),
+        );
+        const expected = ["ordered-second.bin", "ordered-first.gif"];
+        if (
+          !Array.isArray(members) ||
+          members.length !== expected.length ||
+          members.some(
+            (member, index) =>
+              member.display_name !== expected[index] ||
+              !/^\/workspace\/(?:[a-zA-Z0-9_.-]+\/)*chat-input-[a-zA-Z0-9]+\/[a-zA-Z0-9_.-]+$/.test(
+                member.path,
+              ),
+          )
+        ) {
+          throw new Error(
+            "Attachment fixture rejected paths or member ordering",
+          );
+        }
+        const digests = members.map(({ path }) =>
+          createHash("sha256").update(readFileSync(path)).digest("hex"),
+        );
+        writeFileSync(
+          "/workspace/attachment-receipt-fixture",
+          `${digests.join("\n")}\n`,
+          { flag: "wx", mode: 0o600 },
+        );
+        active = true;
+        turnId = "fixture-attachment-turn";
+        reply(id, { turn: turn("inProgress") });
+        notify("turn/started", { threadId, turn: turn("inProgress") });
+        const received = {
+          type: "userMessage",
+          id: "native-attachment-fixture-user",
+          clientId: params.clientUserMessageId,
+          content: params.input,
+        };
+        item("item/started", received);
+        item("item/completed", received);
+        active = false;
+        notify("turn/completed", { threadId, turn: turn("completed") });
+        break;
+      }
       if (
         prompt ===
           "Exercise the deterministic native conversation with a selected model" &&

@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { credentials, Metadata } from "@grpc/grpc-js";
+import { AuthenticationClient } from "@chapchoo/rpc-client/accounts";
+import {
+  ChatAttachmentUploadClient,
+  ConversationsClient,
+  MessageRole,
+} from "@chapchoo/rpc-client/conversations";
+import { Assembly } from "@chapchoo/testenv/assembly";
+import { nativeConversation } from "@chapchoo/testenv/nativeConversation";
+import { poll } from "./readiness.ts";
+import type {
+  ClientUnaryCall,
+  requestCallback,
+  CallOptions,
+} from "@grpc/grpc-js";
+import type { ChatUploadReceipt } from "@chapchoo/rpc-client/conversations";
+
+function required(key: string): string {
+  const value = process.env[key];
+  if (!value) throw new Error(`Missing disposable fixture setting: ${key}`);
+  return value;
+}
+
+void test(
+  "actual Hosted Connector reads ordered RustFS attachments before one ordinary USER receipt",
+  { timeout: 300_000 },
+  async (context) => {
+    const assembly = await Assembly.createDockerIntegration({
+      endpoint: required("CHAPCHOO_TEST_ATTACHMENT_ENDPOINT"),
+      caBundle: required("CHAPCHOO_TEST_ATTACHMENT_CA"),
+      accessKey: required("CHAPCHOO_TEST_ATTACHMENT_ACCESS"),
+      secretKey: required("CHAPCHOO_TEST_ATTACHMENT_SECRET"),
+    });
+    const { docker, generalRpcEndpoint: endpoint } = assembly;
+    const transport = credentials.createInsecure();
+    const options = { "grpc.enable_retries": 0 };
+    const auth = new AuthenticationClient(endpoint, transport, options);
+    const conversations = new ConversationsClient(endpoint, transport, options);
+    const uploads = new ChatAttachmentUploadClient(
+      endpoint,
+      transport,
+      options,
+    );
+    const starting = nativeConversation(assembly, {
+      existingCodexPath: "/opt/chapchoo/codex-fixture",
+    });
+    context.after(async () => {
+      try {
+        await (await starting.catch(() => undefined))?.close();
+      } finally {
+        auth.close();
+        conversations.close();
+        uploads.close();
+        await assembly.close();
+      }
+    });
+    assert.ok(docker);
+    const selected = await starting;
+    const initial = await poll(
+      selected.current,
+      (state) => {
+        assert.equal(state.startup?.failed, undefined, "Fixture launch failed");
+        return state.startup?.sessionReady !== undefined;
+      },
+      context.signal,
+    );
+    const conversationId = initial.conversation?.conversationId;
+    const snapshotId = initial.startup?.sessionReady?.snapshotId;
+    assert.ok(conversationId && snapshotId);
+    const scope = { agentId: selected.agentId, conversationId };
+    const metadata = new Metadata();
+    const call = <I, O>(
+      method: (
+        request: I,
+        metadata: Metadata,
+        options: CallOptions,
+        callback: requestCallback<O>,
+      ) => ClientUnaryCall,
+      input: I,
+    ): Promise<O> =>
+      new Promise((resolve, reject) => {
+        method(
+          input,
+          metadata,
+          { deadline: Date.now() + 15_000 },
+          (error, value) => {
+            if (error || value === undefined) {
+              reject(
+                new Error(
+                  `Fixture RPC failed (${error?.code ?? "missing"}); payload withheld`,
+                ),
+              );
+            } else resolve(value);
+          },
+        );
+      });
+    const login = await call(
+      auth.passwordLogin.bind(auth),
+      assembly.administrator,
+    );
+    metadata.set("authorization", `Bearer ${login.token}`);
+    const gif = Buffer.from(
+      "47494638396101000100800000000000ffffff2c00000000010001000002024401003b",
+      "hex",
+    );
+    const binary = Buffer.from([0, 1, 255, 7, 4, 8]);
+    const upload = (
+      displayName: string,
+      bytes: Buffer,
+    ): Promise<ChatUploadReceipt> =>
+      new Promise((resolve, reject) => {
+        const stream = uploads.upload(
+          metadata,
+          { deadline: Date.now() + 20_000 },
+          (error, value) => {
+            if (error || value === undefined) {
+              reject(
+                new Error(
+                  `Fixture Upload failed (${error?.code ?? "missing"}); payload withheld`,
+                ),
+              );
+            } else resolve(value);
+          },
+        );
+        stream.on("error", (error) =>
+          reject(new Error("Fixture Upload stream failed", { cause: error })),
+        );
+        stream.write({
+          header: {
+            ...scope,
+            displayName,
+            declaredBytes: BigInt(bytes.length),
+          },
+        });
+        stream.write({ content: bytes });
+        stream.end({ complete: {} });
+      });
+    const first = await upload("ordered-first.gif", gif);
+    const second = await upload("ordered-second.bin", binary);
+    assert.equal(
+      await selected.pendingInputs(),
+      0,
+      "Upload alone must not enqueue",
+    );
+    const body = Buffer.from("  첨부 fixture: verify saved bytes.\n");
+    const requestId = "actual-hosted-attached-send";
+    const send = {
+      piece: {
+        ...scope,
+        requestId,
+        target: { snapshotId },
+        totalBytes: body.length,
+        offset: 0,
+        content: body,
+      },
+      uploadIds: [second.uploadId, first.uploadId],
+    };
+    const submit = () =>
+      call(conversations.submitAttachedInput.bind(conversations), send);
+    const accepted = (await submit()).accepted;
+    assert.ok(accepted);
+    const receipts = async () =>
+      (
+        await call(conversations.messages.bind(conversations), {
+          scope,
+          limit: 25,
+        })
+      ).messages.filter((item) => item.sourceInputRequestId === requestId);
+    const [receipt] = await poll(
+      receipts,
+      (items) => items.length === 1,
+      context.signal,
+      45_000,
+    );
+    assert.ok(receipt);
+    assert.equal(receipt.role, MessageRole.MESSAGE_ROLE_USER);
+    assert.equal(receipt.sourceInputId, accepted.id);
+    const retained = await call(conversations.readMessage.bind(conversations), {
+      scope,
+      messageId: receipt.id,
+      offset: 0,
+      length: 1024,
+    });
+    assert.deepEqual(retained.content, body);
+    assert.deepEqual(
+      await docker.attachmentReceiptDigests(await docker.current()),
+      [binary, gif].map((bytes) =>
+        createHash("sha256").update(bytes).digest("hex"),
+      ),
+    );
+    assert.deepEqual((await submit()).accepted, accepted);
+    assert.equal((await receipts()).length, 1);
+    assert.equal(await selected.pendingInputs(), 0);
+  },
+);

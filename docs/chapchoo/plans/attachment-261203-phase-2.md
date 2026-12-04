@@ -75,6 +75,18 @@ retirements. It uses a controlled processor claim, modeled native insertion,
 and fixture-only identity; it does not cover the production command ACK/claim
 handoff or prove stock Codex file reads.
 
-No production or Home resource is a substitute. Qualify Hosted opened-file and volume evidence, then complete durable Connector ownership and verify attributable native pickup and active Agent publication. Keep PR 2 in draft while implementation, integrated validation and independent review remain outstanding. Keep production attachment routes off; do not inspect GitHub CI out of sequence.
+The browser-free Hosted Docker integration builds a fixture derivative of the
+production backend image and starts its actual Control, Provider, Connector
+and private HTTPS RustFS adapter. The modeled App Server reads two
+saved-volume originals in the submitted order and emits a client-attributed
+user item. The test compares both object digests, expects one ordinary USER
+receipt with the exact submitted body, and recovers the same Send without a
+second input. This is not a stock Codex sandbox read, an active Agent
+attachment publication, or provider failure qualification.
+
+No production or Home resource is a substitute. Keep PR 2 in draft while
+implementation, integrated validation and independent review remain
+outstanding. Keep production attachment routes off; do not inspect GitHub CI
+out of sequence.
 
 **Docker and RustFS continuation.** After the user directed testing with Docker and RustFS, the existing Docker 29.8.2 daemon was used for uniquely named disposable resources. The descriptor-only ext4 helper distinguished equal-byte replacement and another mount and preserved equality across in-place edit and a new container mounting the same volume (UID 10001, capabilities dropped, no-new-privileges, default seccomp). Provider bootstrap now derives the volume witness from its exact daemon, volume name, creation identity and labels. A configured private S3 adapter enables Hosted ingress; the exact authenticated Connector must positively qualify every staged original before forwarding. No storage configuration retains text-only behavior. On isolated RustFS 1.0.0, conditional PUT, exact-version readback, replacement refusal, and version-specific DELETE plus HEAD 404 passed with a disposable versioned bucket. A full Chapchoo SDK/Connector/Codex receipt journey and provider restart/uncertain-write cases remain separate checks.
