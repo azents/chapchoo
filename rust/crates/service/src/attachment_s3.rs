@@ -1,5 +1,6 @@
 //! Distributed Hosted attachment bytes. No filesystem fallback.
 
+mod settled_upload;
 mod user_preview;
 
 use aws_sdk_s3::{
@@ -15,8 +16,18 @@ use chapchoo_persistence::{
     PendingAttachment, PendingS3Write, PendingS3WriteOwner, PreparedAgentAttachmentSend,
     ReservedPendingUpload, Store, StoreError, VerifiedPendingBytes,
 };
+use settled_upload::SettledPendingWrite;
 use sha2::{Digest, Sha256};
-use std::{fmt, future::Future, io, num, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    future::Future,
+    io, num,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     sync::{OwnedSemaphorePermit, Semaphore},
@@ -32,18 +43,18 @@ fn single_attempt() -> S3Config {
     S3Config::new().retry_config(RetryConfig::disabled())
 }
 
-async fn own_issued_write<T: Send + 'static>(
-    permit: OwnedSemaphorePermit,
+async fn own_issued_write<T: Send + 'static, P: Send + 'static>(
+    permit: P,
     attempt: impl Future<Output = Result<T, S3UploadError>> + Send + 'static,
-) -> Result<(T, OwnedSemaphorePermit), S3UploadError> {
+) -> Result<(T, P), S3UploadError> {
     let (result, permit) = own_attempt(permit, attempt).await?;
     Ok((result?, permit))
 }
 
-async fn own_attempt<T: Send + 'static>(
-    permit: OwnedSemaphorePermit,
+async fn own_attempt<T: Send + 'static, P: Send + 'static>(
+    permit: P,
     attempt: impl Future<Output = T> + Send + 'static,
-) -> Result<(T, OwnedSemaphorePermit), S3UploadError> {
+) -> Result<(T, P), S3UploadError> {
     // Awaiting the handle can be cancelled; the issued work keeps its permit.
     tokio::spawn(async move { (attempt.await, permit) })
         .await
@@ -145,6 +156,7 @@ pub struct S3ChatUploads {
     prefix: String,
     permits: Arc<Semaphore>,
     upload_closed: Arc<parking_lot::Mutex<bool>>,
+    upload_cleanup_failed: Arc<AtomicBool>,
     upload_capacity: u32,
     raster_permits: Arc<Semaphore>,
     ceiling: u64,
@@ -179,6 +191,9 @@ impl S3ChatUploads {
             .acquire_many(self.upload_capacity)
             .await
             .map_err(|_| S3UploadError::Unconfirmed)?;
+        if self.upload_cleanup_failed.load(Ordering::Acquire) {
+            return Err(S3UploadError::Unconfirmed);
+        }
         Ok(())
     }
 
@@ -266,6 +281,7 @@ impl S3ChatUploads {
             prefix,
             permits: Arc::new(Semaphore::new(concurrency.get())),
             upload_closed: Arc::new(parking_lot::Mutex::new(false)),
+            upload_cleanup_failed: Arc::new(AtomicBool::new(false)),
             upload_capacity,
             raster_permits: Arc::new(Semaphore::new(concurrency.get().min(2))),
             ceiling: ceiling.get(),
@@ -337,7 +353,7 @@ impl S3ChatUploads {
                     .await?,
             );
             let key = self.storage_key(ChatObjectNamespace::Pending, &reservation.object_key());
-            let (expected, version_id, permit) = match self
+            let (expected, settled) = match self
                 .write(&reservation, &key, declared_bytes, source, permit)
                 .await
             {
@@ -356,7 +372,7 @@ impl S3ChatUploads {
             };
             let outcome = async {
                 let (preview, permit) = self
-                    .prepare_user_preview(&key, version_id.as_deref(), &expected, permit)
+                    .prepare_user_preview(&key, settled.version(), &expected, settled.capacity())
                     .await?;
                 if let Some(png) = preview {
                     self.publish_user_upload(actor, scope, &reservation, &expected, png, permit)
@@ -370,20 +386,13 @@ impl S3ChatUploads {
                 }
             }
             .await;
-            if let Err(upload) = outcome {
-                if let Err(retirement) = self
-                    .metadata
-                    .abandon_settled_s3_upload(&reservation, version_id)
-                    .await
-                {
-                    return Err(S3UploadError::Retirement {
-                        upload: Box::new(upload),
-                        retirement,
-                    });
+            match outcome {
+                Ok(receipt) => {
+                    settled.finalized();
+                    Ok(receipt)
                 }
-                return Err(upload);
+                Err(error) => Err(settled.abandon(error).await),
             }
-            outcome
         })
         .await
         .map_err(|_| S3UploadError::Deadline)?
@@ -460,12 +469,12 @@ impl S3ChatUploads {
         declared: Option<u64>,
         mut source: R,
         permit: OwnedSemaphorePermit,
-    ) -> Result<(VerifiedPendingBytes, Option<String>, OwnedSemaphorePermit), S3UploadError> {
+    ) -> Result<(VerifiedPendingBytes, SettledPendingWrite), S3UploadError> {
         let first = read_part(&mut source, 0, self.ceiling, declared).await?;
         let mut digest = Sha256::new();
         digest.update(&first);
         let mut size_bytes = first.len() as u64;
-        let (version_id, permit) = if first.len() < PART_BYTES {
+        let settled = if first.len() < PART_BYTES {
             require_length(size_bytes, declared)?;
             let stage = PendingS3Write::PutMayRun;
             self.metadata
@@ -588,8 +597,7 @@ impl S3ChatUploads {
                 size_bytes,
                 sha256: digest.finalize().into(),
             },
-            version_id,
-            permit,
+            settled,
         ))
     }
 
@@ -638,12 +646,14 @@ impl S3ChatUploads {
         prior: PendingS3Write,
         permit: OwnedSemaphorePermit,
         request: impl Future<Output = Result<Option<String>, S3UploadError>> + Send + 'static,
-    ) -> Result<(Option<String>, OwnedSemaphorePermit), S3UploadError> {
+    ) -> Result<SettledPendingWrite, S3UploadError> {
         let metadata = self.metadata.clone();
         let limit = self.deadline;
+        let cleanup_failed = self.upload_cleanup_failed.clone();
         // Dropping the upload waiter does not withdraw an issued mutation.
-        // The task can only settle its exact key, never finalize an upload.
-        own_issued_write(permit, async move {
+        // If nobody receives its positive result, the guard abandons only
+        // the same unfinished DB owner. It cannot issue another S3 action.
+        tokio::spawn(async move {
             let version_id = timeout(limit, request)
                 .await
                 .map_err(|_| S3UploadError::Deadline)??;
@@ -656,9 +666,16 @@ impl S3ChatUploads {
                     },
                 )
                 .await?;
-            Ok(version_id)
+            Ok(SettledPendingWrite::new(
+                metadata,
+                reservation,
+                version_id,
+                permit,
+                cleanup_failed,
+            ))
         })
         .await
+        .map_err(|_| S3UploadError::Unconfirmed)?
     }
 
     async fn verify(

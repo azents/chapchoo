@@ -318,6 +318,12 @@ async fn exercise(
                     .await?
                     .upload_id,
             );
+            // Losing the receipt after finalization must not retire either
+            // the completed original or its committed derivative.
+            store
+                .abandon_settled_s3_upload(&reservation, Some("fixture-version".into()))
+                .await?;
+            assert!(store.chat_object_retirements(25).await?.is_empty());
             continue;
         }
         uploads.push(

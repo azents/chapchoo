@@ -12,8 +12,8 @@ impl S3ChatUploads {
         key: &str,
         version: Option<&str>,
         expected: &VerifiedPendingBytes,
-        permit: OwnedSemaphorePermit,
-    ) -> Result<(Option<Vec<u8>>, OwnedSemaphorePermit), S3UploadError> {
+        permit: Arc<OwnedSemaphorePermit>,
+    ) -> Result<(Option<Vec<u8>>, Arc<OwnedSemaphorePermit>), S3UploadError> {
         let data = self
             .open_representation(key, version, expected.size_bytes)
             .await?;
@@ -106,7 +106,7 @@ impl S3ChatUploads {
         reservation: &ReservedPendingUpload,
         expected: &VerifiedPendingBytes,
         png: Vec<u8>,
-        permit: OwnedSemaphorePermit,
+        permit: Arc<OwnedSemaphorePermit>,
     ) -> Result<FinalizedPendingUpload, S3UploadError> {
         let derivative = VerifiedPendingBytes {
             size_bytes: png.len() as u64,

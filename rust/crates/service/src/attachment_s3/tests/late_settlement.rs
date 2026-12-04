@@ -341,6 +341,85 @@ async fn fixture_reply(
 }
 
 #[tokio::test]
+async fn cancelled_user_upload_retires_only_its_settled_original() -> Result<(), TestError> {
+    for during_readback in [false, true] {
+        timeout(
+            Duration::from_secs(15),
+            abandon_user_upload(during_readback),
+        )
+        .await??;
+    }
+    Ok(())
+}
+
+async fn abandon_user_upload(during_readback: bool) -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("abandoned.sqlite");
+    let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
+        URL_SAFE.encode([30; 32]),
+    )?)?);
+    prepare_sqlite(&path, &cipher)?;
+    let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
+    let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let adapter = S3ChatUploads::new(
+        store.clone(),
+        loopback_client(format!("http://{}", listener.local_addr()?)),
+        "fixture-bucket".into(),
+        "fixture".into(),
+        num::NonZeroUsize::MIN,
+        num::NonZeroU64::new(4096).ok_or("Invalid fixture ceiling")?,
+        Duration::from_secs(10),
+    )?;
+    let upload = tokio::spawn({
+        let adapter = adapter.clone();
+        async move {
+            adapter
+                .upload(
+                    &owner,
+                    &ChatUploadScope {
+                        agent_id: &agent_id,
+                        conversation_id: &conversation_id,
+                    },
+                    "abandoned.txt",
+                    Some(4),
+                    b"body".as_slice(),
+                )
+                .await
+        }
+    });
+    let (target, bytes, mut socket) = user_preview_request(&listener, "PUT").await?;
+    assert_eq!(bytes, b"body");
+    if during_readback {
+        fixture_reply(&mut socket, "abandoned-version", b"").await?;
+        let (get, _, readback) = user_preview_request(&listener, "GET").await?;
+        expect_exact_read(&get, &target, "abandoned-version");
+        socket = readback;
+    }
+    assert!(store.chat_object_retirements(10).await?.is_empty());
+    upload.abort();
+    assert!(matches!(upload.await, Err(join) if join.is_cancelled()));
+    if !during_readback {
+        fixture_reply(&mut socket, "abandoned-version", b"").await?;
+    }
+    drop(socket);
+    adapter.drain_uploads().await?;
+    let reopened = Store::connect_sqlite(path, cipher).await?;
+    let retired = reopened.chat_object_retirements(10).await?;
+    assert!(matches!(retired.as_slice(), [item] if
+        target.ends_with(&item.object_key()) && item.namespace() == ChatObjectNamespace::Pending
+        && matches!(item.s3_write(), Some(PendingS3Write::Published { version_id: Some(version) })
+          if version == "abandoned-version")));
+    // Metadata retirement did not issue a DELETE, a second PUT or a GET retry.
+    assert!(
+        timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn late_multipart_create_records_upload_id_without_continuing_after_removal()
 -> Result<(), TestError> {
     for cancel_waiter in [true, false] {
