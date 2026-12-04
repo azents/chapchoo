@@ -36,10 +36,18 @@ async fn own_issued_write<T: Send + 'static>(
     permit: OwnedSemaphorePermit,
     attempt: impl Future<Output = Result<T, S3UploadError>> + Send + 'static,
 ) -> Result<(T, OwnedSemaphorePermit), S3UploadError> {
+    let (result, permit) = own_attempt(permit, attempt).await?;
+    Ok((result?, permit))
+}
+
+async fn own_attempt<T: Send + 'static>(
+    permit: OwnedSemaphorePermit,
+    attempt: impl Future<Output = T> + Send + 'static,
+) -> Result<(T, OwnedSemaphorePermit), S3UploadError> {
     // Awaiting the handle can be cancelled; the issued work keeps its permit.
-    tokio::spawn(async move { Ok((attempt.await?, permit)) })
+    tokio::spawn(async move { (attempt.await, permit) })
         .await
-        .map_err(|_| S3UploadError::Unconfirmed)?
+        .map_err(|_| S3UploadError::Unconfirmed)
 }
 
 async fn put_once(
@@ -459,6 +467,7 @@ impl S3ChatUploads {
             };
             let mut parts = Vec::new();
             let mut chunk = first;
+            let mut permit = Some(permit);
             let multipart = async {
                 loop {
                     if parts.len() == MAX_PARTS {
@@ -466,7 +475,7 @@ impl S3ChatUploads {
                     }
                     let part =
                         i32::try_from(parts.len() + 1).map_err(|_| S3UploadError::TooLarge)?;
-                    let response = self
+                    let request = self
                         .s3
                         .upload_part()
                         .bucket(&self.bucket)
@@ -476,8 +485,13 @@ impl S3ChatUploads {
                         .body(ByteStream::from(chunk))
                         .customize()
                         .config_override(single_attempt())
-                        .send()
-                        .await
+                        .send();
+                    let slot = permit.take().ok_or(S3UploadError::Unconfirmed)?;
+                    let (response, returned) =
+                        own_attempt(slot, timeout(self.deadline, request)).await?;
+                    permit = Some(returned);
+                    let response = response
+                        .map_err(|_| S3UploadError::Deadline)?
                         .map_err(|_| S3UploadError::Unconfirmed)?;
                     let etag = response
                         .e_tag()
@@ -500,10 +514,11 @@ impl S3ChatUploads {
                 Ok::<_, S3UploadError>(())
             }
             .await;
+            let permit = permit.ok_or(S3UploadError::Unconfirmed)?;
             if let Err(error) = multipart {
-                // No Complete request was issued. Failure to abort remains
-                // unfinished storage work, never proof of deletion.
-                if self
+                // Only the live sequential caller can initiate Abort before
+                // Complete. Its result never proves that remote bytes are gone.
+                let request = self
                     .s3
                     .abort_multipart_upload()
                     .bucket(&self.bucket)
@@ -511,10 +526,10 @@ impl S3ChatUploads {
                     .upload_id(&id)
                     .customize()
                     .config_override(single_attempt())
-                    .send()
-                    .await
-                    .is_err()
-                {
+                    .send();
+                let (outcome, _permit) =
+                    own_attempt(permit, timeout(self.deadline, request)).await?;
+                if !matches!(outcome, Ok(Ok(_))) {
                     return Err(S3UploadError::Unconfirmed);
                 }
                 return Err(error);

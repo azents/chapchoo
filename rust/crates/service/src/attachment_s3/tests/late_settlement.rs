@@ -17,6 +17,8 @@ use chapchoo_persistence::{
 };
 use tokio::sync::oneshot;
 
+mod multipart_cancellation;
+
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 
 async fn seed_conversation(store: &Store) -> Result<(SecretDigest, String, String), TestError> {
