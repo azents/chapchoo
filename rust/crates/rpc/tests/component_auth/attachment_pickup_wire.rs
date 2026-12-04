@@ -1,20 +1,25 @@
-//! Exercise the receipt transport after a synthetic positive native observation.
-//! The test does not run a harness or qualify filesystem identity.
+//! Stream the admitted set through the Connector staging client and record
+//! one receipt after a fixture-only positive native observation.
 use super::*;
 use chapchoo_domain::{ConversationText, NativeConversationId};
 use chapchoo_persistence::{
     AcceptConversationInput, AttachmentForwardingStage, ConnectorSource,
     ConversationDeliveryTarget, ConversationForwardingAdmission, ConversationInputAuthority,
-    ConversationInputPreparation, ConversationInputScope, ConversationMessageScope,
-    ConversationMessageWindow, ConversationOperationForwarding, QueuedAttachmentPreparation,
-    StagedAttachment,
+    ConversationInputPreparation, ConversationInputScope, ConversationMessageRead,
+    ConversationMessageRole, ConversationMessageScope, ConversationMessageWindow,
+    ConversationOperationForwarding, QueuedAttachmentPreparation, StagedAttachment,
 };
 use chapchoo_protocol::conversations::{
     self as c, connector_attachment_pickup_client::ConnectorAttachmentPickupClient,
     connector_capture_client::ConnectorCaptureClient,
 };
 use prost::Message;
-use sha2::{Digest, Sha256};
+use std::os::{fd::BorrowedFd, unix::fs::MetadataExt};
+use tokio::{sync::Semaphore, time::Instant};
+use tokio_util::sync::CancellationToken;
+
+const BODY: &str = "unchanged pickup fixture body";
+const BYTES: [u8; 6] = [0, 1, 255, 3, 4, 5];
 
 pub(super) async fn exercise(
     context: &capture::Context<'_>,
@@ -39,7 +44,7 @@ pub(super) async fn exercise(
                 conversation_id: Some(scope.conversation_id.into()),
                 request_id: "pickup-wire".into(),
                 target: scope.target.clone(),
-                text: ConversationText::parse("unchanged pickup fixture body".into())?,
+                text: ConversationText::parse(BODY.into())?,
             },
             upload_ids,
             now,
@@ -72,7 +77,7 @@ pub(super) async fn exercise(
         .await?
         .max_encoding_message_size(chapchoo_rpc::ATTACHMENT_PICKUP_REPORT_BYTES);
     let stage = "pickup-wire-stage";
-    let report = c::AttachmentPickupReport {
+    let mut report = c::AttachmentPickupReport {
         pickup: Some(pickup.clone()),
         stage_call_id: stage.into(),
         inserted_native_message_id: "wire-native-user-item".into(),
@@ -161,14 +166,36 @@ pub(super) async fn exercise(
     else {
         return Err("Expected exact pickup preparation".into());
     };
-    let measured = upload_ids
-        .iter()
-        .map(|id| StagedAttachment {
-            attachment_id: id.clone(),
-            size_bytes: 6,
-            sha256: Sha256::digest([0, 1, 255, 3, 4, 5]).into(),
+    let directory = tempfile::tempdir()?;
+    let cancelled = CancellationToken::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let channel = tonic::transport::Endpoint::from_shared(context.endpoint.to_owned())?
+        .connect()
+        .await?;
+    let mut staging = chapchoo_rpc::AttachmentStagingClient::new(channel);
+    let files = staging
+        .stage_on_route(
+            pickup.clone(),
+            &BearerSecret::parse(context.key.into())?,
+            directory.path(),
+            deadline,
+            &cancelled,
+        )
+        .await?;
+    let measured = files
+        .attachments()
+        .map(|(id, _, _, size_bytes, sha256)| StagedAttachment {
+            attachment_id: id.into(),
+            size_bytes,
+            sha256: *sha256,
         })
         .collect::<Vec<_>>();
+    assert!(
+        measured
+            .iter()
+            .map(|file| &file.attachment_id)
+            .eq(upload_ids.iter())
+    );
     let proof = context
         .store
         .verify_queued_attachment_observation(
@@ -196,6 +223,31 @@ pub(super) async fn exercise(
             .await?,
         ConversationForwardingAdmission::Granted(_)
     ));
+    let budget = 1024 * 1024;
+    let prompt = files.native_prompt(BODY, budget, Arc::new(Semaphore::new(budget)))?;
+    report.originals = files
+        .retain_for_delivery(
+            Arc::new(|fd: BorrowedFd<'_>| {
+                // Mock only the deployment identity mechanism, not the transfer,
+                // descriptor revalidation, custody, route, or persistence.
+                // The filename and ordinal assertions below bind to the real files.
+                let metadata = std::fs::File::from(fd.try_clone_to_owned()?).metadata()?;
+                Ok(chapchoo_rpc::StagedOriginalIdentity {
+                    kind: "fixture-only".into(),
+                    volume: vec![1],
+                    file: metadata.ino().to_be_bytes().to_vec(),
+                })
+            }),
+            deadline,
+            &cancelled,
+        )
+        .await?;
+    assert!(prompt.as_str().starts_with(BODY));
+    for (original, id) in report.originals.iter().zip(upload_ids) {
+        assert_eq!(&original.attachment_id, id);
+        assert!(prompt.as_str().contains(&original.path));
+        assert_eq!(tokio::fs::read(&original.path).await?, BYTES);
+    }
     for (denied, token, expected) in [
         (report.clone(), context.user_key, Code::Unauthenticated),
         (
@@ -288,19 +340,39 @@ pub(super) async fn exercise(
             now,
         )
         .await?;
-    assert_eq!(
-        messages
-            .messages
-            .iter()
-            .filter(|message| {
-                message.receipt.source_input_id.as_deref() == Some(accepted.id.as_str())
-            })
-            .count(),
-        1
-    );
+    let mut receipts = messages
+        .messages
+        .iter()
+        .filter(|message| message.receipt.source_input_id.as_deref() == Some(accepted.id.as_str()));
+    let receipt = &receipts
+        .next()
+        .ok_or("Missing staged input receipt")?
+        .receipt;
+    assert!(receipts.next().is_none());
+    assert_eq!(receipt.role, ConversationMessageRole::User);
+    let text = context
+        .store
+        .conversation_message_chunk(
+            context.owner,
+            &ConversationMessageRead {
+                scope: ConversationMessageScope {
+                    agent_id: scope.agent_id,
+                    conversation_id: scope.conversation_id,
+                },
+                message_id: &receipt.id,
+                offset: 0,
+                length: 1024,
+            },
+            now,
+        )
+        .await?;
+    assert_eq!(text.bytes, BODY.as_bytes());
     assert_eq!(
         context.store.chat_object_retirements(25).await?.len(),
         original_state + upload_ids.len()
     );
+    for original in &report.originals {
+        assert_eq!(tokio::fs::read(&original.path).await?, BYTES);
+    }
     Ok(())
 }

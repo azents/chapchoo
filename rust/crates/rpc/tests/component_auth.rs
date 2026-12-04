@@ -466,6 +466,16 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
         let capture_stopped = fixture.shutdown();
         let (uploads, upload_storage) =
             attachment_upload::services(store.clone(), directory.path(), admission.clone())?;
+        let transfer = chapchoo_rpc::ConnectorAttachmentServices::new(
+            chapchoo_service::ConnectorAttachmentData::new(
+                store.clone(),
+                chapchoo_service::AttachmentByteStore::Filesystem(upload_storage.clone()),
+                std::num::NonZeroUsize::MIN,
+                Duration::from_secs(10),
+            )
+            .ok_or("Invalid attachment transfer fixture")?,
+            admission.clone(),
+        );
         let (tools, previews) = attachment_preview_wire::services(
             store.clone(),
             upload_storage.clone(),
@@ -488,6 +498,7 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
                 )
                 .add_service(owner_rpc.server())
                 .add_service(uploads.server())
+                .add_service(transfer.server())
                 .add_service(tools.server())
                 .add_service(previews.server())
                 .serve_with_incoming_shutdown(TcpListenerStream::new(capture_listener), async {
