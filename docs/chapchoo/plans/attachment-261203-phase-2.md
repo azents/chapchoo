@@ -53,6 +53,12 @@ tags: [conversation, attachments, computer]
 | I1 — Stock Codex `start`/`steer` | Partial: stock 0.171.0 wire attribution verified; sandboxed file reads blocked in the local runtime | Exercise the same released version inside an isolated Hosted execution under its normal sandbox profile; observe file bytes and the Connector receipt, not just native input events |
 | I2 — Hosted storage settlement | Partial scripted HTTP/DB evidence only | An operator-approved, isolated S3-compatible store and scoped test namespace, with its actual versioning/write/abort semantics; verify delayed writes, uncertain multipart operations and exact retirement in that fixture |
 
+The opt-in `bash testenv/chapchoo/run-rustfs-attachments.sh` runs the actual
+Chapchoo adapter against RustFS 1.0.0. PNG original/derivative and multipart
+upload completed with exact verified bytes, and the worker retired three
+versions after SQLite reopen. Delayed writes, Abort ambiguity, RustFS process
+restart and the deployed HTTPS route are not covered by this run.
+
 No production or Home resource is a substitute. Qualify Hosted opened-file and volume evidence, then complete durable Connector ownership and verify attributable native pickup and active Agent publication. Keep PR 2 in draft while implementation, integrated validation and independent review remain outstanding. Keep production attachment routes off; do not inspect GitHub CI out of sequence.
 
 **Docker and RustFS continuation.** After the user directed testing with Docker and RustFS, the existing Docker 29.8.2 daemon was used for uniquely named disposable resources. The descriptor-only ext4 helper distinguished equal-byte replacement and another mount and preserved equality across in-place edit and a new container mounting the same volume (UID 10001, capabilities dropped, no-new-privileges, default seccomp). Provider bootstrap now derives the volume witness from its exact daemon, volume name, creation identity and labels. A configured private S3 adapter enables Hosted ingress; the exact authenticated Connector must positively qualify every staged original before forwarding. No storage configuration retains text-only behavior. On isolated RustFS 1.0.0, conditional PUT, exact-version readback, replacement refusal, and version-specific DELETE plus HEAD 404 passed with a disposable versioned bucket. A full Chapchoo SDK/Connector/Codex receipt journey and provider restart/uncertain-write cases remain separate checks.

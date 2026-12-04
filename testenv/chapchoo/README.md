@@ -71,6 +71,17 @@ example an authorized Desktop fixture). It neither publishes guest ports nor
 creates networks, host networking or tunnels. Ordinary Assemblies keep loopback
 listeners. Use a disposable trusted host/network; this is not production wiring.
 
+### Real RustFS attachment storage
+
+Run `bash testenv/chapchoo/run-rustfs-attachments.sh` from the repository root
+on an authorized disposable Docker daemon that can bind mount the runtime's
+temporary directory and public CA bundle. The runner uses a fresh volume and
+test credentials, publishes no ports, and drops capabilities. It uses the
+real Chapchoo S3 adapter to upload a PNG and a multipart file, then verifies
+the exact original and preview versions and their retirement. The script
+removes only its own named containers and volume. It tests the storage
+adapter, not the HTTPS deployment entry point, Connector delivery, or Codex.
+
 Native support observes exact full IDs and the original volume, provides bounded
 non-root marker IO via SDK exec, and allocates unrelated labeled canaries.
 Product lifecycle assertions stay in the browser-free integration app, while
