@@ -333,6 +333,19 @@ impl Store {
         owner: &ConnectionOwner,
         policy: DirectoryPolicy,
     ) -> Result<ComponentRoute, StoreError> {
+        self.admit_connector_receiver(session_id, key, expected, owner, policy, false)
+            .await
+    }
+
+    pub async fn admit_connector_receiver(
+        &self,
+        session_id: &str,
+        key: &SecretDigest,
+        expected: Option<&ConnectionOwner>,
+        owner: &ConnectionOwner,
+        policy: DirectoryPolicy,
+        attachment_receiver: bool,
+    ) -> Result<ComponentRoute, StoreError> {
         if !valid_id(session_id) {
             return Err(StoreError::InvalidInput);
         }
@@ -359,8 +372,8 @@ impl Store {
             let now = database_now!(connection, dialect);
             session.operational(key, now)?;
             let expiry = policy.expiry(now, true)?;
-            diesel::sql_query(dialect.query("INSERT INTO connector_connections(computer_id,session_id,control_id,connection_id,credential_hash,expires_at) VALUES(?,?,?,?,?,?) ON CONFLICT(computer_id) DO UPDATE SET session_id=excluded.session_id,control_id=excluded.control_id,connection_id=excluded.connection_id,credential_hash=excluded.credential_hash,expires_at=excluded.expires_at"))
-                .bind::<IdentitySql,_>(session.computer_id).bind::<IdentitySql,_>(session.id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::ControlInstance, &owner.control_id)?).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Connection, &owner.connection_id)?).bind::<Binary,_>(key.as_bytes().as_slice()).bind::<BigInt,_>(expiry).execute(connection).await?;
+            diesel::sql_query(dialect.query("INSERT INTO connector_connections(computer_id,session_id,control_id,connection_id,credential_hash,expires_at,attachment_receiver) VALUES(?,?,?,?,?,?,?) ON CONFLICT(computer_id) DO UPDATE SET session_id=excluded.session_id,control_id=excluded.control_id,connection_id=excluded.connection_id,credential_hash=excluded.credential_hash,expires_at=excluded.expires_at,attachment_receiver=excluded.attachment_receiver"))
+                .bind::<IdentitySql,_>(session.computer_id).bind::<IdentitySql,_>(session.id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::ControlInstance, &owner.control_id)?).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Connection, &owner.connection_id)?).bind::<Binary,_>(key.as_bytes().as_slice()).bind::<BigInt,_>(expiry).bind::<diesel::sql_types::Bool,_>(attachment_receiver).execute(connection).await?;
             Ok(ComponentRoute {
                 control_id: owner.control_id.clone(),
                 connection_id: owner.connection_id.clone(),

@@ -193,6 +193,31 @@ impl Store {
         upload_ids: &[String],
         now: i64,
     ) -> Result<ConversationInputAdmission, StoreError> {
+        self.admit_input_and_uploads(actor, draft, upload_ids, now, false)
+            .await
+    }
+
+    /// Hosted rollout admission. Keep exact recovery independent of a later
+    /// route loss; only new work needs current receiver compatibility.
+    pub async fn admit_hosted_conversation_input_with_uploads(
+        &self,
+        actor: &SecretDigest,
+        draft: &AcceptConversationInput,
+        upload_ids: &[String],
+        now: i64,
+    ) -> Result<ConversationInputAdmission, StoreError> {
+        self.admit_input_and_uploads(actor, draft, upload_ids, now, true)
+            .await
+    }
+
+    async fn admit_input_and_uploads(
+        &self,
+        actor: &SecretDigest,
+        draft: &AcceptConversationInput,
+        upload_ids: &[String],
+        now: i64,
+        require_receiver: bool,
+    ) -> Result<ConversationInputAdmission, StoreError> {
         request_id(&draft.request_id)?;
         let agent = EntityId::from_dto(EntityKind::Agent, &draft.agent_id)?;
         let expected = draft
@@ -343,6 +368,13 @@ impl Store {
             let now = if uploads.is_empty() {
                 now
             } else {
+                if require_receiver {
+                    super::authority::require_attachment_receiver!(
+                        connection,
+                        dialect,
+                        owner.computer_id
+                    );
+                }
                 super::attachments::validate_input_uploads!(
                     connection,
                     dialect,

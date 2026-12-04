@@ -143,7 +143,12 @@ message ProviderHello {
   optional string docker_daemon_id = 4;
   ProviderKind kind = 5;
 }
-message ConnectorHello { string session_id = 1; }
+message ConnectorHello {
+  string session_id = 1;
+  // Scope: this operational stream only. Older Connectors advertise false.
+  // Not evidence of the identity of any staged original.
+  bool attachment_receiver = 2;
+}
 message Connected {
   string instance_id = 1;
   string connection_id = 2;

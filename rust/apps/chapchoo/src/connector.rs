@@ -144,10 +144,25 @@ fn hosted_original_identifier(
 ) -> Result<Option<std::sync::Arc<chapchoo_rpc::StagedOriginalIdentifier>>, AppError> {
     #[cfg(target_os = "linux")]
     if let Some(witness) = witness {
-        return Ok(Some(hosted_identity::provider_identifier(
-            storage.saved_descriptor()?,
-            hosted_identity::parse_witness(witness)?,
-        )));
+        use std::os::fd::AsFd;
+        // Test the exact image and mounted save directory, not just presence
+        // of the executable or the Provider's allocation witness.
+        let qualify = || -> Result<_, AppError> {
+            let identify = hosted_identity::provider_identifier(
+                storage.saved_descriptor()?,
+                hosted_identity::parse_witness(witness)?,
+            );
+            let sample = tempfile::NamedTempFile::new_in(storage.workspace())?;
+            identify(sample.as_file().as_fd())?;
+            Ok(identify)
+        };
+        return match qualify() {
+            Ok(identify) => Ok(Some(identify)),
+            Err(_) => {
+                tracing::warn!("Hosted attachment receiver is unavailable");
+                Ok(None)
+            }
+        };
     }
     #[cfg(not(target_os = "linux"))]
     let _ = (storage, witness);
@@ -247,6 +262,7 @@ async fn connected(
             payload: Some(wire::connector_frame::Payload::Hello(
                 wire::ConnectorHello {
                     session_id: session.into(),
+                    attachment_receiver: stages.receiver_available(),
                 },
             )),
         })

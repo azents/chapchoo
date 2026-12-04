@@ -684,6 +684,12 @@ fn sqlite_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
         connection
             .revert_last_migration(SQLITE_MIGRATIONS)?
             .to_string(),
+        "00000000000043"
+    );
+    assert_eq!(
+        connection
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
         "00000000000042"
     );
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
@@ -717,6 +723,12 @@ fn postgres_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
             .await?
         }))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
+        assert_eq!(
+            connection
+                .revert_last_migration(POSTGRES_MIGRATIONS)?
+                .to_string(),
+            "00000000000043"
+        );
         assert_eq!(
             connection
                 .revert_last_migration(POSTGRES_MIGRATIONS)?

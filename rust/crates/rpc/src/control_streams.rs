@@ -926,7 +926,8 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
                     &self.inner.instance_id,
                 )
                 .await
-                .map_err(status)?,
+                .map_err(status)?
+                .with_attachment_receiver(hello.attachment_receiver),
         );
         let (calls, receivers) = ConnectionCalls::new(
             prepared.owner().connection_id.clone(),

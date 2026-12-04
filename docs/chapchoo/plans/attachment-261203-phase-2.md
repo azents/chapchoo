@@ -47,6 +47,8 @@ tags: [conversation, attachments, computer]
 
 - The Hosted worker can recover an unfinished User upload after its stored finalization window closes, but only when the exact positive storage version is already recorded. The attachment lock orders this against finalization; the expiry is not a remote write fence. For Agent publication the worker retires exact unpublished batches only after the owning Control registration has irreversibly drained or expired. It leaves committed messages and their previews alone, and carries an unresolved PUT unchanged into retirement; a late positive response can settle only that exact retirement. SQLite and disposable PostgreSQL cover these ownership transitions. Provider crash and mutation-fault qualification still require separate evidence.
 
+- New Hosted attachment Send and Retry require the currently authenticated Running Cloud Connector to advertise receiver compatibility. The Docker Connector does so only after the installed helper checks an opened private sample on its saved mount. The existing admission transaction verifies the exact route and execution; a replacement or older Connector cannot reuse the prior stream's qualification. This preliminary check does not replace whole-set descriptor checks before forwarding, and exact acceptance recovery remains independent. Text continues on its existing path. A stopped Cloud target without positive Provider-side qualification cannot be admitted or started by an attachment Send in this draft; proving the qualified stopped path remains deployment work.
+
 ### Remaining Hosted qualification gates
 
 | Boundary | Current result | Required isolated fixture |

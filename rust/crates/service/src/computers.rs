@@ -22,6 +22,7 @@ pub struct PreparedComponentConnection {
     expected: Option<ConnectionOwner>,
     owner: ConnectionOwner,
     credential: SecretDigest,
+    attachment_receiver: bool,
 }
 #[derive(Debug)]
 enum ConnectionTarget {
@@ -31,6 +32,10 @@ enum ConnectionTarget {
 impl PreparedComponentConnection {
     pub fn owner(&self) -> &ConnectionOwner {
         &self.owner
+    }
+    pub fn with_attachment_receiver(mut self, supported: bool) -> Self {
+        self.attachment_receiver = supported;
+        self
     }
 }
 impl fmt::Debug for PreparedComponentConnection {
@@ -187,6 +192,7 @@ impl ComputersService {
             expected: prepared.expected,
             owner: prepared.owner,
             credential: credential.clone(),
+            attachment_receiver: false,
         })
     }
     pub async fn prepare_connector_connection(
@@ -204,6 +210,7 @@ impl ComputersService {
             expected: prepared.expected,
             owner: prepared.owner,
             credential: credential.clone(),
+            attachment_receiver: false,
         })
     }
     /// Call only after the bounded local stream/registry is ready. A losing
@@ -227,12 +234,13 @@ impl ComputersService {
             }
             ConnectionTarget::Connector(id) => {
                 self.store
-                    .admit_connector_connection(
+                    .admit_connector_receiver(
                         id,
                         &prepared.credential,
                         prepared.expected.as_ref(),
                         &prepared.owner,
                         policy,
+                        prepared.attachment_receiver,
                     )
                     .await?
             }

@@ -406,6 +406,26 @@ async fn exercise(
         target: ConversationTarget::NotStarted,
         text: ConversationText::parse("Keep the entire set".to_owned())?,
     };
+    // No compatible live receiver: reject a valid upload without admitting
+    // an input or reserving a Computer wake.
+    assert!(matches!(
+        store
+            .admit_hosted_conversation_input_with_uploads(&actor, &send, &uploads[..1], f.now)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(
+        store
+            .conversation_input_reference(
+                &actor,
+                scope.agent_id,
+                scope.conversation_id,
+                &send.request_id,
+                f.now
+            )
+            .await?
+            .is_none()
+    );
     // Partner remains unbound when the other upload is ineligible.
     assert!(matches!(
         store

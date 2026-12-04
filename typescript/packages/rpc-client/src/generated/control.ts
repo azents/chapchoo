@@ -201,6 +201,11 @@ export interface ProviderHello {
 
 export interface ConnectorHello {
   sessionId: string;
+  /**
+   * Scope: this operational stream only. Older Connectors advertise false.
+   * Not evidence of the identity of any staged original.
+   */
+  attachmentReceiver: boolean;
 }
 
 export interface Connected {
@@ -2008,13 +2013,16 @@ export const ProviderHello: MessageFns<ProviderHello> = {
 };
 
 function createBaseConnectorHello(): ConnectorHello {
-  return { sessionId: "" };
+  return { sessionId: "", attachmentReceiver: false };
 }
 
 export const ConnectorHello: MessageFns<ConnectorHello> = {
   encode(message: ConnectorHello, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.sessionId !== "") {
       writer.uint32(10).string(message.sessionId);
+    }
+    if (message.attachmentReceiver !== false) {
+      writer.uint32(16).bool(message.attachmentReceiver);
     }
     return writer;
   },
@@ -2040,6 +2048,14 @@ export const ConnectorHello: MessageFns<ConnectorHello> = {
             message.sessionId = reader.string();
             continue;
           }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.attachmentReceiver = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2058,6 +2074,7 @@ export const ConnectorHello: MessageFns<ConnectorHello> = {
   fromPartial<I extends Exact<DeepPartial<ConnectorHello>, I>>(object: I): ConnectorHello {
     const message = createBaseConnectorHello();
     message.sessionId = object.sessionId ?? "";
+    message.attachmentReceiver = object.attachmentReceiver ?? false;
     return message;
   },
 };
