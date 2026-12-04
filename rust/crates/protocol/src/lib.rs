@@ -175,6 +175,7 @@ pub mod conversations {
         InputTarget,
         input_target::Target,
         OwnerInputPiece,
+        OwnerAttachedInputPiece,
         InputAcceptance,
         OwnerInputProgress,
         owner_input_progress::Outcome,

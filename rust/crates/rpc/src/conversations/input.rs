@@ -9,6 +9,7 @@ use chapchoo_service::{
 pub(super) struct Identity {
     conversation: Option<String>,
     target: ConversationTarget,
+    upload_ids: Vec<String>,
 }
 pub(super) fn target(value: Option<wire::InputTarget>) -> Result<ConversationTarget, Status> {
     match value.and_then(|target| target.target) {
@@ -45,7 +46,52 @@ pub(super) async fn submit(
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
     service.admit()?;
     let actor = actor(&request)?;
+    submit_piece(service, actor, request.into_inner(), Vec::new()).await
+}
+
+pub(super) async fn submit_attached(
+    service: &ConversationServices,
+    request: Request<wire::OwnerAttachedInputPiece>,
+) -> Result<Response<wire::OwnerInputProgress>, Status> {
+    service.admit()?;
+    let actor = actor(&request)?;
+    if service.attachment_uploads().is_none() {
+        return Err(Status::unimplemented("Attachment Send is unavailable"));
+    }
     let value = request.into_inner();
+    let piece = value
+        .piece
+        .ok_or_else(|| Status::invalid_argument("Input piece is required"))?;
+    if piece.conversation_id.is_none() || value.upload_ids.is_empty() {
+        return Err(Status::invalid_argument(
+            "Attachment Send requires a conversation and uploads",
+        ));
+    }
+    // Bound the retained list by the minimum native cost per attachment, not by
+    // the mutable installation policy (exact recovery precedes that policy).
+    chapchoo_domain::check_attachment_input_budget(
+        "",
+        std::iter::repeat_n("", value.upload_ids.len()),
+    )
+    .map_err(|_| Status::invalid_argument("Attachment set exceeds the input envelope"))?;
+    let mut seen = std::collections::BTreeSet::new();
+    for id in &value.upload_ids {
+        crate::ingress::id(id)?;
+        if !seen.insert(id) {
+            return Err(Status::invalid_argument(
+                "Attachment upload IDs must be distinct",
+            ));
+        }
+    }
+    submit_piece(service, actor, piece, value.upload_ids).await
+}
+
+async fn submit_piece(
+    service: &ConversationServices,
+    actor: chapchoo_crypto::SecretDigest,
+    value: wire::OwnerInputPiece,
+    upload_ids: Vec<String>,
+) -> Result<Response<wire::OwnerInputProgress>, Status> {
     crate::ingress::id(&value.request_id)?;
     let target = target(value.target)?;
     // Recheck private ownership and Team admission before reserving upload bytes.
@@ -65,6 +111,7 @@ pub(super) async fn submit(
             identity: Identity {
                 conversation: value.conversation_id.clone(),
                 target: target.clone(),
+                upload_ids: upload_ids.clone(),
             },
             total: value.total_bytes,
             offset: value.offset,
@@ -79,22 +126,26 @@ pub(super) async fn submit(
         transfer::Progress::Complete(mut complete) => {
             let text = String::from_utf8(std::mem::take(&mut complete.bytes))
                 .map_err(|_| Status::invalid_argument("Input must be complete UTF-8 text"))?;
-            let accepted = service
-                .inputs
-                .accept(
-                    actor,
-                    AcceptConversationInput {
-                        agent_id: value.agent_id,
-                        conversation_id: value.conversation_id,
-                        request_id: value.request_id,
-                        target,
-                        text: ConversationText::parse(text)
-                            .map_err(|_| Status::invalid_argument("Input text is invalid"))?,
-                    },
-                    AcceptanceTime::System,
-                )
-                .await
-                .map_err(status)?;
+            let draft = AcceptConversationInput {
+                agent_id: value.agent_id,
+                conversation_id: value.conversation_id,
+                request_id: value.request_id,
+                target,
+                text: ConversationText::parse(text)
+                    .map_err(|_| Status::invalid_argument("Input text is invalid"))?,
+            };
+            let accepted = if upload_ids.is_empty() {
+                service
+                    .inputs
+                    .accept(actor, draft, AcceptanceTime::System)
+                    .await
+            } else {
+                service
+                    .inputs
+                    .accept_attached(actor, draft, upload_ids, AcceptanceTime::System)
+                    .await
+            }
+            .map_err(status)?;
             // `complete` retains upload capacity through the owned handoff.
             drop(complete);
             wire::owner_input_progress::Outcome::Accepted(acceptance(accepted))

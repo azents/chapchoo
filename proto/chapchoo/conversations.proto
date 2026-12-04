@@ -14,6 +14,8 @@ service Conversations {
   rpc SaveModel(OwnerModelSave) returns (ModelSaveReceipt);
   rpc ModelSaveResult(OwnerModelSaveResult) returns (OptionalModelSaveReceipt);
   rpc SubmitInput(OwnerInputPiece) returns (OwnerInputProgress);
+  // A text-only server must not silently ignore attachments.
+  rpc SubmitAttachedInput(OwnerAttachedInputPiece) returns (OwnerInputProgress);
   rpc InputResult(OwnerInputResultRequest) returns (OwnerInputStatus);
   rpc Inputs(OwnerInputsRequest) returns (RetainedInputs);
   rpc ReadInput(OwnerInputRead) returns (FieldChunk);
@@ -196,6 +198,11 @@ message InputTarget { oneof target { google.protobuf.Empty not_started = 1; stri
 message OwnerInputPiece {
   string agent_id = 1; optional string conversation_id = 2; string request_id = 3;
   InputTarget target = 4; uint32 total_bytes = 5; uint32 offset = 6; bytes content = 7;
+}
+message OwnerAttachedInputPiece {
+  OwnerInputPiece piece = 1;
+  // Nonempty ordered set, repeated verbatim on every piece.
+  repeated string upload_ids = 2;
 }
 message InputAcceptance {
   string id = 1; string conversation_id = 2; string request_id = 3;

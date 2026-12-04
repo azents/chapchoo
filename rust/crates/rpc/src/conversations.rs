@@ -331,6 +331,12 @@ impl Conversations for ConversationServices {
     ) -> Result<Response<wire::OwnerInputProgress>, Status> {
         input::submit(self, request).await
     }
+    async fn submit_attached_input(
+        &self,
+        request: Request<wire::OwnerAttachedInputPiece>,
+    ) -> Result<Response<wire::OwnerInputProgress>, Status> {
+        input::submit_attached(self, request).await
+    }
     async fn input_result(
         &self,
         request: Request<wire::OwnerInputResultRequest>,

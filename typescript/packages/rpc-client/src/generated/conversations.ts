@@ -438,6 +438,14 @@ export interface OwnerInputPiece {
   content: Buffer;
 }
 
+export interface OwnerAttachedInputPiece {
+  piece:
+    | OwnerInputPiece
+    | undefined;
+  /** Nonempty ordered set, repeated verbatim on every piece. */
+  uploadIds: string[];
+}
+
 export interface InputAcceptance {
   id: string;
   conversationId: string;
@@ -4368,6 +4376,75 @@ export const OwnerInputPiece: MessageFns<OwnerInputPiece> = {
     message.totalBytes = object.totalBytes ?? 0;
     message.offset = object.offset ?? 0;
     message.content = object.content ?? Buffer.alloc(0);
+    return message;
+  },
+};
+
+function createBaseOwnerAttachedInputPiece(): OwnerAttachedInputPiece {
+  return { piece: undefined, uploadIds: [] };
+}
+
+export const OwnerAttachedInputPiece: MessageFns<OwnerAttachedInputPiece> = {
+  encode(message: OwnerAttachedInputPiece, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.piece !== undefined) {
+      OwnerInputPiece.encode(message.piece, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.uploadIds) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerAttachedInputPiece {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerAttachedInputPiece();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.piece = OwnerInputPiece.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.uploadIds.push(reader.string());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerAttachedInputPiece>, I>>(base?: I): OwnerAttachedInputPiece {
+    return OwnerAttachedInputPiece.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerAttachedInputPiece>, I>>(object: I): OwnerAttachedInputPiece {
+    const message = createBaseOwnerAttachedInputPiece();
+    message.piece = (object.piece !== undefined && object.piece !== null)
+      ? OwnerInputPiece.fromPartial(object.piece)
+      : undefined;
+    message.uploadIds = object.uploadIds?.map((e) => e) || [];
     return message;
   },
 };
@@ -14309,6 +14386,17 @@ export const ConversationsService = {
     responseSerialize: (value: OwnerInputProgress): Buffer => Buffer.from(OwnerInputProgress.encode(value).finish()),
     responseDeserialize: (value: Buffer): OwnerInputProgress => OwnerInputProgress.decode(value),
   },
+  /** A text-only server must not silently ignore attachments. */
+  submitAttachedInput: {
+    path: "/chapchoo.conversations.Conversations/SubmitAttachedInput" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: OwnerAttachedInputPiece): Buffer =>
+      Buffer.from(OwnerAttachedInputPiece.encode(value).finish()),
+    requestDeserialize: (value: Buffer): OwnerAttachedInputPiece => OwnerAttachedInputPiece.decode(value),
+    responseSerialize: (value: OwnerInputProgress): Buffer => Buffer.from(OwnerInputProgress.encode(value).finish()),
+    responseDeserialize: (value: Buffer): OwnerInputProgress => OwnerInputProgress.decode(value),
+  },
   inputResult: {
     path: "/chapchoo.conversations.Conversations/InputResult" as const,
     requestStream: false as const,
@@ -14488,6 +14576,8 @@ export interface ConversationsServer extends UntypedServiceImplementation {
   saveModel: handleUnaryCall<OwnerModelSave, ModelSaveReceipt>;
   modelSaveResult: handleUnaryCall<OwnerModelSaveResult, OptionalModelSaveReceipt>;
   submitInput: handleUnaryCall<OwnerInputPiece, OwnerInputProgress>;
+  /** A text-only server must not silently ignore attachments. */
+  submitAttachedInput: handleUnaryCall<OwnerAttachedInputPiece, OwnerInputProgress>;
   inputResult: handleUnaryCall<OwnerInputResultRequest, OwnerInputStatus>;
   inputs: handleUnaryCall<OwnerInputsRequest, RetainedInputs>;
   readInput: handleUnaryCall<OwnerInputRead, FieldChunk>;
@@ -14656,6 +14746,22 @@ export interface ConversationsClient extends Client {
   ): ClientUnaryCall;
   submitInput(
     request: OwnerInputPiece,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: OwnerInputProgress) => void,
+  ): ClientUnaryCall;
+  /** A text-only server must not silently ignore attachments. */
+  submitAttachedInput(
+    request: OwnerAttachedInputPiece,
+    callback: (error: ServiceError | null, response: OwnerInputProgress) => void,
+  ): ClientUnaryCall;
+  submitAttachedInput(
+    request: OwnerAttachedInputPiece,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: OwnerInputProgress) => void,
+  ): ClientUnaryCall;
+  submitAttachedInput(
+    request: OwnerAttachedInputPiece,
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: OwnerInputProgress) => void,

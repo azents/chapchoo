@@ -59,12 +59,16 @@ upload completed with exact verified bytes, and the worker retired three
 versions after SQLite reopen. Delayed writes, Abort ambiguity, RustFS process
 restart and the deployed HTTPS route are not covered by this run.
 
-The local `component_auth` integration now streams the bound attachment set
-through the production staging client and authenticated transfer RPC. It reads
-the retained originals and confirms that replaying the exact pickup report
-produces one ordinary user receipt with unchanged text and exact pending-byte
-retirements. The native insertion and deployment identity are fixture-only;
-this does not count as a successful stock Codex read.
+The local `component_auth` integration submits finalized uploads through the
+authenticated `SubmitAttachedInput` RPC and takes a normal dispatcher claim.
+It passes the ordered set through the production staging client and transfer
+RPC. Repeating the exact Send before and after pickup, even after lowering
+limits, recovers the same acceptance. Reordered or invalid sets and changed
+body-piece identities cannot enqueue or wake. The fixture confirms one
+ordinary USER receipt with unchanged UTF-8 text and exact pending-byte
+retirements. It uses a controlled processor claim, modeled native insertion,
+and fixture-only identity; it does not cover the production command ACK/claim
+handoff or prove stock Codex file reads.
 
 No production or Home resource is a substitute. Qualify Hosted opened-file and volume evidence, then complete durable Connector ownership and verify attributable native pickup and active Agent publication. Keep PR 2 in draft while implementation, integrated validation and independent review remain outstanding. Keep production attachment routes off; do not inspect GitHub CI out of sequence.
 

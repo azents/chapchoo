@@ -56,6 +56,7 @@ impl AcceptedConversationInput {
 }
 enum Submission {
     New(AcceptConversationInput),
+    Attached(AcceptConversationInput, Vec<String>),
     Retry(RetryConversationInput),
 }
 pub type ConversationInputFuture =
@@ -143,6 +144,26 @@ impl ConversationInputService {
         self.enqueue(actor, Submission::New(draft), bytes, clock)
             .await
     }
+    pub async fn accept_attached(
+        &self,
+        actor: SecretDigest,
+        draft: AcceptConversationInput,
+        upload_ids: Vec<String>,
+        clock: AcceptanceTime,
+    ) -> Result<ConversationInputAcceptance, ServiceError> {
+        if upload_ids.is_empty() || draft.conversation_id.is_none() {
+            return Err(ServiceError::domain(crate::DomainReason::InvalidInput));
+        }
+        let bytes = upload_ids
+            .iter()
+            .fold(draft.text.as_str().len(), |total, id| {
+                total
+                    .saturating_add(id.len())
+                    .saturating_add(std::mem::size_of::<String>())
+            });
+        self.enqueue(actor, Submission::Attached(draft, upload_ids), bytes, clock)
+            .await
+    }
     pub async fn retry(
         &self,
         actor: SecretDigest,
@@ -171,6 +192,16 @@ impl ConversationInputService {
                         Submission::New(value) => {
                             store
                                 .admit_conversation_input(&actor, value, clock.now()?)
+                                .await?
+                        }
+                        Submission::Attached(value, uploads) => {
+                            store
+                                .admit_conversation_input_with_uploads(
+                                    &actor,
+                                    value,
+                                    uploads,
+                                    clock.now()?,
+                                )
                                 .await?
                         }
                         Submission::Retry(value) => {

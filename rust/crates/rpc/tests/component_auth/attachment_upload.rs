@@ -22,7 +22,9 @@ pub(super) async fn exercise(
     context: &capture::Context<'_>,
     app_data: &Path,
     storage: &chapchoo_service::FilesystemChatUploads,
+    uploads: chapchoo_rpc::ChatAttachmentUploadServices,
     processor: Arc<chapchoo_rpc::ConversationControlProcessor>,
+    unrelated: &str,
 ) -> Result<(), TestError> {
     let now = AcceptanceTime::System.now()?;
     let conversation = context
@@ -192,7 +194,7 @@ pub(super) async fn exercise(
         .computer;
     assert_eq!(computer.current_request_id, observed.current_request_id);
     assert_eq!(computer.desired, observed.desired);
-    exercise_retry(context, &scope, processor)
+    exercise_retry(context, &scope, processor.clone())
         .await
         .map_err(|error| format!("Hosted attachment Retry fixture: {error}"))?;
     let limits = context
@@ -221,7 +223,15 @@ pub(super) async fn exercise(
                 .upload_id,
         );
     }
-    let reported = super::attachment_pickup_wire::exercise(context, &scope, &pickup_uploads).await;
+    let reported = super::attachment_send_wire::exercise(
+        context,
+        &scope,
+        &pickup_uploads,
+        uploads,
+        processor,
+        unrelated,
+    )
+    .await;
     context
         .store
         .update_attachment_limits(context.owner, limits, now)

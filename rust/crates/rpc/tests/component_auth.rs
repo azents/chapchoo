@@ -6,6 +6,8 @@ mod attachment_pickup_wire;
 mod attachment_preview;
 #[path = "component_auth/attachment_preview_wire.rs"]
 mod attachment_preview_wire;
+#[path = "component_auth/attachment_send_wire.rs"]
+mod attachment_send_wire;
 #[path = "component_auth/attachment_upload.rs"]
 mod attachment_upload;
 #[path = "component_auth/authentication_wire.rs"]
@@ -522,6 +524,23 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
             &input_service,
         )
         .await?;
+        let unrelated_email = EmailAddress::parse("unrelated@example.invalid")?;
+        let unrelated_grant = accounts
+            .issue_signup_grant(
+                &user.token.digest(),
+                &unrelated_email,
+                AcceptanceTime::System.now()?,
+            )
+            .await?;
+        let unrelated = accounts
+            .redeem_signup(
+                &unrelated_grant.proof,
+                unrelated_email,
+                Password::parse("Aa1!fixture-user".into())?,
+                AcceptanceTime::System,
+                None,
+            )
+            .await?;
         attachment_upload::exercise(
             &capture::Context {
                 store: &store,
@@ -538,7 +557,9 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
             },
             directory.path(),
             &upload_storage,
+            uploads,
             processor,
+            unrelated.token.expose(),
         )
         .await
         .map_err(|error| format!("Attachment upload fixture: {error}"))?;

@@ -1,13 +1,13 @@
 //! Stream the admitted set through the Connector staging client and record
 //! one receipt after a fixture-only positive native observation.
 use super::*;
-use chapchoo_domain::{ConversationText, NativeConversationId};
+use chapchoo_domain::NativeConversationId;
 use chapchoo_persistence::{
-    AcceptConversationInput, AttachmentForwardingStage, ConnectorSource,
-    ConversationDeliveryTarget, ConversationForwardingAdmission, ConversationInputAuthority,
-    ConversationInputPreparation, ConversationInputScope, ConversationMessageRead,
-    ConversationMessageRole, ConversationMessageScope, ConversationMessageWindow,
-    ConversationOperationForwarding, QueuedAttachmentPreparation, StagedAttachment,
+    AttachmentForwardingStage, ConnectorSource, ConversationDeliveryTarget,
+    ConversationForwardingAdmission, ConversationInputPreparation, ConversationInputScope,
+    ConversationMessageRead, ConversationMessageRole, ConversationMessageScope,
+    ConversationMessageWindow, ConversationOperationForwarding, QueuedAttachmentPreparation,
+    StagedAttachment,
 };
 use chapchoo_protocol::conversations::{
     self as c, connector_attachment_pickup_client::ConnectorAttachmentPickupClient,
@@ -18,13 +18,14 @@ use std::os::{fd::BorrowedFd, unix::fs::MetadataExt};
 use tokio::{sync::Semaphore, time::Instant};
 use tokio_util::sync::CancellationToken;
 
-const BODY: &str = "unchanged pickup fixture body";
+pub(super) const BODY: &str = "  한글🦀 pickup fixture body\n  ";
 const BYTES: [u8; 6] = [0, 1, 255, 3, 4, 5];
 
 pub(super) async fn exercise(
     context: &capture::Context<'_>,
     scope: &ConversationInputScope<'_>,
     upload_ids: &[String],
+    input: &chapchoo_service::AcceptedConversationInput,
 ) -> Result<(), TestError> {
     let now = AcceptanceTime::System.now()?;
     let target = ConversationDeliveryTarget {
@@ -35,30 +36,8 @@ pub(super) async fn exercise(
             .clone(),
         native_session: NativeConversationId::parse("native-fixture".into())?,
     };
-    let accepted = context
-        .store
-        .admit_conversation_input_with_uploads(
-            context.owner,
-            &AcceptConversationInput {
-                agent_id: scope.agent_id.into(),
-                conversation_id: Some(scope.conversation_id.into()),
-                request_id: "pickup-wire".into(),
-                target: scope.target.clone(),
-                text: ConversationText::parse(BODY.into())?,
-            },
-            upload_ids,
-            now,
-        )
-        .await?
-        .into_receipt();
-    let authority = ConversationInputAuthority {
-        agent_id: scope.agent_id.into(),
-        conversation_id: scope.conversation_id.into(),
-        input_id: accepted.id.clone(),
-        claim_id: context
-            .claim_input(scope.conversation_id, &accepted.id)
-            .await?,
-    };
+    let accepted = &input.receipt;
+    let authority = input.authority();
     let pickup = c::AttachmentPickupRequest {
         source: Some(context.source.clone()),
         operation: Some(c::InputCommand {
