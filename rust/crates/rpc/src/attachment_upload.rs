@@ -35,6 +35,8 @@ pub struct ChatAttachmentUploadServices {
     admission: Arc<AtomicBool>,
     sessions: Arc<Semaphore>,
     deadline: Duration,
+    originals: Option<crate::attachment_original::OriginalReader>,
+    hosted: Option<(bool, Arc<chapchoo_service::ComputersService>)>,
 }
 impl ChatAttachmentUploadServices {
     pub fn new(
@@ -48,7 +50,41 @@ impl ChatAttachmentUploadServices {
             admission,
             sessions: Arc::new(Semaphore::new(sessions.get())),
             deadline,
+            originals: None,
+            hosted: None,
         }
+    }
+    pub fn with_hosted_admission(
+        mut self,
+        enabled: bool,
+        computers: Arc<chapchoo_service::ComputersService>,
+    ) -> Self {
+        self.hosted = Some((enabled, computers));
+        self
+    }
+    pub(crate) async fn upload_available(
+        &self,
+        actor: &chapchoo_service::SecretDigest,
+        agent_id: &str,
+    ) -> Result<bool, Status> {
+        match &self.hosted {
+            Some((true, service)) => service
+                .hosted_chat_attachment_target(actor, agent_id)
+                .await
+                .map_err(status),
+            Some((false, _)) => Ok(false),
+            None => Ok(true),
+        }
+    }
+    pub fn with_originals(
+        mut self,
+        computers: Arc<chapchoo_service::ComputersService>,
+        delivery: crate::PeerDelivery,
+    ) -> Self {
+        self.originals = Some(crate::attachment_original::OriginalReader::new(
+            computers, delivery,
+        ));
+        self
     }
     pub fn server(&self) -> ChatAttachmentUploadServer<Self> {
         ChatAttachmentUploadServer::new(self.clone())
@@ -59,6 +95,23 @@ impl ChatAttachmentUploadServices {
 
 #[tonic::async_trait]
 impl ChatAttachmentUpload for ChatAttachmentUploadServices {
+    type ReadOriginalStream = crate::attachment_original::OriginalStream;
+
+    async fn read_original(
+        &self,
+        request: Request<wire::ChatOriginalRequest>,
+    ) -> Result<Response<Self::ReadOriginalStream>, Status> {
+        let credential = actor(&request)?;
+        let originals = self
+            .originals
+            .as_ref()
+            .ok_or_else(|| Status::unimplemented("Original reads are unavailable"))?;
+        originals
+            .start(credential, request.into_inner())
+            .await
+            .map(Response::new)
+    }
+
     async fn read_preview(
         &self,
         request: Request<wire::ChatPreviewRequest>,
@@ -124,6 +177,11 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
                 agent_id: &header.agent_id,
                 conversation_id: &header.conversation_id,
             };
+            if !self.upload_available(&credential, scope.agent_id).await? {
+                return Err(Status::failed_precondition(
+                    "New attachments are unavailable for this Computer",
+                ));
+            }
             let body = StreamReader::new(UploadFrames::new(stream));
             let result = self
                 .bytes

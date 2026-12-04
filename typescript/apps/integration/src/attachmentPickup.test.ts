@@ -136,7 +136,7 @@ void test(
       "47494638396101000100800000000000ffffff2c00000000010001000002024401003b",
       "hex",
     );
-    const binary = Buffer.from([0, 1, 255, 7, 4, 8]);
+    const binary = Buffer.alloc(70 * 1024, Buffer.from([0, 1, 255, 7, 4, 8]));
     const upload = (
       displayName: string,
       bytes: Buffer,
@@ -165,7 +165,9 @@ void test(
             declaredBytes: BigInt(bytes.length),
           },
         });
-        stream.write({ content: bytes });
+        for (let offset = 0; offset < bytes.length; offset += 32 * 1024) {
+          stream.write({ content: bytes.subarray(offset, offset + 32 * 1024) });
+        }
         stream.end({ complete: {} });
       });
     const first = await upload("ordered-first.gif", gif);
@@ -279,6 +281,45 @@ void test(
       (await preview(returned.id, publication.id)).png.subarray(0, 8),
       pngSignature,
     );
+    const original = async (
+      messageId: string,
+      attachmentId: string,
+      probe = false,
+    ) => {
+      const result = uploads.readOriginal(
+        { scope, messageId, attachmentId, probe },
+        metadata,
+        { deadline: Date.now() + 15_000 },
+      );
+      const chunks: Buffer[] = [];
+      let offset = 0n;
+      let type: string | undefined;
+      const frames: AsyncIterable<
+        import("@chapchoo/rpc-client/conversations").ChatOriginalChunk
+      > = result;
+      for await (const frame of frames) {
+        type ??= frame.rasterContentType;
+        assert.equal(frame.offset, offset);
+        chunks.push(frame.content);
+        offset += BigInt(frame.content.length);
+      }
+      return { content: Buffer.concat(chunks), frames: chunks.length, type };
+    };
+    const readBinary = await original(receipt.id, second.uploadId);
+    assert.deepEqual(readBinary.content, binary);
+    assert.ok(readBinary.frames > 1);
+    assert.equal(readBinary.type, "");
+    assert.deepEqual(await original(publication.id, returned.id), {
+      content: gif,
+      frames: 1,
+      type: "image/gif",
+    });
+    await assert.rejects(original(receipt.id, returned.id), { code: 5 });
+    assert.deepEqual(await original(publication.id, returned.id, true), {
+      content: Buffer.alloc(0),
+      frames: 1,
+      type: "image/gif",
+    });
     const published = await call(
       conversations.readMessage.bind(conversations),
       {

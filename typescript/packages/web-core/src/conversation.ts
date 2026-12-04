@@ -60,6 +60,9 @@ export interface ConversationApi {
   ): Promise<Wire.OwnerAnswerStatus>;
   readAnswer(value: Wire.OwnerAnswerRead): Promise<Wire.FieldChunk>;
   submitInput(value: Wire.OwnerInputPiece): Promise<Wire.OwnerInputProgress>;
+  submitAttachedInput?(
+    value: Wire.OwnerAttachedInputPiece,
+  ): Promise<Wire.OwnerInputProgress>;
   inputResult(
     value: Wire.OwnerInputResultRequest,
   ): Promise<Wire.OwnerInputStatus>;
@@ -90,6 +93,8 @@ export function conversationApi(
       call(client.requestAnswer.bind(client), value, token),
     readAnswer: (value) => call(client.readAnswer.bind(client), value, token),
     submitInput: (value) => call(client.submitInput.bind(client), value, token),
+    submitAttachedInput: (value) =>
+      call(client.submitAttachedInput.bind(client), value, token),
     inputResult: (value) => call(client.inputResult.bind(client), value, token),
     deleteInput: (value) => call(client.deleteInput.bind(client), value, token),
     retryInput: (value) => call(client.retryInput.bind(client), value, token),
@@ -205,6 +210,7 @@ export function conversationHeader(
         ? chatProgress(observed.progress)
         : undefined,
     waitingForInput: value.waitingForInput,
+    attachmentUploadAvailable: value.attachmentUploadAvailable,
     work: workSummary(value.work),
   };
 }
@@ -791,14 +797,20 @@ export async function submitConversationInput(
     snapshotId?: string;
     requestId: string;
     text: string;
+    uploadIds?: string[];
   },
 ): Promise<InputReceipt> {
   const content = Buffer.from(value.text, "utf8");
   if (!value.text.trim() || value.text.includes("\0"))
     throw new Error("Conversation input is invalid");
+  const uploadIds = value.uploadIds?.slice() ?? [];
+  const submitAttached = api.submitAttachedInput?.bind(api);
+  if (uploadIds.length && (!submitAttached || !value.conversationId)) {
+    throw new Error("Attachment Send is unavailable");
+  }
   for (let offset = 0; offset < content.length; offset += pieceBytes) {
     const piece = content.subarray(offset, offset + pieceBytes);
-    const progress = await api.submitInput({
+    const input: Wire.OwnerInputPiece = {
       agentId: value.agentId,
       conversationId: value.conversationId,
       requestId: value.requestId,
@@ -808,7 +820,13 @@ export async function submitConversationInput(
       totalBytes: content.length,
       offset,
       content: piece,
-    });
+    };
+    const progress = uploadIds.length
+      ? await submitAttached?.({ piece: input, uploadIds })
+      : await api.submitInput(input);
+    if (!progress) {
+      throw new Error("Attachment Send is unavailable");
+    }
     if (progress.accepted && offset + piece.length === content.length)
       return {
         requestId: progress.accepted.requestId,

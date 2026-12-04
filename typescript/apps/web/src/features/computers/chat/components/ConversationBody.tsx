@@ -20,6 +20,7 @@ import remarkGfm from "remark-gfm";
 import { ChatPresence } from "../ChatPresence";
 import { nativeStatus, permissionScope, requestErrorLabel } from "../copy";
 import { recordPublication } from "../recordPresentation";
+import { ChatFiles } from "./ChatFiles";
 import classes from "./ConversationBody.module.css";
 import {
   ContentDisclosure,
@@ -30,6 +31,7 @@ import { RecordDiff } from "./RecordDiff";
 import { ToolRecordDetails } from "./ToolRecordDetails";
 import type { ChatCopy } from "../copy";
 import type { ConversationControls, MessageControls } from "../types";
+import type { AttachmentAccess } from "./ChatFiles";
 import type {
   DraftValue,
   QuestionDraft,
@@ -697,6 +699,7 @@ export function ConversationBody({
   nativeWritable,
   agentName,
   agentProfile,
+  attachmentAccess,
   initiallyExpandedKey = null,
   surface = "transcript",
 }: {
@@ -707,6 +710,7 @@ export function ConversationBody({
   nativeWritable: boolean;
   agentName: string;
   agentProfile?: { basePath: string; assetKey: string };
+  attachmentAccess?: AttachmentAccess;
   initiallyExpandedKey?: string | null;
   surface?: "transcript" | "history";
 }): ReactElement {
@@ -769,6 +773,13 @@ export function ConversationBody({
                   <Markdown text={message.text} />
                 </>
               )}
+              {attachmentAccess && message.attachments?.length ? (
+                <ChatFiles
+                  access={attachmentAccess}
+                  messageId={message.id}
+                  files={message.attachments}
+                />
+              ) : null}
               {(controls.region.inputs ?? [])
                 .filter((input) => input.id === message.sourceInputId)
                 .map((input) => (

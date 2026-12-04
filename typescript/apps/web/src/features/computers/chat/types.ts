@@ -95,6 +95,13 @@ export interface ChatProps {
   recentRead: "ready" | "loading" | "error";
   onReadRecent: () => void;
   input: string;
+  files?: {
+    selected: File[];
+    selecting: boolean;
+    failed: boolean;
+    add: (files: File[]) => void;
+    remove: (index: number) => void;
+  };
   enqueuePending: boolean;
   inputError?: string;
   activity: ConversationActivity;

@@ -212,11 +212,12 @@ impl PeerDelivery {
                 wire::connector_command::Operation::StageAttachments(_)
                     | wire::connector_command::Operation::ObserveStagedAttachments(_)
                     | wire::connector_command::Operation::ForwardStagedAttachments(_)
+                    | wire::connector_command::Operation::ReadSharedOriginal(_)
             )
         );
         let exact = if pinned {
             Some(invocation.owner.clone().ok_or_else(|| {
-                Status::invalid_argument("Attachment staging requires an exact Connector route")
+                Status::invalid_argument("Attachment operation requires an exact Connector route")
             })?)
         } else {
             None

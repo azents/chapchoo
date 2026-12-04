@@ -333,6 +333,24 @@ impl ComputersService {
         Ok(self.store.running_computer_ids(after, limit).await?)
     }
 
+    pub async fn chat_original(
+        &self,
+        actor: &SecretDigest,
+        scope: &crate::ChatOriginalScope<'_>,
+    ) -> Result<crate::OwnedChatOriginal, ServiceError> {
+        Ok(self.store.chat_original(actor, scope).await?)
+    }
+    pub async fn hosted_chat_attachment_target(
+        &self,
+        actor: &SecretDigest,
+        agent_id: &str,
+    ) -> Result<bool, ServiceError> {
+        Ok(self
+            .store
+            .hosted_chat_attachment_target(actor, agent_id)
+            .await?)
+    }
+
     /// Trusted peer handlers supply either a current user session or a separately
     /// verified live reconciliation owner, never an asserted user ID.
     pub async fn delivery_snapshot(

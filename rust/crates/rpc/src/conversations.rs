@@ -523,6 +523,14 @@ impl Conversations for ConversationServices {
             work,
             waiting_for_input,
             codex_launch_failure: codex_launch_failure as i32,
+            attachment_upload_available: match self.attachment_uploads() {
+                Some(attachments) => Some(
+                    attachments
+                        .upload_available(&actor, &value.agent_id)
+                        .await?,
+                ),
+                None => None,
+            },
         }))
     }
     async fn model(

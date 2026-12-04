@@ -147,6 +147,7 @@ message OwnerConversation {
   bool waiting_for_input = 6;
   // Explicit launch failure for the current execution, independent of input delivery.
   CodexLaunchFailure codex_launch_failure = 7;
+  optional bool attachment_upload_available = 8;
 }
 message ConversationWorkSummary {
   string id = 1;
@@ -393,6 +394,20 @@ message CaptureSource {
 service ChatAttachmentUpload {
   rpc Upload(stream ChatUploadFrame) returns (ChatUploadReceipt);
   rpc ReadPreview(ChatPreviewRequest) returns (ChatPreview);
+  rpc ReadOriginal(ChatOriginalRequest) returns (stream ChatOriginalChunk);
+}
+message ChatOriginalRequest {
+  MessageScope scope = 1;
+  string message_id = 2;
+  string attachment_id = 3;
+  bool probe = 4;
+}
+message ChatOriginalChunk {
+  uint64 size_bytes = 1;
+  uint64 offset = 2;
+  bytes content = 3;
+  string display_name = 4;
+  string raster_content_type = 5;
 }
 message ChatPreviewRequest {
   MessageScope scope = 1;

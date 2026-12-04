@@ -1,6 +1,7 @@
 //! Private conversation storage; no native effects or credential payloads belong here.
 
 mod answers;
+mod attachment_original;
 mod attachment_pickup;
 mod attachment_retry;
 mod attachments;
@@ -26,6 +27,7 @@ mod supply;
 mod system_prompts;
 mod waiting;
 mod work;
+pub use attachment_original::{ChatOriginalScope, OwnedChatOriginal};
 pub use system_prompts::{MAX_SYSTEM_PROMPT_BYTES, ProjectInstructionEvidence};
 pub use waiting::{
     ClaimedConversationInput, ConversationInputAuthority, ConversationInputCandidate,

@@ -500,6 +500,7 @@ mod tests {
             execution_id: "execution".into(),
             ready: true,
             admitted: None,
+            shared_original: None,
             staged_attachments: Some(wire::StagedAttachmentSet {
                 stage_call_id: "staging".into(),
                 originals_qualified: true,

@@ -34,6 +34,7 @@ import { MessageEditor } from "../MessageEditor";
 import { ReturnToLatest } from "../ReturnToLatest";
 import { ActivitySettings } from "./ActivitySettings";
 import classes from "./Chat.module.css";
+import { ComposerFiles } from "./ChatFiles";
 import { ConversationBody, ConversationContent } from "./ConversationBody";
 import { RecentConversationRecord } from "./ConversationRecord";
 import { ModelSelectionEntry } from "./ModelSelection";
@@ -481,6 +482,27 @@ export function Chat(props: ChatProps): ReactElement {
                   writable={props.writable}
                   nativeWritable={props.nativeWritable}
                   agentName={agent.name}
+                  attachmentAccess={
+                    props.messages.region.conversationId
+                      ? {
+                          basePath: p.basePath,
+                          agentId: agent.id,
+                          conversationId: props.messages.region.conversationId,
+                          power:
+                            agent.computer.power === "stopped"
+                              ? "stopped"
+                              : agent.computer.power === "running" &&
+                                  agent.computer.connector === "connected" &&
+                                  !p.stale
+                                ? "running"
+                                : "unavailable",
+                          start:
+                            !p.stale && !p.pending && start?.available
+                              ? () => p.onAction("start")
+                              : void 0,
+                        }
+                      : void 0
+                  }
                   agentProfile={{
                     basePath: p.basePath,
                     assetKey: agent.profileImage.assetKey,
@@ -536,6 +558,7 @@ export function Chat(props: ChatProps): ReactElement {
                   onChange={props.onInput}
                   onSend={props.onSend}
                 />
+                {props.files ? <ComposerFiles files={props.files} /> : null}
                 <div className={classes.composerActions}>
                   <div className={classes.composerRight}>
                     <span>{c.codex}</span>

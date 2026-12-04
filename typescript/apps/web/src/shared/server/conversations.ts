@@ -274,6 +274,7 @@ export const conversationsRouter = router({
           conversationId: id.optional(),
           snapshotId: z.string().max(512).optional(),
           requestId: id,
+          uploadIds: z.array(id).min(1).max(16).optional(),
           text: z
             .string()
             .refine((text) => Boolean(text.trim()) && !text.includes("\0")),

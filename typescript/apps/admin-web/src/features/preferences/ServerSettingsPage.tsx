@@ -5,9 +5,10 @@ import { useAuth } from "@chapchoo/web-core/auth-context";
 import { useDisplay } from "@chapchoo/web-core/display-context";
 import { displayText } from "@chapchoo/web-core/display-messages";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { createElement, useState } from "react";
 import { useAppearanceControl } from "@/shared/appearance/useAppearanceControl";
 import { trpc } from "@/shared/rpc/client";
+import { AttachmentLimits } from "./AttachmentLimits";
 import type { DisplaySettingsPageProps } from "@chapchoo/ui/DisplaySettings";
 import type { DisplayChoices, DisplayValue } from "@chapchoo/web-core/display";
 
@@ -49,6 +50,7 @@ function useServerSettings({
   }
   return {
     basePath,
+    followingSection: createElement(AttachmentLimits),
     mascotReplayLabel: authText("replayMascot"),
     contextLabel: "ADMINISTRATION",
     title: text.server,

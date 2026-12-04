@@ -666,6 +666,7 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
                         ready: true,
                         admitted: None,
                         staged_attachments: None,
+                        shared_original: None,
                     },
                 )),
             })

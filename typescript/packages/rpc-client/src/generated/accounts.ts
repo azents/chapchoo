@@ -96,6 +96,12 @@ export enum DomainReason {
   UNRECOGNIZED = -1,
 }
 
+export interface AttachmentPolicy {
+  fileBytes: bigint;
+  messageBytes: bigint;
+  count: bigint;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -314,6 +320,96 @@ export interface IssuedGrant {
   proof: string;
   url: string;
 }
+
+function createBaseAttachmentPolicy(): AttachmentPolicy {
+  return { fileBytes: 0n, messageBytes: 0n, count: 0n };
+}
+
+export const AttachmentPolicy: MessageFns<AttachmentPolicy> = {
+  encode(message: AttachmentPolicy, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.fileBytes !== 0n) {
+      if (BigInt.asUintN(64, message.fileBytes) !== message.fileBytes) {
+        throw new globalThis.Error("value provided for field message.fileBytes of type uint64 too large");
+      }
+      writer.uint32(8).uint64(message.fileBytes);
+    }
+    if (message.messageBytes !== 0n) {
+      if (BigInt.asUintN(64, message.messageBytes) !== message.messageBytes) {
+        throw new globalThis.Error("value provided for field message.messageBytes of type uint64 too large");
+      }
+      writer.uint32(16).uint64(message.messageBytes);
+    }
+    if (message.count !== 0n) {
+      if (BigInt.asUintN(64, message.count) !== message.count) {
+        throw new globalThis.Error("value provided for field message.count of type uint64 too large");
+      }
+      writer.uint32(24).uint64(message.count);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AttachmentPolicy {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAttachmentPolicy();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.fileBytes = reader.uint64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.messageBytes = reader.uint64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.count = reader.uint64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AttachmentPolicy>, I>>(base?: I): AttachmentPolicy {
+    return AttachmentPolicy.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AttachmentPolicy>, I>>(object: I): AttachmentPolicy {
+    const message = createBaseAttachmentPolicy();
+    message.fileBytes = (object.fileBytes !== undefined && object.fileBytes !== null) ? BigInt(object.fileBytes) : 0n;
+    message.messageBytes = (object.messageBytes !== undefined && object.messageBytes !== null)
+      ? BigInt(object.messageBytes)
+      : 0n;
+    message.count = (object.count !== undefined && object.count !== null) ? BigInt(object.count) : 0n;
+    return message;
+  },
+};
 
 function createBaseUser(): User {
   return { id: "", email: "", isAdmin: false, createdAt: undefined, display: undefined };
@@ -4147,11 +4243,31 @@ export const InstallationService = {
     responseSerialize: (value: AuthSession): Buffer => Buffer.from(AuthSession.encode(value).finish()),
     responseDeserialize: (value: Buffer): AuthSession => AuthSession.decode(value),
   },
+  chatAttachmentLimits: {
+    path: "/chapchoo.accounts.Installation/ChatAttachmentLimits" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Empty => Empty.decode(value),
+    responseSerialize: (value: AttachmentPolicy): Buffer => Buffer.from(AttachmentPolicy.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AttachmentPolicy => AttachmentPolicy.decode(value),
+  },
+  updateChatAttachmentLimits: {
+    path: "/chapchoo.accounts.Installation/UpdateChatAttachmentLimits" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AttachmentPolicy): Buffer => Buffer.from(AttachmentPolicy.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AttachmentPolicy => AttachmentPolicy.decode(value),
+    responseSerialize: (value: AttachmentPolicy): Buffer => Buffer.from(AttachmentPolicy.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AttachmentPolicy => AttachmentPolicy.decode(value),
+  },
 } as const;
 
 export interface InstallationServer extends UntypedServiceImplementation {
   setupStatus: handleUnaryCall<Empty, SetupStatusResult>;
   initialize: handleUnaryCall<InitializeRequest, AuthSession>;
+  chatAttachmentLimits: handleUnaryCall<Empty, AttachmentPolicy>;
+  updateChatAttachmentLimits: handleUnaryCall<AttachmentPolicy, AttachmentPolicy>;
 }
 
 export interface InstallationClient extends Client {
@@ -4184,6 +4300,36 @@ export interface InstallationClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AuthSession) => void,
+  ): ClientUnaryCall;
+  chatAttachmentLimits(
+    request: Empty,
+    callback: (error: ServiceError | null, response: AttachmentPolicy) => void,
+  ): ClientUnaryCall;
+  chatAttachmentLimits(
+    request: Empty,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AttachmentPolicy) => void,
+  ): ClientUnaryCall;
+  chatAttachmentLimits(
+    request: Empty,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AttachmentPolicy) => void,
+  ): ClientUnaryCall;
+  updateChatAttachmentLimits(
+    request: AttachmentPolicy,
+    callback: (error: ServiceError | null, response: AttachmentPolicy) => void,
+  ): ClientUnaryCall;
+  updateChatAttachmentLimits(
+    request: AttachmentPolicy,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AttachmentPolicy) => void,
+  ): ClientUnaryCall;
+  updateChatAttachmentLimits(
+    request: AttachmentPolicy,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AttachmentPolicy) => void,
   ): ClientUnaryCall;
 }
 

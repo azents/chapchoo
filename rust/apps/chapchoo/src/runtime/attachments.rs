@@ -15,6 +15,7 @@ const TRANSFER_DEADLINE: Duration = Duration::from_secs(120);
 pub(super) struct Hosted {
     store: Store,
     bytes: AttachmentByteStore,
+    enabled: bool,
 }
 
 impl Hosted {
@@ -61,6 +62,7 @@ impl Hosted {
         Ok(Some(Self {
             store: store.clone(),
             bytes,
+            enabled: crate::config::attachment_admission()?,
         }))
     }
 
@@ -82,20 +84,28 @@ impl Hosted {
     ) -> Result<chapchoo_service::ConversationInputService, AppError> {
         let retry = AttachmentRetryVerifier::new(self.bytes.clone(), CAPACITY, TRANSFER_DEADLINE)
             .ok_or("Invalid attachment Retry resource bounds")?;
-        Ok(input.with_attachment_retry(retry))
+        Ok(input
+            .with_attachment_retry(retry)
+            .with_hosted_attachment_admission(self.enabled))
     }
 
     pub(super) fn conversations(
         &self,
         services: chapchoo_rpc::ConversationServices,
         admission: Arc<AtomicBool>,
+        computers: Arc<chapchoo_service::ComputersService>,
+        delivery: chapchoo_rpc::PeerDelivery,
     ) -> chapchoo_rpc::ConversationServices {
-        services.with_attachment_uploads(chapchoo_rpc::ChatAttachmentUploadServices::new(
-            self.bytes.clone(),
-            admission,
-            CAPACITY,
-            TRANSFER_DEADLINE,
-        ))
+        services.with_attachment_uploads(
+            chapchoo_rpc::ChatAttachmentUploadServices::new(
+                self.bytes.clone(),
+                admission,
+                CAPACITY,
+                TRANSFER_DEADLINE,
+            )
+            .with_hosted_admission(self.enabled, computers.clone())
+            .with_originals(computers, delivery),
+        )
     }
 
     pub(super) fn capture(
@@ -117,6 +127,9 @@ impl Hosted {
         owner: chapchoo_service::ServerTools,
         admission: Arc<AtomicBool>,
     ) -> chapchoo_rpc::ServerToolServices {
+        if !self.enabled {
+            return chapchoo_rpc::ServerToolServices::new(owner, admission);
+        }
         chapchoo_rpc::ServerToolServices::new(
             owner.with_attachment_publication(self.bytes.clone(), MAX_PREVIEW_BYTES),
             admission,

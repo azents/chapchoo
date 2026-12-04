@@ -106,6 +106,12 @@ export function useChatContainer(props: ChatInput): ChatProps {
     error?: RequestError;
   } | null>(null);
   const inputBusy = useRef(false);
+  const [fileDraft, setFileDraft] = useState<{ key: string; files: File[] }>({
+    key: "",
+    files: [],
+  });
+  const [uploading, setUploading] = useState(false);
+  const [uploadFailed, setUploadFailed] = useState(false);
   const deletionBusy = useRef(false);
   const [inputActions, setInputActions] = useState<
     Partial<Record<string, RetainedInputAction>>
@@ -134,6 +140,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
     props.initialReadErrors?.activity,
   );
   const region = reader.region;
+  const fileKey = `${agent.id}:${region.header.conversationId ?? ""}`;
+  const files = fileDraft.key === fileKey ? fileDraft.files : [];
   const stopTarget = JSON.stringify([
     region.header.conversationId,
     region.header.native?.snapshotId,
@@ -292,6 +300,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     }
     inputBusy.current = true;
     setInputError(void 0);
+    setUploadFailed(false);
     const requestId = crypto.randomUUID();
     const target = {
       agentId: agent.id,
@@ -301,8 +310,62 @@ export function useChatContainer(props: ChatInput): ChatProps {
       text,
     };
     try {
-      await sendMutation.mutateAsync(target);
+      let uploadIds: string[] | null = null;
+      if (files.length > 0) {
+        if (!target.conversationId) {
+          return;
+        }
+        setUploading(true);
+        try {
+          uploadIds = [];
+          for (const file of files) {
+            const query = new URLSearchParams({
+              agentId: target.agentId,
+              conversationId: target.conversationId,
+              displayName: file.name,
+              declaredBytes: String(file.size),
+            });
+            const response = await fetch(
+              `${product.basePath}/api/chat-attachments/upload?${query}`,
+              {
+                method: "POST",
+                credentials: "same-origin",
+                body: file,
+                signal: AbortSignal.timeout(120_000),
+              },
+            );
+            if (!response.ok) {
+              throw new Error("Attachment upload rejected");
+            }
+            const value: unknown = await response.json();
+            if (
+              typeof value !== "object" ||
+              value === null ||
+              !("uploadId" in value) ||
+              typeof value.uploadId !== "string" ||
+              !value.uploadId
+            ) {
+              throw new Error("Attachment upload receipt is invalid");
+            }
+            uploadIds.push(value.uploadId);
+          }
+        } catch {
+          setUploadFailed(true);
+          return;
+        } finally {
+          setUploading(false);
+        }
+      }
+      await sendMutation.mutateAsync({
+        ...target,
+        ...(uploadIds ? { uploadIds } : {}),
+      });
       setInput((current) => (current === text ? "" : current));
+      setFileDraft((current) =>
+        current.key === fileKey && current.files === files
+          ? { key: fileKey, files: [] }
+          : current,
+      );
       floating.followLatest();
     } catch (error) {
       // Keep the draft. Only the server queue can introduce a pending bubble,
@@ -664,7 +727,36 @@ export function useChatContainer(props: ChatInput): ChatProps {
     recentRead: recentReader.read,
     onReadRecent: recentReader.refresh,
     input,
-    enqueuePending: sendMutation.isPending,
+    files:
+      region.header.conversationId && region.header.attachmentUploadAvailable
+        ? {
+            selected: files,
+            selecting: writable && !uploading && !sendMutation.isPending,
+            failed: uploadFailed,
+            add: (selected) => {
+              if (inputBusy.current) {
+                return;
+              }
+              if (files.length + selected.length > 16) {
+                setUploadFailed(true);
+                return;
+              }
+              setFileDraft({ key: fileKey, files: [...files, ...selected] });
+              setUploadFailed(false);
+            },
+            remove: (index) => {
+              if (inputBusy.current) {
+                return;
+              }
+              setFileDraft({
+                key: fileKey,
+                files: files.filter((_, position) => position !== index),
+              });
+              setUploadFailed(false);
+            },
+          }
+        : void 0,
+    enqueuePending: uploading || sendMutation.isPending,
     inputError:
       inputError?.agentId === agent.id &&
       (inputError.conversationId === region.header.conversationId ||
@@ -690,7 +782,11 @@ export function useChatContainer(props: ChatInput): ChatProps {
     stoppable:
       effectAvailable && Boolean(region.header.native && region.header.workId),
     stopDisabled: stopAttempts.current.has(stopTarget),
-    sendable: writable && !sendMutation.isPending && Boolean(input.trim()),
+    sendable:
+      writable &&
+      !uploading &&
+      !sendMutation.isPending &&
+      Boolean(input.trim()),
     status: presentation.label,
     statusLoading: presentation.refreshing,
     statusWorking: presentation.working,

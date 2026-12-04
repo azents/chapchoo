@@ -366,6 +366,7 @@ export function DisplayToast(props: {
 
 export interface DisplaySettingsPageProps extends DisplayFieldsProps {
   basePath: string;
+  followingSection?: ReactElement;
   contextLabel: string;
   title: string;
   heading: string;
@@ -449,6 +450,7 @@ export function DisplaySettingsPage(
             : props.copy.immediate}
         </Text>
       </ContentSection>
+      {props.followingSection}
     </ApplicationShell>
   );
 }
