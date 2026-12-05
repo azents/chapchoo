@@ -103,14 +103,18 @@ remain separately unexecuted until publication and activation approval.
 
 ## Hosted Chat attachment storage
 
-`chatAttachments` configures a private S3 endpoint for Client and Control.
-Provide a TLS endpoint, region, bucket, optional prefix, and an existing
-Secret containing `access-key-id`, `secret-access-key` and, when applicable,
-`session-token`. Do not place credential values in Helm values. Keep
-`chatAttachments.admission` false until the cooperating Web, backend, worker
-and supported Docker saved-volume execution are qualified together. With
-storage still configured, disabling admission is a write freeze for new
+The Helm chart does not configure Hosted Chat attachment storage. A chart
+deployment without a configured store keeps text chat available and does not
+offer new attachments. Direct backend deployments still have the existing S3
+runtime configuration and require a qualified Docker saved-volume execution.
+With storage still configured, disabling admission is a write freeze for new
 attachments, not shutdown of reads, pickup, settlement, or retirement.
+
+The chart schema rejects the former `chatAttachments` values. If an
+installation has used them, do not upgrade by simply dropping the values:
+that also disconnects the readers and retirement workers. Keep the prior
+release until the same store and credentials can be handed off without
+interrupting access to retained objects or losing outstanding cleanup work.
 
 Do not change the store, bucket, or prefix once attachment ownership exists.
 Copying keys is not a cutover: destination object versions may differ. A

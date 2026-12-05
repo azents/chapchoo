@@ -60,37 +60,6 @@ spec:
             {{- end }}
           env:
             {{- include "chapchoo.backendEnv" $ | fromJsonArray | toYaml | nindent 12 }}
-            {{- $attachments := $.Values.chatAttachments }}
-            {{- if and (ne $group "admin") (or $attachments.endpoint $attachments.admission) }}
-            - name: CHAPCHOO_ATTACHMENT_ADMISSION
-              value: {{ $attachments.admission | quote }}
-            - name: CHAPCHOO_ATTACHMENT_S3_ENDPOINT
-              value: {{ required "chatAttachments.endpoint is required for Chat attachment storage" $attachments.endpoint | quote }}
-            - name: CHAPCHOO_ATTACHMENT_S3_REGION
-              value: {{ required "chatAttachments.region is required for Chat attachment storage" $attachments.region | quote }}
-            - name: CHAPCHOO_ATTACHMENT_S3_BUCKET
-              value: {{ required "chatAttachments.bucket is required for Chat attachment storage" $attachments.bucket | quote }}
-            {{- if $attachments.prefix }}
-            - name: CHAPCHOO_ATTACHMENT_S3_PREFIX
-              value: {{ $attachments.prefix | quote }}
-            {{- end }}
-            - name: CHAPCHOO_ATTACHMENT_S3_ACCESS_KEY_ID
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "chatAttachments.existingSecret is required for Chat attachment storage" $attachments.existingSecret | quote }}
-                  key: access-key-id
-            - name: CHAPCHOO_ATTACHMENT_S3_SECRET_ACCESS_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $attachments.existingSecret | quote }}
-                  key: secret-access-key
-            - name: CHAPCHOO_ATTACHMENT_S3_SESSION_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $attachments.existingSecret | quote }}
-                  key: session-token
-                  optional: true
-            {{- end }}
             - name: CHAPCHOO_LISTEN
               value: "0.0.0.0:50051"
             {{- if $control }}
