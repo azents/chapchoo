@@ -5,8 +5,8 @@ title: "Apply optional environment overrides per installation settings field by 
 # Field-level environment overrides
 
 - A present binding, including an empty value, overrides only its field. Validate the complete effective section; an invalid override does not fall back. Optional Helm wiring may deliver those bindings without making them prerequisites.
-- Mark only overridden fields read-only in both Admin UI and mutation APIs. Report their source, variable name, and whether and when a stored fallback was configured; omit secret values.
-- Never persist environment values into Admin state. Removing a binding and restarting its consumers reveals the stored value, or leaves the field unset.
+- Use the same resolver for runtime values, Admin source metadata, and mutation guards. Only overridden fields are read-only. Report their source, variable name, and whether and when a stored fallback was configured; omit secret values.
+- Never persist environment values in Admin state, audit events, or any other database state. Removing a binding and restarting its consumers reveals the stored value, or leaves the field unset.
 
 **Bad:** Select `environment_value or database_value`.
 
