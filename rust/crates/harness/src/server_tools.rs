@@ -121,6 +121,9 @@ pub trait NativeToolLifetime: Send + Sync {
         Box::pin(async { Ok(NativeOptionalTools::default()) })
     }
     fn bind_external(&self, _target: NativeTextTarget, _preparation: NativeExternalPreparation) {}
+    /// Observe the exact initial target after native session/capture binding
+    /// and tool verification. Reusing a launch does not retarget its tools.
+    fn bind_verified_target(&self, _target: NativeTextTarget) {}
     fn verify(&self) -> NativeToolsFuture<'_, ()>;
     fn finish(&mut self) -> NativeToolsFuture<'_, ()>;
 }
@@ -288,6 +291,9 @@ impl NativeToolProvision {
     }
     pub(crate) async fn verify(&self) -> Result<(), NativeToolsError> {
         self.lifetime.verify().await
+    }
+    pub(crate) fn bind_verified_target(&self, target: NativeTextTarget) {
+        self.lifetime.bind_verified_target(target);
     }
     pub(crate) async fn finish(&mut self) -> Result<(), NativeToolsError> {
         self.close();

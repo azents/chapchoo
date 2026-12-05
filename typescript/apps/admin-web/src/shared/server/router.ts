@@ -107,6 +107,57 @@ export const appRouter = router({
   }),
   computers: computersRouter,
   auth: authRouter,
+  attachmentLimits: router({
+    read: procedure.query(({ ctx }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.installation.chatAttachmentLimits.bind(
+              ctx.backend.installation,
+            ),
+            {},
+            token,
+          ),
+        ),
+      ),
+    ),
+    update: procedure
+      .input(
+        z
+          .object({
+            fileBytes: z
+              .number()
+              .int()
+              .positive()
+              .max(25 * 1024 * 1024),
+            messageBytes: z
+              .number()
+              .int()
+              .positive()
+              .max(100 * 1024 * 1024),
+            count: z.number().int().positive().max(10),
+          })
+          .strict()
+          .refine(({ fileBytes, messageBytes }) => fileBytes <= messageBytes),
+      )
+      .mutation(({ ctx, input }) =>
+        attempt(() =>
+          ctx.session.authenticated((token) =>
+            call(
+              ctx.backend.installation.updateChatAttachmentLimits.bind(
+                ctx.backend.installation,
+              ),
+              {
+                fileBytes: BigInt(input.fileBytes),
+                messageBytes: BigInt(input.messageBytes),
+                count: BigInt(input.count),
+              },
+              token,
+            ),
+          ),
+        ),
+      ),
+  }),
   displayDefaults: router({
     read: procedure.query(({ ctx }) =>
       attempt(() =>

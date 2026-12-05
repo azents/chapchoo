@@ -183,6 +183,7 @@ async fn external_http_mcp_uses_exact_component_scope_and_does_not_latch_reply_l
             route.clone(),
             Recipient { agent_id: "agent".into(), conversation_id: "conversation".into() },
             super::super::Ordering::default().open(binding()),
+            None,
         ).await?));
         let cleanup = relay.clone();
         let release = peer.clone();

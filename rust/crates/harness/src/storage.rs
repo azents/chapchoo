@@ -96,6 +96,11 @@ impl NativeStorage {
     pub fn saved_root(&self) -> &Path {
         &self.saved
     }
+    /// Duplicate the mount descriptor retained at NativeStorage startup.
+    pub fn saved_descriptor(&self) -> std::io::Result<std::os::fd::OwnedFd> {
+        use std::os::fd::AsFd;
+        self.saved_handle.as_fd().try_clone_to_owned()
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -110,6 +115,11 @@ impl NativeStorage {
     }
     pub fn workspace(&self) -> PathBuf {
         self.root.join(PrivateClass::Workspace.name())
+    }
+    pub fn attachment_workspace(&self) -> Result<crate::AttachmentDirectory, Error> {
+        let native = private_directory(&self.saved_handle, ".chapchoo-native")?;
+        let workspace = private_directory(&native, PrivateClass::Workspace.name())?;
+        crate::AttachmentDirectory::from_authorized_directory(workspace).map_err(|_| Error::Storage)
     }
     pub(crate) fn installations(&self) -> PathBuf {
         self.root.join(PrivateClass::Installations.name())

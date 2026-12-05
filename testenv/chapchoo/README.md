@@ -71,6 +71,33 @@ example an authorized Desktop fixture). It neither publishes guest ports nor
 creates networks, host networking or tunnels. Ordinary Assemblies keep loopback
 listeners. Use a disposable trusted host/network; this is not production wiring.
 
+### Real RustFS attachment storage
+
+Run `bash testenv/chapchoo/run-rustfs-attachments.sh` from the repository root
+on an authorized disposable Docker daemon that can bind mount the runtime's
+temporary directory. The runner uses a fresh volume and test credentials,
+publishes no ports, and drops capabilities. It signs an IP-address certificate
+with a fixture-only CA and trusts that CA only in the test client. The real
+Chapchoo S3 adapter uploads a PNG and a multipart file over HTTPS, then verifies
+the exact original and preview versions and their retirement. The script
+removes only its own named containers and volume. It tests the storage
+adapter with TLS verification, not the deployment entry point, Connector
+delivery, or Codex.
+
+For the browser-free Hosted pickup, select the current `backend` image and
+the authorized local Unix socket as described for Docker integration above,
+then run `bash testenv/chapchoo/run-hosted-attachment-pickup.sh`. It uses the
+backend binary from that image, a fresh TLS RustFS bucket published only on
+an ephemeral loopback port, and a derivative fixture image with the repo's
+modeled App Server. Only the test backend receives storage credentials and the
+fixture CA. Upload alone leaves the Computer stopped; attached Send wakes it
+on the ordinary queue path. The test reads the saved-volume files in submit
+order and checks one ordinary User receipt, unchanged text, and exact Send
+recovery. The modeled App Server then calls the built-in `send` tool with an
+image and checks for an ordinary Agent receipt after User in the same
+conversation. This does not qualify stock Codex sandbox access or provider
+fault settlement.
+
 Native support observes exact full IDs and the original volume, provides bounded
 non-root marker IO via SDK exec, and allocates unrelated labeled canaries.
 Product lifecycle assertions stay in the browser-free integration app, while

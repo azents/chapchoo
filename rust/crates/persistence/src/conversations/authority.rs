@@ -128,6 +128,58 @@ pub(crate) struct ConnectorContext {
     pub(crate) control_expires_at: i64,
 }
 pub(crate) const CONNECTOR_QUERY: &str = "SELECT c.id AS computer_id,e.id AS execution_id,s.current_hash,s.previous_hash,s.previous_valid_until,r.credential_hash AS route_hash,s.issued_at,s.expires_at,r.expires_at AS route_expires_at,ct.expires_at AS control_expires_at FROM connector_sessions s JOIN computer_executions e ON e.id=s.execution_id JOIN computers c ON c.id=e.computer_id AND c.current_execution_id=e.id JOIN connector_connections r ON r.computer_id=c.id AND r.session_id=s.id JOIN control_instances ct ON ct.id=r.control_id WHERE s.id=? AND r.control_id=? AND r.connection_id=? AND s.revoked_at IS NULL AND e.retired_at IS NULL AND c.desired_state<>'DELETING' AND ct.draining=FALSE";
+/// Reject a non-current source before acquiring owner locks. This read does
+/// not order a completed operation against withdrawal; use `connector!` for that.
+macro_rules! observed_connector {
+    ($connection:expr,$dialect:expr,$source:expr) => {{
+        use $crate::conversations::authority::{CONNECTOR_QUERY, ConnectorContext};
+        let source = $source;
+        let row = diesel::sql_query($dialect.query(CONNECTOR_QUERY))
+            .bind::<IdentitySql, _>(EntityId::from_dto(
+                EntityKind::ConnectorSession,
+                source.session_id,
+            )?)
+            .bind::<IdentitySql, _>(EntityId::from_dto(
+                EntityKind::ControlInstance,
+                source.control_id,
+            )?)
+            .bind::<IdentitySql, _>(EntityId::from_dto(
+                EntityKind::Connection,
+                source.connection_id,
+            )?)
+            .get_result::<ConnectorContext>($connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::Unauthenticated)?;
+        let now = $crate::directory::database_now!($connection, $dialect);
+        row.authenticate(source.credential, now)?;
+        row
+    }};
+}
+pub(crate) use observed_connector;
+
+impl ConnectorContext {
+    pub(crate) fn authenticate(
+        &self,
+        credential: &SecretDigest,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let matches = |hash: Option<&[u8]>| crate::component_keys::key_matches(hash, credential);
+        let valid_key = matches(self.current_hash.as_deref())?
+            || (self.previous_valid_until.is_some_and(|expiry| expiry > now)
+                && matches(self.previous_hash.as_deref())?);
+        if !valid_key
+            || !matches(Some(&self.route_hash))?
+            || !self.issued_at.is_some_and(|issued| issued <= now)
+            || !self.expires_at.is_some_and(|expiry| expiry > now)
+            || self.route_expires_at <= now
+            || self.control_expires_at <= now
+        {
+            return Err(StoreError::Unauthenticated);
+        }
+        Ok(())
+    }
+}
 macro_rules! connector {
     ($connection:expr,$dialect:expr,$source:expr) => {{
         use $crate::conversations::authority::{CONNECTOR_QUERY, ConnectorContext};
@@ -178,39 +230,7 @@ macro_rules! connector {
         // Keep Control withdrawal ordered after this completed source operation,
         // rather than merely observing its draining flag before the final write.
         let _ = $crate::directory::live_control!($connection, $dialect, source.control_id);
-        let row = diesel::sql_query($dialect.query(CONNECTOR_QUERY))
-            .bind::<IdentitySql, _>(EntityId::from_dto(
-                EntityKind::ConnectorSession,
-                source.session_id,
-            )?)
-            .bind::<IdentitySql, _>(EntityId::from_dto(
-                EntityKind::ControlInstance,
-                source.control_id,
-            )?)
-            .bind::<IdentitySql, _>(EntityId::from_dto(
-                EntityKind::Connection,
-                source.connection_id,
-            )?)
-            .get_result::<ConnectorContext>($connection)
-            .await
-            .optional()?
-            .ok_or(StoreError::Unauthenticated)?;
-        let now = $crate::directory::database_now!($connection, $dialect);
-        let matches =
-            |hash: Option<&[u8]>| $crate::component_keys::key_matches(hash, source.credential);
-        let valid_key = matches(row.current_hash.as_deref())?
-            || (row.previous_valid_until.is_some_and(|expiry| expiry > now)
-                && matches(row.previous_hash.as_deref())?);
-        if !valid_key
-            || !matches(Some(&row.route_hash))?
-            || !row.issued_at.is_some_and(|issued| issued <= now)
-            || !row.expires_at.is_some_and(|expiry| expiry > now)
-            || row.route_expires_at <= now
-            || row.control_expires_at <= now
-        {
-            return Err(StoreError::Unauthenticated);
-        }
-        row
+        $crate::conversations::authority::observed_connector!($connection, $dialect, source)
     }};
 }
 pub(crate) use connector;

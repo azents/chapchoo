@@ -1,6 +1,6 @@
 //! In-memory input-receipt fences, scoped to one actual native launch.
 use super::*;
-use chapchoo_harness::NativeAuthenticationBinding;
+use chapchoo_harness::{NativeAuthenticationBinding, NativeTextTarget};
 use std::{collections::BTreeMap, sync::Weak};
 use tokio::sync::watch;
 
@@ -14,6 +14,14 @@ enum Outcome {
 struct Pending {
     closed: bool,
     inputs: BTreeMap<String, Input>,
+    publication_target: PublicationTarget,
+}
+#[derive(Default)]
+enum PublicationTarget {
+    #[default]
+    Unbound,
+    Verified(NativeTextTarget),
+    Withdrawn,
 }
 struct Input {
     outcome: watch::Sender<Outcome>,
@@ -44,12 +52,11 @@ impl Ordering {
             binding,
             pending: Mutex::new(Pending::default()),
         });
-        if let Some(previous) = lock(&self.0)
-            .replace(Arc::downgrade(&owner))
-            .and_then(|owner| owner.upgrade())
-        {
+        let mut current = lock(&self.0);
+        if let Some(previous) = current.as_ref().and_then(Weak::upgrade) {
             previous.close();
         }
+        *current = Some(Arc::downgrade(&owner));
         owner
     }
     pub(in crate::connector) fn begin(
@@ -100,6 +107,40 @@ impl Ordering {
     }
 }
 impl Owner {
+    pub(super) fn with_attachment_target<T>(
+        &self,
+        recipient: &Recipient,
+        use_target: impl FnOnce(&NativeAuthenticationBinding, &NativeTextTarget) -> T,
+    ) -> Option<T> {
+        let pending = lock(&self.pending);
+        if pending.closed
+            || self.binding.agent_id != recipient.agent_id
+            || self.binding.conversation_id != recipient.conversation_id
+        {
+            return None;
+        }
+        let PublicationTarget::Verified(target) = &pending.publication_target else {
+            return None;
+        };
+        Some(use_target(&self.binding, target))
+    }
+
+    /// Separately from text ordering: an owner that has not finished binding
+    /// its native target cannot prepare files. A retarget attempt permanently
+    /// invalidates this owner's attachment target.
+    pub(super) fn bind_verified_target(&self, target: NativeTextTarget) {
+        let mut pending = lock(&self.pending);
+        match &pending.publication_target {
+            PublicationTarget::Unbound if !pending.closed => {
+                pending.publication_target = PublicationTarget::Verified(target);
+            }
+            PublicationTarget::Verified(saved) if *saved != target => {
+                pending.publication_target = PublicationTarget::Withdrawn;
+            }
+            _ => {}
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn waiting(&self) -> bool {
         lock(&self.pending)
@@ -123,6 +164,7 @@ impl Owner {
     pub(super) fn close(&self) {
         let mut pending = lock(&self.pending);
         pending.closed = true;
+        pending.publication_target = PublicationTarget::Withdrawn;
         for input in pending.inputs.values() {
             input.outcome.send_replace(Outcome::Failed);
         }
@@ -196,6 +238,50 @@ mod tests {
             authentication_id: "authentication".into(),
             source: [1; 24],
         }
+    }
+    #[test]
+    fn verified_attachment_target_cannot_retarget_or_survive_replacement() -> Result<(), AppError> {
+        let ordering = Ordering::default();
+        let first = ordering.open(binding("first"));
+        let target = |snapshot: &str| {
+            Ok::<_, AppError>(NativeTextTarget {
+                snapshot: chapchoo_domain::SnapshotId::parse(snapshot.into())?,
+                native_session: chapchoo_domain::NativeConversationId::parse("native".into())?,
+            })
+        };
+        let original = target("first-capture")?;
+        assert!(matches!(
+            lock(&first.pending).publication_target,
+            PublicationTarget::Unbound
+        ));
+        first.bind_verified_target(original.clone());
+        first.bind_verified_target(original.clone());
+        assert!(matches!(
+            &lock(&first.pending).publication_target,
+            PublicationTarget::Verified(bound) if *bound == original
+        ));
+        first.bind_verified_target(target("different-capture")?);
+        first.bind_verified_target(original.clone());
+        assert!(matches!(
+            lock(&first.pending).publication_target,
+            PublicationTarget::Withdrawn
+        ));
+        // Attachment target withdrawal is independent of text-only ordering.
+        assert!(first.snapshot().is_ok());
+        let next = ordering.open(binding("next"));
+        next.bind_verified_target(original.clone());
+        let successor = ordering.open(binding("successor"));
+        next.bind_verified_target(original);
+        assert!(matches!(
+            lock(&next.pending).publication_target,
+            PublicationTarget::Withdrawn
+        ));
+        assert!(next.snapshot().is_err());
+        assert!(matches!(
+            lock(&successor.pending).publication_target,
+            PublicationTarget::Unbound
+        ));
+        Ok(())
     }
     #[tokio::test]
     async fn publication_waits_for_exact_ack_without_waiting_for_future_inputs()

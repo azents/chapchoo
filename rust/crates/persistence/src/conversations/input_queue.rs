@@ -60,6 +60,39 @@ macro_rules! require_consumer {
 }
 pub(super) use require_consumer;
 impl Store {
+    /// A sealed attachment can be terminal for queue ownership without being
+    /// a confirmed owner-visible failure. This does not change dispatch,
+    /// deletion, or Retry eligibility.
+    pub async fn conversation_input_failed_for_owner(
+        &self,
+        conversation: &str,
+        input: &str,
+    ) -> Result<bool, StoreError> {
+        let (conversation, input) = queue_ids(conversation, input)?;
+        operation!(self, |connection, dialect| {
+            #[derive(diesel::QueryableByName)]
+            struct Failure {
+                #[diesel(sql_type = diesel::sql_types::Bool)]
+                failed: bool,
+            }
+            let result = diesel::sql_query(dialect.query(
+                "SELECT EXISTS(
+                    SELECT 1 FROM conversation_inputs i
+                    WHERE i.conversation_id=? AND i.id=? AND i.queue_state='ERROR'
+                    AND NOT EXISTS(
+                        SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=i.id
+                        AND d.attachment_pickup_key IS NOT NULL AND d.delivery_state='POSSIBLE'
+                    )
+                ) AS failed",
+            ))
+            .bind::<IdentitySql, _>(conversation)
+            .bind::<IdentitySql, _>(input)
+            .get_result::<Failure>(connection)
+            .await?;
+            Ok(result.failed)
+        })
+    }
+
     /// Internal accepted-consumer observation, not public reader authority.
     pub async fn conversation_input_queue_state(
         &self,

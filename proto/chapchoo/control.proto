@@ -308,6 +308,45 @@ message ProviderCommand {
   }
 }
 message ObserveConnector {}
+// Requests provisional staging only. Files move on ConnectorAttachmentTransfer.
+message StageInputAttachments {
+  chapchoo.conversations.InputCommand input = 1;
+  string claim_id = 2;
+}
+// Reads positive verification for one earlier staging call, never starts work.
+message ObserveStagedAttachments {
+  StageInputAttachments stage = 1;
+  string stage_call_id = 2;
+}
+message StagedAttachmentSet {
+  string stage_call_id = 1;
+  repeated chapchoo.conversations.StagedInputAttachment members = 2;
+  // The currently bound Connector inspected every opened original with its
+  // deployment identity reader. Not a byte-read or native-pickup receipt.
+  bool originals_qualified = 3;
+}
+// Uses a sealed attachment grant. Never interpreted as a text-only input.
+message ForwardStagedAttachments {
+  StageInputAttachments stage = 1;
+  string stage_call_id = 2;
+}
+// Only the authorized peer resolves the location. Never trust an incoming path.
+message ReadSharedOriginal {
+  chapchoo.conversations.ChatOriginalRequest scope = 1;
+  string read_id = 2;
+  uint64 offset = 3;
+  OriginalLocation location = 4;
+}
+message OriginalLocation {
+  string path = 1;
+  string identity_kind = 2;
+  bytes volume_identity = 3;
+  bytes file_identity = 4;
+}
+message ReadSharedOriginalResult {
+  bool missing = 1;
+  chapchoo.conversations.ChatOriginalChunk chunk = 2;
+}
 message ConnectorCommand {
   CallIdentity identity = 1;
   ComputerContext computer = 2;
@@ -318,6 +357,10 @@ message ConnectorCommand {
     chapchoo.conversations.InputCommand input = 6;
     chapchoo.conversations.StopCommand stop = 7;
     chapchoo.conversations.AnswerCommand answer = 8;
+    StageInputAttachments stage_attachments = 9;
+    ObserveStagedAttachments observe_staged_attachments = 10;
+    ForwardStagedAttachments forward_staged_attachments = 11;
+    ReadSharedOriginal read_shared_original = 12;
   }
 }
 enum CommandOutcome {
@@ -342,6 +385,8 @@ message ConnectorResult {
   string execution_id = 2;
   bool ready = 3;
   optional bool admitted = 4;
+  StagedAttachmentSet staged_attachments = 5;
+  ReadSharedOriginalResult shared_original = 6;
 }
 message ProviderFrame {
   oneof payload {

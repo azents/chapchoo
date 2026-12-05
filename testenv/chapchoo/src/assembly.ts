@@ -22,6 +22,13 @@ import type { OwnedChild } from "./processes.js";
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const typescript = join(repository, "typescript");
 
+interface AttachmentFixtureStorage {
+  endpoint: string;
+  caBundle: string;
+  accessKey: string;
+  secretKey: string;
+}
+
 async function privatePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer();
@@ -76,6 +83,7 @@ export class Assembly {
     private packageRoot: string | null,
     docker: DockerFixtureConfig | null,
     private readonly nativeBinary: string | null,
+    private readonly attachmentStorage?: AttachmentFixtureStorage,
   ) {
     this.docker = docker ? new DockerFixture(docker) : null;
     this.owner = new ProcessOwner(join(directory, "owned-processes.jsonl"));
@@ -85,8 +93,10 @@ export class Assembly {
   static async create(): Promise<Assembly> {
     return Assembly.createOwned(false);
   }
-  static async createDockerIntegration(): Promise<Assembly> {
-    return Assembly.createOwned(true);
+  static async createDockerIntegration(
+    attachments?: AttachmentFixtureStorage,
+  ): Promise<Assembly> {
+    return Assembly.createOwned(true, false, attachments);
   }
   static async createDockerBrowser(): Promise<Assembly> {
     return Assembly.createOwned(true, true);
@@ -94,7 +104,14 @@ export class Assembly {
   private static async createOwned(
     realDocker: boolean,
     browser = !realDocker,
+    attachments?: AttachmentFixtureStorage,
   ): Promise<Assembly> {
+    if (
+      attachments &&
+      !/^https:\/\/127\.0\.0\.1:\d{1,5}\/$/.test(attachments.endpoint)
+    ) {
+      throw new Error("Attachment fixture requires a private TLS endpoint");
+    }
     const docker = realDocker ? dockerFixtureConfig() : null;
     const { packageRoot, nativeBinary } = assemblyArtifacts(
       realDocker,
@@ -120,6 +137,7 @@ export class Assembly {
         packageRoot,
         docker,
         nativeBinary,
+        attachments,
       );
       await assembly.start(browser);
       return assembly;
@@ -214,6 +232,20 @@ export class Assembly {
         : {}),
       CHAPCHOO_POSTGRES_URL: `postgresql://fixture@localhost/postgres?host=${encodeURIComponent(socket)}`,
       CHAPCHOO_SECRET_KEY: `${secret()}=`,
+      ...(this.attachmentStorage
+        ? {
+            SSL_CERT_FILE: this.attachmentStorage.caBundle,
+            CHAPCHOO_ATTACHMENT_ADMISSION: "true",
+            CHAPCHOO_ATTACHMENT_S3_ENDPOINT: this.attachmentStorage.endpoint,
+            CHAPCHOO_ATTACHMENT_S3_REGION: "us-east-1",
+            CHAPCHOO_ATTACHMENT_S3_BUCKET: "chapchoo-attachment-fixture",
+            CHAPCHOO_ATTACHMENT_S3_PREFIX: "integration",
+            CHAPCHOO_ATTACHMENT_S3_ACCESS_KEY_ID:
+              this.attachmentStorage.accessKey,
+            CHAPCHOO_ATTACHMENT_S3_SECRET_ACCESS_KEY:
+              this.attachmentStorage.secretKey,
+          }
+        : {}),
     };
     await this.startServices(browser, true);
   }

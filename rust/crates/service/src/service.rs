@@ -234,6 +234,33 @@ impl AccountsService {
     pub async fn display_defaults(&self) -> Result<DisplaySettings, ServiceError> {
         Ok(self.store.display_defaults().await?)
     }
+    pub async fn admin_attachment_limits(
+        &self,
+        actor: &SecretDigest,
+        now: i64,
+    ) -> Result<chapchoo_domain::AttachmentLimits, ServiceError> {
+        Ok(self.store.admin_attachment_limits(actor, now).await?)
+    }
+
+    pub async fn update_attachment_limits(
+        &self,
+        actor: &SecretDigest,
+        limits: chapchoo_domain::AttachmentLimits,
+        now: i64,
+    ) -> Result<chapchoo_domain::AttachmentLimits, ServiceError> {
+        let maximum = chapchoo_domain::AttachmentLimits::default();
+        if limits.file_bytes > maximum.file_bytes
+            || limits.message_bytes > maximum.message_bytes
+            || limits.count > maximum.count
+            || limits.file_bytes > limits.message_bytes
+        {
+            return Err(ServiceError::domain(DomainReason::InvalidInput));
+        }
+        Ok(self
+            .store
+            .update_attachment_limits(actor, limits, now)
+            .await?)
+    }
     pub async fn update_display(
         &self,
         actor: &SecretDigest,

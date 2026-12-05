@@ -5,10 +5,36 @@ use chapchoo_persistence::{
     AgentSummary, ConnectionStartupObservation, ConversationForwardingAdmission,
     ConversationInputAuthority, ConversationInputPreparation, ConversationOperationForwarding,
     ConversationPreparationAdmission, ConversationPreparationFacts, ProjectInstructionEvidence,
-    ResolvedRoute,
+    QueuedAttachmentPreparation, ResolvedRoute, StagedAttachment, VerifiedAttachmentPickup,
 };
 
 impl ConversationService {
+    pub async fn queued_begin_attachment_forwarding(
+        &self,
+        authority: &ConversationInputAuthority,
+        route: &ResolvedRoute,
+        draft: &ConversationOperationForwarding<'_>,
+        stage: &chapchoo_persistence::AttachmentForwardingStage<'_>,
+    ) -> Result<ConversationForwardingAdmission, ServiceError> {
+        Ok(self
+            .store
+            .queued_begin_attachment_forwarding(authority, route, draft, stage)
+            .await?)
+    }
+
+    pub async fn queued_attachment_preparation(
+        &self,
+        authority: &ConversationInputAuthority,
+        route: &ResolvedRoute,
+        draft: &ConversationOperationForwarding<'_>,
+        request_id: &str,
+    ) -> Result<QueuedAttachmentPreparation, ServiceError> {
+        Ok(self
+            .store
+            .queued_attachment_preparation(authority, route, draft, request_id)
+            .await?)
+    }
+
     pub async fn queued_agent(
         &self,
         authority: &ConversationInputAuthority,
@@ -59,6 +85,28 @@ impl ConversationService {
             .queued_begin_conversation_input_forwarding(authority, route, draft)
             .await?)
     }
+    pub async fn verify_queued_attachment_observation(
+        &self,
+        authority: &ConversationInputAuthority,
+        route: &ResolvedRoute,
+        execution: &str,
+        draft: &ConversationOperationForwarding<'_>,
+        stage_call_id: &str,
+        reported: &[StagedAttachment],
+    ) -> Result<VerifiedAttachmentPickup, ServiceError> {
+        Ok(self
+            .store
+            .verify_queued_attachment_observation(
+                authority,
+                route,
+                execution,
+                draft,
+                stage_call_id,
+                reported,
+            )
+            .await?)
+    }
+
     pub async fn queued_input_pending(
         &self,
         authority: &ConversationInputAuthority,

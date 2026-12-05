@@ -164,6 +164,7 @@ impl PeerDelivery {
                 &mut command.remaining_ms,
                 &route,
                 deadline,
+                false,
             )?;
             invocation.owner = Some(owner(&route));
             let mut client = PeerRelayClient::new(self.channel(&route)?)
@@ -202,7 +203,26 @@ impl PeerDelivery {
             .try_acquire()
             .map_err(|_| Status::resource_exhausted("Peer pending capacity is exhausted"))?;
         let deadline = deadline.min(Instant::now() + Duration::from_secs(10));
-        for _ in 0..2 {
+        let pinned = matches!(
+            invocation
+                .command
+                .as_ref()
+                .and_then(|command| command.operation.as_ref()),
+            Some(
+                wire::connector_command::Operation::StageAttachments(_)
+                    | wire::connector_command::Operation::ObserveStagedAttachments(_)
+                    | wire::connector_command::Operation::ForwardStagedAttachments(_)
+                    | wire::connector_command::Operation::ReadSharedOriginal(_)
+            )
+        );
+        let exact = if pinned {
+            Some(invocation.owner.clone().ok_or_else(|| {
+                Status::invalid_argument("Attachment operation requires an exact Connector route")
+            })?)
+        } else {
+            None
+        };
+        for _ in 0..if pinned { 1 } else { 2 } {
             let route = tokio::time::timeout_at(
                 deadline,
                 self.service
@@ -217,15 +237,24 @@ impl PeerDelivery {
                     result: None,
                 });
             };
+            if exact
+                .as_ref()
+                .is_some_and(|expected| *expected != owner(&route))
+            {
+                break;
+            }
             let command = invocation
                 .command
                 .as_mut()
                 .ok_or_else(|| Status::invalid_argument("Connector command is required"))?;
+            // An observation may need the exact Stage call even if its ACK
+            // was lost. These calls never run on a replacement route.
             update(
                 &mut command.identity,
                 &mut command.remaining_ms,
                 &route,
                 deadline,
+                pinned,
             )?;
             invocation.owner = Some(owner(&route));
             let mut client = PeerRelayClient::new(self.channel(&route)?)
@@ -264,6 +293,7 @@ fn update(
     remaining: &mut u32,
     route: &ResolvedRoute,
     deadline: Instant,
+    preserve_call: bool,
 ) -> Result<(), Status> {
     *remaining = deadline
         .saturating_duration_since(Instant::now())
@@ -275,13 +305,25 @@ fn update(
     let identity = identity
         .as_mut()
         .ok_or_else(|| Status::invalid_argument("Call identity is required"))?;
-    identity.call_id = BearerSecret::generate()
+    if preserve_call {
+        if identity.connection_id != route.component.connection_id || identity.call_id.is_empty() {
+            return Err(Status::invalid_argument(
+                "Pinned call identity does not match the route",
+            ));
+        }
+    } else {
+        identity.call_id = new_call_id()?;
+        identity.connection_id = route.component.connection_id.clone();
+    }
+    Ok(())
+}
+
+pub(crate) fn new_call_id() -> Result<String, Status> {
+    Ok(BearerSecret::generate()
         .map_err(|_| Status::internal("Call identity creation failed"))?
         .digest()
         .as_bytes()
         .iter()
         .map(|b| format!("{b:02x}"))
-        .collect();
-    identity.connection_id = route.component.connection_id.clone();
-    Ok(())
+        .collect())
 }

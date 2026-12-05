@@ -29,6 +29,7 @@ use crate::{
 };
 
 type BackendTasks = JoinSet<Result<(), AppError>>;
+mod attachments;
 #[derive(Default)]
 struct AuthenticationOwners {
     device: Option<Arc<AuthenticationService>>,
@@ -236,6 +237,7 @@ async fn start_backends(
             16,
         )?));
     }
+    let attachments = attachments::Hosted::start(&store, options, groups, stop, tasks)?;
     if groups.contains(ServiceGroup::Control) {
         let client = Arc::new(chapchoo_openai_auth::OpenAiDeviceClient::new()?);
         authentication.execution = Some(Arc::new(ExecutionAuthenticationService::new(
@@ -254,12 +256,13 @@ async fn start_backends(
     };
     let conversation_core = Arc::new(chapchoo_service::ConversationService::new(store.clone()));
     let tools = if groups.contains(ServiceGroup::Control) {
-        let tools = chapchoo_rpc::ServerToolServices::new(
-            chapchoo_service::ServerTools::new(Arc::new(
-                chapchoo_service::ConversationToolBackend::new(conversation_core.clone()),
-            )),
-            admission.clone(),
-        )
+        let owner = chapchoo_service::ServerTools::new(Arc::new(
+            chapchoo_service::ConversationToolBackend::new(conversation_core.clone()),
+        ));
+        let tools = match &attachments {
+            Some(attachments) => attachments.tools(owner, admission.clone()),
+            None => chapchoo_rpc::ServerToolServices::new(owner, admission.clone()),
+        }
         .with_external(chapchoo_service::ExternalMcpRuntime::new(store.clone()));
         let owned = tools.clone();
         let shutdown = stop.clone();
@@ -272,13 +275,19 @@ async fn start_backends(
     } else {
         None
     };
-    let capture = authentication.execution.as_ref().map(|owner| {
-        chapchoo_rpc::ConversationCaptureServices::new(
+    let capture = if let Some(owner) = &authentication.execution {
+        let capture = chapchoo_rpc::ConversationCaptureServices::new(
             conversation_core.clone(),
             admission.clone(),
             owner.clone(),
-        )
-    });
+        );
+        Some(match &attachments {
+            Some(attachments) => attachments.capture(capture)?,
+            None => capture,
+        })
+    } else {
+        None
+    };
     let app = Arc::new(ComputersService::new(store.clone()).with_policy(application.computers)?);
     let computers = ComputerServices::new(app.clone()).with_admission(admission.clone());
     if groups.contains(ServiceGroup::Control) {
@@ -390,18 +399,26 @@ async fn start_backends(
                 Ok(())
             }
         });
-        let processor = Arc::new(chapchoo_rpc::ConversationControlProcessor::new(
+        let processor = chapchoo_rpc::ConversationControlProcessor::new(
             app.clone(),
             conversation_core.clone(),
-            delivery,
+            delivery.clone(),
             admission.clone(),
-        ));
-        let input = Arc::new(chapchoo_service::ConversationInputService::new_with_policy(
+        );
+        let processor = Arc::new(match &attachments {
+            Some(attachments) => attachments.processor(processor),
+            None => processor,
+        });
+        let input = chapchoo_service::ConversationInputService::new_with_policy(
             store.clone(),
             processor.clone(),
             32,
             application.computers,
-        )?);
+        )?;
+        let input = Arc::new(match &attachments {
+            Some(attachments) => attachments.input(input)?,
+            None => input,
+        });
         let stops = Arc::new(chapchoo_service::ConversationStopService::new(
             store,
             processor.clone(),
@@ -417,6 +434,12 @@ async fn start_backends(
             answers,
             admission.clone(),
         );
+        let services = match &attachments {
+            Some(attachments) => {
+                attachments.conversations(services, admission.clone(), app.clone(), delivery)
+            }
+            None => services,
+        };
         let owned = services.clone();
         let shutdown = stop.clone();
         tasks.spawn(async move {

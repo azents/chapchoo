@@ -1,4 +1,4 @@
-//! Peer admission qualifies an existing input-owned native fact, never a new grant.
+//! Peer admission qualifies an existing input-owned command, never a new native grant.
 use super::*;
 
 pub enum QueuedSetupContext<'a> {
@@ -15,6 +15,12 @@ pub enum QueuedConversationCommand<'a> {
         context: QueuedSetupContext<'a>,
     },
     Input(ConversationOperationForwarding<'a>),
+    StageAttachments(ConversationOperationForwarding<'a>),
+    ForwardAttachments {
+        draft: ConversationOperationForwarding<'a>,
+        stage_call_id: &'a str,
+        route: &'a crate::ResolvedRoute,
+    },
 }
 impl fmt::Debug for QueuedSetupContext<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -59,7 +65,9 @@ impl Store {
             QueuedConversationCommand::Setup { draft, .. } => {
                 (draft.agent_id, draft.conversation_id, draft.operation_id)
             }
-            QueuedConversationCommand::Input(draft) => {
+            QueuedConversationCommand::Input(draft)
+            | QueuedConversationCommand::StageAttachments(draft)
+            | QueuedConversationCommand::ForwardAttachments { draft, .. } => {
                 (draft.agent_id, draft.conversation_id, draft.operation_id)
             }
         };
@@ -126,6 +134,61 @@ impl Store {
                         _ => return Err(StoreError::Conflict),
                     }
                 }
+                QueuedConversationCommand::StageAttachments(draft) => {
+                    delivery::current(
+                        &row,
+                        EntityId::from_dto(EntityKind::Agent, &authority.agent_id)?,
+                        draft.target,
+                    )?;
+                    if row.source_state != "READY" {
+                        return Err(StoreError::InvalidTransition);
+                    }
+                    let found = diesel::sql_query(dialect.query("SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_inputs i WHERE i.id=? AND i.conversation_id=? AND (i.target_snapshot IS NULL OR i.target_snapshot=?) AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=i.id) AND EXISTS(SELECT 1 FROM chat_attachments a WHERE a.input_id=i.id AND a.conversation_id=i.conversation_id)"))
+                        .bind::<IdentitySql,_>(input).bind::<IdentitySql,_>(conversation)
+                        .bind::<Text,_>(draft.target.snapshot.as_str())
+                        .get_result::<Found>(connection).await?;
+                    if found.n != 1 {
+                        return Err(StoreError::InvalidTransition);
+                    }
+                }
+                QueuedConversationCommand::ForwardAttachments {
+                    draft,
+                    stage_call_id,
+                    route,
+                } => {
+                    delivery::current(
+                        &row,
+                        EntityId::from_dto(EntityKind::Agent, &authority.agent_id)?,
+                        draft.target,
+                    )?;
+                    if row.source_state != "READY" {
+                        return Err(StoreError::InvalidTransition);
+                    }
+                    let (connector, session) =
+                        delivery::dispatch_route!(connection, dialect, route, owner.computer_id);
+                    if connector._execution_id != execution_id {
+                        return Err(StoreError::Conflict);
+                    }
+                    let key = delivery::pickup_key(
+                        (
+                            &session,
+                            &route.component.control_id,
+                            &route.component.connection_id,
+                        ),
+                        draft,
+                        execution_id,
+                        &authority.claim_id,
+                        stage_call_id,
+                    )?;
+                    let found = diesel::sql_query(dialect.query("SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_input_delivery d JOIN conversation_inputs i ON i.id=d.operation_id WHERE d.operation_id=? AND i.conversation_id=? AND d.execution_id=? AND d.delivery_state='POSSIBLE' AND d.attachment_pickup_key=? AND d.source_snapshot=? AND d.native_session_id=?"))
+                        .bind::<IdentitySql,_>(input).bind::<IdentitySql,_>(conversation)
+                        .bind::<IdentitySql,_>(execution_id).bind::<Text,_>(&key)
+                        .bind::<Text,_>(draft.target.snapshot.as_str())
+                        .bind::<Text,_>(draft.target.native_session.as_str()).get_result::<Found>(connection).await?;
+                    if found.n != 1 {
+                        return Err(StoreError::InvalidTransition);
+                    }
+                }
                 QueuedConversationCommand::Input(draft) => {
                     delivery::current(
                         &row,
@@ -135,7 +198,7 @@ impl Store {
                     if row.source_state != "READY" {
                         return Err(StoreError::InvalidTransition);
                     }
-                    let found = diesel::sql_query(dialect.query("SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_input_delivery d JOIN conversation_inputs i ON i.id=d.operation_id WHERE d.operation_id=? AND i.conversation_id=? AND d.execution_id=? AND d.delivery_state='POSSIBLE' AND d.source_snapshot=? AND d.native_session_id=?"))
+                    let found = diesel::sql_query(dialect.query("SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_input_delivery d JOIN conversation_inputs i ON i.id=d.operation_id WHERE d.operation_id=? AND i.conversation_id=? AND d.execution_id=? AND d.delivery_state='POSSIBLE' AND d.attachment_pickup_key IS NULL AND d.source_snapshot=? AND d.native_session_id=? AND NOT EXISTS(SELECT 1 FROM chat_attachments a WHERE a.input_id=i.id)"))
                         .bind::<IdentitySql,_>(input).bind::<IdentitySql,_>(conversation)
                         .bind::<IdentitySql,_>(execution_id).bind::<Text,_>(draft.target.snapshot.as_str())
                         .bind::<Text,_>(draft.target.native_session.as_str()).get_result::<Found>(connection).await?;

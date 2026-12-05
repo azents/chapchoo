@@ -14,6 +14,8 @@ service Conversations {
   rpc SaveModel(OwnerModelSave) returns (ModelSaveReceipt);
   rpc ModelSaveResult(OwnerModelSaveResult) returns (OptionalModelSaveReceipt);
   rpc SubmitInput(OwnerInputPiece) returns (OwnerInputProgress);
+  // A text-only server must not silently ignore attachments.
+  rpc SubmitAttachedInput(OwnerAttachedInputPiece) returns (OwnerInputProgress);
   rpc InputResult(OwnerInputResultRequest) returns (OwnerInputStatus);
   rpc Inputs(OwnerInputsRequest) returns (RetainedInputs);
   rpc ReadInput(OwnerInputRead) returns (FieldChunk);
@@ -121,6 +123,12 @@ message MessageMetadata {
   optional string source_input_id = 6; optional int64 original_accepted_at = 7;
   // Read-only acknowledgement correlation. Never a publication resend key.
   optional string source_input_request_id = 8;
+  repeated MessageAttachment attachments = 9;
+}
+message MessageAttachment {
+  string id = 1;
+  string display_name = 2;
+  bool has_saved_preview = 3;
 }
 message MessageRegion {
   repeated MessageMetadata messages = 1;
@@ -139,6 +147,7 @@ message OwnerConversation {
   bool waiting_for_input = 6;
   // Explicit launch failure for the current execution, independent of input delivery.
   CodexLaunchFailure codex_launch_failure = 7;
+  optional bool attachment_upload_available = 8;
 }
 message ConversationWorkSummary {
   string id = 1;
@@ -197,6 +206,11 @@ message OwnerInputPiece {
   string agent_id = 1; optional string conversation_id = 2; string request_id = 3;
   InputTarget target = 4; uint32 total_bytes = 5; uint32 offset = 6; bytes content = 7;
 }
+message OwnerAttachedInputPiece {
+  OwnerInputPiece piece = 1;
+  // Nonempty ordered set, repeated verbatim on every piece.
+  repeated string upload_ids = 2;
+}
 message InputAcceptance {
   string id = 1; string conversation_id = 2; string request_id = 3;
   InputTarget target = 4; int64 accepted_at = 5;
@@ -219,6 +233,7 @@ message RetainedInput {
   InputAcceptance acceptance = 1; int64 total_bytes = 2;
   reserved 3;
   reserved "deleted";
+  repeated MessageAttachment attachments = 4;
 }
 message OwnerDeleteInput { OwnerInputScope scope = 1; string request_id = 2; }
 message OwnerRetryInput {
@@ -347,6 +362,8 @@ service ConnectorCapture {
   rpc CheckSetup(SetupCheck) returns (google.protobuf.Empty);
   rpc ReportSetup(SetupReport) returns (google.protobuf.Empty);
   rpc PullInput(InputChunkRequest) returns (InputChunk);
+  // Sealed attachment input body only. Attachment bytes use the separate transfer service.
+  rpc PullStagedInput(StagedInputChunkRequest) returns (InputChunk);
   rpc ReportInput(InputReport) returns (InputReportAcknowledgement);
   rpc ReportNative(NativeStateReport) returns (google.protobuf.Empty);
   rpc ReportModel(ModelObservationReport) returns (google.protobuf.Empty);
@@ -373,6 +390,100 @@ message CaptureSource {
   string session_id = 1;
   string control_id = 2;
   string connection_id = 3;
+}
+// Private client upload only. An upload receipt does not accept Send.
+service ChatAttachmentUpload {
+  rpc Upload(stream ChatUploadFrame) returns (ChatUploadReceipt);
+  rpc ReadPreview(ChatPreviewRequest) returns (ChatPreview);
+  rpc ReadOriginal(ChatOriginalRequest) returns (stream ChatOriginalChunk);
+}
+message ChatOriginalRequest {
+  MessageScope scope = 1;
+  string message_id = 2;
+  string attachment_id = 3;
+  bool probe = 4;
+}
+message ChatOriginalChunk {
+  uint64 size_bytes = 1;
+  uint64 offset = 2;
+  bytes content = 3;
+  string display_name = 4;
+  string raster_content_type = 5;
+  optional bool confirmed_missing = 6;
+}
+message ChatPreviewRequest {
+  MessageScope scope = 1;
+  string attachment_id = 2;
+  // Message and input are mutually exclusive. With neither, require the
+  // caller's unbound finalized upload.
+  optional string message_id = 3;
+  optional string input_id = 4;
+}
+message ChatPreview {
+  bytes png = 1;
+  optional bool confirmed_missing = 2;
+}
+message ChatUploadHeader {
+  string agent_id = 1;
+  string conversation_id = 2;
+  string display_name = 3;
+  optional uint64 declared_bytes = 4;
+}
+message ChatUploadFrame {
+  oneof part {
+    ChatUploadHeader header = 1;
+    bytes content = 2;
+    google.protobuf.Empty complete = 3;
+  }
+}
+message ChatUploadReceipt {
+  string upload_id = 1;
+  optional string conversation_id = 2;
+}
+
+// Component-only byte plane. This service cannot authorize native dispatch.
+service ConnectorAttachmentTransfer {
+  rpc Manifest(AttachmentPickupRequest) returns (InputAttachmentManifest);
+  rpc Pull(PullInputAttachmentRequest) returns (stream InputAttachmentFrame);
+  // Confirms the measured set under the live claim. This does not grant dispatch.
+  rpc VerifyStaging(VerifyInputAttachmentStaging) returns (google.protobuf.Empty);
+}
+// Separately bounded Control ingress; no method grants native dispatch.
+service ConnectorAttachmentPickup {
+  // Positive native pickup only; success records the ordinary user receipt.
+  rpc ReportAttachmentPickup(AttachmentPickupReport) returns (InputReportAcknowledgement);
+}
+message AttachmentPickupRequest {
+  CaptureSource source = 1;
+  InputCommand operation = 2;
+  string claim_id = 3;
+}
+message InputAttachmentManifest {
+  repeated InputAttachmentMember members = 1;
+}
+message InputAttachmentMember {
+  string attachment_id = 1;
+  string display_name = 2;
+  uint64 size_bytes = 3;
+  bytes sha256 = 4;
+}
+message PullInputAttachmentRequest {
+  AttachmentPickupRequest pickup = 1;
+  string attachment_id = 2;
+}
+message InputAttachmentFrame {
+  bytes content = 1;
+  // Only a positively completed read carries this terminal frame.
+  bool complete = 2;
+}
+message VerifyInputAttachmentStaging {
+  AttachmentPickupRequest pickup = 1;
+  repeated StagedInputAttachment members = 2;
+}
+message StagedInputAttachment {
+  string attachment_id = 1;
+  uint64 size_bytes = 2;
+  bytes sha256 = 3;
 }
 message ModelObservationReport {
   CaptureSource source = 1;
@@ -415,7 +526,10 @@ message ModelStartReport {
 message SourcePosition { int64 ordinal = 1; string occurrence_id = 2; }
 message CaptureRequest { CaptureSource source = 1; string conversation_id = 2; }
 message CurrentCaptureRequest { CaptureSource source = 1; }
-message CurrentCaptureState { CaptureState conversation = 1; }
+message CurrentCaptureState {
+  CaptureState conversation = 1;
+  optional bool attachment_upload_available = 2;
+}
 enum CaptureStatus {
   CAPTURE_STATUS_UNSPECIFIED = 0;
   CAPTURE_STATUS_NOT_STARTED = 1;
@@ -542,11 +656,32 @@ message InputChunkRequest {
   CaptureSource source = 1; InputCommand command = 2; uint32 offset = 3;
   bool guards_model_start = 4;
 }
+message StagedInputChunkRequest {
+  AttachmentPickupRequest pickup = 1;
+  string stage_call_id = 2;
+  uint32 offset = 3;
+}
 message InputChunk { bytes content = 1; uint32 total_bytes = 2; uint32 offset = 3; }
 message InputReport {
   CaptureSource source = 1; InputCommand command = 2;
   // Attempt error is queue failure, not evidence of physical nonexecution.
   oneof result { string inserted_native_message_id = 3; google.protobuf.Empty steered = 4; google.protobuf.Empty failed = 5; google.protobuf.Empty attempt_error = 6; }
+}
+message AttachmentPickupReport {
+  AttachmentPickupRequest pickup = 1;
+  string stage_call_id = 2;
+  // Both start and steer must identify the exact inserted native user item.
+  string inserted_native_message_id = 3;
+  reserved 4;
+  reserved "steered";
+  repeated PickedUpOriginal originals = 5;
+}
+message PickedUpOriginal {
+  string attachment_id = 1;
+  string path = 2;
+  string identity_kind = 3;
+  bytes volume_identity = 4;
+  bytes file_identity = 5;
 }
 message InputReportAcknowledgement {
   // Closure after explicit deletion does not establish a normal user receipt.

@@ -1,8 +1,10 @@
 use super::*;
-use crate::DomainReason;
+use crate::{AttachmentByteStore, DomainReason};
+use chapchoo_persistence::AgentAttachmentFile;
 use std::{
     collections::{HashMap, VecDeque},
     error::Error,
+    num::NonZeroU64,
     sync::Weak,
     time::Duration,
 };
@@ -39,6 +41,7 @@ struct Entry {
     grant: Option<oneshot::Sender<()>>,
     wake: Arc<Notify>,
     cancellation: ToolCancellation,
+    attachment_preparation: bool,
     observations: Arc<Observations>,
 }
 #[derive(Default)]
@@ -130,6 +133,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct ServerTools {
     inner: Arc<Inner>,
+    publication: Option<attachment::Publication>,
 }
 pub struct ToolInvocation {
     control: ToolInvocationControl,
@@ -208,6 +212,7 @@ impl Drop for ToolInvocation {
 impl ServerTools {
     pub fn new(backend: Arc<dyn ServerToolBackend>) -> Self {
         Self {
+            publication: None,
             inner: Arc::new(Inner {
                 backend,
                 state: parking_lot::Mutex::new(State::default()),
@@ -219,10 +224,54 @@ impl ServerTools {
         }
     }
     pub fn submit(&self, request: ServerToolRequest) -> Result<ToolInvocation, ServiceError> {
-        if request.name.is_empty()
-            || request.name.len() > 128
-            || request.arguments.len() > MAX_TOOL_PAYLOAD
-        {
+        self.submit_owned(request, None)
+    }
+
+    /// Bind the selected storage profile without changing the text tool catalog.
+    pub fn with_attachment_publication(
+        mut self,
+        bytes: AttachmentByteStore,
+        preview_ceiling: NonZeroU64,
+    ) -> Self {
+        self.publication = Some(attachment::Publication {
+            bytes,
+            preview_ceiling,
+        });
+        self
+    }
+
+    /// Admit exact metadata into the same scheduler as text `send`.
+    /// The selected store revalidates these claims before preparing files.
+    pub fn submit_agent_attachment_send(
+        &self,
+        request: ServerToolRequest,
+        launch: AgentAttachmentLaunch,
+        files: Vec<AgentAttachmentFile>,
+    ) -> Result<AgentAttachmentCall, ServiceError> {
+        let publication = self
+            .publication
+            .clone()
+            .ok_or_else(|| ServiceError::domain(DomainReason::InvalidTransition))?;
+        let (work, preview, commit) = attachment::Work::new(publication, launch, files);
+        let invocation = self.submit_owned(request, Some(work))?;
+        Ok(AgentAttachmentCall {
+            invocation,
+            preview,
+            commit,
+        })
+    }
+
+    fn submit_owned(
+        &self,
+        request: ServerToolRequest,
+        attachment: Option<attachment::Work>,
+    ) -> Result<ToolInvocation, ServiceError> {
+        let charged = request.arguments.len().saturating_add(
+            attachment
+                .as_ref()
+                .map_or(0, attachment::Work::metadata_bytes),
+        );
+        if request.name.is_empty() || request.name.len() > 128 || charged > MAX_TOOL_PAYLOAD {
             return Err(ServiceError::domain(DomainReason::InvalidInput));
         }
         let mut tasks = self
@@ -243,7 +292,7 @@ impl ServerTools {
             .payload
             .clone()
             .try_acquire_many_owned(
-                u32::try_from(request.arguments.len().max(1))
+                u32::try_from(charged.max(1))
                     .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?,
             )
             .map_err(|_| ServiceError::domain(DomainReason::CapacityExhausted))?;
@@ -264,7 +313,7 @@ impl ServerTools {
                 Entry {
                     phase: Phase::Authorizing,
                     agent: request.scope.agent_id.clone(),
-                    bytes: request.arguments.len(),
+                    bytes: charged,
                     waiting_budget: false,
                     slot: false,
                     queued_at: None,
@@ -272,6 +321,7 @@ impl ServerTools {
                     grant: None,
                     wake: Arc::new(Notify::new()),
                     cancellation: ToolCancellation::default(),
+                    attachment_preparation: attachment.is_some(),
                     observations: observations.clone(),
                 },
             );
@@ -281,7 +331,7 @@ impl ServerTools {
         tasks.spawn(async move {
             let _owner = owner;
             let _bytes = bytes;
-            inner.run(id, request).await;
+            inner.run(id, request, attachment).await;
         });
         Ok(ToolInvocation {
             control: ToolInvocationControl {
@@ -414,7 +464,13 @@ impl Inner {
         let Some(entry) = state.entries.get_mut(&id) else {
             return;
         };
-        if reason == ServerToolRejection::Cancelled {
+        if reason == ServerToolRejection::Cancelled
+            || (entry.attachment_preparation
+                && matches!(
+                    reason,
+                    ServerToolRejection::Closing | ServerToolRejection::ResponseExpired
+                ))
+        {
             entry.cancellation.cancel();
         }
         if entry.phase != Phase::Running && entry.phase != Phase::Terminal {
@@ -569,7 +625,23 @@ impl Inner {
             state.entries.insert(next, entry);
         }
     }
-    async fn process(&self, id: u64, request: &ServerToolRequest) -> Result<(), ServiceError> {
+    async fn authorize(
+        &self,
+        request: &ServerToolRequest,
+        attachment: Option<&attachment::Work>,
+    ) -> Result<(), ServiceError> {
+        self.backend.authorize(&request.scope).await?;
+        if let Some(work) = attachment {
+            work.authorize(&request.scope).await?;
+        }
+        Ok(())
+    }
+    async fn process(
+        &self,
+        id: u64,
+        request: &ServerToolRequest,
+        mut attachment: Option<attachment::Work>,
+    ) -> Result<(), ServiceError> {
         let observations = {
             let state = self.state.lock();
             let Some(entry) = state.entries.get(&id) else {
@@ -577,7 +649,7 @@ impl Inner {
             };
             entry.observations.clone()
         };
-        if let Err(error) = self.backend.authorize(&request.scope).await {
+        if let Err(error) = self.authorize(request, attachment.as_ref()).await {
             self.stop_before_start(id, ServerToolRejection::Authority);
             return Err(error);
         }
@@ -621,7 +693,7 @@ impl Inner {
             }
         }
         // Authorization can change after discovery/admission and lock waits.
-        if let Err(error) = self.backend.authorize(&request.scope).await {
+        if let Err(error) = self.authorize(request, attachment.as_ref()).await {
             self.stop_before_start(id, ServerToolRejection::Authority);
             return Err(error);
         }
@@ -635,10 +707,14 @@ impl Inner {
             .get(&id)
             .map(|entry| entry.cancellation.clone())
             .unwrap_or_default();
-        let result = self.backend.execute(request, cancellation).await;
+        let result = if let Some(work) = &mut attachment {
+            work.execute(request, cancellation).await
+        } else {
+            self.backend.execute(request, cancellation).await
+        };
         // The domain operation rechecks at commit too. Disclosure is independently
         // current, and its denial says nothing about rollback of an earlier write.
-        if let Err(error) = self.backend.authorize(&request.scope).await {
+        if let Err(error) = self.authorize(request, attachment.as_ref()).await {
             observations.emit(ServerToolObservation::Final(ServerToolOutcome::Uncertain));
             if let Err(execution) = result {
                 self.retain(execution);
@@ -659,7 +735,12 @@ impl Inner {
         observations.emit(ServerToolObservation::Final(outcome));
         Ok(())
     }
-    async fn run(self: Arc<Self>, id: u64, request: ServerToolRequest) {
+    async fn run(
+        self: Arc<Self>,
+        id: u64,
+        request: ServerToolRequest,
+        attachment: Option<attachment::Work>,
+    ) {
         struct Completion {
             inner: Arc<Inner>,
             id: u64,
@@ -686,7 +767,7 @@ impl Inner {
             (entry.observations.clone(), entry.admitted + RESPONSE_WAIT)
         };
         let result = {
-            let physical = self.process(id, &request);
+            let physical = self.process(id, &request, attachment);
             tokio::pin!(physical);
             tokio::select! {
                 result = &mut physical => result,

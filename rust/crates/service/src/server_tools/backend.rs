@@ -42,11 +42,26 @@ impl ConversationToolBackend {
         }]})).map_err(ServiceError::infrastructure)
     }
 }
-fn action(name: &str, arguments: &[u8]) -> Result<SendAction, ServerToolValidation> {
+pub(super) fn action(name: &str, arguments: &[u8]) -> Result<SendAction, ServerToolValidation> {
     if name != "send" {
         return Err(ServerToolValidation::UnknownTool);
     }
     SendAction::from_json(arguments).ok_or(ServerToolValidation::InvalidArguments)
+}
+
+pub(super) fn send_result(
+    receipt: Option<chapchoo_persistence::ConversationMessageReceipt>,
+) -> Result<Vec<u8>, ServiceError> {
+    let (text, structured) = match receipt {
+        Some(receipt) => ("Message accepted.", json!({"message_id":receipt.id})),
+        None => ("Work action accepted.", json!({})),
+    };
+    serde_json::to_vec(&json!({
+        "content":[{"type":"text","text":text}],
+        "structuredContent":structured,
+        "isError":false
+    }))
+    .map_err(ServiceError::infrastructure)
 }
 
 #[cfg(test)]
@@ -92,16 +107,7 @@ impl ServerToolBackend for ConversationToolBackend {
                     &action,
                 )
                 .await?;
-            let (text, structured) = match receipt {
-                Some(receipt) => ("Message accepted.", json!({"message_id":receipt.id})),
-                None => ("Work action accepted.", json!({})),
-            };
-            serde_json::to_vec(&json!({
-                "content":[{"type":"text","text":text}],
-                "structuredContent":structured,
-                "isError":false
-            }))
-            .map_err(ServiceError::infrastructure)
+            send_result(receipt)
         })
     }
 }

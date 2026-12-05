@@ -1,5 +1,6 @@
 use std::{backtrace::Backtrace, error::Error, fmt};
 
+use chapchoo_domain::AttachmentLimitExceeded;
 use chapchoo_persistence::StoreError;
 
 /// Transport-independent canonical rejection reasons.
@@ -25,6 +26,7 @@ pub enum DomainReason {
     MailUnavailable,
     CapacityExhausted,
     AuthenticationCapacityExhausted,
+    AttachmentLimit(AttachmentLimitExceeded),
     Internal,
 }
 
@@ -150,6 +152,15 @@ impl fmt::Display for ServiceError {
                 DomainReason::AuthenticationCapacityExhausted => {
                     "Authentication processing capacity is exhausted"
                 }
+                DomainReason::AttachmentLimit(AttachmentLimitExceeded::FileBytes) => {
+                    "Attachment exceeds the per-file byte limit"
+                }
+                DomainReason::AttachmentLimit(AttachmentLimitExceeded::MessageBytes) => {
+                    "Total attachment bytes exceed the message limit"
+                }
+                DomainReason::AttachmentLimit(AttachmentLimitExceeded::Count) => {
+                    "Attachment count exceeds the message limit"
+                }
             }
         };
         formatter.write_str(message)
@@ -172,6 +183,7 @@ impl From<StoreError> for ServiceError {
             StoreError::Conflict => DomainReason::Conflict,
             StoreError::InvalidTransition => DomainReason::InvalidTransition,
             StoreError::InvalidInput => DomainReason::InvalidInput,
+            StoreError::AttachmentLimit(limit) => DomainReason::AttachmentLimit(limit),
             StoreError::InvalidProof => DomainReason::InvalidProof,
             StoreError::RegistrationRequired => DomainReason::RegistrationRequired,
             StoreError::EmailMismatch => DomainReason::EmailMismatch,

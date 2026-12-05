@@ -12,15 +12,25 @@ use chapchoo_protocol::{
         ProviderConnectionCheck, ProviderInvocation, peer_relay_client::PeerRelayClient,
         provider_authentication_client::ProviderAuthenticationClient,
     },
+    conversations::{
+        AttachmentPickupReport, AttachmentPickupRequest, ChatUploadFrame,
+        chat_attachment_upload_client::ChatAttachmentUploadClient,
+        connector_attachment_transfer_client::ConnectorAttachmentTransferClient,
+    },
 };
 use chapchoo_rpc::{
     AccountServices, ComponentAuthenticationServices, ComponentConnectionServices, ServiceGroup,
     ServiceGroups, memory_transport,
 };
 use chapchoo_service::{
-    AccountsConfig, AccountsService, ComputersService, PasswordWork, SessionPolicy,
+    AccountsConfig, AccountsService, AttachmentByteStore, ComputersService,
+    ConnectorAttachmentData, FilesystemChatUploads, PasswordWork, SessionPolicy,
 };
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    num::{NonZeroU64, NonZeroUsize},
+    sync::{Arc, atomic::AtomicBool},
+    time::Duration,
+};
 use tonic::{Code, transport::Server};
 type Error = Box<dyn std::error::Error + Send + Sync>;
 #[test]
@@ -48,7 +58,15 @@ fn selectable_group_unions_deduplicate_shared_services_and_exclude_peers() -> Re
         )?);
         let authentication = chapchoo_rpc::AuthenticationServices::new(authentication_service.clone());
         let (execution_authentication,_)=support::authentication::execution(fixture,store.clone())?;
-        let capture=chapchoo_rpc::ConversationCaptureServices::new(Arc::new(chapchoo_service::ConversationService::new(store.clone())),Arc::new(AtomicBool::new(true)),execution_authentication);
+        let concurrency = NonZeroUsize::MIN;
+        let deadline = Duration::from_secs(10);
+        let bytes = AttachmentByteStore::Filesystem(FilesystemChatUploads::open(
+            store.clone(), dir.path(), concurrency, NonZeroU64::MIN, deadline,
+        )?);
+        let capture=chapchoo_rpc::ConversationCaptureServices::new(Arc::new(chapchoo_service::ConversationService::new(store.clone())),Arc::new(AtomicBool::new(true)),execution_authentication)
+            .with_attachment_data(ConnectorAttachmentData::new(
+                store.clone(), bytes.clone(), concurrency, deadline,
+            ).ok_or("Invalid attachment fixture")?);
         let core=Arc::new(chapchoo_service::ConversationService::new(store.clone()));
         let app = Arc::new(ComputersService::new(store.clone()));
         let admission=Arc::new(AtomicBool::new(true));
@@ -59,7 +77,10 @@ fn selectable_group_unions_deduplicate_shared_services_and_exclude_peers() -> Re
         let conversations=chapchoo_rpc::ConversationServices::new(core.clone(),
             Arc::new(chapchoo_service::ConversationInputService::new(store.clone(),processor.clone(),4)?),
             Arc::new(chapchoo_service::ConversationStopService::new(store,processor.clone())?),
-            Arc::new(chapchoo_service::ConversationAnswerService::new(core,processor)?),admission);
+            Arc::new(chapchoo_service::ConversationAnswerService::new(core,processor)?),admission.clone())
+            .with_attachment_uploads(chapchoo_rpc::ChatAttachmentUploadServices::new(
+                bytes, admission, concurrency, deadline,
+            ));
         let computers = chapchoo_rpc::ComputerServices::new(app.clone());
         let connections = ComponentConnectionServices::new(
             app.clone(),
@@ -67,19 +88,21 @@ fn selectable_group_unions_deduplicate_shared_services_and_exclude_peers() -> Re
             Arc::new(AtomicBool::new(true)),
         );
         let auth = ComponentAuthenticationServices::new(app, "control".into(), connections.clone());
-        for groups in [
-            vec![ServiceGroup::Client],
-            vec![ServiceGroup::Admin],
-            vec![ServiceGroup::Control],
-            vec![
+        for (groups, pickup_enabled) in [
+            (vec![ServiceGroup::Client], true),
+            (vec![ServiceGroup::Admin], true),
+            (vec![ServiceGroup::Control], false),
+            (vec![ServiceGroup::Control], true),
+            (vec![
                 ServiceGroup::Client,
                 ServiceGroup::Admin,
                 ServiceGroup::Control,
                 ServiceGroup::Client,
                 ServiceGroup::Admin,
-            ],
+            ], true),
         ] {
             let groups = ServiceGroups::new(groups);
+            let capture = if pickup_enabled { capture.clone().with_attachment_pickup() } else { capture.clone() };
             let (channel, incoming) = memory_transport();
             let stopped = fixture.shutdown();
             fixture.server(
@@ -143,6 +166,33 @@ fn selectable_group_unions_deduplicate_shared_services_and_exclude_peers() -> Re
             let captured=chapchoo_protocol::conversations::connector_capture_client::ConnectorCaptureClient::new(channel.clone())
                 .inspect(chapchoo_protocol::conversations::CaptureRequest::default()).await.err().ok_or("Anonymous captured source accepted")?;
             assert_eq!(captured.code(),if groups.contains(ServiceGroup::Control) {Code::Unauthenticated} else {Code::Unimplemented});
+            let pickup = chapchoo_protocol::conversations::connector_attachment_pickup_client::ConnectorAttachmentPickupClient::new(channel.clone())
+                .report_attachment_pickup(AttachmentPickupReport::default()).await.err().ok_or("Default-off pickup reporting accepted")?;
+            assert_eq!(pickup.code(), if pickup_enabled && groups.contains(ServiceGroup::Control) {
+                Code::Unauthenticated
+            } else {
+                Code::Unimplemented
+            });
+            for (group, rejection) in [
+                (
+                    ServiceGroup::Client,
+                    ChatAttachmentUploadClient::new(channel.clone())
+                        .upload(tokio_stream::empty::<ChatUploadFrame>())
+                        .await.err().ok_or("Anonymous upload accepted")?,
+                ),
+                (
+                    ServiceGroup::Control,
+                    ConnectorAttachmentTransferClient::new(channel.clone())
+                        .manifest(AttachmentPickupRequest::default())
+                        .await.err().ok_or("Anonymous attachment manifest accepted")?,
+                ),
+            ] {
+                assert_eq!(
+                    rejection.code(),
+                    if groups.contains(group) { Code::Unauthenticated } else { Code::Unimplemented },
+                    "{group:?} attachment route, selected {groups:?}",
+                );
+            }
             let server_tools=chapchoo_protocol::server_tools::server_tools_client::ServerToolsClient::new(channel.clone())
                 .catalog(chapchoo_protocol::server_tools::CatalogRequest::default()).await.err().ok_or("Anonymous tool catalog accepted")?;
             assert_eq!(server_tools.code(),if groups.contains(ServiceGroup::Control) {Code::Unauthenticated} else {Code::Unimplemented});

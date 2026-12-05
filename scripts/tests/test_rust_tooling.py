@@ -123,7 +123,10 @@ class RustPolicyTest(unittest.TestCase):
                 "    std::future::pending::<()>().await;\n"
                 "}\nfn main() {}\n"
             )
-            locked = run("generate-lockfile", "--offline")
+            # Reuse the versions validated by this checkout instead of
+            # resolving a fresh registry graph in an offline lint probe.
+            shutil.copyfile(RUST / "Cargo.lock", probe / "Cargo.lock")
+            locked = run("update", "--offline", "--workspace")
             self.assertEqual(locked.returncode, 0, locked.stderr)
             invalid = run("clippy", "--locked", "--offline", "--message-format=json")
             self.assertNotEqual(invalid.returncode, 0)

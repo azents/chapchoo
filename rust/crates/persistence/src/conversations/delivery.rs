@@ -43,6 +43,28 @@ pub struct ConversationInputChunk {
     pub total_bytes: u32,
     pub offset: u32,
 }
+/// Positive native pickup of an attachment-bearing input, not a queue ACK.
+pub struct AttachmentPickupCompletion<'a> {
+    pub claim_id: &'a str,
+    pub stage_call_id: &'a str,
+    pub inserted_native_message_id: &'a str,
+    pub originals: &'a [PickedUpOriginal<'a>],
+}
+
+/// Connector-observed reference. The tokens must come from the opened staged
+/// original on a qualified profile, not from the path or content digest.
+pub struct PickedUpOriginal<'a> {
+    pub attachment_id: &'a str,
+    pub path: &'a str,
+    pub identity_kind: &'a str,
+    pub volume_identity: &'a [u8],
+    pub file_identity: &'a [u8],
+}
+pub struct AttachmentForwardingStage<'a> {
+    pub call_id: &'a str,
+    pub verification: &'a super::VerifiedAttachmentPickup,
+    pub measured: &'a [super::StagedAttachment],
+}
 #[derive(diesel::QueryableByName)]
 struct InputChunkRow {
     #[diesel(sql_type=Nullable<Binary>)]
@@ -62,8 +84,48 @@ safe_debug!(
     ConversationForwardingAdmission,
     ConversationForwardingGrant,
     ConversationOperationForwarding<'_>,
-    ConversationInputChunk
+    ConversationInputChunk,
+    AttachmentPickupCompletion<'_>,
+    PickedUpOriginal<'_>,
+    AttachmentForwardingStage<'_>
 );
+
+pub(super) fn valid_stage_call_id(stage: &str) -> bool {
+    !stage.is_empty()
+        && stage.len() <= 128
+        && stage
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+pub(super) fn pickup_key(
+    connector: (&str, &str, &str),
+    draft: &ConversationOperationForwarding<'_>,
+    execution: EntityId,
+    claim: &str,
+    stage: &str,
+) -> Result<String, StoreError> {
+    let _ = EntityId::from_dto(EntityKind::ConversationOperation, claim)?;
+    if !valid_stage_call_id(stage) {
+        return Err(StoreError::InvalidInput);
+    }
+    let (session, control, connection) = connector;
+    let key = serde_json::to_string(&[
+        claim,
+        stage,
+        session,
+        control,
+        connection,
+        &execution.to_dto(EntityKind::Execution),
+        draft.target.snapshot.as_str(),
+        draft.target.native_session.as_str(),
+    ])
+    .map_err(|_| StoreError::InvalidInput)?;
+    if key.len() > 4096 {
+        return Err(StoreError::InvalidInput);
+    }
+    Ok(key)
+}
 
 #[derive(diesel::QueryableByName)]
 struct DeliveryRow {
@@ -77,6 +139,32 @@ struct DeliveryRow {
     delivery_state: String,
     #[diesel(sql_type=Nullable<Text>)]
     native_message_id: Option<String>,
+    #[diesel(sql_type=Nullable<Text>)]
+    attachment_pickup_key: Option<String>,
+}
+#[derive(diesel::QueryableByName)]
+struct RetainedPickup {
+    #[diesel(sql_type=IdentitySql)]
+    message_id: EntityId,
+    #[diesel(sql_type=Nullable<Text>)]
+    pickup_key: Option<String>,
+    #[diesel(sql_type=Nullable<Text>)]
+    native_message_id: Option<String>,
+}
+#[derive(diesel::QueryableByName)]
+struct RetainedOriginal {
+    #[diesel(sql_type=IdentitySql)]
+    attachment_id: EntityId,
+    #[diesel(sql_type=IdentitySql)]
+    computer_id: EntityId,
+    #[diesel(sql_type=Text)]
+    original_path: String,
+    #[diesel(sql_type=Text)]
+    identity_kind: String,
+    #[diesel(sql_type=Binary)]
+    volume_identity: Vec<u8>,
+    #[diesel(sql_type=Binary)]
+    file_identity: Vec<u8>,
 }
 #[derive(diesel::QueryableByName)]
 pub(super) struct RouteSession {
@@ -199,10 +287,70 @@ impl Store {
         offset: u32,
         guards_model_start: bool,
     ) -> Result<ConversationInputChunk, StoreError> {
+        self.connector_input_body(source, draft, offset, guards_model_start, None)
+            .await
+    }
+    /// Read the unchanged body of a sealed attachment input. Unlike a text
+    /// pull, a file input always requires the live claim and guards model start.
+    pub async fn connector_staged_input_chunk(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        pickup: &super::AttachmentPickup<'_>,
+        stage_call_id: &str,
+        offset: u32,
+    ) -> Result<ConversationInputChunk, StoreError> {
+        self.connector_input_body(
+            source,
+            pickup.operation,
+            offset,
+            true,
+            Some((pickup.claim_id, stage_call_id)),
+        )
+        .await
+    }
+    async fn connector_input_body(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        draft: &ConversationOperationForwarding<'_>,
+        offset: u32,
+        guards_model_start: bool,
+        staged: Option<(&str, &str)>,
+    ) -> Result<ConversationInputChunk, StoreError> {
         let (agent, id, operation) = ids(draft)?;
         operation!(self, |connection, dialect| {
-            let row = super::records::source_conversation!(connection, dialect, source, id);
-            let route = connector!(connection, dialect, source);
+            let (row, route) = if let Some((claim_id, _)) = staged {
+                let expected_computer = super::attachment_pickup::observed_pickup_computer!(
+                    connection, dialect, source, id, agent
+                );
+                let authority = ConversationInputAuthority {
+                    agent_id: draft.agent_id.to_owned(),
+                    conversation_id: draft.conversation_id.to_owned(),
+                    input_id: draft.operation_id.to_owned(),
+                    claim_id: claim_id.to_owned(),
+                };
+                let (owner, _) =
+                    super::waiting::queued_owned_agent!(connection, dialect, &authority)
+                        .ok_or(StoreError::InvalidTransition)?;
+                if owner.computer_id != expected_computer {
+                    return Err(StoreError::NotFound);
+                }
+                let route = connector!(connection, dialect, source);
+                if route.computer_id != owner.computer_id {
+                    return Err(StoreError::NotFound);
+                }
+                let row = conversation!(connection, dialect, id);
+                if row.source_state != "READY"
+                    || !super::authority::input_ready!(connection, dialect, route.computer_id)
+                {
+                    return Err(StoreError::InvalidTransition);
+                }
+                super::input_queue::require_consumer!(connection, dialect, operation, claim_id);
+                (row, route)
+            } else {
+                let row = super::records::source_conversation!(connection, dialect, source, id);
+                let route = connector!(connection, dialect, source);
+                (row, route)
+            };
             current(&row, agent, draft.target)?;
             super::model_selection::starts::require_model_handoff!(
                 connection,
@@ -212,6 +360,22 @@ impl Store {
             );
             let previous =
                 delivery!(connection, dialect, operation).ok_or(StoreError::InvalidTransition)?;
+            if let Some((claim_id, stage_call_id)) = staged {
+                let key = pickup_key(
+                    (source.session_id, source.control_id, source.connection_id),
+                    draft,
+                    route._execution_id,
+                    claim_id,
+                    stage_call_id,
+                )?;
+                if previous.attachment_pickup_key.as_deref() != Some(key.as_str()) {
+                    return Err(StoreError::Conflict);
+                }
+            } else if previous.attachment_pickup_key.is_some()
+                || !super::attachments::input_uploads!(connection, dialect, operation).is_empty()
+            {
+                return Err(StoreError::InvalidTransition);
+            }
             if !previous.matches(route._execution_id, draft.target)
                 || !matches!(
                     previous.delivery()?,
@@ -266,6 +430,7 @@ impl Store {
             expected,
             draft,
             claim_id,
+            None,
         )
         .await
     }
@@ -283,6 +448,28 @@ impl Store {
             expected,
             draft,
             &authority.claim_id,
+            None,
+        )
+        .await
+    }
+    /// Seal one possible native effect for the verified set. Only the
+    /// attachment-specific Connector command may use this grant.
+    pub async fn queued_begin_attachment_forwarding(
+        &self,
+        authority: &ConversationInputAuthority,
+        expected: &crate::ResolvedRoute,
+        draft: &ConversationOperationForwarding<'_>,
+        stage: &AttachmentForwardingStage<'_>,
+    ) -> Result<ConversationForwardingAdmission, StoreError> {
+        if authority.input_id != draft.operation_id {
+            return Err(StoreError::InvalidInput);
+        }
+        self.begin_conversation_input_forwarding_for(
+            super::authority::OwnerAuthority::Queued(authority),
+            expected,
+            draft,
+            &authority.claim_id,
+            Some(stage),
         )
         .await
     }
@@ -292,6 +479,7 @@ impl Store {
         expected: &crate::ResolvedRoute,
         draft: &ConversationOperationForwarding<'_>,
         claim_id: &str,
+        stage: Option<&AttachmentForwardingStage<'_>>,
     ) -> Result<ConversationForwardingAdmission, StoreError> {
         let (agent, id, operation_id) = ids(draft)?;
         operation!(self, |connection, dialect| {
@@ -309,9 +497,43 @@ impl Store {
             let row = conversation!(connection, dialect, id);
             current(&row, agent, draft.target)?;
             let input = input!(connection, dialect, id, operation_id).reference()?;
+            let execution = route._execution_id.to_dto(EntityKind::Execution);
+            let stage_key = if let Some(stage) = stage {
+                if !stage.verification.matches_stage(stage.call_id)
+                    || !stage.verification.binds(
+                        draft,
+                        claim_id,
+                        &execution,
+                        &session_id,
+                        &expected.component,
+                    )
+                {
+                    return Err(StoreError::Conflict);
+                }
+                Some(pickup_key(
+                    (
+                        &session_id,
+                        &expected.component.control_id,
+                        &expected.component.connection_id,
+                    ),
+                    draft,
+                    route._execution_id,
+                    claim_id,
+                    stage.call_id,
+                )?)
+            } else {
+                // Ordinary text admission cannot inherit a file grant.
+                if !super::attachments::input_uploads!(connection, dialect, operation_id).is_empty()
+                {
+                    return Err(StoreError::InvalidTransition);
+                }
+                None
+            };
             if let Some(previous) = delivery!(connection, dialect, operation_id) {
                 // A changed execution is not permission to retry an old operation.
-                if !previous.matches(route._execution_id, draft.target) {
+                if !previous.matches(route._execution_id, draft.target)
+                    || previous.attachment_pickup_key != stage_key
+                {
                     return Err(StoreError::Conflict);
                 }
                 return Ok(ConversationForwardingAdmission::Existing(
@@ -415,13 +637,25 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             super::input_queue::require_consumer!(connection, dialect, operation_id, claim_id);
-            diesel::sql_query(dialect.query("INSERT INTO conversation_input_delivery(operation_id,execution_id,source_snapshot,native_session_id,delivery_state) VALUES(?,?,?,?,'POSSIBLE')"))
+            if let Some(stage) = stage {
+                let manifest = super::attachment_pickup::pending_manifest!(
+                    connection,
+                    dialect,
+                    id,
+                    operation_id
+                );
+                if !super::attachment_pickup::matches_manifest(&manifest, stage.measured) {
+                    return Err(StoreError::Conflict);
+                }
+            }
+            diesel::sql_query(dialect.query("INSERT INTO conversation_input_delivery(operation_id,execution_id,source_snapshot,native_session_id,delivery_state,attachment_pickup_key) VALUES(?,?,?,?,'POSSIBLE',?)"))
                 .bind::<IdentitySql,_>(operation_id).bind::<IdentitySql,_>(route._execution_id)
                 .bind::<Text,_>(draft.target.snapshot.as_str()).bind::<Text,_>(draft.target.native_session.as_str())
+                .bind::<Nullable<Text>,_>(stage_key.as_deref())
                 .execute(connection).await?;
             Ok(ConversationForwardingAdmission::Granted(
                 ConversationForwardingGrant {
-                    execution_id: route._execution_id.to_dto(EntityKind::Execution),
+                    execution_id: execution,
                     connector_session_id: session_id,
                 },
             ))
@@ -467,13 +701,21 @@ impl Store {
                     struct ReceiptCount {
                         #[diesel(sql_type=BigInt)]
                         n: i64,
+                        #[diesel(sql_type=BigInt)]
+                        attachment_n: i64,
                     }
                     let receipts = diesel::sql_query(dialect.query(
-                        "SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_messages WHERE conversation_id=? AND source_input_id=?",
+                        "SELECT CAST(count(*) AS BIGINT) AS n, CAST(count(a.message_id) AS BIGINT) AS attachment_n
+                         FROM conversation_messages m LEFT JOIN chat_attachment_input_receipts a ON a.message_id=m.id
+                         WHERE m.conversation_id=? AND m.source_input_id=?",
                     ))
                     .bind::<IdentitySql, _>(id)
                     .bind::<IdentitySql, _>(operation_id)
                     .get_result::<ReceiptCount>(connection).await?;
+                    if receipts.attachment_n != 0 {
+                        // Only the exact attachment report can acknowledge this receipt.
+                        return Err(StoreError::InvalidTransition);
+                    }
                     Ok(if receipts.n > 0 {
                         ConversationInputReportAcknowledgement::Recorded
                     } else {
@@ -487,6 +729,11 @@ impl Store {
                 .ok_or(StoreError::InvalidTransition)?;
             if !previous.matches(route._execution_id, draft.target) {
                 return Err(StoreError::Conflict);
+            }
+            // A text result carries no Computer originals or staged ownership
+            // evidence. Do not let it close or retire any part of a file input.
+            if !super::attachments::input_uploads!(connection, dialect, operation_id).is_empty() {
+                return Err(StoreError::InvalidTransition);
             }
             match previous.delivery()? {
                 ConversationInputDelivery::Known(previous) if &previous == outcome => {
@@ -522,7 +769,7 @@ impl Store {
                 // receipts. Preserve those immutable identities and ordering.
                 if existing.n == 0 {
                     let receipt_now = crate::directory::database_now!(connection, dialect);
-                    let _ = super::messages::append_message!(
+                    super::messages::append_message!(
                         connection,
                         dialect,
                         id,
@@ -565,6 +812,174 @@ impl Store {
             Ok(ConversationInputReportAcknowledgement::Closed)
         })
     }
+    /// Receives only positive native pickup. This API cannot create a grant or
+    /// authorize retry; the matched attachment grant must already exist.
+    pub async fn complete_attachment_pickup(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        draft: &ConversationOperationForwarding<'_>,
+        report: &AttachmentPickupCompletion<'_>,
+    ) -> Result<ConversationInputReportAcknowledgement, StoreError> {
+        let (agent, conversation, operation_id) = ids(draft)?;
+        let native_id = report.inserted_native_message_id;
+        if report.originals.is_empty()
+            || native_id.is_empty()
+            || native_id.len() > 512
+            || native_id.contains('\0')
+        {
+            return Err(StoreError::InvalidInput);
+        }
+        let reported = report
+            .originals
+            .iter()
+            .map(|original| {
+                if !original.path.starts_with('/')
+                    || !(2..=4096).contains(&original.path.len())
+                    || original.path.contains('\0')
+                    || !(1..=64).contains(&original.identity_kind.len())
+                    || original.identity_kind.contains('\0')
+                    || !(1..=1024).contains(&original.volume_identity.len())
+                    || !(1..=1024).contains(&original.file_identity.len())
+                {
+                    return Err(StoreError::InvalidInput);
+                }
+                EntityId::from_dto(EntityKind::ChatAttachment, original.attachment_id)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        operation!(self, |connection, dialect| {
+            let row =
+                super::records::source_conversation!(connection, dialect, source, conversation);
+            let route = connector!(connection, dialect, source);
+            current(&row, agent, draft.target)?;
+            let key = pickup_key(
+                (source.session_id, source.control_id, source.connection_id),
+                draft,
+                route._execution_id,
+                report.claim_id,
+                report.stage_call_id,
+            )?;
+            let retained = diesel::sql_query(dialect.query(
+                "SELECT r.message_id,r.pickup_key,r.native_message_id FROM chat_attachment_input_receipts r JOIN conversation_messages m ON m.id=r.message_id WHERE m.conversation_id=? AND m.source_input_id=?",
+            ))
+            .bind::<IdentitySql,_>(conversation)
+            .bind::<IdentitySql,_>(operation_id)
+            .get_result::<RetainedPickup>(connection).await.optional()?;
+            if let Some(receipt) = retained {
+                if receipt.pickup_key.as_deref() != Some(key.as_str())
+                    || receipt.native_message_id.as_deref() != Some(native_id)
+                {
+                    return Err(StoreError::Conflict);
+                }
+                let originals = diesel::sql_query(dialect.query(
+                    "SELECT o.attachment_id,o.computer_id,o.original_path,o.identity_kind,o.volume_identity,o.file_identity
+                     FROM chat_attachments a JOIN chat_attachment_originals o ON o.attachment_id=a.id
+                     WHERE a.message_id=? ORDER BY a.ordinal",
+                ))
+                .bind::<IdentitySql,_>(receipt.message_id)
+                .load::<RetainedOriginal>(connection).await?;
+                if originals.len() != reported.len()
+                    || !originals
+                        .iter()
+                        .zip(reported.iter().zip(report.originals))
+                        .all(|(saved, (id, observed))| {
+                            saved.attachment_id == *id
+                                && saved.computer_id == route.computer_id
+                                && saved.original_path == observed.path
+                                && saved.identity_kind == observed.identity_kind
+                                && saved.volume_identity == observed.volume_identity
+                                && saved.file_identity == observed.file_identity
+                        })
+                {
+                    return Err(StoreError::Conflict);
+                }
+                return Ok(ConversationInputReportAcknowledgement::Recorded);
+            }
+            let forwarding = delivery!(connection, dialect, operation_id)
+                .ok_or(StoreError::InvalidTransition)?;
+            if forwarding.attachment_pickup_key.as_deref() != Some(key.as_str())
+                || !forwarding.matches(route._execution_id, draft.target)
+                || forwarding.delivery()? != ConversationInputDelivery::PossibleForwarding
+            {
+                return Err(StoreError::Conflict);
+            }
+            // Do not require a still-live claim lease after the possible effect:
+            // lost reachability after dispatch cannot roll the native turn back.
+            let upload_ids = super::attachments::input_uploads!(connection, dialect, operation_id);
+            if upload_ids != reported {
+                return Err(StoreError::Conflict);
+            }
+            let receipt = diesel::sql_query(
+                dialect.query("SELECT * FROM conversation_inputs WHERE id=? AND conversation_id=?"),
+            )
+            .bind::<IdentitySql, _>(operation_id)
+            .bind::<IdentitySql, _>(conversation)
+            .get_result::<super::inputs::InputRow>(connection)
+            .await?
+            .receipt()?;
+            let receipt_now = crate::directory::database_now!(connection, dialect);
+            let message = super::messages::append_message!(
+                connection,
+                dialect,
+                conversation,
+                super::messages::MessageOrigin::User {
+                    input: operation_id,
+                    request_id: &receipt.request_id,
+                    accepted_at: receipt.accepted_at
+                },
+                receipt.text,
+                receipt_now
+            );
+            let message = EntityId::from_dto(EntityKind::ConversationMessage, &message.id)?;
+            diesel::sql_query(dialect.query(
+                "INSERT INTO chat_attachment_input_receipts(message_id,target_snapshot,pickup_key,native_message_id,retry_of_input,retry_of_request)
+                 SELECT ?,?,?,?,CASE WHEN attachment_retry_of_request IS NOT NULL THEN replaces_input_id END,
+                     attachment_retry_of_request FROM conversation_inputs WHERE id=? AND conversation_id=?",
+            )).bind::<IdentitySql,_>(message).bind::<Nullable<Text>,_>(receipt.target.snapshot().map(SnapshotId::as_str))
+                .bind::<Text,_>(&key).bind::<Nullable<Text>,_>(Some(native_id))
+                .bind::<IdentitySql,_>(operation_id).bind::<IdentitySql,_>(conversation)
+                .execute(connection).await?;
+            let moved = diesel::sql_query(dialect.query(
+                "UPDATE chat_attachments SET input_id=NULL,message_id=? WHERE conversation_id=? AND input_id=?",
+            )).bind::<IdentitySql,_>(message).bind::<IdentitySql,_>(conversation).bind::<IdentitySql,_>(operation_id)
+                .execute(connection).await?;
+            if moved != reported.len() {
+                return Err(StoreError::Integrity);
+            }
+            for (id, original) in reported.iter().zip(report.originals) {
+                diesel::sql_query(dialect.query(
+                    "INSERT INTO chat_attachment_originals(attachment_id,message_id,computer_id,original_path,identity_kind,volume_identity,file_identity) VALUES(?,?,?,?,?,?,?)",
+                )).bind::<IdentitySql,_>(*id).bind::<IdentitySql,_>(message).bind::<IdentitySql,_>(route.computer_id)
+                    .bind::<Text,_>(original.path).bind::<Text,_>(original.identity_kind)
+                    .bind::<Binary,_>(original.volume_identity).bind::<Binary,_>(original.file_identity)
+                    .execute(connection).await?;
+            }
+            let retired = diesel::sql_query(dialect.query(
+                "DELETE FROM chat_attachment_objects WHERE namespace='PENDING' AND completed_at IS NOT NULL
+                 AND attachment_id IN (SELECT id FROM chat_attachments WHERE conversation_id=? AND message_id=?)",
+            )).bind::<IdentitySql,_>(conversation).bind::<IdentitySql,_>(message).execute(connection).await?;
+            if retired != reported.len() {
+                return Err(StoreError::Integrity);
+            }
+            diesel::sql_query(dialect.query(
+                "UPDATE conversation_work_items SET reply_ready=TRUE WHERE conversation_id=? AND reply_ready=FALSE
+                 AND EXISTS (SELECT 1 FROM conversation_goals g WHERE g.conversation_id=conversation_work_items.conversation_id
+                 AND g.goal_key=conversation_work_items.goal_key AND g.disposition IN ('active','waiting_for_input'))",
+            )).bind::<IdentitySql,_>(conversation).execute(connection).await?;
+            if diesel::sql_query(
+                dialect.query("DELETE FROM conversation_inputs WHERE id=? AND conversation_id=?"),
+            )
+            .bind::<IdentitySql, _>(operation_id)
+            .bind::<IdentitySql, _>(conversation)
+            .execute(connection)
+            .await?
+                != 1
+            {
+                return Err(StoreError::Integrity);
+            }
+            Ok(ConversationInputReportAcknowledgement::Recorded)
+        })
+    }
+
     /// Queue-attempt failure is separate from native outcome evidence.
     pub async fn fail_conversation_input_attempt(
         &self,
@@ -588,6 +1003,11 @@ impl Store {
             };
             if !previous.matches(route._execution_id, draft.target) {
                 return Err(StoreError::Conflict);
+            }
+            if previous.attachment_pickup_key.is_some() {
+                // Neither a generic attempt error nor its transport is proof of
+                // non-delivery; leave possible attachment forwarding untouched.
+                return Err(StoreError::InvalidTransition);
             }
             diesel::sql_query(dialect.query("UPDATE conversation_inputs SET queue_state='ERROR' WHERE id=? AND conversation_id=?"))
                 .bind::<IdentitySql, _>(operation).bind::<IdentitySql, _>(id).execute(connection).await?;

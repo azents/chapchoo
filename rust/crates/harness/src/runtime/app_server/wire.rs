@@ -23,6 +23,37 @@ use zeroize::Zeroizing;
 
 const CAPACITY: usize = 32;
 
+#[derive(Serialize)]
+pub(super) struct Request<'a, P> {
+    pub id: u64,
+    pub method: &'a str,
+    pub params: P,
+}
+
+/// Measure with the writer's JSON encoding without allocating a second frame.
+pub(super) fn check_frame(frame: impl Serialize) -> Result<(), Error> {
+    struct Budget(usize);
+    impl std::io::Write for Budget {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_sub(bytes.len())
+                .ok_or(std::io::ErrorKind::FileTooLarge)?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Budget(super::super::MAX_LINE), &frame).map_err(|error| {
+        if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
+            Error::NotAdmitted
+        } else {
+            Error::Protocol
+        }
+    })
+}
+
 pub(super) struct Client {
     ids: AtomicU64,
     commands: mpsc::Sender<Outbound>,
@@ -85,12 +116,6 @@ impl Client {
     /// A successful return means publication to this connection's unique
     /// writer, not native acceptance. Dropping Reply does not withdraw it.
     pub(super) fn enqueue(&self, method: &str, params: impl Serialize) -> Result<Reply, Error> {
-        #[derive(Serialize)]
-        struct Request<'a, P> {
-            id: u64,
-            method: &'a str,
-            params: P,
-        }
         let id = self
             .ids
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))

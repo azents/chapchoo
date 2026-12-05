@@ -289,12 +289,15 @@ mod tests {
             rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer},
         };
         let certificate = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])?;
-        let server = ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![certificate.cert.der().clone()],
-                PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der()).into(),
-            )?;
+        let server = ServerConfig::builder_with_provider(Arc::new(
+            tokio_rustls::rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![certificate.cert.der().clone()],
+            PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der()).into(),
+        )?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let receiver = tokio::spawn(async move {

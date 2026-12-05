@@ -1,5 +1,15 @@
 #[path = "component_auth/answer_wire.rs"]
 mod answer_wire;
+#[path = "component_auth/attachment_pickup_wire.rs"]
+mod attachment_pickup_wire;
+#[path = "component_auth/attachment_preview.rs"]
+mod attachment_preview;
+#[path = "component_auth/attachment_preview_wire.rs"]
+mod attachment_preview_wire;
+#[path = "component_auth/attachment_send_wire.rs"]
+mod attachment_send_wire;
+#[path = "component_auth/attachment_upload.rs"]
+mod attachment_upload;
 #[path = "component_auth/authentication_wire.rs"]
 mod authentication_wire;
 #[path = "component_auth/capture.rs"]
@@ -442,7 +452,8 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
                 processor.clone(),
             )?),
             Arc::new(chapchoo_service::ConversationAnswerService::new(
-                core, processor,
+                core,
+                processor.clone(),
             )?),
             admission.clone(),
         );
@@ -455,10 +466,43 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
         let capture_listener = TcpListener::bind("127.0.0.1:0").await?;
         let capture_endpoint = format!("http://{}", capture_listener.local_addr()?);
         let capture_stopped = fixture.shutdown();
+        let (uploads, upload_storage) =
+            attachment_upload::services(store.clone(), directory.path(), admission.clone())?;
+        let transfer = chapchoo_rpc::ConnectorAttachmentServices::new(
+            chapchoo_service::ConnectorAttachmentData::new(
+                store.clone(),
+                chapchoo_service::AttachmentByteStore::Filesystem(upload_storage.clone()),
+                std::num::NonZeroUsize::MIN,
+                Duration::from_secs(10),
+            )
+            .ok_or("Invalid attachment transfer fixture")?,
+            admission.clone(),
+        );
+        let (tools, previews) = attachment_preview_wire::services(
+            store.clone(),
+            upload_storage.clone(),
+            admission.clone(),
+        )?;
+        let tools_cleanup = tools.clone();
+        let tools_stopped = fixture.shutdown();
+        fixture.server(async move {
+            let _ = tools_stopped.await;
+            tools_cleanup.finish().await
+        });
+        let captured = captured.with_attachment_pickup();
         fixture.server(
             Server::builder()
                 .add_service(captured.server())
+                .add_service(
+                    captured
+                        .attachment_pickup_server()
+                        .ok_or("Missing pickup fixture")?,
+                )
                 .add_service(owner_rpc.server())
+                .add_service(uploads.server())
+                .add_service(transfer.server())
+                .add_service(tools.server())
+                .add_service(previews.server())
                 .serve_with_incoming_shutdown(TcpListenerStream::new(capture_listener), async {
                     let _ = capture_stopped.await;
                 }),
@@ -480,6 +524,45 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
             &input_service,
         )
         .await?;
+        let unrelated_email = EmailAddress::parse("unrelated@example.invalid")?;
+        let unrelated_grant = accounts
+            .issue_signup_grant(
+                &user.token.digest(),
+                &unrelated_email,
+                AcceptanceTime::System.now()?,
+            )
+            .await?;
+        let unrelated = accounts
+            .redeem_signup(
+                &unrelated_grant.proof,
+                unrelated_email,
+                Password::parse("Aa1!fixture-user".into())?,
+                AcceptanceTime::System,
+                None,
+            )
+            .await?;
+        attachment_upload::exercise(
+            &capture::Context {
+                store: &store,
+                owner: &user.token.digest(),
+                agent: &created,
+                endpoint: &capture_endpoint,
+                source: chapchoo_protocol::conversations::CaptureSource {
+                    session_id: bootstrap.session_id.clone(),
+                    control_id: connected.instance_id.clone(),
+                    connection_id: connected.connection_id.clone(),
+                },
+                key: &exchanged.token,
+                user_key: user.token.expose(),
+            },
+            directory.path(),
+            &upload_storage,
+            uploads,
+            processor,
+            unrelated.token.expose(),
+        )
+        .await
+        .map_err(|error| format!("Attachment upload fixture: {error}"))?;
         authentication_wire::exercise(
             &capture::Context {
                 store: &store,
@@ -495,8 +578,12 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
                 user_key: user.token.expose(),
             },
             &model_provider,
+            &upload_storage,
+            directory.path(),
+            &bootstrap.execution_id,
         )
-        .await?;
+        .await
+        .map_err(|error| format!("Execution authentication and preview fixture: {error}"))?;
         let proof = BootstrapProviderPermit::new("provider".into())?.authenticated();
         store
             .revoke_provider_key(
@@ -578,6 +665,8 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
                         execution_id: bootstrap.execution_id.clone(),
                         ready: true,
                         admitted: None,
+                        staged_attachments: None,
+                        shared_original: None,
                     },
                 )),
             })

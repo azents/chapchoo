@@ -20,7 +20,15 @@ import {
   type ServiceError,
   type UntypedServiceImplementation,
 } from "@grpc/grpc-js";
-import { AnswerCommand, InputCommand, SetupCommand, StopCommand } from "./conversations.js";
+import {
+  AnswerCommand,
+  ChatOriginalChunk,
+  ChatOriginalRequest,
+  InputCommand,
+  SetupCommand,
+  StagedInputAttachment,
+  StopCommand,
+} from "./conversations.js";
 import { Empty } from "./google/protobuf/empty.js";
 import { Timestamp } from "./google/protobuf/timestamp.js";
 
@@ -392,6 +400,54 @@ export interface ProviderCommand {
 export interface ObserveConnector {
 }
 
+/** Requests provisional staging only. Files move on ConnectorAttachmentTransfer. */
+export interface StageInputAttachments {
+  input: InputCommand | undefined;
+  claimId: string;
+}
+
+/** Reads positive verification for one earlier staging call, never starts work. */
+export interface ObserveStagedAttachments {
+  stage: StageInputAttachments | undefined;
+  stageCallId: string;
+}
+
+export interface StagedAttachmentSet {
+  stageCallId: string;
+  members: StagedInputAttachment[];
+  /**
+   * The currently bound Connector inspected every opened original with its
+   * deployment identity reader. Not a byte-read or native-pickup receipt.
+   */
+  originalsQualified: boolean;
+}
+
+/** Uses a sealed attachment grant. Never interpreted as a text-only input. */
+export interface ForwardStagedAttachments {
+  stage: StageInputAttachments | undefined;
+  stageCallId: string;
+}
+
+/** Only the authorized peer resolves the location. Never trust an incoming path. */
+export interface ReadSharedOriginal {
+  scope: ChatOriginalRequest | undefined;
+  readId: string;
+  offset: bigint;
+  location: OriginalLocation | undefined;
+}
+
+export interface OriginalLocation {
+  path: string;
+  identityKind: string;
+  volumeIdentity: Buffer;
+  fileIdentity: Buffer;
+}
+
+export interface ReadSharedOriginalResult {
+  missing: boolean;
+  chunk: ChatOriginalChunk | undefined;
+}
+
 export interface ConnectorCommand {
   identity: CallIdentity | undefined;
   computer: ComputerContext | undefined;
@@ -401,6 +457,10 @@ export interface ConnectorCommand {
   input?: InputCommand | undefined;
   stop?: StopCommand | undefined;
   answer?: AnswerCommand | undefined;
+  stageAttachments?: StageInputAttachments | undefined;
+  observeStagedAttachments?: ObserveStagedAttachments | undefined;
+  forwardStagedAttachments?: ForwardStagedAttachments | undefined;
+  readSharedOriginal?: ReadSharedOriginal | undefined;
 }
 
 export interface ProviderResult {
@@ -418,6 +478,8 @@ export interface ConnectorResult {
   executionId: string;
   ready: boolean;
   admitted?: boolean | undefined;
+  stagedAttachments: StagedAttachmentSet | undefined;
+  sharedOriginal: ReadSharedOriginalResult | undefined;
 }
 
 export interface ProviderFrame {
@@ -4292,6 +4354,550 @@ export const ObserveConnector: MessageFns<ObserveConnector> = {
   },
 };
 
+function createBaseStageInputAttachments(): StageInputAttachments {
+  return { input: undefined, claimId: "" };
+}
+
+export const StageInputAttachments: MessageFns<StageInputAttachments> = {
+  encode(message: StageInputAttachments, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.input !== undefined) {
+      InputCommand.encode(message.input, writer.uint32(10).fork()).join();
+    }
+    if (message.claimId !== "") {
+      writer.uint32(18).string(message.claimId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StageInputAttachments {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseStageInputAttachments();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.input = InputCommand.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.claimId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<StageInputAttachments>, I>>(base?: I): StageInputAttachments {
+    return StageInputAttachments.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StageInputAttachments>, I>>(object: I): StageInputAttachments {
+    const message = createBaseStageInputAttachments();
+    message.input = (object.input !== undefined && object.input !== null)
+      ? InputCommand.fromPartial(object.input)
+      : undefined;
+    message.claimId = object.claimId ?? "";
+    return message;
+  },
+};
+
+function createBaseObserveStagedAttachments(): ObserveStagedAttachments {
+  return { stage: undefined, stageCallId: "" };
+}
+
+export const ObserveStagedAttachments: MessageFns<ObserveStagedAttachments> = {
+  encode(message: ObserveStagedAttachments, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.stage !== undefined) {
+      StageInputAttachments.encode(message.stage, writer.uint32(10).fork()).join();
+    }
+    if (message.stageCallId !== "") {
+      writer.uint32(18).string(message.stageCallId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ObserveStagedAttachments {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseObserveStagedAttachments();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.stage = StageInputAttachments.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.stageCallId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ObserveStagedAttachments>, I>>(base?: I): ObserveStagedAttachments {
+    return ObserveStagedAttachments.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ObserveStagedAttachments>, I>>(object: I): ObserveStagedAttachments {
+    const message = createBaseObserveStagedAttachments();
+    message.stage = (object.stage !== undefined && object.stage !== null)
+      ? StageInputAttachments.fromPartial(object.stage)
+      : undefined;
+    message.stageCallId = object.stageCallId ?? "";
+    return message;
+  },
+};
+
+function createBaseStagedAttachmentSet(): StagedAttachmentSet {
+  return { stageCallId: "", members: [], originalsQualified: false };
+}
+
+export const StagedAttachmentSet: MessageFns<StagedAttachmentSet> = {
+  encode(message: StagedAttachmentSet, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.stageCallId !== "") {
+      writer.uint32(10).string(message.stageCallId);
+    }
+    for (const v of message.members) {
+      StagedInputAttachment.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.originalsQualified !== false) {
+      writer.uint32(24).bool(message.originalsQualified);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StagedAttachmentSet {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseStagedAttachmentSet();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.stageCallId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.members.push(StagedInputAttachment.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.originalsQualified = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<StagedAttachmentSet>, I>>(base?: I): StagedAttachmentSet {
+    return StagedAttachmentSet.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StagedAttachmentSet>, I>>(object: I): StagedAttachmentSet {
+    const message = createBaseStagedAttachmentSet();
+    message.stageCallId = object.stageCallId ?? "";
+    message.members = object.members?.map((e) => StagedInputAttachment.fromPartial(e)) || [];
+    message.originalsQualified = object.originalsQualified ?? false;
+    return message;
+  },
+};
+
+function createBaseForwardStagedAttachments(): ForwardStagedAttachments {
+  return { stage: undefined, stageCallId: "" };
+}
+
+export const ForwardStagedAttachments: MessageFns<ForwardStagedAttachments> = {
+  encode(message: ForwardStagedAttachments, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.stage !== undefined) {
+      StageInputAttachments.encode(message.stage, writer.uint32(10).fork()).join();
+    }
+    if (message.stageCallId !== "") {
+      writer.uint32(18).string(message.stageCallId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ForwardStagedAttachments {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseForwardStagedAttachments();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.stage = StageInputAttachments.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.stageCallId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ForwardStagedAttachments>, I>>(base?: I): ForwardStagedAttachments {
+    return ForwardStagedAttachments.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ForwardStagedAttachments>, I>>(object: I): ForwardStagedAttachments {
+    const message = createBaseForwardStagedAttachments();
+    message.stage = (object.stage !== undefined && object.stage !== null)
+      ? StageInputAttachments.fromPartial(object.stage)
+      : undefined;
+    message.stageCallId = object.stageCallId ?? "";
+    return message;
+  },
+};
+
+function createBaseReadSharedOriginal(): ReadSharedOriginal {
+  return { scope: undefined, readId: "", offset: 0n, location: undefined };
+}
+
+export const ReadSharedOriginal: MessageFns<ReadSharedOriginal> = {
+  encode(message: ReadSharedOriginal, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      ChatOriginalRequest.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.readId !== "") {
+      writer.uint32(18).string(message.readId);
+    }
+    if (message.offset !== 0n) {
+      if (BigInt.asUintN(64, message.offset) !== message.offset) {
+        throw new globalThis.Error("value provided for field message.offset of type uint64 too large");
+      }
+      writer.uint32(24).uint64(message.offset);
+    }
+    if (message.location !== undefined) {
+      OriginalLocation.encode(message.location, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadSharedOriginal {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReadSharedOriginal();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = ChatOriginalRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.readId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.offset = reader.uint64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.location = OriginalLocation.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReadSharedOriginal>, I>>(base?: I): ReadSharedOriginal {
+    return ReadSharedOriginal.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadSharedOriginal>, I>>(object: I): ReadSharedOriginal {
+    const message = createBaseReadSharedOriginal();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? ChatOriginalRequest.fromPartial(object.scope)
+      : undefined;
+    message.readId = object.readId ?? "";
+    message.offset = (object.offset !== undefined && object.offset !== null) ? BigInt(object.offset) : 0n;
+    message.location = (object.location !== undefined && object.location !== null)
+      ? OriginalLocation.fromPartial(object.location)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseOriginalLocation(): OriginalLocation {
+  return { path: "", identityKind: "", volumeIdentity: Buffer.alloc(0), fileIdentity: Buffer.alloc(0) };
+}
+
+export const OriginalLocation: MessageFns<OriginalLocation> = {
+  encode(message: OriginalLocation, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.path !== "") {
+      writer.uint32(10).string(message.path);
+    }
+    if (message.identityKind !== "") {
+      writer.uint32(18).string(message.identityKind);
+    }
+    if (message.volumeIdentity.length !== 0) {
+      writer.uint32(26).bytes(message.volumeIdentity);
+    }
+    if (message.fileIdentity.length !== 0) {
+      writer.uint32(34).bytes(message.fileIdentity);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OriginalLocation {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOriginalLocation();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.path = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.identityKind = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.volumeIdentity = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.fileIdentity = Buffer.from(reader.bytes());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OriginalLocation>, I>>(base?: I): OriginalLocation {
+    return OriginalLocation.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OriginalLocation>, I>>(object: I): OriginalLocation {
+    const message = createBaseOriginalLocation();
+    message.path = object.path ?? "";
+    message.identityKind = object.identityKind ?? "";
+    message.volumeIdentity = object.volumeIdentity ?? Buffer.alloc(0);
+    message.fileIdentity = object.fileIdentity ?? Buffer.alloc(0);
+    return message;
+  },
+};
+
+function createBaseReadSharedOriginalResult(): ReadSharedOriginalResult {
+  return { missing: false, chunk: undefined };
+}
+
+export const ReadSharedOriginalResult: MessageFns<ReadSharedOriginalResult> = {
+  encode(message: ReadSharedOriginalResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.missing !== false) {
+      writer.uint32(8).bool(message.missing);
+    }
+    if (message.chunk !== undefined) {
+      ChatOriginalChunk.encode(message.chunk, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadSharedOriginalResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReadSharedOriginalResult();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.missing = reader.bool();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.chunk = ChatOriginalChunk.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReadSharedOriginalResult>, I>>(base?: I): ReadSharedOriginalResult {
+    return ReadSharedOriginalResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadSharedOriginalResult>, I>>(object: I): ReadSharedOriginalResult {
+    const message = createBaseReadSharedOriginalResult();
+    message.missing = object.missing ?? false;
+    message.chunk = (object.chunk !== undefined && object.chunk !== null)
+      ? ChatOriginalChunk.fromPartial(object.chunk)
+      : undefined;
+    return message;
+  },
+};
+
 function createBaseConnectorCommand(): ConnectorCommand {
   return {
     identity: undefined,
@@ -4302,6 +4908,10 @@ function createBaseConnectorCommand(): ConnectorCommand {
     input: undefined,
     stop: undefined,
     answer: undefined,
+    stageAttachments: undefined,
+    observeStagedAttachments: undefined,
+    forwardStagedAttachments: undefined,
+    readSharedOriginal: undefined,
   };
 }
 
@@ -4330,6 +4940,18 @@ export const ConnectorCommand: MessageFns<ConnectorCommand> = {
     }
     if (message.answer !== undefined) {
       AnswerCommand.encode(message.answer, writer.uint32(66).fork()).join();
+    }
+    if (message.stageAttachments !== undefined) {
+      StageInputAttachments.encode(message.stageAttachments, writer.uint32(74).fork()).join();
+    }
+    if (message.observeStagedAttachments !== undefined) {
+      ObserveStagedAttachments.encode(message.observeStagedAttachments, writer.uint32(82).fork()).join();
+    }
+    if (message.forwardStagedAttachments !== undefined) {
+      ForwardStagedAttachments.encode(message.forwardStagedAttachments, writer.uint32(90).fork()).join();
+    }
+    if (message.readSharedOriginal !== undefined) {
+      ReadSharedOriginal.encode(message.readSharedOriginal, writer.uint32(98).fork()).join();
     }
     return writer;
   },
@@ -4411,6 +5033,38 @@ export const ConnectorCommand: MessageFns<ConnectorCommand> = {
             message.answer = AnswerCommand.decode(reader, reader.uint32());
             continue;
           }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.stageAttachments = StageInputAttachments.decode(reader, reader.uint32());
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.observeStagedAttachments = ObserveStagedAttachments.decode(reader, reader.uint32());
+            continue;
+          }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.forwardStagedAttachments = ForwardStagedAttachments.decode(reader, reader.uint32());
+            continue;
+          }
+          case 12: {
+            if (tag !== 98) {
+              break;
+            }
+
+            message.readSharedOriginal = ReadSharedOriginal.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -4449,6 +5103,20 @@ export const ConnectorCommand: MessageFns<ConnectorCommand> = {
       : undefined;
     message.answer = (object.answer !== undefined && object.answer !== null)
       ? AnswerCommand.fromPartial(object.answer)
+      : undefined;
+    message.stageAttachments = (object.stageAttachments !== undefined && object.stageAttachments !== null)
+      ? StageInputAttachments.fromPartial(object.stageAttachments)
+      : undefined;
+    message.observeStagedAttachments =
+      (object.observeStagedAttachments !== undefined && object.observeStagedAttachments !== null)
+        ? ObserveStagedAttachments.fromPartial(object.observeStagedAttachments)
+        : undefined;
+    message.forwardStagedAttachments =
+      (object.forwardStagedAttachments !== undefined && object.forwardStagedAttachments !== null)
+        ? ForwardStagedAttachments.fromPartial(object.forwardStagedAttachments)
+        : undefined;
+    message.readSharedOriginal = (object.readSharedOriginal !== undefined && object.readSharedOriginal !== null)
+      ? ReadSharedOriginal.fromPartial(object.readSharedOriginal)
       : undefined;
     return message;
   },
@@ -4581,7 +5249,14 @@ export const ProviderResult: MessageFns<ProviderResult> = {
 };
 
 function createBaseConnectorResult(): ConnectorResult {
-  return { identity: undefined, executionId: "", ready: false, admitted: undefined };
+  return {
+    identity: undefined,
+    executionId: "",
+    ready: false,
+    admitted: undefined,
+    stagedAttachments: undefined,
+    sharedOriginal: undefined,
+  };
 }
 
 export const ConnectorResult: MessageFns<ConnectorResult> = {
@@ -4597,6 +5272,12 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
     }
     if (message.admitted !== undefined) {
       writer.uint32(32).bool(message.admitted);
+    }
+    if (message.stagedAttachments !== undefined) {
+      StagedAttachmentSet.encode(message.stagedAttachments, writer.uint32(42).fork()).join();
+    }
+    if (message.sharedOriginal !== undefined) {
+      ReadSharedOriginalResult.encode(message.sharedOriginal, writer.uint32(50).fork()).join();
     }
     return writer;
   },
@@ -4646,6 +5327,22 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
             message.admitted = reader.bool();
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.stagedAttachments = StagedAttachmentSet.decode(reader, reader.uint32());
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.sharedOriginal = ReadSharedOriginalResult.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -4669,6 +5366,12 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
     message.executionId = object.executionId ?? "";
     message.ready = object.ready ?? false;
     message.admitted = object.admitted ?? undefined;
+    message.stagedAttachments = (object.stagedAttachments !== undefined && object.stagedAttachments !== null)
+      ? StagedAttachmentSet.fromPartial(object.stagedAttachments)
+      : undefined;
+    message.sharedOriginal = (object.sharedOriginal !== undefined && object.sharedOriginal !== null)
+      ? ReadSharedOriginalResult.fromPartial(object.sharedOriginal)
+      : undefined;
     return message;
   },
 };

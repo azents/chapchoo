@@ -1,10 +1,10 @@
 //! Short product acceptance and process-owned input processing are separate lifetimes.
 use super::{input_work::InputWork, *};
-use crate::AcceptanceTime;
+use crate::{AcceptanceTime, AttachmentRetryVerificationError, AttachmentRetryVerifier};
 use chapchoo_crypto::SecretDigest;
 use chapchoo_domain::ConversationTarget;
 use chapchoo_persistence::{
-    AcceptConversationInput, ConversationInputAdmission, ConversationInputQueueState,
+    AcceptConversationInput, AttachmentRetryDisposition, ConversationInputAdmission,
     ConversationInputReceipt, RetryConversationInput,
 };
 use std::{future::Future, pin::Pin, sync::Arc};
@@ -56,6 +56,7 @@ impl AcceptedConversationInput {
 }
 enum Submission {
     New(AcceptConversationInput),
+    Attached(AcceptConversationInput, Vec<String>),
     Retry(RetryConversationInput),
 }
 pub type ConversationInputFuture =
@@ -82,6 +83,8 @@ pub struct ConversationInputStatus {
 #[derive(Clone)]
 pub struct ConversationInputService {
     store: Store,
+    attachment_retry: Option<AttachmentRetryVerifier>,
+    hosted_attachments: Option<bool>,
     work: Arc<InputWork>,
     consumer: Arc<super::input_consumer::Consumer>,
     dispatcher: Arc<super::input_dispatcher::Dispatcher>,
@@ -119,10 +122,21 @@ impl ConversationInputService {
         )?);
         Ok(Self {
             store,
+            attachment_retry: None,
+            hosted_attachments: None,
             work,
             consumer,
             dispatcher,
         })
+    }
+    /// Unconfigured services retain the existing text-only Retry guard.
+    pub fn with_attachment_retry(mut self, verifier: AttachmentRetryVerifier) -> Self {
+        self.attachment_retry = Some(verifier);
+        self
+    }
+    pub fn with_hosted_attachment_admission(mut self, enabled: bool) -> Self {
+        self.hosted_attachments = Some(enabled);
+        self
     }
     /// Capacity and task ownership precede database acceptance. The response
     /// contains a small reference, never the full submitted body or native result.
@@ -134,6 +148,26 @@ impl ConversationInputService {
     ) -> Result<ConversationInputAcceptance, ServiceError> {
         let bytes = draft.text.as_str().len();
         self.enqueue(actor, Submission::New(draft), bytes, clock)
+            .await
+    }
+    pub async fn accept_attached(
+        &self,
+        actor: SecretDigest,
+        draft: AcceptConversationInput,
+        upload_ids: Vec<String>,
+        clock: AcceptanceTime,
+    ) -> Result<ConversationInputAcceptance, ServiceError> {
+        if upload_ids.is_empty() || draft.conversation_id.is_none() {
+            return Err(ServiceError::domain(crate::DomainReason::InvalidInput));
+        }
+        let bytes = upload_ids
+            .iter()
+            .fold(draft.text.as_str().len(), |total, id| {
+                total
+                    .saturating_add(id.len())
+                    .saturating_add(std::mem::size_of::<String>())
+            });
+        self.enqueue(actor, Submission::Attached(draft, upload_ids), bytes, clock)
             .await
     }
     pub async fn retry(
@@ -154,6 +188,8 @@ impl ConversationInputService {
         clock: AcceptanceTime,
     ) -> Result<ConversationInputAcceptance, ServiceError> {
         let store = self.store.clone();
+        let attachment_retry = self.attachment_retry.clone();
+        let hosted_attachments = self.hosted_attachments;
         self.consumer.check()?;
         self.work
             .run(bytes, move |owner, sender| async move {
@@ -165,10 +201,27 @@ impl ConversationInputService {
                                 .admit_conversation_input(&actor, value, clock.now()?)
                                 .await?
                         }
-                        Submission::Retry(value) => {
+                        Submission::Attached(value, uploads) => {
                             store
-                                .retry_failed_conversation_input(&actor, value, clock.now()?)
+                                .admit_qualified_conversation_input(
+                                    &actor,
+                                    value,
+                                    uploads,
+                                    clock.now()?,
+                                    hosted_attachments,
+                                )
                                 .await?
+                        }
+                        Submission::Retry(value) => {
+                            admit_retry(
+                                &store,
+                                attachment_retry.as_ref(),
+                                &actor,
+                                value,
+                                clock,
+                                hosted_attachments,
+                            )
+                            .await?
                         }
                     })
                 }
@@ -261,9 +314,8 @@ impl ConversationInputService {
         Ok(Some(ConversationInputStatus {
             failed: self
                 .store
-                .conversation_input_queue_state(conversation_id, &receipt.id)
-                .await?
-                == ConversationInputQueueState::Error,
+                .conversation_input_failed_for_owner(conversation_id, &receipt.id)
+                .await?,
             acceptance: receipt.into(),
             ownership,
             delivery,
@@ -279,5 +331,61 @@ impl ConversationInputService {
         let work = self.work.finish().await;
         let consumer = self.consumer.finish().await;
         super::input_consumer::combine(dispatcher, super::input_consumer::combine(work, consumer))
+    }
+}
+
+async fn admit_retry(
+    store: &Store,
+    verifier: Option<&AttachmentRetryVerifier>,
+    actor: &SecretDigest,
+    draft: &RetryConversationInput,
+    clock: AcceptanceTime,
+    hosted_attachments: Option<bool>,
+) -> Result<ConversationInputAdmission, ServiceError> {
+    let Some(verifier) = verifier else {
+        return Ok(store
+            .retry_failed_conversation_input(actor, draft, clock.now()?)
+            .await?);
+    };
+    match store.attachment_retry_disposition(actor, draft).await? {
+        AttachmentRetryDisposition::Existing(receipt) => {
+            Ok(ConversationInputAdmission::Existing(receipt))
+        }
+        AttachmentRetryDisposition::Text => Ok(store
+            .retry_failed_conversation_input(actor, draft, clock.now()?)
+            .await?),
+        AttachmentRetryDisposition::Verify(plan) => {
+            if let Some(enabled) = hosted_attachments
+                && (!enabled
+                    || !store
+                        .hosted_chat_attachment_target(actor, &draft.agent_id)
+                        .await?)
+            {
+                return Err(ServiceError::domain(crate::DomainReason::InvalidTransition));
+            }
+            let measured = match verifier.verify(&plan).await {
+                Ok(measured) => measured,
+                Err(error) => {
+                    // Another exact Retry may have committed and retired its
+                    // pending bytes while this attempt was reading them.
+                    if let Some(receipt) = store.recover_attachment_retry(actor, draft).await? {
+                        return Ok(ConversationInputAdmission::Existing(receipt));
+                    }
+                    return Err(match error {
+                        AttachmentRetryVerificationError::Missing
+                        | AttachmentRetryVerificationError::Mismatch => {
+                            ServiceError::domain(crate::DomainReason::InvalidTransition)
+                        }
+                        AttachmentRetryVerificationError::Busy => {
+                            ServiceError::domain(crate::DomainReason::CapacityExhausted)
+                        }
+                        error => ServiceError::infrastructure(error),
+                    });
+                }
+            };
+            Ok(store
+                .commit_attachment_retry(actor, &plan, &measured)
+                .await?)
+        }
     }
 }

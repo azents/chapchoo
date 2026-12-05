@@ -20,6 +20,16 @@ pub struct ConversationWorkSummary {
     pub waiting_for_input: bool,
 }
 
+/// The fixed recipient and native identity selected by the tool launch.
+/// These values are claims to verify, not authority to act on their own.
+#[derive(Debug)]
+pub struct AttachmentPublicationScope<'a> {
+    pub recipient: ConversationMessageScope<'a>,
+    pub execution_id: &'a str,
+    pub launch_operation_id: &'a str,
+    pub target: &'a ConversationDeliveryTarget,
+}
+
 #[derive(diesel::QueryableByName)]
 pub(super) struct WorkRow {
     #[diesel(sql_type=Text)]
@@ -141,6 +151,85 @@ macro_rules! accept_reply_work {
 }
 pub(super) use {accept_reply_work, insert_work, open_work};
 
+fn prepare_send_work(action: &SendAction) -> Result<Option<String>, StoreError> {
+    match action {
+        SendAction::Continue { title, tasks, .. } => {
+            if title
+                .as_ref()
+                .is_some_and(|text| text.as_str().len() > goals::MAX_GOAL_CONTEXT_BYTES)
+            {
+                return Err(StoreError::InvalidInput);
+            }
+            Ok(Some(encode_tasks(tasks)?))
+        }
+        _ => Ok(None),
+    }
+}
+
+// This is the existing Work mutation, without a transaction or an independent
+// publication capability. Its caller must hold the private conversation lock.
+macro_rules! apply_send_work {
+    ($connection:ident, $dialect:ident, $id:ident, $now:ident, $action:ident, $tasks_json:ident) => {{
+        let active = open_work!($connection, $dialect, $id);
+        match $action {
+            SendAction::Continue { title, tasks, .. } => {
+                let json = $tasks_json.as_deref().ok_or(StoreError::Integrity)?;
+                if let Some(active) = active {
+                    if active.title.is_empty() && title.is_none() {
+                        return Err(StoreError::InvalidInput);
+                    }
+                    if active.tasks()? != *tasks {
+                        reset_continuation_count!($connection, $dialect, $id);
+                    }
+                    diesel::sql_query($dialect.query(
+                        "UPDATE conversation_work_items SET title=COALESCE(?,title),tasks_json=? WHERE conversation_id=? AND goal_key=?",
+                    ))
+                    .bind::<Nullable<Text>,_>(title.as_ref().map(ConversationText::as_str))
+                    .bind::<Text,_>(json).bind::<IdentitySql,_>($id).bind::<Text,_>(&active.goal_key)
+                    .execute($connection).await?;
+                } else {
+                    let title = title.as_ref().ok_or(StoreError::InvalidInput)?.as_str();
+                    insert_work!($connection, $dialect, $id, $now, title, json, true);
+                }
+                verify_current_goal_size!($connection, $dialect, $id);
+            }
+            SendAction::RequestInput { .. } | SendAction::Finish { .. } | SendAction::Ignore => {
+                if let Some(active) = active {
+                    let disposition = if matches!($action, SendAction::RequestInput { .. }) {
+                        "waiting_for_input"
+                    } else {
+                        "completed"
+                    };
+                    // A reply to already delivered input does not settle
+                    // ordinary input still awaiting delivery.
+                    let settled = diesel::sql_query($dialect.query(
+                        "UPDATE conversation_goals SET disposition=? WHERE conversation_id=? AND goal_key=?
+                         AND NOT EXISTS (SELECT 1 FROM conversation_inputs WHERE conversation_id=? AND queue_state='PENDING' AND deleted_at IS NULL)",
+                    ))
+                    .bind::<Text,_>(disposition).bind::<IdentitySql,_>($id).bind::<Text,_>(&active.goal_key)
+                    .bind::<IdentitySql,_>($id)
+                    .execute($connection).await?;
+                    if settled == 0 {
+                        // Only a successful pickup can make the remaining
+                        // input eligible to drive continuation.
+                        diesel::sql_query($dialect.query(
+                            "UPDATE conversation_work_items SET reply_ready=FALSE WHERE conversation_id=? AND goal_key=?",
+                        ))
+                        .bind::<IdentitySql,_>($id).bind::<Text,_>(&active.goal_key)
+                        .execute($connection).await?;
+                    }
+                }
+            }
+        }
+    }};
+}
+
+mod attachment_publication;
+pub use attachment_publication::{
+    AgentAttachmentFile, IssuedAgentS3Preview, PreparedAgentAttachmentSend,
+    ReservedAgentFilesystemPreview, ReservedAgentS3Preview, SettledAgentS3Preview,
+};
+
 impl Store {
     /// No caller-supplied work identity: the authenticated conversation selects it.
     pub async fn send_conversation_work(
@@ -151,77 +240,14 @@ impl Store {
     ) -> Result<Option<ConversationMessageReceipt>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
-        let tasks_json = match action {
-            SendAction::Continue { title, tasks, .. } => {
-                if title
-                    .as_ref()
-                    .is_some_and(|text| text.as_str().len() > goals::MAX_GOAL_CONTEXT_BYTES)
-                {
-                    return Err(StoreError::InvalidInput);
-                }
-                Some(encode_tasks(tasks)?)
-            }
-            _ => None,
-        };
+        let tasks_json = prepare_send_work(action)?;
         operation!(self, |connection, dialect| {
             let row = source_conversation!(connection, dialect, source, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
             }
-            let active = open_work!(connection, dialect, id);
             let now = crate::directory::database_now!(connection, dialect);
-            match action {
-                SendAction::Continue { title, tasks, .. } => {
-                    let json = tasks_json.as_deref().ok_or(StoreError::Integrity)?;
-                    if let Some(active) = active {
-                        if active.title.is_empty() && title.is_none() {
-                            return Err(StoreError::InvalidInput);
-                        }
-                        if active.tasks()? != *tasks {
-                            reset_continuation_count!(connection, dialect, id);
-                        }
-                        diesel::sql_query(dialect.query(
-                            "UPDATE conversation_work_items SET title=COALESCE(?,title),tasks_json=? WHERE conversation_id=? AND goal_key=?",
-                        ))
-                        .bind::<Nullable<Text>,_>(title.as_ref().map(ConversationText::as_str))
-                        .bind::<Text,_>(json).bind::<IdentitySql,_>(id).bind::<Text,_>(&active.goal_key)
-                        .execute(connection).await?;
-                    } else {
-                        let title = title.as_ref().ok_or(StoreError::InvalidInput)?.as_str();
-                        insert_work!(connection, dialect, id, now, title, json, true);
-                    }
-                    verify_current_goal_size!(connection, dialect, id);
-                }
-                SendAction::RequestInput { .. }
-                | SendAction::Finish { .. }
-                | SendAction::Ignore => {
-                    if let Some(active) = active {
-                        let disposition = if matches!(action, SendAction::RequestInput { .. }) {
-                            "waiting_for_input"
-                        } else {
-                            "completed"
-                        };
-                        // A reply to already delivered input does not settle
-                        // ordinary input still awaiting delivery.
-                        let settled = diesel::sql_query(dialect.query(
-                            "UPDATE conversation_goals SET disposition=? WHERE conversation_id=? AND goal_key=?
-                             AND NOT EXISTS (SELECT 1 FROM conversation_inputs WHERE conversation_id=? AND queue_state='PENDING' AND deleted_at IS NULL)",
-                        ))
-                        .bind::<Text,_>(disposition).bind::<IdentitySql,_>(id).bind::<Text,_>(&active.goal_key)
-                        .bind::<IdentitySql,_>(id)
-                        .execute(connection).await?;
-                        if settled == 0 {
-                            // Only a successful pickup can make the remaining
-                            // input eligible to drive continuation.
-                            diesel::sql_query(dialect.query(
-                                "UPDATE conversation_work_items SET reply_ready=FALSE WHERE conversation_id=? AND goal_key=?",
-                            ))
-                            .bind::<IdentitySql,_>(id).bind::<Text,_>(&active.goal_key)
-                            .execute(connection).await?;
-                        }
-                    }
-                }
-            }
+            apply_send_work!(connection, dialect, id, now, action, tasks_json);
             let message = match action.message() {
                 Some(text) => Some(append_message!(
                     connection,

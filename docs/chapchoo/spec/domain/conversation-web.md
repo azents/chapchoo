@@ -456,6 +456,26 @@ Stop availability is independent of input upload/sending and general conversatio
 reread activity. Current account/Computer admission and the exact observed target
 still apply, and the native owner remains final authority over that work token.
 
+## Chat files
+
+On an eligible Hosted Computer with admission enabled, the composer keeps
+selected files local until Send. It uploads the files in order and submits
+the text and ordered upload IDs together. When there was no conversation ID,
+the first upload returns the scope for the remaining uploads and Send.
+An ambiguous attached Send is checked by its original request and conversation
+IDs, not by uploading or sending again. A matching acceptance clears only the
+matching draft; a missing lookup response is not evidence of rejection.
+Definitive file-size, message-total-size and count rejections keep the draft
+and distinguish the exceeded limit from service capacity or connectivity.
+
+Waiting and failed outgoing items show the ordered attachment names and can
+open saved previews under their exact input and attachment scope. They have
+no access to Computer originals. After a Chat receipt, saved previews and
+Computer originals are checked independently with exact message and attachment scope.
+An original probe does not read its body or start the Computer; opening or
+downloading the original is explicit. Only confirmed absence is presented as
+missing. Denied or unavailable reads do not assert that the file is gone.
+
 ## Conversation model selection
 
 The desktop overflow, mobile character, and Chat Activity Indicator open the same

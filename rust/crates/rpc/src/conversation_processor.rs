@@ -3,11 +3,12 @@ use crate::PeerDelivery;
 use chapchoo_domain::{ConversationSource, ConversationTarget, HarnessSupply};
 use chapchoo_protocol::{control, conversations as wire};
 use chapchoo_service::{
-    AcceptanceTime, AcceptedConversationInput, ComputersService, ConversationForwardingAdmission,
-    ConversationInputFuture, ConversationInputPreparation, ConversationInputProcessor,
-    ConversationOperationForwarding, ConversationPreparationAdmission,
-    ConversationPreparationOutcome, ConversationPreparationState, ConversationService,
-    DomainReason, ServiceError,
+    AcceptanceTime, AcceptedConversationInput, AttachmentForwardingStage, ComputersService,
+    ConversationForwardingAdmission, ConversationInputAuthority, ConversationInputFuture,
+    ConversationInputPreparation, ConversationInputProcessor, ConversationOperationForwarding,
+    ConversationPreparationAdmission, ConversationPreparationOutcome, ConversationPreparationState,
+    ConversationService, DomainReason, QueuedAttachmentPreparation, ResolvedRoute, ServiceError,
+    StagedAttachment, VerifiedAttachmentPickup,
 };
 use std::{
     sync::{
@@ -17,13 +18,29 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+
+/// Positive pre-forward observation, not a forwarding grant.
+pub struct PreparedAttachmentObservation {
+    pub stage_call_id: String,
+    pub measured_set: Vec<StagedAttachment>,
+    pub proof: VerifiedAttachmentPickup,
+}
+impl std::fmt::Debug for PreparedAttachmentObservation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PreparedAttachmentObservation([REDACTED])")
+    }
+}
+
 #[derive(Clone)]
 pub struct ConversationControlProcessor {
     computers: Arc<ComputersService>,
     conversation: Arc<ConversationService>,
     delivery: PeerDelivery,
     admission: Arc<AtomicBool>,
+    staging_peer: Option<Arc<StagingPeer>>,
+    forwarding_peer: Option<Arc<StagingPeer>>,
 }
+type StagingPeer = dyn Fn(&ResolvedRoute, &control::ComputerContext) -> bool + Send + Sync;
 impl std::fmt::Debug for ConversationControlProcessor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ConversationControlProcessor([REDACTED])")
@@ -41,7 +58,28 @@ impl ConversationControlProcessor {
             conversation,
             delivery,
             admission,
+            staging_peer: None,
+            forwarding_peer: None,
         }
+    }
+    /// A composition owner with verified staging support can select exact peers.
+    /// This enables preparation only, not native attachment forwarding.
+    pub fn with_attachment_staging(
+        mut self,
+        can_stage: impl Fn(&ResolvedRoute, &control::ComputerContext) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.staging_peer = Some(Arc::new(can_stage));
+        self
+    }
+
+    /// Requires a peer qualified for retained originals and positive native
+    /// pickup reporting, not merely a staging-capable Connector.
+    pub fn with_attachment_forwarding(
+        mut self,
+        can_forward: impl Fn(&ResolvedRoute, &control::ComputerContext) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.forwarding_peer = Some(Arc::new(can_forward));
+        self
     }
     async fn process_owned(&self, input: AcceptedConversationInput) -> Result<(), ServiceError> {
         if !self.admission.load(Ordering::Acquire) {
@@ -281,18 +319,60 @@ impl ConversationControlProcessor {
                         else {
                             return Ok(());
                         };
+                        let operation = ConversationOperationForwarding {
+                            agent_id: &input.agent_id,
+                            conversation_id: &input.receipt.conversation_id,
+                            operation_id: &input.receipt.id,
+                            target: &target,
+                        };
+                        let request_id = &agent.computer.current_request_id;
+                        let selection = self
+                            .conversation
+                            .queued_attachment_preparation(
+                                &authority, &route, &operation, request_id,
+                            )
+                            .await;
+                        match selection {
+                            Ok(QueuedAttachmentPreparation::TextOnly) => {}
+                            Ok(QueuedAttachmentPreparation::AlreadyAttempted) => return Ok(()),
+                            Ok(QueuedAttachmentPreparation::Stage {
+                                computer_id,
+                                execution_id,
+                            }) => {
+                                let computer = control::ComputerContext {
+                                    computer_id,
+                                    execution_id,
+                                    request_id: request_id.clone(),
+                                };
+                                if self
+                                    .staging_peer
+                                    .as_ref()
+                                    .is_some_and(|can_stage| can_stage(&route, &computer))
+                                {
+                                    let prepared = self
+                                        .prepare_queued_attachment_observation(
+                                            &authority, &route, &computer, &operation, deadline,
+                                        )
+                                        .await?;
+                                    if let Some(prepared) = prepared {
+                                        self.forward_verified_attachments(
+                                            &authority, &route, &computer, &operation, &prepared,
+                                            deadline,
+                                        )
+                                        .await?;
+                                    }
+                                }
+                                return Ok(());
+                            }
+                            Err(error) if error.reason() == DomainReason::InvalidTransition => {
+                                tokio::time::sleep(Duration::from_millis(200)).await;
+                                continue;
+                            }
+                            Err(error) => return Err(error),
+                        }
                         let grant = match self
                             .conversation
-                            .queued_begin_input(
-                                &authority,
-                                &route,
-                                &ConversationOperationForwarding {
-                                    agent_id: &input.agent_id,
-                                    conversation_id: &input.receipt.conversation_id,
-                                    operation_id: &input.receipt.id,
-                                    target: &target,
-                                },
-                            )
+                            .queued_begin_input(&authority, &route, &operation)
                             .await
                         {
                             Ok(ConversationForwardingAdmission::Granted(grant)) => grant,
@@ -408,6 +488,186 @@ impl ConversationControlProcessor {
         }
         result
     }
+    /// Performs only the attachment staging portion of the queue operation.
+    /// No result from here may replace one-effect grant admission.
+    pub async fn prepare_queued_attachment_observation(
+        &self,
+        authority: &ConversationInputAuthority,
+        route: &ResolvedRoute,
+        computer: &control::ComputerContext,
+        draft: &ConversationOperationForwarding<'_>,
+        deadline: Instant,
+    ) -> Result<Option<PreparedAttachmentObservation>, ServiceError> {
+        if authority.agent_id != draft.agent_id
+            || authority.conversation_id != draft.conversation_id
+            || authority.input_id != draft.operation_id
+        {
+            return Err(ServiceError::domain(DomainReason::InvalidInput));
+        }
+        let stage = attachment_stage(authority, draft);
+        let result = stage_then_observe(stage, deadline, &self.admission, |operation, call_id| {
+            let delivery = self.delivery.clone();
+            let invocation = control::ConnectorInvocation {
+                computer_id: computer.computer_id.clone(),
+                owner: Some(control::ExpectedOwner {
+                    instance_id: route.component.control_id.clone(),
+                    connection_id: route.component.connection_id.clone(),
+                }),
+                authority: Some(control::PeerAuthority {
+                    context: Some(control::peer_authority::Context::QueuedInput(
+                        control::QueuedInputAuthority {
+                            agent_id: authority.agent_id.clone(),
+                            conversation_id: authority.conversation_id.clone(),
+                            input_id: authority.input_id.clone(),
+                            claim_id: authority.claim_id.clone(),
+                        },
+                    )),
+                }),
+                command: Some(control::ConnectorCommand {
+                    identity: Some(control::CallIdentity {
+                        request_id: computer.request_id.clone(),
+                        call_id,
+                        connection_id: route.component.connection_id.clone(),
+                    }),
+                    computer: Some(computer.clone()),
+                    remaining_ms: 10_000,
+                    operation: Some(operation),
+                }),
+            };
+            async move { delivery.connector(invocation, deadline).await }
+        })
+        .await
+        .map_err(ServiceError::infrastructure)?;
+        let Some(result) = result else {
+            return Ok(None);
+        };
+        let measured_set = result
+            .members
+            .into_iter()
+            .map(|member| {
+                Ok(StagedAttachment {
+                    attachment_id: member.attachment_id,
+                    size_bytes: member.size_bytes,
+                    sha256: member
+                        .sha256
+                        .try_into()
+                        .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?,
+                })
+            })
+            .collect::<Result<Vec<_>, ServiceError>>()?;
+        let proof = self
+            .conversation
+            .verify_queued_attachment_observation(
+                authority,
+                route,
+                &computer.execution_id,
+                draft,
+                &result.stage_call_id,
+                &measured_set,
+            )
+            .await?;
+        Ok(Some(PreparedAttachmentObservation {
+            stage_call_id: result.stage_call_id,
+            measured_set,
+            proof,
+        }))
+    }
+
+    async fn forward_verified_attachments(
+        &self,
+        authority: &ConversationInputAuthority,
+        route: &ResolvedRoute,
+        computer: &control::ComputerContext,
+        draft: &ConversationOperationForwarding<'_>,
+        prepared: &PreparedAttachmentObservation,
+        deadline: Instant,
+    ) -> Result<(), ServiceError> {
+        let peer_is_capable = || {
+            self.forwarding_peer
+                .as_ref()
+                .is_some_and(|allowed| allowed(route, computer))
+        };
+        let acquire = || async {
+            let invocation = control::ConnectorInvocation {
+                computer_id: computer.computer_id.clone(),
+                owner: Some(control::ExpectedOwner {
+                    instance_id: route.component.control_id.clone(),
+                    connection_id: route.component.connection_id.clone(),
+                }),
+                authority: Some(control::PeerAuthority {
+                    context: Some(control::peer_authority::Context::QueuedInput(
+                        control::QueuedInputAuthority {
+                            agent_id: authority.agent_id.clone(),
+                            conversation_id: authority.conversation_id.clone(),
+                            input_id: authority.input_id.clone(),
+                            claim_id: authority.claim_id.clone(),
+                        },
+                    )),
+                }),
+                command: Some(control::ConnectorCommand {
+                    identity: Some(control::CallIdentity {
+                        request_id: computer.request_id.clone(),
+                        call_id: crate::delivery::new_call_id()
+                            .map_err(ServiceError::infrastructure)?,
+                        connection_id: route.component.connection_id.clone(),
+                    }),
+                    computer: Some(computer.clone()),
+                    remaining_ms: 10_000,
+                    operation: Some(
+                        control::connector_command::Operation::ForwardStagedAttachments(
+                            control::ForwardStagedAttachments {
+                                stage_call_id: prepared.stage_call_id.clone(),
+                                stage: Some(attachment_stage(authority, draft)),
+                            },
+                        ),
+                    ),
+                }),
+            };
+            let grant = self
+                .conversation
+                .queued_begin_attachment_forwarding(
+                    authority,
+                    route,
+                    draft,
+                    &AttachmentForwardingStage {
+                        call_id: &prepared.stage_call_id,
+                        verification: &prepared.proof,
+                        measured: &prepared.measured_set,
+                    },
+                )
+                .await?;
+            Ok((grant, invocation))
+        };
+        coordinate_attachment_forwarding(
+            &computer.execution_id,
+            deadline,
+            &self.admission,
+            peer_is_capable,
+            acquire,
+            |invocation| async move {
+                let sent = self.delivery.connector(invocation, deadline).await;
+                observe_attachment_attempt(sent, &self.admission, || async {
+                    if !self
+                        .conversation
+                        .queued_input_pending(authority, &computer.execution_id)
+                        .await?
+                    {
+                        return Ok(false);
+                    }
+                    Ok(self
+                        .computers
+                        .resolve_connector_route(&computer.computer_id)
+                        .await?
+                        .is_some_and(|current| {
+                            current.component.owner() == route.component.owner()
+                        }))
+                })
+                .await
+            },
+        )
+        .await
+    }
+
     async fn invoke_queued(
         &self,
         input: &AcceptedConversationInput,
@@ -501,6 +761,150 @@ impl ConversationControlProcessor {
         )
     }
 }
+fn attachment_stage(
+    authority: &ConversationInputAuthority,
+    draft: &ConversationOperationForwarding<'_>,
+) -> control::StageInputAttachments {
+    control::StageInputAttachments {
+        input: Some(wire::InputCommand {
+            agent_id: draft.agent_id.into(),
+            conversation_id: draft.conversation_id.into(),
+            operation_id: draft.operation_id.into(),
+            target: Some(wire::NativeTarget {
+                snapshot_id: draft.target.snapshot.as_str().into(),
+                native_session_id: draft.target.native_session.as_str().into(),
+            }),
+        }),
+        claim_id: authority.claim_id.clone(),
+    }
+}
+
+async fn coordinate_attachment_forwarding<T, G, F>(
+    execution_id: &str,
+    deadline: Instant,
+    admission: &AtomicBool,
+    peer_is_capable: impl Fn() -> bool,
+    acquire: impl FnOnce() -> G,
+    dispatch: impl FnOnce(T) -> F,
+) -> Result<(), ServiceError>
+where
+    G: Future<Output = Result<(ConversationForwardingAdmission, T), ServiceError>>,
+    F: Future<Output = Result<(), ServiceError>>,
+{
+    let allowed =
+        || peer_is_capable() && admission.load(Ordering::Acquire) && Instant::now() < deadline;
+    if !allowed() {
+        return Ok(());
+    }
+    let (grant, command) = acquire().await?;
+    let ConversationForwardingAdmission::Granted(grant) = grant else {
+        return Ok(());
+    };
+    if grant.execution_id != execution_id {
+        return Err(ServiceError::domain(DomainReason::Conflict));
+    }
+    // An expired or withdrawn route after acquisition does not turn this
+    // durable possible-forwarding record back into a grant.
+    if !allowed() {
+        return Ok(());
+    }
+    dispatch(command).await
+}
+
+async fn observe_attachment_attempt<F>(
+    sent: Result<control::ConnectorInvocationResult, tonic::Status>,
+    admission: &AtomicBool,
+    mut pending_on_original_route: impl FnMut() -> F,
+) -> Result<(), ServiceError>
+where
+    F: Future<Output = Result<bool, ServiceError>>,
+{
+    use control::ForwardingOutcome;
+    if let Ok(reply) = sent {
+        match ForwardingOutcome::try_from(reply.outcome).ok() {
+            Some(
+                ForwardingOutcome::NotOwner
+                | ForwardingOutcome::Unavailable
+                | ForwardingOutcome::Overloaded,
+            ) => return Ok(()),
+            Some(ForwardingOutcome::Completed)
+                if reply
+                    .result
+                    .is_some_and(|result| result.admitted == Some(false)) =>
+            {
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    // A positive command ACK only admitted the Connector's spawned task.
+    // A missing ACK could have admitted it too. Keep the renewing claim
+    // through the original route's body read and receipt; never send again.
+    while admission.load(Ordering::Acquire) && pending_on_original_route().await? {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    Ok(())
+}
+
+async fn stage_then_observe<F>(
+    stage: control::StageInputAttachments,
+    deadline: Instant,
+    admission: &AtomicBool,
+    mut invoke: impl FnMut(control::connector_command::Operation, String) -> F,
+) -> Result<Option<control::StagedAttachmentSet>, tonic::Status>
+where
+    F: Future<Output = Result<control::ConnectorInvocationResult, tonic::Status>>,
+{
+    use control::{ForwardingOutcome, connector_command::Operation};
+    if Instant::now() >= deadline || !admission.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    let call = crate::delivery::new_call_id()?;
+    let start = invoke(Operation::StageAttachments(stage.clone()), call.clone()).await?;
+    match ForwardingOutcome::try_from(start.outcome).ok() {
+        Some(ForwardingOutcome::Uncertain) => {}
+        Some(ForwardingOutcome::Completed)
+            if start.result.is_some_and(|result| {
+                result.admitted == Some(true)
+                    && result
+                        .identity
+                        .as_ref()
+                        .is_some_and(|identity| identity.call_id == call)
+            }) => {}
+        _ => return Ok(None),
+    }
+    while Instant::now() < deadline && admission.load(Ordering::Acquire) {
+        let request = control::ObserveStagedAttachments {
+            stage: Some(stage.clone()),
+            stage_call_id: call.clone(),
+        };
+        let observed = invoke(
+            Operation::ObserveStagedAttachments(request),
+            crate::delivery::new_call_id()?,
+        )
+        .await?;
+        match ForwardingOutcome::try_from(observed.outcome).ok() {
+            Some(ForwardingOutcome::Uncertain) => {}
+            Some(ForwardingOutcome::Completed) => {
+                if let Some(set) = observed.result.and_then(|reply| reply.staged_attachments) {
+                    if set.stage_call_id != call || set.members.is_empty() {
+                        return Err(tonic::Status::data_loss(
+                            "Staging result does not match its call",
+                        ));
+                    }
+                    if !set.originals_qualified {
+                        return Ok(None);
+                    }
+                    return Ok(Some(set));
+                }
+            }
+            _ => return Ok(None),
+        }
+        tokio::time::sleep_until(deadline.min(Instant::now() + Duration::from_millis(500))).await;
+    }
+    Ok(None)
+}
+
 fn wire_supply(supply: HarnessSupply) -> wire::HarnessSupply {
     wire::HarnessSupply {
         choice: Some(match supply {
@@ -673,5 +1077,230 @@ impl chapchoo_service::ConversationStopProcessor for ConversationControlProcesso
                 .await?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod attachment_coordination_tests {
+    use super::*;
+    use chapchoo_persistence::{ConversationForwardingGrant, ConversationInputDelivery};
+    use control::{ForwardingOutcome, connector_command::Operation};
+    use std::future::ready;
+
+    fn grant(execution_id: &str) -> ConversationForwardingAdmission {
+        ConversationForwardingAdmission::Granted(ConversationForwardingGrant {
+            execution_id: execution_id.into(),
+            connector_session_id: "fixture-session".into(),
+        })
+    }
+
+    #[tokio::test]
+    async fn only_new_exact_attachment_grant_dispatches_even_if_ack_is_lost()
+    -> Result<(), ServiceError> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let admission = AtomicBool::new(true);
+        let mut calls = 0;
+        let mut dispatch = |stage_call| {
+            calls += 1;
+            assert_eq!(stage_call, "original-stage-call");
+            ready(Err(ServiceError::infrastructure(
+                tonic::Status::unavailable("fixture lost ACK"),
+            )))
+        };
+        let acquire = |result| ready(Ok((result, "original-stage-call")));
+        let stale = coordinate_attachment_forwarding(
+            "current",
+            deadline,
+            &admission,
+            || true,
+            || acquire(grant("obsolete")),
+            &mut dispatch,
+        )
+        .await;
+        assert!(matches!(stale, Err(error) if error.reason() == DomainReason::Conflict));
+        assert!(
+            coordinate_attachment_forwarding(
+                "current",
+                deadline,
+                &admission,
+                || true,
+                || acquire(grant("current")),
+                &mut dispatch,
+            )
+            .await
+            .is_err()
+        );
+        coordinate_attachment_forwarding(
+            "current",
+            deadline,
+            &admission,
+            || true,
+            || {
+                acquire(ConversationForwardingAdmission::Existing(
+                    ConversationInputDelivery::PossibleForwarding,
+                ))
+            },
+            &mut dispatch,
+        )
+        .await?;
+        assert_eq!(calls, 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn command_ack_or_lost_ack_preserves_claim_until_receipt_observation()
+    -> Result<(), ServiceError> {
+        let admission = AtomicBool::new(true);
+        for reply in [
+            Ok(control::ConnectorInvocationResult {
+                outcome: ForwardingOutcome::Completed as i32,
+                result: Some(control::ConnectorResult {
+                    admitted: Some(true),
+                    ..Default::default()
+                }),
+            }),
+            Err(tonic::Status::unavailable("fixture lost ACK")),
+        ] {
+            let observations = std::cell::Cell::new(0);
+            let mut waiting = std::pin::pin!(observe_attachment_attempt(reply, &admission, || {
+                let observed = observations.get();
+                observations.set(observed + 1);
+                // The first observation precedes the body read, the second
+                // precedes receipt, and the third sees the consumed input.
+                ready(Ok(observed < 2))
+            }));
+            std::future::poll_fn(|cx| {
+                assert!(waiting.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            assert_eq!(observations.get(), 1);
+            waiting.await?;
+            assert_eq!(observations.get(), 3);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn attachment_forwarding_checks_capability_and_budget_before_acquiring()
+    -> Result<(), ServiceError> {
+        let now = Instant::now();
+        let live = now + Duration::from_secs(2);
+        for (capable, open, deadline) in
+            [(false, true, live), (true, false, live), (true, true, now)]
+        {
+            let admission = AtomicBool::new(open);
+            let mut acquired = false;
+            let mut sent = false;
+            coordinate_attachment_forwarding(
+                "current",
+                deadline,
+                &admission,
+                || capable,
+                || {
+                    acquired = true;
+                    ready(Ok((grant("current"), ())))
+                },
+                |()| {
+                    sent = true;
+                    ready(Ok(()))
+                },
+            )
+            .await?;
+            assert!(!acquired && !sent);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn attachment_forwarding_does_not_dispatch_if_admission_closes_during_grant()
+    -> Result<(), ServiceError> {
+        let admission = AtomicBool::new(true);
+        let mut acquired = false;
+        let mut sent = false;
+        coordinate_attachment_forwarding(
+            "current",
+            Instant::now() + Duration::from_secs(2),
+            &admission,
+            || true,
+            || {
+                acquired = true;
+                admission.store(false, Ordering::Release);
+                ready(Ok((grant("current"), ())))
+            },
+            |()| {
+                sent = true;
+                ready(Ok(()))
+            },
+        )
+        .await?;
+        assert!(acquired && !sent);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn uncertain_stage_is_observed_not_replayed() -> Result<(), tonic::Status> {
+        let mut sent = None;
+        let result = stage_then_observe(
+            control::StageInputAttachments::default(),
+            Instant::now() + Duration::from_secs(2),
+            &AtomicBool::new(true),
+            |command, id| {
+                std::future::ready(match command {
+                    Operation::StageAttachments(_) => {
+                        assert!(sent.replace(id).is_none());
+                        Ok(control::ConnectorInvocationResult {
+                            outcome: ForwardingOutcome::Uncertain as i32,
+                            result: None,
+                        })
+                    }
+                    Operation::ObserveStagedAttachments(observation) => {
+                        assert_eq!(sent.as_deref(), Some(observation.stage_call_id.as_str()));
+                        assert_ne!(id, observation.stage_call_id);
+                        Ok(control::ConnectorInvocationResult {
+                            outcome: ForwardingOutcome::Completed as i32,
+                            result: Some(control::ConnectorResult {
+                                staged_attachments: Some(control::StagedAttachmentSet {
+                                    stage_call_id: observation.stage_call_id,
+                                    originals_qualified: true,
+                                    members: vec![wire::StagedInputAttachment {
+                                        attachment_id: "file".into(),
+                                        size_bytes: 1,
+                                        sha256: vec![0; 32],
+                                    }],
+                                }),
+                                ..Default::default()
+                            }),
+                        })
+                    }
+                    _ => Err(tonic::Status::internal("Unexpected command")),
+                })
+            },
+        )
+        .await?;
+        assert!(result.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn obsolete_route_stops_without_observing_or_replaying() -> Result<(), tonic::Status> {
+        let mut calls = 0;
+        let result = stage_then_observe(
+            control::StageInputAttachments::default(),
+            Instant::now() + Duration::from_secs(2),
+            &AtomicBool::new(true),
+            |command, _| {
+                calls += 1;
+                assert!(matches!(command, Operation::StageAttachments(_)));
+                std::future::ready(Ok(control::ConnectorInvocationResult {
+                    outcome: ForwardingOutcome::NotOwner as i32,
+                    result: None,
+                }))
+            },
+        )
+        .await?;
+        assert_eq!(calls, 1);
+        assert!(result.is_none());
+        Ok(())
     }
 }

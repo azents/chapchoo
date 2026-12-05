@@ -23,6 +23,15 @@ type AppError = Box<dyn Error + Send + Sync>;
 fn main() -> ExitCode {
     diagnostics::initialize();
     let cli = Cli::parse();
+    // The S3 SDK selects AWS-LC for its own transport. Preserve ring for
+    // clients that use the application's implicit rustls provider (e.g. kube).
+    if rustls::crypto::ring::default_provider()
+        .install_default()
+        .is_err()
+    {
+        tracing::error!("Could not initialize the process TLS crypto provider");
+        return ExitCode::FAILURE;
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -125,15 +134,14 @@ async fn execute(cli: Cli) -> Result<(), AppError> {
             let initial = config::connector_initial_key()?;
             let stop = tokio_util::sync::CancellationToken::new();
             let mut signal = runtime::Termination::new()?;
-            let native = chapchoo_harness::NativeOwner::new(
-                chapchoo_harness::NativeStorage::open(&options.saved_root)?,
-            )?;
+            let storage = chapchoo_harness::NativeStorage::open(&options.saved_root)?;
             let task = connector::run(
                 &options.endpoint,
                 options.session_id,
                 initial,
                 stop.clone(),
-                native,
+                storage,
+                options.docker_saved_volume,
             );
             tokio::pin!(task);
             tokio::select! {

@@ -1,6 +1,7 @@
 use super::*;
 use chapchoo_service::{
-    ConversationDeliveryTarget, ConversationInputOutcome, ConversationOperationForwarding,
+    AttachmentPickup, AttachmentPickupCompletion, ConversationDeliveryTarget,
+    ConversationInputOutcome, ConversationOperationForwarding, PickedUpOriginal,
 };
 fn target(command: &wire::InputCommand) -> Result<ConversationDeliveryTarget, Status> {
     let value = command
@@ -48,6 +49,102 @@ pub(super) async fn pull(
         offset: chunk.offset,
     }))
 }
+pub(super) async fn pull_staged(
+    service: &ConversationCaptureServices,
+    request: Request<wire::StagedInputChunkRequest>,
+) -> Result<Response<wire::InputChunk>, Status> {
+    service.admit()?;
+    let credential = actor(&request)?;
+    let request = request.into_inner();
+    let pickup = request
+        .pickup
+        .ok_or_else(|| Status::invalid_argument("Attachment pickup is required"))?;
+    let origin = pickup
+        .source
+        .ok_or_else(|| Status::invalid_argument("Input source is required"))?;
+    let command = pickup
+        .operation
+        .ok_or_else(|| Status::invalid_argument("Input operation is required"))?;
+    let target = target(&command)?;
+    let operation = ConversationOperationForwarding {
+        agent_id: &command.agent_id,
+        conversation_id: &command.conversation_id,
+        operation_id: &command.operation_id,
+        target: &target,
+    };
+    let chunk = service
+        .service
+        .staged_input_chunk(
+            &source(&origin, &credential),
+            &AttachmentPickup {
+                operation: &operation,
+                claim_id: &pickup.claim_id,
+            },
+            &request.stage_call_id,
+            request.offset,
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::InputChunk {
+        content: chunk.bytes,
+        total_bytes: chunk.total_bytes,
+        offset: chunk.offset,
+    }))
+}
+
+pub(super) async fn report_attachment_pickup(
+    service: &ConversationCaptureServices,
+    request: Request<wire::AttachmentPickupReport>,
+) -> Result<Response<wire::InputReportAcknowledgement>, Status> {
+    service.admit()?;
+    let credential = actor(&request)?;
+    let report = request.into_inner();
+    let pickup = report
+        .pickup
+        .ok_or_else(|| Status::invalid_argument("Attachment pickup is required"))?;
+    let origin = pickup
+        .source
+        .ok_or_else(|| Status::invalid_argument("Input source is required"))?;
+    let command = pickup
+        .operation
+        .ok_or_else(|| Status::invalid_argument("Input operation is required"))?;
+    let target = target(&command)?;
+    let originals = report
+        .originals
+        .iter()
+        .map(|original| PickedUpOriginal {
+            attachment_id: &original.attachment_id,
+            path: &original.path,
+            identity_kind: &original.identity_kind,
+            volume_identity: &original.volume_identity,
+            file_identity: &original.file_identity,
+        })
+        .collect::<Vec<_>>();
+    let acknowledgement = service
+        .service
+        .report_attachment_pickup(
+            &source(&origin, &credential),
+            &ConversationOperationForwarding {
+                agent_id: &command.agent_id,
+                conversation_id: &command.conversation_id,
+                operation_id: &command.operation_id,
+                target: &target,
+            },
+            &AttachmentPickupCompletion {
+                claim_id: &pickup.claim_id,
+                stage_call_id: &report.stage_call_id,
+                inserted_native_message_id: &report.inserted_native_message_id,
+                originals: &originals,
+            },
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::InputReportAcknowledgement {
+        user_receipt_recorded: acknowledgement
+            == chapchoo_service::ConversationInputReportAcknowledgement::Recorded,
+    }))
+}
+
 pub(super) async fn report(
     service: &ConversationCaptureServices,
     request: Request<wire::InputReport>,

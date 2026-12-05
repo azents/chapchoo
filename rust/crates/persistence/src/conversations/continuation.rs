@@ -71,6 +71,7 @@ macro_rules! require_current_launch {
         }
     }};
 }
+pub(super) use require_current_launch;
 
 #[derive(diesel::QueryableByName)]
 struct CapturedEnding {

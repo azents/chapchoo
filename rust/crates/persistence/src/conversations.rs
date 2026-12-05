@@ -1,6 +1,10 @@
 //! Private conversation storage; no native effects or credential payloads belong here.
 
 mod answers;
+mod attachment_original;
+mod attachment_pickup;
+mod attachment_retry;
+mod attachments;
 pub(crate) mod authority;
 mod continuation;
 mod delivery;
@@ -23,6 +27,7 @@ mod supply;
 mod system_prompts;
 mod waiting;
 mod work;
+pub use attachment_original::{ChatOriginalScope, OwnedChatOriginal};
 pub use system_prompts::{MAX_SYSTEM_PROMPT_BYTES, ProjectInstructionEvidence};
 pub use waiting::{
     ClaimedConversationInput, ConversationInputAuthority, ConversationInputCandidate,
@@ -53,12 +58,23 @@ pub use answers::{
     ConversationAnswerResult, ConversationAnswerValue, ConversationFormAnswer,
     ConversationLiveRequestReference, ConversationRequestKind, LiveConversationRequest,
 };
+pub use attachment_pickup::{
+    AttachmentPickup, PendingAttachment, QueuedAttachmentPreparation, StagedAttachment,
+    VerifiedAttachmentPickup,
+};
+pub use attachment_retry::{AttachmentRetryDisposition, AttachmentRetryPlan};
+pub use attachments::{
+    ChatObjectNamespace, ChatUploadScope, FinalizedPendingUpload, IssuedUserS3Preview,
+    PendingS3Write, PendingS3WriteOwner, ReservedPendingUpload, ReservedUserS3Preview,
+    RetiredChatObject, SettledUserS3Preview, VerifiedPendingBytes,
+};
 use authority::{connector, owned_agent};
 pub use continuation::{ConversationContinuationDecision, ConversationNormalEnding};
 pub use delivery::{
-    ConversationDeliveryTarget, ConversationForwardingAdmission, ConversationForwardingGrant,
-    ConversationInputChunk, ConversationInputDelivery, ConversationInputOutcome,
-    ConversationInputReportAcknowledgement, ConversationOperationForwarding,
+    AttachmentForwardingStage, AttachmentPickupCompletion, ConversationDeliveryTarget,
+    ConversationForwardingAdmission, ConversationForwardingGrant, ConversationInputChunk,
+    ConversationInputDelivery, ConversationInputOutcome, ConversationInputReportAcknowledgement,
+    ConversationOperationForwarding, PickedUpOriginal,
 };
 pub use external_mcp::{
     McpAppliedScope, McpExecutionScope, McpPreparationScope, McpRetainedSelection,
@@ -75,9 +91,10 @@ pub use inputs::{
     ConversationInputReference,
 };
 pub use messages::{
-    ConversationMessageChunk, ConversationMessageMetadata, ConversationMessageRead,
-    ConversationMessageReceipt, ConversationMessageRegion, ConversationMessageRole,
-    ConversationMessageScope, ConversationMessageWindow, PublishConversationMessage,
+    ChatPreviewScope, ConversationMessageAttachment, ConversationMessageChunk,
+    ConversationMessageMetadata, ConversationMessageRead, ConversationMessageReceipt,
+    ConversationMessageRegion, ConversationMessageRole, ConversationMessageScope,
+    ConversationMessageWindow, PublishConversationMessage, StoredChatPreview,
 };
 pub use model_selection::{
     ConversationModelChoice, ConversationModelObservation, ConversationModelProjection,
@@ -112,7 +129,11 @@ pub use stops::{
     ConversationStopState, ConversationWorkTarget,
 };
 pub use supply::{HarnessSupplyReceipt, HarnessSupplySelection, SaveHarnessSupply};
-pub use work::ConversationWorkSummary;
+pub use work::{
+    AgentAttachmentFile, AttachmentPublicationScope, ConversationWorkSummary, IssuedAgentS3Preview,
+    PreparedAgentAttachmentSend, ReservedAgentFilesystemPreview, ReservedAgentS3Preview,
+    SettledAgentS3Preview,
+};
 
 pub struct ConversationSummary {
     pub id: String,

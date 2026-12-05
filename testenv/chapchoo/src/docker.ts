@@ -388,6 +388,21 @@ export class DockerFixture {
   async readMarker(target: NativeComputer): Promise<string> {
     return this.exec(target, "cat /workspace/acceptance-marker");
   }
+  async attachmentReceiptDigests(target: NativeComputer): Promise<string[]> {
+    const raw = await this.exec(
+      target,
+      "cat /workspace/attachment-receipt-fixture",
+    );
+    // Docker exec uses a TTY, which can render line feeds as CRLF.
+    const lines = raw.trim().split(/\r?\n/);
+    if (
+      lines.length !== 2 ||
+      !lines.every((line) => /^[a-f0-9]{64}$/.test(line))
+    ) {
+      throw new Error("Attachment fixture did not record two file digests");
+    }
+    return lines;
+  }
   async conversationAdmission(
     target: NativeComputer,
   ): Promise<"start" | "resume"> {

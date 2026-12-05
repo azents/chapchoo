@@ -14,7 +14,9 @@ import {
   type ClientOptions,
   type ClientReadableStream,
   type ClientUnaryCall,
+  type ClientWritableStream,
   type handleBidiStreamingCall,
+  type handleClientStreamingCall,
   type handleServerStreamingCall,
   type handleUnaryCall,
   makeGenericClientConstructor,
@@ -133,9 +135,52 @@ export interface Submit {
   argumentsJson: Buffer;
 }
 
+export interface AttachmentLaunch {
+  executionId: string;
+  operationId: string;
+  target: NativeTarget | undefined;
+}
+
+export interface AttachmentOriginal {
+  displayName: string;
+  originalPath: string;
+  sizeBytes: bigint;
+  identityKind: string;
+  volumeIdentity: Buffer;
+  fileIdentity: Buffer;
+  needsPreview: boolean;
+}
+
+export interface SubmitAttachment {
+  scope: CallerScope | undefined;
+  launch: AttachmentLaunch | undefined;
+  sendArgumentsJson: Buffer;
+  originals: AttachmentOriginal[];
+}
+
 export interface InvocationControl {
   submit?: Submit | undefined;
   cancel?: Empty | undefined;
+  submitAttachment?: SubmitAttachment | undefined;
+  commitAttachment?: Empty | undefined;
+}
+
+export interface PreviewIngress {
+  /** Correlation for this live invocation, not standalone storage authority. */
+  invocation: string;
+}
+
+export interface PreviewHeader {
+  invocation: string;
+  scope: CallerScope | undefined;
+  ordinal: number;
+  declaredBytes: bigint;
+}
+
+export interface PreviewFrame {
+  header?: PreviewHeader | undefined;
+  content?: Buffer | undefined;
+  complete?: Empty | undefined;
 }
 
 export interface Final {
@@ -149,6 +194,7 @@ export interface InvocationObservation {
   waiting?: Empty | undefined;
   started?: Empty | undefined;
   final?: Final | undefined;
+  attachmentStarted?: PreviewIngress | undefined;
 }
 
 function createBaseExternalPreparation(): ExternalPreparation {
@@ -1013,8 +1059,322 @@ export const Submit: MessageFns<Submit> = {
   },
 };
 
+function createBaseAttachmentLaunch(): AttachmentLaunch {
+  return { executionId: "", operationId: "", target: undefined };
+}
+
+export const AttachmentLaunch: MessageFns<AttachmentLaunch> = {
+  encode(message: AttachmentLaunch, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.executionId !== "") {
+      writer.uint32(10).string(message.executionId);
+    }
+    if (message.operationId !== "") {
+      writer.uint32(18).string(message.operationId);
+    }
+    if (message.target !== undefined) {
+      NativeTarget.encode(message.target, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AttachmentLaunch {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAttachmentLaunch();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.operationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.target = NativeTarget.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AttachmentLaunch>, I>>(base?: I): AttachmentLaunch {
+    return AttachmentLaunch.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AttachmentLaunch>, I>>(object: I): AttachmentLaunch {
+    const message = createBaseAttachmentLaunch();
+    message.executionId = object.executionId ?? "";
+    message.operationId = object.operationId ?? "";
+    message.target = (object.target !== undefined && object.target !== null)
+      ? NativeTarget.fromPartial(object.target)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseAttachmentOriginal(): AttachmentOriginal {
+  return {
+    displayName: "",
+    originalPath: "",
+    sizeBytes: 0n,
+    identityKind: "",
+    volumeIdentity: Buffer.alloc(0),
+    fileIdentity: Buffer.alloc(0),
+    needsPreview: false,
+  };
+}
+
+export const AttachmentOriginal: MessageFns<AttachmentOriginal> = {
+  encode(message: AttachmentOriginal, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.displayName !== "") {
+      writer.uint32(10).string(message.displayName);
+    }
+    if (message.originalPath !== "") {
+      writer.uint32(18).string(message.originalPath);
+    }
+    if (message.sizeBytes !== 0n) {
+      if (BigInt.asUintN(64, message.sizeBytes) !== message.sizeBytes) {
+        throw new globalThis.Error("value provided for field message.sizeBytes of type uint64 too large");
+      }
+      writer.uint32(24).uint64(message.sizeBytes);
+    }
+    if (message.identityKind !== "") {
+      writer.uint32(34).string(message.identityKind);
+    }
+    if (message.volumeIdentity.length !== 0) {
+      writer.uint32(42).bytes(message.volumeIdentity);
+    }
+    if (message.fileIdentity.length !== 0) {
+      writer.uint32(50).bytes(message.fileIdentity);
+    }
+    if (message.needsPreview !== false) {
+      writer.uint32(56).bool(message.needsPreview);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AttachmentOriginal {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAttachmentOriginal();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.displayName = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.originalPath = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.sizeBytes = reader.uint64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.identityKind = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.volumeIdentity = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.fileIdentity = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.needsPreview = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AttachmentOriginal>, I>>(base?: I): AttachmentOriginal {
+    return AttachmentOriginal.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AttachmentOriginal>, I>>(object: I): AttachmentOriginal {
+    const message = createBaseAttachmentOriginal();
+    message.displayName = object.displayName ?? "";
+    message.originalPath = object.originalPath ?? "";
+    message.sizeBytes = (object.sizeBytes !== undefined && object.sizeBytes !== null) ? BigInt(object.sizeBytes) : 0n;
+    message.identityKind = object.identityKind ?? "";
+    message.volumeIdentity = object.volumeIdentity ?? Buffer.alloc(0);
+    message.fileIdentity = object.fileIdentity ?? Buffer.alloc(0);
+    message.needsPreview = object.needsPreview ?? false;
+    return message;
+  },
+};
+
+function createBaseSubmitAttachment(): SubmitAttachment {
+  return { scope: undefined, launch: undefined, sendArgumentsJson: Buffer.alloc(0), originals: [] };
+}
+
+export const SubmitAttachment: MessageFns<SubmitAttachment> = {
+  encode(message: SubmitAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      CallerScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.launch !== undefined) {
+      AttachmentLaunch.encode(message.launch, writer.uint32(18).fork()).join();
+    }
+    if (message.sendArgumentsJson.length !== 0) {
+      writer.uint32(26).bytes(message.sendArgumentsJson);
+    }
+    for (const v of message.originals) {
+      AttachmentOriginal.encode(v!, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SubmitAttachment {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSubmitAttachment();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = CallerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.launch = AttachmentLaunch.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.sendArgumentsJson = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.originals.push(AttachmentOriginal.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SubmitAttachment>, I>>(base?: I): SubmitAttachment {
+    return SubmitAttachment.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SubmitAttachment>, I>>(object: I): SubmitAttachment {
+    const message = createBaseSubmitAttachment();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? CallerScope.fromPartial(object.scope)
+      : undefined;
+    message.launch = (object.launch !== undefined && object.launch !== null)
+      ? AttachmentLaunch.fromPartial(object.launch)
+      : undefined;
+    message.sendArgumentsJson = object.sendArgumentsJson ?? Buffer.alloc(0);
+    message.originals = object.originals?.map((e) => AttachmentOriginal.fromPartial(e)) || [];
+    return message;
+  },
+};
+
 function createBaseInvocationControl(): InvocationControl {
-  return { submit: undefined, cancel: undefined };
+  return { submit: undefined, cancel: undefined, submitAttachment: undefined, commitAttachment: undefined };
 }
 
 export const InvocationControl: MessageFns<InvocationControl> = {
@@ -1024,6 +1384,12 @@ export const InvocationControl: MessageFns<InvocationControl> = {
     }
     if (message.cancel !== undefined) {
       Empty.encode(message.cancel, writer.uint32(18).fork()).join();
+    }
+    if (message.submitAttachment !== undefined) {
+      SubmitAttachment.encode(message.submitAttachment, writer.uint32(26).fork()).join();
+    }
+    if (message.commitAttachment !== undefined) {
+      Empty.encode(message.commitAttachment, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -1057,6 +1423,22 @@ export const InvocationControl: MessageFns<InvocationControl> = {
             message.cancel = Empty.decode(reader, reader.uint32());
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.submitAttachment = SubmitAttachment.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.commitAttachment = Empty.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1079,6 +1461,248 @@ export const InvocationControl: MessageFns<InvocationControl> = {
       : undefined;
     message.cancel = (object.cancel !== undefined && object.cancel !== null)
       ? Empty.fromPartial(object.cancel)
+      : undefined;
+    message.submitAttachment = (object.submitAttachment !== undefined && object.submitAttachment !== null)
+      ? SubmitAttachment.fromPartial(object.submitAttachment)
+      : undefined;
+    message.commitAttachment = (object.commitAttachment !== undefined && object.commitAttachment !== null)
+      ? Empty.fromPartial(object.commitAttachment)
+      : undefined;
+    return message;
+  },
+};
+
+function createBasePreviewIngress(): PreviewIngress {
+  return { invocation: "" };
+}
+
+export const PreviewIngress: MessageFns<PreviewIngress> = {
+  encode(message: PreviewIngress, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.invocation !== "") {
+      writer.uint32(10).string(message.invocation);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PreviewIngress {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePreviewIngress();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.invocation = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PreviewIngress>, I>>(base?: I): PreviewIngress {
+    return PreviewIngress.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PreviewIngress>, I>>(object: I): PreviewIngress {
+    const message = createBasePreviewIngress();
+    message.invocation = object.invocation ?? "";
+    return message;
+  },
+};
+
+function createBasePreviewHeader(): PreviewHeader {
+  return { invocation: "", scope: undefined, ordinal: 0, declaredBytes: 0n };
+}
+
+export const PreviewHeader: MessageFns<PreviewHeader> = {
+  encode(message: PreviewHeader, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.invocation !== "") {
+      writer.uint32(10).string(message.invocation);
+    }
+    if (message.scope !== undefined) {
+      CallerScope.encode(message.scope, writer.uint32(18).fork()).join();
+    }
+    if (message.ordinal !== 0) {
+      writer.uint32(24).uint32(message.ordinal);
+    }
+    if (message.declaredBytes !== 0n) {
+      if (BigInt.asUintN(64, message.declaredBytes) !== message.declaredBytes) {
+        throw new globalThis.Error("value provided for field message.declaredBytes of type uint64 too large");
+      }
+      writer.uint32(32).uint64(message.declaredBytes);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PreviewHeader {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePreviewHeader();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.invocation = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.scope = CallerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.ordinal = reader.uint32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.declaredBytes = reader.uint64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PreviewHeader>, I>>(base?: I): PreviewHeader {
+    return PreviewHeader.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PreviewHeader>, I>>(object: I): PreviewHeader {
+    const message = createBasePreviewHeader();
+    message.invocation = object.invocation ?? "";
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? CallerScope.fromPartial(object.scope)
+      : undefined;
+    message.ordinal = object.ordinal ?? 0;
+    message.declaredBytes = (object.declaredBytes !== undefined && object.declaredBytes !== null)
+      ? BigInt(object.declaredBytes)
+      : 0n;
+    return message;
+  },
+};
+
+function createBasePreviewFrame(): PreviewFrame {
+  return { header: undefined, content: undefined, complete: undefined };
+}
+
+export const PreviewFrame: MessageFns<PreviewFrame> = {
+  encode(message: PreviewFrame, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.header !== undefined) {
+      PreviewHeader.encode(message.header, writer.uint32(10).fork()).join();
+    }
+    if (message.content !== undefined) {
+      writer.uint32(18).bytes(message.content);
+    }
+    if (message.complete !== undefined) {
+      Empty.encode(message.complete, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PreviewFrame {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePreviewFrame();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.header = PreviewHeader.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.content = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.complete = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PreviewFrame>, I>>(base?: I): PreviewFrame {
+    return PreviewFrame.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PreviewFrame>, I>>(object: I): PreviewFrame {
+    const message = createBasePreviewFrame();
+    message.header = (object.header !== undefined && object.header !== null)
+      ? PreviewHeader.fromPartial(object.header)
+      : undefined;
+    message.content = object.content ?? undefined;
+    message.complete = (object.complete !== undefined && object.complete !== null)
+      ? Empty.fromPartial(object.complete)
       : undefined;
     return message;
   },
@@ -1181,7 +1805,7 @@ export const Final: MessageFns<Final> = {
 };
 
 function createBaseInvocationObservation(): InvocationObservation {
-  return { waiting: undefined, started: undefined, final: undefined };
+  return { waiting: undefined, started: undefined, final: undefined, attachmentStarted: undefined };
 }
 
 export const InvocationObservation: MessageFns<InvocationObservation> = {
@@ -1194,6 +1818,9 @@ export const InvocationObservation: MessageFns<InvocationObservation> = {
     }
     if (message.final !== undefined) {
       Final.encode(message.final, writer.uint32(26).fork()).join();
+    }
+    if (message.attachmentStarted !== undefined) {
+      PreviewIngress.encode(message.attachmentStarted, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -1235,6 +1862,14 @@ export const InvocationObservation: MessageFns<InvocationObservation> = {
             message.final = Final.decode(reader, reader.uint32());
             continue;
           }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.attachmentStarted = PreviewIngress.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1259,6 +1894,9 @@ export const InvocationObservation: MessageFns<InvocationObservation> = {
       ? Empty.fromPartial(object.started)
       : undefined;
     message.final = (object.final !== undefined && object.final !== null) ? Final.fromPartial(object.final) : undefined;
+    message.attachmentStarted = (object.attachmentStarted !== undefined && object.attachmentStarted !== null)
+      ? PreviewIngress.fromPartial(object.attachmentStarted)
+      : undefined;
     return message;
   },
 };
@@ -1396,6 +2034,54 @@ export const ServerToolsClient = makeGenericClientConstructor(
 ) as unknown as {
   new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): ServerToolsClient;
   service: typeof ServerToolsService;
+  serviceName: string;
+};
+
+/** Optional Connector-only derivative ingress. Cannot submit or commit Send. */
+export type AgentAttachmentPreviewService = typeof AgentAttachmentPreviewService;
+export const AgentAttachmentPreviewService = {
+  upload: {
+    path: "/chapchoo.server_tools.AgentAttachmentPreview/Upload" as const,
+    requestStream: true as const,
+    responseStream: false as const,
+    requestSerialize: (value: PreviewFrame): Buffer => Buffer.from(PreviewFrame.encode(value).finish()),
+    requestDeserialize: (value: Buffer): PreviewFrame => PreviewFrame.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
+} as const;
+
+export interface AgentAttachmentPreviewServer extends UntypedServiceImplementation {
+  upload: handleClientStreamingCall<PreviewFrame, Empty>;
+}
+
+export interface AgentAttachmentPreviewClient extends Client {
+  upload(callback: (error: ServiceError | null, response: Empty) => void): ClientWritableStream<PreviewFrame>;
+  upload(
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientWritableStream<PreviewFrame>;
+  upload(
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientWritableStream<PreviewFrame>;
+  upload(
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientWritableStream<PreviewFrame>;
+}
+
+export const AgentAttachmentPreviewClient = makeGenericClientConstructor(
+  AgentAttachmentPreviewService,
+  "chapchoo.server_tools.AgentAttachmentPreview",
+) as unknown as {
+  new (
+    address: string,
+    credentials: ChannelCredentials,
+    options?: Partial<ClientOptions>,
+  ): AgentAttachmentPreviewClient;
+  service: typeof AgentAttachmentPreviewService;
   serviceName: string;
 };
 

@@ -46,6 +46,8 @@ pub(crate) enum EntityKind {
     Conversation,
     ConversationOperation,
     ConversationMessage,
+    ChatAttachment,
+    ChatAttachmentObject,
 }
 
 impl EntityKind {
@@ -71,6 +73,8 @@ impl EntityKind {
             Self::Conversation => "CV",
             Self::ConversationOperation => "CO",
             Self::ConversationMessage => "CM",
+            Self::ChatAttachment => "CA",
+            Self::ChatAttachmentObject => "CB",
         }
     }
 }
@@ -169,7 +173,7 @@ mod tests {
         id: EntityId,
     }
 
-    const KINDS: [EntityKind; 19] = [
+    const KINDS: [EntityKind; 21] = [
         EntityKind::User,
         EntityKind::Team,
         EntityKind::Agent,
@@ -189,6 +193,8 @@ mod tests {
         EntityKind::Conversation,
         EntityKind::ConversationOperation,
         EntityKind::ConversationMessage,
+        EntityKind::ChatAttachment,
+        EntityKind::ChatAttachmentObject,
     ];
 
     #[test]

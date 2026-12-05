@@ -18,6 +18,7 @@ import json, sys
 packages = {p["name"]: p for p in json.load(sys.stdin)["packages"]}
 allowed = {
     "chapchoo-domain": {"email_address", "jiff", "thiserror", "zeroize", "jsonschema", "serde", "serde_json"},
+    "chapchoo-attachment-raster": {"image", "thiserror"},
     "chapchoo-crypto": {
         "base64", "bcrypt", "chacha20poly1305", "chapchoo-domain", "getrandom", "hkdf",
         "hmac", "sha2", "subtle", "thiserror", "zeroize",
@@ -33,7 +34,8 @@ allowed = {
     },
     "chapchoo-service": {
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "tokio",
-        "zeroize", "url", "base64", "tempfile", "parking_lot",
+        "chapchoo-attachment-raster",
+        "zeroize", "url", "base64", "tempfile", "parking_lot", "sha2", "aws-sdk-s3",
         "agent-client-protocol", "serde", "serde_json", "reqwest", "rustls",
         "rustls-platform-verifier", "thiserror", "rmcp", "futures-util", "mime", "sse-stream",
         "rcgen", "tokio-rustls",
@@ -41,7 +43,7 @@ allowed = {
     "chapchoo-rpc": {
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-protocol", "chapchoo-service",
         "prost-types", "prost", "tonic", "tracing", "zeroize", "chapchoo-persistence",
-        "base64", "tempfile", "tokio", "tokio-stream", "tower", "hyper-util", "url", "serde",
+        "base64", "tempfile", "tokio", "tokio-stream", "tokio-util", "tower", "hyper-util", "url", "serde", "serde_json", "sha2", "thiserror",
     },
     "chapchoo-mail": {
         "chapchoo-service", "lettre", "tokio", "chapchoo-domain", "rcgen", "tokio-rustls",
@@ -61,7 +63,7 @@ allowed = {
     "chapchoo-harness": {
         "agent-client-protocol", "chapchoo-domain", "chapchoo-crypto", "tokio", "tokio-util",
         "futures-util", "nix", "reqwest", "rustls", "rustls-platform-verifier",
-        "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff",
+        "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff", "chapchoo-attachment-raster",
     },
     "chapchoo": {
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "chapchoo-service",
@@ -69,12 +71,15 @@ allowed = {
         "tonic", "tonic-health", "tracing", "tracing-subscriber", "thiserror", "zeroize",
         "url", "base64", "tempfile", "chapchoo-protocol", "prost-types", "nix",
         "kube", "k8s-openapi", "tower", "http", "http-body-util", "serde_json",
-        "rmcp", "hyper", "hyper-util", "reqwest", "rustls",
+        "rmcp", "hyper", "hyper-util", "reqwest", "rustls", "aws-sdk-s3",
     },
 }
 dev_only = {
     # The held-response fixture starts real TLS; Store never owns runtime I/O.
     "chapchoo-persistence": {"rcgen", "rustls", "tokio-rustls"},
+    # RPC fixtures exercise the real preview decoder and Hosted storage client.
+    "chapchoo-rpc": {"aws-sdk-s3", "chapchoo-harness"},
+    "chapchoo-harness": {"image"},
 }
 for name, dependencies in allowed.items():
     actual = {d["name"] for d in packages[name]["dependencies"]}

@@ -26,6 +26,12 @@ export interface ConversationMessage {
   sourceInputId?: string;
   sourceInputRequestId?: string;
   originalAcceptedAt?: bigint;
+  attachments?: ConversationMessageAttachment[];
+}
+export interface ConversationMessageAttachment {
+  id: string;
+  displayName: string;
+  hasSavedPreview: boolean;
 }
 export interface ConversationMessageRegion {
   agentId: string;

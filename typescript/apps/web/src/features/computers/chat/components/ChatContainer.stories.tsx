@@ -3,10 +3,12 @@ import { RpcProvider } from "@/shared/rpc/provider";
 import { useChatContainer } from "../containers/useChatContainer";
 import { Chat } from "./Chat";
 import {
+  attachmentContainerInput,
   containerFailure,
   containerInput,
   containerUser,
   deferredContainerInput,
+  firstAttachmentContainerInput,
 } from "./chatContainerFixture";
 import type { DeferredComputerState } from "./chatContainerFixture";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
@@ -15,16 +17,22 @@ import type { ReactElement } from "react";
 function Container({
   queued,
   state,
+  attachments,
 }: {
   queued: boolean;
   state?: DeferredComputerState;
+  attachments: boolean | "first";
 }): ReactElement {
   const props = useChatContainer(
     queued
       ? containerFailure
       : state
         ? deferredContainerInput(state)
-        : containerInput,
+        : attachments === "first"
+          ? firstAttachmentContainerInput
+          : attachments
+            ? attachmentContainerInput
+            : containerInput,
   );
   return <Chat {...props} />;
 }
@@ -32,9 +40,11 @@ function Container({
 function Fixture({
   queued = false,
   state,
+  attachments = false,
 }: {
   queued?: boolean;
   state?: DeferredComputerState;
+  attachments?: boolean | "first";
 }): ReactElement {
   const value = { language: "en", region: "en-US", timeZone: "UTC" };
   const identity = { type: "LOADED" as const, data: containerUser };
@@ -51,7 +61,7 @@ function Fixture({
           zones: ["UTC"],
         }}
       >
-        <Container queued={queued} state={state} />
+        <Container queued={queued} state={state} attachments={attachments} />
       </DisplayProvider>
     </RpcProvider>
   );
@@ -68,3 +78,5 @@ export const RemovalRace: Story = { args: { queued: true } };
 export const Stopped: Story = { args: { state: "stopped" } };
 export const Starting: Story = { args: { state: "starting" } };
 export const Restoring: Story = { args: { state: "restoring" } };
+export const Attachments: Story = { args: { attachments: true } };
+export const FirstAttachments: Story = { args: { attachments: "first" } };

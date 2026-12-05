@@ -378,6 +378,18 @@ impl ConversationService {
             .connector_input_chunk_guarded(source, draft, offset, guards_model_start)
             .await?)
     }
+    pub async fn staged_input_chunk(
+        &self,
+        source: &ConnectorSource<'_>,
+        pickup: &chapchoo_persistence::AttachmentPickup<'_>,
+        stage_call_id: &str,
+        offset: u32,
+    ) -> Result<chapchoo_persistence::ConversationInputChunk, ServiceError> {
+        Ok(self
+            .store
+            .connector_staged_input_chunk(source, pickup, stage_call_id, offset)
+            .await?)
+    }
     pub async fn report_input(
         &self,
         source: &ConnectorSource<'_>,
@@ -387,6 +399,17 @@ impl ConversationService {
         Ok(self
             .store
             .complete_conversation_input_forwarding(source, draft, outcome)
+            .await?)
+    }
+    pub async fn report_attachment_pickup(
+        &self,
+        source: &ConnectorSource<'_>,
+        draft: &crate::ConversationOperationForwarding<'_>,
+        report: &crate::AttachmentPickupCompletion<'_>,
+    ) -> Result<crate::ConversationInputReportAcknowledgement, ServiceError> {
+        Ok(self
+            .store
+            .complete_attachment_pickup(source, draft, report)
             .await?)
     }
     pub async fn report_input_attempt_error(

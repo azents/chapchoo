@@ -814,10 +814,12 @@ fn sqlite_chat_receipts_and_lifetime() -> Result<(), TestError> {
         "Injected chat failure",
     ))?;
     connection.batch_execute("DROP TRIGGER reject_chat_write_fixture")?;
-    isolate_pre_instructions_migration!(&mut connection, SQLITE_MIGRATIONS);
-    assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
+    // Current readers require the current schema. Exercise exact bound reads
+    // before isolating the historical downgrade guard.
     connection.batch_execute("DELETE FROM agent_conversations")?;
     runtime.block_on(verify_bound_conversation(&store, &f, &conversation))?;
+    isolate_pre_instructions_migration!(&mut connection, SQLITE_MIGRATIONS);
+    assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
     verify_owned_cascade!(&mut connection);
     Ok(())
 }
@@ -861,14 +863,14 @@ fn postgres_chat_receipts_and_lifetime() -> Result<(), TestError> {
             "Injected chat failure",
         ))?;
         connection.batch_execute("DROP TRIGGER reject_chat_write_fixture ON conversation_messages; DROP FUNCTION reject_chat_write_fixture()")?;
+        connection.batch_execute("DELETE FROM agent_conversations")?;
+        runtime.block_on(verify_bound_conversation(&store, &f, &conversation))?;
         isolate_pre_instructions_migration!(&mut connection, POSTGRES_MIGRATIONS);
         assert!(
             connection
                 .revert_last_migration(POSTGRES_MIGRATIONS)
                 .is_err()
         );
-        connection.batch_execute("DELETE FROM agent_conversations")?;
-        runtime.block_on(verify_bound_conversation(&store, &f, &conversation))?;
         verify_owned_cascade!(&mut connection);
         Ok(())
     })();

@@ -51,6 +51,7 @@ pub struct ConversationServices {
     uploads: Arc<transfer::Assembler<input::Identity>>,
     answer_uploads: Arc<transfer::Assembler<answers::Identity>>,
     answer_readers: Arc<tokio::sync::Semaphore>,
+    attachment_uploads: Option<crate::ChatAttachmentUploadServices>,
 }
 impl ConversationServices {
     pub fn new(
@@ -69,12 +70,23 @@ impl ConversationServices {
             uploads: Arc::default(),
             answer_uploads: Arc::default(),
             answer_readers: Arc::new(tokio::sync::Semaphore::new(1)),
+            attachment_uploads: None,
         }
+    }
+    /// Composition installs this only with a configured attachment byte store.
+    pub fn with_attachment_uploads(mut self, uploads: crate::ChatAttachmentUploadServices) -> Self {
+        self.attachment_uploads = Some(uploads);
+        self
+    }
+    pub(crate) fn attachment_uploads(&self) -> Option<&crate::ChatAttachmentUploadServices> {
+        self.attachment_uploads.as_ref()
     }
     pub fn server(&self) -> ConversationsServer<Self> {
         ConversationsServer::new(self.clone())
             .max_decoding_message_size(64 * 1024)
-            .max_encoding_message_size(64 * 1024)
+            // At most 25 receipts, each with an attachment set bounded by
+            // admission's native envelope. Body reads keep their own bounds.
+            .max_encoding_message_size(16 * 1024 * 1024)
     }
     pub fn close(&self) {
         self.inputs.close();
@@ -321,6 +333,12 @@ impl Conversations for ConversationServices {
     ) -> Result<Response<wire::OwnerInputProgress>, Status> {
         input::submit(self, request).await
     }
+    async fn submit_attached_input(
+        &self,
+        request: Request<wire::OwnerAttachedInputPiece>,
+    ) -> Result<Response<wire::OwnerInputProgress>, Status> {
+        input::submit_attached(self, request).await
+    }
     async fn input_result(
         &self,
         request: Request<wire::OwnerInputResultRequest>,
@@ -351,6 +369,14 @@ impl Conversations for ConversationServices {
                 native_session_id: None,
                 position: None,
             }),
+            attachment_upload_available: match self.attachment_uploads() {
+                Some(attachments) => Some(
+                    attachments
+                        .upload_available(&actor, &value.agent_id)
+                        .await?,
+                ),
+                None => None,
+            },
         }))
     }
     async fn current(
@@ -374,6 +400,14 @@ impl Conversations for ConversationServices {
         else {
             return Ok(Response::new(wire::OwnerConversation {
                 saved_authentication_id,
+                attachment_upload_available: match self.attachment_uploads() {
+                    Some(attachments) => Some(
+                        attachments
+                            .upload_available(&actor, &value.agent_id)
+                            .await?,
+                    ),
+                    None => None,
+                },
                 ..Default::default()
             }));
         };
@@ -505,6 +539,14 @@ impl Conversations for ConversationServices {
             work,
             waiting_for_input,
             codex_launch_failure: codex_launch_failure as i32,
+            attachment_upload_available: match self.attachment_uploads() {
+                Some(attachments) => Some(
+                    attachments
+                        .upload_available(&actor, &value.agent_id)
+                        .await?,
+                ),
+                None => None,
+            },
         }))
     }
     async fn model(

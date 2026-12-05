@@ -132,7 +132,7 @@ impl PeerServices {
         invocation: wire::ConnectorInvocation,
         deadline: Instant,
     ) -> Result<wire::ConnectorInvocationResult, Status> {
-        let command = invocation
+        let mut command = invocation
             .command
             .ok_or_else(|| Status::invalid_argument("Connector command is required"))?;
         let context = command
@@ -140,13 +140,61 @@ impl PeerServices {
             .as_ref()
             .ok_or_else(|| Status::invalid_argument("Computer context is required"))?;
         validate_call(command.identity.as_ref(), context)?;
-        let snapshot = match invocation
+        let queued = invocation
             .authority
             .as_ref()
-            .and_then(|authority| authority.context.as_ref())
-        {
+            .and_then(|authority| authority.context.as_ref());
+        let attachment_route = if matches!(
+            command.operation,
+            Some(wire::connector_command::Operation::ForwardStagedAttachments(_))
+        ) {
+            if !matches!(queued, Some(wire::peer_authority::Context::QueuedInput(_))) {
+                return Err(Status::permission_denied(
+                    "Attachment forwarding requires its queued claim",
+                ));
+            }
+            let owner = invocation
+                .owner
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("Expected owner is required"))?;
+            let route = self
+                .service
+                .resolve_connector_route(&invocation.computer_id)
+                .await
+                .map_err(status)?;
+            let Some(route) = route.filter(|route| {
+                route.component.control_id == owner.instance_id
+                    && route.component.connection_id == owner.connection_id
+                    && command
+                        .identity
+                        .as_ref()
+                        .is_some_and(|id| id.connection_id == owner.connection_id)
+            }) else {
+                return Ok(wire::ConnectorInvocationResult {
+                    outcome: wire::ForwardingOutcome::NotOwner as i32,
+                    result: None,
+                });
+            };
+            Some(route)
+        } else {
+            None
+        };
+        let snapshot = match queued {
             Some(wire::peer_authority::Context::QueuedInput(authority)) => {
-                self.authorize_queued(authority, context, &command).await?
+                self.authorize_queued(authority, context, &command, attachment_route.as_ref())
+                    .await?
+            }
+            _ if matches!(
+                command.operation,
+                Some(
+                    wire::connector_command::Operation::StageAttachments(_)
+                        | wire::connector_command::Operation::ObserveStagedAttachments(_)
+                )
+            ) =>
+            {
+                return Err(Status::permission_denied(
+                    "Attachment staging requires queued input authority",
+                ));
             }
             _ => {
                 self.authorize(invocation.authority.as_ref(), context)
@@ -171,6 +219,48 @@ impl PeerServices {
             .owner
             .as_ref()
             .ok_or_else(|| Status::invalid_argument("Expected owner is required"))?;
+        if let Some(wire::connector_command::Operation::ReadSharedOriginal(read)) =
+            command.operation.as_mut()
+        {
+            let Some(wire::peer_authority::Context::User(user)) = queued else {
+                return Err(Status::permission_denied(
+                    "Original read requires its user session",
+                ));
+            };
+            if read.location.is_some() {
+                return Err(Status::invalid_argument(
+                    "Original location is resolved by the peer",
+                ));
+            }
+            let actor = SecretDigest::from_bytes(
+                user.session_credential_digest
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| Status::unauthenticated("Session context is invalid"))?,
+            );
+            let scope = crate::attachment_original::scope(
+                read.scope
+                    .as_ref()
+                    .ok_or_else(|| Status::invalid_argument("Original read scope is required"))?,
+            )?;
+            let original = self
+                .service
+                .chat_original(&actor, &scope)
+                .await
+                .map_err(status)?;
+            if original.computer_id != context.computer_id
+                || original.request_id != context.request_id
+                || original.execution_id.as_deref() != Some(&context.execution_id)
+            {
+                return Err(Status::unavailable("Original execution changed"));
+            }
+            read.location = Some(wire::OriginalLocation {
+                path: original.original_path,
+                identity_kind: original.identity_kind,
+                volume_identity: original.volume_identity,
+                file_identity: original.file_identity,
+            });
+        }
         self.streams
             .invoke_connector(&invocation.computer_id, owner, command, deadline)
             .await
@@ -180,6 +270,7 @@ impl PeerServices {
         reference: &wire::QueuedInputAuthority,
         context: &wire::ComputerContext,
         command: &wire::ConnectorCommand,
+        attachment_route: Option<&chapchoo_service::ResolvedRoute>,
     ) -> Result<DeliverySnapshot, Status> {
         use chapchoo_protocol::conversations::setup_command::Context;
         use chapchoo_service::{
@@ -193,8 +284,31 @@ impl PeerServices {
             claim_id: reference.claim_id.clone(),
         };
         let (supply, target);
-        let queued = match command.operation.as_ref() {
-            Some(wire::connector_command::Operation::Setup(setup)) => {
+        use wire::connector_command::Operation;
+        let operation = command.operation.as_ref();
+        let staging = match operation {
+            Some(Operation::ObserveStagedAttachments(observe)) => {
+                if observe.stage_call_id.is_empty() || observe.stage_call_id.len() > 128 {
+                    return Err(Status::invalid_argument("Staging call identity is invalid"));
+                }
+                Some(
+                    observe
+                        .stage
+                        .as_ref()
+                        .ok_or_else(|| Status::invalid_argument("Staging scope is required"))?,
+                )
+            }
+            Some(Operation::StageAttachments(stage)) => Some(stage),
+            Some(Operation::ForwardStagedAttachments(forward)) => Some(
+                forward
+                    .stage
+                    .as_ref()
+                    .ok_or_else(|| Status::invalid_argument("Staging scope is required"))?,
+            ),
+            _ => None,
+        };
+        let queued = match (operation, staging) {
+            (Some(Operation::Setup(setup)), _) => {
                 supply = crate::conversations::supply(setup.supply.clone())?;
                 let context = match setup.context.as_ref() {
                     Some(Context::Initial(initial)) => QueuedSetupContext::Initial {
@@ -217,7 +331,7 @@ impl PeerServices {
                     context,
                 }
             }
-            Some(wire::connector_command::Operation::Input(input)) => {
+            (Some(Operation::Input(input)), _) => {
                 target = queued_target(input.target.as_ref())?;
                 QueuedConversationCommand::Input(ConversationOperationForwarding {
                     agent_id: &input.agent_id,
@@ -226,9 +340,38 @@ impl PeerServices {
                     target: &target,
                 })
             }
+            (_, Some(stage)) => {
+                if stage.claim_id.is_empty() || stage.claim_id != reference.claim_id {
+                    return Err(Status::permission_denied(
+                        "Attachment staging claim does not match",
+                    ));
+                }
+                let input = stage
+                    .input
+                    .as_ref()
+                    .ok_or_else(|| Status::invalid_argument("Attachment input is required"))?;
+                target = queued_target(input.target.as_ref())?;
+                let draft = ConversationOperationForwarding {
+                    agent_id: &input.agent_id,
+                    conversation_id: &input.conversation_id,
+                    operation_id: &input.operation_id,
+                    target: &target,
+                };
+                if let Some(Operation::ForwardStagedAttachments(forward)) = operation {
+                    QueuedConversationCommand::ForwardAttachments {
+                        draft,
+                        stage_call_id: &forward.stage_call_id,
+                        route: attachment_route.ok_or_else(|| {
+                            Status::permission_denied("Exact attachment route required")
+                        })?,
+                    }
+                } else {
+                    QueuedConversationCommand::StageAttachments(draft)
+                }
+            }
             _ => {
                 return Err(Status::permission_denied(
-                    "Queued input authority requires its exact Connector Setup or Input",
+                    "Queued input authority requires its exact Connector operation",
                 ));
             }
         };

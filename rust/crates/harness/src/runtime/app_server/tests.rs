@@ -13,6 +13,42 @@ mod live_flow;
 mod released;
 
 #[test]
+fn attachment_budget_includes_json_escaping_and_envelope() -> TestResult {
+    let thread = NativeConversationId::parse("test-thread".into())?;
+    check_codex_attachment_prompt_budget(&thread, "본문\n[\"\\\\path\"]")?;
+    // Fits as raw UTF-8 but not once escaping and the native envelope apply.
+    let escaped = "\"".repeat(super::super::MAX_LINE / 2);
+    assert!(matches!(
+        check_codex_attachment_prompt_budget(&thread, &escaped),
+        Err(Error::NotAdmitted)
+    ));
+    assert!(matches!(
+        check_codex_attachment_prompt_budget(&thread, &"x".repeat(super::super::MAX_LINE)),
+        Err(Error::NotAdmitted)
+    ));
+    Ok(())
+}
+
+#[test]
+fn accepted_attachment_budget_fits_both_native_shapes() -> TestResult {
+    use chapchoo_domain::{
+        ATTACHMENT_CONTEXT_CLOSE, ATTACHMENT_CONTEXT_OPEN, MAX_NATIVE_INPUT_FRAME_BYTES,
+        MAX_STAGED_ATTACHMENT_PATH_BYTES, check_attachment_input_budget,
+    };
+    let thread = NativeConversationId::parse("\\".repeat(512))?;
+    let label = "<".repeat(1024);
+    let path = "/".to_owned() + &"<".repeat(MAX_STAGED_ATTACHMENT_PATH_BYTES - 1);
+    let body = "x".repeat(MAX_NATIVE_INPUT_FRAME_BYTES - 45_000);
+    check_attachment_input_budget(&body, [label.as_str()])?;
+    let member = serde_json::to_string(&json!({"display_name": label, "path": path}))?
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e");
+    let prompt = format!("{body}{ATTACHMENT_CONTEXT_OPEN}{member}{ATTACHMENT_CONTEXT_CLOSE}");
+    check_codex_attachment_prompt_budget(&thread, &prompt)?;
+    Ok(())
+}
+
+#[test]
 fn stop_and_matched_terminals_share_the_capture_ordering_fence() -> TestResult {
     use crate::runtime::{NativeForeground, NativeTextTarget, observations::Observations};
 

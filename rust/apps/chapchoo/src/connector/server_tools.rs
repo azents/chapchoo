@@ -1,5 +1,7 @@
 //! Native-owner-local MCP. Credentials stay in Connector memory; HTTP access
 //! never grants server authority independently of the current component route.
+mod attachment;
+pub(super) use attachment::AgentFiles;
 mod external;
 mod handler;
 mod http;
@@ -138,6 +140,7 @@ struct State {
     observed: Notify,
     catalog: rmcp::model::ListToolsResult,
     external: Option<external::Registration>,
+    agent_files: Option<AgentFiles>,
     uncertain_effects: std::sync::atomic::AtomicBool,
 }
 impl State {
@@ -172,6 +175,7 @@ impl State {
             observed: Notify::new(),
             catalog,
             external,
+            agent_files: None,
             uncertain_effects: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -220,7 +224,7 @@ impl Relay {
         ordering: Arc<ordering::Owner>,
         prepared: &PreparedExternal,
     ) -> Result<Self, AppError> {
-        let mut relay = Self::start_builtin(route, recipient, ordering).await?;
+        let mut relay = Self::start_builtin(route, recipient, ordering, None).await?;
         relay.install_optional(prepared);
         Ok(relay)
     }
@@ -228,13 +232,15 @@ impl Relay {
         route: CurrentRoute,
         recipient: Recipient,
         ordering: Arc<ordering::Owner>,
+        agent_files: Option<AgentFiles>,
     ) -> Result<Self, AppError> {
-        let catalog = rpc::catalog(&route, &recipient).await?;
+        let (catalog, backend_supports_files) =
+            rpc::catalog(&route.snapshot()?, &recipient).await?;
         handler::validate_catalog(&catalog)?;
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let address = listener.local_addr()?;
         let stop = CancellationToken::new();
-        let state = Arc::new(State::new(
+        let mut state = State::new(
             route,
             recipient,
             ordering,
@@ -242,7 +248,9 @@ impl Relay {
             stop.clone(),
             catalog,
             None,
-        ));
+        );
+        state.agent_files = agent_files.filter(|_| backend_supports_files);
+        let state = Arc::new(state);
         let applied = Arc::new(Mutex::new(None));
         let builtin = http::Endpoint::new(address, state.clone());
         let optional_routes = Arc::new(OnceLock::new());

@@ -68,6 +68,69 @@ export const containerInput: ChatInput = {
     renderedAt: 1,
   },
 };
+export const attachmentContainerInput: ChatInput = {
+  ...containerInput,
+  initialConversation: {
+    ...containerInput.initialConversation,
+    header: {
+      ...containerInput.initialConversation.header,
+      attachmentUploadAvailable: true,
+    },
+    inputs: [
+      {
+        id: "retained-input",
+        requestId: "retained-request",
+        conversationId: "conversation",
+        acceptedAt: 2n,
+        observation: "accepted",
+        attachments: [
+          {
+            id: "retained-file",
+            displayName: "waiting.gif",
+            hasSavedPreview: true,
+          },
+        ],
+      },
+    ],
+  },
+  initialMessages: {
+    ...containerInput.initialMessages,
+    through: 1n,
+    messages: [
+      {
+        id: "shared-message",
+        role: "agent",
+        order: 1n,
+        receivedAt: 1n,
+        text: "Fixture file return",
+        attachments: [
+          {
+            id: "shared-file",
+            displayName: "report.bin",
+            hasSavedPreview: false,
+          },
+        ],
+      },
+    ],
+  },
+};
+export const firstAttachmentContainerInput: ChatInput = {
+  ...attachmentContainerInput,
+  initialConversation: {
+    ...attachmentContainerInput.initialConversation,
+    header: {
+      agentId: "agent",
+      state: "notStarted",
+      foreground: "idle",
+      attachmentUploadAvailable: true,
+    },
+    inputs: [],
+  },
+  initialMessages: {
+    ...containerInput.initialMessages,
+    conversationId: void 0,
+  },
+};
 export const containerFailure: ChatInput = {
   ...containerInput,
   initialConversation: {

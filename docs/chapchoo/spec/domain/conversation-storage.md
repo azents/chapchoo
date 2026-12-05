@@ -80,7 +80,10 @@ Conversations and accepted inputs use [repository-issued identities](repository-
 with `CV` and `CO` DTO prefixes. A separate current-conversation association
 selects one initial ongoing conversation; the schema does not impose a permanent
 unique conversation on every Agent. Reading an absent current conversation
-returns absence and does not create one.
+returns absence and does not create one. An enabled, eligible Hosted upload
+without a conversation ID may select or create the owner's empty `NOT_STARTED`
+conversation under the same lock used by first Send. The upload returns that
+scope, but does not admit input, create a receipt, or wake the Computer.
 
 If connection startup has not already selected an empty conversation, first
 input admission creates the conversation and association in the same transaction
