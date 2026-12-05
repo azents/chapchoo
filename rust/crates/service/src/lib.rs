@@ -93,6 +93,9 @@ pub use chapchoo_persistence::{
     QueuedAttachmentPreparation, StagedAttachment, VerifiedAttachmentPickup,
 };
 pub use chapchoo_persistence::{McpAppliedScope, McpExecutionScope, McpPreparationScope};
+pub use chapchoo_persistence::{
+    SessionDaysEdit, SessionDaysView, SessionPolicyEdits, SessionPolicyView,
+};
 pub use computers::{ComputerPolicy, ComputersService, PreparedComponentConnection};
 pub use conversation::{
     AcceptedConversationAnswer, AcceptedConversationInput, AcceptedConversationStop,

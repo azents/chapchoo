@@ -37,6 +37,15 @@ do not extend expiry. Logout revokes the corresponding session. Reset consumes
 the intended User's recovery grant, updates its verifier and revokes all that
 User's sessions together, without returning a new session.
 
+Before session issuance or renewal the shipped backend reads one current
+installation lifetime policy. The database holds the Admin defaults; present
+`CHAPCHOO_SESSION_VALIDITY_DAYS` and `CHAPCHOO_SESSION_ABSOLUTE_DAYS` override
+only their own fields. Invalid deployment values fail configuration rather than
+falling back. The built-in defaults are 180 days of validity and no absolute
+limit. Removing an override restores the stored value on restart. The policy
+cannot extend an already-recorded absolute expiry; clearing the configured
+limit affects new sessions without removing the cap from existing ones.
+
 Correct email-code verification consumes its challenge once. An unknown email
 returns a committed registration-required outcome, not unrestricted signup.
 Wrong codes neither consume nor extend a challenge. Creating a new request

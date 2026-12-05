@@ -21,6 +21,21 @@ import type { IssuedGrant } from "@chapchoo/web-core/browser";
 
 const email = z.object({ email: z.string().min(1).max(320) }).strict();
 const revoke = z.object({ grantId: z.string().min(1).max(128) }).strict();
+const lifetimeDays = z.number().int().positive();
+const lifetimeUpdate = z
+  .object({
+    expectedRevision: z.bigint().nonnegative(),
+    validity: lifetimeDays.nullable().optional(),
+    absolute: lifetimeDays.nullable().optional(),
+  })
+  .strict();
+
+function lifetimeEdit(days?: number | null) {
+  if (days === void 0) {
+    return void 0;
+  }
+  return days === null ? { clear: {} } : { days: BigInt(days) };
+}
 
 function issued(value: IssuedGrant): IssuedGrant {
   if (value.grant == null || !/^[A-Za-z0-9_-]{43}$/.test(value.proof)) {
@@ -107,6 +122,38 @@ export const appRouter = router({
   }),
   computers: computersRouter,
   auth: authRouter,
+  sessionLifetimes: router({
+    read: procedure.query(({ ctx }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.installation.sessionLifetimePolicy.bind(
+              ctx.backend.installation,
+            ),
+            {},
+            token,
+          ),
+        ),
+      ),
+    ),
+    update: procedure.input(lifetimeUpdate).mutation(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.installation.updateSessionLifetimePolicy.bind(
+              ctx.backend.installation,
+            ),
+            {
+              expectedRevision: input.expectedRevision,
+              validity: lifetimeEdit(input.validity),
+              absolute: lifetimeEdit(input.absolute),
+            },
+            token,
+          ),
+        ),
+      ),
+    ),
+  }),
   attachmentLimits: router({
     read: procedure.query(({ ctx }) =>
       attempt(() =>
