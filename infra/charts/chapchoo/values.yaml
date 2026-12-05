@@ -45,6 +45,14 @@ kubernetesProvider:
   computerResources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "1", memory: 1Gi}
+chatAttachments:
+  # Storage can stay configured during a write freeze.
+  admission: false
+  endpoint: ""
+  region: ""
+  bucket: ""
+  prefix: ""
+  existingSecret: ""
 database:
   existingSecret: ""
   urlKey: postgres-url

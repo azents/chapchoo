@@ -201,6 +201,39 @@
         "resources"
       ]
     },
+    "chatAttachments": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "admission": {
+          "type": "boolean"
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^$|^https://"
+        },
+        "region": {
+          "type": "string"
+        },
+        "bucket": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "existingSecret": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "admission",
+        "endpoint",
+        "region",
+        "bucket",
+        "prefix",
+        "existingSecret"
+      ]
+    },
     "database": {
       "type": "object",
       "additionalProperties": false,
