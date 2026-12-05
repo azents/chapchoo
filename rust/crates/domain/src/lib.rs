@@ -48,6 +48,8 @@ pub use conversation::{
     ExistingCodexPath, HarnessSupply, InvalidConversationValue, LaunchCapture,
     NativeConversationId, SnapshotId, SourcePosition,
 };
+mod attachment_limits;
+pub use attachment_limits::{AttachmentLimitExceeded, AttachmentLimits};
 pub use conversation_work::{SendAction, WorkTask, WorkTaskStatus};
 
 /// Display-safe classification of a live native observation, not a tool ID.
