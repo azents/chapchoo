@@ -362,6 +362,54 @@ test("Activity Indicator pulses only during current work", async ({ page }) => {
 });
 
 for (const width of [390, 1280]) {
+  test(`Activity Indicator fits its current content after Start at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const chip = page.locator("[data-activity-indicator]");
+    await page.goto(
+      "/iframe.html?id=chat-conversation--start-transition&viewMode=story",
+    );
+    const start = chip.getByRole("button", { name: "시작", exact: true });
+    await expect(start).toBeVisible();
+    const stoppedHeight = await chip.evaluate((node) => node.clientHeight);
+
+    await start.click();
+    await expect(start).toHaveCount(0);
+    const status = chip.getByRole("button");
+    await expect(status).toContainText("시작 중");
+    await expect
+      .poll(() =>
+        status.evaluate((button) => {
+          const body = button.parentElement;
+          const frame = button.closest("[data-activity-indicator]");
+          if (!body || !frame) {
+            throw new Error(
+              "Expected the Activity Indicator around the status",
+            );
+          }
+          const padding = getComputedStyle(body);
+          const { width, height } = button.getBoundingClientRect();
+          const contentWidth =
+            width +
+            parseFloat(padding.paddingLeft) +
+            parseFloat(padding.paddingRight);
+          const contentHeight =
+            height +
+            parseFloat(padding.paddingTop) +
+            parseFloat(padding.paddingBottom);
+          return Math.max(
+            Math.abs(frame.clientWidth - contentWidth),
+            Math.abs(frame.clientHeight - contentHeight),
+          );
+        }),
+      )
+      .toBeLessThan(1);
+    expect(await chip.evaluate((node) => node.clientHeight)).toBeLessThan(
+      stoppedHeight,
+    );
+  });
+
   test(`Activity Indicator stays centered as its label appears and clears at ${width}`, async ({
     page,
   }) => {
