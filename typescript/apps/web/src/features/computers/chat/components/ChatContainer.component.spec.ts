@@ -1,12 +1,200 @@
 import { expect, test } from "@playwright/test";
 import superjson from "superjson";
 import {
+  attachmentContainerInput,
   containerFailure,
   containerInput,
   containerUser,
   deferredContainerInput,
+  firstAttachmentContainerInput,
 } from "./chatContainerFixture";
 import type { Route } from "@playwright/test";
+
+for (const first of [false, true]) {
+  test(`Chat selects files, uploads once in order, and recovers the ${first ? "first" : "existing"} conversation Send`, async ({
+    page,
+  }) => {
+    const input = first
+      ? firstAttachmentContainerInput
+      : attachmentContainerInput;
+    const selected: string[] = [];
+    const originals: string[] = [];
+    let retainedPreview = false;
+    let submitted: unknown;
+    let requestId: string | null = null;
+    let admitted = false;
+    let sends = 0;
+    await page.route("**/api/chat-attachments/upload?**", async (route) => {
+      const url = new URL(route.request().url());
+      const name = url.searchParams.get("displayName") ?? "";
+      expect(route.request().method()).toBe("POST");
+      expect(url.searchParams.get("conversationId")).toBe(
+        first && selected.length === 0 ? null : "conversation",
+      );
+      selected.push(name);
+      await route.fulfill({
+        status: 201,
+        json: {
+          uploadId: `uploaded-${selected.length}`,
+          conversationId: "conversation",
+        },
+      });
+    });
+    await page.route("**/api/chat-attachments/preview?**", async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      expect(Object.fromEntries(query)).toEqual({
+        agentId: "agent",
+        conversationId: "conversation",
+        inputId: "retained-input",
+        attachmentId: "retained-file",
+      });
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+W1gAAAABJRU5ErkJggg==",
+          "base64",
+        ),
+      });
+      retainedPreview = true;
+    });
+    await page.route("**/api/chat-attachments/original?**", async (route) => {
+      const method = route.request().method();
+      originals.push(method);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/octet-stream",
+        headers: { "Content-Disposition": 'attachment; filename="report.bin"' },
+        body: method === "HEAD" ? "" : "fixture bytes",
+      });
+    });
+    await page.route("**/api/trpc/**", async (route) => {
+      const method = new URL(route.request().url()).pathname.split("/").at(-1);
+      let value: unknown;
+      switch (method) {
+        case "auth.identity":
+          value = containerUser;
+          break;
+        case "computers.get":
+          if (input.initial.type !== "detail") {
+            throw new Error("Fixture requires Agent detail");
+          }
+          value = input.initial.agent;
+          break;
+        case "conversations.region":
+        case "conversations.activity":
+          value = input.initialConversation;
+          break;
+        case "conversations.messages":
+          value = input.initialMessages;
+          break;
+        case "conversations.model":
+          value = {};
+          break;
+        case "conversations.send":
+          sends++;
+          submitted = route.request().postDataJSON();
+          requestId = (submitted as { json: { requestId: string } }).json
+            .requestId;
+          await route.abort("failed");
+          return;
+        case "conversations.inputAcceptance":
+          expect(await route.request().postDataJSON()).toMatchObject({
+            json: {
+              requestId,
+              agentId: "agent",
+              conversationId: "conversation",
+            },
+          });
+          value = admitted
+            ? { id: "submitted", requestId, conversationId: "conversation" }
+            : null;
+          break;
+        default:
+          throw new Error(
+            `Unexpected attachment fixture request: ${method ?? "missing"}`,
+          );
+      }
+      await route.fulfill({
+        json: { result: { data: superjson.serialize(value) } },
+      });
+    });
+    await page.goto(
+      `/iframe.html?id=chat-container-transport--${first ? "first-attachments" : "attachments"}&viewMode=story`,
+    );
+    if (!first) {
+      await page
+        .getByRole("button", { name: "waiting.gif", exact: true })
+        .click();
+      const pending = page.getByRole("dialog", { name: "waiting.gif" });
+      await expect(pending).toBeVisible();
+      await expect.poll(() => retainedPreview).toBe(true);
+      await expect(
+        pending.getByRole("button", { name: "Open original" }),
+      ).toHaveCount(0);
+      expect(originals).toEqual([]);
+      await page.keyboard.press("Escape");
+      await page
+        .getByRole("button", { name: "report.bin", exact: true })
+        .click();
+      const download = page.getByRole("link", {
+        name: "Download",
+        exact: true,
+      });
+      await expect(download).toBeVisible();
+      expect(originals).toEqual(["HEAD"]);
+      const downloaded = page.waitForEvent("download");
+      await download.click();
+      expect((await downloaded).suggestedFilename()).toBe("report.bin");
+      expect(originals).toEqual(["HEAD", "GET"]);
+      await page.keyboard.press("Escape");
+    }
+    const chooser = page.waitForEvent("filechooser");
+    await page
+      .getByRole("button", { name: "Attach files", exact: true })
+      .click();
+    await (
+      await chooser
+    ).setFiles([
+      {
+        name: "first.bin",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from("first"),
+      },
+      {
+        name: "second.bin",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from("second"),
+      },
+    ]);
+    await expect(page.getByText("second.bin", { exact: true })).toBeVisible();
+    expect(selected).toEqual([]);
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Use both files");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect
+      .poll(() => submitted)
+      .toMatchObject({
+        json: {
+          conversationId: "conversation",
+          text: "Use both files",
+          uploadIds: ["uploaded-1", "uploaded-2"],
+        },
+      });
+    expect(selected).toEqual(["first.bin", "second.bin"]);
+    await expect(
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeDisabled();
+    admitted = true;
+    await expect(
+      page.getByRole("textbox", { name: "Message", exact: true }),
+    ).toHaveText("");
+    await expect(page.getByText("second.bin", { exact: true })).toHaveCount(0);
+    expect(sends).toBe(1);
+    expect(selected).toEqual(["first.bin", "second.bin"]);
+  });
+}
 
 test("permissions can be saved independently of model discovery", async ({
   page,

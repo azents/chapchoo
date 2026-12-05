@@ -1,5 +1,6 @@
 //! Per-call authenticated gRPC boundary over application services.
 mod adapters;
+mod attachment_original;
 mod attachment_publication_client;
 mod attachment_staging;
 mod attachment_transfer;

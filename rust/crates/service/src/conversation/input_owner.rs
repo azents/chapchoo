@@ -84,6 +84,7 @@ pub struct ConversationInputStatus {
 pub struct ConversationInputService {
     store: Store,
     attachment_retry: Option<AttachmentRetryVerifier>,
+    hosted_attachments: Option<bool>,
     work: Arc<InputWork>,
     consumer: Arc<super::input_consumer::Consumer>,
     dispatcher: Arc<super::input_dispatcher::Dispatcher>,
@@ -122,6 +123,7 @@ impl ConversationInputService {
         Ok(Self {
             store,
             attachment_retry: None,
+            hosted_attachments: None,
             work,
             consumer,
             dispatcher,
@@ -130,6 +132,10 @@ impl ConversationInputService {
     /// Unconfigured services retain the existing text-only Retry guard.
     pub fn with_attachment_retry(mut self, verifier: AttachmentRetryVerifier) -> Self {
         self.attachment_retry = Some(verifier);
+        self
+    }
+    pub fn with_hosted_attachment_admission(mut self, enabled: bool) -> Self {
+        self.hosted_attachments = Some(enabled);
         self
     }
     /// Capacity and task ownership precede database acceptance. The response
@@ -183,6 +189,7 @@ impl ConversationInputService {
     ) -> Result<ConversationInputAcceptance, ServiceError> {
         let store = self.store.clone();
         let attachment_retry = self.attachment_retry.clone();
+        let hosted_attachments = self.hosted_attachments;
         self.consumer.check()?;
         self.work
             .run(bytes, move |owner, sender| async move {
@@ -196,17 +203,25 @@ impl ConversationInputService {
                         }
                         Submission::Attached(value, uploads) => {
                             store
-                                .admit_conversation_input_with_uploads(
+                                .admit_qualified_conversation_input(
                                     &actor,
                                     value,
                                     uploads,
                                     clock.now()?,
+                                    hosted_attachments,
                                 )
                                 .await?
                         }
                         Submission::Retry(value) => {
-                            admit_retry(&store, attachment_retry.as_ref(), &actor, value, clock)
-                                .await?
+                            admit_retry(
+                                &store,
+                                attachment_retry.as_ref(),
+                                &actor,
+                                value,
+                                clock,
+                                hosted_attachments,
+                            )
+                            .await?
                         }
                     })
                 }
@@ -325,6 +340,7 @@ async fn admit_retry(
     actor: &SecretDigest,
     draft: &RetryConversationInput,
     clock: AcceptanceTime,
+    hosted_attachments: Option<bool>,
 ) -> Result<ConversationInputAdmission, ServiceError> {
     let Some(verifier) = verifier else {
         return Ok(store
@@ -339,6 +355,14 @@ async fn admit_retry(
             .retry_failed_conversation_input(actor, draft, clock.now()?)
             .await?),
         AttachmentRetryDisposition::Verify(plan) => {
+            if let Some(enabled) = hosted_attachments
+                && (!enabled
+                    || !store
+                        .hosted_chat_attachment_target(actor, &draft.agent_id)
+                        .await?)
+            {
+                return Err(ServiceError::domain(crate::DomainReason::InvalidTransition));
+            }
             let measured = match verifier.verify(&plan).await {
                 Ok(measured) => measured,
                 Err(error) => {

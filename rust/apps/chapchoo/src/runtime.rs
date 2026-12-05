@@ -402,7 +402,7 @@ async fn start_backends(
         let processor = chapchoo_rpc::ConversationControlProcessor::new(
             app.clone(),
             conversation_core.clone(),
-            delivery,
+            delivery.clone(),
             admission.clone(),
         );
         let processor = Arc::new(match &attachments {
@@ -435,7 +435,9 @@ async fn start_backends(
             admission.clone(),
         );
         let services = match &attachments {
-            Some(attachments) => attachments.conversations(services, admission.clone()),
+            Some(attachments) => {
+                attachments.conversations(services, admission.clone(), app.clone(), delivery)
+            }
             None => services,
         };
         let owned = services.clone();

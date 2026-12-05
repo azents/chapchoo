@@ -12,9 +12,9 @@ use aws_sdk_s3::{
 };
 use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
-    ChatObjectNamespace, ChatUploadScope, ConnectorSource, FinalizedPendingUpload,
-    PendingAttachment, PendingS3Write, PendingS3WriteOwner, PreparedAgentAttachmentSend,
-    ReservedPendingUpload, Store, StoreError, VerifiedPendingBytes,
+    ChatObjectNamespace, ChatPreviewScope, ChatUploadScope, ConnectorSource,
+    FinalizedPendingUpload, PendingAttachment, PendingS3Write, PendingS3WriteOwner,
+    PreparedAgentAttachmentSend, ReservedPendingUpload, Store, StoreError, VerifiedPendingBytes,
 };
 use settled_upload::SettledPendingWrite;
 use sha2::{Digest, Sha256};
@@ -207,6 +207,41 @@ impl S3ChatUploads {
 
     pub(super) fn metadata(&self) -> &Store {
         &self.metadata
+    }
+
+    /// The maximum PNG payload produced by the bounded preview encoder.
+    pub const PREVIEW_BYTE_LIMIT: usize = 640 * 1024;
+
+    pub async fn read_preview(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatPreviewScope<'_>,
+    ) -> Result<Vec<u8>, S3UploadError> {
+        let stored = self.metadata.chat_preview(actor, scope).await?;
+        if stored.size_bytes > Self::PREVIEW_BYTE_LIMIT as u64 {
+            return Err(S3UploadError::Verification);
+        }
+        let key = self.storage_key(ChatObjectNamespace::Preview, &stored.object_key);
+        let source = self
+            .open_representation(&key, stored.version_id.as_deref(), stored.size_bytes, true)
+            .await;
+        if matches!(&source, Err(S3UploadError::Missing))
+            && self.metadata.chat_preview(actor, scope).await? != stored
+        {
+            return Err(S3UploadError::Verification);
+        }
+        let mut source = source?.take(stored.size_bytes + 1);
+        let mut png = Vec::new();
+        source.read_to_end(&mut png).await?;
+        let observed: [u8; 32] = Sha256::digest(&png).into();
+        if png.len() as u64 != stored.size_bytes
+            || observed != stored.sha256
+            || !png.starts_with(b"\x89PNG\r\n\x1a\n")
+            || self.metadata.chat_preview(actor, scope).await? != stored
+        {
+            return Err(S3UploadError::Verification);
+        }
+        Ok(png)
     }
 
     pub(super) async fn open_pending(

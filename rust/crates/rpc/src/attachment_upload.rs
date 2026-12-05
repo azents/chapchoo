@@ -1,13 +1,16 @@
 //! Private bounded binary ingress, never a Send or a Computer operation.
-use crate::{ingress::actor, status::status};
+use crate::{
+    ingress::actor,
+    status::{DOMAIN_REASON_METADATA, status},
+};
 use chapchoo_protocol::conversations::{
     self as wire,
     chat_attachment_upload_server::{ChatAttachmentUpload, ChatAttachmentUploadServer},
     chat_upload_frame::Part,
 };
 use chapchoo_service::{
-    AttachmentByteStore, AttachmentUploadError, ChatUploadScope, FilesystemUploadError,
-    S3UploadError,
+    AttachmentByteStore, AttachmentUploadError, ChatPreviewScope, ChatUploadScope,
+    ConversationMessageScope, FilesystemUploadError, S3ChatUploads, S3UploadError,
 };
 use prost::bytes::Bytes;
 use std::{
@@ -35,6 +38,8 @@ pub struct ChatAttachmentUploadServices {
     admission: Arc<AtomicBool>,
     sessions: Arc<Semaphore>,
     deadline: Duration,
+    originals: Option<crate::attachment_original::OriginalReader>,
+    hosted: Option<(bool, Arc<chapchoo_service::ComputersService>)>,
 }
 impl ChatAttachmentUploadServices {
     pub fn new(
@@ -48,17 +53,116 @@ impl ChatAttachmentUploadServices {
             admission,
             sessions: Arc::new(Semaphore::new(sessions.get())),
             deadline,
+            originals: None,
+            hosted: None,
         }
+    }
+    pub fn with_hosted_admission(
+        mut self,
+        enabled: bool,
+        computers: Arc<chapchoo_service::ComputersService>,
+    ) -> Self {
+        self.hosted = Some((enabled, computers));
+        self
+    }
+    pub(crate) async fn upload_available(
+        &self,
+        actor: &chapchoo_service::SecretDigest,
+        agent_id: &str,
+    ) -> Result<bool, Status> {
+        match &self.hosted {
+            Some((true, service)) => service
+                .hosted_chat_attachment_target(actor, agent_id)
+                .await
+                .map_err(status),
+            Some((false, _)) => Ok(false),
+            None => Ok(true),
+        }
+    }
+    pub fn with_originals(
+        mut self,
+        computers: Arc<chapchoo_service::ComputersService>,
+        delivery: crate::PeerDelivery,
+    ) -> Self {
+        self.originals = Some(crate::attachment_original::OriginalReader::new(
+            computers, delivery,
+        ));
+        self
     }
     pub fn server(&self) -> ChatAttachmentUploadServer<Self> {
         ChatAttachmentUploadServer::new(self.clone())
             .max_decoding_message_size(MAX_MESSAGE)
-            .max_encoding_message_size(MAX_MESSAGE)
+            .max_encoding_message_size(S3ChatUploads::PREVIEW_BYTE_LIMIT + MAX_MESSAGE)
     }
 }
 
 #[tonic::async_trait]
 impl ChatAttachmentUpload for ChatAttachmentUploadServices {
+    type ReadOriginalStream = crate::attachment_original::OriginalStream;
+
+    async fn read_original(
+        &self,
+        request: Request<wire::ChatOriginalRequest>,
+    ) -> Result<Response<Self::ReadOriginalStream>, Status> {
+        let credential = actor(&request)?;
+        let originals = self
+            .originals
+            .as_ref()
+            .ok_or_else(|| Status::unimplemented("Original reads are unavailable"))?;
+        originals
+            .start(credential, request.into_inner())
+            .await
+            .map(Response::new)
+    }
+
+    async fn read_preview(
+        &self,
+        request: Request<wire::ChatPreviewRequest>,
+    ) -> Result<Response<wire::ChatPreview>, Status> {
+        let credential = actor(&request)?;
+        let query = request.into_inner();
+        let scope = query
+            .scope
+            .ok_or_else(|| Status::invalid_argument("Message scope is required"))?;
+        let AttachmentByteStore::S3(store) = &self.bytes else {
+            return Err(Status::unimplemented("Preview storage is unavailable"));
+        };
+        let _permit = self
+            .sessions
+            .try_acquire()
+            .map_err(|_| Status::resource_exhausted("Attachment reader is busy"))?;
+        let png = timeout(
+            self.deadline,
+            store.read_preview(
+                &credential,
+                &ChatPreviewScope {
+                    conversation: ConversationMessageScope {
+                        agent_id: &scope.agent_id,
+                        conversation_id: &scope.conversation_id,
+                    },
+                    attachment_id: &query.attachment_id,
+                    message_id: query.message_id.as_deref(),
+                    input_id: query.input_id.as_deref(),
+                },
+            ),
+        )
+        .await
+        .map_err(|_| Status::deadline_exceeded("Preview read timed out"))?;
+        let response = match png {
+            Ok(png) => wire::ChatPreview {
+                png,
+                confirmed_missing: None,
+            },
+            Err(S3UploadError::Missing) => wire::ChatPreview {
+                confirmed_missing: Some(true),
+                ..Default::default()
+            },
+            Err(S3UploadError::Metadata(error)) => return Err(status(error.into())),
+            Err(_) => return Err(Status::unavailable("Saved preview could not be verified")),
+        };
+        Ok(Response::new(response))
+    }
+
     async fn upload(
         &self,
         request: Request<Streaming<wire::ChatUploadFrame>>,
@@ -80,9 +184,25 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
             if !self.admission.load(Ordering::Acquire) {
                 return Err(Status::unavailable("Client admission is closed"));
             }
+            if !self.upload_available(&credential, &header.agent_id).await? {
+                return Err(Status::failed_precondition(
+                    "New attachments are unavailable for this Computer",
+                ));
+            }
+            let conversation_id = if header.conversation_id.is_empty() {
+                let Some((true, computers)) = &self.hosted else {
+                    return Err(Status::invalid_argument("Conversation scope is required"));
+                };
+                computers
+                    .ensure_chat_upload_conversation(&credential, &header.agent_id)
+                    .await
+                    .map_err(status)?
+            } else {
+                header.conversation_id
+            };
             let scope = ChatUploadScope {
                 agent_id: &header.agent_id,
-                conversation_id: &header.conversation_id,
+                conversation_id: &conversation_id,
             };
             let body = StreamReader::new(UploadFrames::new(stream));
             let result = self
@@ -98,6 +218,7 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
                 .map_err(upload_error)?;
             Ok(Response::new(wire::ChatUploadReceipt {
                 upload_id: result.upload_id,
+                conversation_id: Some(conversation_id),
             }))
         })
         .await
@@ -165,7 +286,14 @@ fn upload_error(error: AttachmentUploadError) -> Status {
         Filesystem(FilesystemUploadError::Metadata(error))
         | Hosted(S3UploadError::Metadata(error)) => status(error.into()),
         Filesystem(FilesystemUploadError::TooLarge) | Hosted(S3UploadError::TooLarge) => {
-            Status::resource_exhausted("Attachment byte limit exceeded")
+            let mut rejection = Status::resource_exhausted("Attachment byte limit exceeded");
+            rejection.metadata_mut().insert(
+                DOMAIN_REASON_METADATA,
+                tonic::metadata::MetadataValue::from_static(
+                    chapchoo_protocol::accounts::DomainReason::AttachmentFileBytes.as_str_name(),
+                ),
+            );
+            rejection
         }
         Filesystem(FilesystemUploadError::Busy) | Hosted(S3UploadError::Busy) => {
             Status::resource_exhausted("Attachment storage is busy")

@@ -351,6 +351,15 @@ pub(super) async fn list(
                     accepted_at: value.reference.accepted_at,
                 })),
                 total_bytes: value.bytes,
+                attachments: value
+                    .attachments
+                    .into_iter()
+                    .map(|attachment| wire::MessageAttachment {
+                        id: attachment.id,
+                        display_name: attachment.display_name,
+                        has_saved_preview: attachment.has_saved_preview,
+                    })
+                    .collect(),
             })
             .collect(),
     }))

@@ -331,6 +331,7 @@ mod tests {
             execution_id: "e".repeat(128),
             ready: true,
             admitted: Some(true),
+            shared_original: None,
             staged_attachments: Some(control::StagedAttachmentSet {
                 originals_qualified: true,
                 stage_call_id: "s".repeat(128),

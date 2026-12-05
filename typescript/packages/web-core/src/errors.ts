@@ -47,6 +47,9 @@ function recognizedReason(value: string): WireReason | null {
     case "DOMAIN_REASON_HANDLE_CONFLICT":
     case "DOMAIN_REASON_MAIL_UNAVAILABLE":
     case "DOMAIN_REASON_CAPACITY_EXHAUSTED":
+    case "DOMAIN_REASON_ATTACHMENT_FILE_BYTES":
+    case "DOMAIN_REASON_ATTACHMENT_MESSAGE_BYTES":
+    case "DOMAIN_REASON_ATTACHMENT_COUNT":
     case "DOMAIN_REASON_INTERNAL":
       return value;
     default:

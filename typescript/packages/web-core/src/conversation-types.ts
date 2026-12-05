@@ -180,6 +180,7 @@ export interface ConversationHeader {
   foreground: "unavailable" | "idle" | "working" | "requiresAction";
   progress?: ChatProgress;
   waitingForInput?: boolean;
+  attachmentUploadAvailable?: boolean;
   workId?: string;
   work?: ConversationWorkSummary;
   appliedSupply?: HarnessSupplyChoice;
@@ -252,6 +253,7 @@ export interface RetainedInputView {
   conversationId: string;
   acceptedAt: bigint;
   text?: string;
+  attachments?: { id: string; displayName: string; hasSavedPreview: boolean }[];
   observation: InputObservation;
   preparation?: InputPreparation;
   insertedNativeMessageId?: string;

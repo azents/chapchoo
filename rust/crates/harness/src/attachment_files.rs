@@ -151,6 +151,17 @@ impl OpenAttachmentFile {
         Ok(bytes)
     }
 
+    pub fn read_chunk(&self, offset: u64, length: usize) -> io::Result<Vec<u8>> {
+        if length > 32 * 1024 || offset.saturating_add(length as u64) > self.initial.len() {
+            return Err(over_budget());
+        }
+        self.check_unchanged()?;
+        let mut bytes = vec![0; length];
+        self.file.read_exact_at(&mut bytes, offset)?;
+        self.check_unchanged()?;
+        Ok(bytes)
+    }
+
     /// This checks one live operation, never serialized inode identity. A
     /// second descriptor is used only as location evidence, never as a source.
     pub fn check_unchanged(&self) -> io::Result<()> {

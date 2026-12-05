@@ -193,6 +193,20 @@ impl Store {
         upload_ids: &[String],
         now: i64,
     ) -> Result<ConversationInputAdmission, StoreError> {
+        self.admit_qualified_conversation_input(actor, draft, upload_ids, now, None)
+            .await
+    }
+
+    /// Hosted admission checks the saved allocation after exact recovery, not
+    /// the presence of a live Connector.
+    pub async fn admit_qualified_conversation_input(
+        &self,
+        actor: &SecretDigest,
+        draft: &AcceptConversationInput,
+        upload_ids: &[String],
+        now: i64,
+        hosted_enabled: Option<bool>,
+    ) -> Result<ConversationInputAdmission, StoreError> {
         request_id(&draft.request_id)?;
         let agent = EntityId::from_dto(EntityKind::Agent, &draft.agent_id)?;
         let expected = draft
@@ -282,6 +296,21 @@ impl Store {
                     return Err(StoreError::Conflict);
                 }
                 return Ok(ConversationInputAdmission::Existing(retained));
+            }
+            if !uploads.is_empty() {
+                match hosted_enabled {
+                    Some(false) => return Err(StoreError::InvalidTransition),
+                    Some(true)
+                        if !super::attachment_original::hosted_target!(
+                            connection,
+                            dialect,
+                            owner.computer_id
+                        ) =>
+                    {
+                        return Err(StoreError::InvalidTransition);
+                    }
+                    _ => {}
+                }
             }
             let source = row.source()?;
             let joins_startup = if draft.target.matches(&source)

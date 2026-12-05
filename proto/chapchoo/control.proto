@@ -330,6 +330,23 @@ message ForwardStagedAttachments {
   StageInputAttachments stage = 1;
   string stage_call_id = 2;
 }
+// Only the authorized peer resolves the location. Never trust an incoming path.
+message ReadSharedOriginal {
+  chapchoo.conversations.ChatOriginalRequest scope = 1;
+  string read_id = 2;
+  uint64 offset = 3;
+  OriginalLocation location = 4;
+}
+message OriginalLocation {
+  string path = 1;
+  string identity_kind = 2;
+  bytes volume_identity = 3;
+  bytes file_identity = 4;
+}
+message ReadSharedOriginalResult {
+  bool missing = 1;
+  chapchoo.conversations.ChatOriginalChunk chunk = 2;
+}
 message ConnectorCommand {
   CallIdentity identity = 1;
   ComputerContext computer = 2;
@@ -343,6 +360,7 @@ message ConnectorCommand {
     StageInputAttachments stage_attachments = 9;
     ObserveStagedAttachments observe_staged_attachments = 10;
     ForwardStagedAttachments forward_staged_attachments = 11;
+    ReadSharedOriginal read_shared_original = 12;
   }
 }
 enum CommandOutcome {
@@ -368,6 +386,7 @@ message ConnectorResult {
   bool ready = 3;
   optional bool admitted = 4;
   StagedAttachmentSet staged_attachments = 5;
+  ReadSharedOriginalResult shared_original = 6;
 }
 message ProviderFrame {
   oneof payload {

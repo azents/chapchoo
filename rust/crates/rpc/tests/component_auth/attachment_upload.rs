@@ -128,17 +128,21 @@ pub(super) async fn exercise(
     .chain((0..33).map(|_| Part::Content(vec![0; 32 * 1024])))
     .chain(std::iter::once(Part::Complete(())))
     .map(|part| ChatUploadFrame { part: Some(part) });
+    let rejection = client
+        .upload(authenticated(
+            tokio_stream::iter(oversized),
+            context.user_key,
+        )?)
+        .await
+        .err()
+        .ok_or("Oversized upload succeeded")?;
+    assert_eq!(rejection.code(), Code::ResourceExhausted);
     assert_eq!(
-        client
-            .upload(authenticated(
-                tokio_stream::iter(oversized),
-                context.user_key
-            )?)
-            .await
-            .err()
-            .ok_or("Oversized upload succeeded")?
-            .code(),
-        Code::ResourceExhausted,
+        rejection
+            .metadata()
+            .get("chapchoo-domain-reason")
+            .and_then(|value| value.to_str().ok()),
+        Some("DOMAIN_REASON_ATTACHMENT_FILE_BYTES"),
     );
     let receipt = client
         .upload(authenticated(

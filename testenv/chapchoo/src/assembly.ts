@@ -235,6 +235,7 @@ export class Assembly {
       ...(this.attachmentStorage
         ? {
             SSL_CERT_FILE: this.attachmentStorage.caBundle,
+            CHAPCHOO_ATTACHMENT_ADMISSION: "true",
             CHAPCHOO_ATTACHMENT_S3_ENDPOINT: this.attachmentStorage.endpoint,
             CHAPCHOO_ATTACHMENT_S3_REGION: "us-east-1",
             CHAPCHOO_ATTACHMENT_S3_BUCKET: "chapchoo-attachment-fixture",

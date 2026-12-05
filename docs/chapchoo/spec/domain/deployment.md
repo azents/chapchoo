@@ -101,6 +101,25 @@ retrieve it privately after bootstrap for the first Admin setup; DB consumption
 still prevents reinitialization. Live bootstrap/API authorization and deployment
 remain separately unexecuted until publication and activation approval.
 
+## Hosted Chat attachment storage
+
+`chatAttachments` configures a private S3 endpoint for Client and Control.
+Provide a TLS endpoint, region, bucket, optional prefix, and an existing
+Secret containing `access-key-id`, `secret-access-key` and, when applicable,
+`session-token`. Do not place credential values in Helm values. Keep
+`chatAttachments.admission` false until the cooperating Web, backend, worker
+and supported Docker saved-volume execution are qualified together. With
+storage still configured, disabling admission is a write freeze for new
+attachments, not shutdown of reads, pickup, settlement, or retirement.
+
+Do not change the store, bucket, or prefix once attachment ownership exists.
+Copying keys is not a cutover: destination object versions may differ. A
+future cutover must fence ownership changes and all storage workers, settle
+every issued mutation, verify each live representation by length and digest,
+and commit the verified source-to-destination version mapping before any
+reader or worker uses the destination. Do not run otherwise. Same-location
+credential rotation does not change representation identity.
+
 ## Connections
 
 - [Linux artifacts and image assembly](account-delivery.md) — Build owners produce deployment-neutral inputs; packaging validates and assembles those exact artifacts without rebuilding them.

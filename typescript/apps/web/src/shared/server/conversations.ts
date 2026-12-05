@@ -274,6 +274,7 @@ export const conversationsRouter = router({
           conversationId: id.optional(),
           snapshotId: z.string().max(512).optional(),
           requestId: id,
+          uploadIds: z.array(id).min(1).max(16).optional(),
           text: z
             .string()
             .refine((text) => Boolean(text.trim()) && !text.includes("\0")),
@@ -290,6 +291,18 @@ export const conversationsRouter = router({
         ),
       ),
     ),
+  inputAcceptance: procedure.input(operation).query(({ ctx, input }) =>
+    attempt(() =>
+      ctx.session.authenticated(async (token) => {
+        const result = await call(
+          ctx.backend.conversations.inputResult.bind(ctx.backend.conversations),
+          input,
+          token,
+        );
+        return result.acceptance ?? null;
+      }),
+    ),
+  ),
   deleteInput: procedure
     .input(
       z

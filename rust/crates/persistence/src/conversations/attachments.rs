@@ -204,7 +204,7 @@ pub(super) struct EligibleUpload {
     pub(super) display_name: String,
 }
 
-const UNBOUND_UPLOAD_LIFETIME_MS: i64 = 24 * 60 * 60 * 1000;
+pub(super) const UNBOUND_UPLOAD_LIFETIME_MS: i64 = 24 * 60 * 60 * 1000;
 const RETIREMENT_BACKOFF_MS: i64 = 30 * 1000;
 
 pub(super) fn parse_uploads(upload_ids: &[String]) -> Result<Vec<EntityId>, StoreError> {

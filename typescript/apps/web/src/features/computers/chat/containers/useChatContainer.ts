@@ -8,9 +8,13 @@ import {
 } from "@chapchoo/web-core/conversation-form";
 import { useDisplay } from "@chapchoo/web-core/display-context";
 import { useLocale } from "next-intl";
-import { createElement, useContext, useRef, useState } from "react";
+import { createElement, useContext, useEffect, useRef, useState } from "react";
 import { trpc } from "@/shared/rpc/client";
-import { requestCode, requestError } from "@/shared/rpc/request-error";
+import {
+  requestCode,
+  requestError,
+  requestReason,
+} from "@/shared/rpc/request-error";
 import { useAgentsContainer } from "../../containers/useAgentsContainer";
 import { chatStatus, chatThinking } from "../chatStatus";
 import {
@@ -36,6 +40,7 @@ import { useMessageReader } from "./useMessageReader";
 import { useSupplyContainer } from "./useSupplyContainer";
 import type {
   AnswerRequestError,
+  ChatFileError,
   ChatInput,
   ChatProps,
   ChatSettingsPage,
@@ -106,6 +111,25 @@ export function useChatContainer(props: ChatInput): ChatProps {
     error?: RequestError;
   } | null>(null);
   const inputBusy = useRef(false);
+  const [fileDraft, setFileDraft] = useState<{ key: string; files: File[] }>({
+    key: "",
+    files: [],
+  });
+  const [uploading, setUploading] = useState(false);
+  const [fileError, setFileError] = useState<{
+    key: string;
+    error: ChatFileError;
+  } | null>(null);
+  const [unsettled, setUnsettled] = useState<{
+    agentId: string;
+    conversationId: string;
+    requestId: string;
+    text: string;
+    snapshotId?: string;
+    uploadIds: readonly string[];
+    files: File[];
+    fileKey: string;
+  } | null>(null);
   const deletionBusy = useRef(false);
   const [inputActions, setInputActions] = useState<
     Partial<Record<string, RetainedInputAction>>
@@ -134,6 +158,40 @@ export function useChatContainer(props: ChatInput): ChatProps {
     props.initialReadErrors?.activity,
   );
   const region = reader.region;
+  const fileKey = `${agent.id}:${region.header.conversationId ?? ""}`;
+  const files =
+    fileDraft.key === fileKey || fileDraft.key === `${agent.id}:`
+      ? fileDraft.files
+      : [];
+  const exactInput = trpc.conversations.inputAcceptance.useQuery(
+    {
+      agentId: unsettled?.agentId ?? agent.id,
+      conversationId: unsettled?.conversationId ?? "unselected",
+      requestId: unsettled?.requestId ?? "unselected",
+    },
+    {
+      enabled: unsettled != null,
+      refetchInterval: unsettled ? 1500 : false,
+      retry: false,
+    },
+  );
+  useEffect(() => {
+    if (
+      !unsettled ||
+      exactInput.data?.requestId !== unsettled.requestId ||
+      exactInput.data.conversationId !== unsettled.conversationId
+    ) {
+      return;
+    }
+    setInput((current) => (current === unsettled.text ? "" : current));
+    setFileDraft((current) =>
+      current.key === unsettled.fileKey && current.files === unsettled.files
+        ? { key: unsettled.fileKey, files: [] }
+        : current,
+    );
+    setInputError(void 0);
+    setUnsettled(null);
+  }, [unsettled, exactInput.data]);
   const stopTarget = JSON.stringify([
     region.header.conversationId,
     region.header.native?.snapshotId,
@@ -287,11 +345,12 @@ export function useChatContainer(props: ChatInput): ChatProps {
   }
   async function send(): Promise<void> {
     const text = input;
-    if (!writable || inputBusy.current || !text.trim()) {
+    if (!writable || inputBusy.current || unsettled || !text.trim()) {
       return;
     }
     inputBusy.current = true;
     setInputError(void 0);
+    setFileError(null);
     const requestId = crypto.randomUUID();
     const target = {
       agentId: agent.id,
@@ -300,18 +359,124 @@ export function useChatContainer(props: ChatInput): ChatProps {
       requestId,
       text,
     };
+    let uploadIds: string[] | null = null;
     try {
-      await sendMutation.mutateAsync(target);
+      if (files.length > 0) {
+        setUploading(true);
+        try {
+          uploadIds = [];
+          for (const file of files) {
+            const query = new URLSearchParams({
+              agentId: target.agentId,
+              displayName: file.name,
+              declaredBytes: String(file.size),
+            });
+            if (target.conversationId) {
+              query.set("conversationId", target.conversationId);
+            }
+            const response = await fetch(
+              `${product.basePath}/api/chat-attachments/upload?${query}`,
+              {
+                method: "POST",
+                credentials: "same-origin",
+                body: file,
+                signal: AbortSignal.timeout(120_000),
+              },
+            );
+            if (!response.ok) {
+              const failure: unknown =
+                response.status === 413
+                  ? await response.json().catch(() => null)
+                  : null;
+              const tooLarge =
+                failure !== null &&
+                typeof failure === "object" &&
+                "reason" in failure &&
+                failure.reason === "DOMAIN_REASON_ATTACHMENT_FILE_BYTES";
+              setFileError({
+                key: fileDraft.key,
+                error: tooLarge ? "fileBytes" : "upload",
+              });
+              return;
+            }
+            const value: unknown = await response.json();
+            if (
+              typeof value !== "object" ||
+              value === null ||
+              !("uploadId" in value) ||
+              typeof value.uploadId !== "string" ||
+              !value.uploadId
+            ) {
+              throw new Error("Attachment upload receipt is invalid");
+            }
+            if (!target.conversationId) {
+              if (
+                !("conversationId" in value) ||
+                typeof value.conversationId !== "string" ||
+                !value.conversationId
+              ) {
+                throw new Error("Upload conversation is unavailable");
+              }
+              target.conversationId = value.conversationId;
+            } else if (
+              "conversationId" in value &&
+              value.conversationId !== target.conversationId
+            ) {
+              throw new Error("Upload conversation changed");
+            }
+            uploadIds.push(value.uploadId);
+          }
+        } catch {
+          setFileError({ key: fileDraft.key, error: "upload" });
+          return;
+        } finally {
+          setUploading(false);
+        }
+      }
+      await sendMutation.mutateAsync({
+        ...target,
+        ...(uploadIds ? { uploadIds } : {}),
+      });
       setInput((current) => (current === text ? "" : current));
+      setFileDraft((current) =>
+        current.files === files ? { key: current.key, files: [] } : current,
+      );
       floating.followLatest();
     } catch (error) {
       // Keep the draft. Only the server queue can introduce a pending bubble,
       // including when acceptance succeeded but its response was lost.
+      const outcome = requestError(error);
+      const reason = requestReason(error);
+      const limit =
+        reason === "DOMAIN_REASON_ATTACHMENT_FILE_BYTES"
+          ? "fileBytes"
+          : reason === "DOMAIN_REASON_ATTACHMENT_MESSAGE_BYTES"
+            ? "messageBytes"
+            : reason === "DOMAIN_REASON_ATTACHMENT_COUNT"
+              ? "count"
+              : null;
+      if (uploadIds?.length && limit && outcome === "rejected") {
+        setFileError({ key: fileDraft.key, error: limit });
+        return;
+      }
+      if (
+        uploadIds?.length &&
+        target.conversationId &&
+        outcome !== "rejected"
+      ) {
+        setUnsettled({
+          ...target,
+          conversationId: target.conversationId,
+          uploadIds,
+          files,
+          fileKey: fileDraft.key,
+        });
+      }
       setInputError({
         agentId: target.agentId,
         conversationId: target.conversationId,
         requestId,
-        error: requestError(error),
+        error: outcome,
       });
     } finally {
       inputBusy.current = false;
@@ -664,7 +829,40 @@ export function useChatContainer(props: ChatInput): ChatProps {
     recentRead: recentReader.read,
     onReadRecent: recentReader.refresh,
     input,
-    enqueuePending: sendMutation.isPending,
+    files: region.header.attachmentUploadAvailable
+      ? {
+          selected: files,
+          selecting:
+            writable && !unsettled && !uploading && !sendMutation.isPending,
+          error:
+            fileError?.key === fileKey ||
+            (files.length > 0 && fileError?.key === fileDraft.key)
+              ? fileError.error
+              : null,
+          add: (selected) => {
+            if (inputBusy.current || unsettled) {
+              return;
+            }
+            if (files.length + selected.length > 16) {
+              setFileError({ key: fileKey, error: "count" });
+              return;
+            }
+            setFileDraft({ key: fileKey, files: [...files, ...selected] });
+            setFileError(null);
+          },
+          remove: (index) => {
+            if (inputBusy.current || unsettled) {
+              return;
+            }
+            setFileDraft({
+              key: fileKey,
+              files: files.filter((_, position) => position !== index),
+            });
+            setFileError(null);
+          },
+        }
+      : void 0,
+    enqueuePending: uploading || sendMutation.isPending || unsettled != null,
     inputError:
       inputError?.agentId === agent.id &&
       (inputError.conversationId === region.header.conversationId ||
@@ -690,7 +888,12 @@ export function useChatContainer(props: ChatInput): ChatProps {
     stoppable:
       effectAvailable && Boolean(region.header.native && region.header.workId),
     stopDisabled: stopAttempts.current.has(stopTarget),
-    sendable: writable && !sendMutation.isPending && Boolean(input.trim()),
+    sendable:
+      writable &&
+      !unsettled &&
+      !uploading &&
+      !sendMutation.isPending &&
+      Boolean(input.trim()),
     status: presentation.label,
     statusLoading: presentation.refreshing,
     statusWorking: presentation.working,

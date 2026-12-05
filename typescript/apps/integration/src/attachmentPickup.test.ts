@@ -18,7 +18,7 @@ import {
 } from "@chapchoo/rpc-client/conversations";
 import { Assembly } from "@chapchoo/testenv/assembly";
 import { nativeConversation } from "@chapchoo/testenv/nativeConversation";
-import { poll } from "./readiness.ts";
+import { lifecycleReady, poll } from "./readiness.ts";
 import type {
   ClientUnaryCall,
   requestCallback,
@@ -82,6 +82,9 @@ void test(
     const conversationId = initial.conversation?.conversationId;
     const snapshotId = initial.startup?.sessionReady?.snapshotId;
     assert.ok(conversationId && snapshotId);
+    const initialExecution = (await selected.systemPrompt()).prompt
+      ?.executionId;
+    assert.ok(initialExecution, "Missing initial execution evidence");
     const scope = { agentId: selected.agentId, conversationId };
     const metadata = new Metadata();
     const call = <I, O>(
@@ -136,10 +139,11 @@ void test(
       "47494638396101000100800000000000ffffff2c00000000010001000002024401003b",
       "hex",
     );
-    const binary = Buffer.from([0, 1, 255, 7, 4, 8]);
+    const binary = Buffer.alloc(70 * 1024, Buffer.from([0, 1, 255, 7, 4, 8]));
     const upload = (
       displayName: string,
       bytes: Buffer,
+      conversationId: string,
     ): Promise<ChatUploadReceipt> =>
       new Promise((resolve, reject) => {
         const stream = uploads.upload(
@@ -161,15 +165,34 @@ void test(
         stream.write({
           header: {
             ...scope,
+            conversationId,
             displayName,
             declaredBytes: BigInt(bytes.length),
           },
         });
-        stream.write({ content: bytes });
+        for (let offset = 0; offset < bytes.length; offset += 32 * 1024) {
+          stream.write({ content: bytes.subarray(offset, offset + 32 * 1024) });
+        }
         stream.end({ complete: {} });
       });
-    const first = await upload("ordered-first.gif", gif);
-    const second = await upload("ordered-second.bin", binary);
+    const first = await upload("ordered-first.gif", gif, "");
+    assert.equal(first.conversationId, conversationId);
+    const second = await upload(
+      "ordered-second.bin",
+      binary,
+      first.conversationId,
+    );
+    assert.equal(second.conversationId, conversationId);
+    const preview = (attachmentId: string, messageId?: string) =>
+      call(uploads.readPreview.bind(uploads), {
+        scope,
+        attachmentId,
+        messageId,
+      });
+    const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
+    const beforeSend = await preview(first.uploadId);
+    assert.deepEqual(beforeSend.png.subarray(0, 8), pngSignature);
+    await assert.rejects(preview(second.uploadId), /\(5\)/);
     assert.ok(stopped(await getComputer()), "Upload alone must not wake");
     assert.equal(
       await selected.pendingInputs(),
@@ -204,15 +227,87 @@ void test(
       (await messages()).filter(
         (item) => item.sourceInputRequestId === requestId,
       );
+    const diagnose =
+      (stage: string) =>
+      async (cause: unknown): Promise<never> => {
+        const [computer, state, input, diagnostics] = await Promise.allSettled([
+          getComputer(),
+          selected.current(),
+          call(conversations.inputResult.bind(conversations), {
+            ...scope,
+            requestId,
+          }),
+          selected.diagnostics(),
+        ]);
+        const current = computer.status === "fulfilled" ? computer.value : null;
+        const observed = state.status === "fulfilled" ? state.value : null;
+        const delivery = input.status === "fulfilled" ? input.value : null;
+        throw new Error(
+          `Waiting for ${stage}: ${JSON.stringify({
+            queueStart: current?.requestId === accepted.id,
+            action: current?.action,
+            phase: current?.phase,
+            power: current?.power,
+            connector: current?.connector,
+            snapshotChanged: observed?.conversation?.snapshotId !== snapshotId,
+            startupReady: observed?.startup?.sessionReady != null,
+            startupFailed: observed?.startup?.failed != null,
+            failed: delivery?.failed,
+            ownership: delivery?.ownership,
+            possibleForwarding: delivery?.delivery?.possibleForwarding != null,
+          })}; ${diagnostics.status === "fulfilled" ? diagnostics.value : "fixture diagnostics unavailable"}`,
+          { cause },
+        );
+      };
+    // A cold Start and Codex resume use the normal native readiness budget.
+    // Measure attachment delivery from the ready successor, not Send.
+    await poll(
+      async () => {
+        const computer = await getComputer();
+        if (computer?.requestId !== accepted.id) return false;
+        if (!lifecycleReady(computer, accepted.id, Power.POWER_RUNNING, true)) {
+          return false;
+        }
+        const [state, prompt] = await Promise.all([
+          selected.current(),
+          selected.systemPrompt(),
+        ]);
+        assert.equal(state.startup?.failed, undefined, "Fixture resume failed");
+        return (
+          state.startup?.sessionReady?.snapshotId === snapshotId &&
+          prompt.prompt != null &&
+          prompt.prompt.executionId !== initialExecution &&
+          prompt.prompt.appliedTarget?.snapshotId === snapshotId
+        );
+      },
+      Boolean,
+      context.signal,
+    ).catch(diagnose("queue-owned native readiness"));
     const [receipt] = await poll(
       receipts,
       (items) => items.length === 1,
       context.signal,
       45_000,
-    );
+    ).catch(diagnose("attached receipt after native readiness"));
     assert.ok(receipt);
     assert.equal(receipt.role, MessageRole.MESSAGE_ROLE_USER);
     assert.equal(receipt.sourceInputId, accepted.id);
+    assert.deepEqual(
+      receipt.attachments.map(({ id, displayName, hasSavedPreview }) => [
+        id,
+        displayName,
+        hasSavedPreview,
+      ]),
+      [
+        [second.uploadId, "ordered-second.bin", false],
+        [first.uploadId, "ordered-first.gif", true],
+      ],
+    );
+    await assert.rejects(preview(first.uploadId), /\(5\)/);
+    assert.deepEqual(
+      (await preview(first.uploadId, receipt.id)).png,
+      beforeSend.png,
+    );
     const resumed = await getComputer();
     assert.equal(resumed?.requestId, accepted.id);
     assert.equal(resumed.action, Action.ACTION_START);
@@ -243,6 +338,55 @@ void test(
       45_000,
     );
     assert.ok(publication && publication.receiptOrder > receipt.receiptOrder);
+    const [returned] = publication.attachments;
+    assert.ok(
+      returned?.hasSavedPreview && publication.attachments.length === 1,
+    );
+    assert.equal(returned.displayName, "fixture-agent-return.gif");
+    await assert.rejects(preview(returned.id, receipt.id), /\(5\)/);
+    assert.deepEqual(
+      (await preview(returned.id, publication.id)).png.subarray(0, 8),
+      pngSignature,
+    );
+    const original = async (
+      messageId: string,
+      attachmentId: string,
+      probe = false,
+    ) => {
+      const result = uploads.readOriginal(
+        { scope, messageId, attachmentId, probe },
+        metadata,
+        { deadline: Date.now() + 15_000 },
+      );
+      const chunks: Buffer[] = [];
+      let offset = 0n;
+      let type: string | undefined;
+      const frames: AsyncIterable<
+        import("@chapchoo/rpc-client/conversations").ChatOriginalChunk
+      > = result;
+      for await (const frame of frames) {
+        type ??= frame.rasterContentType;
+        assert.equal(frame.offset, offset);
+        chunks.push(frame.content);
+        offset += BigInt(frame.content.length);
+      }
+      return { content: Buffer.concat(chunks), frames: chunks.length, type };
+    };
+    const readBinary = await original(receipt.id, second.uploadId);
+    assert.deepEqual(readBinary.content, binary);
+    assert.ok(readBinary.frames > 1);
+    assert.equal(readBinary.type, "");
+    assert.deepEqual(await original(publication.id, returned.id), {
+      content: gif,
+      frames: 1,
+      type: "image/gif",
+    });
+    await assert.rejects(original(receipt.id, returned.id), { code: 5 });
+    assert.deepEqual(await original(publication.id, returned.id, true), {
+      content: Buffer.alloc(0),
+      frames: 1,
+      type: "image/gif",
+    });
     const published = await call(
       conversations.readMessage.bind(conversations),
       {

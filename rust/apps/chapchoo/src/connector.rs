@@ -7,6 +7,7 @@ mod capture_sync;
 mod hosted_identity;
 mod models;
 mod operations;
+mod original_reads;
 mod server_tools;
 mod system_input;
 use crate::AppError;
@@ -73,6 +74,20 @@ pub async fn run(
     // A deployment-qualified identity implementation is required on both
     // attachment lanes. An unqualified execution keeps its text tools.
     let identify = hosted_original_identifier(&storage, docker_saved_volume.as_deref())?;
+    #[cfg(target_os = "linux")]
+    let original_source = match (identify.as_ref(), docker_saved_volume.as_deref()) {
+        (Some(identify), Some(witness)) => {
+            Some(std::sync::Arc::new(original_reads::OriginalSource {
+                directory: storage.attachment_workspace()?,
+                workspace: workspace.clone(),
+                identify: identify.clone(),
+                volume: hosted_identity::parse_witness(witness)?,
+            }))
+        }
+        _ => None,
+    };
+    #[cfg(not(target_os = "linux"))]
+    let original_source = None;
     let agent_files = identify
         .clone()
         .map(|identify| server_tools::AgentFiles::new(&storage, identify))
@@ -98,7 +113,7 @@ pub async fn run(
         initial_key,
         stop,
         &mut capture_sync,
-        (&mut operations, &mut stages),
+        (&mut operations, &mut stages, original_source.as_ref()),
     )
     .await;
     let (capture_cleanup, operation_cleanup, staging_cleanup, cleanup) = tokio::join!(
@@ -163,9 +178,10 @@ async fn reconnect(
     workers: (
         &mut operations::Operations,
         &mut attachment_stages::AttachmentStages,
+        Option<&std::sync::Arc<original_reads::OriginalSource>>,
     ),
 ) -> Result<(), AppError> {
-    let (operations, stages) = workers;
+    let (operations, stages, original_source) = workers;
     let channel = endpoint(endpoint_url)?.connect_lazy();
     // Long tool streams must not occupy the Control/auth channel's eight slots.
     let tools_channel = endpoint(endpoint_url)?
@@ -192,7 +208,7 @@ async fn reconnect(
             &mut key,
             &mut proactive,
             &stop,
-            (capture_sync, operations, stages),
+            (capture_sync, operations, stages, original_source),
         )
         .await;
         // The process retains in-flight writes until completion, but this
@@ -237,10 +253,12 @@ async fn connected(
         &mut capture_sync::CaptureSync,
         &mut operations::Operations,
         &mut attachment_stages::AttachmentStages,
+        Option<&std::sync::Arc<original_reads::OriginalSource>>,
     ),
 ) -> Result<(), AppError> {
     let (channel, tools_channel) = channels;
-    let (capture_sync, operations, stages) = workers;
+    let (capture_sync, operations, stages, original_source) = workers;
+    let mut original_reads = original_reads::OriginalReads::default();
     let (sender, receiver) = mpsc::channel(8);
     sender
         .send(wire::ConnectorFrame {
@@ -313,6 +331,7 @@ async fn connected(
                 return Ok(());
             }
             _=heartbeat.tick()=>{
+                original_reads.expire();
                 if last_heartbeat.elapsed()>=Duration::from_millis(u64::from(connected.validity_ms)){return Err("Connector heartbeat acknowledgement expired".into());}
                 sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Heartbeat(wire::Heartbeat{connection_id:connected.connection_id.clone()}))})?;
             }
@@ -332,8 +351,13 @@ async fn connected(
                             session_id:session.into(),control_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone(),
                         };
                         let mut staged_attachments=None;
+                        let mut shared_original=None;
                         let admitted=match command.operation {
                             Some(wire::connector_command::Operation::Observe(_))=>None,
+                            Some(wire::connector_command::Operation::ReadSharedOriginal(read))=>{
+                                shared_original=original_reads.read(original_source,read).await;
+                                None
+                            },
                             Some(wire::connector_command::Operation::StageAttachments(stage))=>Some(stages.admit(
                                 command.identity.as_ref(),stage,source,key,channel.clone(),
                                 attachment_stages::StageAdmission{
@@ -371,7 +395,7 @@ async fn connected(
                             },key)?),
                             None=>continue,
                         };
-                        sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Result(wire::ConnectorResult{identity:command.identity,execution_id:context.execution_id,ready:true,admitted,staged_attachments}))})?;
+                        sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Result(wire::ConnectorResult{identity:command.identity,execution_id:context.execution_id,ready:true,admitted,staged_attachments,shared_original}))})?;
                     }
                     Some(wire::control_frame::Payload::Cancel(cancel))=>stages.cancel_call(cancel.identity.as_ref()),
                     _=>return Err("Unexpected Connector frame".into()),

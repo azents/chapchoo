@@ -132,7 +132,7 @@ impl PeerServices {
         invocation: wire::ConnectorInvocation,
         deadline: Instant,
     ) -> Result<wire::ConnectorInvocationResult, Status> {
-        let command = invocation
+        let mut command = invocation
             .command
             .ok_or_else(|| Status::invalid_argument("Connector command is required"))?;
         let context = command
@@ -219,6 +219,48 @@ impl PeerServices {
             .owner
             .as_ref()
             .ok_or_else(|| Status::invalid_argument("Expected owner is required"))?;
+        if let Some(wire::connector_command::Operation::ReadSharedOriginal(read)) =
+            command.operation.as_mut()
+        {
+            let Some(wire::peer_authority::Context::User(user)) = queued else {
+                return Err(Status::permission_denied(
+                    "Original read requires its user session",
+                ));
+            };
+            if read.location.is_some() {
+                return Err(Status::invalid_argument(
+                    "Original location is resolved by the peer",
+                ));
+            }
+            let actor = SecretDigest::from_bytes(
+                user.session_credential_digest
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| Status::unauthenticated("Session context is invalid"))?,
+            );
+            let scope = crate::attachment_original::scope(
+                read.scope
+                    .as_ref()
+                    .ok_or_else(|| Status::invalid_argument("Original read scope is required"))?,
+            )?;
+            let original = self
+                .service
+                .chat_original(&actor, &scope)
+                .await
+                .map_err(status)?;
+            if original.computer_id != context.computer_id
+                || original.request_id != context.request_id
+                || original.execution_id.as_deref() != Some(&context.execution_id)
+            {
+                return Err(Status::unavailable("Original execution changed"));
+            }
+            read.location = Some(wire::OriginalLocation {
+                path: original.original_path,
+                identity_kind: original.identity_kind,
+                volume_identity: original.volume_identity,
+                file_identity: original.file_identity,
+            });
+        }
         self.streams
             .invoke_connector(&invocation.computer_id, owner, command, deadline)
             .await

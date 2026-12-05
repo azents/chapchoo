@@ -317,6 +317,15 @@ fn required(name: &'static str) -> Result<String, ConfigError> {
     optional(name)?.ok_or(ConfigError::Variable(name))
 }
 
+pub(super) fn attachment_admission() -> Result<bool, ConfigError> {
+    const NAME: &str = "CHAPCHOO_ATTACHMENT_ADMISSION";
+    match optional(NAME)?.as_deref() {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err(ConfigError::Variable(NAME)),
+    }
+}
+
 pub(super) fn attachment_s3(
     store: Store,
     concurrency: std::num::NonZeroUsize,
