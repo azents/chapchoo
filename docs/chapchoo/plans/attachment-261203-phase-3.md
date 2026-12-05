@@ -22,7 +22,7 @@ tags: [conversation, attachments]
 
 - Order: scoped metadata and reads → Chat wiring → Admin and Hosted settings → integrated checks and review. Open this stacked PR without merging any phase; check exact heads once the stack is open.
 - Reviewer: `/root/chat-file-exchange-reviewer`, read-only on the stable integrated diff.
-- Checkpoint: prior real Hosted application fixture proved stopped-Cloud wake, ordered pickup and Agent `send` through a modeled App Server. No stock Codex sandbox file-read or live provider mutation-fault proof. Do not weaken sandbox, TLS, identity or settlement to obtain a passing fixture; keep incomplete paths off in production.
+- Checkpoint: the Hosted application fixture uses the compiled Connector, private TLS RustFS and a modeled App Server. Report stock Codex and real provider fault evidence separately; do not infer either from the modeled run. Keep attachment admission off by default.
 
 ## Product review and qualification
 
@@ -39,11 +39,27 @@ tags: [conversation, attachments]
   preview and rejection of wrong input and owner scopes. Playwright covers the
   first and existing conversation cases, exact lost-ack lookup, an input preview
   without original network access, and explicit receipt download.
-- Hosted activation remains off. The stopped-Cloud integration is intermittent:
-  both passing runs and failures exist. On the instrumented failure, the exact
-  queue-owned Start completed, the Connector reconnected and startup remained
-  possible without a ready acknowledgement; attachment setup, delivery and USER
-  receipt were not observed. Do not infer stable delivery from a passing run.
+- The Hosted integration separately waits for the exact queue-owned Start and
+  ready successor execution, then applies the original 45-second delivery
+  budget. It passed with the modeled App Server normally, after a disposable
+  RustFS restart between Upload and Send, after replacing the stopped
+  Computer's Provider before Send, and after accepting Send while the Provider
+  was disconnected. The latter had one retained acceptance before reconnect;
+  all passing runs used the original upload IDs and confirmed attributed
+  delivery, ordered bytes, Agent publication and original reads. This does not
+  explain every earlier failure or change any production timeout or retry.
+- Pinned real RustFS and SQLite cover an intentionally lost versioned PUT
+  response and, separately, the death of an uploader process after a successful
+  PUT response reaches the SDK interceptor but before deserialization. After
+  the child is killed and reaped, a different process reopens the database.
+  After Agent removal three settled versions retire; both uncertain `PutMayRun`
+  entries and their exact bytes remain, with no extra version or delete marker.
+  This does not exercise post-deadline expiry, server-side RustFS failure during
+  a mutation, or a whole-backend restart. Independent review confirmed this scope.
+- Official Codex 0.171.0 passed direct `start` and same-turn `steer` byte reads
+  when the existing Full Access preset was selected. The Docker security profile
+  and permission defaults are unchanged. This is not evidence for
+  `workspace-write` or a substitute for testing the actual Connector.
 - Storage location changes remain prohibited for populated namespaces until exact
   version remapping and the real provider cutover procedure are implemented and
   qualified. This is not a claim that the approved cutover or both execution
