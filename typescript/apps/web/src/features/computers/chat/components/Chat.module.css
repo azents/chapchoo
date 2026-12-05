@@ -169,6 +169,8 @@
 .bubbleBody {
   display: flex;
   flex: none;
+  /* Measure content independently of the bubble's animated height. */
+  align-self: flex-start;
   flex-direction: column;
   align-items: center;
   justify-content: center;
