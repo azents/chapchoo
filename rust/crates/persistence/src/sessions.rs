@@ -1,4 +1,5 @@
 use chapchoo_crypto::{BearerSecret, RecoveryEnvelope, SecretDigest};
+use chapchoo_domain::MAX_ACCOUNT_TIMESTAMP_MS;
 use diesel::sql_types::{BigInt, Binary, Nullable};
 use diesel_async::RunQueryDsl;
 
@@ -40,24 +41,23 @@ impl SessionPolicy {
             || self.overlap_ms <= 0
             || self.absolute_lifetime_ms.is_some_and(|value| value <= 0)
             || now < created_at
+            || now >= MAX_ACCOUNT_TIMESTAMP_MS
         {
             return Err(StoreError::Integrity);
         }
-        let configured_cap = self
-            .absolute_lifetime_ms
-            .map(|duration| {
-                created_at
-                    .checked_add(duration)
-                    .ok_or(StoreError::Integrity)
-            })
-            .transpose()?;
+        let configured_cap = self.absolute_lifetime_ms.map(|duration| {
+            created_at
+                .saturating_add(duration)
+                .min(MAX_ACCOUNT_TIMESTAMP_MS)
+        });
         let cap = match (existing_cap, configured_cap) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
+        let cap = cap.map(|value| value.min(MAX_ACCOUNT_TIMESTAMP_MS));
         let expires = now
-            .checked_add(self.validity_ms)
-            .ok_or(StoreError::Integrity)?;
+            .saturating_add(self.validity_ms)
+            .min(MAX_ACCOUNT_TIMESTAMP_MS);
         let expires = cap.map_or(expires, |value| value.min(expires));
         if expires <= now {
             return Err(StoreError::Unauthenticated);
@@ -108,6 +108,16 @@ mod policy_tests {
             }
             .expiry(i64::MAX - 1, i64::MAX - 1, None)
             .is_err()
+        );
+        let boundary = MAX_ACCOUNT_TIMESTAMP_MS - 100;
+        assert_eq!(
+            SessionPolicy {
+                validity_ms: i64::MAX,
+                absolute_lifetime_ms: Some(i64::MAX),
+                ..SessionPolicy::default()
+            }
+            .expiry(boundary, boundary, None)?,
+            (MAX_ACCOUNT_TIMESTAMP_MS, Some(MAX_ACCOUNT_TIMESTAMP_MS))
         );
         Ok(())
     }

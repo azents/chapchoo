@@ -70,6 +70,14 @@ binding/expiry only. Proof previews expose only usability and, when usable,
 masked recipient hint/expiry. Grant inventory omits proof/URL; initial issuance
 returns its new proof and general-web URL.
 
+`Installation.SessionLifetimePolicy` and `UpdateSessionLifetimePolicy`
+require a current installation administrator. They return the effective validity
+and absolute lifetime in days, field source and editability, and saved fallback
+timestamps. Updates supply the observed revision and a set or clear action
+for each changed field. Omitted actions leave the stored field unchanged.
+Environment-owned fields reject writes, and stale revisions cannot overwrite
+newer Admin edits.
+
 Every User snapshot includes complete independent display language (`en`, `ko`,
 `ja`, `fr`), IANA time zone and regional format (`en-US`, `ko-KR`, `ja-JP`,
 `fr-FR`). PersonalPreferences.DisplayDefaults publicly reads only installation presentation

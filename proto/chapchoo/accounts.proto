@@ -64,11 +64,47 @@ service Installation {
   rpc Initialize(InitializeRequest) returns (AuthSession);
   rpc ChatAttachmentLimits(google.protobuf.Empty) returns (AttachmentPolicy);
   rpc UpdateChatAttachmentLimits(AttachmentPolicy) returns (AttachmentPolicy);
+  rpc SessionLifetimePolicy(google.protobuf.Empty) returns (SessionLifetimeSettings);
+  rpc UpdateSessionLifetimePolicy(UpdateSessionLifetimeSettings) returns (SessionLifetimeSettings);
 }
 message AttachmentPolicy {
   uint64 file_bytes = 1;
   uint64 message_bytes = 2;
   uint64 count = 3;
+}
+
+message SessionLifetimeSettings {
+  int64 revision = 1;
+  SessionLifetimeField validity = 2;
+  SessionLifetimeField absolute = 3;
+  int64 max_days = 4;
+}
+
+message SessionLifetimeField {
+  optional int64 effective_days = 1;
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;
+    SOURCE_DEFAULT = 1;
+    SOURCE_ADMIN = 2;
+    SOURCE_ENVIRONMENT = 3;
+  }
+  Source source = 2;
+  bool writable = 3;
+  optional string environment_variable = 4;
+  optional int64 saved_at_ms = 5;
+}
+
+message SessionLifetimeEdit {
+  oneof action {
+    int64 days = 1;
+    google.protobuf.Empty clear = 2;
+  }
+}
+
+message UpdateSessionLifetimeSettings {
+  optional int64 expected_revision = 1;
+  SessionLifetimeEdit validity = 2;
+  SessionLifetimeEdit absolute = 3;
 }
 
 service AccountGrants {

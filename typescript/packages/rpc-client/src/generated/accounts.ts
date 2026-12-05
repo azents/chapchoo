@@ -105,6 +105,40 @@ export interface AttachmentPolicy {
   count: bigint;
 }
 
+export interface SessionLifetimeSettings {
+  revision: bigint;
+  validity: SessionLifetimeField | undefined;
+  absolute: SessionLifetimeField | undefined;
+  maxDays: bigint;
+}
+
+export interface SessionLifetimeField {
+  effectiveDays?: bigint | undefined;
+  source: SessionLifetimeField_Source;
+  writable: boolean;
+  environmentVariable?: string | undefined;
+  savedAtMs?: bigint | undefined;
+}
+
+export enum SessionLifetimeField_Source {
+  SOURCE_UNSPECIFIED = 0,
+  SOURCE_DEFAULT = 1,
+  SOURCE_ADMIN = 2,
+  SOURCE_ENVIRONMENT = 3,
+  UNRECOGNIZED = -1,
+}
+
+export interface SessionLifetimeEdit {
+  days?: bigint | undefined;
+  clear?: Empty | undefined;
+}
+
+export interface UpdateSessionLifetimeSettings {
+  expectedRevision?: bigint | undefined;
+  validity: SessionLifetimeEdit | undefined;
+  absolute: SessionLifetimeEdit | undefined;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -410,6 +444,380 @@ export const AttachmentPolicy: MessageFns<AttachmentPolicy> = {
       ? BigInt(object.messageBytes)
       : 0n;
     message.count = (object.count !== undefined && object.count !== null) ? BigInt(object.count) : 0n;
+    return message;
+  },
+};
+
+function createBaseSessionLifetimeSettings(): SessionLifetimeSettings {
+  return { revision: 0n, validity: undefined, absolute: undefined, maxDays: 0n };
+}
+
+export const SessionLifetimeSettings: MessageFns<SessionLifetimeSettings> = {
+  encode(message: SessionLifetimeSettings, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.revision !== 0n) {
+      if (BigInt.asIntN(64, message.revision) !== message.revision) {
+        throw new globalThis.Error("value provided for field message.revision of type int64 too large");
+      }
+      writer.uint32(8).int64(message.revision);
+    }
+    if (message.validity !== undefined) {
+      SessionLifetimeField.encode(message.validity, writer.uint32(18).fork()).join();
+    }
+    if (message.absolute !== undefined) {
+      SessionLifetimeField.encode(message.absolute, writer.uint32(26).fork()).join();
+    }
+    if (message.maxDays !== 0n) {
+      if (BigInt.asIntN(64, message.maxDays) !== message.maxDays) {
+        throw new globalThis.Error("value provided for field message.maxDays of type int64 too large");
+      }
+      writer.uint32(32).int64(message.maxDays);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SessionLifetimeSettings {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSessionLifetimeSettings();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.revision = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.validity = SessionLifetimeField.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.absolute = SessionLifetimeField.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.maxDays = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SessionLifetimeSettings>, I>>(base?: I): SessionLifetimeSettings {
+    return SessionLifetimeSettings.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SessionLifetimeSettings>, I>>(object: I): SessionLifetimeSettings {
+    const message = createBaseSessionLifetimeSettings();
+    message.revision = (object.revision !== undefined && object.revision !== null) ? BigInt(object.revision) : 0n;
+    message.validity = (object.validity !== undefined && object.validity !== null)
+      ? SessionLifetimeField.fromPartial(object.validity)
+      : undefined;
+    message.absolute = (object.absolute !== undefined && object.absolute !== null)
+      ? SessionLifetimeField.fromPartial(object.absolute)
+      : undefined;
+    message.maxDays = (object.maxDays !== undefined && object.maxDays !== null) ? BigInt(object.maxDays) : 0n;
+    return message;
+  },
+};
+
+function createBaseSessionLifetimeField(): SessionLifetimeField {
+  return { effectiveDays: undefined, source: 0, writable: false, environmentVariable: undefined, savedAtMs: undefined };
+}
+
+export const SessionLifetimeField: MessageFns<SessionLifetimeField> = {
+  encode(message: SessionLifetimeField, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.effectiveDays !== undefined) {
+      if (BigInt.asIntN(64, message.effectiveDays) !== message.effectiveDays) {
+        throw new globalThis.Error("value provided for field message.effectiveDays of type int64 too large");
+      }
+      writer.uint32(8).int64(message.effectiveDays);
+    }
+    if (message.source !== 0) {
+      writer.uint32(16).int32(message.source);
+    }
+    if (message.writable !== false) {
+      writer.uint32(24).bool(message.writable);
+    }
+    if (message.environmentVariable !== undefined) {
+      writer.uint32(34).string(message.environmentVariable);
+    }
+    if (message.savedAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.savedAtMs) !== message.savedAtMs) {
+        throw new globalThis.Error("value provided for field message.savedAtMs of type int64 too large");
+      }
+      writer.uint32(40).int64(message.savedAtMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SessionLifetimeField {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSessionLifetimeField();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.effectiveDays = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.source = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.writable = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.environmentVariable = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.savedAtMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SessionLifetimeField>, I>>(base?: I): SessionLifetimeField {
+    return SessionLifetimeField.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SessionLifetimeField>, I>>(object: I): SessionLifetimeField {
+    const message = createBaseSessionLifetimeField();
+    message.effectiveDays = (object.effectiveDays !== undefined && object.effectiveDays !== null)
+      ? BigInt(object.effectiveDays)
+      : undefined;
+    message.source = object.source ?? 0;
+    message.writable = object.writable ?? false;
+    message.environmentVariable = object.environmentVariable ?? undefined;
+    message.savedAtMs = (object.savedAtMs !== undefined && object.savedAtMs !== null)
+      ? BigInt(object.savedAtMs)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSessionLifetimeEdit(): SessionLifetimeEdit {
+  return { days: undefined, clear: undefined };
+}
+
+export const SessionLifetimeEdit: MessageFns<SessionLifetimeEdit> = {
+  encode(message: SessionLifetimeEdit, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.days !== undefined) {
+      if (BigInt.asIntN(64, message.days) !== message.days) {
+        throw new globalThis.Error("value provided for field message.days of type int64 too large");
+      }
+      writer.uint32(8).int64(message.days);
+    }
+    if (message.clear !== undefined) {
+      Empty.encode(message.clear, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SessionLifetimeEdit {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSessionLifetimeEdit();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.days = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.clear = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SessionLifetimeEdit>, I>>(base?: I): SessionLifetimeEdit {
+    return SessionLifetimeEdit.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SessionLifetimeEdit>, I>>(object: I): SessionLifetimeEdit {
+    const message = createBaseSessionLifetimeEdit();
+    message.days = (object.days !== undefined && object.days !== null) ? BigInt(object.days) : undefined;
+    message.clear = (object.clear !== undefined && object.clear !== null) ? Empty.fromPartial(object.clear) : undefined;
+    return message;
+  },
+};
+
+function createBaseUpdateSessionLifetimeSettings(): UpdateSessionLifetimeSettings {
+  return { expectedRevision: undefined, validity: undefined, absolute: undefined };
+}
+
+export const UpdateSessionLifetimeSettings: MessageFns<UpdateSessionLifetimeSettings> = {
+  encode(message: UpdateSessionLifetimeSettings, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.expectedRevision !== undefined) {
+      if (BigInt.asIntN(64, message.expectedRevision) !== message.expectedRevision) {
+        throw new globalThis.Error("value provided for field message.expectedRevision of type int64 too large");
+      }
+      writer.uint32(8).int64(message.expectedRevision);
+    }
+    if (message.validity !== undefined) {
+      SessionLifetimeEdit.encode(message.validity, writer.uint32(18).fork()).join();
+    }
+    if (message.absolute !== undefined) {
+      SessionLifetimeEdit.encode(message.absolute, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateSessionLifetimeSettings {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseUpdateSessionLifetimeSettings();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.expectedRevision = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.validity = SessionLifetimeEdit.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.absolute = SessionLifetimeEdit.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<UpdateSessionLifetimeSettings>, I>>(base?: I): UpdateSessionLifetimeSettings {
+    return UpdateSessionLifetimeSettings.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<UpdateSessionLifetimeSettings>, I>>(
+    object: I,
+  ): UpdateSessionLifetimeSettings {
+    const message = createBaseUpdateSessionLifetimeSettings();
+    message.expectedRevision = (object.expectedRevision !== undefined && object.expectedRevision !== null)
+      ? BigInt(object.expectedRevision)
+      : undefined;
+    message.validity = (object.validity !== undefined && object.validity !== null)
+      ? SessionLifetimeEdit.fromPartial(object.validity)
+      : undefined;
+    message.absolute = (object.absolute !== undefined && object.absolute !== null)
+      ? SessionLifetimeEdit.fromPartial(object.absolute)
+      : undefined;
     return message;
   },
 };
@@ -4264,6 +4672,27 @@ export const InstallationService = {
     responseSerialize: (value: AttachmentPolicy): Buffer => Buffer.from(AttachmentPolicy.encode(value).finish()),
     responseDeserialize: (value: Buffer): AttachmentPolicy => AttachmentPolicy.decode(value),
   },
+  sessionLifetimePolicy: {
+    path: "/chapchoo.accounts.Installation/SessionLifetimePolicy" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Empty => Empty.decode(value),
+    responseSerialize: (value: SessionLifetimeSettings): Buffer =>
+      Buffer.from(SessionLifetimeSettings.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SessionLifetimeSettings => SessionLifetimeSettings.decode(value),
+  },
+  updateSessionLifetimePolicy: {
+    path: "/chapchoo.accounts.Installation/UpdateSessionLifetimePolicy" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: UpdateSessionLifetimeSettings): Buffer =>
+      Buffer.from(UpdateSessionLifetimeSettings.encode(value).finish()),
+    requestDeserialize: (value: Buffer): UpdateSessionLifetimeSettings => UpdateSessionLifetimeSettings.decode(value),
+    responseSerialize: (value: SessionLifetimeSettings): Buffer =>
+      Buffer.from(SessionLifetimeSettings.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SessionLifetimeSettings => SessionLifetimeSettings.decode(value),
+  },
 } as const;
 
 export interface InstallationServer extends UntypedServiceImplementation {
@@ -4271,6 +4700,8 @@ export interface InstallationServer extends UntypedServiceImplementation {
   initialize: handleUnaryCall<InitializeRequest, AuthSession>;
   chatAttachmentLimits: handleUnaryCall<Empty, AttachmentPolicy>;
   updateChatAttachmentLimits: handleUnaryCall<AttachmentPolicy, AttachmentPolicy>;
+  sessionLifetimePolicy: handleUnaryCall<Empty, SessionLifetimeSettings>;
+  updateSessionLifetimePolicy: handleUnaryCall<UpdateSessionLifetimeSettings, SessionLifetimeSettings>;
 }
 
 export interface InstallationClient extends Client {
@@ -4333,6 +4764,36 @@ export interface InstallationClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AttachmentPolicy) => void,
+  ): ClientUnaryCall;
+  sessionLifetimePolicy(
+    request: Empty,
+    callback: (error: ServiceError | null, response: SessionLifetimeSettings) => void,
+  ): ClientUnaryCall;
+  sessionLifetimePolicy(
+    request: Empty,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SessionLifetimeSettings) => void,
+  ): ClientUnaryCall;
+  sessionLifetimePolicy(
+    request: Empty,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SessionLifetimeSettings) => void,
+  ): ClientUnaryCall;
+  updateSessionLifetimePolicy(
+    request: UpdateSessionLifetimeSettings,
+    callback: (error: ServiceError | null, response: SessionLifetimeSettings) => void,
+  ): ClientUnaryCall;
+  updateSessionLifetimePolicy(
+    request: UpdateSessionLifetimeSettings,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SessionLifetimeSettings) => void,
+  ): ClientUnaryCall;
+  updateSessionLifetimePolicy(
+    request: UpdateSessionLifetimeSettings,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SessionLifetimeSettings) => void,
   ): ClientUnaryCall;
 }
 
