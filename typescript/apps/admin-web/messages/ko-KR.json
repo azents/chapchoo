@@ -1,4 +1,19 @@
 {
+  "AdminSessionLifetimes": {
+    "title": "로그인 세션 기간",
+    "validity": "유효 기간(일)",
+    "absolute": "최대 기간(일)",
+    "noLimit": "제한 없음",
+    "clear": "기본값 사용",
+    "clearValidity": "유효 기간 기본값 사용",
+    "clearAbsolute": "최대 기간 기본값 사용",
+    "save": "저장",
+    "discardAndReload": "변경 사항을 버리고 다시 불러오기",
+    "reload": "세션 기간 다시 불러오기",
+    "loading": "세션 기간을 불러오는 중…",
+    "stale": "다른 곳에서 설정이 변경됐습니다.",
+    "saveError": "세션 기간을 저장하지 못했습니다."
+  },
   "Appearance": {
     "label": "화면 모드",
     "system": "시스템",

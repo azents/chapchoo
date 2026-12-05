@@ -1,4 +1,19 @@
 {
+  "AdminSessionLifetimes": {
+    "title": "Login session lifetime",
+    "validity": "Validity (days)",
+    "absolute": "Absolute limit (days)",
+    "noLimit": "No limit",
+    "clear": "Use default",
+    "clearValidity": "Use default validity",
+    "clearAbsolute": "Use default absolute limit",
+    "save": "Save",
+    "discardAndReload": "Discard edits and reload",
+    "reload": "Reload lifetimes",
+    "loading": "Loading lifetimes…",
+    "stale": "The settings changed in another session.",
+    "saveError": "Could not save the lifetimes."
+  },
   "Appearance": {
     "label": "Appearance",
     "system": "System",

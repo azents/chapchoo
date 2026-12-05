@@ -97,8 +97,9 @@ product-state review role.
 Admin's server settings include a supplementary login lifetime form. An
 environment-owned input is read-only and names its environment variable. A
 saved writable field can be reset to its default without editing the other
-lifetime. A stale edit is not replayed against a newer revision; reload before
-submitting a new edit.
+lifetime. The web update uses explicit set and clear actions; omitted fields
+remain unchanged. The form follows the Admin display language. A stale edit is
+not replayed against a newer revision; reload before submitting a new edit.
 
 ## Verification boundary
 
