@@ -73,6 +73,22 @@ impl BlobOverrides {
                 .collect(),
         )
     }
+
+    /// A saved address is not permission to make outbound storage requests.
+    /// The existing endpoint binding selects and authorizes exactly one
+    /// canonical HTTPS address for this process.
+    pub fn deployment_endpoint(&self) -> Result<Option<url::Url>, StoreError> {
+        self.0
+            .get(&BlobField::Endpoint)
+            .map(|raw| {
+                let value = raw.to_str().ok_or(StoreError::InvalidInput)?;
+                if !valid_value(BlobField::Endpoint, value) {
+                    return Err(StoreError::InvalidInput);
+                }
+                url::Url::parse(value).map_err(|_| StoreError::InvalidInput)
+            })
+            .transpose()
+    }
 }
 
 impl fmt::Debug for BlobOverrides {

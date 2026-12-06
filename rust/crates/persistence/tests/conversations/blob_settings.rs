@@ -37,6 +37,7 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
     let f = fixture(store).await?;
     let owner = f.owner.digest();
     let none = BlobOverrides::capture(|_| None);
+    assert_eq!(none.deployment_endpoint()?, None);
     assert_eq!(
         store
             .admin_blob_settings(&owner, &none, f.now)
@@ -76,6 +77,22 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
     assert_eq!(saved.revision, 1);
     assert!(saved.connection_configured);
     assert!(!format!("{saved:?}").contains("synthetic-"));
+    // A persisted candidate is never deployment trust. A binding is either
+    // valid or an error; an explicitly empty value must not authorize it.
+    assert_eq!(none.deployment_endpoint()?, None);
+    let no_endpoint =
+        BlobOverrides::capture(|name| (name == F::Endpoint.environment()).then(Default::default));
+    assert!(matches!(
+        no_endpoint.deployment_endpoint(),
+        Err(StoreError::InvalidInput)
+    ));
+    let trusted = BlobOverrides::capture(|name| {
+        (name == F::Endpoint.environment()).then(|| "https://BLOB.example.invalid:443".into())
+    });
+    assert_eq!(
+        trusted.deployment_endpoint()?,
+        Some(url::Url::parse("https://blob.example.invalid/")?)
+    );
     let present_empty =
         BlobOverrides::capture(|name| (name == F::Region.environment()).then(Default::default));
     let view = store

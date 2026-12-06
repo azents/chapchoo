@@ -112,6 +112,10 @@ and supported Docker saved-volume execution are qualified together. With
 storage still configured, disabling admission is a write freeze for new
 attachments, not shutdown of reads, pickup, settlement, or retirement.
 
+The Hosted S3 client checks the resolved HTTPS origin against the
+deployment-configured endpoint before signing and again before transmission.
+Deployment still supplies DNS, proxy routing and TLS trust.
+
 Do not change the store, bucket, or prefix once attachment ownership exists.
 Copying keys is not a cutover: destination object versions may differ. A
 future cutover must fence ownership changes and all storage workers, settle
