@@ -50,8 +50,9 @@ through the initial hydration render until the client mount can handle input;
 the selected label and primary page content remain server-rendered. An early
 click cannot be accepted before the picker has an event owner. Only the current responsive selector is mounted;
 a hidden desktop overlay cannot intercept mobile activation.
-Shared navigation rows retain their 44px minimum height and use 14px inline
-padding, balancing the existing single-line text's visible vertical inset.
+Shared navigation rows use 14px inline padding. The 44px minimum becomes 40px
+under the [shared balanced desktop size policy](account-web.md); rows grow with
+long labels.
 The shared NavigationIcon SVG frame supplies workspace symbols, Back, add and
 chevron geometry with non-shrinking, vertically centered icon slots. Selected
 rows retain their background and `aria-current` without a trailing decorative

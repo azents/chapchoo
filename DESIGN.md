@@ -175,6 +175,27 @@ technical terms when appropriate and test long Korean/Latin content.
 
 ## Layout
 
+### Balanced desktop density
+
+General and Admin share a balanced density from 64em on hover-capable,
+fine-pointer layouts without a coarse pointer. Narrow and touch-capable layouts
+retain their existing geometry. This is a responsive size policy, not page zoom
+or a stored preference. Reading text, labels, and line heights stay unchanged.
+Use minimums and content-driven wrapping rather than clipping.
+
+- Start with a 56px header, a 224px navigation rail, and 24/16/8px for the
+  workspace inset, surface inset, and related-item gap. Avoid doubling insets
+  at the boundary between a workspace and a repeated surface.
+- Same-size inputs and actions use 32/40/44/52/60px minimums. Default to 40px
+  and reserve 32px for secondary controls. Keep adjacent inputs and actions
+  aligned, with space for multiline or enlarged labels.
+- Standard navigation and settings rows start at 40px; two-line Agent
+  navigation uses 48px. Standard tables use 6px vertical cell padding and retain
+  inline alignment. Cards grow with their contents.
+- Use 28px navigation thumbnails, a 48px persistent Chat portrait and 96px
+  artwork on repeated Agent cards. Chat keeps its reading width and status
+  semantics. Dialogs and sheets retain dismissal, focus and action hierarchy.
+
 The Agent conversation surface approved on 2026-11-05 uses its floating
 character/status/input composition instead of the ordinary global header.
 Existing workspace and account/appearance controls live in its Agent sidebar
@@ -310,9 +331,8 @@ the existing menu mounted when its Popover opens. The content-width workspace
 trigger keeps its chevron next to the name, caps at 18rem, and leaves a separate
 44px Drawer-close target with at least the shared large gap. A closed trigger
 is neutral on touch; its expanded state, keyboard focus and current-route
-selection are independent. Shared navigation rows keep their 44px minimum
-height and use 14px inline padding (0.875rem), matching the reviewed single-line
-text's roughly 14px visible top/bottom inset.
+selection are independent. Shared navigation rows use 14px inline padding
+(0.875rem) and a 44px minimum outside balanced desktop density.
 
 Use a native link for navigation and a native button for an action. A clickable
 row or banner is one whole target and one keyboard stop; do not nest links or
@@ -353,9 +373,9 @@ without claiming complete AAA conformance. Hover styling is gated by the
 
 ### Drawers
 
-Drawer bodies begin with an `xl` (24px) top inset below the header, including
-when the title wraps on narrow screens. This is shared theme behavior, not a
-margin on the first paragraph; pages retain their own internal content spacing.
+Drawer bodies begin with a top inset below the header: 16px in balanced desktop
+density and `xl` (24px) otherwise, including when a narrow title wraps.
+This is shared theme behavior; pages retain their own internal content spacing.
 Keep panel titles short and task-level, such as “Display settings”.
 
 ### Actions and inputs

@@ -1,4 +1,95 @@
-import { expect, test } from "@playwright/test";
+import { chromium, expect, test } from "@playwright/test";
+
+test("balanced geometry responds to width without changing typesetting", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1023, height: 900 });
+  await page.goto(
+    "/iframe.html?id=shared-ui-applicationshell--loaded&viewMode=story",
+  );
+  const header = page.getByRole("banner");
+  const sidebar = page.locator("aside");
+  const row = sidebar.getByRole("button", { name: "Password resets" });
+  const reading = page.getByRole("cell", { name: "member@example.com" });
+  await expect(row).toBeVisible();
+  const fontSize = await reading.evaluate(
+    (node) => getComputedStyle(node).fontSize,
+  );
+  await expect(header).toHaveCSS("min-height", "76px");
+  await expect(sidebar).toHaveCSS("width", "258px");
+  await expect(row).toHaveCSS("min-height", "44px");
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(header).toHaveCSS("min-height", "56px");
+  await expect(sidebar).toHaveCSS("width", "224px");
+  await expect(row).toHaveCSS("min-height", "40px");
+  await expect(reading).toHaveCSS("font-size", fontSize);
+  await row.focus();
+  await expect(row).toBeFocused();
+  await page.setViewportSize({ width: 1023, height: 900 });
+  await expect(row).toBeFocused();
+  await expect(row).toHaveCSS("min-height", "44px");
+});
+
+test("a wide touch viewport preserves the non-balanced control and shell sizes", async ({
+  browser,
+  baseURL,
+}) => {
+  const page = await browser.newPage({
+    baseURL,
+    viewport: { width: 1440, height: 900 },
+    hasTouch: true,
+  });
+  try {
+    await page.goto(
+      "/iframe.html?id=shared-ui-applicationshell--loaded&viewMode=story",
+    );
+    await expect(page.getByRole("banner")).toHaveCSS("min-height", "76px");
+    await expect(page.locator("aside")).toHaveCSS("width", "258px");
+    await page.goto(
+      "/iframe.html?id=shared-ui-fields--control-sizes&viewMode=story",
+    );
+    const pair = page
+      .locator('[data-control-size="sm"] [data-control-pair]')
+      .first();
+    await expect(pair.getByRole("textbox")).toHaveCSS("min-height", "44px");
+    await expect(pair.getByRole("button")).toHaveCSS("min-height", "44px");
+  } finally {
+    await page.close();
+  }
+});
+
+test("a secondary coarse pointer keeps the larger shell and control frames", async ({
+  baseURL,
+}) => {
+  const browser = await chromium.launch({
+    args: [
+      "--blink-settings=availablePointerTypes=6,primaryPointerType=4,availableHoverTypes=3,primaryHoverType=2",
+    ],
+  });
+  try {
+    const page = await browser.newPage({
+      baseURL,
+      viewport: { width: 1440, height: 900 },
+    });
+    await page.goto(
+      "/iframe.html?id=shared-ui-applicationshell--empty&viewMode=story",
+    );
+    expect(
+      await page.evaluate(
+        () =>
+          matchMedia(
+            "(pointer: fine) and (hover: hover) and (any-pointer: coarse)",
+          ).matches,
+      ),
+    ).toBe(true);
+    await expect(page.getByRole("banner")).toHaveCSS("min-height", "76px");
+    await expect(
+      page.getByRole("button", { name: "Issue signup grant" }),
+    ).toHaveCSS("min-height", "44px");
+  } finally {
+    await browser.close();
+  }
+});
 
 for (const width of [1280, 390]) {
   test(`shared form sizes align at ${width}px and preserve enlarged text`, async ({
@@ -14,6 +105,23 @@ for (const width of [1280, 390]) {
         `/iframe.html?id=shared-ui-fields--${story}&viewMode=story`,
       );
       await expect(page.locator("[data-control-pair]")).toHaveCount(35);
+      const defaultPair = page
+        .locator('[data-control-size="sm"] [data-control-pair]')
+        .first();
+      await expect(defaultPair.getByRole("textbox")).toHaveCSS(
+        "min-height",
+        width === 1280 ? "40px" : "44px",
+      );
+      await expect(defaultPair.getByRole("button")).toHaveCSS(
+        "min-height",
+        width === 1280 ? "40px" : "44px",
+      );
+      if (width === 1280 && story === "control-sizes") {
+        const compact = page.getByRole("button", { name: "Compact action" });
+        const bounds = await compact.boundingBox();
+        expect(bounds?.height).toBeGreaterThanOrEqual(32);
+        expect(bounds?.width).toBeGreaterThanOrEqual(32);
+      }
       for (const scale of ["100%", "200%"]) {
         await page.evaluate((value) => {
           document.documentElement.style.fontSize = value;

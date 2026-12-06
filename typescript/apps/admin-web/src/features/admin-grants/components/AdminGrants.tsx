@@ -187,7 +187,11 @@ export function AdminGrants(props: AdminGrantsProps): ReactElement {
             </Stack>
           ) : (
             <Table.ScrollContainer minWidth={rem(720)}>
-              <Table highlightOnHover withTableBorder verticalSpacing="md">
+              <Table
+                highlightOnHover
+                withTableBorder
+                verticalSpacing="var(--chapchoo-density-cell-inset, var(--mantine-spacing-md))"
+              >
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th>{text("email")}</Table.Th>

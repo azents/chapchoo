@@ -257,7 +257,10 @@ not overlap. Initial server rendering adds no artificial return control.
 Mobile Chat hides its scrollbar while retaining native touch/wheel/keyboard
 scrolling. Desktop exposes the existing scrollbar only while hovering.
 
-Desktop navigation is an inline fixed-width sidebar when expanded. A left
+Desktop navigation is an inline sidebar when expanded and follows the
+[shared balanced desktop size policy](account-web.md). On that layout the
+Agent navigation rows and portrait take less space; the message reading width,
+text size, and available actions do not change. A left
 chevron collapses it and a menu button re-expands it, transitioning sidebar width
 and contents while the chat takes the released space. Hidden navigation is inert.
 Mobile retains its navigation drawer; resizing to desktop closes that drawer and

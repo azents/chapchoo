@@ -20,7 +20,7 @@
   align-items: center;
   width: 100%;
   padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
-  min-height: 3rem;
+  min-height: var(--chapchoo-density-row, 3rem);
   height: auto;
   margin: 0;
   border: 0;

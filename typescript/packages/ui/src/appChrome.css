@@ -1,6 +1,43 @@
 /* Shared SSR-safe frame geometry; presentation changes only through CSS media. */
 html[data-mantine-color-scheme] {
   --chapchoo-app-header-height: 4.75rem;
+  --chapchoo-workspace-rail: 16.125rem;
+}
+
+/* Keep the existing geometry when touch is available, even on a wide screen. */
+@media (min-width: 64em) and (hover: hover) and (pointer: fine) {
+  @media not (any-pointer: coarse) {
+    html[data-mantine-color-scheme] {
+      --chapchoo-app-header-height: 3.5rem;
+      --chapchoo-workspace-rail: 14rem;
+      --chapchoo-density-page: 1.5rem;
+      --chapchoo-density-surface: 1rem;
+      --chapchoo-density-section: 1.25rem;
+      --chapchoo-density-related: 0.5rem;
+      --chapchoo-density-tight: 0.25rem;
+      --chapchoo-density-header-inset: 0.34375rem;
+      --chapchoo-density-action-inset: 0.3125rem;
+      --chapchoo-control-height-xs: 2rem;
+      --chapchoo-control-height-sm: 2.5rem;
+      --chapchoo-control-height-md: 2.75rem;
+      --chapchoo-control-height-lg: 3.25rem;
+      --chapchoo-control-height-xl: 3.75rem;
+      --chapchoo-density-compact-target: var(--chapchoo-control-height-xs);
+      --chapchoo-density-row: 2.5rem;
+      --chapchoo-density-media-row: 3rem;
+      --chapchoo-density-media-small: 1.75rem;
+      --chapchoo-density-media-medium: 3rem;
+      --chapchoo-density-media-large: 6rem;
+      --chapchoo-density-display-title: 1.75rem;
+      --chapchoo-density-card-title: 1.25rem;
+      --chapchoo-density-card-min-height: auto;
+      --chapchoo-density-card-top: 0rem;
+      --chapchoo-density-card-radius: var(--mantine-radius-lg);
+      --chapchoo-density-cell-inset: 0.375rem;
+      --chapchoo-density-prose-gap: 0.75rem;
+      --chapchoo-density-chat-editor-inset: 0.125rem;
+    }
+  }
 }
 @media (max-width: 48em) {
   html[data-mantine-color-scheme] {

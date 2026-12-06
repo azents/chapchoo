@@ -12,6 +12,7 @@ import { ModalsProvider } from "@mantine/modals";
 import { theme, themeCssVariables } from "./theme";
 import type { MantineColorSchemeManager } from "@mantine/core";
 import type { ReactNode } from "react";
+import "./appChrome.css";
 
 type MantineColorScheme = "light" | "dark" | "auto";
 

@@ -237,7 +237,10 @@ function WorkspaceContent(props: WorkspaceContentProps): ReactNode {
           </Group>
           <ContentSection title={c.members}>
             <Table.ScrollContainer minWidth={rem(560)}>
-              <Table verticalSpacing="md" className={classes.memberTable}>
+              <Table
+                verticalSpacing="var(--chapchoo-density-cell-inset, var(--mantine-spacing-md))"
+                className={classes.memberTable}
+              >
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th>{c.email}</Table.Th>

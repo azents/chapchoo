@@ -93,6 +93,7 @@ type FixtureProps = {
   initialModelReadFailed?: boolean;
   underfilled?: boolean;
   reviewComputerPlacement?: boolean;
+  densityStudy?: boolean;
   simulateStart?: boolean;
 };
 
@@ -149,6 +150,7 @@ function Fixture({
   initialModelReadFailed = false,
   underfilled = false,
   reviewComputerPlacement = false,
+  densityStudy = false,
   simulateStart = false,
 }: FixtureProps): ReactElement {
   const [startAccepted, setStartAccepted] = useState(false);
@@ -233,79 +235,106 @@ function Fixture({
     mode === "inputError" ? "두 저장소의 작업 현황을 정리해줘." : "",
   );
   const [records, setRecords] = useState<ConversationRecord[]>(
-    [
-      "pendingInput",
-      "inputError",
-      "queueError",
-      "queueWaiting",
-      "inputRecorded",
-      "computerStarting",
-      "computerStopping",
-      "computerRestarting",
-      "statusRefreshing",
-    ].includes(mode)
+    densityStudy
       ? [
           fixtureMessage(
             "user",
-            "visual-user",
-            "안녕, 지금 대화할 수 있어?",
+            "density-user",
+            "서울에서 조용히 오후를 보낼 만한 곳을 추천해줘.",
             1n,
           ),
           fixtureMessage(
             "assistant",
-            "visual-assistant",
-            "네, 준비됐어요. 무엇을 도와드릴까요?",
+            "density-answer",
+            "오후에 두 곳만 골라 여유 있게 들르는 게 좋아요. 이동 시간을 줄이고 싶다면 같은 동네에서 산책과 휴식을 이어갈 수 있는 코스를 추천해요.\n\n**먼저 서울숲을 한 바퀴 걸어보세요.** 사람이 많은 입구에서 조금만 벗어나면 나무가 많은 길이 나와요. 한 시간 정도면 서두르지 않고 둘러볼 수 있어요.\n\n산책을 마치면 성수역 쪽으로 걸어가서 작은 카페에서 쉬어 보세요. 주말이라면 자리가 있는 곳을 한두 군데 더 골라두면 편해요. [서울숲 안내](https://example.invalid)\n\n비가 오는 날에는 산책 대신 근처 전시를 보고, 이동은 한 번만 하는 쪽이 더 편해요.",
             2n,
           ),
-          ...(mode === "inputRecorded"
-            ? [
+          fixtureMessage(
+            "user",
+            "density-followup",
+            "비가 오면 전시 위주로 바꿔줘. 저녁 전에는 돌아올 거야.",
+            3n,
+          ),
+          fixtureMessage(
+            "assistant",
+            "density-followup-answer",
+            "그럼 **전시 한 곳과 카페 한 곳**만 잡는 게 좋아요. 전시를 2시쯤 시작하고, 4시쯤 근처에서 쉬었다가 돌아오는 일정이면 저녁 전까지 여유가 있어요.\n\n방문하기 전에 휴관일과 마지막 입장 시간만 확인해 두세요.",
+            4n,
+          ),
+        ]
+      : [
+            "pendingInput",
+            "inputError",
+            "queueError",
+            "queueWaiting",
+            "inputRecorded",
+            "computerStarting",
+            "computerStopping",
+            "computerRestarting",
+            "statusRefreshing",
+          ].includes(mode)
+        ? [
+            fixtureMessage(
+              "user",
+              "visual-user",
+              "안녕, 지금 대화할 수 있어?",
+              1n,
+            ),
+            fixtureMessage(
+              "assistant",
+              "visual-assistant",
+              "네, 준비됐어요. 무엇을 도와드릴까요?",
+              2n,
+            ),
+            ...(mode === "inputRecorded"
+              ? [
+                  fixtureMessage(
+                    "user",
+                    "visual-recorded",
+                    "두 저장소의 작업 현황을 정리해줘.",
+                    3n,
+                  ),
+                ]
+              : []),
+          ]
+        : mode === "review" || mode === "presentation" || mode === "pagination"
+          ? mode === "presentation"
+            ? presentationRecords
+            : mode === "pagination"
+              ? Array.from({ length: underfilled ? 1 : 30 }, (_, index) =>
+                  fixtureMessage(
+                    "assistant",
+                    `page-${index + (underfilled ? 40 : 11)}`,
+                    `Message ${index + (underfilled ? 40 : 11)}`,
+                    BigInt(index + (underfilled ? 40 : 11)),
+                  ),
+                )
+              : conversationReviewRecords
+          : mode === "empty" || mode === "idle" || mode === "queuePages"
+            ? []
+            : [
                 fixtureMessage(
                   "user",
-                  "visual-recorded",
-                  "두 저장소의 작업 현황을 정리해줘.",
-                  3n,
+                  "user-one",
+                  "  Plan a quiet afternoon in Seoul.  ",
+                  1n,
                 ),
-              ]
-            : []),
-        ]
-      : mode === "review" || mode === "presentation" || mode === "pagination"
-        ? mode === "presentation"
-          ? presentationRecords
-          : mode === "pagination"
-            ? Array.from({ length: underfilled ? 1 : 30 }, (_, index) =>
                 fixtureMessage(
                   "assistant",
-                  `page-${index + (underfilled ? 40 : 11)}`,
-                  `Message ${index + (underfilled ? 40 : 11)}`,
-                  BigInt(index + (underfilled ? 40 : 11)),
+                  "assistant-one",
+                  "Let's leave some room to explore.\n\n**First**, a walk through the park.\n\n" +
+                    "A complete retained paragraph for the reading-position fixture.\n\n".repeat(
+                      24,
+                    ),
+                  2n,
                 ),
-              )
-            : conversationReviewRecords
-        : mode === "empty" || mode === "idle" || mode === "queuePages"
-          ? []
-          : [
-              fixtureMessage(
-                "user",
-                "user-one",
-                "  Plan a quiet afternoon in Seoul.  ",
-                1n,
-              ),
-              fixtureMessage(
-                "assistant",
-                "assistant-one",
-                "Let's leave some room to explore.\n\n**First**, a walk through the park.\n\n" +
-                  "A complete retained paragraph for the reading-position fixture.\n\n".repeat(
-                    24,
-                  ),
-                2n,
-              ),
-              fixtureMessage(
-                "assistant",
-                "assistant-two",
-                "I am checking the opening hours.",
-                3n,
-              ),
-            ],
+                fixtureMessage(
+                  "assistant",
+                  "assistant-two",
+                  "I am checking the opening hours.",
+                  3n,
+                ),
+              ],
   );
   const [older, setOlder] = useState(mode === "pagination");
   const [pageStart, setPageStart] = useState(underfilled ? 40 : 11);
@@ -1018,6 +1047,15 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Connected: Story = {};
+export const DensityStudy: Story = {
+  args: {
+    mode: "connected",
+    name: "찹츄",
+    densityStudy: true,
+    reviewComputerPlacement: true,
+  },
+  globals: { locale: "ko-KR", colorScheme: "light" },
+};
 export const RecentRecordError: Story = {
   args: {
     mode: "review",

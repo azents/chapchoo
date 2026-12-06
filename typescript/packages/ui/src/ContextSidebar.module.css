@@ -6,7 +6,7 @@
   min-height: 100%;
 }
 .header {
-  margin-bottom: var(--mantine-spacing-lg);
+  margin-bottom: var(--chapchoo-density-related, var(--mantine-spacing-lg));
   min-width: 0;
 }
 .links {
@@ -22,8 +22,9 @@
   display: flex;
   gap: var(--mantine-spacing-sm);
   align-items: center;
-  min-height: 2.75rem;
-  padding: var(--mantine-spacing-sm) 0.875rem;
+  min-height: var(--chapchoo-density-row, 2.75rem);
+  padding: var(--chapchoo-density-action-inset, var(--mantine-spacing-sm))
+    0.875rem;
   border-radius: var(--mantine-radius-md);
   overflow-wrap: anywhere;
 }
