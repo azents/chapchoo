@@ -367,6 +367,8 @@ pub mod computers {
 /// Generated Protobuf messages and Tonic clients/servers.
 pub mod accounts {
     tonic::include_proto!("chapchoo.accounts");
+    use chat_blob_setting_edit::Action as ChatBlobSettingEditAction;
+    use chat_blob_setting_view::Source as ChatBlobSettingViewSource;
     use session_lifetime_edit::Action as SessionLifetimeEditAction;
     use session_lifetime_field::Source as SessionLifetimeFieldSource;
 
@@ -404,6 +406,13 @@ pub mod accounts {
         SetupStatusResult,
         InitializeRequest,
         AttachmentPolicy,
+        ChatBlobSetting,
+        ChatBlobSettingView,
+        ChatBlobSettingViewSource,
+        ChatBlobSettingsView,
+        ChatBlobSettingEdit,
+        ChatBlobSettingEditAction,
+        UpdateChatBlobSettingsRequest,
         SessionLifetimeSettings,
         SessionLifetimeField,
         SessionLifetimeFieldSource,

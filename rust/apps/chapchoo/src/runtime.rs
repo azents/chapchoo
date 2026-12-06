@@ -228,7 +228,10 @@ async fn start_backends(
             mailer,
             application.accounts,
         )?
-        .with_installation_session_policy(application.session_overrides),
+        .with_installation_session_policy(application.session_overrides)
+        .with_chat_blob_overrides(chapchoo_persistence::BlobOverrides::capture(|name| {
+            std::env::var_os(name)
+        })),
     );
     let groups = ServiceGroups::new(options.groups.iter().map(|group| group.domain()));
     if groups.contains(ServiceGroup::Client) {

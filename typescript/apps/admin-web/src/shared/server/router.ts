@@ -13,6 +13,7 @@ import {
 } from "@chapchoo/web-core/validation";
 import { z } from "zod";
 import { authRouter } from "@/shared/server/auth";
+import { blobPatch, blobUpdate, blobView } from "@/shared/server/blobSettings";
 import { computersRouter } from "@/shared/server/computers";
 import { displayInput, displayPatch } from "@/shared/server/displayInput";
 import { inventoryInput } from "@/shared/server/inventory";
@@ -110,6 +111,40 @@ export const appRouter = router({
   }),
   computers: computersRouter,
   auth: authRouter,
+  chatBlobSettings: router({
+    read: procedure.query(({ ctx }) =>
+      attempt(() =>
+        ctx.session.authenticated(async (token) =>
+          blobView(
+            await call(
+              ctx.backend.installation.chatBlobSettings.bind(
+                ctx.backend.installation,
+              ),
+              {},
+              token,
+            ),
+          ),
+        ),
+      ),
+    ),
+    update: procedure
+      .input(blobUpdate)
+      .mutation(({ ctx, input }) =>
+        attempt(() =>
+          ctx.session.authenticated(async (token) =>
+            blobView(
+              await call(
+                ctx.backend.installation.updateChatBlobSettings.bind(
+                  ctx.backend.installation,
+                ),
+                blobPatch(input),
+                token,
+              ),
+            ),
+          ),
+        ),
+      ),
+  }),
   sessionLifetimes: router({
     read: procedure.query(({ ctx }) =>
       attempt(() =>

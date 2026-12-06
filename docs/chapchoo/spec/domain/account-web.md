@@ -101,6 +101,14 @@ lifetime. The web update uses explicit set and clear actions; omitted fields
 remain unchanged. The form follows the Admin display language. A stale edit is
 not replayed against a newer revision; reload before submitting a new edit.
 
+The supplementary Blob form reads and saves the stored settings through the
+Admin API. It identifies overrides visible to the serving Admin process and only
+shows whether credentials are configured. A credential can be replaced but its
+value is never returned. The form uses explicit set and clear actions against the
+displayed revision. A rejected input keeps non-secret edits available for
+correction; stale or uncertain saves require an explicit reload. Saving changes
+neither the current storage connection nor admission of new attachments.
+
 ## Verification boundary
 
 Focused tests cover Origin/POST admission, cookie attributes/caps/disposition,

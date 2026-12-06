@@ -7,7 +7,9 @@ use std::sync::{
 
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use chapchoo_crypto::{BearerSecret, CredentialCipher, PasswordCost, RootKey};
-use chapchoo_persistence::{SessionPolicy, SessionPolicyOverrides, Store, prepare_sqlite};
+use chapchoo_persistence::{
+    BlobOverrides, SessionPolicy, SessionPolicyOverrides, Store, prepare_sqlite,
+};
 use chapchoo_protocol::accounts::{
     self as wire, account_grants_client::AccountGrantsClient,
     account_lifecycle_client::AccountLifecycleClient, authentication_client::AuthenticationClient,
@@ -43,6 +45,118 @@ fn assert_reason(error: &Status, code: Code, reason: &str) {
             .and_then(|value| value.to_str().ok()),
         Some(reason)
     );
+}
+
+async fn exercise_blob_settings(
+    installation: &mut InstallationClient<Channel>,
+    owner_token: &str,
+) -> Result<(), TestError> {
+    use wire::{
+        ChatBlobSetting as Field, chat_blob_setting_edit::Action, chat_blob_setting_view::Source,
+    };
+    assert_eq!(
+        installation
+            .chat_blob_settings(())
+            .await
+            .err()
+            .ok_or("Anonymous Blob settings read")?
+            .code(),
+        Code::Unauthenticated
+    );
+    let current = installation
+        .chat_blob_settings(authenticated((), owner_token)?)
+        .await?
+        .into_inner();
+    let endpoint = current
+        .fields
+        .iter()
+        .find(|item| item.field == Field::Endpoint as i32)
+        .ok_or("Missing Endpoint metadata")?;
+    assert_eq!(current.revision, 0);
+    assert!(!current.configuration_complete);
+    assert_eq!(endpoint.source, Source::Environment as i32);
+    assert!(!endpoint.writable);
+    assert_eq!(
+        endpoint.environment_variable.as_deref(),
+        Some("CHAPCHOO_ATTACHMENT_S3_ENDPOINT")
+    );
+    let edit = |field: Field, value: &str| wire::ChatBlobSettingEdit {
+        field: field as i32,
+        action: Some(Action::Set(value.to_owned())),
+    };
+    let secret = edit(Field::SecretAccessKey, "fixture-secret-canary");
+    let update = wire::UpdateChatBlobSettingsRequest {
+        expected_revision: Some(0),
+        edits: vec![
+            edit(Field::Bucket, "fixture-bucket"),
+            edit(Field::Prefix, "attachments"),
+            edit(Field::Region, "us-east-1"),
+            edit(Field::AccessKeyId, "fixture-access"),
+            secret,
+        ],
+    };
+    assert!(!format!("{update:?}").contains("fixture-secret-canary"));
+    let result = installation
+        .update_chat_blob_settings(authenticated(update.clone(), owner_token)?)
+        .await?
+        .into_inner();
+    assert_eq!(result.revision, 1);
+    assert!(result.configuration_complete);
+    for field in [Field::AccessKeyId, Field::SecretAccessKey] {
+        let item = result
+            .fields
+            .iter()
+            .find(|item| item.field == field as i32)
+            .ok_or("Missing secret metadata")?;
+        assert!(item.configured);
+        assert!(item.saved_at_ms.is_some());
+        assert_eq!(item.value, None);
+    }
+    assert_reason(
+        &installation
+            .update_chat_blob_settings(authenticated(update, owner_token)?)
+            .await
+            .err()
+            .ok_or("Stale Blob update succeeded")?,
+        Code::AlreadyExists,
+        "DOMAIN_REASON_CONFLICT",
+    );
+    assert!(
+        installation
+            .update_chat_blob_settings(authenticated(
+                wire::UpdateChatBlobSettingsRequest {
+                    expected_revision: Some(1),
+                    edits: vec![edit(Field::Endpoint, "https://other.example.invalid")],
+                },
+                owner_token,
+            )?)
+            .await
+            .is_err()
+    );
+    let duplicate = wire::UpdateChatBlobSettingsRequest {
+        expected_revision: Some(1),
+        edits: vec![
+            edit(Field::Bucket, "fixture-a"),
+            edit(Field::Bucket, "fixture-b"),
+        ],
+    };
+    assert_eq!(
+        installation
+            .update_chat_blob_settings(authenticated(duplicate, owner_token)?)
+            .await
+            .err()
+            .ok_or("Duplicate Blob setting succeeded")?
+            .code(),
+        Code::InvalidArgument
+    );
+    assert_eq!(
+        installation
+            .chat_blob_settings(authenticated((), owner_token)?)
+            .await?
+            .into_inner(),
+        result
+    );
+    Ok(())
 }
 
 async fn exercise(
@@ -88,6 +202,7 @@ async fn exercise(
         .await?
         .into_inner();
     let owner_id = owner.user.as_ref().ok_or("Missing owner user")?.id.clone();
+    exercise_blob_settings(&mut installation, &owner.token).await?;
     assert_eq!(
         installation
             .session_lifetime_policy(())
@@ -295,6 +410,15 @@ async fn exercise(
     assert_eq!(owner_read?.into_inner().id, owner_id);
     assert_eq!(member_read?.into_inner().id, member_id);
     assert_reason(
+        &installation
+            .chat_blob_settings(authenticated((), &member.token)?)
+            .await
+            .err()
+            .ok_or("Non-admin Blob settings read")?,
+        Code::PermissionDenied,
+        "DOMAIN_REASON_PERMISSION_DENIED",
+    );
+    assert_reason(
         &workspaces
             .list_teams(authenticated((), &member.token)?)
             .await
@@ -468,7 +592,11 @@ async fn two_listeners_enforce_surfaces_credentials_and_typed_ingress() -> Resul
                     session_policy: SessionPolicy::default(),
                 },
             )?
-            .with_installation_session_policy(SessionPolicyOverrides::from_days(Some(180), None)?),
+            .with_installation_session_policy(SessionPolicyOverrides::from_days(Some(180), None)?)
+            .with_chat_blob_overrides(BlobOverrides::capture(|name| {
+                (name == "CHAPCHOO_ATTACHMENT_S3_ENDPOINT")
+                    .then(|| "https://storage.example.invalid".into())
+            })),
         );
         let admission = Arc::new(AtomicBool::new(true));
         let adapter = AccountServices::new(application).with_admission(admission.clone());

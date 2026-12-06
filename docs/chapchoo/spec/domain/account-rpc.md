@@ -78,6 +78,18 @@ for each changed field. Omitted actions leave the stored field unchanged.
 Environment-owned fields reject writes, and stale revisions cannot overwrite
 newer Admin edits.
 
+`Installation.ChatBlobSettings` and `UpdateChatBlobSettings` require a current
+installation administrator. The projection reports per-field source, editability,
+stored fallback timestamps, and local validation without returning credential
+values. Updates require the observed revision and explicit set or clear actions
+for addressed fields. Omitted fields are unchanged. A field with an environment
+binding on the serving Admin backend rejects writes. This staging view does not
+discover environment bindings on separate Client and Control processes or
+report the active storage connection. The calls read or save settings in the
+database only, without probing, binding, or activating a remote store. The
+active consumer boundary is described in
+[Hosted deployment](deployment.md#hosted-chat-attachment-storage).
+
 Every User snapshot includes complete independent display language (`en`, `ko`,
 `ja`, `fr`), IANA time zone and regional format (`en-US`, `ko-KR`, `ja-JP`,
 `fr-FR`). PersonalPreferences.DisplayDefaults publicly reads only installation presentation

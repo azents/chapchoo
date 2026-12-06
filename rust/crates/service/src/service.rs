@@ -1,12 +1,13 @@
 use chapchoo_crypto::{BearerSecret, EmailCode, PasswordHash, SecretDigest};
 use chapchoo_domain::{DisplayPatch, DisplaySettings, EmailAddress, MembershipRole, Password};
 use chapchoo_persistence::{
-    CreateTeam, EmailLoginOutcome, GrantDraft, GrantKind, GrantSummary, InvitationSummary,
-    InviteMember, MemberSummary, NewAccount, NewChallenge, NewSession, ProofPreview, SessionPolicy,
-    SessionPolicyEdits, SessionPolicyOverrides, SessionPolicyView, SessionResult, Store,
-    StoreError, TeamPatch, TeamSignupGrant, TeamSummary, UserSummary,
+    BlobEdit, BlobField, BlobOverrides, BlobSettingsView, CreateTeam, EmailLoginOutcome,
+    GrantDraft, GrantKind, GrantSummary, InvitationSummary, InviteMember, MemberSummary,
+    NewAccount, NewChallenge, NewSession, ProofPreview, SessionPolicy, SessionPolicyEdits,
+    SessionPolicyOverrides, SessionPolicyView, SessionResult, Store, StoreError, TeamPatch,
+    TeamSignupGrant, TeamSummary, UserSummary,
 };
-use std::{fmt, sync::Arc};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -74,6 +75,7 @@ pub struct AccountsService {
     setup_proof: Option<SecretDigest>,
     sessions: SessionPolicy,
     session_overrides: Option<SessionPolicyOverrides>,
+    blob_overrides: Arc<BlobOverrides>,
 }
 
 impl fmt::Debug for AccountsService {
@@ -126,12 +128,42 @@ impl AccountsService {
             setup_proof: config.setup_proof,
             sessions: config.session_policy,
             session_overrides: None,
+            blob_overrides: Arc::new(BlobOverrides::capture(|_| None)),
         })
     }
 
     pub fn with_installation_session_policy(mut self, overrides: SessionPolicyOverrides) -> Self {
         self.session_overrides = Some(overrides);
         self
+    }
+
+    pub fn with_chat_blob_overrides(mut self, overrides: BlobOverrides) -> Self {
+        self.blob_overrides = Arc::new(overrides);
+        self
+    }
+
+    pub async fn admin_chat_blob_settings(
+        &self,
+        actor: &SecretDigest,
+        now: i64,
+    ) -> Result<BlobSettingsView, ServiceError> {
+        Ok(self
+            .store
+            .admin_blob_settings(actor, &self.blob_overrides, now)
+            .await?)
+    }
+
+    pub async fn update_chat_blob_settings(
+        &self,
+        actor: &SecretDigest,
+        revision: i64,
+        edits: BTreeMap<BlobField, BlobEdit>,
+        now: i64,
+    ) -> Result<BlobSettingsView, ServiceError> {
+        Ok(self
+            .store
+            .patch_blob_settings(actor, revision, &self.blob_overrides, &edits, now)
+            .await?)
     }
 
     pub async fn admin_session_policy(
