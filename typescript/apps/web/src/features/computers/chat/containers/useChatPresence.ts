@@ -8,8 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { reconcilePresence } from "../chatPresence";
-import type { PresenceEntry } from "../chatPresence";
+import { reconcilePresence } from "../chatPresenceState";
+import type { PresenceEntry } from "../chatPresenceState";
 import type { CSSProperties, ReactElement, ReactNode, RefObject } from "react";
 
 export interface ChatPresenceInput {
