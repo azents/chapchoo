@@ -2,18 +2,24 @@
 
 An independent, channel-first agent project being built alongside Azents.
 
-**Current implementation:** General/Admin account and team applications plus the
-personal Agent/Computer lifecycle foundation. Client/Admin/Control service groups,
-independent Computer Provider/Computer Connector processes and the supported
-Kubernetes and native Docker adapters share the same domain authority. Docker
-has a separate DB-free Provider command that respects selected CLI context and
-portable host paths; no Mac build/distribution is included in this effort.
-AI task execution/harness,
-conversations, channels, integrations and routines are not implemented here yet.
+The General app manages accounts, teams and private Agents. Each Agent has a
+persistent Chat backed by its selected Codex authentication and Computer. Chat
+supports conversation history, approvals, work controls, and file exchange on
+eligible Hosted Computers. Agents can use configured external MCP tools through
+Codex App Server. The installation Admin app manages onboarding and settings
+and provides Provider and Computer inventory.
+See the [Chapchoo Spec Wiki](docs/chapchoo/spec/index.md) for current contracts.
+
+The backend separates Client, Admin and Control service groups. Independent
+Computer Provider and Connector processes manage execution with Kubernetes
+and Docker. The channel-first direction is broader than today's private Agent
+Chat.
 
 ## Development start
 
-Prerequisites: Node.js 24, the pinned pnpm and Rust toolchains, Python 3.14 and uv.
+Prerequisites include Node.js 24, the pinned pnpm and Rust toolchains, Python 3.14
+and uv. The Rust backend runs on Linux. On macOS, use Docker for the Linux backend
+and run the web development servers on the host.
 Account/product use also requires an explicitly prepared SQLite or PostgreSQL
 database and the installation's fixed key. Computer provisioning additionally
 requires explicit operator-owned namespace/image/credential policy; no cluster is
@@ -26,13 +32,16 @@ switch contexts or replace missing saved data.
 uvx pre-commit install
 pnpm install --frozen-lockfile
 # First prepare and start the backend using DEVELOPMENT.md.
-CHAPCHOO_BACKEND_URL=http://127.0.0.1:50051 pnpm run dev --filter=@chapchoo/web
+CHAPCHOO_BACKEND_URL=http://127.0.0.1:50051 \
+  pnpm run dev --filter=@chapchoo/web --filter=@chapchoo/admin-web
 ```
 
-Open <http://localhost:3003>. Each web app needs its explicit matching backend
-target; it does not infer a listener or another app's URL. Keep fixed keys,
-first-admin proof and scoped Provider owner credentials out of tracked files,
-arguments, logs and chat. Preserve the original installation key with its data.
+Open <http://localhost:3003> for General and <http://localhost:3004> for Admin.
+Both development servers above use the same backend listener serving both
+groups. With separate listeners, give each app its corresponding backend URL.
+Keep fixed keys, first-admin proof and scoped Provider owner credentials out of
+tracked files, arguments, logs and chat. Preserve the original installation key
+with its data.
 [DEVELOPMENT.md](DEVELOPMENT.md) provides generation/setup instructions, runnable
 backend/component commands and validation prerequisites.
 
@@ -40,10 +49,6 @@ backend/component commands and validation prerequisites.
 configuration, not private infrastructure. Source/synthetic acceptance and live
 Kubernetes/storage/CNI/TLS gates are distinct; no merge or deployment is implied
 by a passing local test.
-
-Current implemented contracts are maintained in the
-[Chapchoo Spec Wiki](docs/chapchoo/spec/index.md). Start with a question and follow
-the owning pages; development snapshots remain independent references.
 
 ## Provenance
 
