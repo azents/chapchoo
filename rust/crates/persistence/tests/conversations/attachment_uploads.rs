@@ -1691,25 +1691,84 @@ async fn exercise(
     // Attachment Send to a stopped Cloud Computer uses the ordinary queue
     // wake. It does not need a live Connector, and a later Stop still wins.
     fixture_sql("UPDATE computers SET desired_state='STOPPED',current_execution_id=NULL,current_request_id='attachment-stop',current_action='STOP',current_phase='COMPLETED' WHERE id IN (SELECT computer_id FROM agents WHERE id IN (SELECT agent_id FROM conversations WHERE source_snapshot='attachment-snapshot'))").await?;
+    let stopped_send = AcceptConversationInput {
+        agent_id: scope.agent_id.into(),
+        conversation_id: Some(scope.conversation_id.into()),
+        target: ConversationTarget::Snapshot(target.snapshot.clone()),
+        request_id: "attached-send-to-stopped".into(),
+        text: ConversationText::parse("Send one file to the stopped Computer".into())?,
+    };
+    let stopped_scope = ConversationInputScope {
+        agent_id: scope.agent_id,
+        conversation_id: scope.conversation_id,
+        target: &stopped_send.target,
+    };
+    let before = store
+        .conversation_inputs(&actor, &stopped_scope, None, 25, f.now)
+        .await?
+        .len();
+    // Allocate a synthetic upload through the lower seam to check that the
+    // Hosted Send boundary still rejects the unsupported Kubernetes allocation.
     let upload = store
         .reserve_pending_chat_upload(&actor, &scope, "stopped-send.bin")
         .await?;
     let upload = store
         .finalize_pending_chat_upload(&actor, &scope, &upload, &verified)
         .await?;
+    let uploads = [upload.upload_id];
+    assert!(
+        !store
+            .hosted_chat_attachment_target(&actor, scope.agent_id)
+            .await?
+    );
+    assert!(matches!(
+        store
+            .ensure_chat_upload_conversation(&actor, scope.agent_id)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .admit_qualified_conversation_input(&actor, &stopped_send, &uploads, f.now, Some(true))
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(
+        store
+            .conversation_inputs(&actor, &stopped_scope, None, 25, f.now)
+            .await?
+            .len(),
+        before
+    );
+    fixture_sql(STOPPED_DOCKER_FIXTURE).await?;
+    assert!(
+        store
+            .hosted_chat_attachment_target(&actor, scope.agent_id)
+            .await?
+    );
+    assert_eq!(
+        store
+            .ensure_chat_upload_conversation(&actor, scope.agent_id)
+            .await?,
+        scope.conversation_id
+    );
+    // Preparing an upload does not admit text or create a queue wake.
+    let pending = store
+        .reserve_pending_chat_upload(&actor, &scope, "upload-without-send.bin")
+        .await?;
+    store
+        .finalize_pending_chat_upload(&actor, &scope, &pending, &verified)
+        .await?;
+    assert_eq!(
+        store
+            .conversation_inputs(&actor, &stopped_scope, None, 25, f.now)
+            .await?
+            .len(),
+        before
+    );
+
     let attached = store
-        .admit_conversation_input_with_uploads(
-            &actor,
-            &AcceptConversationInput {
-                agent_id: scope.agent_id.into(),
-                conversation_id: Some(scope.conversation_id.into()),
-                target: ConversationTarget::Snapshot(target.snapshot.clone()),
-                request_id: "attached-send-to-stopped".into(),
-                text: ConversationText::parse("Send one file to the stopped Computer".into())?,
-            },
-            &[upload.upload_id],
-            f.now,
-        )
+        .admit_qualified_conversation_input(&actor, &stopped_send, &uploads, f.now, Some(true))
         .await?
         .into_receipt();
     let candidate = chapchoo_persistence::ConversationInputCandidate {
@@ -1727,6 +1786,16 @@ async fn exercise(
     Ok(())
 }
 
+// Reproject the stopped fixture as a Hosted Docker allocation. This is only a
+// queue policy seam: no Docker Provider or native mounting is simulated here.
+const STOPPED_DOCKER_FIXTURE: &str = "
+    UPDATE computer_providers SET provider_kind='DOCKER',docker_daemon_id='fixture-attachment-daemon'
+    WHERE id IN (SELECT provider_id FROM computers WHERE current_request_id='attachment-stop');
+    UPDATE computer_resources SET resource_kind='DOCKER_VOLUME',native_scope_kind='DOCKER_DAEMON',
+        native_scope='fixture-attachment-daemon',resource_uid=NULL,
+        docker_volume_metadata='{\"driver\":\"local\",\"scope\":\"local\",\"options\":{},\"created_at\":\"2026-01-01T00:00:00Z\",\"labels\":{}}',
+        presence='PRESENT',absence_confirmed_at=NULL
+    WHERE resource_kind='PVC' AND computer_id IN (SELECT id FROM computers WHERE current_request_id='attachment-stop');";
 const AGE_FIXTURE: &str = "UPDATE chat_attachment_objects SET write_started_at=0,completed_at=0 WHERE attachment_id IN (SELECT id FROM chat_attachments WHERE display_name='age-for-expiry.txt')";
 const PICKUP_READY_FIXTURE: &str = "
     DELETE FROM conversation_inputs WHERE request_id='seed-chat';

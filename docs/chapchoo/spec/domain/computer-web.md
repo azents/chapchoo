@@ -229,10 +229,10 @@ Stop/restart warns that processes are interrupted and only saved files are
 preserved. Normal deletion consent states that the Agent, Computer and saved data
 are deleted, without describing cleanup ordering. Deleting intent remains visible
 until managed cleanup is confirmed. Force removal warns that Computer/data may remain while independent
-cleanup intent persists. Five-minute start delay comes from the backend's actual
-dispatch interval, never a browser timer or reset on refresh. Confirmed normal
-removal eventually yields owner not-found and navigation to the list; a failed
-read alone does not remove an Agent.
+cleanup intent persists. The delayed-start notice follows the
+[backend's delay marker](computer-client-rpc.md), without a browser timer or
+reset on refresh. Confirmed normal removal eventually yields owner not-found
+and navigation to the list; a failed read alone does not remove an Agent.
 
 ## Bounded observation
 
