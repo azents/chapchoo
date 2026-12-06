@@ -1,6 +1,7 @@
 use chapchoo_crypto::{BearerSecret, CredentialCipher, RootKey, SecretDigest};
 use chapchoo_persistence::{
-    SessionPolicy, Store, postgres_ready, prepare_postgres, prepare_sqlite, sqlite_ready,
+    SESSION_ABSOLUTE_ENV, SESSION_VALIDITY_ENV, SessionPolicy, SessionPolicyOverrides, Store,
+    postgres_ready, prepare_postgres, prepare_sqlite, sqlite_ready,
 };
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::{
@@ -422,22 +423,22 @@ fn attachment_s3_with(
     )?))
 }
 
-fn duration(name: &'static str, default: Option<i64>) -> Result<Option<i64>, ConfigError> {
-    let days = match optional(name)? {
-        Some(value) => Some(
-            value
-                .parse::<i64>()
-                .map_err(|_| ConfigError::Variable(name))?,
-        ),
-        None => default,
+fn session_overrides(
+    read: impl Fn(&'static str) -> Result<Option<String>, ConfigError>,
+) -> Result<SessionPolicyOverrides, ConfigError> {
+    let days = |name| -> Result<Option<i64>, ConfigError> {
+        read(name)?
+            .map(|value| {
+                value
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|days| *days > 0 && days.checked_mul(86_400_000).is_some())
+                    .ok_or(ConfigError::Variable(name))
+            })
+            .transpose()
     };
-    days.map(|value| {
-        value
-            .checked_mul(86_400_000)
-            .filter(|value| *value > 0)
-            .ok_or(ConfigError::Variable(name))
-    })
-    .transpose()
+    SessionPolicyOverrides::from_days(days(SESSION_VALIDITY_ENV)?, days(SESSION_ABSOLUTE_ENV)?)
+        .map_err(|_| ConfigError::Variable(SESSION_VALIDITY_ENV))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -752,6 +753,7 @@ impl BackendConfig {
 
 pub struct ApplicationConfig {
     pub accounts: chapchoo_service::AccountsConfig,
+    pub session_overrides: SessionPolicyOverrides,
     pub password_capacity: usize,
     pub mail: Option<MailConfig>,
     pub provider_bootstrap: chapchoo_rpc::ProviderBootstrapConfig,
@@ -875,19 +877,14 @@ impl ApplicationConfig {
             .transpose()
             .map_err(|_| ConfigError::Variable("CHAPCHOO_PROVIDER_BOOTSTRAP_CONFIG"))?
             .unwrap_or_default();
-        let validity_ms = duration("CHAPCHOO_SESSION_VALIDITY_DAYS", Some(180))?
-            .ok_or(ConfigError::Variable("CHAPCHOO_SESSION_VALIDITY_DAYS"))?;
         Ok(Self {
             accounts: chapchoo_service::AccountsConfig {
                 general_web_url: optional("CHAPCHOO_GENERAL_WEB_URL")?
                     .unwrap_or_else(|| "http://localhost:3003".to_owned()),
                 setup_proof,
-                session_policy: SessionPolicy {
-                    validity_ms,
-                    absolute_lifetime_ms: duration("CHAPCHOO_SESSION_ABSOLUTE_DAYS", None)?,
-                    ..SessionPolicy::default()
-                },
+                session_policy: SessionPolicy::default(),
             },
+            session_overrides: session_overrides(optional)?,
             password_capacity,
             mail,
             provider_bootstrap,
