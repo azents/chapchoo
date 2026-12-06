@@ -460,7 +460,11 @@ fn sqlite_blob_settings_preserve_base_and_hide_credentials() -> Result<(), TestE
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("settings.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path.clone(), cipher).await?;
         exercise(&store).await
@@ -483,7 +487,11 @@ fn postgres_blob_settings_preserve_base_and_hide_credentials() -> Result<(), Tes
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?.block_on(async {
             let store = Store::connect_postgres(url.clone(), cipher).await?;
             exercise(&store).await
