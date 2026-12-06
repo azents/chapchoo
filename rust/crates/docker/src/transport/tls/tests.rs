@@ -148,7 +148,7 @@ async fn selected_client_identity_is_required_and_retained_after_source_files_ch
             provide_identity.then_some(key.as_path()),
             None,
         )?;
-        let selected = Selection::from_process(Some(explicit))?;
+        let selected = Selection::from_inputs(Some(explicit), |_| None)?;
         // Source changes do not change this process's authentication material.
         std::fs::write(&certificate, "replaced client certificate")?;
         std::fs::remove_file(&key)?;

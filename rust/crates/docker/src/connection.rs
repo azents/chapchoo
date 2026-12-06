@@ -4,6 +4,7 @@ use crate::Error;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
+    ffi::OsString,
     fmt,
     fs::File,
     io::Read,
@@ -26,17 +27,17 @@ pub struct Environment {
     pub api_version: Option<String>,
 }
 impl Environment {
-    pub fn capture() -> Result<Self, Error> {
-        fn text(name: &str) -> Result<Option<String>, Error> {
-            std::env::var_os(name)
+    pub fn capture(read: impl Fn(&'static str) -> Option<OsString>) -> Result<Self, Error> {
+        let text = |name| {
+            read(name)
                 .filter(|value| !value.is_empty())
                 .map(|value| value.into_string().map_err(|_| Error::Configuration))
                 .transpose()
-        }
-        let config_dir = match std::env::var_os("DOCKER_CONFIG").filter(|v| !v.is_empty()) {
+        };
+        let config_dir = match read("DOCKER_CONFIG").filter(|v| !v.is_empty()) {
             Some(directory) => PathBuf::from(directory),
             None => PathBuf::from(
-                std::env::var_os("HOME")
+                read("HOME")
                     .filter(|v| !v.is_empty())
                     .ok_or(Error::Configuration)?,
             )
@@ -49,7 +50,7 @@ impl Environment {
             api_version: text("DOCKER_API_VERSION")?,
             tls: text("DOCKER_TLS")?.is_some(),
             tls_verify: text("DOCKER_TLS_VERIFY")?.is_some(),
-            cert_dir: std::env::var_os("DOCKER_CERT_PATH")
+            cert_dir: read("DOCKER_CERT_PATH")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
         })
@@ -129,12 +130,17 @@ pub struct Selection {
     pub api_version: Option<ApiVersion>,
 }
 impl Selection {
-    pub fn from_process(explicit: Option<Explicit>) -> Result<Self, Error> {
+    /// The process owner supplies configuration access. An explicit selection
+    /// skips Docker CLI inputs; proxy inputs depend on the selected transport.
+    pub fn from_inputs(
+        explicit: Option<Explicit>,
+        read: impl Fn(&'static str) -> Option<OsString>,
+    ) -> Result<Self, Error> {
         let selected = match explicit {
             Some(explicit) => Self::explicit(explicit),
-            None => resolve(&Environment::capture()?, None),
+            None => resolve(&Environment::capture(&read)?, None),
         }?;
-        proxy::check(selected)
+        proxy::check(selected, &read)
     }
     fn explicit(explicit: Explicit) -> Result<Self, Error> {
         validate_tls(&explicit.host, explicit.tls)?

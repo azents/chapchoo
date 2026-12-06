@@ -3,9 +3,13 @@
 //! error rather than permission to bypass the account's routing policy.
 use super::*;
 use std::net::IpAddr;
-fn variable(upper: &str, lower: &str) -> Result<Option<String>, Error> {
+fn variable(
+    read: &impl Fn(&'static str) -> Option<OsString>,
+    upper: &'static str,
+    lower: &'static str,
+) -> Result<Option<String>, Error> {
     for name in [upper, lower] {
-        if let Some(value) = std::env::var_os(name).filter(|value| !value.is_empty()) {
+        if let Some(value) = read(name).filter(|value| !value.is_empty()) {
             return value
                 .into_string()
                 .map(Some)
@@ -87,18 +91,21 @@ fn bypass(host: &str, port: u16, no_proxy: &str) -> bool {
         }
     })
 }
-pub(super) fn check(selected: Selection) -> Result<Selection, Error> {
+pub(super) fn check(
+    selected: Selection,
+    read: &impl Fn(&'static str) -> Option<OsString>,
+) -> Result<Selection, Error> {
     if let Endpoint::Tcp { host, port } = &selected.endpoint {
         let proxy = if selected.tls.is_some() {
-            variable("HTTPS_PROXY", "https_proxy")?
+            variable(read, "HTTPS_PROXY", "https_proxy")?
         } else {
-            variable("HTTP_PROXY", "http_proxy")?
+            variable(read, "HTTP_PROXY", "http_proxy")?
         };
         if proxy.is_some()
             && !bypass(
                 host,
                 *port,
-                &variable("NO_PROXY", "no_proxy")?.unwrap_or_default(),
+                &variable(read, "NO_PROXY", "no_proxy")?.unwrap_or_default(),
             )
         {
             return Err(Error::UnsupportedProxy);
@@ -109,6 +116,39 @@ pub(super) fn check(selected: Selection) -> Result<Selection, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_tcp_transport_uses_injected_proxy_inputs() -> Result<(), Error> {
+        let explicit = Explicit::from_files(
+            "tcp://daemon.example:2375".into(),
+            false,
+            false,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let select = |no_proxy: &str| {
+            let lookups = std::cell::RefCell::new(Vec::new());
+            let selected = Selection::from_inputs(Some(explicit.clone()), |name| {
+                lookups.borrow_mut().push(name);
+                match name {
+                    "HTTP_PROXY" => Some("http://proxy.example:8080".into()),
+                    "NO_PROXY" => Some(no_proxy.into()),
+                    _ => None,
+                }
+            });
+            assert_eq!(lookups.into_inner(), ["HTTP_PROXY", "NO_PROXY"]);
+            selected
+        };
+        assert!(matches!(
+            select("other.example"),
+            Err(Error::UnsupportedProxy)
+        ));
+        assert!(select("daemon.example:2375").is_ok());
+        Ok(())
+    }
+
     #[test]
     fn docker_proxy_bypass_is_scoped_to_the_selected_host_port_or_network() {
         for (host, port, no_proxy, expected) in [
