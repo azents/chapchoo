@@ -44,8 +44,9 @@ Every local mux child remains owned through an explicit awaited exit; stream
 destruction signals that owner rather than treating best-effort runtime reaping
 as completion. Startup failure also terminates and reaps its owned master/check.
 
-Effective Docker TCP `HTTP_PROXY`/`HTTPS_PROXY` routing is currently an explicit
-compatibility error before direct connection. `NO_PROXY` host/port, domain,
+The Provider process supplies Docker CLI and proxy environment inputs when it
+selects a connection. Effective Docker TCP `HTTP_PROXY`/`HTTPS_PROXY` routing
+is an explicit compatibility error before direct connection. `NO_PROXY` host/port, domain,
 IP/CIDR and wildcard exclusions plus Go's unconditional loopback/localhost
 bypass are honored. Unix/SSH ignore HTTP proxy routing. A proxy-required target
 is never silently reached directly; no proxy credential is logged.

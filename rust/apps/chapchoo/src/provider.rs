@@ -44,7 +44,9 @@ async fn run_docker_selected(
             )
         })
         .transpose()?;
-    let selected = chapchoo_docker::connection::Selection::from_process(explicit)?;
+    let selected = chapchoo_docker::connection::Selection::from_inputs(explicit, |name| {
+        std::env::var_os(name)
+    })?;
     let image_policy = match options.image_pull_policy.as_str() {
         "Always" => chapchoo_docker::ImagePolicy::Always,
         "IfNotPresent" => chapchoo_docker::ImagePolicy::IfNotPresent,
