@@ -3,6 +3,7 @@
 mod accounts;
 mod agent_cleanup;
 mod attachment_limits;
+mod blob_settings;
 mod challenges;
 mod component_keys;
 mod computer_executions;
@@ -29,6 +30,9 @@ mod store;
 mod teams;
 
 pub use accounts::{GrantDraft, GrantKind, GrantSummary, NewAccount, ProofPreview};
+pub use blob_settings::{
+    BlobEdit, BlobField, BlobFieldView, BlobOverrides, BlobSettingsView, ChatBlobConnection,
+};
 pub use challenges::{EmailLoginOutcome, NewChallenge};
 pub use component_keys::{
     ComponentKeyDraft, ComponentKeyPolicy, ComponentKeyResult, ProviderCredentialResult,

@@ -24,6 +24,36 @@ struct Count {
 macro_rules! assert_ownership {
     ($connection:expr, $migrations:expr, $key:literal, $digest:literal, $fresh:literal, $spare:literal, $sqlite:literal) => {{
         let connection = &mut *$connection;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000044");
+        let session_row =
+            "SELECT CAST(count(*) AS BIGINT) AS n FROM installation_settings
+             WHERE section='SESSION_POLICY' AND schema_version=1 AND revision=7
+               AND public_payload='{\"validity\":90}' AND field_metadata='{\"validity\":123}'
+               AND ciphertext IS NULL AND nonce IS NULL";
+        connection.batch_execute(
+            "INSERT INTO installation_settings(section,schema_version,revision,public_payload,field_metadata)
+             VALUES ('SESSION_POLICY',1,7,'{\"validity\":90}','{\"validity\":123}')"
+        )?;
+        connection.run_pending_migrations($migrations)?;
+        assert_eq!(diesel::sql_query(session_row).get_result::<Count>(connection)?.n, 1);
+        connection.batch_execute(
+            "INSERT INTO installation_settings(section,schema_version,revision,public_payload,field_metadata)
+             VALUES ('BLOB_STORAGE',1,1,'{}','{}')"
+        )?;
+        assert!(connection.revert_last_migration($migrations).is_err());
+        let count = diesel::sql_query(
+            "SELECT CAST(count(*) AS BIGINT) AS n FROM installation_settings WHERE section='BLOB_STORAGE' AND revision=1"
+        ).get_result::<Count>(connection)?;
+        assert_eq!(count.n, 1);
+        connection.batch_execute("DELETE FROM installation_settings WHERE section='BLOB_STORAGE'")?;
+        connection.batch_execute(concat!(
+            "UPDATE chat_attachment_blob_binding SET location_digest=", $digest, " WHERE singleton=1"
+        ))?;
+        assert!(connection.revert_last_migration($migrations).is_err());
+        connection.batch_execute("UPDATE chat_attachment_blob_binding SET location_digest=NULL WHERE singleton=1")?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000044");
+        assert_eq!(diesel::sql_query(session_row).get_result::<Count>(connection)?.n, 1);
+        connection.batch_execute("DELETE FROM installation_settings WHERE section='SESSION_POLICY'")?;
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000043");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000042");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000041");
@@ -46,6 +76,7 @@ macro_rules! assert_ownership {
         ).get_result::<Count>(connection)?;
         assert_eq!(text_rows.n, 1);
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000044");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000043");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000042");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000041");
@@ -67,6 +98,7 @@ macro_rules! assert_ownership {
              SELECT ", $fresh, ",id,id,0,'duplicate-slot.txt' FROM agents WHERE handle='chat-fixture'"
         )).is_err());
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000044");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000043");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000042");
         let insert_original = concat!(
