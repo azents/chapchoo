@@ -127,8 +127,11 @@ owners succeed; failures, cancellation and skipped owners fail the aggregate.
 The frontend test owner explicitly builds shared RPC exports before direct unit
 tests rather than relying on the repository hooks or static checks to build them.
 The repository-hook step omits only the separately owned quality calls;
-generated RPC and other contract hooks still execute. Local commit hooks retain
-their original full checks. Cargo, pre-commit environments, Turbo results and
+generated RPC and other contract hooks still execute. The repository job also
+requires a warning-free workspace API documentation build, in parallel with
+the Rust job's format, Clippy, workspace tests (including doctests), and
+dependency checks. Local commit hooks retain the complete Rust check in one
+invocation. Cargo, pre-commit environments, Turbo results and
 Next compiler caches are reused with toolchain/dependency-aware keys; source
 verification and actual tests remain required on every full CI execution.
 The hosted Rust quality job installs its pinned toolchain into a job-private
