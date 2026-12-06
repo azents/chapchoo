@@ -1,10 +1,9 @@
 import type { StorybookConfig } from "@storybook/nextjs-vite";
 
 const config: StorybookConfig = {
-  staticDirs: [
-    { from: "../public/fonts", to: "/fonts" },
-    { from: "../public/design-assets", to: "/design-assets" },
-  ],
+  staticDirs: ["../public"],
+  // Storybook owns the static copy; the Vite build runs alongside it.
+  viteFinal: (config) => ({ ...config, publicDir: false }),
   stories: [
     "../src/**/*.stories.@(ts|tsx|mdx)",
     "../../../packages/ui/src/**/*.stories.tsx",
