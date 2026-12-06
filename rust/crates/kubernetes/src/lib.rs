@@ -591,6 +591,8 @@ impl Kubernetes {
                     && mounts[0].name == "saved-environment"
                     && mounts[0].mount_path == self.config.saved_mount
                     && mounts[0].read_only != Some(true)
+                    && mounts[0].sub_path.as_deref().is_none_or(str::is_empty)
+                    && mounts[0].sub_path_expr.as_deref().is_none_or(str::is_empty)
             })
         {
             return Err(Error::Ownership);

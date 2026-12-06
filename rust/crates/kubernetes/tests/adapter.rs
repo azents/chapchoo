@@ -538,7 +538,7 @@ async fn pod_creation_is_last_and_uses_the_verified_independent_pvc_and_bootstra
         valid["metadata"]["uid"] = json!("created");
         valid
     };
-    for profile_override in 0..4 {
+    for profile_override in 0..6 {
         let mut insecure = valid.clone();
         match profile_override {
             0 => {
@@ -549,8 +549,16 @@ async fn pod_creation_is_last_and_uses_the_verified_independent_pvc_and_bootstra
                 insecure["spec"]["securityContext"]["seccompProfile"] = json!({"type":"Unconfined"})
             }
             2 => insecure["spec"]["shareProcessNamespace"] = json!(true),
-            _ => {
+            3 => {
                 insecure["spec"]["containers"][0]["env"][3]["value"] = json!("/another-saved-root")
+            }
+            4 => {
+                insecure["spec"]["containers"][0]["volumeMounts"][0]["subPath"] =
+                    json!("subdirectory")
+            }
+            _ => {
+                insecure["spec"]["containers"][0]["volumeMounts"][0]["subPathExpr"] =
+                    json!("subdirectory")
             }
         }
         let (api, calls) = fixture(vec![

@@ -39,8 +39,9 @@ exact execution session/key/Control endpoint content. The adapter never patches
 foreign or mismatched bootstrap material.
 
 Standalone Pod creation verifies the original PVC and bootstrap UID first and
-submits the Pod last. The Pod uses one Computer Connector container, the preserved
-PVC mount and exact Secret-key references. It has an explicit ServiceAccount with
+submits the Pod last. The Pod uses one Computer Connector container, the entire
+preserved PVC at the saved root (not a subPath mount), and exact Secret-key
+references. It has an explicit ServiceAccount with
 API token automount disabled, non-root identity, dropped capabilities and
 read-only root and RuntimeDefault seccomp. Collision checks require that Pod
 profile, its exact configured saved-root environment and a non-shared process
