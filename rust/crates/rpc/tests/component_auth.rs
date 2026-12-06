@@ -421,6 +421,62 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
             &exchanged.token,
         )
         .await?;
+        let operational = BearerSecret::parse(exchanged.token.clone())?.digest();
+        let connector_source = chapchoo_persistence::ConnectorSource {
+            session_id: &bootstrap.session_id,
+            control_id: &connected.instance_id,
+            connection_id: &connected.connection_id,
+            credential: &operational,
+        };
+        assert!(
+            store
+                .record_connector_mount_sample(&connector_source, "fixture-pod", &[1; 20])
+                .await
+                .is_err()
+        );
+        let pod = execution
+            .resources
+            .iter()
+            .find(|item| item.kind() == chapchoo_domain::ManagedResourceKind::Pod)
+            .ok_or("Missing fixture Pod")?;
+        let identity = chapchoo_domain::NativeIdentity::KubernetesObject(
+            chapchoo_domain::KubernetesUid::parse("fixture-pod".into())?,
+        );
+        store
+            .report_resource(
+                &source,
+                chapchoo_persistence::ComputerRequest {
+                    computer_id: &created.computer.id,
+                    request_id: "create",
+                },
+                chapchoo_persistence::ResourceReport {
+                    native: pod.native(),
+                    execution_id: pod.execution_id.as_deref(),
+                    evidence: chapchoo_persistence::ResourceEvidence::OwnedPresent {
+                        identity: &identity,
+                    },
+                },
+            )
+            .await?;
+        assert!(
+            store
+                .record_connector_mount_sample(&connector_source, "different-pod", &[1; 20])
+                .await
+                .is_err()
+        );
+        store
+            .record_connector_mount_sample(&connector_source, "fixture-pod", &[1; 20])
+            .await?;
+        let other_route = chapchoo_persistence::ConnectorSource {
+            connection_id: &prepared.owner().connection_id,
+            ..connector_source
+        };
+        assert!(matches!(
+            store
+                .record_connector_mount_sample(&other_route, "fixture-pod", &[2; 20])
+                .await,
+            Err(chapchoo_persistence::StoreError::Conflict)
+        ));
         connector
             .check_connection(authenticated(
                 wire::ConnectorConnectionCheck {
@@ -609,6 +665,11 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
             .send(wire::ConnectorFrame {
                 payload: Some(wire::connector_frame::Payload::Heartbeat(wire::Heartbeat {
                     connection_id: connected.connection_id.clone(),
+                    // Optional data cannot alter admission of this valid route.
+                    saved_mount: Some(wire::ConnectorSavedMount {
+                        pod_uid: "fixture-pod".into(),
+                        ext4_root: vec![0; 20],
+                    }),
                 })),
             })
             .await?;
@@ -720,6 +781,7 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
             .send(wire::ConnectorFrame {
                 payload: Some(wire::connector_frame::Payload::Heartbeat(wire::Heartbeat {
                     connection_id: connected.connection_id,
+                    saved_mount: None,
                 })),
             })
             .await;

@@ -102,12 +102,15 @@ remain unchanged. The form follows the Admin display language. A stale edit is
 not replayed against a newer revision; reload before submitting a new edit.
 
 The supplementary Blob form reads and saves the stored settings through the
-Admin API. It identifies overrides visible to the serving Admin process and only
-shows whether credentials are configured. A credential can be replaced but its
-value is never returned. The form uses explicit set and clear actions against the
+Admin API. It identifies fields managed by the deployment and marks fields
+with unknown ownership as read-only rather than guessing whether they can be
+edited. A credential managed in Admin can be replaced but its value is never
+returned. The form uses explicit set and clear actions against the
 displayed revision. A rejected input keeps non-secret edits available for
-correction; stale or uncertain saves require an explicit reload. Saving changes
-neither the current storage connection nor admission of new attachments.
+correction; stale or uncertain saves require an explicit reload. The separate
+storage-location status shows only whether the last response reported a
+recorded location. A response without this field leaves the status unknown.
+This does not confirm connectivity, credential validity, or new admission.
 
 ## Verification boundary
 

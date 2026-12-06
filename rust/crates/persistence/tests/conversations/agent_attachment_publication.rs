@@ -1,9 +1,11 @@
 use super::*;
 use chapchoo_domain::{SendAction, WorkTask, WorkTaskStatus};
 use chapchoo_persistence::{
-    AgentAttachmentFile, ChatObjectNamespace, ConversationMessageRole, ConversationMessageWindow,
-    PendingS3Write, VerifiedPendingBytes,
+    AgentAttachmentFile, BlobAdmission, BlobEdit, BlobField as F, BlobOverrides,
+    ChatObjectNamespace, ConversationMessageRole, ConversationMessageWindow, PendingS3Write,
+    VerifiedPendingBytes,
 };
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 fn file(name: &str, needs_preview: bool) -> AgentAttachmentFile {
@@ -41,6 +43,31 @@ async fn exercise(
     fixture_sql: impl AsyncFn(&str) -> Result<(), TestError>,
 ) -> Result<(), TestError> {
     let actor = fixture.owner.digest();
+    let overrides = BlobOverrides::capture(|field| {
+        (field == F::Endpoint.environment()).then(|| "https://publication.invalid".into())
+    });
+    let edits = BTreeMap::from([
+        (F::Region, BlobEdit::Set("us-east-1".into())),
+        (F::Bucket, BlobEdit::Set("fixture".into())),
+        (F::Prefix, BlobEdit::Set("attachments".into())),
+        (F::AccessKeyId, BlobEdit::Set("fixture-key".into())),
+        (F::SecretAccessKey, BlobEdit::Set("fixture-secret".into())),
+        (F::Admission, BlobEdit::Set("true".into())),
+    ]);
+    let configured = store
+        .patch_blob_settings(&actor, 0, &overrides, &edits, fixture.now)
+        .await?;
+    let selection = store
+        .inspect_chat_blob_connection(&overrides)
+        .await?
+        .ok_or("Missing publication selection")?;
+    store
+        .bind_checked_chat_blob_connection(&overrides, &selection)
+        .await?;
+    let admission = BlobAdmission {
+        overrides: &overrides,
+        selection: &selection,
+    };
     let recipient = || ConversationMessageScope {
         agent_id: publication.recipient.agent_id,
         conversation_id: publication.recipient.conversation_id,
@@ -143,10 +170,23 @@ async fn exercise(
         Err(StoreError::InvalidTransition)
     ));
 
+    assert!(matches!(
+        store
+            .reserve_checked_agent_attachment_send(
+                source,
+                scope(),
+                action()?,
+                vec![file("unqualified-mount.txt", false)],
+                &admission,
+                true,
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     let ready = {
         let temporary_target = publication.target.clone();
         store
-            .reserve_agent_attachment_send(
+            .reserve_checked_agent_attachment_send(
                 source,
                 AttachmentPublicationScope {
                     target: &temporary_target,
@@ -154,9 +194,33 @@ async fn exercise(
                 },
                 action()?,
                 vec![file("second.png", true), file("first.png", true)],
+                &admission,
+                false,
             )
             .await?
     };
+    store
+        .patch_blob_settings(
+            &actor,
+            configured.revision,
+            &overrides,
+            &BTreeMap::from([(F::Admission, BlobEdit::Set("false".into()))]),
+            fixture.now,
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .reserve_checked_agent_attachment_send(
+                source,
+                scope(),
+                action()?,
+                vec![file("new-after-freeze.txt", false)],
+                &admission,
+                false,
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     store
         .check_agent_attachment_preparation(source, &scope(), &ready)
         .await?;
@@ -608,6 +672,14 @@ async fn exercise(
     assert!(store.chat_object_retirements(25).await?.iter().any(|record| record.object_key() == unknown_key
          && matches!(record.s3_write(), Some(PendingS3Write::Published { version_id: Some(version) })
              if version == "late-confirmed")));
+    // The remaining test checks the historical Agent-publication downgrade.
+    // Dispose of the synthetic Blob configuration only, keeping publication
+    // and retirement rows intact for that check.
+    fixture_sql(
+        "DELETE FROM installation_settings WHERE section='BLOB_STORAGE';
+         UPDATE chat_attachment_blob_binding SET location_digest=NULL WHERE singleton=1;",
+    )
+    .await?;
     Ok(())
 }
 
@@ -680,7 +752,12 @@ fn sqlite_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
         Ok(())
     }))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
-    for expected in ["00000000000044", "00000000000043", "00000000000042"] {
+    for expected in [
+        "00000000000046",
+        "00000000000044",
+        "00000000000043",
+        "00000000000042",
+    ] {
         assert_eq!(
             connection
                 .revert_last_migration(SQLITE_MIGRATIONS)?
@@ -719,7 +796,12 @@ fn postgres_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
             .await?
         }))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
-        for expected in ["00000000000044", "00000000000043", "00000000000042"] {
+        for expected in [
+            "00000000000046",
+            "00000000000044",
+            "00000000000043",
+            "00000000000042",
+        ] {
             assert_eq!(
                 connection
                     .revert_last_migration(POSTGRES_MIGRATIONS)?

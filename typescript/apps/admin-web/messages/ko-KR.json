@@ -1,7 +1,10 @@
 {
   "AdminBlobSettings": {
     "title": "Blob 저장소 설정",
-    "storedOnly": "설정을 저장해도 현재 저장소 연결이나 새 첨부 허용 여부는 바뀌지 않습니다.",
+    "locationBound": "마지막 확인 시 저장 위치가 기록되어 있었습니다. 현재 연결 상태와 첨부 가능 여부는 확인되지 않았습니다.",
+    "locationUnbound": "마지막 확인 시 기록된 저장 위치가 없었습니다.",
+    "locationUnknown": "이 백엔드는 저장 위치 기록 여부를 제공하지 않습니다.",
+    "ownershipUnknown": "이 설정을 어디에서 관리하는지 배포 담당자에게 확인하세요.",
     "endpoint": "S3 엔드포인트",
     "region": "리전",
     "bucket": "버킷",

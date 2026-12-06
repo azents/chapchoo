@@ -318,24 +318,6 @@ fn required(name: &'static str) -> Result<String, ConfigError> {
     optional(name)?.ok_or(ConfigError::Variable(name))
 }
 
-pub(super) fn attachment_admission() -> Result<bool, ConfigError> {
-    const NAME: &str = "CHAPCHOO_ATTACHMENT_ADMISSION";
-    match optional(NAME)?.as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(_) => Err(ConfigError::Variable(NAME)),
-    }
-}
-
-pub(super) fn attachment_s3(
-    store: Store,
-    concurrency: std::num::NonZeroUsize,
-    ceiling: std::num::NonZeroU64,
-    deadline: std::time::Duration,
-) -> Result<Option<chapchoo_service::S3ChatUploads>, AppError> {
-    attachment_s3_with(store, concurrency, ceiling, deadline, optional)
-}
-
 /// Pin the effective request origin as well as the configured SDK endpoint.
 /// The configured address is supplied by deployment; SDK endpoint resolution
 /// or retries cannot grant authority to send credential-bearing requests elsewhere.
@@ -385,68 +367,15 @@ impl aws_sdk_s3::config::Intercept for AttachmentS3Origin {
     }
 }
 
-fn attachment_s3_with(
-    store: Store,
-    concurrency: std::num::NonZeroUsize,
-    ceiling: std::num::NonZeroU64,
-    deadline: std::time::Duration,
-    read: impl Fn(&'static str) -> Result<Option<String>, ConfigError>,
-) -> Result<Option<chapchoo_service::S3ChatUploads>, AppError> {
+pub(super) fn attachment_s3_client(
+    endpoint: &url::Url,
+    region: String,
+    access: String,
+    secret: String,
+    token: Option<String>,
+) -> aws_sdk_s3::Client {
     use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
-    const ENDPOINT: &str = "CHAPCHOO_ATTACHMENT_S3_ENDPOINT";
-    const REGION: &str = "CHAPCHOO_ATTACHMENT_S3_REGION";
-    const BUCKET: &str = "CHAPCHOO_ATTACHMENT_S3_BUCKET";
-    const PREFIX: &str = "CHAPCHOO_ATTACHMENT_S3_PREFIX";
-    const ACCESS: &str = "CHAPCHOO_ATTACHMENT_S3_ACCESS_KEY_ID";
-    const SECRET: &str = "CHAPCHOO_ATTACHMENT_S3_SECRET_ACCESS_KEY";
-    const TOKEN: &str = "CHAPCHOO_ATTACHMENT_S3_SESSION_TOKEN";
-    let [endpoint, region, bucket, prefix, access, secret, token] = [
-        read(ENDPOINT)?,
-        read(REGION)?,
-        read(BUCKET)?,
-        read(PREFIX)?,
-        read(ACCESS)?,
-        read(SECRET)?,
-        read(TOKEN)?,
-    ];
-    if [
-        &endpoint, &region, &bucket, &prefix, &access, &secret, &token,
-    ]
-    .iter()
-    .all(|value| value.is_none())
-    {
-        return Ok(None);
-    }
-    let endpoint = url::Url::parse(&endpoint.ok_or(ConfigError::Variable(ENDPOINT))?)
-        .map_err(|_| ConfigError::Variable(ENDPOINT))?;
-    if endpoint.scheme() != "https"
-        || endpoint.host().is_none()
-        || !endpoint.username().is_empty()
-        || endpoint.password().is_some()
-        || endpoint.query().is_some()
-        || endpoint.fragment().is_some()
-        || endpoint.path() != "/"
-    {
-        return Err(ConfigError::Variable(ENDPOINT).into());
-    }
-    let region = region.ok_or(ConfigError::Variable(REGION))?;
-    let bucket = bucket.ok_or(ConfigError::Variable(BUCKET))?;
-    let prefix = prefix.ok_or(ConfigError::Variable(PREFIX))?;
-    if !(3..=63).contains(&bucket.len())
-        || !bucket.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
-        })
-        || !bucket.as_bytes()[0].is_ascii_alphanumeric()
-        || !bucket.as_bytes()[bucket.len() - 1].is_ascii_alphanumeric()
-    {
-        return Err(ConfigError::Variable(BUCKET).into());
-    }
-    if prefix.is_empty() {
-        return Err(ConfigError::Variable(PREFIX).into());
-    }
-    let access = access.ok_or(ConfigError::Variable(ACCESS))?;
-    let secret = secret.ok_or(ConfigError::Variable(SECRET))?;
-    let client = aws_sdk_s3::Client::from_conf(
+    aws_sdk_s3::Client::from_conf(
         aws_sdk_s3::Config::builder()
             .behavior_version(BehaviorVersion::latest())
             .endpoint_url(endpoint.as_str())
@@ -461,16 +390,7 @@ fn attachment_s3_with(
                 "chapchoo-attachments",
             ))
             .build(),
-    );
-    Ok(Some(chapchoo_service::S3ChatUploads::new(
-        store,
-        client,
-        bucket,
-        prefix,
-        concurrency,
-        ceiling,
-        deadline,
-    )?))
+    )
 }
 
 fn session_overrides(
@@ -805,6 +725,7 @@ pub struct ApplicationConfig {
     pub accounts: chapchoo_service::AccountsConfig,
     pub session_overrides: SessionPolicyOverrides,
     pub blob_overrides: Arc<chapchoo_persistence::BlobOverrides>,
+    pub blob_deployed_private_fields: Option<String>,
     pub password_capacity: usize,
     pub mail: Option<MailConfig>,
     pub provider_bootstrap: chapchoo_rpc::ProviderBootstrapConfig,
@@ -939,6 +860,8 @@ impl ApplicationConfig {
             blob_overrides: Arc::new(chapchoo_persistence::BlobOverrides::capture(|name| {
                 env::var_os(name)
             })),
+            blob_deployed_private_fields: env::var("CHAPCHOO_ATTACHMENT_DEPLOYED_PRIVATE_FIELDS")
+                .ok(),
             password_capacity,
             mail,
             provider_bootstrap,

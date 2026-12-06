@@ -28,10 +28,11 @@ impl ConversationService {
         route: &ResolvedRoute,
         draft: &ConversationOperationForwarding<'_>,
         request_id: &str,
+        hosted: bool,
     ) -> Result<QueuedAttachmentPreparation, ServiceError> {
         Ok(self
             .store
-            .queued_attachment_preparation(authority, route, draft, request_id)
+            .queued_attachment_preparation_for_storage(authority, route, draft, request_id, hosted)
             .await?)
     }
 
@@ -91,18 +92,18 @@ impl ConversationService {
         route: &ResolvedRoute,
         execution: &str,
         draft: &ConversationOperationForwarding<'_>,
-        stage_call_id: &str,
-        reported: &[StagedAttachment],
+        observation: (&str, &[StagedAttachment]),
+        hosted: bool,
     ) -> Result<VerifiedAttachmentPickup, ServiceError> {
         Ok(self
             .store
-            .verify_queued_attachment_observation(
+            .verify_queued_attachment_observation_for_storage(
                 authority,
                 route,
                 execution,
                 draft,
-                stage_call_id,
-                reported,
+                observation,
+                hosted,
             )
             .await?)
     }

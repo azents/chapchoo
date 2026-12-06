@@ -297,7 +297,11 @@ macro_rules! upload_owner {
         }
         let now = database_now!($connection, $dialect);
         let user = crate::models::authenticate!($connection, $dialect, $actor, now);
-        (EntityId::from_dto(EntityKind::User, &user.id)?, now)
+        (
+            EntityId::from_dto(EntityKind::User, &user.id)?,
+            now,
+            owner.computer_id,
+        )
     }};
 }
 
@@ -490,7 +494,8 @@ impl Store {
         scope: &ChatUploadScope<'_>,
         display_name: &str,
     ) -> Result<ReservedPendingUpload, StoreError> {
-        self.reserve_upload(actor, scope, display_name, None).await
+        self.reserve_upload(actor, scope, display_name, None, None)
+            .await
     }
 
     /// Reserve the exact key and the time-bounded right to request its first
@@ -502,11 +507,35 @@ impl Store {
         display_name: &str,
         intake: std::time::Duration,
     ) -> Result<ReservedPendingUpload, StoreError> {
+        self.reserve_s3_upload(actor, scope, display_name, intake, None)
+            .await
+    }
+
+    pub async fn reserve_checked_pending_s3_upload(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatUploadScope<'_>,
+        display_name: &str,
+        intake: std::time::Duration,
+        admission: &crate::BlobAdmission<'_>,
+    ) -> Result<ReservedPendingUpload, StoreError> {
+        self.reserve_s3_upload(actor, scope, display_name, intake, Some(admission))
+            .await
+    }
+
+    async fn reserve_s3_upload(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatUploadScope<'_>,
+        display_name: &str,
+        intake: std::time::Duration,
+        admission: Option<&crate::BlobAdmission<'_>>,
+    ) -> Result<ReservedPendingUpload, StoreError> {
         let millis = i64::try_from(intake.as_millis()).map_err(|_| StoreError::InvalidInput)?;
         if millis == 0 {
             return Err(StoreError::InvalidInput);
         }
-        self.reserve_upload(actor, scope, display_name, Some(millis))
+        self.reserve_upload(actor, scope, display_name, Some(millis), admission)
             .await
     }
 
@@ -516,6 +545,7 @@ impl Store {
         scope: &ChatUploadScope<'_>,
         display_name: &str,
         s3_intake_millis: Option<i64>,
+        admission: Option<&crate::BlobAdmission<'_>>,
     ) -> Result<ReservedPendingUpload, StoreError> {
         if display_name.trim().is_empty()
             || display_name.len() > 1024
@@ -526,7 +556,20 @@ impl Store {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
         operation!(self, |connection, dialect| {
-            let (user, now) = upload_owner!(connection, dialect, actor, agent, conversation);
+            let (user, now, computer) =
+                upload_owner!(connection, dialect, actor, agent, conversation);
+            if let Some(admission) = admission {
+                if !super::attachment_original::hosted_target!(connection, dialect, computer) {
+                    return Err(StoreError::InvalidTransition);
+                }
+                crate::blob_settings::require_blob_admission!(
+                    connection,
+                    dialect,
+                    &self.cipher,
+                    admission.overrides,
+                    Some(admission.selection)
+                );
+            }
             let issue_before = s3_intake_millis
                 .map(|millis| now.checked_add(millis).ok_or(StoreError::InvalidInput))
                 .transpose()?;
@@ -575,7 +618,7 @@ impl Store {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
         operation!(self, |connection, dialect| {
-            let (user, _) = upload_owner!(connection, dialect, actor, agent, conversation);
+            let (user, _, _) = upload_owner!(connection, dialect, actor, agent, conversation);
             if reservation.conversation != conversation || reservation.user != user {
                 return Err(StoreError::NotFound);
             }
@@ -638,7 +681,7 @@ impl Store {
         let size_bytes =
             i64::try_from(verified.size_bytes).map_err(|_| StoreError::InvalidInput)?;
         operation!(self, |connection, dialect| {
-            let (user, _) = upload_owner!(connection, dialect, actor, agent, conversation);
+            let (user, _, _) = upload_owner!(connection, dialect, actor, agent, conversation);
             if reservation.conversation != conversation || reservation.user != user {
                 return Err(StoreError::NotFound);
             }

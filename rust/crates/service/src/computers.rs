@@ -7,8 +7,8 @@ use chapchoo_persistence::{
     ConnectorSessionResult, ConnectorSource, ControlRegistration, CreateCloudAgent,
     CreationOutcome, DirectoryPolicy, ExecutionDraft, ExecutionReservation, ExecutionResources,
     LifecycleRequest, ManagedComputer, ManagedResource, ProviderCapabilities, ProviderChoice,
-    ProviderCredentialResult, ProviderIdentity, ProviderOwner, ProviderSource, ResolvedRoute,
-    ResourceReport, Store,
+    ProviderCredentialResult, ProviderIdentity, ProviderMountReport, ProviderOwner, ProviderSource,
+    ResolvedRoute, ResourceReport, Store,
 };
 use std::fmt;
 use url::Url;
@@ -318,6 +318,26 @@ impl ComputersService {
         source: &ConnectorSource<'_>,
     ) -> Result<ConnectorIdentity, ServiceError> {
         Ok(self.store.verify_connector_connection(source).await?)
+    }
+    pub async fn record_connector_mount_sample(
+        &self,
+        route: &PreparedComponentConnection,
+        pod_uid: &str,
+        ext4_root: &[u8; 20],
+    ) -> Result<(), ServiceError> {
+        let ConnectionTarget::Connector(session_id) = &route.target else {
+            return Err(ServiceError::domain(DomainReason::InvalidInput));
+        };
+        let source = ConnectorSource {
+            session_id,
+            control_id: &route.owner.control_id,
+            connection_id: &route.owner.connection_id,
+            credential: &route.credential,
+        };
+        Ok(self
+            .store
+            .record_connector_mount_sample(&source, pod_uid, ext4_root)
+            .await?)
     }
     pub async fn resolve_connector_route(
         &self,
@@ -942,6 +962,18 @@ impl ComputersService {
     ) -> Result<(), ServiceError> {
         Ok(self.store.report_resource(source, scope, report).await?)
     }
+    pub async fn record_provider_mount_report(
+        &self,
+        source: &ProviderSource<'_>,
+        scope: ComputerRequest<'_>,
+        report: ProviderMountReport<'_>,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .record_provider_mount_report(source, scope, report)
+            .await?)
+    }
+
     pub async fn mark_start_dispatched(
         &self,
         source: &ProviderSource<'_>,

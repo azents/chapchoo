@@ -45,6 +45,7 @@ export function blobPatch(input: z.infer<typeof blobUpdate>) {
 
 type WireView = {
   revision: bigint;
+  locationBound?: boolean;
   fields: Array<{
     field: number;
     source: number;
@@ -67,22 +68,24 @@ export function blobView(view: WireView) {
   }
   return {
     revision: view.revision,
+    locationBound: view.locationBound,
     fields: names.map(([name, id]) => {
       const item = view.fields.find((entry) => entry.field === id);
-      if (!item || ![1, 2, 3].includes(item.source)) {
+      if (!item || ![0, 1, 2, 3].includes(item.source)) {
         return invalidResponse();
       }
       const secret = id === 5 || id === 6 || id === 7;
       return {
         name,
         secret,
-        writable: item.writable && item.source !== 3,
-        configured: item.configured,
+        ownershipUnknown: item.source === 0,
+        writable: item.writable && (item.source === 1 || item.source === 2),
+        configured: item.source !== 0 && item.configured,
         environmentVariable:
           item.source === 3 ? item.environmentVariable : void 0,
         saved: item.savedAtMs !== void 0,
         invalid: view.invalidField === id,
-        value: secret ? void 0 : item.value,
+        value: secret || item.source === 0 ? void 0 : item.value,
       };
     }),
   };

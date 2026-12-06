@@ -1,7 +1,10 @@
 {
   "AdminBlobSettings": {
     "title": "Paramètres de stockage Blob",
-    "storedOnly": "L’enregistrement ne change ni la connexion active ni l’autorisation des nouvelles pièces jointes.",
+    "locationBound": "Un emplacement de stockage était enregistré lors de la dernière vérification. La connexion actuelle et la disponibilité des pièces jointes restent à confirmer.",
+    "locationUnbound": "Aucun emplacement de stockage n’était enregistré lors de la dernière vérification.",
+    "locationUnknown": "Ce serveur n’indique pas si un emplacement de stockage est enregistré.",
+    "ownershipUnknown": "Demandez à la personne chargée du déploiement qui gère ce paramètre.",
     "endpoint": "Point de terminaison S3",
     "region": "Région",
     "bucket": "Compartiment",

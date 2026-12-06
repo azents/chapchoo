@@ -125,9 +125,18 @@ impl Operations {
         channel: Channel,
         source: c::CaptureSource,
         key: &BearerSecret,
+        observe_agent_files: bool,
     ) -> Result<super::server_tools::RouteLease, AppError> {
-        self.tools_route.update(channel, source, key)?;
+        self.tools_route
+            .open(channel, source, key, observe_agent_files)?;
         Ok(self.tools_route.lease())
+    }
+    pub(super) fn install_agent_files(
+        &self,
+        connection_id: &str,
+        files: super::server_tools::AgentFiles,
+    ) {
+        self.tools_route.install_agent_files(connection_id, files);
     }
     pub(super) fn setup(
         &mut self,

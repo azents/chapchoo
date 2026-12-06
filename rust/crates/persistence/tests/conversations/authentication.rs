@@ -348,6 +348,12 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
         .await?;
     assert!(matches!(
         store
+            .check_attachment_publication_scope_for_storage(&source, &publication, true)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
             .check_attachment_publication_scope(
                 &source,
                 &AttachmentPublicationScope {

@@ -12,9 +12,10 @@ use aws_sdk_s3::{
 };
 use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
-    ChatObjectNamespace, ChatPreviewScope, ChatUploadScope, ConnectorSource,
-    FinalizedPendingUpload, PendingAttachment, PendingS3Write, PendingS3WriteOwner,
-    PreparedAgentAttachmentSend, ReservedPendingUpload, Store, StoreError, VerifiedPendingBytes,
+    BlobAdmission, BlobOverrides, ChatBlobConnection, ChatObjectNamespace, ChatPreviewScope,
+    ChatUploadScope, ConnectorSource, FinalizedPendingUpload, PendingAttachment, PendingS3Write,
+    PendingS3WriteOwner, PreparedAgentAttachmentSend, ReservedPendingUpload, Store, StoreError,
+    StoredChatPreview, VerifiedPendingBytes,
 };
 use settled_upload::SettledPendingWrite;
 use sha2::{Digest, Sha256};
@@ -22,6 +23,7 @@ use std::{
     fmt,
     future::Future,
     io, num,
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -163,8 +165,14 @@ pub struct S3ChatUploads {
     bucket: String,
     prefix: String,
     effects: Arc<S3AttachmentEffects>,
+    admission: Option<Arc<BlobOperationConnection>>,
     ceiling: u64,
     deadline: Duration,
+}
+
+struct BlobOperationConnection {
+    overrides: Arc<BlobOverrides>,
+    selection: ChatBlobConnection,
 }
 
 /// Owns one process's limits and upload shutdown independently of its S3 clients.
@@ -174,6 +182,80 @@ pub struct S3UploadRuntime {
     effects: Arc<S3AttachmentEffects>,
     ceiling: u64,
     deadline: Duration,
+}
+
+type ResolveS3 = Pin<Box<dyn Future<Output = Result<S3ChatUploads, S3UploadError>> + Send>>;
+
+/// An injected source of owned S3 connections for one attachment runtime.
+#[derive(Clone)]
+pub struct S3ConnectionSource {
+    runtime: S3UploadRuntime,
+    overrides: Arc<BlobOverrides>,
+    resolve: Arc<dyn Fn() -> ResolveS3 + Send + Sync>,
+}
+
+impl fmt::Debug for S3ConnectionSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("S3ConnectionSource")
+    }
+}
+
+impl S3ConnectionSource {
+    pub fn new<F, Fut>(runtime: S3UploadRuntime, overrides: Arc<BlobOverrides>, resolve: F) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<S3ChatUploads, S3UploadError>> + Send + 'static,
+    {
+        Self {
+            runtime,
+            overrides,
+            resolve: Arc::new(move || Box::pin(resolve())),
+        }
+    }
+
+    pub(super) async fn resolve(&self) -> Result<S3ChatUploads, S3UploadError> {
+        let storage = (self.resolve)().await?;
+        self.runtime.require_owned(&storage)?;
+        Ok(storage)
+    }
+
+    pub(super) fn metadata(&self) -> &Store {
+        &self.runtime.metadata
+    }
+
+    pub(super) async fn admission_available(&self) -> bool {
+        self.metadata()
+            .bound_chat_blob_admission_available(&self.overrides)
+            .await
+            .unwrap_or(false)
+    }
+
+    pub async fn read_preview(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatPreviewScope<'_>,
+    ) -> Result<Vec<u8>, S3UploadError> {
+        self.runtime
+            .read_preview_using(actor, scope, || (self.resolve)())
+            .await
+    }
+
+    pub async fn upload<R: AsyncRead + Unpin>(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatUploadScope<'_>,
+        name: &str,
+        declared_bytes: Option<u64>,
+        body: R,
+    ) -> Result<FinalizedPendingUpload, S3UploadError> {
+        let storage = self.resolve().await?;
+        if storage.admission.is_none() {
+            return Err(S3UploadError::Configuration);
+        }
+        storage
+            .upload(actor, scope, name, declared_bytes, body)
+            .await
+    }
 }
 
 struct S3AttachmentEffects {
@@ -197,6 +279,13 @@ impl fmt::Debug for S3UploadRuntime {
 }
 
 impl S3UploadRuntime {
+    fn require_owned(&self, storage: &S3ChatUploads) -> Result<(), S3UploadError> {
+        if !Arc::ptr_eq(&self.effects, &storage.effects) {
+            return Err(S3UploadError::Configuration);
+        }
+        Ok(())
+    }
+
     pub fn new(
         metadata: Store,
         concurrency: num::NonZeroUsize,
@@ -253,14 +342,48 @@ impl S3UploadRuntime {
             bucket,
             prefix,
             effects: self.effects.clone(),
+            admission: None,
             ceiling: self.ceiling,
             deadline: self.deadline,
         })
     }
 
+    /// Associate this exact trusted selection with the durable admission recheck.
+    pub fn connect_blob(
+        &self,
+        s3: Client,
+        overrides: Arc<BlobOverrides>,
+        selection: ChatBlobConnection,
+    ) -> Result<S3ChatUploads, S3UploadError> {
+        let mut storage = self.connect(s3, selection.bucket.clone(), selection.prefix.clone())?;
+        storage.admission = Some(Arc::new(BlobOperationConnection {
+            overrides,
+            selection,
+        }));
+        Ok(storage)
+    }
+
     /// Wait for admitted writes across all clients from this runtime.
     pub async fn drain_uploads(&self) -> Result<(), S3UploadError> {
         self.effects.drain_uploads().await
+    }
+
+    /// Authorize the exact preview before resolving a connection. The byte
+    /// reader checks the same metadata again before returning an observation.
+    pub async fn read_preview_using<F, Fut>(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatPreviewScope<'_>,
+        resolve: F,
+    ) -> Result<Vec<u8>, S3UploadError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<S3ChatUploads, S3UploadError>>,
+    {
+        let stored = self.metadata.chat_preview(actor, scope).await?;
+        let storage = resolve().await?;
+        self.require_owned(&storage)?;
+        storage.read_authorized_preview(actor, scope, stored).await
     }
 }
 
@@ -303,6 +426,13 @@ impl S3ChatUploads {
         &self.metadata
     }
 
+    pub(super) fn blob_admission(&self) -> Option<BlobAdmission<'_>> {
+        self.admission.as_ref().map(|connection| BlobAdmission {
+            overrides: &connection.overrides,
+            selection: &connection.selection,
+        })
+    }
+
     /// The maximum PNG payload produced by the bounded preview encoder.
     pub const PREVIEW_BYTE_LIMIT: usize = 640 * 1024;
 
@@ -312,6 +442,15 @@ impl S3ChatUploads {
         scope: &ChatPreviewScope<'_>,
     ) -> Result<Vec<u8>, S3UploadError> {
         let stored = self.metadata.chat_preview(actor, scope).await?;
+        self.read_authorized_preview(actor, scope, stored).await
+    }
+
+    async fn read_authorized_preview(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatPreviewScope<'_>,
+        stored: StoredChatPreview,
+    ) -> Result<Vec<u8>, S3UploadError> {
         if stored.size_bytes > Self::PREVIEW_BYTE_LIMIT as u64 {
             return Err(S3UploadError::Verification);
         }
@@ -480,11 +619,28 @@ impl S3ChatUploads {
         }
         let permit = self.admit_upload()?;
         timeout(self.deadline, async {
-            let reservation = Arc::new(
-                self.metadata
-                    .reserve_pending_s3_upload(actor, scope, display_name, self.deadline)
-                    .await?,
-            );
+            let reservation = Arc::new(match &self.admission {
+                Some(connection) => {
+                    let admission = BlobAdmission {
+                        overrides: &connection.overrides,
+                        selection: &connection.selection,
+                    };
+                    self.metadata
+                        .reserve_checked_pending_s3_upload(
+                            actor,
+                            scope,
+                            display_name,
+                            self.deadline,
+                            &admission,
+                        )
+                        .await?
+                }
+                None => {
+                    self.metadata
+                        .reserve_pending_s3_upload(actor, scope, display_name, self.deadline)
+                        .await?
+                }
+            });
             let key = self.storage_key(ChatObjectNamespace::Pending, &reservation.object_key());
             let (expected, settled) = match self
                 .write(&reservation, &key, declared_bytes, source, permit)

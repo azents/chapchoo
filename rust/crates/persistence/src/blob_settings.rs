@@ -7,12 +7,17 @@ use chapchoo_crypto::{
 };
 use chapchoo_domain::{EffectiveSetting, SettingSource};
 use diesel::{
-    OptionalExtension,
+    OptionalExtension, QueryableByName,
     sql_types::{BigInt, Binary, Bool, Integer, Nullable, Text},
 };
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, ffi::OsString, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    fmt,
+    sync::Arc,
+};
 use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -74,6 +79,13 @@ impl BlobOverrides {
         )
     }
 
+    fn has_deployment_connection(&self) -> bool {
+        BlobField::ALL
+            .into_iter()
+            .filter(|field| !matches!(field, BlobField::Admission | BlobField::SessionToken))
+            .all(|field| self.0.contains_key(&field))
+    }
+
     /// A saved address is not permission to make outbound storage requests.
     /// The existing endpoint binding selects and authorizes exactly one
     /// canonical HTTPS address for this process.
@@ -94,6 +106,108 @@ impl BlobOverrides {
 impl fmt::Debug for BlobOverrides {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.0.keys()).finish()
+    }
+}
+
+/// Deployment-owned view for Admin. Declaring one private field does not
+/// copy its value or make it available for a consumer's live selection.
+#[derive(Debug, Clone)]
+pub struct BlobAdminPolicy {
+    overrides: Arc<BlobOverrides>,
+    private: Option<BTreeSet<BlobField>>,
+    optional_token: bool,
+}
+
+impl BlobAdminPolicy {
+    pub fn local(overrides: Arc<BlobOverrides>) -> Self {
+        Self {
+            overrides,
+            private: Some(BTreeSet::new()),
+            optional_token: false,
+        }
+    }
+
+    pub fn split(overrides: Arc<BlobOverrides>, declaration: Option<&str>) -> Self {
+        let parse = || {
+            let mut fields = BTreeSet::new();
+            let mut optional_token = false;
+            let declaration = declaration?;
+            if overrides.0.keys().any(|field| field.is_secret()) {
+                return None;
+            }
+            if !declaration.is_empty() {
+                for name in declaration.split(',') {
+                    let (name, optional) = name
+                        .strip_suffix('?')
+                        .map_or((name, false), |name| (name, true));
+                    let field = BlobField::ALL
+                        .into_iter()
+                        .find(|field| field.is_secret() && field.environment() == name)?;
+                    if !fields.insert(field) || (optional && field != BlobField::SessionToken) {
+                        return None;
+                    }
+                    optional_token |= optional;
+                }
+            }
+            Some((fields, optional_token))
+        };
+        let (private, optional_token) = parse()
+            .map_or((None, false), |(fields, optional_token)| {
+                (Some(fields), optional_token)
+            });
+        Self {
+            overrides,
+            private,
+            optional_token,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BlobAdminScope<'a> {
+    overrides: &'a BlobOverrides,
+    // `Some` with an empty set means the declarations are available and
+    // no secret is externally held from this settings boundary.
+    private: Option<&'a BTreeSet<BlobField>>,
+    known: bool,
+    optional_token: bool,
+}
+
+impl<'a> From<&'a BlobOverrides> for BlobAdminScope<'a> {
+    fn from(overrides: &'a BlobOverrides) -> Self {
+        Self {
+            overrides,
+            private: None,
+            known: true,
+            optional_token: false,
+        }
+    }
+}
+
+impl<'a> From<&'a BlobAdminPolicy> for BlobAdminScope<'a> {
+    fn from(policy: &'a BlobAdminPolicy) -> Self {
+        Self {
+            overrides: &policy.overrides,
+            private: policy.private.as_ref(),
+            known: policy.private.is_some(),
+            optional_token: policy.optional_token,
+        }
+    }
+}
+
+impl BlobAdminScope<'_> {
+    fn known(self, field: BlobField) -> bool {
+        self.known && !(self.optional_token && field == BlobField::SessionToken)
+    }
+
+    fn external_secret(self, field: BlobField) -> bool {
+        self.private.is_some_and(|fields| fields.contains(&field))
+    }
+
+    fn writable(self, base: &BlobBase, field: BlobField) -> bool {
+        self.known(field)
+            && !self.external_secret(field)
+            && base.select(self.overrides, field).admin_writable()
     }
 }
 
@@ -122,7 +236,7 @@ impl Drop for BlobEdit {
 #[derive(Debug)]
 pub struct BlobFieldView {
     pub field: BlobField,
-    pub source: SettingSource,
+    pub source: Option<SettingSource>,
     pub writable: bool,
     pub configured: bool,
     pub saved_at: Option<i64>,
@@ -135,6 +249,7 @@ pub struct BlobSettingsView {
     pub fields: Vec<BlobFieldView>,
     pub invalid: Option<BlobField>,
     pub connection_configured: bool,
+    pub location_bound: bool,
 }
 
 /// Complete private inputs for the worker's bounded SDK operation.
@@ -169,16 +284,25 @@ impl ChatBlobConnection {
     }
 
     fn location(&self, cipher: &CredentialCipher) -> Result<SecretDigest, StoreError> {
-        Ok(cipher.external_request_fingerprint(
-            &secret_context()?,
-            "chat-attachment-location-v1",
-            &[
-                self.endpoint.as_str().as_bytes(),
-                self.bucket.as_bytes(),
-                self.prefix.as_bytes(),
-            ],
-        )?)
+        location_digest(cipher, &self.endpoint, &self.bucket, &self.prefix)
     }
+}
+
+fn location_digest(
+    cipher: &CredentialCipher,
+    endpoint: &url::Url,
+    bucket: &str,
+    prefix: &str,
+) -> Result<SecretDigest, StoreError> {
+    Ok(cipher.external_request_fingerprint(
+        &secret_context()?,
+        "chat-attachment-location-v1",
+        &[
+            endpoint.as_str().as_bytes(),
+            bucket.as_bytes(),
+            prefix.as_bytes(),
+        ],
+    )?)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -198,7 +322,7 @@ struct BlobBase {
 }
 
 #[derive(diesel::QueryableByName)]
-struct Row {
+pub(crate) struct Row {
     #[diesel(sql_type = Integer)]
     schema_version: i32,
     #[diesel(sql_type = BigInt)]
@@ -214,24 +338,71 @@ struct Row {
 }
 
 #[derive(diesel::QueryableByName)]
-struct LocationBinding {
+pub(crate) struct LocationBinding {
     #[diesel(sql_type = Nullable<Binary>)]
-    location_digest: Option<Vec<u8>>,
+    pub(crate) location_digest: Option<Vec<u8>>,
 }
 
 macro_rules! lock_location {
     ($connection:expr, $dialect:expr) => {{
         let sql = match $dialect {
-            crate::store::Dialect::Postgres =>
+            $crate::store::Dialect::Postgres =>
                 "SELECT location_digest FROM chat_attachment_blob_binding WHERE singleton=1 FOR UPDATE",
-            crate::store::Dialect::Sqlite =>
+            $crate::store::Dialect::Sqlite =>
                 "SELECT location_digest FROM chat_attachment_blob_binding WHERE singleton=1",
         };
         diesel::sql_query(sql)
-            .get_result::<LocationBinding>($connection)
+            .get_result::<$crate::blob_settings::LocationBinding>($connection)
             .await?
             .location_digest
     }};
+}
+
+/// Snapshot to revalidate within a grant transaction. This does not by
+/// itself authorize a storage request or a target Computer.
+pub struct BlobAdmission<'a> {
+    pub overrides: &'a BlobOverrides,
+    pub selection: &'a ChatBlobConnection,
+}
+
+impl fmt::Debug for BlobAdmission<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("BlobAdmission([REDACTED])")
+    }
+}
+
+macro_rules! require_blob_admission {
+    ($connection:expr, $dialect:expr, $cipher:expr, $overrides:expr, $expected:expr) => {{
+        let binding = $crate::blob_settings::lock_location!($connection, $dialect)
+            .ok_or($crate::StoreError::InvalidTransition)?;
+        let row = diesel::sql_query($crate::blob_settings::SELECT)
+            .get_result::<$crate::blob_settings::Row>($connection)
+            .await
+            .optional()?;
+        $crate::blob_settings::check_admission($cipher, row, &binding, $overrides, $expected)?;
+    }};
+}
+pub(crate) use {lock_location, require_blob_admission};
+
+pub(crate) fn check_admission(
+    cipher: &CredentialCipher,
+    row: Option<Row>,
+    binding: &[u8],
+    overrides: &BlobOverrides,
+    expected: Option<&ChatBlobConnection>,
+) -> Result<(), StoreError> {
+    let selected = base(row, cipher)?
+        .connection(overrides)
+        .map_err(|_| StoreError::InvalidTransition)?
+        .ok_or(StoreError::InvalidTransition)?;
+    if !selected.admission
+        || overrides.deployment_endpoint()?.as_ref() != Some(&selected.endpoint)
+        || binding != selected.location(cipher)?.as_bytes()
+        || expected.is_some_and(|expected| !selected.same_selection(expected))
+    {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(())
 }
 
 fn secret_context() -> Result<ExternalSecretContext<'static>, StoreError> {
@@ -242,7 +413,7 @@ fn secret_context() -> Result<ExternalSecretContext<'static>, StoreError> {
     )?)
 }
 
-const SELECT: &str =
+pub(crate) const SELECT: &str =
     "SELECT schema_version, revision, public_payload, field_metadata, ciphertext, nonce
                       FROM installation_settings WHERE section='BLOB_STORAGE'";
 
@@ -303,17 +474,23 @@ impl BlobBase {
         )
     }
 
-    fn view(&self, overrides: &BlobOverrides) -> BlobSettingsView {
-        let validation = self.validate(overrides);
+    fn view(&self, policy: BlobAdminScope<'_>, location_bound: bool) -> BlobSettingsView {
+        let validation = self.validate_fields(policy);
         let fields = BlobField::ALL
             .into_iter()
             .map(|field| {
-                let effective = self.select(overrides, field);
-                let source = effective.source();
-                let writable = effective.admin_writable();
+                let effective = self.select(policy.overrides, field);
+                let source = policy.known(field).then(|| {
+                    if policy.external_secret(field) {
+                        SettingSource::Environment(field.environment())
+                    } else {
+                        effective.source()
+                    }
+                });
+                let writable = policy.writable(self, field);
                 let saved_at = effective.saved_at();
-                let configured = source != SettingSource::Unset;
-                let value = if field.is_secret() {
+                let configured = source.is_some_and(|source| source != SettingSource::Unset);
+                let value = if field.is_secret() || !policy.known(field) {
                     None
                 } else {
                     effective
@@ -335,18 +512,32 @@ impl BlobBase {
         BlobSettingsView {
             revision: self.revision,
             fields,
-            invalid: validation.err(),
-            connection_configured: validation == Ok(true),
+            invalid: if policy.known { validation.err() } else { None },
+            connection_configured: policy.known
+                && policy.private.is_none_or(BTreeSet::is_empty)
+                && validation == Ok(true),
+            location_bound,
         }
     }
 
     fn validate(&self, overrides: &BlobOverrides) -> Result<bool, BlobField> {
+        self.validate_fields(overrides.into())
+    }
+
+    fn validate_fields(&self, policy: BlobAdminScope<'_>) -> Result<bool, BlobField> {
         use BlobField as F;
         let mut any_connection = false;
         let mut missing = None;
         let mut admitted = false;
         for field in F::ALL {
-            let selected = self.select(overrides, field).into_value();
+            if field == F::SessionToken && policy.optional_token {
+                continue;
+            }
+            if policy.external_secret(field) {
+                any_connection = true;
+                continue;
+            }
+            let selected = self.select(policy.overrides, field).into_value();
             let Some(value) = selected else {
                 if !matches!(field, F::Admission | F::SessionToken) {
                     missing.get_or_insert(field);
@@ -391,6 +582,26 @@ impl BlobBase {
             secret_access_key: Zeroizing::new(required(F::SecretAccessKey)?.to_owned()),
             session_token: selected(F::SessionToken).map(|value| Zeroizing::new(value.to_owned())),
         }))
+    }
+
+    /// The recorded location constrains routing, not which credential or
+    /// region the consumer may use to reach it. The caller validates the
+    /// effective settings before comparing the location.
+    fn location(
+        &self,
+        overrides: &BlobOverrides,
+        cipher: &CredentialCipher,
+    ) -> Result<Option<SecretDigest>, StoreError> {
+        let selected = |field| self.select(overrides, field).into_value().flatten();
+        let (Some(endpoint), Some(bucket), Some(prefix)) = (
+            selected(BlobField::Endpoint),
+            selected(BlobField::Bucket),
+            selected(BlobField::Prefix),
+        ) else {
+            return Ok(None);
+        };
+        let endpoint = url::Url::parse(endpoint).map_err(|_| StoreError::InvalidInput)?;
+        location_digest(cipher, &endpoint, bucket, prefix).map(Some)
     }
 }
 
@@ -440,14 +651,99 @@ fn valid_value(field: BlobField, value: &str) -> bool {
     }
 }
 
+#[derive(Clone, Copy)]
+enum BlobConnectionUse<'a> {
+    Inspect,
+    Bound,
+    InitialDeployment,
+    Bind(&'a ChatBlobConnection),
+}
+
 impl Store {
+    /// Observe the bound policy for an advisory UI projection. One read
+    /// observes the binding and settings together without taking write locks.
+    pub async fn bound_chat_blob_admission_available(
+        &self,
+        overrides: &BlobOverrides,
+    ) -> Result<bool, StoreError> {
+        #[derive(diesel::QueryableByName)]
+        struct Observation {
+            #[diesel(sql_type = Binary)]
+            location_digest: Vec<u8>,
+            #[diesel(embed)]
+            setting: Row,
+        }
+        const QUERY: &str =
+            "SELECT b.location_digest, COALESCE(s.schema_version,1) AS schema_version,
+                COALESCE(s.revision,0) AS revision, COALESCE(s.public_payload,'{}') AS public_payload,
+                COALESCE(s.field_metadata,'{}') AS field_metadata,s.ciphertext,s.nonce
+             FROM chat_attachment_blob_binding b
+             LEFT JOIN installation_settings s ON s.section='BLOB_STORAGE'
+             WHERE b.singleton=1 AND b.location_digest IS NOT NULL";
+        let observed = match &self.pools {
+            crate::store::Pools::Postgres(pool) => {
+                let mut connection = pool.get().await.map_err(StoreError::pool)?;
+                diesel::sql_query(QUERY)
+                    .get_result::<Observation>(&mut *connection)
+                    .await
+                    .optional()?
+            }
+            crate::store::Pools::Sqlite(pool) => {
+                let mut connection = pool.get().await.map_err(StoreError::pool)?;
+                diesel::sql_query(QUERY)
+                    .get_result::<Observation>(&mut *connection)
+                    .await
+                    .optional()?
+            }
+        };
+        let Some(observed) = observed else {
+            return Ok(false);
+        };
+        let row = (observed.setting.revision != 0).then_some(observed.setting);
+        match check_admission(
+            &self.cipher,
+            row,
+            &observed.location_digest,
+            overrides,
+            None,
+        ) {
+            Ok(()) => Ok(true),
+            Err(StoreError::InvalidInput | StoreError::InvalidTransition) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Inspect candidate settings without pinning a previously unused location.
     /// The result is not authorization to make requests to a remote endpoint.
     pub async fn inspect_chat_blob_connection(
         &self,
         overrides: &BlobOverrides,
     ) -> Result<Option<ChatBlobConnection>, StoreError> {
-        self.chat_blob_connection(overrides, None).await
+        self.chat_blob_connection(overrides, BlobConnectionUse::Inspect)
+            .await
+    }
+
+    /// Resolve the current credentials for the existing bound location only.
+    /// This never binds a candidate and does not grant network authority.
+    pub async fn resolve_bound_chat_blob_connection(
+        &self,
+        overrides: &BlobOverrides,
+    ) -> Result<Option<ChatBlobConnection>, StoreError> {
+        self.chat_blob_connection(overrides, BlobConnectionUse::Bound)
+            .await
+    }
+
+    /// Obtain a candidate for the automatic deployment-owned first check.
+    /// It is not bound and an already bound location needs no initial check.
+    pub async fn initial_deployment_chat_blob_connection(
+        &self,
+        overrides: &BlobOverrides,
+    ) -> Result<Option<ChatBlobConnection>, StoreError> {
+        if !overrides.has_deployment_connection() {
+            return Ok(None);
+        }
+        self.chat_blob_connection(overrides, BlobConnectionUse::InitialDeployment)
+            .await
     }
 
     /// Commit the exact selection after the caller has checked the destination
@@ -458,7 +754,7 @@ impl Store {
         overrides: &BlobOverrides,
         checked: &ChatBlobConnection,
     ) -> Result<ChatBlobConnection, StoreError> {
-        self.chat_blob_connection(overrides, Some(checked))
+        self.chat_blob_connection(overrides, BlobConnectionUse::Bind(checked))
             .await?
             .ok_or(StoreError::Conflict)
     }
@@ -466,10 +762,13 @@ impl Store {
     async fn chat_blob_connection(
         &self,
         overrides: &BlobOverrides,
-        checked: Option<&ChatBlobConnection>,
+        purpose: BlobConnectionUse<'_>,
     ) -> Result<Option<ChatBlobConnection>, StoreError> {
         operation!(self, |connection, dialect| {
             let binding = lock_location!(connection, dialect);
+            if binding.is_some() && matches!(purpose, BlobConnectionUse::InitialDeployment) {
+                return Ok(None);
+            }
             let row = diesel::sql_query(SELECT)
                 .get_result::<Row>(connection)
                 .await
@@ -483,8 +782,13 @@ impl Store {
                 }
                 return Ok(None);
             };
-            if checked.is_some_and(|checked| !selection.same_selection(checked)) {
-                return Err(StoreError::Conflict);
+            if let BlobConnectionUse::Bind(checked) = purpose {
+                if !selection.same_selection(checked) {
+                    return Err(StoreError::Conflict);
+                }
+                if overrides.deployment_endpoint()?.as_ref() != Some(&selection.endpoint) {
+                    return Err(StoreError::InvalidTransition);
+                }
             }
             let digest = selection.location(&self.cipher)?;
             match binding {
@@ -505,13 +809,17 @@ impl Store {
                     if retained.found {
                         return Err(StoreError::InvalidTransition);
                     }
-                    if checked.is_some() {
-                        diesel::sql_query(dialect.query(
-                            "UPDATE chat_attachment_blob_binding SET location_digest=? WHERE singleton=1",
-                        ))
-                        .bind::<Binary, _>(digest.as_bytes().as_slice())
-                        .execute(connection)
-                        .await?;
+                    match purpose {
+                        BlobConnectionUse::Inspect | BlobConnectionUse::InitialDeployment => {}
+                        BlobConnectionUse::Bound => return Ok(None),
+                        BlobConnectionUse::Bind(_) => {
+                            diesel::sql_query(dialect.query(
+                                "UPDATE chat_attachment_blob_binding SET location_digest=? WHERE singleton=1",
+                            ))
+                            .bind::<Binary, _>(digest.as_bytes().as_slice())
+                            .execute(connection)
+                            .await?;
+                        }
                     }
                 }
             }
@@ -519,12 +827,13 @@ impl Store {
         })
     }
 
-    pub async fn admin_blob_settings(
+    pub async fn admin_blob_settings<'a>(
         &self,
         actor: &SecretDigest,
-        overrides: &BlobOverrides,
+        policy: impl Into<BlobAdminScope<'a>>,
         now: i64,
     ) -> Result<BlobSettingsView, StoreError> {
+        let policy = policy.into();
         operation!(self, |connection, dialect| {
             if !authenticate!(connection, dialect, actor, now).is_admin {
                 return Err(StoreError::Forbidden);
@@ -533,20 +842,26 @@ impl Store {
                 .get_result::<Row>(connection)
                 .await
                 .optional()?;
-            Ok(base(row, &self.cipher)?.view(overrides))
+            let binding = diesel::sql_query(
+                "SELECT location_digest FROM chat_attachment_blob_binding WHERE singleton=1",
+            )
+            .get_result::<LocationBinding>(connection)
+            .await?;
+            Ok(base(row, &self.cipher)?.view(policy, binding.location_digest.is_some()))
         })
     }
 
     /// Patch the Admin base only. The caller owns deployment binding capture
     /// and must not expose this as a remote destination probe.
-    pub async fn patch_blob_settings(
+    pub async fn patch_blob_settings<'a>(
         &self,
         actor: &SecretDigest,
         expected_revision: i64,
-        overrides: &BlobOverrides,
+        policy: impl Into<BlobAdminScope<'a>>,
         edits: &BTreeMap<BlobField, BlobEdit>,
         now: i64,
     ) -> Result<BlobSettingsView, StoreError> {
+        let policy = policy.into();
         operation!(self, |connection, dialect| {
             if !authenticate!(connection, dialect, actor, now).is_admin {
                 return Err(StoreError::Forbidden);
@@ -562,10 +877,10 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             if edits.is_empty() {
-                return Ok(draft.view(overrides));
+                return Ok(draft.view(policy, binding.is_some()));
             }
             for (&field, edit) in edits {
-                if !draft.select(overrides, field).admin_writable() {
+                if !policy.writable(&draft, field) {
                     return Err(StoreError::InvalidTransition);
                 }
                 match edit {
@@ -581,14 +896,13 @@ impl Store {
                 }
             }
             draft
-                .validate(overrides)
+                .validate_fields(policy)
                 .map_err(|_| StoreError::InvalidInput)?;
-            if let Some(binding) = binding {
-                let selection = draft
-                    .connection(overrides)
-                    .map_err(|_| StoreError::InvalidInput)?
+            if let Some(binding) = &binding {
+                let location = draft
+                    .location(policy.overrides, &self.cipher)?
                     .ok_or(StoreError::InvalidTransition)?;
-                if binding.as_slice() != selection.location(&self.cipher)?.as_bytes() {
+                if binding.as_slice() != location.as_bytes() {
                     return Err(StoreError::InvalidTransition);
                 }
             }
@@ -641,7 +955,7 @@ impl Store {
             if count != 1 {
                 return Err(StoreError::Conflict);
             }
-            Ok(draft.view(overrides))
+            Ok(draft.view(policy, binding.is_some()))
         })
     }
 }

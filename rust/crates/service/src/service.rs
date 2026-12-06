@@ -1,11 +1,11 @@
 use chapchoo_crypto::{BearerSecret, EmailCode, PasswordHash, SecretDigest};
 use chapchoo_domain::{DisplayPatch, DisplaySettings, EmailAddress, MembershipRole, Password};
 use chapchoo_persistence::{
-    BlobEdit, BlobField, BlobOverrides, BlobSettingsView, CreateTeam, EmailLoginOutcome,
-    GrantDraft, GrantKind, GrantSummary, InvitationSummary, InviteMember, MemberSummary,
-    NewAccount, NewChallenge, NewSession, ProofPreview, SessionPolicy, SessionPolicyEdits,
-    SessionPolicyOverrides, SessionPolicyView, SessionResult, Store, StoreError, TeamPatch,
-    TeamSignupGrant, TeamSummary, UserSummary,
+    BlobAdminPolicy, BlobEdit, BlobField, BlobOverrides, BlobSettingsView, CreateTeam,
+    EmailLoginOutcome, GrantDraft, GrantKind, GrantSummary, InvitationSummary, InviteMember,
+    MemberSummary, NewAccount, NewChallenge, NewSession, ProofPreview, SessionPolicy,
+    SessionPolicyEdits, SessionPolicyOverrides, SessionPolicyView, SessionResult, Store,
+    StoreError, TeamPatch, TeamSignupGrant, TeamSummary, UserSummary,
 };
 use std::{collections::BTreeMap, fmt, sync::Arc};
 use url::Url;
@@ -75,7 +75,7 @@ pub struct AccountsService {
     setup_proof: Option<SecretDigest>,
     sessions: SessionPolicy,
     session_overrides: Option<SessionPolicyOverrides>,
-    blob_overrides: Arc<BlobOverrides>,
+    blob_admin_policy: BlobAdminPolicy,
 }
 
 impl fmt::Debug for AccountsService {
@@ -128,7 +128,7 @@ impl AccountsService {
             setup_proof: config.setup_proof,
             sessions: config.session_policy,
             session_overrides: None,
-            blob_overrides: Arc::new(BlobOverrides::capture(|_| None)),
+            blob_admin_policy: BlobAdminPolicy::local(Arc::new(BlobOverrides::capture(|_| None))),
         })
     }
 
@@ -138,7 +138,12 @@ impl AccountsService {
     }
 
     pub fn with_chat_blob_overrides(mut self, overrides: impl Into<Arc<BlobOverrides>>) -> Self {
-        self.blob_overrides = overrides.into();
+        self.blob_admin_policy = BlobAdminPolicy::local(overrides.into());
+        self
+    }
+
+    pub fn with_chat_blob_admin_policy(mut self, policy: BlobAdminPolicy) -> Self {
+        self.blob_admin_policy = policy;
         self
     }
 
@@ -149,7 +154,7 @@ impl AccountsService {
     ) -> Result<BlobSettingsView, ServiceError> {
         Ok(self
             .store
-            .admin_blob_settings(actor, &self.blob_overrides, now)
+            .admin_blob_settings(actor, &self.blob_admin_policy, now)
             .await?)
     }
 
@@ -162,7 +167,7 @@ impl AccountsService {
     ) -> Result<BlobSettingsView, ServiceError> {
         Ok(self
             .store
-            .patch_blob_settings(actor, revision, &self.blob_overrides, &edits, now)
+            .patch_blob_settings(actor, revision, &self.blob_admin_policy, &edits, now)
             .await?)
     }
 

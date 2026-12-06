@@ -269,6 +269,30 @@ impl Store {
         plan: &AttachmentRetryPlan,
         measured: &[StagedAttachment],
     ) -> Result<ConversationInputAdmission, StoreError> {
+        self.commit_configured_attachment_retry(actor, plan, measured, None)
+            .await
+    }
+
+    /// An exact prior receipt remains recoverable; a new Hosted Retry must
+    /// still qualify at commit after the whole-set observation.
+    pub async fn commit_live_hosted_attachment_retry(
+        &self,
+        actor: &SecretDigest,
+        plan: &AttachmentRetryPlan,
+        measured: &[StagedAttachment],
+        overrides: &crate::BlobOverrides,
+    ) -> Result<ConversationInputAdmission, StoreError> {
+        self.commit_configured_attachment_retry(actor, plan, measured, Some(overrides))
+            .await
+    }
+
+    async fn commit_configured_attachment_retry(
+        &self,
+        actor: &SecretDigest,
+        plan: &AttachmentRetryPlan,
+        measured: &[StagedAttachment],
+        overrides: Option<&crate::BlobOverrides>,
+    ) -> Result<ConversationInputAdmission, StoreError> {
         let draft = &plan.request;
         let ids = RetryIds::parse(draft)?;
         let RetryIds {
@@ -299,6 +323,22 @@ impl Store {
             .receipt()?;
             if old.target.snapshot().is_some() && old.target != draft.target {
                 return Err(StoreError::Conflict);
+            }
+            if let Some(overrides) = overrides {
+                if !super::attachment_original::hosted_target!(
+                    connection,
+                    dialect,
+                    owner.computer_id
+                ) {
+                    return Err(StoreError::InvalidTransition);
+                }
+                crate::blob_settings::require_blob_admission!(
+                    connection,
+                    dialect,
+                    &self.cipher,
+                    overrides,
+                    None
+                );
             }
             let id = EntityId::generate(now)?;
             super::waiting::insert_waiting_input!(

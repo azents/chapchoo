@@ -545,6 +545,7 @@ async fn provider_stream_creates_pod_only_after_acknowledged_original_resource_u
             connector_stopping,
             storage,
             None,
+            None,
         )
         .await
     });

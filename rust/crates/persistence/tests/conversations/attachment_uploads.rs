@@ -1,11 +1,12 @@
 use super::*;
 use chapchoo_persistence::{
-    AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, ChatPreviewScope,
-    ChatUploadScope, ConversationDeliveryTarget, ConversationInputAdmission,
-    ConversationInputOutcome, ConversationInputScope, ConversationOperationForwarding,
-    PendingS3Write, PickedUpOriginal, QueuedAttachmentPreparation, StagedAttachment,
-    VerifiedPendingBytes,
+    AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, BlobAdmission,
+    BlobEdit, BlobField, BlobOverrides, ChatPreviewScope, ChatUploadScope,
+    ConversationDeliveryTarget, ConversationInputAdmission, ConversationInputOutcome,
+    ConversationInputScope, ConversationOperationForwarding, PendingS3Write, PickedUpOriginal,
+    QueuedAttachmentPreparation, StagedAttachment, VerifiedPendingBytes,
 };
+use std::collections::BTreeMap;
 
 async fn exercise(
     store: &Store,
@@ -13,6 +14,30 @@ async fn exercise(
 ) -> Result<(), TestError> {
     let f = fixture(store).await?;
     let actor = f.owner.digest();
+    let overrides = BlobOverrides::capture(|name| {
+        (name == BlobField::Endpoint.environment()).then(|| "https://fixture.invalid".into())
+    });
+    let edits = BTreeMap::from([
+        (BlobField::Region, BlobEdit::Set("us-east-1".into())),
+        (BlobField::Bucket, BlobEdit::Set("fixture".into())),
+        (BlobField::Prefix, BlobEdit::Set("attachments".into())),
+        (BlobField::AccessKeyId, BlobEdit::Set("fixture-key".into())),
+        (
+            BlobField::SecretAccessKey,
+            BlobEdit::Set("fixture-secret".into()),
+        ),
+        (BlobField::Admission, BlobEdit::Set("true".into())),
+    ]);
+    let configured = store
+        .patch_blob_settings(&actor, 0, &overrides, &edits, f.now)
+        .await?;
+    let selection = store
+        .inspect_chat_blob_connection(&overrides)
+        .await?
+        .ok_or("Missing fixture selection")?;
+    store
+        .bind_checked_chat_blob_connection(&overrides, &selection)
+        .await?;
     let baseline = store
         .accept_conversation_input(
             &actor,
@@ -605,6 +630,13 @@ async fn exercise(
         .connector_attachment_manifest(&source, &pickup)
         .await?;
     assert_eq!(manifest.len(), 2);
+    // A current Kubernetes Connector route is not by itself mount proof.
+    assert!(matches!(
+        store
+            .connector_attachment_manifest_for_storage(&source, &pickup, true)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     let mut staged: Vec<_> = manifest
         .into_iter()
         .map(|member| StagedAttachment {
@@ -928,6 +960,39 @@ async fn exercise(
         .complete_conversation_source(&source, &accepted.conversation_id, &target.snapshot, None)
         .await?;
     let stage = "staging-fixture";
+    // This fixture has a live Kubernetes Connector but no observed saved
+    // mount. Production cannot stage or verify bytes on that route yet.
+    assert!(matches!(
+        store
+            .queued_attachment_preparation_for_storage(
+                &authority,
+                &current_route,
+                &operation,
+                computer.request_id,
+                true,
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .verify_connector_attachment_pickup_for_storage(&source, &pickup, &staged, true)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .verify_queued_attachment_observation_for_storage(
+                &authority,
+                &current_route,
+                &f.execution,
+                &operation,
+                (stage, &staged),
+                true,
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     assert!(matches!(
         store.queued_attachment_preparation(&authority, &current_route, &operation, computer.request_id).await?,
         QueuedAttachmentPreparation::Stage { computer_id, execution_id }
@@ -958,7 +1023,22 @@ async fn exercise(
         call_id: stage,
         verification: &proof,
         measured: &staged,
+        require_live_hosted_mount: false,
     };
+    assert!(matches!(
+        store
+            .queued_begin_attachment_forwarding(
+                &authority,
+                &current_route,
+                &operation,
+                &AttachmentForwardingStage {
+                    require_live_hosted_mount: true,
+                    ..forwarding
+                },
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     assert!(matches!(
         store
             .queued_begin_attachment_forwarding(
@@ -1476,8 +1556,38 @@ async fn exercise(
         Err(StoreError::Conflict)
     ));
     measured.reverse();
+    fixture_sql(RETRY_DOCKER_FIXTURE).await?;
+    assert!(
+        store
+            .hosted_chat_attachment_target(&actor, scope.agent_id)
+            .await?
+    );
+    let frozen = store
+        .patch_blob_settings(
+            &actor,
+            configured.revision,
+            &overrides,
+            &BTreeMap::from([(BlobField::Admission, BlobEdit::Set("false".into()))]),
+            f.now,
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .commit_live_hosted_attachment_retry(&actor, &plan, &measured, &overrides)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let reopened = store
+        .patch_blob_settings(
+            &actor,
+            frozen.revision,
+            &overrides,
+            &BTreeMap::from([(BlobField::Admission, BlobEdit::Set("true".into()))]),
+            f.now,
+        )
+        .await?;
     let replacement = store
-        .commit_attachment_retry(&actor, &plan, &measured)
+        .commit_live_hosted_attachment_retry(&actor, &plan, &measured, &overrides)
         .await?;
     assert!(matches!(
         replacement,
@@ -1486,7 +1596,10 @@ async fn exercise(
     let replacement = replacement.into_receipt();
     assert_ne!(replacement.id, original.id);
     assert_eq!(replacement.text, original.text);
-    let repeated = store.commit_attachment_retry(&actor, &plan, &[]).await?;
+    fixture_sql(REMOVE_RETRY_DOCKER_FIXTURE).await?;
+    let repeated = store
+        .commit_live_hosted_attachment_retry(&actor, &plan, &[], &overrides)
+        .await?;
     assert!(matches!(repeated, ConversationInputAdmission::Existing(_)));
     assert_eq!(repeated.into_receipt().id, replacement.id);
     let recovered = store
@@ -1579,6 +1692,7 @@ async fn exercise(
                 call_id: retry_stage,
                 verification: &proof,
                 measured: &measured,
+                require_live_hosted_mount: false,
             },
         )
         .await?;
@@ -1756,7 +1870,7 @@ async fn exercise(
     let pending = store
         .reserve_pending_chat_upload(&actor, &scope, "upload-without-send.bin")
         .await?;
-    store
+    let pending = store
         .finalize_pending_chat_upload(&actor, &scope, &pending, &verified)
         .await?;
     assert_eq!(
@@ -1768,11 +1882,11 @@ async fn exercise(
     );
 
     let attached = store
-        .admit_qualified_conversation_input(&actor, &stopped_send, &uploads, f.now, Some(true))
+        .admit_live_hosted_conversation_input(&actor, &stopped_send, &uploads, f.now, &overrides)
         .await?
         .into_receipt();
     let candidate = chapchoo_persistence::ConversationInputCandidate {
-        id: attached.id,
+        id: attached.id.clone(),
         agent_id: scope.agent_id.into(),
         conversation_id: attached.conversation_id,
     };
@@ -1783,6 +1897,76 @@ async fn exercise(
     assert_eq!(wake.predecessor, "attachment-stop");
     fixture_sql("UPDATE computers SET current_request_id='attachment-newer-stop' WHERE current_request_id='attachment-stop'").await?;
     assert!(store.conversation_input_wake(&candidate).await?.is_none());
+    let selection = store
+        .resolve_bound_chat_blob_connection(&overrides)
+        .await?
+        .ok_or("Missing bound fixture selection")?;
+    let grant = BlobAdmission {
+        overrides: &overrides,
+        selection: &selection,
+    };
+    let intake = std::time::Duration::from_secs(30);
+    let reserved = store
+        .reserve_checked_pending_s3_upload(&actor, &scope, "before-freeze.bin", intake, &grant)
+        .await?;
+    store
+        .patch_blob_settings(
+            &actor,
+            reopened.revision,
+            &overrides,
+            &BTreeMap::from([(BlobField::Admission, BlobEdit::Set("false".into()))]),
+            f.now,
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .reserve_checked_pending_s3_upload(&actor, &scope, "after-freeze.bin", intake, &grant)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    store.abandon_unissued_s3_upload(&reserved).await?;
+    assert!(matches!(
+        store
+            .admit_live_hosted_conversation_input(&actor, &stopped_send, &uploads, f.now, &overrides)
+            .await?,
+        ConversationInputAdmission::Existing(receipt) if receipt.id == attached.id
+    ));
+    let new_send = AcceptConversationInput {
+        agent_id: scope.agent_id.into(),
+        conversation_id: Some(scope.conversation_id.into()),
+        target: stopped_send.target.clone(),
+        request_id: "send-after-admission-freeze".into(),
+        text: ConversationText::parse("New message while attachment admission is off".into())?,
+    };
+    let before_freeze_attempt = store
+        .conversation_inputs(&actor, &stopped_scope, None, 25, f.now)
+        .await?
+        .len();
+    assert!(matches!(
+        store
+            .admit_live_hosted_conversation_input(
+                &actor,
+                &new_send,
+                &[pending.upload_id],
+                f.now,
+                &overrides
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(
+        store
+            .conversation_inputs(&actor, &stopped_scope, None, 25, f.now)
+            .await?
+            .len(),
+        before_freeze_attempt
+    );
+    assert!(matches!(
+        store
+            .admit_live_hosted_conversation_input(&actor, &new_send, &[], f.now, &overrides)
+            .await?,
+        ConversationInputAdmission::Accepted(_)
+    ));
     Ok(())
 }
 
@@ -1796,6 +1980,20 @@ const STOPPED_DOCKER_FIXTURE: &str = "
         docker_volume_metadata='{\"driver\":\"local\",\"scope\":\"local\",\"options\":{},\"created_at\":\"2026-01-01T00:00:00Z\",\"labels\":{}}',
         presence='PRESENT',absence_confirmed_at=NULL
     WHERE resource_kind='PVC' AND computer_id IN (SELECT id FROM computers WHERE current_request_id='attachment-stop');";
+// Reproject the fixture's one saved allocation, then restore its native
+// scope. Leave its execution, allocation owner and observation state intact.
+const RETRY_DOCKER_FIXTURE: &str = "
+    UPDATE computer_providers SET provider_kind='DOCKER',docker_daemon_id='fixture-retry-daemon'
+    WHERE id IN (SELECT provider_id FROM computer_resources WHERE resource_kind='PVC' AND name='conversation-pvc');
+    UPDATE computer_resources SET resource_kind='DOCKER_VOLUME',native_scope_kind='DOCKER_DAEMON',
+        native_scope='fixture-retry-daemon',
+        docker_volume_metadata='{\"driver\":\"local\",\"scope\":\"local\",\"options\":{},\"created_at\":\"2026-01-01T00:00:00Z\",\"labels\":{}}'
+    WHERE resource_kind='PVC' AND name='conversation-pvc' AND resource_uid IS NULL;";
+const REMOVE_RETRY_DOCKER_FIXTURE: &str = "
+    UPDATE computer_resources SET resource_kind='PVC',native_scope_kind='KUBERNETES_NAMESPACE',
+        native_scope='fixture',docker_volume_metadata=NULL
+    WHERE resource_kind='DOCKER_VOLUME' AND native_scope='fixture-retry-daemon';
+    UPDATE computer_providers SET provider_kind='KUBERNETES',docker_daemon_id=NULL WHERE docker_daemon_id='fixture-retry-daemon';";
 const AGE_FIXTURE: &str = "UPDATE chat_attachment_objects SET write_started_at=0,completed_at=0 WHERE attachment_id IN (SELECT id FROM chat_attachments WHERE display_name='age-for-expiry.txt')";
 const PICKUP_READY_FIXTURE: &str = "
     DELETE FROM conversation_inputs WHERE request_id='seed-chat';

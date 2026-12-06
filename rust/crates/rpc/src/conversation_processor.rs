@@ -39,6 +39,7 @@ pub struct ConversationControlProcessor {
     admission: Arc<AtomicBool>,
     staging_peer: Option<Arc<StagingPeer>>,
     forwarding_peer: Option<Arc<StagingPeer>>,
+    require_live_hosted_mount: bool,
 }
 type StagingPeer = dyn Fn(&ResolvedRoute, &control::ComputerContext) -> bool + Send + Sync;
 impl std::fmt::Debug for ConversationControlProcessor {
@@ -60,6 +61,7 @@ impl ConversationControlProcessor {
             admission,
             staging_peer: None,
             forwarding_peer: None,
+            require_live_hosted_mount: false,
         }
     }
     /// A composition owner with verified staging support can select exact peers.
@@ -79,6 +81,10 @@ impl ConversationControlProcessor {
         can_forward: impl Fn(&ResolvedRoute, &control::ComputerContext) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.forwarding_peer = Some(Arc::new(can_forward));
+        self
+    }
+    pub fn with_live_hosted_mount(mut self) -> Self {
+        self.require_live_hosted_mount = true;
         self
     }
     async fn process_owned(&self, input: AcceptedConversationInput) -> Result<(), ServiceError> {
@@ -329,7 +335,11 @@ impl ConversationControlProcessor {
                         let selection = self
                             .conversation
                             .queued_attachment_preparation(
-                                &authority, &route, &operation, request_id,
+                                &authority,
+                                &route,
+                                &operation,
+                                request_id,
+                                self.require_live_hosted_mount,
                             )
                             .await;
                         match selection {
@@ -562,8 +572,8 @@ impl ConversationControlProcessor {
                 route,
                 &computer.execution_id,
                 draft,
-                &result.stage_call_id,
-                &measured_set,
+                (&result.stage_call_id, &measured_set),
+                self.require_live_hosted_mount,
             )
             .await?;
         Ok(Some(PreparedAttachmentObservation {
@@ -633,6 +643,7 @@ impl ConversationControlProcessor {
                         call_id: &prepared.stage_call_id,
                         verification: &prepared.proof,
                         measured: &prepared.measured_set,
+                        require_live_hosted_mount: self.require_live_hosted_mount,
                     },
                 )
                 .await?;

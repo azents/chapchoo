@@ -64,8 +64,9 @@ records, retained original inputs/answers and exact source-bound operations.
 Production transcript/plan/tool examples and local-only Send/Stop are removed.
 Activity opens real plan/history references and offers independent current-work
 cancellation; Computer Stop/restart retain their own confirmation and power
-semantics. File attachment remains unconnected. No browser-persisted transcript,
-offline effect queue or mock settings are introduced.
+semantics. The same Chat composer supports [Hosted attachments](conversation-web.md#chat-files)
+under the exact storage and admission conditions. There is no browser-persisted
+transcript, offline effect queue or mock settings.
 
 Computer status and controls remain real. Ordinary message submission depends
 on current owner/reader authority rather than completed power or Connector

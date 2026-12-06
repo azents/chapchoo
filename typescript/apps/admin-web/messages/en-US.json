@@ -1,7 +1,10 @@
 {
   "AdminBlobSettings": {
     "title": "Blob storage settings",
-    "storedOnly": "Saving does not change the active storage connection or which new attachments are accepted.",
+    "locationBound": "At the last check, a storage location was recorded. Current connectivity and attachment availability are unconfirmed.",
+    "locationUnbound": "No storage location was recorded at the last check.",
+    "locationUnknown": "This backend does not report whether a storage location is recorded.",
+    "ownershipUnknown": "Ask your deployment operator to confirm who manages this setting.",
     "endpoint": "S3 endpoint",
     "region": "Region",
     "bucket": "Bucket",

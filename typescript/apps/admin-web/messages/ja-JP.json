@@ -1,7 +1,10 @@
 {
   "AdminBlobSettings": {
     "title": "Blob ストレージ設定",
-    "storedOnly": "設定を保存しても、使用中の接続や新しい添付ファイルの許可は変わりません。",
+    "locationBound": "前回の確認時に保存先は記録されていました。現在の接続や添付ファイルの利用可否は未確認です。",
+    "locationUnbound": "前回の確認時に保存先は記録されていませんでした。",
+    "locationUnknown": "このバックエンドは保存先の記録状況を報告しません。",
+    "ownershipUnknown": "この設定の管理元をデプロイ担当者に確認してください。",
     "endpoint": "S3 エンドポイント",
     "region": "リージョン",
     "bucket": "バケット",

@@ -33,9 +33,10 @@ function BlobFieldControl({
   const text = useTranslations("AdminBlobSettings");
   const [clear, setClear] = useState(false);
   const label = text(field.name);
-  const description =
-    field.environmentVariable ??
-    (field.secret && field.configured ? text("credentialStored") : void 0);
+  const description = field.ownershipUnknown
+    ? text("ownershipUnknown")
+    : (field.environmentVariable ??
+      (field.secret && field.configured ? text("credentialStored") : void 0));
   const input = {
     name: field.name,
     label,
@@ -176,7 +177,17 @@ export function BlobSettings() {
   return (
     <Fieldset legend={text("title")}>
       <Stack gap="sm">
-        <Text size="sm">{text("storedOnly")}</Text>
+        {displayed ? (
+          <Text size="sm">
+            {text(
+              displayed.locationBound === void 0
+                ? "locationUnknown"
+                : displayed.locationBound
+                  ? "locationBound"
+                  : "locationUnbound",
+            )}
+          </Text>
+        ) : null}
         {displayed ? (
           <form
             key={`${displayed.revision}:${formRevision}`}
@@ -198,7 +209,11 @@ export function BlobSettings() {
                 <Button
                   type="submit"
                   loading={saving}
-                  disabled={needsReload || current.isFetching}
+                  disabled={
+                    needsReload ||
+                    current.isFetching ||
+                    !displayed.fields.some((field) => field.writable)
+                  }
                 >
                   {text("save")}
                 </Button>

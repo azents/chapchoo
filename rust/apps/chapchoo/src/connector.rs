@@ -59,6 +59,38 @@ fn endpoint(value: &str) -> Result<Endpoint, AppError> {
         .buffer_size(8)
         .concurrency_limit(8))
 }
+struct KubernetesMountProbe {
+    pod_uid: String,
+    root: std::os::fd::OwnedFd,
+    directory: chapchoo_harness::AttachmentDirectory,
+    workspace: std::path::PathBuf,
+}
+
+impl KubernetesMountProbe {
+    fn original_source(
+        &self,
+        observation: &wire::ConnectorSavedMount,
+    ) -> Option<std::sync::Arc<original_reads::OriginalSource>> {
+        let volume = hosted_identity::SavedVolume::kubernetes(&observation.ext4_root)?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsFd;
+            let root = self.root.as_fd().try_clone_to_owned().ok()?;
+            Some(std::sync::Arc::new(original_reads::OriginalSource {
+                directory: self.directory.clone(),
+                workspace: self.workspace.clone(),
+                identify: volume.identifier(root),
+                volume,
+            }))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (&self.directory, &self.workspace, volume);
+            None
+        }
+    }
+}
+
 /// This process owns one execution-scoped Connector session. The initial key is
 /// supplied by the execution's dedicated bootstrap Secret, never a Provider key.
 pub async fn run(
@@ -68,8 +100,19 @@ pub async fn run(
     stop: CancellationToken,
     storage: chapchoo_harness::NativeStorage,
     docker_saved_volume: Option<String>,
+    kubernetes_pod_uid: Option<String>,
 ) -> Result<(), AppError> {
     let workspace = storage.workspace();
+    let mount_probe = kubernetes_pod_uid
+        .filter(|_| docker_saved_volume.is_none())
+        .and_then(|pod_uid| {
+            Some(KubernetesMountProbe {
+                pod_uid,
+                root: storage.saved_descriptor().ok()?,
+                directory: storage.attachment_workspace().ok()?,
+                workspace: workspace.clone(),
+            })
+        });
     // A deployment-qualified identity implementation is required on both
     // attachment lanes. An unqualified execution keeps its text tools.
     #[cfg(target_os = "linux")]
@@ -118,7 +161,12 @@ pub async fn run(
         initial_key,
         stop,
         &mut capture_sync,
-        (&mut operations, &mut stages, original_source.as_ref()),
+        (
+            &mut operations,
+            &mut stages,
+            original_source.as_ref(),
+            mount_probe.as_ref(),
+        ),
     )
     .await;
     let (capture_cleanup, operation_cleanup, staging_cleanup, cleanup) = tokio::join!(
@@ -168,9 +216,10 @@ async fn reconnect(
         &mut operations::Operations,
         &mut attachment_stages::AttachmentStages,
         Option<&std::sync::Arc<original_reads::OriginalSource>>,
+        Option<&KubernetesMountProbe>,
     ),
 ) -> Result<(), AppError> {
-    let (operations, stages, original_source) = workers;
+    let (operations, stages, original_source, mount_probe) = workers;
     let channel = endpoint(endpoint_url)?.connect_lazy();
     // Long tool streams must not occupy the Control/auth channel's eight slots.
     let tools_channel = endpoint(endpoint_url)?
@@ -197,12 +246,21 @@ async fn reconnect(
             &mut key,
             &mut proactive,
             &stop,
-            (capture_sync, operations, stages, original_source),
+            (
+                capture_sync,
+                operations,
+                stages,
+                original_source,
+                mount_probe,
+            ),
         )
         .await;
         // The process retains in-flight writes until completion, but this
         // stream no longer owns or may use its staged paths.
         stages.withdraw();
+        if mount_probe.is_some() {
+            stages.set_identifier(None);
+        }
         if let Err(error) = outcome
             && (error.downcast_ref::<tokio::task::JoinError>().is_some()
                 || error.downcast_ref::<Status>().is_some_and(|e| {
@@ -243,10 +301,11 @@ async fn connected(
         &mut operations::Operations,
         &mut attachment_stages::AttachmentStages,
         Option<&std::sync::Arc<original_reads::OriginalSource>>,
+        Option<&KubernetesMountProbe>,
     ),
 ) -> Result<(), AppError> {
     let (channel, tools_channel) = channels;
-    let (capture_sync, operations, stages, original_source) = workers;
+    let (capture_sync, operations, stages, original_source, mount_probe) = workers;
     let mut original_reads = original_reads::OriginalReads::default();
     let (sender, receiver) = mpsc::channel(8);
     sender
@@ -288,6 +347,7 @@ async fn connected(
             connection_id: connected.connection_id.clone(),
         },
         key,
+        mount_probe.is_some(),
     )?;
     let continuation_route = chapchoo_harness::ContinuationRouteLease::open();
     let mut heartbeat = tokio::time::interval(Duration::from_millis(u64::from(
@@ -299,9 +359,35 @@ async fn connected(
     let mut last_heartbeat = tokio::time::Instant::now();
     let mut capture_tick = tokio::time::interval(Duration::from_millis(500));
     capture_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let observe_mount = async {
+        let probe = mount_probe?;
+        hosted_identity::observe_saved_mount(Some(&probe.pod_uid), Some(&probe.root)).await
+    };
+    tokio::pin!(observe_mount);
+    let mut observe_pending = mount_probe.is_some();
+    let mut saved_mount = None;
+    let mut kubernetes_original = None;
     loop {
         tokio::select! {
             _=stop.cancelled()=>return Ok(()),
+            result=&mut observe_mount, if observe_pending=>{
+                observe_pending=false;
+                kubernetes_original = result.as_ref().and_then(|proof| mount_probe?.original_source(proof));
+                stages.set_identifier(kubernetes_original.as_ref().map(|source| source.identify.clone()));
+                if let Some(source) = &kubernetes_original {
+                    operations.install_agent_files(
+                        &connected.connection_id,
+                        server_tools::AgentFiles::from_workspace(
+                            source.directory.clone(),
+                            source.workspace.clone(),
+                            source.identify.clone(),
+                        ),
+                    );
+                }
+                // Publish only a witness usable by this route's original
+                // reader and staging identifier.
+                saved_mount=result.filter(|_| kubernetes_original.is_some());
+            }
             _=capture_tick.tick()=>{
                 stages.sweep().await?;
                 capture_sync.schedule(channel.clone(),chapchoo_protocol::conversations::CaptureSource {
@@ -322,7 +408,7 @@ async fn connected(
             _=heartbeat.tick()=>{
                 original_reads.expire();
                 if last_heartbeat.elapsed()>=Duration::from_millis(u64::from(connected.validity_ms)){return Err("Connector heartbeat acknowledgement expired".into());}
-                sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Heartbeat(wire::Heartbeat{connection_id:connected.connection_id.clone()}))})?;
+                sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Heartbeat(wire::Heartbeat{connection_id:connected.connection_id.clone(),saved_mount:saved_mount.clone()}))})?;
             }
             frame=stream.message()=>{
                 let frame=frame?.ok_or("Connector stream closed")?;
@@ -344,7 +430,7 @@ async fn connected(
                         let admitted=match command.operation {
                             Some(wire::connector_command::Operation::Observe(_))=>None,
                             Some(wire::connector_command::Operation::ReadSharedOriginal(read))=>{
-                                shared_original=original_reads.read(original_source,read).await;
+                                shared_original=original_reads.read(original_source.or(kubernetes_original.as_ref()),read).await;
                                 None
                             },
                             Some(wire::connector_command::Operation::StageAttachments(stage))=>Some(stages.admit(

@@ -64,6 +64,14 @@ message ProviderReport {
   repeated ResourceEvidence resources = 3;
   ExecutionFact execution = 4;
   bool cleanup_complete = 5;
+  // A separate attachment-only report; not an execution or cleanup fact.
+  ProviderSavedMount saved_mount = 6;
+}
+message ProviderSavedMount {
+  string pod_uid = 1;
+  string pvc_uid = 2;
+  string bound_volume = 3;
+  string storage_class = 4;
 }
 message ProviderCommandCheck {
   ProviderConnectionCheck source = 1;
@@ -150,7 +158,16 @@ message Connected {
   uint32 heartbeat_interval_ms = 3;
   uint32 validity_ms = 4;
 }
-message Heartbeat { string connection_id = 1; }
+message Heartbeat {
+  string connection_id = 1;
+  // Connector-only observation on this authenticated connection, not a grant.
+  ConnectorSavedMount saved_mount = 2;
+}
+message ConnectorSavedMount {
+  string pod_uid = 1;
+  // Descriptor-derived ext4 root evidence. It is not a backing lineage ID.
+  bytes ext4_root = 2;
+}
 message HeartbeatAccepted {
   string connection_id = 1;
   google.protobuf.Timestamp expires_at = 2;

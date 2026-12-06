@@ -231,14 +231,16 @@ fn blob_settings(view: BlobSettingsView) -> wire::ChatBlobSettingsView {
         revision: view.revision,
         invalid_field: view.invalid.map(field_id),
         configuration_complete: view.connection_configured,
+        location_bound: Some(view.location_bound),
         fields: view
             .fields
             .into_iter()
             .map(|item| {
                 let (source, environment_variable) = match item.source {
-                    SettingSource::Unset => (Source::Unset, None),
-                    SettingSource::Admin => (Source::Admin, None),
-                    SettingSource::Environment(name) => {
+                    None => (Source::Unspecified, None),
+                    Some(SettingSource::Unset) => (Source::Unset, None),
+                    Some(SettingSource::Admin) => (Source::Admin, None),
+                    Some(SettingSource::Environment(name)) => {
                         (Source::Environment, Some(name.to_owned()))
                     }
                 };

@@ -170,14 +170,17 @@ async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Resu
         conversation_id: &conversation_id,
     };
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
-    let adapter = S3ChatUploads::new(
+    let runtime = S3UploadRuntime::new(
         store.clone(),
-        loopback_client(format!("http://{}", listener.local_addr()?)),
-        "fixture-bucket".into(),
-        "fixture".into(),
         num::NonZeroUsize::MIN,
         num::NonZeroU64::new(4096).ok_or("Invalid fixture ceiling")?,
         Duration::from_secs(10),
+    )?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let adapter = runtime.connect(
+        loopback_client(endpoint.clone()),
+        "fixture-bucket".into(),
+        "fixture".into(),
     )?;
     let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgEnzw1IUNAAclAiP4mmERAAAAAElFTkSuQmCC")?;
     let damaged = b"\x89PNG\r\n\x1a\n";
@@ -200,6 +203,9 @@ async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Resu
         let (key, _, mut socket) = user_preview_request(&listener, "GET").await?;
         expect_exact_read(&key, &preview, "preview-version");
         fixture_reply(&mut socket, "preview-version", &derivative).await?;
+        let (key, _, mut socket) = user_preview_request(&listener, "GET").await?;
+        expect_exact_read(&key, &preview, "preview-version");
+        fixture_reply(&mut socket, "preview-version", &derivative).await?;
         let (bad, body, mut socket) = user_preview_request(&listener, "PUT").await?;
         assert_eq!(body, damaged);
         fixture_reply(&mut socket, "bad-version", &[]).await?;
@@ -209,7 +215,7 @@ async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Resu
         Ok::<_, TestError>((pending, preview, bad))
     };
     let client = async {
-        adapter
+        let finalized = adapter
             .upload(
                 &owner,
                 &scope,
@@ -218,6 +224,37 @@ async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Resu
                 png.as_slice(),
             )
             .await?;
+        let preview = ChatPreviewScope {
+            conversation: chapchoo_persistence::ConversationMessageScope {
+                agent_id: &agent_id,
+                conversation_id: &conversation_id,
+            },
+            attachment_id: &finalized.upload_id,
+            message_id: None,
+            input_id: None,
+        };
+        let untrusted = BearerSecret::generate()?.digest();
+        assert!(matches!(
+            runtime
+                .read_preview_using(&untrusted, &preview, || async {
+                    Err(S3UploadError::Configuration)
+                })
+                .await,
+            Err(S3UploadError::Metadata(StoreError::Unauthenticated))
+        ));
+        let received = runtime
+            .read_preview_using(&owner, &preview, || async {
+                runtime.connect(
+                    loopback_client(endpoint.clone()),
+                    "fixture-bucket".into(),
+                    "fixture".into(),
+                )
+            })
+            .await?;
+        assert_eq!(
+            chapchoo_attachment_raster::classify(&received),
+            Some(chapchoo_attachment_raster::AttachmentRasterFormat::Png)
+        );
         assert!(store.chat_object_retirements(10).await?.is_empty());
         let error = adapter
             .upload(&owner, &scope, "damaged", None, damaged.as_slice())
