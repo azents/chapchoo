@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
-import { reconcilePresence } from "./chatPresence.ts";
-import type { PresenceEntry } from "./chatPresence.ts";
+import { reconcilePresence } from "./chatPresenceState.ts";
+import type { PresenceEntry } from "./chatPresenceState.ts";
 
 function item(key: string): {
   key: string;
