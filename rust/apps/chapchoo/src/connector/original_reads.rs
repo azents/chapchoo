@@ -8,6 +8,8 @@ use chapchoo_rpc::StagedOriginalIdentifier;
 use std::{collections::BTreeMap, io, path::PathBuf, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
+use super::hosted_identity::SavedVolume;
+
 const CHUNK: u64 = 32 * 1024;
 const IDLE_BUDGET: Duration = Duration::from_secs(15);
 const CONCURRENT: usize = 4;
@@ -16,7 +18,7 @@ pub(super) struct OriginalSource {
     pub directory: AttachmentDirectory,
     pub workspace: PathBuf,
     pub identify: Arc<StagedOriginalIdentifier>,
-    pub volume: [u8; 32],
+    pub volume: SavedVolume,
 }
 
 struct OriginalRead {
@@ -54,8 +56,9 @@ impl OriginalReads {
         }
         let (result, continuation) = tokio::task::spawn_blocking(move || {
             if request.offset == 0 {
-                if location.volume_identity.as_slice() != source.volume
-                    || location.identity_kind != "linux-ext4-docker-v1"
+                if !source
+                    .volume
+                    .matches(&location.identity_kind, &location.volume_identity)
                     || source.directory.check_location(&source.workspace).is_err()
                 {
                     return (None, None);

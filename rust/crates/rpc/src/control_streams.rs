@@ -73,6 +73,7 @@ struct Connection {
     cursor: Mutex<Option<String>>,
     cleanup: Mutex<HashMap<String, CleanupProgress>>,
     native: Mutex<HashMap<String, native_retirement::NativeProgress>>,
+    mount_sample_recorded: AtomicBool,
 }
 #[derive(Clone)]
 struct CleanupProgress {
@@ -393,9 +394,6 @@ impl Inner {
             return Err(Status::invalid_argument("Connector authority is required"));
         };
         match frame.payload {
-            Some(wire::connector_frame::Payload::Heartbeat(value)) => {
-                self.heartbeat(entry, value).await
-            }
             Some(wire::connector_frame::Payload::Result(value)) => {
                 if value.execution_id != *execution
                     || value
@@ -845,6 +843,7 @@ impl wire::provider_connection_server::ProviderConnection for ProviderConnection
                 native_scope,
                 connector_endpoint: hello.connector_endpoint,
             }),
+            mount_sample_recorded: AtomicBool::new(false),
             convergence: Arc::new(Semaphore::new(1)),
             cursor: Mutex::new(None),
             cleanup: Mutex::new(HashMap::new()),
@@ -940,6 +939,7 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
                 computer: identity.computer_id,
                 execution: identity.execution_id,
             },
+            mount_sample_recorded: AtomicBool::new(false),
             policy: None,
             convergence: Arc::new(Semaphore::new(1)),
             cursor: Mutex::new(None),
@@ -964,6 +964,41 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
             }}
             worker.calls.close();
         }) {self.inner.finish(&entry).await;return Err(error);}
+        // Optional evidence gets one pending slot, never space or processing
+        // time in the regular report lane. Stop immediately on route close
+        // or the first successfully recorded sample.
+        let (mount_samples, mut mount_rx) = mpsc::channel::<(String, [u8; 20])>(1);
+        let worker = entry.clone();
+        let inner = self.inner.clone();
+        if let Err(error) = self.inner.spawn(async move {
+            loop {
+                let sample = tokio::select! {
+                    _ = worker.calls.closed() => break,
+                    sample = mount_rx.recv() => sample,
+                };
+                let Some((pod_uid, ext4_root)) = sample else {
+                    break;
+                };
+                if matches!(
+                    tokio::time::timeout(
+                        Duration::from_millis(250),
+                        inner.service.record_connector_mount_sample(
+                            &worker.prepared,
+                            &pod_uid,
+                            &ext4_root,
+                        ),
+                    )
+                    .await,
+                    Ok(Ok(()))
+                ) {
+                    worker.mount_sample_recorded.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+        }) {
+            self.inner.finish(&entry).await;
+            return Err(error);
+        }
         let inner = self.inner.clone();
         let reader = entry.clone();
         if let Err(error)=self.inner.spawn(async move {
@@ -976,6 +1011,14 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
                         Ok(Some(frame))=>{
                             if let Some(wire::connector_frame::Payload::Heartbeat(heartbeat))=frame.payload.as_ref() {
                                 if inner.verify(&reader).await.is_err()||inner.heartbeat(&reader,heartbeat.clone()).await.is_err(){break;}
+                                if heartbeat.connection_id == reader.prepared.owner().connection_id
+                                    && !reader.mount_sample_recorded.load(Ordering::Relaxed)
+                                    && let Some(sample) = &heartbeat.saved_mount
+                                    && sample.pod_uid.len() <= 128
+                                    && let Ok(ext4_root) = <[u8; 20]>::try_from(sample.ext4_root.as_slice())
+                                {
+                                    let _=mount_samples.try_send((sample.pod_uid.clone(), ext4_root));
+                                }
                             } else if reports.try_send(frame).is_err(){break;}
                         },
                         _=>break,

@@ -205,6 +205,7 @@ pub(super) async fn exercise(
                     call_id: stage,
                     verification: &proof,
                     measured: &measured,
+                    require_live_hosted_mount: false,
                 },
             )
             .await?,

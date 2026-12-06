@@ -370,11 +370,9 @@ impl Conversations for ConversationServices {
                 position: None,
             }),
             attachment_upload_available: match self.attachment_uploads() {
-                Some(attachments) => Some(
-                    attachments
-                        .upload_available(&actor, &value.agent_id)
-                        .await?,
-                ),
+                Some(attachments) => {
+                    Some(attachments.upload_available(&actor, &value.agent_id).await)
+                }
                 None => None,
             },
         }))
@@ -401,11 +399,9 @@ impl Conversations for ConversationServices {
             return Ok(Response::new(wire::OwnerConversation {
                 saved_authentication_id,
                 attachment_upload_available: match self.attachment_uploads() {
-                    Some(attachments) => Some(
-                        attachments
-                            .upload_available(&actor, &value.agent_id)
-                            .await?,
-                    ),
+                    Some(attachments) => {
+                        Some(attachments.upload_available(&actor, &value.agent_id).await)
+                    }
                     None => None,
                 },
                 ..Default::default()
@@ -540,11 +536,9 @@ impl Conversations for ConversationServices {
             waiting_for_input,
             codex_launch_failure: codex_launch_failure as i32,
             attachment_upload_available: match self.attachment_uploads() {
-                Some(attachments) => Some(
-                    attachments
-                        .upload_available(&actor, &value.agent_id)
-                        .await?,
-                ),
+                Some(attachments) => {
+                    Some(attachments.upload_available(&actor, &value.agent_id).await)
+                }
                 None => None,
             },
         }))

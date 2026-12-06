@@ -3,6 +3,7 @@
 mod accounts;
 mod agent_cleanup;
 mod attachment_limits;
+mod blob_settings;
 mod challenges;
 mod component_keys;
 mod computer_executions;
@@ -17,6 +18,7 @@ mod entity_id;
 mod external_auth;
 mod identity;
 mod identity_transition;
+mod kubernetes_mounts;
 mod models;
 mod native_resources;
 mod preparation;
@@ -29,6 +31,10 @@ mod store;
 mod teams;
 
 pub use accounts::{GrantDraft, GrantKind, GrantSummary, NewAccount, ProofPreview};
+pub use blob_settings::{
+    BlobAdminPolicy, BlobAdminScope, BlobAdmission, BlobEdit, BlobField, BlobFieldView,
+    BlobOverrides, BlobSettingsView, ChatBlobConnection,
+};
 pub use challenges::{EmailLoginOutcome, NewChallenge};
 pub use component_keys::{
     ComponentKeyDraft, ComponentKeyPolicy, ComponentKeyResult, ProviderCredentialResult,
@@ -36,7 +42,7 @@ pub use component_keys::{
 };
 pub use computer_executions::{
     ComputerRequest, ExecutionDraft, ExecutionReservation, ExecutionResources, ManagedComputer,
-    ManagedResourceKind, NativeRetirementAdmission, ProviderSource,
+    ManagedResourceKind, NativeRetirementAdmission, ProviderMountReport, ProviderSource,
 };
 pub use computers::integrations::{
     AgentIntegrationAction, AgentIntegrationChange, AgentIntegrationReceipt, AgentMcpPage,

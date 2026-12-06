@@ -63,6 +63,7 @@ impl S3ChatUploads {
             && expected.size_bytes <= INPUT_BYTES as u64
         {
             let slot = self
+                .effects
                 .raster_permits
                 .clone()
                 .try_acquire_owned()

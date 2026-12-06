@@ -580,6 +580,7 @@ fn memory_and_tcp_peer_handlers_revalidate_domain_and_exact_reconciler_authority
             }],
             execution: wire::ExecutionFact::Unspecified as i32,
             cleanup_complete: false,
+            saved_mount: None,
         };
         let report_request = |value| -> Result<Request<wire::ProviderReport>, Error> {
             let mut request = Request::new(value);
@@ -597,6 +598,71 @@ fn memory_and_tcp_peer_handlers_revalidate_domain_and_exact_reconciler_authority
                 .iter()
                 .any(|r| r.kind() == chapchoo_domain::ManagedResourceKind::Pvc
                     && r.kubernetes_uid() == Some("acknowledged-uid"))
+        );
+        let observation = wire::ProviderReport {
+            source: report.source.clone(),
+            computer: report.computer.clone(),
+            saved_mount: Some(wire::ProviderSavedMount {
+                pod_uid: "fixture-pod".into(),
+                pvc_uid: "acknowledged-uid".into(),
+                bound_volume: "fixture-volume".into(),
+                storage_class: "fixture-class".into(),
+            }),
+            ..Default::default()
+        };
+        assert!(
+            check
+                .report(report_request(observation.clone())?)
+                .await
+                .is_err()
+        );
+        let pod = execution
+            .resources
+            .iter()
+            .find(|r| r.kind() == chapchoo_domain::ManagedResourceKind::Pod)
+            .ok_or("Pod reservation")?;
+        let mut pod_report = report.clone();
+        pod_report.resources = vec![wire::ResourceEvidence {
+            resource: Some(wire::ManagedResource {
+                kind: wire::ResourceKind::Pod as i32,
+                namespace: pod.native().scope().as_str().into(),
+                name: pod.native().name().into(),
+                uid: Some("fixture-pod".into()),
+                execution_id: pod.execution_id.clone(),
+                allocation: Some(wire::NativeAllocationWitness {
+                    computer_id: pod.allocation().computer().into(),
+                    provider_id: pod.allocation().provider().into(),
+                    execution_id: pod.allocation().execution().map(str::to_owned),
+                }),
+                absence_confirmed: false,
+                native: None,
+            }),
+            evidence: Some(wire::resource_evidence::Evidence::Present(
+                wire::OwnedPresent {
+                    uid: "fixture-pod".into(),
+                    native_identity: None,
+                },
+            )),
+        }];
+        check.report(report_request(pod_report)?).await?;
+        check.report(report_request(observation.clone())?).await?;
+        let mut wrong_claim = observation.clone();
+        wrong_claim.saved_mount.as_mut().ok_or("Mount")?.pvc_uid = "other-pvc".into();
+        assert!(check.report(report_request(wrong_claim)?).await.is_err());
+        let mut mixed = observation.clone();
+        mixed.cleanup_complete = true;
+        assert!(check.report(report_request(mixed)?).await.is_err());
+        let mut stale_observation = observation;
+        stale_observation
+            .source
+            .as_mut()
+            .ok_or("Source")?
+            .connection_id = "old-connection".into();
+        assert!(
+            check
+                .report(report_request(stale_observation)?)
+                .await
+                .is_err()
         );
         let mut stale = report.clone();
         stale.source.as_mut().ok_or("Source")?.connection_id = "old-connection".into();

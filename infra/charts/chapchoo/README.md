@@ -238,6 +238,9 @@ configuration. Preserve Connector credentials and original data; transport
 reconnect is not credential re-enrollment. A rolling mixed-old/new rollout and
 zero downtime are not supported for this transition. A
 committed migration survives later failure, and image rollback is not DB rollback.
+The Kubernetes attachment-mount schema downgrade refuses to discard retained
+trusted or quarantined pins. Do not erase pins to make an older image or
+schema usable; plan recovery against the retained volumes and database.
 
 ## Health and shutdown
 

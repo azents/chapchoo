@@ -73,8 +73,11 @@ environment and power observation time. Current power uses the same source-quali
 storage projection as lifecycle admission. Start/Stop/Restart action availability
 uses domain capability/current lifecycle/management/power checks. Start additionally
 requires verified saved environment from the current Provider connection. Delete
-and force-remove availability are separate. Initial-start delay derives from the
-existing first-dispatch timestamp, never a browser timer or mutation.
+and force-remove availability are separate. For a pending Create, Start or
+Restart, the server projects initial-start delay from the first-dispatch
+timestamp using its configured threshold (`CHAPCHOO_START_DELAYED_MS`, five
+minutes by default). Refresh, reconnect and observation do not reset the
+timestamp for the same admitted execution. The marker only affects display.
 
 Connector connectivity is looked up through current DB directory/session
 eligibility. It is not evidence of power-off, storage deletion or harness

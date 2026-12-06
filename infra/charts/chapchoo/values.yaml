@@ -51,8 +51,11 @@ chatAttachments:
   endpoint: ""
   region: ""
   bucket: ""
+  # Supply a dedicated nonempty prefix when configuring the storage connection.
   prefix: ""
   existingSecret: ""
+  # Preserve the legacy optional key unless its ownership is explicit.
+  sessionTokenSource: optionalSecret
 database:
   existingSecret: ""
   urlKey: postgres-url

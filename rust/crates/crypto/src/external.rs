@@ -42,6 +42,7 @@ pub enum ExternalSecretOwner<'a> {
     User(&'a str),
     Team(&'a str),
     Agent(&'a str),
+    Installation,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +51,7 @@ pub enum ExternalSecretKind {
     OpenAiApiKey,
     PendingDevice,
     McpBearer,
+    InstallationSettings,
 }
 
 /// Stable record/attempt identity and owning scope, not a caller permission.
@@ -66,6 +68,13 @@ impl<'a> ExternalSecretContext<'a> {
         kind: ExternalSecretKind,
     ) -> Result<Self, CryptoError> {
         let owner_id = match (owner, kind) {
+            (ExternalSecretOwner::Installation, ExternalSecretKind::InstallationSettings) => {
+                "installation"
+            }
+            (ExternalSecretOwner::Installation, _)
+            | (_, ExternalSecretKind::InstallationSettings) => {
+                return Err(CryptoError::InvalidContext);
+            }
             (ExternalSecretOwner::Agent(id), ExternalSecretKind::McpBearer) => id,
             (ExternalSecretOwner::Agent(_), _) | (_, ExternalSecretKind::McpBearer) => {
                 return Err(CryptoError::InvalidContext);
@@ -94,12 +103,14 @@ impl<'a> ExternalSecretContext<'a> {
             ExternalSecretOwner::User(id) => (b"user".as_slice(), id),
             ExternalSecretOwner::Team(id) => (b"team".as_slice(), id),
             ExternalSecretOwner::Agent(id) => (b"agent".as_slice(), id),
+            ExternalSecretOwner::Installation => (b"installation".as_slice(), ""),
         };
         let kind = match self.kind {
             ExternalSecretKind::ChatGpt => b"chatgpt".as_slice(),
             ExternalSecretKind::OpenAiApiKey => b"openai-api-key".as_slice(),
             ExternalSecretKind::PendingDevice => b"pending-device".as_slice(),
             ExternalSecretKind::McpBearer => b"mcp-bearer".as_slice(),
+            ExternalSecretKind::InstallationSettings => b"installation-settings".as_slice(),
         };
         let mut bytes = b"chapchoo/external-secret\0".to_vec();
         for part in [scope, id.as_bytes(), self.object_id.as_bytes(), kind] {
@@ -113,6 +124,7 @@ impl<'a> ExternalSecretContext<'a> {
         match self.kind {
             ExternalSecretKind::PendingDevice => cipher.device_attempt.as_slice(),
             ExternalSecretKind::McpBearer => cipher.mcp_auth.as_slice(),
+            ExternalSecretKind::InstallationSettings => cipher.installation_settings.as_slice(),
             ExternalSecretKind::ChatGpt | ExternalSecretKind::OpenAiApiKey => {
                 cipher.external_auth.as_slice()
             }
@@ -231,6 +243,44 @@ mod tests {
 
     fn fixture_cipher(byte: u8) -> Result<CredentialCipher, CryptoError> {
         CredentialCipher::new(RootKey::parse(URL_SAFE.encode([byte; 32]))?)
+    }
+
+    #[test]
+    fn installation_settings_are_bound_to_their_owned_section() -> Result<(), CryptoError> {
+        let cipher = fixture_cipher(1)?;
+        let context = |id| {
+            ExternalSecretContext::new(
+                ExternalSecretOwner::Installation,
+                id,
+                ExternalSecretKind::InstallationSettings,
+            )
+        };
+        let blob = context("blob-storage-v1")?;
+        let mail = context("mail-v1")?;
+        let secret = ExternalSecret::new(b"synthetic-connection-secret".to_vec())?;
+        let envelope = cipher.protect_external(&blob, &secret)?;
+        assert_eq!(
+            cipher.recover_external(&blob, &envelope)?.expose(),
+            secret.expose()
+        );
+        assert!(cipher.recover_external(&mail, &envelope).is_err());
+        assert!(
+            ExternalSecretContext::new(
+                ExternalSecretOwner::User("Uowner"),
+                "blob-storage-v1",
+                ExternalSecretKind::InstallationSettings,
+            )
+            .is_err()
+        );
+        assert!(
+            ExternalSecretContext::new(
+                ExternalSecretOwner::Installation,
+                "external-auth",
+                ExternalSecretKind::ChatGpt,
+            )
+            .is_err()
+        );
+        Ok(())
     }
 
     #[test]

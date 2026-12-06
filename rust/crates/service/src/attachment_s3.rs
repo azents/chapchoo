@@ -12,9 +12,10 @@ use aws_sdk_s3::{
 };
 use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
-    ChatObjectNamespace, ChatPreviewScope, ChatUploadScope, ConnectorSource,
-    FinalizedPendingUpload, PendingAttachment, PendingS3Write, PendingS3WriteOwner,
-    PreparedAgentAttachmentSend, ReservedPendingUpload, Store, StoreError, VerifiedPendingBytes,
+    BlobAdmission, BlobOverrides, ChatBlobConnection, ChatObjectNamespace, ChatPreviewScope,
+    ChatUploadScope, ConnectorSource, FinalizedPendingUpload, PendingAttachment, PendingS3Write,
+    PendingS3WriteOwner, PreparedAgentAttachmentSend, ReservedPendingUpload, Store, StoreError,
+    StoredChatPreview, VerifiedPendingBytes,
 };
 use settled_upload::SettledPendingWrite;
 use sha2::{Digest, Sha256};
@@ -22,6 +23,7 @@ use std::{
     fmt,
     future::Future,
     io, num,
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -162,13 +164,106 @@ pub struct S3ChatUploads {
     s3: Client,
     bucket: String,
     prefix: String,
+    effects: Arc<S3AttachmentEffects>,
+    admission: Option<Arc<BlobOperationConnection>>,
+    ceiling: u64,
+    deadline: Duration,
+}
+
+struct BlobOperationConnection {
+    overrides: Arc<BlobOverrides>,
+    selection: ChatBlobConnection,
+}
+
+/// Owns one process's limits and upload shutdown independently of its S3 clients.
+#[derive(Clone)]
+pub struct S3UploadRuntime {
+    metadata: Store,
+    effects: Arc<S3AttachmentEffects>,
+    ceiling: u64,
+    deadline: Duration,
+}
+
+type ResolveS3 = Pin<Box<dyn Future<Output = Result<S3ChatUploads, S3UploadError>> + Send>>;
+
+/// An injected source of owned S3 connections for one attachment runtime.
+#[derive(Clone)]
+pub struct S3ConnectionSource {
+    runtime: S3UploadRuntime,
+    overrides: Arc<BlobOverrides>,
+    resolve: Arc<dyn Fn() -> ResolveS3 + Send + Sync>,
+}
+
+impl fmt::Debug for S3ConnectionSource {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("S3ConnectionSource")
+    }
+}
+
+impl S3ConnectionSource {
+    pub fn new<F, Fut>(runtime: S3UploadRuntime, overrides: Arc<BlobOverrides>, resolve: F) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<S3ChatUploads, S3UploadError>> + Send + 'static,
+    {
+        Self {
+            runtime,
+            overrides,
+            resolve: Arc::new(move || Box::pin(resolve())),
+        }
+    }
+
+    pub(super) async fn resolve(&self) -> Result<S3ChatUploads, S3UploadError> {
+        let storage = (self.resolve)().await?;
+        self.runtime.require_owned(&storage)?;
+        Ok(storage)
+    }
+
+    pub(super) fn metadata(&self) -> &Store {
+        &self.runtime.metadata
+    }
+
+    pub(super) async fn admission_available(&self) -> bool {
+        self.metadata()
+            .bound_chat_blob_admission_available(&self.overrides)
+            .await
+            .unwrap_or(false)
+    }
+
+    pub async fn read_preview(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatPreviewScope<'_>,
+    ) -> Result<Vec<u8>, S3UploadError> {
+        self.runtime
+            .read_preview_using(actor, scope, || (self.resolve)())
+            .await
+    }
+
+    pub async fn upload<R: AsyncRead + Unpin>(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatUploadScope<'_>,
+        name: &str,
+        declared_bytes: Option<u64>,
+        body: R,
+    ) -> Result<FinalizedPendingUpload, S3UploadError> {
+        let storage = self.resolve().await?;
+        if storage.admission.is_none() {
+            return Err(S3UploadError::Configuration);
+        }
+        storage
+            .upload(actor, scope, name, declared_bytes, body)
+            .await
+    }
+}
+
+struct S3AttachmentEffects {
     permits: Arc<Semaphore>,
-    upload_closed: Arc<parking_lot::Mutex<bool>>,
+    upload_closed: parking_lot::Mutex<bool>,
     upload_cleanup_failed: Arc<AtomicBool>,
     upload_capacity: u32,
     raster_permits: Arc<Semaphore>,
-    ceiling: u64,
-    deadline: Duration,
 }
 
 impl fmt::Debug for S3ChatUploads {
@@ -177,22 +272,123 @@ impl fmt::Debug for S3ChatUploads {
     }
 }
 
-impl S3ChatUploads {
-    fn admit_upload(&self) -> Result<OwnedSemaphorePermit, S3UploadError> {
-        let closed = self.upload_closed.lock();
-        if *closed {
-            return Err(S3UploadError::Busy);
+impl fmt::Debug for S3UploadRuntime {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("S3UploadRuntime")
+    }
+}
+
+impl S3UploadRuntime {
+    fn require_owned(&self, storage: &S3ChatUploads) -> Result<(), S3UploadError> {
+        if !Arc::ptr_eq(&self.effects, &storage.effects) {
+            return Err(S3UploadError::Configuration);
         }
-        self.permits
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| S3UploadError::Busy)
+        Ok(())
     }
 
-    /// Close upload admission and wait for all admitted work holding
-    /// capacity, including independently owned write attempts. Losing this
-    /// waiter cannot reopen admission or establish provider settlement.
+    pub fn new(
+        metadata: Store,
+        concurrency: num::NonZeroUsize,
+        ceiling: num::NonZeroU64,
+        deadline: Duration,
+    ) -> Result<Self, S3UploadError> {
+        if deadline.is_zero()
+            || concurrency.get() > Semaphore::MAX_PERMITS
+            || ceiling.get() > (PART_BYTES as u64) * (MAX_PARTS as u64)
+        {
+            return Err(S3UploadError::Configuration);
+        }
+        let upload_capacity =
+            u32::try_from(concurrency.get()).map_err(|_| S3UploadError::Configuration)?;
+        Ok(Self {
+            metadata,
+            effects: Arc::new(S3AttachmentEffects {
+                permits: Arc::new(Semaphore::new(concurrency.get())),
+                upload_closed: parking_lot::Mutex::new(false),
+                upload_cleanup_failed: Arc::new(AtomicBool::new(false)),
+                upload_capacity,
+                raster_permits: Arc::new(Semaphore::new(concurrency.get().min(2))),
+            }),
+            ceiling: ceiling.get(),
+            deadline,
+        })
+    }
+
+    /// The caller must authorize the location and client before handing them
+    /// to the byte adapter. Validation here only checks the namespace format.
+    pub fn connect(
+        &self,
+        s3: Client,
+        bucket: String,
+        prefix: String,
+    ) -> Result<S3ChatUploads, S3UploadError> {
+        if bucket.trim().is_empty()
+            || prefix.len() > 512
+            || (!prefix.is_empty()
+                && prefix.split('/').any(|segment| {
+                    segment.is_empty()
+                        || segment == "."
+                        || segment == ".."
+                        || !segment.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                        })
+                }))
+        {
+            return Err(S3UploadError::Configuration);
+        }
+        Ok(S3ChatUploads {
+            metadata: self.metadata.clone(),
+            s3,
+            bucket,
+            prefix,
+            effects: self.effects.clone(),
+            admission: None,
+            ceiling: self.ceiling,
+            deadline: self.deadline,
+        })
+    }
+
+    /// Associate this exact trusted selection with the durable admission recheck.
+    pub fn connect_blob(
+        &self,
+        s3: Client,
+        overrides: Arc<BlobOverrides>,
+        selection: ChatBlobConnection,
+    ) -> Result<S3ChatUploads, S3UploadError> {
+        let mut storage = self.connect(s3, selection.bucket.clone(), selection.prefix.clone())?;
+        storage.admission = Some(Arc::new(BlobOperationConnection {
+            overrides,
+            selection,
+        }));
+        Ok(storage)
+    }
+
+    /// Wait for admitted writes across all clients from this runtime.
     pub async fn drain_uploads(&self) -> Result<(), S3UploadError> {
+        self.effects.drain_uploads().await
+    }
+
+    /// Authorize the exact preview before resolving a connection. The byte
+    /// reader checks the same metadata again before returning an observation.
+    pub async fn read_preview_using<F, Fut>(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatPreviewScope<'_>,
+        resolve: F,
+    ) -> Result<Vec<u8>, S3UploadError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<S3ChatUploads, S3UploadError>>,
+    {
+        let stored = self.metadata.chat_preview(actor, scope).await?;
+        let storage = resolve().await?;
+        self.require_owned(&storage)?;
+        storage.read_authorized_preview(actor, scope, stored).await
+    }
+}
+
+impl S3AttachmentEffects {
+    async fn drain_uploads(&self) -> Result<(), S3UploadError> {
         *self.upload_closed.lock() = true;
         let _drained = self
             .permits
@@ -204,9 +400,37 @@ impl S3ChatUploads {
         }
         Ok(())
     }
+}
+
+impl S3ChatUploads {
+    fn admit_upload(&self) -> Result<OwnedSemaphorePermit, S3UploadError> {
+        let closed = self.effects.upload_closed.lock();
+        if *closed {
+            return Err(S3UploadError::Busy);
+        }
+        self.effects
+            .permits
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| S3UploadError::Busy)
+    }
+
+    /// Close upload admission and wait for all admitted work holding
+    /// capacity, including independently owned write attempts. Losing this
+    /// waiter cannot reopen admission or establish provider settlement.
+    pub async fn drain_uploads(&self) -> Result<(), S3UploadError> {
+        self.effects.drain_uploads().await
+    }
 
     pub(super) fn metadata(&self) -> &Store {
         &self.metadata
+    }
+
+    pub(super) fn blob_admission(&self) -> Option<BlobAdmission<'_>> {
+        self.admission.as_ref().map(|connection| BlobAdmission {
+            overrides: &connection.overrides,
+            selection: &connection.selection,
+        })
     }
 
     /// The maximum PNG payload produced by the bounded preview encoder.
@@ -218,6 +442,15 @@ impl S3ChatUploads {
         scope: &ChatPreviewScope<'_>,
     ) -> Result<Vec<u8>, S3UploadError> {
         let stored = self.metadata.chat_preview(actor, scope).await?;
+        self.read_authorized_preview(actor, scope, stored).await
+    }
+
+    async fn read_authorized_preview(
+        &self,
+        actor: &SecretDigest,
+        scope: &ChatPreviewScope<'_>,
+        stored: StoredChatPreview,
+    ) -> Result<Vec<u8>, S3UploadError> {
         if stored.size_bytes > Self::PREVIEW_BYTE_LIMIT as u64 {
             return Err(S3UploadError::Verification);
         }
@@ -313,38 +546,7 @@ impl S3ChatUploads {
         ceiling: num::NonZeroU64,
         deadline: Duration,
     ) -> Result<Self, S3UploadError> {
-        if bucket.trim().is_empty()
-            || prefix.len() > 512
-            || (!prefix.is_empty()
-                && prefix.split('/').any(|segment| {
-                    segment.is_empty()
-                        || segment == "."
-                        || segment == ".."
-                        || !segment.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
-                        })
-                }))
-            || deadline.is_zero()
-            || concurrency.get() > Semaphore::MAX_PERMITS
-            || ceiling.get() > (PART_BYTES as u64) * (MAX_PARTS as u64)
-        {
-            return Err(S3UploadError::Configuration);
-        }
-        let upload_capacity =
-            u32::try_from(concurrency.get()).map_err(|_| S3UploadError::Configuration)?;
-        Ok(Self {
-            metadata,
-            s3,
-            bucket,
-            prefix,
-            permits: Arc::new(Semaphore::new(concurrency.get())),
-            upload_closed: Arc::new(parking_lot::Mutex::new(false)),
-            upload_cleanup_failed: Arc::new(AtomicBool::new(false)),
-            upload_capacity,
-            raster_permits: Arc::new(Semaphore::new(concurrency.get().min(2))),
-            ceiling: ceiling.get(),
-            deadline,
-        })
+        S3UploadRuntime::new(metadata, concurrency, ceiling, deadline)?.connect(s3, bucket, prefix)
     }
 
     fn storage_key(&self, namespace: ChatObjectNamespace, key: &str) -> String {
@@ -417,11 +619,28 @@ impl S3ChatUploads {
         }
         let permit = self.admit_upload()?;
         timeout(self.deadline, async {
-            let reservation = Arc::new(
-                self.metadata
-                    .reserve_pending_s3_upload(actor, scope, display_name, self.deadline)
-                    .await?,
-            );
+            let reservation = Arc::new(match &self.admission {
+                Some(connection) => {
+                    let admission = BlobAdmission {
+                        overrides: &connection.overrides,
+                        selection: &connection.selection,
+                    };
+                    self.metadata
+                        .reserve_checked_pending_s3_upload(
+                            actor,
+                            scope,
+                            display_name,
+                            self.deadline,
+                            &admission,
+                        )
+                        .await?
+                }
+                None => {
+                    self.metadata
+                        .reserve_pending_s3_upload(actor, scope, display_name, self.deadline)
+                        .await?
+                }
+            });
             let key = self.storage_key(ChatObjectNamespace::Pending, &reservation.object_key());
             let (expected, settled) = match self
                 .write(&reservation, &key, declared_bytes, source, permit)
@@ -727,7 +946,7 @@ impl S3ChatUploads {
     ) -> Result<SettledPendingWrite, S3UploadError> {
         let metadata = self.metadata.clone();
         let limit = self.deadline;
-        let cleanup_failed = self.upload_cleanup_failed.clone();
+        let cleanup_failed = self.effects.upload_cleanup_failed.clone();
         // Dropping the upload waiter does not withdraw an issued mutation.
         // If nobody receives its positive result, the guard abandons only
         // the same unfinished DB owner. It cannot issue another S3 action.

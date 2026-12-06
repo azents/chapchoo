@@ -118,6 +118,7 @@ pub(super) async fn entry(
             cursor: Mutex::new(None),
             cleanup: Mutex::new(HashMap::new()),
             native: Mutex::new(HashMap::new()),
+            mount_sample_recorded: AtomicBool::new(false),
         }),
         receivers,
     ))

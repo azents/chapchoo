@@ -1,17 +1,25 @@
 // Real disposable-cluster/Standalone acceptance through generated product contracts.
 // Arguments contain only endpoints, identities and private file paths, never credentials.
 import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import process from "node:process";
 import console from "node:console";
 import { randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { storageReentry } from "./storage-reentry.mjs";
+import { exchangeHostedAttachments } from "./hosted-attachment-journey.mjs";
 import { AuthenticationsClient } from "../dist/generated/authentication.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { credentials, Metadata, status } from "@grpc/grpc-js";
 import {
+  ChatAttachmentUploadClient,
+  ConversationsClient,
+} from "../dist/generated/conversations.js";
+import {
   InstallationClient,
   TeamManagementClient,
+  ChatBlobSetting,
 } from "../dist/generated/accounts.js";
 import {
   AgentsClient,
@@ -28,7 +36,14 @@ import {
 } from "../dist/generated/control.js";
 const [endpoint, registrationKey, proofFile, saFile, wrongAudienceFile] =
   process.argv.slice(2);
-const [kubeconfig, computerNamespace] = process.argv.slice(7);
+const [
+  kubeconfig,
+  computerNamespace,
+  mountEvidenceNamespace,
+  journey,
+  adminEndpoint,
+  controlEndpoint,
+] = process.argv.slice(7);
 if (
   !/^(127\.0\.0\.1|localhost):\d+$/.test(endpoint ?? "") ||
   !registrationKey ||
@@ -38,8 +53,8 @@ if (
 }
 const options = { "grpc.enable_retries": 0 };
 const clients = [];
-function client(Type) {
-  const value = new Type(endpoint, credentials.createInsecure(), options);
+function client(Type, address = endpoint) {
+  const value = new Type(address, credentials.createInsecure(), options);
   clients.push(value);
   return value;
 }
@@ -55,6 +70,9 @@ function call(instance, method, value, token) {
       { deadline: Date.now() + 15000 },
       (error, result) => {
         if (error) {
+          console.info(
+            `Provider acceptance: ${method} returned gRPC ${Number(error.code)}`,
+          );
           reject(
             Object.assign(
               new Error(`Acceptance ${method} failed; response withheld`),
@@ -73,7 +91,7 @@ function check(value, message) {
     throw new Error(message);
   }
 }
-async function poll(read, ready) {
+async function poll(read, ready, label = "lifecycle or mount") {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     const value = await read();
@@ -82,7 +100,47 @@ async function poll(read, ready) {
     }
     await delay(200);
   }
-  throw new Error("Acceptance observation deadline exceeded");
+  throw new Error(`Acceptance observation deadline exceeded: ${label}`);
+}
+async function observedSavedMount() {
+  // Assert ordinary authenticated reports in the disposable database.
+  // The test does not seed evidence or reproduce the runtime guard.
+  const statement = `SELECT count(*) FROM chat_kubernetes_pinned_mounts pin
+    JOIN computers c ON c.id=pin.computer_id
+    JOIN chat_kubernetes_provider_mount_samples p ON p.computer_id=c.id
+    JOIN chat_kubernetes_connector_mount_samples s ON s.computer_id=c.id
+    WHERE c.desired_state='RUNNING' AND c.current_execution_id=p.execution_id
+      AND p.execution_id=s.execution_id AND p.pod_uid=s.pod_uid
+      AND p.pvc_uid=pin.pvc_uid AND s.ext4_root=pin.ext4_root
+      AND NOT pin.quarantined`;
+  try {
+    const { stdout } = await promisify(execFile)(
+      "kubectl",
+      [
+        "--kubeconfig",
+        kubeconfig,
+        "-n",
+        mountEvidenceNamespace,
+        "exec",
+        "deployment/postgres",
+        "--",
+        "psql",
+        "-XAt",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-U",
+        "fixture",
+        "-d",
+        "chapchoo",
+        "-c",
+        statement,
+      ],
+      { timeout: 10_000, maxBuffer: 16_384 },
+    );
+    return stdout.trim() === "1";
+  } catch {
+    throw new Error("Owned mount evidence observation failed; output withheld");
+  }
 }
 async function denied(operation) {
   try {
@@ -97,7 +155,15 @@ async function denied(operation) {
   throw new Error("Forbidden authentication was accepted");
 }
 try {
-  const auth = client(ProviderAuthenticationClient);
+  check(
+    !controlEndpoint ||
+      (/^127\.0\.0\.1:\d+$/.test(controlEndpoint) && Boolean(adminEndpoint)),
+    "Expected a disposable Control port forward",
+  );
+  const auth = client(
+    ProviderAuthenticationClient,
+    controlEndpoint ?? endpoint,
+  );
   const configuration = {
     registrationKey,
     name: "Acceptance",
@@ -153,7 +219,12 @@ try {
       );
     }
   }
-  const installation = client(InstallationClient);
+  check(
+    !adminEndpoint ||
+      (/^127\.0\.0\.1:\d+$/.test(adminEndpoint) && journey === "attachments"),
+    "Expected a disposable Admin port forward",
+  );
+  const installation = client(InstallationClient, adminEndpoint ?? endpoint);
   const teams = client(TeamManagementClient);
   const agents = client(AgentsClient);
   const computers = client(ComputersClient);
@@ -220,6 +291,25 @@ try {
   );
   check(created.agent, "Agent not allocated");
   const agentId = created.agent.id;
+  const conversations = journey ? client(ConversationsClient) : undefined;
+  if (journey) {
+    check(
+      ["attachments", "native-text"].includes(journey) &&
+        mountEvidenceNamespace &&
+        kubeconfig,
+      "Missing owned attachment fixture",
+    );
+    await call(
+      conversations,
+      "saveSupply",
+      {
+        agentId,
+        requestId: "attachment-fixture-supply",
+        supply: { existingCodexPath: "/opt/chapchoo/codex-fixture" },
+      },
+      session.token,
+    );
+  }
   const read = () => call(agents, "get", { agentId }, session.token);
   const ready = (value, power) => {
     check(
@@ -244,40 +334,110 @@ try {
     ? storageReentry(kubeconfig, computerNamespace, created.agent.computer.id)
     : undefined;
   const previousPod = await storage?.seed();
-  await call(
-    computers,
-    "requestLifecycle",
-    {
+  if (mountEvidenceNamespace) {
+    await poll(observedSavedMount, Boolean);
+    console.info("Provider acceptance: initial reports pinned the saved mount");
+  }
+  let priorToDelete = "start";
+  if (journey === "attachments") {
+    let setAdmission;
+    if (adminEndpoint) {
+      const view = await call(
+        installation,
+        "chatBlobSettings",
+        {},
+        session.token,
+      );
+      check(
+        view.locationBound,
+        "Split Client did not establish the first binding",
+      );
+      let revision = view.revision;
+      setAdmission = async (enabled) => {
+        const saved = await call(
+          installation,
+          "updateChatBlobSettings",
+          {
+            expectedRevision: revision,
+            edits: [
+              {
+                field: ChatBlobSetting.CHAT_BLOB_SETTING_ADMISSION,
+                set: String(enabled),
+              },
+            ],
+          },
+          session.token,
+        );
+        check(
+          saved.revision === revision + 1n && saved.locationBound,
+          "Split Admin revision or binding changed unexpectedly",
+        );
+        revision = saved.revision;
+      };
+      await setAdmission(true);
+    }
+    priorToDelete = await exchangeHostedAttachments({
+      agents,
+      computers,
+      conversations,
+      uploads: client(ChatAttachmentUploadClient),
       agentId,
-      requestId: "stop",
-      expectedRequestId: "create",
-      action: Action.ACTION_STOP,
-    },
-    session.token,
-  );
-  await poll(read, (value) => ready(value, Power.POWER_STOPPED));
-  await call(
-    computers,
-    "requestLifecycle",
-    {
-      agentId,
-      requestId: "start",
-      expectedRequestId: "stop",
-      action: Action.ACTION_START,
-    },
-    session.token,
-  );
-  await poll(
-    read,
-    (value) =>
-      ready(value, Power.POWER_RUNNING) &&
-      value.computer?.connector === Connectivity.CONNECTIVITY_CONNECTED,
-  );
-  if (storage) {
-    await storage.verify(previousPod);
+      token: session.token,
+      poll,
+      call,
+      lifecycleReady: ready,
+      setAdmission,
+      observeNativeDigests: storage.attachmentDigests,
+      verifyMount: async () => {
+        await storage.verify(previousPod);
+        await poll(observedSavedMount, Boolean, "replacement saved mount");
+      },
+    });
     console.info(
-      "Provider acceptance: actual fsGroup volume reentry preserves private storage",
+      "Provider acceptance: stopped upload, one wake, exact delivery and Agent original verified",
     );
+  } else {
+    await call(
+      computers,
+      "requestLifecycle",
+      {
+        agentId,
+        requestId: "stop",
+        expectedRequestId: "create",
+        action: Action.ACTION_STOP,
+      },
+      session.token,
+    );
+    await poll(read, (value) => ready(value, Power.POWER_STOPPED));
+    await call(
+      computers,
+      "requestLifecycle",
+      {
+        agentId,
+        requestId: "start",
+        expectedRequestId: "stop",
+        action: Action.ACTION_START,
+      },
+      session.token,
+    );
+    await poll(
+      read,
+      (value) =>
+        ready(value, Power.POWER_RUNNING) &&
+        value.computer?.connector === Connectivity.CONNECTIVITY_CONNECTED,
+    );
+    if (storage) {
+      await storage.verify(previousPod);
+      console.info(
+        "Provider acceptance: actual fsGroup volume reentry preserves private storage",
+      );
+    }
+    if (mountEvidenceNamespace) {
+      await poll(observedSavedMount, Boolean);
+      console.info(
+        "Provider acceptance: replacement Connector paired with the retained mount",
+      );
+    }
   }
   await call(
     computers,
@@ -285,7 +445,7 @@ try {
     {
       agentId,
       requestId: "delete",
-      expectedRequestId: "start",
+      expectedRequestId: priorToDelete,
       action: Action.ACTION_DELETE,
     },
     session.token,

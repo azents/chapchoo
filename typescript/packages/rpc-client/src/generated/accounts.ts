@@ -25,6 +25,19 @@ export const protobufPackage = "chapchoo.accounts";
 
 export const protobufFileName = "accounts.proto";
 
+export enum ChatBlobSetting {
+  CHAT_BLOB_SETTING_UNSPECIFIED = 0,
+  CHAT_BLOB_SETTING_ENDPOINT = 1,
+  CHAT_BLOB_SETTING_REGION = 2,
+  CHAT_BLOB_SETTING_BUCKET = 3,
+  CHAT_BLOB_SETTING_PREFIX = 4,
+  CHAT_BLOB_SETTING_ACCESS_KEY_ID = 5,
+  CHAT_BLOB_SETTING_SECRET_ACCESS_KEY = 6,
+  CHAT_BLOB_SETTING_SESSION_TOKEN = 7,
+  CHAT_BLOB_SETTING_ADMISSION = 8,
+  UNRECOGNIZED = -1,
+}
+
 export enum TeamKind {
   TEAM_KIND_UNSPECIFIED = 0,
   TEAM_KIND_PERSONAL = 1,
@@ -103,6 +116,54 @@ export interface AttachmentPolicy {
   fileBytes: bigint;
   messageBytes: bigint;
   count: bigint;
+}
+
+export interface ChatBlobSettingView {
+  field: ChatBlobSetting;
+  source: ChatBlobSettingView_Source;
+  writable: boolean;
+  configured: boolean;
+  environmentVariable?: string | undefined;
+  savedAtMs?:
+    | bigint
+    | undefined;
+  /** Only non-secret fields can carry a value. */
+  value?: string | undefined;
+}
+
+export enum ChatBlobSettingView_Source {
+  /** SOURCE_UNSPECIFIED - Ownership is not established in the serving Admin process. */
+  SOURCE_UNSPECIFIED = 0,
+  SOURCE_UNSET = 1,
+  SOURCE_ADMIN = 2,
+  SOURCE_ENVIRONMENT = 3,
+  UNRECOGNIZED = -1,
+}
+
+export interface ChatBlobSettingsView {
+  revision: bigint;
+  fields: ChatBlobSettingView[];
+  invalidField?:
+    | ChatBlobSetting
+    | undefined;
+  /**
+   * The serving role validated all effective values locally. When private
+   * values belong to another role, its validation is not reported here.
+   */
+  configurationComplete: boolean;
+  /** A storage location is recorded. This does not report live connection health. */
+  locationBound?: boolean | undefined;
+}
+
+export interface ChatBlobSettingEdit {
+  field: ChatBlobSetting;
+  set?: string | undefined;
+  clear?: Empty | undefined;
+}
+
+export interface UpdateChatBlobSettingsRequest {
+  expectedRevision?: bigint | undefined;
+  edits: ChatBlobSettingEdit[];
 }
 
 export interface SessionLifetimeSettings {
@@ -444,6 +505,405 @@ export const AttachmentPolicy: MessageFns<AttachmentPolicy> = {
       ? BigInt(object.messageBytes)
       : 0n;
     message.count = (object.count !== undefined && object.count !== null) ? BigInt(object.count) : 0n;
+    return message;
+  },
+};
+
+function createBaseChatBlobSettingView(): ChatBlobSettingView {
+  return {
+    field: 0,
+    source: 0,
+    writable: false,
+    configured: false,
+    environmentVariable: undefined,
+    savedAtMs: undefined,
+    value: undefined,
+  };
+}
+
+export const ChatBlobSettingView: MessageFns<ChatBlobSettingView> = {
+  encode(message: ChatBlobSettingView, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.field !== 0) {
+      writer.uint32(8).int32(message.field);
+    }
+    if (message.source !== 0) {
+      writer.uint32(16).int32(message.source);
+    }
+    if (message.writable !== false) {
+      writer.uint32(24).bool(message.writable);
+    }
+    if (message.configured !== false) {
+      writer.uint32(32).bool(message.configured);
+    }
+    if (message.environmentVariable !== undefined) {
+      writer.uint32(42).string(message.environmentVariable);
+    }
+    if (message.savedAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.savedAtMs) !== message.savedAtMs) {
+        throw new globalThis.Error("value provided for field message.savedAtMs of type int64 too large");
+      }
+      writer.uint32(48).int64(message.savedAtMs);
+    }
+    if (message.value !== undefined) {
+      writer.uint32(58).string(message.value);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ChatBlobSettingView {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseChatBlobSettingView();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.field = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.source = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.writable = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.configured = reader.bool();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.environmentVariable = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.savedAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.value = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ChatBlobSettingView>, I>>(base?: I): ChatBlobSettingView {
+    return ChatBlobSettingView.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ChatBlobSettingView>, I>>(object: I): ChatBlobSettingView {
+    const message = createBaseChatBlobSettingView();
+    message.field = object.field ?? 0;
+    message.source = object.source ?? 0;
+    message.writable = object.writable ?? false;
+    message.configured = object.configured ?? false;
+    message.environmentVariable = object.environmentVariable ?? undefined;
+    message.savedAtMs = (object.savedAtMs !== undefined && object.savedAtMs !== null)
+      ? BigInt(object.savedAtMs)
+      : undefined;
+    message.value = object.value ?? undefined;
+    return message;
+  },
+};
+
+function createBaseChatBlobSettingsView(): ChatBlobSettingsView {
+  return { revision: 0n, fields: [], invalidField: undefined, configurationComplete: false, locationBound: undefined };
+}
+
+export const ChatBlobSettingsView: MessageFns<ChatBlobSettingsView> = {
+  encode(message: ChatBlobSettingsView, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.revision !== 0n) {
+      if (BigInt.asIntN(64, message.revision) !== message.revision) {
+        throw new globalThis.Error("value provided for field message.revision of type int64 too large");
+      }
+      writer.uint32(8).int64(message.revision);
+    }
+    for (const v of message.fields) {
+      ChatBlobSettingView.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.invalidField !== undefined) {
+      writer.uint32(24).int32(message.invalidField);
+    }
+    if (message.configurationComplete !== false) {
+      writer.uint32(32).bool(message.configurationComplete);
+    }
+    if (message.locationBound !== undefined) {
+      writer.uint32(40).bool(message.locationBound);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ChatBlobSettingsView {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseChatBlobSettingsView();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.revision = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.fields.push(ChatBlobSettingView.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.invalidField = reader.int32() as any;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.configurationComplete = reader.bool();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.locationBound = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ChatBlobSettingsView>, I>>(base?: I): ChatBlobSettingsView {
+    return ChatBlobSettingsView.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ChatBlobSettingsView>, I>>(object: I): ChatBlobSettingsView {
+    const message = createBaseChatBlobSettingsView();
+    message.revision = (object.revision !== undefined && object.revision !== null) ? BigInt(object.revision) : 0n;
+    message.fields = object.fields?.map((e) => ChatBlobSettingView.fromPartial(e)) || [];
+    message.invalidField = object.invalidField ?? undefined;
+    message.configurationComplete = object.configurationComplete ?? false;
+    message.locationBound = object.locationBound ?? undefined;
+    return message;
+  },
+};
+
+function createBaseChatBlobSettingEdit(): ChatBlobSettingEdit {
+  return { field: 0, set: undefined, clear: undefined };
+}
+
+export const ChatBlobSettingEdit: MessageFns<ChatBlobSettingEdit> = {
+  encode(message: ChatBlobSettingEdit, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.field !== 0) {
+      writer.uint32(8).int32(message.field);
+    }
+    if (message.set !== undefined) {
+      writer.uint32(18).string(message.set);
+    }
+    if (message.clear !== undefined) {
+      Empty.encode(message.clear, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ChatBlobSettingEdit {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseChatBlobSettingEdit();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.field = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.set = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.clear = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ChatBlobSettingEdit>, I>>(base?: I): ChatBlobSettingEdit {
+    return ChatBlobSettingEdit.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ChatBlobSettingEdit>, I>>(object: I): ChatBlobSettingEdit {
+    const message = createBaseChatBlobSettingEdit();
+    message.field = object.field ?? 0;
+    message.set = object.set ?? undefined;
+    message.clear = (object.clear !== undefined && object.clear !== null) ? Empty.fromPartial(object.clear) : undefined;
+    return message;
+  },
+};
+
+function createBaseUpdateChatBlobSettingsRequest(): UpdateChatBlobSettingsRequest {
+  return { expectedRevision: undefined, edits: [] };
+}
+
+export const UpdateChatBlobSettingsRequest: MessageFns<UpdateChatBlobSettingsRequest> = {
+  encode(message: UpdateChatBlobSettingsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.expectedRevision !== undefined) {
+      if (BigInt.asIntN(64, message.expectedRevision) !== message.expectedRevision) {
+        throw new globalThis.Error("value provided for field message.expectedRevision of type int64 too large");
+      }
+      writer.uint32(8).int64(message.expectedRevision);
+    }
+    for (const v of message.edits) {
+      ChatBlobSettingEdit.encode(v!, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateChatBlobSettingsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseUpdateChatBlobSettingsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.expectedRevision = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.edits.push(ChatBlobSettingEdit.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<UpdateChatBlobSettingsRequest>, I>>(base?: I): UpdateChatBlobSettingsRequest {
+    return UpdateChatBlobSettingsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<UpdateChatBlobSettingsRequest>, I>>(
+    object: I,
+  ): UpdateChatBlobSettingsRequest {
+    const message = createBaseUpdateChatBlobSettingsRequest();
+    message.expectedRevision = (object.expectedRevision !== undefined && object.expectedRevision !== null)
+      ? BigInt(object.expectedRevision)
+      : undefined;
+    message.edits = object.edits?.map((e) => ChatBlobSettingEdit.fromPartial(e)) || [];
     return message;
   },
 };
@@ -4693,6 +5153,27 @@ export const InstallationService = {
       Buffer.from(SessionLifetimeSettings.encode(value).finish()),
     responseDeserialize: (value: Buffer): SessionLifetimeSettings => SessionLifetimeSettings.decode(value),
   },
+  chatBlobSettings: {
+    path: "/chapchoo.accounts.Installation/ChatBlobSettings" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Empty => Empty.decode(value),
+    responseSerialize: (value: ChatBlobSettingsView): Buffer =>
+      Buffer.from(ChatBlobSettingsView.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ChatBlobSettingsView => ChatBlobSettingsView.decode(value),
+  },
+  updateChatBlobSettings: {
+    path: "/chapchoo.accounts.Installation/UpdateChatBlobSettings" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: UpdateChatBlobSettingsRequest): Buffer =>
+      Buffer.from(UpdateChatBlobSettingsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): UpdateChatBlobSettingsRequest => UpdateChatBlobSettingsRequest.decode(value),
+    responseSerialize: (value: ChatBlobSettingsView): Buffer =>
+      Buffer.from(ChatBlobSettingsView.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ChatBlobSettingsView => ChatBlobSettingsView.decode(value),
+  },
 } as const;
 
 export interface InstallationServer extends UntypedServiceImplementation {
@@ -4702,6 +5183,8 @@ export interface InstallationServer extends UntypedServiceImplementation {
   updateChatAttachmentLimits: handleUnaryCall<AttachmentPolicy, AttachmentPolicy>;
   sessionLifetimePolicy: handleUnaryCall<Empty, SessionLifetimeSettings>;
   updateSessionLifetimePolicy: handleUnaryCall<UpdateSessionLifetimeSettings, SessionLifetimeSettings>;
+  chatBlobSettings: handleUnaryCall<Empty, ChatBlobSettingsView>;
+  updateChatBlobSettings: handleUnaryCall<UpdateChatBlobSettingsRequest, ChatBlobSettingsView>;
 }
 
 export interface InstallationClient extends Client {
@@ -4794,6 +5277,36 @@ export interface InstallationClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SessionLifetimeSettings) => void,
+  ): ClientUnaryCall;
+  chatBlobSettings(
+    request: Empty,
+    callback: (error: ServiceError | null, response: ChatBlobSettingsView) => void,
+  ): ClientUnaryCall;
+  chatBlobSettings(
+    request: Empty,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ChatBlobSettingsView) => void,
+  ): ClientUnaryCall;
+  chatBlobSettings(
+    request: Empty,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ChatBlobSettingsView) => void,
+  ): ClientUnaryCall;
+  updateChatBlobSettings(
+    request: UpdateChatBlobSettingsRequest,
+    callback: (error: ServiceError | null, response: ChatBlobSettingsView) => void,
+  ): ClientUnaryCall;
+  updateChatBlobSettings(
+    request: UpdateChatBlobSettingsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ChatBlobSettingsView) => void,
+  ): ClientUnaryCall;
+  updateChatBlobSettings(
+    request: UpdateChatBlobSettingsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ChatBlobSettingsView) => void,
   ): ClientUnaryCall;
 }
 

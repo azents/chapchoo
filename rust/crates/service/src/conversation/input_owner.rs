@@ -4,7 +4,7 @@ use crate::{AcceptanceTime, AttachmentRetryVerificationError, AttachmentRetryVer
 use chapchoo_crypto::SecretDigest;
 use chapchoo_domain::ConversationTarget;
 use chapchoo_persistence::{
-    AcceptConversationInput, AttachmentRetryDisposition, ConversationInputAdmission,
+    AcceptConversationInput, AttachmentRetryDisposition, BlobOverrides, ConversationInputAdmission,
     ConversationInputReceipt, RetryConversationInput,
 };
 use std::{future::Future, pin::Pin, sync::Arc};
@@ -84,7 +84,7 @@ pub struct ConversationInputStatus {
 pub struct ConversationInputService {
     store: Store,
     attachment_retry: Option<AttachmentRetryVerifier>,
-    hosted_attachments: Option<bool>,
+    live_blob: Option<Arc<BlobOverrides>>,
     work: Arc<InputWork>,
     consumer: Arc<super::input_consumer::Consumer>,
     dispatcher: Arc<super::input_dispatcher::Dispatcher>,
@@ -123,7 +123,7 @@ impl ConversationInputService {
         Ok(Self {
             store,
             attachment_retry: None,
-            hosted_attachments: None,
+            live_blob: None,
             work,
             consumer,
             dispatcher,
@@ -134,8 +134,8 @@ impl ConversationInputService {
         self.attachment_retry = Some(verifier);
         self
     }
-    pub fn with_hosted_attachment_admission(mut self, enabled: bool) -> Self {
-        self.hosted_attachments = Some(enabled);
+    pub fn with_live_blob_admission(mut self, overrides: Arc<BlobOverrides>) -> Self {
+        self.live_blob = Some(overrides);
         self
     }
     /// Capacity and task ownership precede database acceptance. The response
@@ -189,7 +189,7 @@ impl ConversationInputService {
     ) -> Result<ConversationInputAcceptance, ServiceError> {
         let store = self.store.clone();
         let attachment_retry = self.attachment_retry.clone();
-        let hosted_attachments = self.hosted_attachments;
+        let live_blob = self.live_blob.clone();
         self.consumer.check()?;
         self.work
             .run(bytes, move |owner, sender| async move {
@@ -201,17 +201,29 @@ impl ConversationInputService {
                                 .admit_conversation_input(&actor, value, clock.now()?)
                                 .await?
                         }
-                        Submission::Attached(value, uploads) => {
-                            store
-                                .admit_qualified_conversation_input(
-                                    &actor,
-                                    value,
-                                    uploads,
-                                    clock.now()?,
-                                    hosted_attachments,
-                                )
-                                .await?
-                        }
+                        Submission::Attached(value, uploads) => match live_blob.as_deref() {
+                            Some(overrides) => {
+                                store
+                                    .admit_live_hosted_conversation_input(
+                                        &actor,
+                                        value,
+                                        uploads,
+                                        clock.now()?,
+                                        overrides,
+                                    )
+                                    .await?
+                            }
+                            None => {
+                                store
+                                    .admit_conversation_input_with_uploads(
+                                        &actor,
+                                        value,
+                                        uploads,
+                                        clock.now()?,
+                                    )
+                                    .await?
+                            }
+                        },
                         Submission::Retry(value) => {
                             admit_retry(
                                 &store,
@@ -219,7 +231,7 @@ impl ConversationInputService {
                                 &actor,
                                 value,
                                 clock,
-                                hosted_attachments,
+                                live_blob.as_deref(),
                             )
                             .await?
                         }
@@ -340,7 +352,7 @@ async fn admit_retry(
     actor: &SecretDigest,
     draft: &RetryConversationInput,
     clock: AcceptanceTime,
-    hosted_attachments: Option<bool>,
+    live_blob: Option<&BlobOverrides>,
 ) -> Result<ConversationInputAdmission, ServiceError> {
     let Some(verifier) = verifier else {
         return Ok(store
@@ -355,11 +367,10 @@ async fn admit_retry(
             .retry_failed_conversation_input(actor, draft, clock.now()?)
             .await?),
         AttachmentRetryDisposition::Verify(plan) => {
-            if let Some(enabled) = hosted_attachments
-                && (!enabled
-                    || !store
-                        .hosted_chat_attachment_target(actor, &draft.agent_id)
-                        .await?)
+            if live_blob.is_some()
+                && !store
+                    .hosted_chat_attachment_target(actor, &draft.agent_id)
+                    .await?
             {
                 return Err(ServiceError::domain(crate::DomainReason::InvalidTransition));
             }
@@ -383,9 +394,18 @@ async fn admit_retry(
                     });
                 }
             };
-            Ok(store
-                .commit_attachment_retry(actor, &plan, &measured)
-                .await?)
+            Ok(match live_blob {
+                Some(overrides) => {
+                    store
+                        .commit_live_hosted_attachment_retry(actor, &plan, &measured, overrides)
+                        .await?
+                }
+                None => {
+                    store
+                        .commit_attachment_retry(actor, &plan, &measured)
+                        .await?
+                }
+            })
         }
     }
 }

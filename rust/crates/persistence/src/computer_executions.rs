@@ -41,6 +41,21 @@ pub struct ComputerRequest<'a> {
     pub request_id: &'a str,
 }
 
+/// Positive Kubernetes API observation, not Connector mount evidence.
+pub struct ProviderMountReport<'a> {
+    pub execution_id: &'a str,
+    pub pod_uid: &'a str,
+    pub pvc_uid: &'a str,
+    pub bound_volume: &'a str,
+    pub storage_class: &'a str,
+}
+
+impl fmt::Debug for ProviderMountReport<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ProviderMountReport([REDACTED])")
+    }
+}
+
 pub use chapchoo_domain::ManagedResourceKind;
 
 pub(crate) fn validate_native_inventory(
@@ -697,6 +712,104 @@ impl Store {
             Ok(())
         })
     }
+    /// Retain an attachment-only sample without mutating Computer lifecycle
+    /// or making it eligible for attachment operations.
+    pub async fn record_provider_mount_report(
+        &self,
+        source: &ProviderSource<'_>,
+        scope: ComputerRequest<'_>,
+        report: ProviderMountReport<'_>,
+    ) -> Result<(), StoreError> {
+        validate_source(source)?;
+        validate_scope(scope)?;
+        if !valid_id(report.execution_id)
+            || [
+                report.pod_uid,
+                report.pvc_uid,
+                report.bound_volume,
+                report.storage_class,
+            ]
+            .into_iter()
+            .any(|value| {
+                value.is_empty()
+                    || value.len() > 253
+                    || !value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+            })
+        {
+            return Err(StoreError::InvalidInput);
+        }
+        operation!(self, |connection, dialect| {
+            let (provider, _) = current_source!(connection, dialect, source);
+            let current = current_computer!(connection, dialect, source, scope);
+            if provider.substrate()?.kind() != chapchoo_domain::ProviderKind::Kubernetes
+                || current.desired_state != "RUNNING"
+                || current.current_phase == "RETIRING"
+                || current.cleanup_completed_at.is_some()
+                || current.current_execution_id.as_deref() != Some(report.execution_id)
+            {
+                return Err(StoreError::InvalidTransition);
+            }
+            let inventory = inventory!(connection, dialect, scope.computer_id);
+            validate_native_inventory(&provider, &inventory)?;
+            let matches = |kind, uid, execution: Option<&str>| {
+                inventory.iter().any(|resource| {
+                    resource.kind() == kind
+                        && resource.presence == ResourcePresence::Present
+                        && resource.absence_confirmed_at.is_none()
+                        && resource.kubernetes_uid() == Some(uid)
+                        && resource.execution_id.as_deref() == execution
+                })
+            };
+            if !matches(ManagedResourceKind::Pvc, report.pvc_uid, None)
+                || !matches(
+                    ManagedResourceKind::Pod,
+                    report.pod_uid,
+                    Some(report.execution_id),
+                )
+            {
+                return Err(StoreError::Conflict);
+            }
+            diesel::sql_query(dialect.query(
+                "INSERT INTO chat_kubernetes_provider_mount_samples
+                    (computer_id, provider_id, request_id, execution_id, connection_id,
+                     pod_uid, pvc_uid, bound_volume, storage_class)
+                 VALUES (?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT (computer_id) DO UPDATE SET
+                    provider_id=excluded.provider_id, request_id=excluded.request_id,
+                    execution_id=excluded.execution_id, connection_id=excluded.connection_id,
+                    pod_uid=excluded.pod_uid, pvc_uid=excluded.pvc_uid,
+                    bound_volume=excluded.bound_volume, storage_class=excluded.storage_class
+                 WHERE chat_kubernetes_provider_mount_samples.provider_id<>excluded.provider_id
+                    OR chat_kubernetes_provider_mount_samples.request_id<>excluded.request_id
+                    OR chat_kubernetes_provider_mount_samples.execution_id<>excluded.execution_id
+                    OR chat_kubernetes_provider_mount_samples.connection_id<>excluded.connection_id
+                    OR chat_kubernetes_provider_mount_samples.pod_uid<>excluded.pod_uid
+                    OR chat_kubernetes_provider_mount_samples.pvc_uid<>excluded.pvc_uid
+                    OR chat_kubernetes_provider_mount_samples.bound_volume<>excluded.bound_volume
+                    OR chat_kubernetes_provider_mount_samples.storage_class<>excluded.storage_class",
+            ))
+            .bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Computer, scope.computer_id)?)
+            .bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Provider, source.provider_id)?)
+            .bind::<Text,_>(scope.request_id)
+            .bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Execution, report.execution_id)?)
+            .bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Connection, source.connection_id)?)
+            .bind::<Text,_>(report.pod_uid)
+            .bind::<Text,_>(report.pvc_uid)
+            .bind::<Text,_>(report.bound_volume)
+            .bind::<Text,_>(report.storage_class)
+            .execute(connection)
+            .await?;
+            crate::kubernetes_mounts::compare_kubernetes_mount!(
+                connection,
+                dialect,
+                EntityId::from_dto(EntityKind::Computer, scope.computer_id)?
+            );
+            Ok(())
+        })
+    }
+
     /// Reserve stable identities before creating a PVC, Secret or Pod. Recovery
     /// returns the original candidate even when a new draft was prepared.
     pub async fn reserve_execution(

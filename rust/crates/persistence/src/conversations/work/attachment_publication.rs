@@ -25,6 +25,7 @@ pub struct PreparedAgentAttachmentSend {
     ids: PublicationIds,
     target: ConversationDeliveryTarget,
     route: [String; 3],
+    require_live_mount: bool,
     batch: EntityId,
     action: SendAction,
     tasks: Option<String>,
@@ -85,6 +86,25 @@ macro_rules! publication_owner {
     }};
 }
 
+macro_rules! check_publication_mount {
+    ($connection:expr, $dialect:expr, $computer:expr, $source:expr, $files:expr) => {{
+        if let Some(proof) = crate::kubernetes_mounts::require_live_hosted_mount!(
+            $connection,
+            $dialect,
+            $computer,
+            $source.connection_id
+        ) {
+            if $files.any(|file: &AgentAttachmentFile| {
+                file.identity_kind != crate::kubernetes_mounts::KUBERNETES_ORIGINAL
+                    || file.volume_identity != proof.ext4_root
+                    || file.file_identity.len() != 12
+            }) {
+                return Err(StoreError::InvalidTransition);
+            }
+        }
+    }};
+}
+
 mod filesystem_preview;
 pub use filesystem_preview::ReservedAgentFilesystemPreview;
 mod s3_preview;
@@ -126,9 +146,27 @@ impl Store {
         source: &ConnectorSource<'_>,
         scope: &AttachmentPublicationScope<'_>,
     ) -> Result<(), StoreError> {
+        self.check_attachment_publication_scope_for_storage(source, scope, false)
+            .await
+    }
+
+    pub async fn check_attachment_publication_scope_for_storage(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: &AttachmentPublicationScope<'_>,
+        hosted: bool,
+    ) -> Result<(), StoreError> {
         let ids = PublicationIds::parse(scope)?;
         operation!(self, |connection, dialect| {
-            let _ = publication_owner!(connection, dialect, source, scope.target, ids);
+            let computer = publication_owner!(connection, dialect, source, scope.target, ids);
+            if hosted {
+                crate::kubernetes_mounts::require_live_hosted_mount!(
+                    connection,
+                    dialect,
+                    computer,
+                    source.connection_id
+                );
+            }
             Ok(())
         })
     }
@@ -149,7 +187,16 @@ impl Store {
             return Err(StoreError::Conflict);
         }
         operation!(self, |connection, dialect| {
-            let _ = publication_owner!(connection, dialect, source, scope.target, ids);
+            let computer = publication_owner!(connection, dialect, source, scope.target, ids);
+            if send.require_live_mount {
+                check_publication_mount!(
+                    connection,
+                    dialect,
+                    computer,
+                    source,
+                    send.files.iter().map(|(_, file)| file)
+                );
+            }
             let members = diesel::sql_query(dialect.query(
                 "SELECT a.id FROM chat_agent_attachment_stages s JOIN chat_attachments a ON a.id=s.attachment_id
                  WHERE s.batch_id=? AND a.conversation_id=? AND a.input_id IS NULL AND a.message_id IS NULL
@@ -177,6 +224,41 @@ impl Store {
         action: SendAction,
         files: Vec<AgentAttachmentFile>,
     ) -> Result<PreparedAgentAttachmentSend, StoreError> {
+        self.reserve_configured_agent_attachment_send(source, scope, action, files, None, false)
+            .await
+    }
+
+    /// Reserve the complete invocation against the selected live Blob settings.
+    /// The exact preparation owns settlement even if admission later closes.
+    pub async fn reserve_checked_agent_attachment_send(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: AttachmentPublicationScope<'_>,
+        action: SendAction,
+        files: Vec<AgentAttachmentFile>,
+        admission: &crate::BlobAdmission<'_>,
+        require_live_mount: bool,
+    ) -> Result<PreparedAgentAttachmentSend, StoreError> {
+        self.reserve_configured_agent_attachment_send(
+            source,
+            scope,
+            action,
+            files,
+            Some(admission),
+            require_live_mount,
+        )
+        .await
+    }
+
+    async fn reserve_configured_agent_attachment_send(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: AttachmentPublicationScope<'_>,
+        action: SendAction,
+        files: Vec<AgentAttachmentFile>,
+        admission: Option<&crate::BlobAdmission<'_>>,
+        require_live_mount: bool,
+    ) -> Result<PreparedAgentAttachmentSend, StoreError> {
         if action.message().is_none() || files.is_empty() || !files.iter().all(valid_file) {
             return Err(StoreError::InvalidInput);
         }
@@ -185,9 +267,21 @@ impl Store {
         let ids = PublicationIds::parse(&scope)?;
         let control = EntityId::from_dto(EntityKind::ControlInstance, source.control_id)?;
         let (batch, members) = operation!(self, |connection, dialect| {
-            let _ = publication_owner!(connection, dialect, source, scope.target, ids);
+            let computer = publication_owner!(connection, dialect, source, scope.target, ids);
+            if require_live_mount {
+                check_publication_mount!(connection, dialect, computer, source, files.iter());
+            }
             let limits = crate::attachment_limits::lock_attachment_limits!(connection, dialect);
             limits.check_new_message(&sizes)?;
+            if let Some(admission) = admission {
+                crate::blob_settings::require_blob_admission!(
+                    connection,
+                    dialect,
+                    &self.cipher,
+                    admission.overrides,
+                    Some(admission.selection)
+                );
+            }
             let now = crate::directory::database_now!(connection, dialect);
             let batch = EntityId::generate(now)?;
             let mut members = Vec::with_capacity(files.len());
@@ -221,6 +315,7 @@ impl Store {
                 source.control_id.into(),
                 source.connection_id.into(),
             ],
+            require_live_mount,
             batch,
             action,
             tasks,
@@ -338,6 +433,15 @@ impl Store {
             .collect::<Vec<_>>();
         operation!(self, |connection, dialect| {
             let computer = publication_owner!(connection, dialect, source, &send.target, ids);
+            if send.require_live_mount {
+                check_publication_mount!(
+                    connection,
+                    dialect,
+                    computer,
+                    source,
+                    send.files.iter().map(|(_, file)| file)
+                );
+            }
             let limits = crate::attachment_limits::lock_attachment_limits!(connection, dialect);
             limits.check_new_message(&sizes)?;
             let rows = diesel::sql_query(dialect.query(

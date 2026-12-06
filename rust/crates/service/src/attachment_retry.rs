@@ -1,5 +1,5 @@
 //! Bounded independent byte observations for a private Retry plan.
-use crate::{AttachmentByteStore, S3UploadError};
+use crate::{AttachmentByteStore, AttachmentConnection, S3UploadError};
 use chapchoo_persistence::{AttachmentRetryPlan, PendingAttachment, StagedAttachment};
 use sha2::{Digest, Sha256};
 use std::{
@@ -34,14 +34,14 @@ use AttachmentRetryVerificationError as Failure;
 
 #[derive(Debug, Clone)]
 pub struct AttachmentRetryVerifier {
-    bytes: AttachmentByteStore,
+    storage: AttachmentConnection,
     capacity: Arc<Semaphore>,
     lifetime: Duration,
 }
 
 impl AttachmentRetryVerifier {
     pub fn new(
-        bytes: AttachmentByteStore,
+        storage: impl Into<AttachmentConnection>,
         concurrency: NonZeroUsize,
         lifetime: Duration,
     ) -> Option<Self> {
@@ -49,7 +49,7 @@ impl AttachmentRetryVerifier {
             return None;
         }
         Some(Self {
-            bytes,
+            storage: storage.into(),
             capacity: Arc::new(Semaphore::new(concurrency.get())),
             lifetime,
         })
@@ -69,10 +69,13 @@ impl AttachmentRetryVerifier {
         let deadline = Instant::now()
             .checked_add(self.lifetime)
             .ok_or(Failure::Deadline)?;
-        match &self.bytes {
+        let selected = timeout_at(deadline, self.storage.select())
+            .await
+            .map_err(|_| Failure::Deadline)?
+            .map_err(|_| Failure::Unavailable)?;
+        match selected {
             AttachmentByteStore::Filesystem(storage) => {
                 let members = plan.members().to_vec();
-                let storage = storage.clone();
                 let work = tokio::task::spawn_blocking(move || {
                     // Issued file I/O can outlive the waiter; keep capacity
                     // with the blocking job until it physically ends.

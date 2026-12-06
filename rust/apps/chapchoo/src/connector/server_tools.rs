@@ -50,6 +50,14 @@ pub(super) struct Route {
     pub(super) source: CaptureSource,
     pub(super) key: BearerSecret,
     pub(super) restore_route: chapchoo_harness::ContinuationRoute,
+    files: RouteFiles,
+}
+
+#[derive(Clone)]
+enum RouteFiles {
+    Unsupported,
+    Observing,
+    Ready(AgentFiles),
 }
 /// Operational updates replace server credentials, never a local capability's
 /// Agent/conversation or its actual native owner's lifetime.
@@ -65,11 +73,22 @@ impl Drop for RouteLease {
     }
 }
 impl CurrentRoute {
+    #[cfg(test)]
     pub(super) fn update(
         &self,
         channel: Channel,
         source: CaptureSource,
         key: &BearerSecret,
+    ) -> Result<(), AppError> {
+        self.open(channel, source, key, false)
+    }
+
+    pub(super) fn open(
+        &self,
+        channel: Channel,
+        source: CaptureSource,
+        key: &BearerSecret,
+        observe_agent_files: bool,
     ) -> Result<(), AppError> {
         let lease = chapchoo_harness::ContinuationRouteLease::open();
         *lock(&self.0) = Some((
@@ -78,10 +97,23 @@ impl CurrentRoute {
                 source,
                 key: BearerSecret::parse(key.expose().to_owned())?,
                 restore_route: lease.route(),
+                files: if observe_agent_files {
+                    RouteFiles::Observing
+                } else {
+                    RouteFiles::Unsupported
+                },
             },
             lease,
         ));
         Ok(())
+    }
+    pub(super) fn install_agent_files(&self, connection_id: &str, proof: AgentFiles) {
+        if let Some((route, _)) = lock(&self.0).as_mut()
+            && route.source.connection_id == connection_id
+            && matches!(route.files, RouteFiles::Observing)
+        {
+            route.files = RouteFiles::Ready(proof);
+        }
     }
     pub(super) fn withdraw(&self) {
         *lock(&self.0) = None;
@@ -112,6 +144,7 @@ impl CurrentRoute {
                     source: route.source.clone(),
                     key: BearerSecret::parse(route.key.expose().to_owned())?,
                     restore_route: route.restore_route.clone(),
+                    files: route.files.clone(),
                 })
             })
             .transpose()
@@ -141,9 +174,21 @@ struct State {
     catalog: rmcp::model::ListToolsResult,
     external: Option<external::Registration>,
     agent_files: Option<AgentFiles>,
+    route_attachment_tool: bool,
     uncertain_effects: std::sync::atomic::AtomicBool,
 }
 impl State {
+    fn advertises_files(&self) -> bool {
+        self.agent_files.is_some() || self.route_attachment_tool
+    }
+
+    fn files_on_route<'a>(&'a self, route: &'a Route) -> Option<&'a AgentFiles> {
+        self.agent_files.as_ref().or(match &route.files {
+            RouteFiles::Ready(files) if self.route_attachment_tool => Some(files),
+            _ => None,
+        })
+    }
+
     fn new(
         route: CurrentRoute,
         recipient: Recipient,
@@ -176,6 +221,7 @@ impl State {
             catalog,
             external,
             agent_files: None,
+            route_attachment_tool: false,
             uncertain_effects: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -234,8 +280,10 @@ impl Relay {
         ordering: Arc<ordering::Owner>,
         agent_files: Option<AgentFiles>,
     ) -> Result<Self, AppError> {
-        let (catalog, backend_supports_files) =
-            rpc::catalog(&route.snapshot()?, &recipient).await?;
+        let local = route.snapshot()?;
+        let (catalog, backend_supports_files) = rpc::catalog(&local, &recipient).await?;
+        let route_attachment_tool =
+            backend_supports_files && !matches!(local.files, RouteFiles::Unsupported);
         handler::validate_catalog(&catalog)?;
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
         let address = listener.local_addr()?;
@@ -250,6 +298,7 @@ impl Relay {
             None,
         );
         state.agent_files = agent_files.filter(|_| backend_supports_files);
+        state.route_attachment_tool = route_attachment_tool;
         let state = Arc::new(state);
         let applied = Arc::new(Mutex::new(None));
         let builtin = http::Endpoint::new(address, state.clone());

@@ -1,6 +1,6 @@
 //! Backend data-plane access to a current Connector's pending manifest.
 
-use crate::{FilesystemChatUploads, S3ChatUploads, S3UploadError};
+use crate::{AttachmentConnection, FilesystemChatUploads, S3ChatUploads, S3UploadError};
 use chapchoo_persistence::{AttachmentPickup, ConnectorSource, Store, StoreError};
 use std::{fmt, io, num::NonZeroUsize, pin::Pin, sync::Arc, time::Duration};
 use tokio::{
@@ -53,7 +53,7 @@ impl fmt::Debug for AttachmentManifestMember {
 #[derive(Clone)]
 pub struct ConnectorAttachmentData {
     store: Store,
-    bytes: AttachmentByteStore,
+    storage: AttachmentConnection,
     capacity: Arc<Semaphore>,
     lifetime: Duration,
 }
@@ -65,6 +65,10 @@ impl fmt::Debug for ConnectorAttachmentData {
 }
 
 impl ConnectorAttachmentData {
+    fn requires_live_mount(&self) -> bool {
+        matches!(&self.storage, AttachmentConnection::Hosted(_))
+    }
+
     pub async fn verify_staging(
         &self,
         source: &ConnectorSource<'_>,
@@ -77,7 +81,12 @@ impl ConnectorAttachmentData {
                 .ok_or(AttachmentPullError::Deadline)?,
             async {
                 self.store
-                    .verify_connector_attachment_pickup(source, pickup, reported)
+                    .verify_connector_attachment_pickup_for_storage(
+                        source,
+                        pickup,
+                        reported,
+                        self.requires_live_mount(),
+                    )
                     .await?;
                 Ok(())
             },
@@ -92,7 +101,7 @@ impl ConnectorAttachmentData {
     ) -> Result<Vec<AttachmentManifestMember>, AttachmentPullError> {
         Ok(self
             .store
-            .connector_attachment_manifest(source, pickup)
+            .connector_attachment_manifest_for_storage(source, pickup, self.requires_live_mount())
             .await?
             .into_iter()
             .map(|member| AttachmentManifestMember {
@@ -112,7 +121,7 @@ impl ConnectorAttachmentData {
     ) -> Result<(), AttachmentPullError> {
         let live = self
             .store
-            .connector_attachment_manifest(source, pickup)
+            .connector_attachment_manifest_for_storage(source, pickup, self.requires_live_mount())
             .await?;
         if live
             .iter()
@@ -126,7 +135,7 @@ impl ConnectorAttachmentData {
 
     pub fn new(
         store: Store,
-        bytes: AttachmentByteStore,
+        storage: impl Into<AttachmentConnection>,
         concurrent: NonZeroUsize,
         lifetime: Duration,
     ) -> Option<Self> {
@@ -135,7 +144,7 @@ impl ConnectorAttachmentData {
         }
         Some(Self {
             store,
-            bytes,
+            storage: storage.into(),
             capacity: Arc::new(Semaphore::new(concurrent.get())),
             lifetime,
         })
@@ -159,13 +168,18 @@ impl ConnectorAttachmentData {
         timeout_at(deadline, async {
             let manifest = self
                 .store
-                .connector_attachment_manifest(source, pickup)
+                .connector_attachment_manifest_for_storage(
+                    source,
+                    pickup,
+                    self.requires_live_mount(),
+                )
                 .await?;
             let member = manifest
                 .iter()
                 .find(|member| member.attachment_id == attachment_id)
                 .ok_or(AttachmentPullError::NotInManifest)?;
-            let reader: Pin<Box<dyn AsyncRead + Send>> = match &self.bytes {
+            let selected = self.storage.select().await?;
+            let reader: Pin<Box<dyn AsyncRead + Send>> = match &selected {
                 AttachmentByteStore::Filesystem(storage) => {
                     Box::pin(storage.open_pending(member).await?)
                 }
@@ -173,7 +187,13 @@ impl ConnectorAttachmentData {
                     Ok(reader) => Box::pin(reader),
                     Err(S3UploadError::Missing) => {
                         self.store
-                            .confirm_missing_pending_attachment(source, pickup, &manifest, member)
+                            .confirm_missing_pending_attachment_for_storage(
+                                source,
+                                pickup,
+                                &manifest,
+                                member,
+                                self.requires_live_mount(),
+                            )
                             .await?;
                         return Err(AttachmentPullError::ConfirmedMissing);
                     }
@@ -183,7 +203,11 @@ impl ConnectorAttachmentData {
             // A storage open may have waited across a route/claim change.
             let current = self
                 .store
-                .connector_attachment_manifest(source, pickup)
+                .connector_attachment_manifest_for_storage(
+                    source,
+                    pickup,
+                    self.requires_live_mount(),
+                )
                 .await?
                 .into_iter()
                 .any(|value| {

@@ -39,8 +39,9 @@ exact execution session/key/Control endpoint content. The adapter never patches
 foreign or mismatched bootstrap material.
 
 Standalone Pod creation verifies the original PVC and bootstrap UID first and
-submits the Pod last. The Pod uses one Computer Connector container, the preserved
-PVC mount and exact Secret-key references. It has an explicit ServiceAccount with
+submits the Pod last. The Pod uses one Computer Connector container, the entire
+preserved PVC at the saved root (not a subPath mount), and exact Secret-key
+references. It has an explicit ServiceAccount with
 API token automount disabled, non-root identity, dropped capabilities and
 read-only root and RuntimeDefault seccomp. Collision checks require that Pod
 profile, its exact configured saved-root environment and a non-shared process
@@ -104,6 +105,27 @@ of a possibly accepted substrate effect. Drain joins every retained task before
 returning its first task failure, including work retained after an earlier failed
 task released its permit.
 
+## Attachment mount qualification
+
+Kubernetes Hosted attachments qualify only on the supported whole-PVC profile with a
+Bound filesystem PVC provisioned by `rancher.io/local-path` and a verifiable
+ext4 root. The Provider reports the exact owned running Pod and original
+PVC, bound volume and storage class; the Connector reports its Downward API
+Pod UID and the saved-root identity from its opened directory. Both reports
+are optional, independently authenticated observations of the same current
+execution, not ordinary power or stream readiness. Legacy Pods without
+that UID remain usable for text and lifecycle, but cannot qualify.
+
+The first pair from current routes pins the allocation and ext4 root. A
+contradictory current pair quarantines that pin instead of replacing it.
+A confirmed stopped allocation with an unquarantined matching pin can
+accept an upload without wake, or use the existing attached Send wake.
+Live staging, delivery, Agent publication and original reads require the
+current qualified route, not just the retained pin. Reconnecting on the
+same PVC requires a fresh pair. An original read never starts the Computer.
+The observed identity does not qualify block-level cloning or restoration.
+Schema downgrade refuses to erase any retained trusted or quarantined pin.
+
 ## Verification
 
 Synthetic services beneath the real supported client verify original PVC
@@ -114,12 +136,21 @@ that losing a waiter cannot release a still-running SDK effect permit.
 These are adapter contract tests, not live retirement/network-policy/storage
 release-gate evidence.
 
+The disposable ext4 Provider acceptance journey uses the restricted profile,
+scoped TLS object storage, and the exact file exchange through the product
+RPCs. It observes pinning, a stopped upload without wake, attached Send
+through the replacement Connector, Agent publication, and original read
+without wake. The split variant also verifies first binding with admission off
+and effective Admin admission changes with unchanged Admin, Client and Control
+Pod identities and restart counts.
+
 ## Connections
 
 - [Provider process and allocation acknowledgements](provider-process.md) — External trusted Providers own native IO, while authenticated server operations own durable mutations and evidence acknowledgements.
 - [Execution reservation, evidence and cleanup](execution-evidence.md) — Reservations precede effects; current-source observations qualify power, retirement and resource absence without granting ambiguous replay.
 - [Owner-scoped convergence and restoration](reconciliation.md) — Current Connector owners take precedence; reconciliation observes exact resources and advances only authorized, known-unsent work.
 - [Helm and Argo deployment boundaries](deployment.md) — The public chart composes workloads and explicit prerequisites; offline rendering does not prove a live rollout or substrate cleanup.
+- [Conversation storage](conversation-storage.md) — Chat acceptance and delivery remain separate from lifecycle and their own exact receipts.
 
 ## References
 

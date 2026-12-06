@@ -1,10 +1,11 @@
 //! Process-owned, bounded retirement work for one selected storage profile.
-use crate::{AttachmentByteStore, ServiceError};
+use crate::{AttachmentByteStore, S3ChatUploads, S3UploadError, ServiceError};
 use std::{fmt, future::Future, time::Duration};
 use tokio::{sync::watch, task::JoinHandle, time::MissedTickBehavior};
 
 const BATCH: i64 = 16;
 const CADENCE: Duration = Duration::from_secs(10);
+const CONNECTION_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Aggregate, safe to report without names, keys, paths, or provider errors.
 /// `None` for a stage means that the operation did not confirm a count.
@@ -36,11 +37,40 @@ impl AttachmentRetirementWorker {
     /// This does not install any routes. The chosen adapter supplies the
     /// metadata repository, so the worker cannot mix two installations.
     pub fn start(bytes: AttachmentByteStore) -> Result<Self, ServiceError> {
+        Self::start_with(move || std::future::ready(Some(bytes.clone())))
+    }
+
+    pub fn start_hosted<F, Resolve>(resolve: F) -> Result<Self, ServiceError>
+    where
+        F: Fn() -> Resolve + Send + Sync + 'static,
+        Resolve: Future<Output = Result<S3ChatUploads, S3UploadError>> + Send,
+    {
+        Self::start_with(move || {
+            let selection = resolve();
+            async move {
+                tokio::time::timeout(CONNECTION_DEADLINE, selection)
+                    .await
+                    .ok()?
+                    .ok()
+                    .map(AttachmentByteStore::S3)
+            }
+        })
+    }
+
+    fn start_with<F, Work>(select: F) -> Result<Self, ServiceError>
+    where
+        F: Fn() -> Work + Send + Sync + 'static,
+        Work: Future<Output = Option<AttachmentByteStore>> + Send,
+    {
         let handle = tokio::runtime::Handle::try_current().map_err(ServiceError::infrastructure)?;
         let (stop, stopped) = watch::channel(false);
         let (updates, reports) = watch::channel(None);
         let task = handle.spawn(async move {
             run(stopped, CADENCE, || async {
+                let Some(bytes) = select().await else {
+                    updates.send_replace(Some(AttachmentRetirementReport::default()));
+                    return;
+                };
                 let metadata = match &bytes {
                     AttachmentByteStore::Filesystem(store) => store.metadata(),
                     AttachmentByteStore::S3(store) => store.metadata(),

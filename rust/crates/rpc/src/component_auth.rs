@@ -219,6 +219,32 @@ impl wire::provider_authentication_server::ProviderAuthentication
             connection_id: &identity.connection_id,
             credential: &credential,
         };
+        if let Some(mount) = value.saved_mount {
+            if !value.resources.is_empty()
+                || value.execution != wire::ExecutionFact::Unspecified as i32
+                || value.cleanup_complete
+            {
+                return Err(Status::invalid_argument(
+                    "Attachment observation must use a separate report",
+                ));
+            }
+            self.context
+                .service
+                .record_provider_mount_report(
+                    &source,
+                    crate::peer::scope(&computer),
+                    chapchoo_service::ProviderMountReport {
+                        execution_id: &computer.execution_id,
+                        pod_uid: &mount.pod_uid,
+                        pvc_uid: &mount.pvc_uid,
+                        bound_volume: &mount.bound_volume,
+                        storage_class: &mount.storage_class,
+                    },
+                )
+                .await
+                .map_err(status)?;
+            return Ok(Response::new(()));
+        }
         self.context
             .service
             .verify_provider_source(&source)

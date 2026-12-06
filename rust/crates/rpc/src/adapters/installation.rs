@@ -1,10 +1,10 @@
 use chapchoo_domain::SettingSource;
 use chapchoo_protocol::accounts as wire;
 use chapchoo_service::{
-    AcceptanceTime, DomainReason, SessionDaysEdit, SessionDaysView, SessionPolicyEdits,
-    SessionPolicyView,
+    AcceptanceTime, BlobEdit, BlobField, BlobSettingsView, DomainReason, SessionDaysEdit,
+    SessionDaysView, SessionPolicyEdits, SessionPolicyView,
 };
-use std::num::NonZeroU64;
+use std::{collections::BTreeMap, num::NonZeroU64};
 use tonic::{Request, Response, Status};
 
 use super::HandlerContext;
@@ -17,6 +17,44 @@ pub struct InstallationAdapter {
 
 #[tonic::async_trait]
 impl wire::installation_server::Installation for InstallationAdapter {
+    async fn chat_blob_settings(
+        &self,
+        request: Request<()>,
+    ) -> Result<Response<wire::ChatBlobSettingsView>, Status> {
+        self.context.admit()?;
+        let actor = input::actor(&request)?;
+        let view = self
+            .context
+            .service
+            .admin_chat_blob_settings(&actor, input::now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(blob_settings(view)))
+    }
+
+    async fn update_chat_blob_settings(
+        &self,
+        request: Request<wire::UpdateChatBlobSettingsRequest>,
+    ) -> Result<Response<wire::ChatBlobSettingsView>, Status> {
+        self.context.admit()?;
+        let actor = input::actor(&request)?;
+        let update = request.into_inner();
+        let revision = update
+            .expected_revision
+            .filter(|value| *value >= 0)
+            .ok_or_else(|| {
+                Status::invalid_argument("The expected settings revision is required")
+            })?;
+        let edits = blob_edits(update.edits)?;
+        let view = self
+            .context
+            .service
+            .update_chat_blob_settings(&actor, revision, edits, input::now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(blob_settings(view)))
+    }
+
     async fn session_lifetime_policy(
         &self,
         request: Request<()>,
@@ -134,6 +172,93 @@ impl wire::installation_server::Installation for InstallationAdapter {
             .await
             .map_err(status)?;
         Ok(Response::new(output::session(result)?))
+    }
+}
+
+const BLOB_FIELDS: [(wire::ChatBlobSetting, BlobField); 8] = [
+    (wire::ChatBlobSetting::Endpoint, BlobField::Endpoint),
+    (wire::ChatBlobSetting::Region, BlobField::Region),
+    (wire::ChatBlobSetting::Bucket, BlobField::Bucket),
+    (wire::ChatBlobSetting::Prefix, BlobField::Prefix),
+    (wire::ChatBlobSetting::AccessKeyId, BlobField::AccessKeyId),
+    (
+        wire::ChatBlobSetting::SecretAccessKey,
+        BlobField::SecretAccessKey,
+    ),
+    (wire::ChatBlobSetting::SessionToken, BlobField::SessionToken),
+    (wire::ChatBlobSetting::Admission, BlobField::Admission),
+];
+
+#[allow(
+    clippy::result_large_err,
+    reason = "Tonic owns the ingress error representation"
+)]
+fn blob_edits(
+    items: Vec<wire::ChatBlobSettingEdit>,
+) -> Result<BTreeMap<BlobField, BlobEdit>, Status> {
+    use wire::chat_blob_setting_edit::Action;
+    let mut edits = BTreeMap::new();
+    for item in items {
+        let edit = match item.action {
+            Some(Action::Set(value)) => BlobEdit::Set(value),
+            Some(Action::Clear(())) => BlobEdit::Clear,
+            None => {
+                return Err(Status::invalid_argument(
+                    "A Blob setting edit requires an action",
+                ));
+            }
+        };
+        let field = BLOB_FIELDS
+            .iter()
+            .find_map(|&(wire, field)| (wire as i32 == item.field).then_some(field))
+            .ok_or_else(|| Status::invalid_argument("Unknown Blob setting field"))?;
+        if edits.insert(field, edit).is_some() {
+            return Err(Status::invalid_argument("Duplicate Blob setting field"));
+        }
+    }
+    Ok(edits)
+}
+
+fn blob_settings(view: BlobSettingsView) -> wire::ChatBlobSettingsView {
+    use wire::chat_blob_setting_view::Source;
+    let field_id = |field| {
+        BLOB_FIELDS
+            .iter()
+            .find_map(|&(wire, domain)| (domain == field).then_some(wire as i32))
+            .unwrap_or(wire::ChatBlobSetting::Unspecified as i32)
+    };
+    wire::ChatBlobSettingsView {
+        revision: view.revision,
+        invalid_field: view.invalid.map(field_id),
+        configuration_complete: view.connection_configured,
+        location_bound: Some(view.location_bound),
+        fields: view
+            .fields
+            .into_iter()
+            .map(|item| {
+                let (source, environment_variable) = match item.source {
+                    None => (Source::Unspecified, None),
+                    Some(SettingSource::Unset) => (Source::Unset, None),
+                    Some(SettingSource::Admin) => (Source::Admin, None),
+                    Some(SettingSource::Environment(name)) => {
+                        (Source::Environment, Some(name.to_owned()))
+                    }
+                };
+                wire::ChatBlobSettingView {
+                    field: field_id(item.field),
+                    source: source.into(),
+                    writable: item.writable,
+                    configured: item.configured,
+                    environment_variable,
+                    saved_at_ms: item.saved_at,
+                    value: if item.field.is_secret() {
+                        None
+                    } else {
+                        item.value
+                    },
+                }
+            })
+            .collect(),
     }
 }
 

@@ -318,90 +318,69 @@ fn required(name: &'static str) -> Result<String, ConfigError> {
     optional(name)?.ok_or(ConfigError::Variable(name))
 }
 
-pub(super) fn attachment_admission() -> Result<bool, ConfigError> {
-    const NAME: &str = "CHAPCHOO_ATTACHMENT_ADMISSION";
-    match optional(NAME)?.as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(_) => Err(ConfigError::Variable(NAME)),
+/// Pin the effective request origin as well as the configured SDK endpoint.
+/// The configured address is supplied by deployment; SDK endpoint resolution
+/// or retries cannot grant authority to send credential-bearing requests elsewhere.
+struct AttachmentS3Origin(url::Origin);
+
+impl fmt::Debug for AttachmentS3Origin {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AttachmentS3Origin([REDACTED])")
     }
 }
 
-pub(super) fn attachment_s3(
-    store: Store,
-    concurrency: std::num::NonZeroUsize,
-    ceiling: std::num::NonZeroU64,
-    deadline: std::time::Duration,
-) -> Result<Option<chapchoo_service::S3ChatUploads>, AppError> {
-    attachment_s3_with(store, concurrency, ceiling, deadline, optional)
+impl AttachmentS3Origin {
+    fn check(&self, uri: &str) -> Result<(), AppError> {
+        if url::Url::parse(uri).is_ok_and(|url| {
+            url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.origin() == self.0
+        }) {
+            return Ok(());
+        }
+        Err("Attachment storage request did not use the deployment origin".into())
+    }
 }
 
-fn attachment_s3_with(
-    store: Store,
-    concurrency: std::num::NonZeroUsize,
-    ceiling: std::num::NonZeroU64,
-    deadline: std::time::Duration,
-    read: impl Fn(&'static str) -> Result<Option<String>, ConfigError>,
-) -> Result<Option<chapchoo_service::S3ChatUploads>, AppError> {
+impl aws_sdk_s3::config::Intercept for AttachmentS3Origin {
+    fn name(&self) -> &'static str {
+        "ChapchooAttachmentS3Origin"
+    }
+
+    fn read_before_signing(
+        &self,
+        context: &aws_sdk_s3::config::interceptors::BeforeTransmitInterceptorContextRef<'_>,
+        _: &aws_sdk_s3::config::RuntimeComponents,
+        _: &mut aws_sdk_s3::config::ConfigBag,
+    ) -> Result<(), AppError> {
+        self.check(context.request().uri())
+    }
+
+    fn read_before_transmit(
+        &self,
+        context: &aws_sdk_s3::config::interceptors::BeforeTransmitInterceptorContextRef<'_>,
+        _: &aws_sdk_s3::config::RuntimeComponents,
+        _: &mut aws_sdk_s3::config::ConfigBag,
+    ) -> Result<(), AppError> {
+        self.check(context.request().uri())
+    }
+}
+
+pub(super) fn attachment_s3_client(
+    endpoint: &url::Url,
+    region: String,
+    access: String,
+    secret: String,
+    token: Option<String>,
+) -> aws_sdk_s3::Client {
     use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
-    const ENDPOINT: &str = "CHAPCHOO_ATTACHMENT_S3_ENDPOINT";
-    const REGION: &str = "CHAPCHOO_ATTACHMENT_S3_REGION";
-    const BUCKET: &str = "CHAPCHOO_ATTACHMENT_S3_BUCKET";
-    const PREFIX: &str = "CHAPCHOO_ATTACHMENT_S3_PREFIX";
-    const ACCESS: &str = "CHAPCHOO_ATTACHMENT_S3_ACCESS_KEY_ID";
-    const SECRET: &str = "CHAPCHOO_ATTACHMENT_S3_SECRET_ACCESS_KEY";
-    const TOKEN: &str = "CHAPCHOO_ATTACHMENT_S3_SESSION_TOKEN";
-    let [endpoint, region, bucket, prefix, access, secret, token] = [
-        read(ENDPOINT)?,
-        read(REGION)?,
-        read(BUCKET)?,
-        read(PREFIX)?,
-        read(ACCESS)?,
-        read(SECRET)?,
-        read(TOKEN)?,
-    ];
-    if [
-        &endpoint, &region, &bucket, &prefix, &access, &secret, &token,
-    ]
-    .iter()
-    .all(|value| value.is_none())
-    {
-        return Ok(None);
-    }
-    let endpoint = url::Url::parse(&endpoint.ok_or(ConfigError::Variable(ENDPOINT))?)
-        .map_err(|_| ConfigError::Variable(ENDPOINT))?;
-    if endpoint.scheme() != "https"
-        || endpoint.host().is_none()
-        || !endpoint.username().is_empty()
-        || endpoint.password().is_some()
-        || endpoint.query().is_some()
-        || endpoint.fragment().is_some()
-        || endpoint.path() != "/"
-    {
-        return Err(ConfigError::Variable(ENDPOINT).into());
-    }
-    let region = region.ok_or(ConfigError::Variable(REGION))?;
-    let bucket = bucket.ok_or(ConfigError::Variable(BUCKET))?;
-    let prefix = prefix.ok_or(ConfigError::Variable(PREFIX))?;
-    if !(3..=63).contains(&bucket.len())
-        || !bucket.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
-        })
-        || !bucket.as_bytes()[0].is_ascii_alphanumeric()
-        || !bucket.as_bytes()[bucket.len() - 1].is_ascii_alphanumeric()
-    {
-        return Err(ConfigError::Variable(BUCKET).into());
-    }
-    if prefix.is_empty() {
-        return Err(ConfigError::Variable(PREFIX).into());
-    }
-    let access = access.ok_or(ConfigError::Variable(ACCESS))?;
-    let secret = secret.ok_or(ConfigError::Variable(SECRET))?;
-    let client = aws_sdk_s3::Client::from_conf(
+    aws_sdk_s3::Client::from_conf(
         aws_sdk_s3::Config::builder()
             .behavior_version(BehaviorVersion::latest())
             .endpoint_url(endpoint.as_str())
             .force_path_style(true)
+            .interceptor(AttachmentS3Origin(endpoint.origin()))
             .region(Region::new(region))
             .credentials_provider(Credentials::new(
                 access,
@@ -411,16 +390,7 @@ fn attachment_s3_with(
                 "chapchoo-attachments",
             ))
             .build(),
-    );
-    Ok(Some(chapchoo_service::S3ChatUploads::new(
-        store,
-        client,
-        bucket,
-        prefix,
-        concurrency,
-        ceiling,
-        deadline,
-    )?))
+    )
 }
 
 fn session_overrides(
@@ -769,6 +739,8 @@ fn preparation_display()
 pub struct ApplicationConfig {
     pub accounts: chapchoo_service::AccountsConfig,
     pub session_overrides: SessionPolicyOverrides,
+    pub blob_overrides: Arc<chapchoo_persistence::BlobOverrides>,
+    pub blob_deployed_private_fields: Option<String>,
     pub password_capacity: usize,
     pub mail: Option<MailConfig>,
     pub provider_bootstrap: chapchoo_rpc::ProviderBootstrapConfig,
@@ -900,6 +872,11 @@ impl ApplicationConfig {
                 session_policy: SessionPolicy::default(),
             },
             session_overrides: session_overrides(optional)?,
+            blob_overrides: Arc::new(chapchoo_persistence::BlobOverrides::capture(|name| {
+                env::var_os(name)
+            })),
+            blob_deployed_private_fields: env::var("CHAPCHOO_ATTACHMENT_DEPLOYED_PRIVATE_FIELDS")
+                .ok(),
             password_capacity,
             mail,
             provider_bootstrap,
@@ -924,6 +901,64 @@ impl fmt::Debug for MailConfig {
 mod tests {
     use super::*;
     use std::{collections::HashMap, ffi::OsStr};
+
+    #[test]
+    fn attachment_s3_origin_requires_exact_https_host_and_port() -> Result<(), AppError> {
+        let trusted =
+            AttachmentS3Origin(url::Url::parse("https://s3.example.invalid:9443")?.origin());
+        assert!(
+            trusted
+                .check("https://s3.example.invalid:9443/fixture?list-type=2")
+                .is_ok()
+        );
+        for denied in [
+            "http://s3.example.invalid:9443/fixture",
+            "https://s3.example.invalid/fixture",
+            "https://different.example.invalid:9443/fixture",
+            "https://user@s3.example.invalid:9443/fixture",
+        ] {
+            assert!(trusted.check(denied).is_err());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn attachment_s3_sdk_rejects_unapproved_origin_before_transmission()
+    -> Result<(), AppError> {
+        use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region, retry::RetryConfig};
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let client = aws_sdk_s3::Client::from_conf(
+            aws_sdk_s3::Config::builder()
+                .behavior_version(BehaviorVersion::latest())
+                .endpoint_url(format!("https://{}", listener.local_addr()?))
+                .force_path_style(true)
+                .interceptor(AttachmentS3Origin(
+                    url::Url::parse("https://s3.example.invalid")?.origin(),
+                ))
+                .region(Region::new("us-east-1"))
+                .credentials_provider(Credentials::new("fixture", "fixture", None, None, "test"))
+                .retry_config(RetryConfig::disabled())
+                .build(),
+        );
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::select! {
+                biased;
+                _ = listener.accept() => Err("An unapproved credential-bearing request opened a connection"),
+                result = client.list_objects_v2().bucket("fixture").send() => Ok(result),
+            }
+        })
+        .await??;
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => return Err("The SDK accepted an unapproved origin".into()),
+        };
+        assert!(
+            aws_sdk_s3::error::DisplayErrorContext(&error)
+                .to_string()
+                .contains("Attachment storage request did not use the deployment origin")
+        );
+        Ok(())
+    }
 
     fn smtp(values: &[(&'static str, &str)]) -> Result<Option<MailConfig>, AppError> {
         MailConfig::load_with(|name| {

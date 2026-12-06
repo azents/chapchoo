@@ -9,20 +9,40 @@ macro_rules! hosted_target {
             #[diesel(sql_type = diesel::sql_types::Bool)]
             allowed: bool,
         }
-        diesel::sql_query($dialect.query(
+        let computer = $computer;
+        let retained = diesel::sql_query($dialect.query(
             "SELECT EXISTS(
                 SELECT 1 FROM computers c JOIN computer_providers p ON p.id=c.provider_id
                 JOIN computer_resources v ON v.computer_id=c.id
                 WHERE c.id=? AND c.kind='CLOUD' AND c.desired_state<>'DELETING'
-                AND p.provider_kind='DOCKER' AND p.docker_daemon_id IS NOT NULL
-                AND v.resource_kind='DOCKER_VOLUME' AND v.docker_volume_metadata IS NOT NULL
                 AND v.absence_confirmed_at IS NULL
+                AND (
+                    (p.provider_kind='DOCKER' AND p.docker_daemon_id IS NOT NULL
+                        AND v.resource_kind='DOCKER_VOLUME' AND v.docker_volume_metadata IS NOT NULL)
+                    OR (p.provider_kind='KUBERNETES'
+                        AND c.desired_state='STOPPED' AND c.observed_power='STOPPED'
+                        AND c.current_phase='COMPLETED' AND c.current_execution_id IS NULL
+                        AND c.cleanup_completed_at IS NULL AND c.saved_environment='VERIFIED'
+                        AND v.resource_kind='PVC' AND v.execution_id IS NULL
+                        AND v.presence='PRESENT' AND v.provider_id=p.id
+                        AND EXISTS (
+                            SELECT 1 FROM chat_kubernetes_pinned_mounts mount
+                            WHERE mount.computer_id=c.id AND mount.provider_id=p.id
+                            AND mount.pvc_uid=v.resource_uid AND mount.quarantined=FALSE
+                        )
+                    )
+                )
             ) AS allowed",
         ))
-        .bind::<IdentitySql, _>($computer)
+        .bind::<IdentitySql, _>(computer)
         .get_result::<Eligible>($connection)
         .await?
-        .allowed
+        .allowed;
+        // Only the stopped Kubernetes lane accepts a retained pin without
+        // a live Connector. The current query itself excludes non-Kubernetes.
+        retained
+            || crate::kubernetes_mounts::live_kubernetes_mount!($connection, $dialect, computer)
+                .is_some()
     }};
 }
 pub(super) use hosted_target;
@@ -163,6 +183,17 @@ impl Store {
             .bind::<IdentitySql,_>(attachment)
             .bind::<IdentitySql,_>(owner.computer_id)
             .get_result::<OriginalRow>(connection).await.optional()?.ok_or(StoreError::NotFound)?;
+            if original.running_execution.is_some()
+                && original.identity_kind == crate::kubernetes_mounts::KUBERNETES_ORIGINAL
+                && !crate::kubernetes_mounts::live_kubernetes_mount!(
+                    connection,
+                    dialect,
+                    owner.computer_id
+                )
+                .is_some_and(|witness| witness.ext4_root == original.volume_identity)
+            {
+                return Err(StoreError::InvalidTransition);
+            }
             Ok(OwnedChatOriginal {
                 computer_id: owner.computer_id.to_dto(EntityKind::Computer),
                 request_id: original.current_request_id,

@@ -543,6 +543,31 @@ async function request(id, method, params) {
         break;
       }
       const prompt = params?.input?.[0]?.text;
+      if (prompt === "Start the disposable attachment conversation.") {
+        if (
+          !authenticated ||
+          active ||
+          params.threadId !== threadId ||
+          params.input.length !== 1 ||
+          !params.clientUserMessageId
+        ) {
+          throw new Error("Attachment fixture seed input was not admitted");
+        }
+        turnId = "fixture-attachment-seed-turn";
+        const received = {
+          type: "userMessage",
+          id: "native-attachment-seed",
+          clientId: params.clientUserMessageId,
+          content: params.input,
+        };
+        reply(id, { turn: turn("inProgress") });
+        notify("turn/started", { threadId, turn: turn("inProgress") });
+        item("item/started", received);
+        item("item/completed", received);
+        notify("turn/completed", { threadId, turn: turn("completed") });
+        notify("thread/status/changed", { threadId, status: { type: "idle" } });
+        break;
+      }
       const attachmentBody = "  첨부 fixture: verify saved bytes.\n";
       const boundary = "\n\n<chapchoo-attachments>\n";
       if (prompt?.startsWith(attachmentBody + boundary)) {

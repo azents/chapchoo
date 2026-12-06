@@ -9,6 +9,7 @@ import { createElement, Fragment, useState } from "react";
 import { useAppearanceControl } from "@/shared/appearance/useAppearanceControl";
 import { trpc } from "@/shared/rpc/client";
 import { AttachmentLimits } from "./AttachmentLimits";
+import { BlobSettings } from "./BlobSettings";
 import { SessionLifetimes } from "./SessionLifetimes";
 import type { DisplaySettingsPageProps } from "@chapchoo/ui/DisplaySettings";
 import type { DisplayChoices, DisplayValue } from "@chapchoo/web-core/display";
@@ -55,6 +56,7 @@ function useServerSettings({
       Fragment,
       null,
       createElement(AttachmentLimits),
+      createElement(BlobSettings),
       createElement(SessionLifetimes),
     ),
     mascotReplayLabel: authText("replayMascot"),

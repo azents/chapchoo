@@ -86,6 +86,102 @@ class ChartContractsTest(unittest.TestCase):
     def environment(container: Manifest) -> dict[str, Manifest]:
         return {entry["name"]: entry for entry in container["env"]}
 
+    def test_configured_attachment_connection_requires_explicit_prefix(self) -> None:
+        connection = {
+            "endpoint": "https://blob.example.invalid",
+            "region": "us-east-1",
+            "bucket": "fixture-bucket",
+            "existingSecret": "fixture-attachments",
+            "admission": False,
+        }
+        missing = self.template({"chatAttachments": connection})
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("chatAttachments.prefix is required", missing.stderr)
+        documents = self.render(
+            {
+                "backend": {"topology": "separate"},
+                "chatAttachments": {**connection, "prefix": "purpose/attachments"},
+            }
+        )
+        attached = []
+        for deployment in self.kind(documents, "Deployment"):
+            for container in deployment["spec"]["template"]["spec"]["containers"]:
+                env = self.environment(container)
+                if "CHAPCHOO_ATTACHMENT_S3_ENDPOINT" in env:
+                    attached.append(env)
+        self.assertEqual(len(attached), 3)
+        for env in attached:
+            self.assertEqual(
+                env["CHAPCHOO_ATTACHMENT_S3_PREFIX"]["value"],
+                "purpose/attachments",
+            )
+            self.assertEqual(env["CHAPCHOO_ATTACHMENT_ADMISSION"]["value"], "false")
+        public_settings = [
+            "CHAPCHOO_ATTACHMENT_ADMISSION",
+            "CHAPCHOO_ATTACHMENT_S3_ENDPOINT",
+            "CHAPCHOO_ATTACHMENT_S3_REGION",
+            "CHAPCHOO_ATTACHMENT_S3_BUCKET",
+            "CHAPCHOO_ATTACHMENT_S3_PREFIX",
+        ]
+        private_settings = [
+            "CHAPCHOO_ATTACHMENT_S3_ACCESS_KEY_ID",
+            "CHAPCHOO_ATTACHMENT_S3_SECRET_ACCESS_KEY",
+            "CHAPCHOO_ATTACHMENT_S3_SESSION_TOKEN",
+        ]
+        declaration = "CHAPCHOO_ATTACHMENT_DEPLOYED_PRIVATE_FIELDS"
+
+        def role_environment(
+            role: str, rendered: list[Manifest] = documents
+        ) -> dict[str, Manifest]:
+            deployment = self.component(rendered, role)
+            return self.environment(
+                deployment["spec"]["template"]["spec"]["containers"][0]
+            )
+
+        admin = role_environment("backend-admin")
+        self.assertEqual(admin[declaration]["value"], ",".join(private_settings) + "?")
+        for name in private_settings:
+            self.assertNotIn(name, admin)
+        for role in ["backend-client", "backend-control"]:
+            consumer = role_environment(role)
+            self.assertNotIn(declaration, consumer)
+            for name in public_settings:
+                self.assertEqual(consumer[name], admin[name])
+            for name in private_settings:
+                self.assertIn("secretKeyRef", consumer[name]["valueFrom"])
+        token = private_settings[-1]
+        for source in ["admin", "secret"]:
+            with self.subTest(source=source):
+                rendered = self.render(
+                    {
+                        "backend": {"topology": "separate"},
+                        "chatAttachments": {
+                            **connection,
+                            "prefix": "purpose/attachments",
+                            "sessionTokenSource": source,
+                        },
+                    }
+                )
+                admin = role_environment("backend-admin", rendered)
+                self.assertNotIn(token, admin)
+                self.assertEqual(
+                    admin[declaration]["value"],
+                    ",".join(
+                        private_settings
+                        if source == "secret"
+                        else private_settings[:-1]
+                    ),
+                )
+                for role in ["backend-client", "backend-control"]:
+                    consumer = role_environment(role, rendered)
+                    if source == "secret":
+                        self.assertIs(
+                            consumer[token]["valueFrom"]["secretKeyRef"]["optional"],
+                            False,
+                        )
+                    else:
+                        self.assertNotIn(token, consumer)
+
     def test_one_fixed_job_has_both_controller_hooks_on_install_and_upgrade(
         self,
     ) -> None:

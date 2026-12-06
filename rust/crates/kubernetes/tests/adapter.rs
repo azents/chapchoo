@@ -538,7 +538,7 @@ async fn pod_creation_is_last_and_uses_the_verified_independent_pvc_and_bootstra
         valid["metadata"]["uid"] = json!("created");
         valid
     };
-    for profile_override in 0..4 {
+    for profile_override in 0..6 {
         let mut insecure = valid.clone();
         match profile_override {
             0 => {
@@ -549,8 +549,16 @@ async fn pod_creation_is_last_and_uses_the_verified_independent_pvc_and_bootstra
                 insecure["spec"]["securityContext"]["seccompProfile"] = json!({"type":"Unconfined"})
             }
             2 => insecure["spec"]["shareProcessNamespace"] = json!(true),
-            _ => {
+            3 => {
                 insecure["spec"]["containers"][0]["env"][3]["value"] = json!("/another-saved-root")
+            }
+            4 => {
+                insecure["spec"]["containers"][0]["volumeMounts"][0]["subPath"] =
+                    json!("subdirectory")
+            }
+            _ => {
+                insecure["spec"]["containers"][0]["volumeMounts"][0]["subPathExpr"] =
+                    json!("subdirectory")
             }
         }
         let (api, calls) = fixture(vec![
@@ -579,6 +587,115 @@ async fn pod_creation_is_last_and_uses_the_verified_independent_pvc_and_bootstra
             Err(Error::Ownership)
         ));
         assert_eq!(calls.lock().map_err(|_| "calls")?.len(), 3);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mount_observation_requires_exact_running_pod_and_bound_original_claim()
+-> Result<(), TestError> {
+    let ctx = context();
+    let candidate = resource(ResourceKind::Pod, None);
+    let claim = resource(ResourceKind::Pvc, Some("pvc-uid"));
+    let secret = resource(ResourceKind::BootstrapSecret, Some("secret-uid"));
+    let (api, calls) = fixture(vec![
+        reply(
+            Method::GET,
+            "/persistentvolumeclaims/pvc",
+            200,
+            pvc("pvc-uid"),
+        ),
+        reply(
+            Method::GET,
+            "/secrets/bootstrap",
+            200,
+            json!({
+                "apiVersion":"v1","kind":"Secret","metadata":metadata("bootstrap","secret-uid",true)
+            }),
+        ),
+        reply(Method::GET, "/pods/pod", 404, missing()),
+        reply(Method::POST, "/pods", 201, Value::Null),
+    ])?;
+    let requested = api.ensure_pod(&ctx, &candidate, &claim, &secret).await?;
+    let mut running = calls.lock().map_err(|_| "calls")?[3].2.clone();
+    running["metadata"]["uid"] = json!("created");
+    running["status"] = json!({"phase":"Running"});
+    let mut bound = pvc("pvc-uid");
+    bound["metadata"]["annotations"]["volume.kubernetes.io/storage-provisioner"] =
+        json!("rancher.io/local-path");
+    bound["status"] = json!({"phase":"Bound"});
+    bound["spec"] = json!({
+        "accessModes":["ReadWriteOnce"], "volumeName":"fixture-volume",
+        "storageClassName":"fixture-storage", "volumeMode":"Filesystem"
+    });
+    assert_eq!(
+        running["spec"]["containers"][0]["env"][4],
+        json!({"name":"CHAPCHOO_CONNECTOR_POD_UID","valueFrom":{"fieldRef":{"apiVersion":"v1","fieldPath":"metadata.uid"}}})
+    );
+    for variant in 0..11 {
+        let mut actual_pod = running.clone();
+        let mut actual_claim = bound.clone();
+        match variant {
+            1 => actual_pod["status"]["phase"] = json!("Pending"),
+            2 => actual_claim["status"]["phase"] = json!("Pending"),
+            3 => {
+                actual_pod["spec"]["volumes"][0]["persistentVolumeClaim"]["claimName"] =
+                    json!("other")
+            }
+            4 => actual_claim["metadata"]["uid"] = json!("other-uid"),
+            5 => {
+                actual_claim["spec"]["dataSource"] =
+                    json!({"kind":"PersistentVolumeClaim","name":"other"})
+            }
+            6 => actual_claim["metadata"]["deletionTimestamp"] = json!("2026-12-06T08:00:00Z"),
+            7 => {
+                actual_pod["spec"]["containers"][0]["env"]
+                    .as_array_mut()
+                    .ok_or("Missing Connector environment")?
+                    .pop();
+            }
+            8 => {
+                actual_pod["spec"]["containers"][0]["env"][4] =
+                    json!({"name":"CHAPCHOO_CONNECTOR_POD_UID","value":"created"})
+            }
+            9 => {
+                actual_pod["spec"]["containers"][0]["env"][4]["valueFrom"]["fieldRef"]["fieldPath"] =
+                    json!("metadata.name")
+            }
+            10 => {
+                actual_claim["metadata"]["annotations"]["volume.kubernetes.io/storage-provisioner"] =
+                    json!("other.example/storage");
+            }
+            _ => (),
+        }
+        let mut replies = vec![reply(Method::GET, "/pods/pod", 200, actual_pod)];
+        if !matches!(variant, 1 | 3 | 7..=9) {
+            replies.push(reply(
+                Method::GET,
+                "/persistentvolumeclaims/pvc",
+                200,
+                actual_claim,
+            ));
+        }
+        let expected_calls = replies.len();
+        let (api, calls) = fixture(replies)?;
+        let observation = api
+            .observe_saved_mount(&ctx, &requested, &claim, &secret)
+            .await;
+        match variant {
+            0 => {
+                let matched = observation?.ok_or("Missing exact bound mount observation")?;
+                assert_eq!(matched.pod_uid, "created");
+                assert_eq!(matched.claim_uid, "pvc-uid");
+                assert_eq!(matched.bound_volume, "fixture-volume");
+                assert_eq!(matched.storage_class, "fixture-storage");
+            }
+            3 | 4 | 8 | 9 => assert!(matches!(observation, Err(Error::Ownership))),
+            _ => assert!(observation?.is_none()),
+        }
+        let calls = calls.lock().map_err(|_| "calls")?;
+        assert_eq!(calls.len(), expected_calls);
+        assert!(calls.iter().all(|(method, _, _)| method == Method::GET));
     }
     Ok(())
 }
