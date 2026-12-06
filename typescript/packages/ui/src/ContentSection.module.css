@@ -1,10 +1,10 @@
 .section {
-  padding-top: var(--mantine-spacing-xl);
+  padding-top: var(--chapchoo-density-section, var(--mantine-spacing-xl));
   border-top: 1px solid var(--chapchoo-color-border);
   min-width: 0;
 }
 .heading {
-  margin-bottom: var(--mantine-spacing-lg);
+  margin-bottom: var(--chapchoo-density-related, var(--mantine-spacing-lg));
   display: grid;
   gap: var(--mantine-spacing-sm);
 }

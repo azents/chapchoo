@@ -5,7 +5,6 @@ import { createContext, useContext } from "react";
 import { AppNavigationContext } from "./AppNavigation";
 import { ColorModeMenu } from "./ColorModeMenu";
 import classes from "./AppHeader.module.css";
-import "./appChrome.css";
 import type { ColorModeMenuProps } from "./ColorModeMenu";
 import type { ReactElement, ReactNode } from "react";
 

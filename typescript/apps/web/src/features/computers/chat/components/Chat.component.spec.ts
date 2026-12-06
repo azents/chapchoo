@@ -1,6 +1,28 @@
 import { computerCopy } from "@chapchoo/web-core/computer-messages";
 import { expect, test } from "@playwright/test";
 
+test("Chat shares the desktop rail and leaves its editor and status usable", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1023, height: 800 });
+  await page.goto(
+    "/iframe.html?id=chat-conversation--density-study&viewMode=story",
+  );
+  const sidebar = page.locator("#chat-sidebar");
+  const status = page.locator("[data-activity-indicator]");
+  const editor = page.getByRole("textbox", { name: "메시지", exact: true });
+  await expect(sidebar).toHaveCSS("width", "258px");
+  await expect(editor).toHaveCSS("font-size", "16px");
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect(sidebar).toHaveCSS("width", "224px");
+  await expect(editor).toHaveCSS("font-size", "16px");
+  await expect(status).toBeInViewport();
+  await editor.fill("다음 일정도 알려줘.");
+  await expect(
+    page.getByRole("button", { name: "보내기", exact: true }),
+  ).toBeEnabled();
+});
+
 test("underfilled Chat loads successive pages without losing bottom follow", async ({
   page,
 }) => {

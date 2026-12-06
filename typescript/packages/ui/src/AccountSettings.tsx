@@ -171,7 +171,10 @@ export function AccountSettings(props: AccountSettingsProps): ReactElement {
           closeOnEscape
         >
           <Popover.Target>{trigger}</Popover.Target>
-          <Popover.Dropdown className={classes.panel} p="xl">
+          <Popover.Dropdown
+            className={classes.panel}
+            p="var(--chapchoo-density-surface, var(--mantine-spacing-xl))"
+          >
             <SettingsContent {...props} />
           </Popover.Dropdown>
         </Popover>

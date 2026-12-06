@@ -286,7 +286,10 @@ export const theme = createTheme({
       classNames: { body: classes.drawerBody },
     }),
     Modal: Modal.extend({
-      defaultProps: { radius: "lg", padding: "xl" },
+      defaultProps: {
+        radius: "lg",
+        padding: "var(--chapchoo-density-surface, var(--mantine-spacing-xl))",
+      },
       classNames: modalGlassSlots,
     }),
     NavLink: NavLink.extend({
@@ -303,7 +306,11 @@ export const theme = createTheme({
       },
     }),
     Table: Table.extend({
-      defaultProps: { horizontalSpacing: "lg" },
+      defaultProps: {
+        horizontalSpacing: "lg",
+        verticalSpacing:
+          "var(--chapchoo-density-cell-inset, calc(0.4375rem * var(--mantine-scale)))",
+      },
       classNames: { th: classes.tableHeading, td: classes.tableCell },
     }),
     Tabs: Tabs.extend({ classNames: { tab: classes.tab } }),

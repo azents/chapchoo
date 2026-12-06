@@ -157,29 +157,56 @@ export function useFloatingChat(
       observer.observe(node),
     );
     measure();
-    const onScroll = (): void => {
-      // A delayed scroll event from our own pin may see a newer animated height.
-      if (following.current && viewport.scrollTop === pinnedTop.current) {
+    let previousScrollTop = viewport.scrollTop;
+    const syncReadingPosition = (towardLatest = false): void => {
+      const top = viewport.scrollTop;
+      const remaining = viewport.scrollHeight - viewport.clientHeight - top;
+      const passiveEnd =
+        !following.current &&
+        !returning.current &&
+        !towardLatest &&
+        remaining <= 1 &&
+        top <= previousScrollTop;
+      previousScrollTop = top;
+      // A shrinking transcript can move the scroll offset backwards to its
+      // new end. Neither the clamp nor a duplicate event acknowledges unread.
+      if (passiveEnd) {
         return;
       }
-      following.current =
-        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1;
+      // A delayed scroll event from our own pin may see a newer animated height.
+      if (following.current && top === pinnedTop.current) {
+        return;
+      }
+      following.current = remaining <= 1;
       setDetached(!following.current);
       if (following.current) {
         returning.current = false;
         setUnseen(false);
       }
     };
-    const onIntent = (): void => {
+    const onScroll = (): void => syncReadingPosition();
+    const onIntent = (event: Event): void => {
       if (returning.current) {
         returning.current = false;
         viewport.scrollTo({ top: viewport.scrollTop, behavior: "instant" });
       }
       historyAnchor.current = null;
       cancelAnimationFrame(frame.current);
+      const wasFollowing = following.current;
       following.current = false;
       cancelAnimationFrame(intentFrame.current);
-      intentFrame.current = requestAnimationFrame(onScroll);
+      const towardLatest =
+        (event instanceof WheelEvent && event.deltaY > 0) ||
+        (event instanceof KeyboardEvent &&
+          event.target === viewport &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          (["End", "PageDown", "ArrowDown"].includes(event.key) ||
+            (event.key === " " && !event.shiftKey)));
+      intentFrame.current = requestAnimationFrame(() =>
+        syncReadingPosition(wasFollowing || towardLatest),
+      );
     };
     viewport.addEventListener("scroll", onScroll, { passive: true });
     viewport.addEventListener("wheel", onIntent, { passive: true });

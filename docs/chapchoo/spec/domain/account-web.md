@@ -45,16 +45,22 @@ font stylesheet, font and decorative mascot URLs. The 72px mascot uses a 216px
 alpha-preserving production derivative with normal composition. Six transparent
 PNG masters and small WebPs share both appearances; unchanged generated originals
 and extraction provenance remain in common UI assets.
-Same-size single-line form fields and buttons share common frame heights through
-the theme's Input and Button variables: xs 36px, default/sm 44px, md 48px,
-lg 56px and xl 64px; narrow screens retain a 44px minimum. Textareas and
-multi-value fields can grow rather than clipping content. General workspace
+General and Admin apply the same balanced size policy at widths of at least
+64em with a fine, hover-capable primary pointer and no coarse pointer. A change
+in viewport or input capability updates geometry without changing navigation,
+form state, appearance preference, or text scale. Balanced shells use a 56px
+minimum global header, a 224px sidebar, and a 24px workspace inset.
+Same-size single-line form fields and buttons share xs through xl minimum
+heights of 32/40/44/52/60px in balanced density, otherwise 36/44/48/56/64px.
+Narrow screens retain their 44px minimum. Long labels, textareas and multi-value
+fields can grow rather than clipping content. General workspace
 selection lives in the sidebar selector or inline mobile picker, not the
 obsolete contexts-row hub.
 Shared tables default to the `lg` (16px) horizontal cell spacing token for both
-headers and body cells, including the outer columns. Explicit table spacing
-props still override this default. The table's outer edge remains aligned with
-the section; narrow views retain the existing bounded horizontal scrolling.
+headers and body cells, including the outer columns. Balanced tables default to
+6px vertical cell padding and keep the table's outer edge aligned with its
+section. Explicit table spacing can still override the default; narrow views
+retain the existing bounded horizontal scrolling.
 
 Desktop workspace sidebar and content regions scroll independently within the
 viewport below the variable-height global header. The sidebar footer stays

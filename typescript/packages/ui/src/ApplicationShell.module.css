@@ -2,7 +2,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 16.125rem minmax(0, 1fr);
+  grid-template-columns: var(--chapchoo-workspace-rail) minmax(0, 1fr);
   background: var(--chapchoo-color-canvas);
 }
 .sidebar {
@@ -10,7 +10,8 @@
   flex-direction: column;
   background: var(--chapchoo-color-navigation);
   border-right: 1px solid var(--chapchoo-color-border);
-  padding: var(--mantine-spacing-xl) var(--mantine-spacing-lg);
+  padding: var(--chapchoo-density-surface, var(--mantine-spacing-xl))
+    var(--mantine-spacing-lg);
   min-width: 0;
 }
 .workspace {
@@ -29,7 +30,7 @@
 }
 .main {
   min-width: 0;
-  padding: var(--mantine-spacing-2xl);
+  padding: var(--chapchoo-density-page, var(--mantine-spacing-2xl));
 }
 .content {
   max-width: 60rem;
@@ -40,10 +41,10 @@
   letter-spacing: -0.04em;
 }
 .workspaceHeading {
-  margin-bottom: var(--mantine-spacing-2xl);
+  margin-bottom: var(--chapchoo-density-section, var(--mantine-spacing-2xl));
 }
 .workspaceTitle {
-  font-size: 2rem;
+  font-size: var(--chapchoo-density-display-title, 2rem);
   font-weight: 600;
   line-height: 1.3;
 }

@@ -28,11 +28,10 @@ test("approved cards keep character/name hierarchy and collapse before the sideb
     }
     expect(Math.abs(a.y - b.y) < 2).toBe(columns === 2);
     expect(a.width).toBeGreaterThan(280);
-    expect(
-      await first
-        .locator("img")
-        .evaluate((element) => element.getBoundingClientRect().width),
-    ).toBeGreaterThanOrEqual(width === 1440 ? 160 : 120);
+    await expect(first.locator("img")).toHaveCSS(
+      "width",
+      width === 1440 ? "96px" : "120px",
+    );
     await expect(first).toContainText(ko.open);
     await expect(first).toContainText(computer.running);
     await expect(

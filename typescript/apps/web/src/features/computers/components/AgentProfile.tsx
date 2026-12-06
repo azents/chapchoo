@@ -245,7 +245,7 @@ export function AgentProfile(props: AgentProfileProps): ReactElement {
           {content}
         </Drawer>
       ) : (
-        <Modal {...dialog} size="50rem" centered padding="xl">
+        <Modal {...dialog} size="50rem" centered>
           {content}
         </Modal>
       )}

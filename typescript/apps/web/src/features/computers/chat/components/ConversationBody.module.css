@@ -17,7 +17,8 @@
   width: fit-content;
   max-width: 100%;
   margin-inline-start: auto;
-  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  padding: var(--chapchoo-density-related, var(--mantine-spacing-md))
+    var(--mantine-spacing-lg);
   border-radius: var(--mantine-radius-lg);
   background: var(--mantine-color-default-hover);
 }
@@ -39,6 +40,12 @@
 }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
+.markdown > p + p {
+  margin-block-start: var(--chapchoo-density-prose-gap, 1em);
+}
+.markdown > p:has(+ p) {
+  margin-block-end: var(--chapchoo-density-prose-gap, 1em);
+}
 .markdown pre, .record pre, .pending pre {
   max-width: 100%;
   white-space: pre-wrap;

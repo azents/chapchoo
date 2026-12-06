@@ -233,7 +233,8 @@ and updates to existing content do not create unread state. Full history
 independently follows newer source-bound native records. The Chat action returns
 to the latest receipt window and resumes following at the destination. User scroll
 intent can interrupt that return. Reaching the bottom acknowledges unread state
-and withdraws the action; its last displayed label remains unchanged through exit.
+and withdraws the action; an automatic backward clamp to a shrinking end does
+not count as reaching latest. The last displayed label remains unchanged through exit.
 Reduced motion returns immediately, and preference changes preserve detached reading.
 
 When the Agent is idle, the Activity Indicator shows its name without an idle
@@ -257,7 +258,10 @@ not overlap. Initial server rendering adds no artificial return control.
 Mobile Chat hides its scrollbar while retaining native touch/wheel/keyboard
 scrolling. Desktop exposes the existing scrollbar only while hovering.
 
-Desktop navigation is an inline fixed-width sidebar when expanded. A left
+Desktop navigation is an inline sidebar when expanded and follows the
+[shared balanced desktop size policy](account-web.md). On that layout the
+Agent navigation rows and portrait take less space; the message reading width,
+text size, and available actions do not change. A left
 chevron collapses it and a menu button re-expands it, transitioning sidebar width
 and contents while the chat takes the released space. Hidden navigation is inert.
 Mobile retains its navigation drawer; resizing to desktop closes that drawer and

@@ -1,9 +1,10 @@
 .agent {
   display: flex;
-  min-height: 4rem;
+  min-height: var(--chapchoo-density-media-row, 4rem);
   align-items: center;
   gap: var(--mantine-spacing-sm);
-  padding: var(--mantine-spacing-md);
+  padding: var(--chapchoo-density-tight, var(--mantine-spacing-md))
+    var(--chapchoo-density-related, var(--mantine-spacing-md));
   border-radius: var(--mantine-radius-md);
   color: inherit;
   text-decoration: none;
@@ -25,15 +26,15 @@
   background: var(--chapchoo-color-selected);
 }
 .portrait {
-  width: 2.25rem;
-  height: 2.25rem;
+  width: var(--chapchoo-density-media-small, 2.25rem);
+  height: var(--chapchoo-density-media-small, 2.25rem);
   flex-shrink: 0;
 }
 .allIcon {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: var(--chapchoo-density-media-small, 2.25rem);
+  height: var(--chapchoo-density-media-small, 2.25rem);
   flex-shrink: 0;
 }

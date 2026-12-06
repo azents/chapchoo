@@ -44,7 +44,6 @@ export function SystemPrompt(props: SystemPromptProps): ReactElement {
         centered
         fullScreen={props.mobile}
         size="48rem"
-        padding="xl"
         classNames={{ body: classes.body, content: classes.content }}
       >
         {editor.type === "loading" ? (

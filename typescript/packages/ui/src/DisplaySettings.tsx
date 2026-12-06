@@ -249,7 +249,7 @@ export function DisplayPanel(
         </Text>
       }
       closeButtonProps={{ "aria-label": props.copy.close }}
-      padding="xl"
+      padding="var(--chapchoo-density-surface, var(--mantine-spacing-xl))"
       classNames={modalGlassSlots}
     >
       <Stack gap="xl">

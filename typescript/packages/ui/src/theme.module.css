@@ -4,10 +4,17 @@
 }
 .button.button {
   font-weight: 500;
-  min-height: var(--button-height);
+  min-height: max(
+    var(--button-height),
+    var(--chapchoo-density-compact-target, 0rem)
+  );
+  min-width: var(--chapchoo-density-compact-target, 0rem);
   white-space: normal;
   height: auto;
-  padding-block: var(--mantine-spacing-sm);
+  padding-block: var(
+    --chapchoo-density-action-inset,
+    var(--mantine-spacing-sm)
+  );
   line-height: var(--chapchoo-line-height-control);
 }
 /* Preserve the complete glyph box while the root owns focus/loading masking. */
@@ -72,7 +79,7 @@
 .navLink.navLink {
   border-radius: var(--mantine-radius-md);
   color: var(--chapchoo-color-secondary);
-  min-height: 2.75rem;
+  min-height: var(--chapchoo-density-row, 2.75rem);
   padding-inline: 0.875rem;
 }
 .navLink.navLink[data-active] {
@@ -103,7 +110,10 @@
   border-color: var(--chapchoo-color-border);
 }
 .drawerBody.drawerBody {
-  padding-block-start: var(--mantine-spacing-xl);
+  padding-block-start: var(
+    --chapchoo-density-surface,
+    var(--mantine-spacing-xl)
+  );
 }
 .tableHeading.tableHeading {
   color: var(--chapchoo-color-secondary);
@@ -116,7 +126,7 @@
   border-color: var(--chapchoo-color-border);
 }
 .tab {
-  min-height: 2.75rem;
+  min-height: var(--chapchoo-density-row, 2.75rem);
 }
 .tab[data-active] {
   border-color: var(--chapchoo-color-focus);

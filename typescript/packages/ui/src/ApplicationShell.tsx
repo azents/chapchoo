@@ -142,14 +142,20 @@ export function ApplicationShellContent({
             {header !== undefined ? (
               header
             ) : (
-              <Group justify="space-between" align="center" mb="xl">
+              <Group
+                justify="space-between"
+                align="center"
+                mb="var(--chapchoo-density-section, var(--mantine-spacing-xl))"
+              >
                 <Title order={1} size="h2" className={classes.heading}>
                   {title}
                 </Title>
                 {headingActions}
               </Group>
             )}
-            <Stack gap="xl">{children}</Stack>
+            <Stack gap="var(--chapchoo-density-section, var(--mantine-spacing-xl))">
+              {children}
+            </Stack>
           </div>
         </Box>
       </div>
