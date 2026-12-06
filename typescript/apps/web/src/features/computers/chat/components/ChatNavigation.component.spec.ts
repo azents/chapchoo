@@ -96,6 +96,56 @@ for (const width of [390, 1440]) {
   });
 }
 
+test("a layout clamp and Tab do not acknowledge unread messages", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(
+    "/iframe.html?id=chat-conversation--unread-messages&viewMode=story",
+  );
+  const log = page.getByRole("log", { name: "Message", exact: true });
+  const remaining = (): Promise<number> =>
+    log.evaluate(
+      (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
+    );
+  await expect
+    .poll(() => log.evaluate((node) => node.scrollTop))
+    .toBeGreaterThan(150);
+  await log.evaluate((node) => {
+    node.scrollTop -= 100;
+  });
+  await expect(
+    page.getByRole("button", { name: "Scroll down", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Receive message", exact: true })
+    .click();
+  const unread = page.getByRole("button", {
+    name: "View new messages",
+    exact: true,
+  });
+  await expect(unread).toBeVisible();
+  await page.setViewportSize({
+    width: 1440,
+    height: 1100 + Math.ceil(await remaining()),
+  });
+  await expect.poll(remaining).toBeLessThanOrEqual(1);
+  await expect(unread).toBeVisible();
+  await log.evaluate((node) => node.focus({ preventScroll: true }));
+  await page.keyboard.press("Tab");
+  await expect(log).not.toBeFocused();
+  await log.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(unread).toBeVisible();
+  await log.press("End");
+  await expect(unread).toHaveCount(0);
+});
+
 test("desktop sidebar collapses inline, reverses and remains fixed when expanded", async ({
   page,
 }) => {

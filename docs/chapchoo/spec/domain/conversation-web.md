@@ -233,7 +233,8 @@ and updates to existing content do not create unread state. Full history
 independently follows newer source-bound native records. The Chat action returns
 to the latest receipt window and resumes following at the destination. User scroll
 intent can interrupt that return. Reaching the bottom acknowledges unread state
-and withdraws the action; its last displayed label remains unchanged through exit.
+and withdraws the action; an automatic backward clamp to a shrinking end does
+not count as reaching latest. The last displayed label remains unchanged through exit.
 Reduced motion returns immediately, and preference changes preserve detached reading.
 
 When the Agent is idle, the Activity Indicator shows its name without an idle
