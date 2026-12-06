@@ -34,12 +34,19 @@ use chapchoo_crypto::{
 };
 use chapchoo_domain::{EmailAddress, Password};
 use chapchoo_persistence::{Store, prepare_sqlite};
+use chapchoo_protocol::accounts::{
+    UpdateComputerDisplaySettingsRequest, installation_client::InstallationClient,
+    update_computer_display_settings_request::StartDelay,
+};
+use chapchoo_protocol::computers::{AgentRequest, computers_client::ComputersClient};
 use chapchoo_protocol::control::{
     self as wire, connector_authentication_client::ConnectorAuthenticationClient,
     connector_connection_client::ConnectorConnectionClient,
     provider_authentication_client::ProviderAuthenticationClient,
 };
-use chapchoo_rpc::{ComponentAuthenticationServices, ComponentConnectionServices};
+use chapchoo_rpc::{
+    AccountServices, ComponentAuthenticationServices, ComponentConnectionServices, ComputerServices,
+};
 use chapchoo_service::{
     AcceptanceTime, AccountsConfig, AccountsService, ComputersService, CreationOutcome,
     PasswordWork, ProviderSource, SessionPolicy,
@@ -137,6 +144,16 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
     tokio::runtime::Runtime::new()?.block_on(support::scope(async |fixture| {
         let store = Store::connect_sqlite(path, cipher.clone()).await?;
         let app = Arc::new(ComputersService::new(store.clone()));
+        let accounts = Arc::new(AccountsService::new(
+            store.clone(),
+            PasswordWork::new(1, PasswordCost::new(10)?)?,
+            None,
+            AccountsConfig {
+                general_web_url: "http://localhost:3000".into(),
+                setup_proof: Some(setup.digest()),
+                session_policy: SessionPolicy::default(),
+            },
+        )?);
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);
         let control = app.register_control(&endpoint).await?;
@@ -177,6 +194,8 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
                 .add_service(services.provider_server())
                 .add_service(services.connector_server())
                 .add_service(connections.connector_server())
+                .add_service(AccountServices::new(accounts.clone()).installation_server())
+                .add_service(ComputerServices::new(app.clone()).computers_server())
                 .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
                     let _ = stopped.await;
                 }),
@@ -253,16 +272,6 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
                 &first.token,
             )?)
             .await?;
-        let accounts = AccountsService::new(
-            store.clone(),
-            PasswordWork::new(1, PasswordCost::new(10)?)?,
-            None,
-            AccountsConfig {
-                general_web_url: "http://localhost:3000".into(),
-                setup_proof: Some(setup.digest()),
-                session_policy: SessionPolicy::default(),
-            },
-        )?;
         let user = accounts
             .initialize(
                 &setup,
@@ -364,6 +373,77 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
                 &chapchoo_domain::NativeScope::kubernetes("fixture".into())?,
             )
             .await?;
+        let mut admin = InstallationClient::connect(endpoint.clone()).await?;
+        let mut computers = ComputersClient::connect(endpoint.clone()).await?;
+        let agent_request = || {
+            authenticated(
+                AgentRequest {
+                    agent_id: created.id.clone(),
+                },
+                user.token.expose(),
+            )
+        };
+        let update = |expected_revision, start_delay| {
+            authenticated(
+                UpdateComputerDisplaySettingsRequest {
+                    expected_revision: Some(expected_revision),
+                    start_delay: Some(start_delay),
+                },
+                user.token.expose(),
+            )
+        };
+        app.mark_start_dispatched(
+            &source,
+            chapchoo_service::ComputerRequest {
+                computer_id: &created.computer.id,
+                request_id: "create",
+            },
+            &execution.execution_id,
+        )
+        .await?;
+        let before = admin
+            .computer_display_settings(authenticated((), user.token.expose())?)
+            .await?
+            .into_inner();
+        assert_eq!(before.start_delay_ms, 300_000);
+        let long = admin
+            .update_computer_display_settings(update(before.revision, StartDelay::SetMs(i64::MAX))?)
+            .await?
+            .into_inner();
+        assert!(
+            !computers
+                .get(agent_request()?)
+                .await?
+                .into_inner()
+                .start_delayed
+        );
+        let short = admin
+            .update_computer_display_settings(update(long.revision, StartDelay::SetMs(1))?)
+            .await?
+            .into_inner();
+        let dispatched = app
+            .agent(&user.token.digest(), &created.id, AcceptanceTime::System)
+            .await?
+            .computer
+            .progress
+            .initial_start_dispatch_ms
+            .ok_or("Missing first dispatch")?;
+        // A positive threshold is observable after the first clock tick.
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while AcceptanceTime::System.now()? <= dispatched {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            Ok::<(), TestError>(())
+        })
+        .await??;
+        let delayed = computers.get(agent_request()?).await?.into_inner();
+        assert!(delayed.start_delayed);
+        assert_eq!(delayed.request_id, "create");
+        let cleared = admin
+            .update_computer_display_settings(update(short.revision, StartDelay::Clear(()))?)
+            .await?
+            .into_inner();
+        assert_eq!(cleared.start_delay_ms, before.start_delay_ms);
         let bootstrap = provider
             .issue_connector_session(authenticated(
                 wire::ConnectorSessionRequest {

@@ -73,8 +73,14 @@ environment and power observation time. Current power uses the same source-quali
 storage projection as lifecycle admission. Start/Stop/Restart action availability
 uses domain capability/current lifecycle/management/power checks. Start additionally
 requires verified saved environment from the current Provider connection. Delete
-and force-remove availability are separate. Initial-start delay derives from the
-existing first-dispatch timestamp, never a browser timer or mutation.
+and force-remove availability are separate. For pending Create, Start and
+Restart, the server compares the existing first-dispatch timestamp to the
+current installation start-delay threshold. It resolves the threshold once per
+response, including list responses. Refresh, reconnect and observations do not
+reset the timestamp. This marker changes only the display; it is not a
+lifecycle deadline or a browser timer. When the threshold cannot be read
+within the projection's separate budget, that response shows no delay marker;
+the setting lookup cannot reject a Computer read or an accepted mutation.
 
 Connector connectivity is looked up through current DB directory/session
 eligibility. It is not evidence of power-off, storage deletion or harness

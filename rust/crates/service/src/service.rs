@@ -1,10 +1,11 @@
 use chapchoo_crypto::{BearerSecret, EmailCode, PasswordHash, SecretDigest};
 use chapchoo_domain::{DisplayPatch, DisplaySettings, EmailAddress, MembershipRole, Password};
 use chapchoo_persistence::{
-    BlobEdit, BlobField, BlobOverrides, BlobSettingsView, CreateTeam, EmailLoginOutcome,
-    GrantDraft, GrantKind, GrantSummary, InvitationSummary, InviteMember, MemberSummary,
-    NewAccount, NewChallenge, NewSession, ProofPreview, SessionPolicy, SessionPolicyEdits,
-    SessionPolicyOverrides, SessionPolicyView, SessionResult, Store, StoreError, TeamPatch,
+    BlobEdit, BlobField, BlobOverrides, BlobSettingsView, ComputerDisplayOverrides,
+    ComputerDisplaySettingsView, CreateTeam, EmailLoginOutcome, GrantDraft, GrantKind,
+    GrantSummary, InvitationSummary, InviteMember, MemberSummary, NewAccount, NewChallenge,
+    NewSession, ProofPreview, SessionPolicy, SessionPolicyEdits, SessionPolicyOverrides,
+    SessionPolicyView, SessionResult, StartDelayEdit, Store, StoreError, TeamPatch,
     TeamSignupGrant, TeamSummary, UserSummary,
 };
 use std::{collections::BTreeMap, fmt, sync::Arc};
@@ -75,6 +76,7 @@ pub struct AccountsService {
     setup_proof: Option<SecretDigest>,
     sessions: SessionPolicy,
     session_overrides: Option<SessionPolicyOverrides>,
+    computer_display_overrides: ComputerDisplayOverrides,
     blob_overrides: Arc<BlobOverrides>,
 }
 
@@ -128,6 +130,7 @@ impl AccountsService {
             setup_proof: config.setup_proof,
             sessions: config.session_policy,
             session_overrides: None,
+            computer_display_overrides: ComputerDisplayOverrides::default(),
             blob_overrides: Arc::new(BlobOverrides::capture(|_| None)),
         })
     }
@@ -135,6 +138,41 @@ impl AccountsService {
     pub fn with_installation_session_policy(mut self, overrides: SessionPolicyOverrides) -> Self {
         self.session_overrides = Some(overrides);
         self
+    }
+
+    pub fn with_computer_display_overrides(mut self, overrides: ComputerDisplayOverrides) -> Self {
+        self.computer_display_overrides = overrides;
+        self
+    }
+
+    pub async fn admin_computer_display_settings(
+        &self,
+        actor: &SecretDigest,
+        now: i64,
+    ) -> Result<ComputerDisplaySettingsView, ServiceError> {
+        Ok(self
+            .store
+            .admin_computer_display_settings(actor, self.computer_display_overrides, now)
+            .await?)
+    }
+
+    pub async fn update_computer_display_settings(
+        &self,
+        actor: &SecretDigest,
+        revision: i64,
+        edit: StartDelayEdit,
+        now: i64,
+    ) -> Result<ComputerDisplaySettingsView, ServiceError> {
+        Ok(self
+            .store
+            .patch_computer_display_settings(
+                actor,
+                self.computer_display_overrides,
+                revision,
+                edit,
+                now,
+            )
+            .await?)
     }
 
     pub fn with_chat_blob_overrides(mut self, overrides: BlobOverrides) -> Self {

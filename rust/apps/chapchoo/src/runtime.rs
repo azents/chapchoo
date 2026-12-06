@@ -229,6 +229,7 @@ async fn start_backends(
             application.accounts,
         )?
         .with_installation_session_policy(application.session_overrides)
+        .with_computer_display_overrides(application.computer_display_overrides)
         .with_chat_blob_overrides(chapchoo_persistence::BlobOverrides::capture(|name| {
             std::env::var_os(name)
         })),
@@ -294,7 +295,11 @@ async fn start_backends(
     } else {
         None
     };
-    let app = Arc::new(ComputersService::new(store.clone()).with_policy(application.computers)?);
+    let app = Arc::new(
+        ComputersService::new(store.clone())
+            .with_policy(application.computers)?
+            .with_display_overrides(application.computer_display_overrides),
+    );
     let computers = ComputerServices::new(app.clone()).with_admission(admission.clone());
     if groups.contains(ServiceGroup::Control) {
         let standalone = if options.standalone_docker {

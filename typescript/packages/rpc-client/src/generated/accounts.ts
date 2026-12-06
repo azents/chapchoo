@@ -160,6 +160,29 @@ export interface UpdateChatBlobSettingsRequest {
   edits: ChatBlobSettingEdit[];
 }
 
+export interface ComputerDisplaySettingsView {
+  revision: bigint;
+  startDelayMs: bigint;
+  source: ComputerDisplaySettingsView_Source;
+  writable: boolean;
+  environmentVariable?: string | undefined;
+  savedAtMs?: bigint | undefined;
+}
+
+export enum ComputerDisplaySettingsView_Source {
+  SOURCE_UNSPECIFIED = 0,
+  SOURCE_DEFAULT = 1,
+  SOURCE_ADMIN = 2,
+  SOURCE_ENVIRONMENT = 3,
+  UNRECOGNIZED = -1,
+}
+
+export interface UpdateComputerDisplaySettingsRequest {
+  expectedRevision?: bigint | undefined;
+  setMs?: bigint | undefined;
+  clear?: Empty | undefined;
+}
+
 export interface SessionLifetimeSettings {
   revision: bigint;
   validity: SessionLifetimeField | undefined;
@@ -886,6 +909,232 @@ export const UpdateChatBlobSettingsRequest: MessageFns<UpdateChatBlobSettingsReq
       ? BigInt(object.expectedRevision)
       : undefined;
     message.edits = object.edits?.map((e) => ChatBlobSettingEdit.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseComputerDisplaySettingsView(): ComputerDisplaySettingsView {
+  return {
+    revision: 0n,
+    startDelayMs: 0n,
+    source: 0,
+    writable: false,
+    environmentVariable: undefined,
+    savedAtMs: undefined,
+  };
+}
+
+export const ComputerDisplaySettingsView: MessageFns<ComputerDisplaySettingsView> = {
+  encode(message: ComputerDisplaySettingsView, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.revision !== 0n) {
+      if (BigInt.asIntN(64, message.revision) !== message.revision) {
+        throw new globalThis.Error("value provided for field message.revision of type int64 too large");
+      }
+      writer.uint32(8).int64(message.revision);
+    }
+    if (message.startDelayMs !== 0n) {
+      if (BigInt.asIntN(64, message.startDelayMs) !== message.startDelayMs) {
+        throw new globalThis.Error("value provided for field message.startDelayMs of type int64 too large");
+      }
+      writer.uint32(16).int64(message.startDelayMs);
+    }
+    if (message.source !== 0) {
+      writer.uint32(24).int32(message.source);
+    }
+    if (message.writable !== false) {
+      writer.uint32(32).bool(message.writable);
+    }
+    if (message.environmentVariable !== undefined) {
+      writer.uint32(42).string(message.environmentVariable);
+    }
+    if (message.savedAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.savedAtMs) !== message.savedAtMs) {
+        throw new globalThis.Error("value provided for field message.savedAtMs of type int64 too large");
+      }
+      writer.uint32(48).int64(message.savedAtMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ComputerDisplaySettingsView {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseComputerDisplaySettingsView();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.revision = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.startDelayMs = reader.int64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.source = reader.int32() as any;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.writable = reader.bool();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.environmentVariable = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.savedAtMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ComputerDisplaySettingsView>, I>>(base?: I): ComputerDisplaySettingsView {
+    return ComputerDisplaySettingsView.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ComputerDisplaySettingsView>, I>>(object: I): ComputerDisplaySettingsView {
+    const message = createBaseComputerDisplaySettingsView();
+    message.revision = (object.revision !== undefined && object.revision !== null) ? BigInt(object.revision) : 0n;
+    message.startDelayMs = (object.startDelayMs !== undefined && object.startDelayMs !== null)
+      ? BigInt(object.startDelayMs)
+      : 0n;
+    message.source = object.source ?? 0;
+    message.writable = object.writable ?? false;
+    message.environmentVariable = object.environmentVariable ?? undefined;
+    message.savedAtMs = (object.savedAtMs !== undefined && object.savedAtMs !== null)
+      ? BigInt(object.savedAtMs)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseUpdateComputerDisplaySettingsRequest(): UpdateComputerDisplaySettingsRequest {
+  return { expectedRevision: undefined, setMs: undefined, clear: undefined };
+}
+
+export const UpdateComputerDisplaySettingsRequest: MessageFns<UpdateComputerDisplaySettingsRequest> = {
+  encode(message: UpdateComputerDisplaySettingsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.expectedRevision !== undefined) {
+      if (BigInt.asIntN(64, message.expectedRevision) !== message.expectedRevision) {
+        throw new globalThis.Error("value provided for field message.expectedRevision of type int64 too large");
+      }
+      writer.uint32(8).int64(message.expectedRevision);
+    }
+    if (message.setMs !== undefined) {
+      if (BigInt.asIntN(64, message.setMs) !== message.setMs) {
+        throw new globalThis.Error("value provided for field message.setMs of type int64 too large");
+      }
+      writer.uint32(16).int64(message.setMs);
+    }
+    if (message.clear !== undefined) {
+      Empty.encode(message.clear, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdateComputerDisplaySettingsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseUpdateComputerDisplaySettingsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.expectedRevision = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.setMs = reader.int64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.clear = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<UpdateComputerDisplaySettingsRequest>, I>>(
+    base?: I,
+  ): UpdateComputerDisplaySettingsRequest {
+    return UpdateComputerDisplaySettingsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<UpdateComputerDisplaySettingsRequest>, I>>(
+    object: I,
+  ): UpdateComputerDisplaySettingsRequest {
+    const message = createBaseUpdateComputerDisplaySettingsRequest();
+    message.expectedRevision = (object.expectedRevision !== undefined && object.expectedRevision !== null)
+      ? BigInt(object.expectedRevision)
+      : undefined;
+    message.setMs = (object.setMs !== undefined && object.setMs !== null) ? BigInt(object.setMs) : undefined;
+    message.clear = (object.clear !== undefined && object.clear !== null) ? Empty.fromPartial(object.clear) : undefined;
     return message;
   },
 };
@@ -5156,6 +5405,28 @@ export const InstallationService = {
       Buffer.from(ChatBlobSettingsView.encode(value).finish()),
     responseDeserialize: (value: Buffer): ChatBlobSettingsView => ChatBlobSettingsView.decode(value),
   },
+  computerDisplaySettings: {
+    path: "/chapchoo.accounts.Installation/ComputerDisplaySettings" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Empty => Empty.decode(value),
+    responseSerialize: (value: ComputerDisplaySettingsView): Buffer =>
+      Buffer.from(ComputerDisplaySettingsView.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ComputerDisplaySettingsView => ComputerDisplaySettingsView.decode(value),
+  },
+  updateComputerDisplaySettings: {
+    path: "/chapchoo.accounts.Installation/UpdateComputerDisplaySettings" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: UpdateComputerDisplaySettingsRequest): Buffer =>
+      Buffer.from(UpdateComputerDisplaySettingsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): UpdateComputerDisplaySettingsRequest =>
+      UpdateComputerDisplaySettingsRequest.decode(value),
+    responseSerialize: (value: ComputerDisplaySettingsView): Buffer =>
+      Buffer.from(ComputerDisplaySettingsView.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ComputerDisplaySettingsView => ComputerDisplaySettingsView.decode(value),
+  },
 } as const;
 
 export interface InstallationServer extends UntypedServiceImplementation {
@@ -5167,6 +5438,8 @@ export interface InstallationServer extends UntypedServiceImplementation {
   updateSessionLifetimePolicy: handleUnaryCall<UpdateSessionLifetimeSettings, SessionLifetimeSettings>;
   chatBlobSettings: handleUnaryCall<Empty, ChatBlobSettingsView>;
   updateChatBlobSettings: handleUnaryCall<UpdateChatBlobSettingsRequest, ChatBlobSettingsView>;
+  computerDisplaySettings: handleUnaryCall<Empty, ComputerDisplaySettingsView>;
+  updateComputerDisplaySettings: handleUnaryCall<UpdateComputerDisplaySettingsRequest, ComputerDisplaySettingsView>;
 }
 
 export interface InstallationClient extends Client {
@@ -5289,6 +5562,36 @@ export interface InstallationClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ChatBlobSettingsView) => void,
+  ): ClientUnaryCall;
+  computerDisplaySettings(
+    request: Empty,
+    callback: (error: ServiceError | null, response: ComputerDisplaySettingsView) => void,
+  ): ClientUnaryCall;
+  computerDisplaySettings(
+    request: Empty,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ComputerDisplaySettingsView) => void,
+  ): ClientUnaryCall;
+  computerDisplaySettings(
+    request: Empty,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ComputerDisplaySettingsView) => void,
+  ): ClientUnaryCall;
+  updateComputerDisplaySettings(
+    request: UpdateComputerDisplaySettingsRequest,
+    callback: (error: ServiceError | null, response: ComputerDisplaySettingsView) => void,
+  ): ClientUnaryCall;
+  updateComputerDisplaySettings(
+    request: UpdateComputerDisplaySettingsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ComputerDisplaySettingsView) => void,
+  ): ClientUnaryCall;
+  updateComputerDisplaySettings(
+    request: UpdateComputerDisplaySettingsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ComputerDisplaySettingsView) => void,
   ): ClientUnaryCall;
 }
 

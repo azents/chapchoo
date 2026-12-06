@@ -6,6 +6,7 @@ mod attachment_limits;
 mod blob_settings;
 mod challenges;
 mod component_keys;
+mod computer_display_settings;
 mod computer_executions;
 mod computers;
 mod connector_keys;
@@ -37,6 +38,10 @@ pub use challenges::{EmailLoginOutcome, NewChallenge};
 pub use component_keys::{
     ComponentKeyDraft, ComponentKeyPolicy, ComponentKeyResult, ProviderCredentialResult,
     ProviderOwner, ProviderRegistrationOwner, provider_registration_context,
+};
+pub use computer_display_settings::{
+    ComputerDisplayOverrides, ComputerDisplaySettingsView, DEFAULT_START_DELAY_MS, START_DELAY_ENV,
+    StartDelayEdit,
 };
 pub use computer_executions::{
     ComputerRequest, ExecutionDraft, ExecutionReservation, ExecutionResources, ManagedComputer,

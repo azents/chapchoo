@@ -6,9 +6,12 @@ use chapchoo_service::{
     AcceptanceTime, AgentSummary, ComputerSummary, ComputersService, CreationOutcome,
     LifecycleRequest,
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 use tonic::{Request, Response, Status};
 
@@ -63,7 +66,31 @@ impl ComputerServices {
         .max_decoding_message_size(64 * 1024)
         .max_encoding_message_size(64 * 1024)
     }
+    async fn start_delay_observation(&self) -> Option<i64> {
+        match tokio::time::timeout(Duration::from_millis(200), self.service.start_delay_ms()).await
+        {
+            Ok(Ok(threshold)) => Some(threshold),
+            Ok(Err(error)) => {
+                let _ = status(error);
+                None
+            }
+            Err(_) => {
+                tracing::warn!("Computer start-delay display settings lookup timed out");
+                None
+            }
+        }
+    }
+
     async fn computer(&self, value: ComputerSummary) -> Result<wire::Computer, Status> {
+        self.project_computer(value, self.start_delay_observation().await)
+            .await
+    }
+
+    async fn project_computer(
+        &self,
+        value: ComputerSummary,
+        start_delay_ms: Option<i64>,
+    ) -> Result<wire::Computer, Status> {
         let connector = if self
             .service
             .resolve_connector_route(&value.id)
@@ -118,12 +145,22 @@ impl ComputerServices {
             actions,
             preparation_retry_available: value.preparation_retry_available,
             force_remove_available: value.desired == domain::DesiredState::Deleting,
-            start_delayed: value
-                .progress
-                .start_delayed_after(input::now()?, self.service.policy().start_delayed_ms),
+            start_delayed: match start_delay_ms {
+                Some(threshold) => value.progress.start_delayed_after(input::now()?, threshold),
+                None => false,
+            },
         })
     }
     async fn agent(&self, value: AgentSummary) -> Result<wire::Agent, Status> {
+        self.project_agent(value, self.start_delay_observation().await)
+            .await
+    }
+
+    async fn project_agent(
+        &self,
+        value: AgentSummary,
+        start_delay_ms: Option<i64>,
+    ) -> Result<wire::Agent, Status> {
         Ok(wire::Agent {
             id: value.id,
             team_id: value.team_id,
@@ -136,7 +173,10 @@ impl ComputerServices {
                 .authentication
                 .map(crate::authentication::selection)
                 .transpose()?,
-            computer: Some(self.computer(value.computer).await?),
+            computer: Some(
+                self.project_computer(value.computer, start_delay_ms)
+                    .await?,
+            ),
         })
     }
 }
@@ -516,8 +556,11 @@ impl wire::agents_server::Agents for AgentsAdapter {
             .map_err(status)?;
         let next_after = next(items.len(), limit, items.last().map(|a| a.id.as_str()));
         let mut result = Vec::with_capacity(items.len());
-        for item in items {
-            result.push(self.0.agent(item).await?);
+        if !items.is_empty() {
+            let start_delay_ms = self.0.start_delay_observation().await;
+            for item in items {
+                result.push(self.0.project_agent(item, start_delay_ms).await?);
+            }
         }
         Ok(Response::new(wire::AgentList {
             items: result,
@@ -762,7 +805,7 @@ impl wire::provider_inventory_server::ProviderInventory for InventoryAdapter {
         );
         let mut result = Vec::with_capacity(items.len());
         for item in items {
-            let computer = self.0.computer(item.computer).await?;
+            let computer = self.0.project_computer(item.computer, None).await?;
             result.push(wire::InventoryComputer {
                 id: computer.id,
                 kind: computer.kind,

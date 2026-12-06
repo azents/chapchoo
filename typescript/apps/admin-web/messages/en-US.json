@@ -26,6 +26,15 @@
     "stale": "The stored settings changed. Reload them before saving again.",
     "saveUnknown": "Could not confirm the save. Reload the settings before trying again."
   },
+  "AdminComputerDisplay": {
+    "title": "Computer display",
+    "delay": "Show start delay after (ms)",
+    "save": "Save",
+    "clear": "Restore default",
+    "reload": "Reload settings",
+    "saveError": "The setting could not be saved. Reload to check the current value.",
+    "loading": "Loading Computer display settings…"
+  },
   "AdminSessionLifetimes": {
     "title": "Login session lifetime",
     "validity": "Validity (days)",

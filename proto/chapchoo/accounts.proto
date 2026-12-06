@@ -68,6 +68,8 @@ service Installation {
   rpc UpdateSessionLifetimePolicy(UpdateSessionLifetimeSettings) returns (SessionLifetimeSettings);
   rpc ChatBlobSettings(google.protobuf.Empty) returns (ChatBlobSettingsView);
   rpc UpdateChatBlobSettings(UpdateChatBlobSettingsRequest) returns (ChatBlobSettingsView);
+  rpc ComputerDisplaySettings(google.protobuf.Empty) returns (ComputerDisplaySettingsView);
+  rpc UpdateComputerDisplaySettings(UpdateComputerDisplaySettingsRequest) returns (ComputerDisplaySettingsView);
 }
 message AttachmentPolicy {
   uint64 file_bytes = 1;
@@ -123,6 +125,29 @@ message ChatBlobSettingEdit {
 message UpdateChatBlobSettingsRequest {
   optional int64 expected_revision = 1;
   repeated ChatBlobSettingEdit edits = 2;
+}
+
+message ComputerDisplaySettingsView {
+  enum Source {
+    SOURCE_UNSPECIFIED = 0;
+    SOURCE_DEFAULT = 1;
+    SOURCE_ADMIN = 2;
+    SOURCE_ENVIRONMENT = 3;
+  }
+  int64 revision = 1;
+  int64 start_delay_ms = 2;
+  Source source = 3;
+  bool writable = 4;
+  optional string environment_variable = 5;
+  optional int64 saved_at_ms = 6;
+}
+
+message UpdateComputerDisplaySettingsRequest {
+  optional int64 expected_revision = 1;
+  oneof start_delay {
+    int64 set_ms = 2;
+    google.protobuf.Empty clear = 3;
+  }
 }
 
 message SessionLifetimeSettings {

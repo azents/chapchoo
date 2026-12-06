@@ -78,6 +78,15 @@ for each changed field. Omitted actions leave the stored field unchanged.
 Environment-owned fields reject writes, and stale revisions cannot overwrite
 newer Admin edits.
 
+`Installation.ComputerDisplaySettings` and `UpdateComputerDisplaySettings`
+require a current installation administrator. A save uses the observed revision
+and an explicit positive millisecond value or clear action. The field defaults
+to 300,000 ms. A present positive `CHAPCHOO_START_DELAYED_MS` binding makes it
+read-only and shadows, but does not overwrite, the saved fallback. Responses
+identify the source and saved fallback timestamp. Client uses the current
+effective value on the next [owner Computer response](computer-client-rpc.md)
+without a restart.
+
 `Installation.ChatBlobSettings` and `UpdateChatBlobSettings` require a current
 installation administrator. The projection reports per-field source, editability,
 stored fallback timestamps, and local validation without returning credential

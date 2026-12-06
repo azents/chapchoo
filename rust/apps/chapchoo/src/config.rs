@@ -1,7 +1,8 @@
 use chapchoo_crypto::{BearerSecret, CredentialCipher, RootKey, SecretDigest};
 use chapchoo_persistence::{
-    SESSION_ABSOLUTE_ENV, SESSION_VALIDITY_ENV, SessionPolicy, SessionPolicyOverrides, Store,
-    postgres_ready, prepare_postgres, prepare_sqlite, sqlite_ready,
+    ComputerDisplayOverrides, SESSION_ABSOLUTE_ENV, SESSION_VALIDITY_ENV, START_DELAY_ENV,
+    SessionPolicy, SessionPolicyOverrides, Store, postgres_ready, prepare_postgres, prepare_sqlite,
+    sqlite_ready,
 };
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::{
@@ -754,6 +755,7 @@ impl BackendConfig {
 pub struct ApplicationConfig {
     pub accounts: chapchoo_service::AccountsConfig,
     pub session_overrides: SessionPolicyOverrides,
+    pub computer_display_overrides: ComputerDisplayOverrides,
     pub password_capacity: usize,
     pub mail: Option<MailConfig>,
     pub provider_bootstrap: chapchoo_rpc::ProviderBootstrapConfig,
@@ -841,6 +843,17 @@ fn milliseconds(name: &'static str, default: i64) -> Result<i64, ConfigError> {
         v.parse().map_err(|_| ConfigError::Variable(name))
     })
 }
+fn computer_display_overrides(
+    read: impl Fn(&'static str) -> Result<Option<String>, ConfigError>,
+) -> Result<ComputerDisplayOverrides, ConfigError> {
+    let value = read(START_DELAY_ENV)?
+        .map(|value| value.parse::<i64>())
+        .transpose()
+        .map_err(|_| ConfigError::Variable(START_DELAY_ENV))?;
+    ComputerDisplayOverrides::from_milliseconds(value)
+        .map_err(|_| ConfigError::Variable(START_DELAY_ENV))
+}
+
 impl ApplicationConfig {
     pub fn load() -> Result<Self, AppError> {
         let setup_proof: Option<SecretDigest> = optional("CHAPCHOO_SETUP_PROOF")?
@@ -868,7 +881,6 @@ impl ApplicationConfig {
             },
             heartbeat_ms: u32::try_from(milliseconds("CHAPCHOO_CONTROL_HEARTBEAT_MS", 20_000)?)
                 .map_err(|_| ConfigError::Variable("CHAPCHOO_CONTROL_HEARTBEAT_MS"))?,
-            start_delayed_ms: milliseconds("CHAPCHOO_START_DELAYED_MS", 300_000)?,
             provider_keys: chapchoo_service::ComputerPolicy::default().provider_keys,
         }
         .validate()?;
@@ -885,6 +897,7 @@ impl ApplicationConfig {
                 session_policy: SessionPolicy::default(),
             },
             session_overrides: session_overrides(optional)?,
+            computer_display_overrides: computer_display_overrides(optional)?,
             password_capacity,
             mail,
             provider_bootstrap,

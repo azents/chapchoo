@@ -26,7 +26,6 @@ fn generated_connection_admission_context_cannot_steal_a_winner() -> Result<(), 
                 proactive_after_ms: 3_600_000,
                 overlap_ms: 60_000,
             },
-            start_delayed_ms: 600_000,
             ..Default::default()
         };
         let app = ComputersService::new(store).with_policy(policy)?;

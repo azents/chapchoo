@@ -369,8 +369,10 @@ pub mod accounts {
     tonic::include_proto!("chapchoo.accounts");
     use chat_blob_setting_edit::Action as ChatBlobSettingEditAction;
     use chat_blob_setting_view::Source as ChatBlobSettingViewSource;
+    use computer_display_settings_view::Source as ComputerDisplaySettingsSource;
     use session_lifetime_edit::Action as SessionLifetimeEditAction;
     use session_lifetime_field::Source as SessionLifetimeFieldSource;
+    use update_computer_display_settings_request::StartDelay as ComputerStartDelayEdit;
 
     macro_rules! redacted_debug {
         ($($message:ident),+ $(,)?) => {
@@ -413,6 +415,10 @@ pub mod accounts {
         ChatBlobSettingEdit,
         ChatBlobSettingEditAction,
         UpdateChatBlobSettingsRequest,
+        ComputerDisplaySettingsView,
+        ComputerDisplaySettingsSource,
+        UpdateComputerDisplaySettingsRequest,
+        ComputerStartDelayEdit,
         SessionLifetimeSettings,
         SessionLifetimeField,
         SessionLifetimeFieldSource,
