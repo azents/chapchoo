@@ -3,12 +3,12 @@ use chapchoo_crypto::{BearerSecret, SecretDigest, VerifiedSystemOwner};
 use chapchoo_domain::{LifecyclePhase, NativeScope, ProviderSubstrate};
 use chapchoo_persistence::{
     AgentRemoval, AgentSummary, ComponentKeyDraft, ComponentKeyPolicy, ComponentKeyResult,
-    ComponentRoute, ComputerRequest, ConnectionOwner, ConnectorIdentity, ConnectorSessionDraft,
-    ConnectorSessionResult, ConnectorSource, ControlRegistration, CreateCloudAgent,
-    CreationOutcome, DirectoryPolicy, ExecutionDraft, ExecutionReservation, ExecutionResources,
-    LifecycleRequest, ManagedComputer, ManagedResource, ProviderCapabilities, ProviderChoice,
-    ProviderCredentialResult, ProviderIdentity, ProviderMountReport, ProviderOwner, ProviderSource,
-    ResolvedRoute, ResourceReport, Store,
+    ComponentRoute, ComputerDisplayOverrides, ComputerRequest, ConnectionOwner, ConnectorIdentity,
+    ConnectorSessionDraft, ConnectorSessionResult, ConnectorSource, ControlRegistration,
+    CreateCloudAgent, CreationOutcome, DirectoryPolicy, ExecutionDraft, ExecutionReservation,
+    ExecutionResources, LifecycleRequest, ManagedComputer, ManagedResource, ProviderCapabilities,
+    ProviderChoice, ProviderCredentialResult, ProviderIdentity, ProviderMountReport, ProviderOwner,
+    ProviderSource, ResolvedRoute, ResourceReport, Store,
 };
 use std::fmt;
 use url::Url;
@@ -45,7 +45,6 @@ pub struct ComputerPolicy {
     pub keys: ComponentKeyPolicy,
     pub provider_keys: ComponentKeyPolicy,
     pub heartbeat_ms: u32,
-    pub start_delayed_ms: i64,
 }
 impl Default for ComputerPolicy {
     fn default() -> Self {
@@ -58,7 +57,6 @@ impl Default for ComputerPolicy {
                 overlap_ms: 300_000,
             },
             heartbeat_ms: 20_000,
-            start_delayed_ms: 300_000,
         }
     }
 }
@@ -76,7 +74,6 @@ impl ComputerPolicy {
             || self.provider_keys.validity_ms != 900_000
             || self.provider_keys.proactive_after_ms != 300_000
             || !(0..=300_000).contains(&self.provider_keys.overlap_ms)
-            || self.start_delayed_ms <= 0
         {
             return Err(ServiceError::domain(DomainReason::InvalidInput));
         }
@@ -89,6 +86,7 @@ impl ComputerPolicy {
 pub struct ComputersService {
     store: Store,
     policy: ComputerPolicy,
+    display: ComputerDisplayOverrides,
     mcp_test: crate::external_mcp::AgentMcpTest,
 }
 impl fmt::Debug for ComputersService {
@@ -125,6 +123,7 @@ impl ComputersService {
             mcp_test: crate::external_mcp::AgentMcpTest::new(store.clone()),
             store,
             policy: ComputerPolicy::default(),
+            display: ComputerDisplayOverrides::default(),
         }
     }
     pub fn with_policy(mut self, policy: ComputerPolicy) -> Result<Self, ServiceError> {
@@ -133,6 +132,13 @@ impl ComputersService {
     }
     pub fn policy(&self) -> ComputerPolicy {
         self.policy
+    }
+    pub fn with_display_overrides(mut self, display: ComputerDisplayOverrides) -> Self {
+        self.display = display;
+        self
+    }
+    pub async fn start_delay_ms(&self) -> Result<i64, ServiceError> {
+        Ok(self.store.effective_start_delay_ms(self.display).await?)
     }
     pub async fn register_control(
         &self,

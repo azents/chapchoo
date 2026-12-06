@@ -1,8 +1,9 @@
 use chapchoo_domain::SettingSource;
 use chapchoo_protocol::accounts as wire;
 use chapchoo_service::{
-    AcceptanceTime, BlobEdit, BlobField, BlobSettingsView, DomainReason, SessionDaysEdit,
-    SessionDaysView, SessionPolicyEdits, SessionPolicyView,
+    AcceptanceTime, BlobEdit, BlobField, BlobSettingsView, ComputerDisplaySettingsView,
+    DomainReason, SessionDaysEdit, SessionDaysView, SessionPolicyEdits, SessionPolicyView,
+    StartDelayEdit,
 };
 use std::{collections::BTreeMap, num::NonZeroU64};
 use tonic::{Request, Response, Status};
@@ -17,6 +18,53 @@ pub struct InstallationAdapter {
 
 #[tonic::async_trait]
 impl wire::installation_server::Installation for InstallationAdapter {
+    async fn computer_display_settings(
+        &self,
+        request: Request<()>,
+    ) -> Result<Response<wire::ComputerDisplaySettingsView>, Status> {
+        self.context.admit()?;
+        let actor = input::actor(&request)?;
+        let view = self
+            .context
+            .service
+            .admin_computer_display_settings(&actor, input::now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(computer_display_settings(view)))
+    }
+
+    async fn update_computer_display_settings(
+        &self,
+        request: Request<wire::UpdateComputerDisplaySettingsRequest>,
+    ) -> Result<Response<wire::ComputerDisplaySettingsView>, Status> {
+        use wire::update_computer_display_settings_request::StartDelay;
+        self.context.admit()?;
+        let actor = input::actor(&request)?;
+        let update = request.into_inner();
+        let revision = update
+            .expected_revision
+            .filter(|value| *value >= 0)
+            .ok_or_else(|| {
+                Status::invalid_argument("The expected settings revision is required")
+            })?;
+        let edit = match update.start_delay {
+            Some(StartDelay::SetMs(value)) if value > 0 => StartDelayEdit::Set(value),
+            Some(StartDelay::Clear(())) => StartDelayEdit::Clear,
+            _ => {
+                return Err(Status::invalid_argument(
+                    "A positive start delay or clear is required",
+                ));
+            }
+        };
+        let view = self
+            .context
+            .service
+            .update_computer_display_settings(&actor, revision, edit, input::now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(computer_display_settings(view)))
+    }
+
     async fn chat_blob_settings(
         &self,
         request: Request<()>,
@@ -279,6 +327,25 @@ fn session_edit(field: Option<wire::SessionLifetimeEdit>) -> Result<SessionDaysE
         Some(None) => Err(Status::invalid_argument(
             "A lifetime edit requires an action",
         )),
+    }
+}
+
+fn computer_display_settings(
+    value: ComputerDisplaySettingsView,
+) -> wire::ComputerDisplaySettingsView {
+    use wire::computer_display_settings_view::Source;
+    let (source, environment_variable) = match value.source {
+        SettingSource::Unset => (Source::Default, None),
+        SettingSource::Admin => (Source::Admin, None),
+        SettingSource::Environment(name) => (Source::Environment, Some(name.into())),
+    };
+    wire::ComputerDisplaySettingsView {
+        revision: value.revision,
+        start_delay_ms: value.start_delay_ms,
+        source: source as i32,
+        writable: value.writable,
+        environment_variable,
+        saved_at_ms: value.saved_at,
     }
 }
 

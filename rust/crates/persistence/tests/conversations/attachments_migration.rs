@@ -1,4 +1,5 @@
 use super::*;
+use diesel::migration::MigrationSource;
 use diesel::sql_types::{BigInt, Nullable, Text};
 
 #[derive(Debug, PartialEq, Eq, diesel::QueryableByName)]
@@ -30,6 +31,19 @@ macro_rules! assert_ownership {
             $digest,
             ",1,20) FROM computers c JOIN agents a ON a.computer_id=c.id WHERE a.handle='chat-fixture'"
         ))?;
+        // Recreate the preceding release's migration set (46 applied, 45
+        // absent) without discarding its retained mount evidence.
+        let display = $migrations
+            .migrations()?
+            .into_iter()
+            .find(|migration| migration.name().version().to_string() == "00000000000045")
+            .ok_or("Missing start-delay migration")?;
+        connection.revert_migration(display.as_ref())?;
+        assert_eq!(
+            connection.run_pending_migrations($migrations)?,
+            vec![display.name().version().as_owned()],
+            "An already-applied mount migration must not hide a pending start-delay migration"
+        );
         for quarantined in [false, true] {
             if quarantined {
                 connection.batch_execute("UPDATE chat_kubernetes_pinned_mounts SET quarantined=TRUE")?;
@@ -42,6 +56,7 @@ macro_rules! assert_ownership {
         }
         connection.batch_execute("DELETE FROM chat_kubernetes_pinned_mounts")?;
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000046");
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000045");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000044");
         let session_row =
             "SELECT CAST(count(*) AS BIGINT) AS n FROM installation_settings
@@ -59,6 +74,19 @@ macro_rules! assert_ownership {
             "INSERT INTO installation_settings(section,schema_version,revision,public_payload,field_metadata)
              VALUES ('BLOB_STORAGE',1,1,'{}','{}')"
         )?;
+        connection.batch_execute(
+            "INSERT INTO installation_settings(section,schema_version,revision,public_payload,field_metadata)
+             VALUES ('COMPUTER_DISPLAY',1,1,'{\"start_delay_ms\":1500}','{\"start_delay_saved_at\":123}')"
+        )?;
+        assert!(connection.revert_last_migration($migrations).is_err());
+        assert_eq!(diesel::sql_query(
+            "SELECT CAST(count(*) AS BIGINT) AS n FROM installation_settings
+             WHERE section='COMPUTER_DISPLAY' AND revision=1
+                 AND public_payload='{\"start_delay_ms\":1500}' AND field_metadata='{\"start_delay_saved_at\":123}'"
+        ).get_result::<Count>(connection)?.n, 1);
+        connection.batch_execute("DELETE FROM installation_settings WHERE section='COMPUTER_DISPLAY'")?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000045");
+        assert_eq!(diesel::sql_query(session_row).get_result::<Count>(connection)?.n, 1);
         assert!(connection.revert_last_migration($migrations).is_err());
         let count = diesel::sql_query(
             "SELECT CAST(count(*) AS BIGINT) AS n FROM installation_settings WHERE section='BLOB_STORAGE' AND revision=1"
@@ -96,6 +124,7 @@ macro_rules! assert_ownership {
         assert_eq!(text_rows.n, 1);
         connection.run_pending_migrations($migrations)?;
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000046");
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000045");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000044");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000043");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000042");
@@ -119,6 +148,7 @@ macro_rules! assert_ownership {
         )).is_err());
         connection.run_pending_migrations($migrations)?;
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000046");
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000045");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000044");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000043");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000042");

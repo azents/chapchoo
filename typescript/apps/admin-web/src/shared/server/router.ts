@@ -14,6 +14,10 @@ import {
 import { z } from "zod";
 import { authRouter } from "@/shared/server/auth";
 import { blobPatch, blobUpdate, blobView } from "@/shared/server/blobSettings";
+import {
+  computerDisplayPatch,
+  computerDisplayUpdate,
+} from "@/shared/server/computerDisplayInput";
 import { computersRouter } from "@/shared/server/computers";
 import { displayInput, displayPatch } from "@/shared/server/displayInput";
 import { inventoryInput } from "@/shared/server/inventory";
@@ -140,6 +144,36 @@ export const appRouter = router({
                 blobPatch(input),
                 token,
               ),
+            ),
+          ),
+        ),
+      ),
+  }),
+  computerDisplay: router({
+    read: procedure.query(({ ctx }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.installation.computerDisplaySettings.bind(
+              ctx.backend.installation,
+            ),
+            {},
+            token,
+          ),
+        ),
+      ),
+    ),
+    update: procedure
+      .input(computerDisplayUpdate)
+      .mutation(({ ctx, input }) =>
+        attempt(() =>
+          ctx.session.authenticated((token) =>
+            call(
+              ctx.backend.installation.updateComputerDisplaySettings.bind(
+                ctx.backend.installation,
+              ),
+              computerDisplayPatch(input),
+              token,
             ),
           ),
         ),

@@ -107,6 +107,12 @@ lifetime. The web update uses explicit set and clear actions; omitted fields
 remain unchanged. The form follows the Admin display language. A stale edit is
 not replayed against a newer revision; reload before submitting a new edit.
 
+The supplementary Computer display form edits the installation's start-delay
+display threshold in milliseconds. An environment-owned value stays read-only
+with its binding name. A saved writable value can be restored to the default.
+After a stale revision or failed save, editing and restoring remain disabled
+until the administrator successfully reloads the effective setting.
+
 The supplementary Blob form reads and saves the stored settings through the
 Admin API. It identifies fields managed by the deployment and marks fields
 with unknown ownership as read-only rather than guessing whether they can be

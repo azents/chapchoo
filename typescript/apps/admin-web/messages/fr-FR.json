@@ -29,6 +29,15 @@
     "stale": "Les paramètres enregistrés ont changé. Rechargez-les avant d’enregistrer à nouveau.",
     "saveUnknown": "Impossible de confirmer l’enregistrement. Rechargez les paramètres avant de réessayer."
   },
+  "AdminComputerDisplay": {
+    "title": "Affichage de l’ordinateur",
+    "delay": "Signaler un retard de démarrage après (ms)",
+    "save": "Enregistrer",
+    "clear": "Rétablir la valeur par défaut",
+    "reload": "Recharger les paramètres",
+    "saveError": "Impossible d’enregistrer le paramètre. Rechargez les paramètres pour vérifier la valeur actuelle.",
+    "loading": "Chargement des paramètres d’affichage de l’ordinateur…"
+  },
   "AdminSessionLifetimes": {
     "title": "Durée de la session de connexion",
     "validity": "Durée de validité (jours)",

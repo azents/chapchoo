@@ -29,6 +29,15 @@
     "stale": "저장된 설정이 바뀌었습니다. 다시 불러온 뒤 저장하세요.",
     "saveUnknown": "저장 결과를 확인하지 못했습니다. 설정을 다시 불러온 뒤 시도하세요."
   },
+  "AdminComputerDisplay": {
+    "title": "컴퓨터 표시",
+    "delay": "시작 지연 표시 기준 (밀리초)",
+    "save": "저장",
+    "clear": "기본값 복원",
+    "reload": "설정 다시 불러오기",
+    "saveError": "설정을 저장하지 못했습니다. 다시 불러와 현재 값을 확인하세요.",
+    "loading": "컴퓨터 표시 설정을 불러오는 중…"
+  },
   "AdminSessionLifetimes": {
     "title": "로그인 세션 기간",
     "validity": "유효 기간(일)",

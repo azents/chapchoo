@@ -12,10 +12,6 @@ fn invalid_component_policy_is_rejected_before_admission() {
             ..base
         },
         ComputerPolicy {
-            start_delayed_ms: 0,
-            ..base
-        },
-        ComputerPolicy {
             keys: chapchoo_service::ComponentKeyPolicy {
                 overlap_ms: 300_001,
                 ..base.keys

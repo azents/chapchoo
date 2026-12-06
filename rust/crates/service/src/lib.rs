@@ -92,6 +92,7 @@ pub use chapchoo_persistence::{
     ChatPreviewScope, ChatUploadScope, OwnedChatOriginal, PickedUpOriginal,
     QueuedAttachmentPreparation, StagedAttachment, VerifiedAttachmentPickup,
 };
+pub use chapchoo_persistence::{ComputerDisplaySettingsView, StartDelayEdit};
 pub use chapchoo_persistence::{McpAppliedScope, McpExecutionScope, McpPreparationScope};
 pub use chapchoo_persistence::{
     SessionDaysEdit, SessionDaysView, SessionPolicyEdits, SessionPolicyView,
