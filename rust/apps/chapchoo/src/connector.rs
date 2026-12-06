@@ -3,7 +3,6 @@ mod attachment_stages;
 mod authentication;
 mod authentication_sync;
 mod capture_sync;
-#[cfg(target_os = "linux")]
 mod hosted_identity;
 mod models;
 mod operations;
@@ -73,21 +72,27 @@ pub async fn run(
     let workspace = storage.workspace();
     // A deployment-qualified identity implementation is required on both
     // attachment lanes. An unqualified execution keeps its text tools.
-    let identify = hosted_original_identifier(&storage, docker_saved_volume.as_deref())?;
     #[cfg(target_os = "linux")]
-    let original_source = match (identify.as_ref(), docker_saved_volume.as_deref()) {
-        (Some(identify), Some(witness)) => {
+    let original_source = match docker_saved_volume.as_deref() {
+        Some(witness) => {
+            let volume = hosted_identity::SavedVolume::docker(witness)?;
             Some(std::sync::Arc::new(original_reads::OriginalSource {
+                identify: volume.identifier(storage.saved_descriptor()?),
                 directory: storage.attachment_workspace()?,
                 workspace: workspace.clone(),
-                identify: identify.clone(),
-                volume: hosted_identity::parse_witness(witness)?,
+                volume,
             }))
         }
-        _ => None,
+        None => None,
     };
     #[cfg(not(target_os = "linux"))]
-    let original_source = None;
+    let original_source: Option<std::sync::Arc<original_reads::OriginalSource>> = {
+        let _ = docker_saved_volume;
+        None
+    };
+    let identify = original_source
+        .as_ref()
+        .map(|source| source.identify.clone());
     let agent_files = identify
         .clone()
         .map(|identify| server_tools::AgentFiles::new(&storage, identify))
@@ -153,22 +158,6 @@ impl std::error::Error for ConnectorCleanupFailure {
         Some(self.primary.as_ref())
     }
 }
-fn hosted_original_identifier(
-    storage: &chapchoo_harness::NativeStorage,
-    witness: Option<&str>,
-) -> Result<Option<std::sync::Arc<chapchoo_rpc::StagedOriginalIdentifier>>, AppError> {
-    #[cfg(target_os = "linux")]
-    if let Some(witness) = witness {
-        return Ok(Some(hosted_identity::provider_identifier(
-            storage.saved_descriptor()?,
-            hosted_identity::parse_witness(witness)?,
-        )));
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = (storage, witness);
-    Ok(None)
-}
-
 async fn reconnect(
     endpoint_url: &str,
     session_id: String,
