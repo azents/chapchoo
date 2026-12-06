@@ -27,14 +27,17 @@ async fn exercise(held: Held) -> Result<(), TestError> {
     let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
     let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
-    let adapter = S3ChatUploads::new(
+    let runtime = S3UploadRuntime::new(
         store.clone(),
-        loopback_client(format!("http://{}", listener.local_addr()?)),
-        "fixture-bucket".into(),
-        "fixture".into(),
         num::NonZeroUsize::MIN,
         num::NonZeroU64::new(PART_BYTES as u64).ok_or("Invalid fixture ceiling")?,
         Duration::from_secs(20),
+    )?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let adapter = runtime.connect(
+        loopback_client(endpoint.clone()),
+        "fixture-bucket".into(),
+        "fixture".into(),
     )?;
     let upload = tokio::spawn({
         let (adapter, owner, agent_id) = (adapter.clone(), owner.clone(), agent_id.clone());
@@ -77,9 +80,14 @@ async fn exercise(held: Held) -> Result<(), TestError> {
     };
     upload.abort();
     assert!(matches!(upload.await, Err(join) if join.is_cancelled()));
-    assert_eq!(adapter.effects.permits.available_permits(), 0);
+    let next = runtime.connect(
+        loopback_client(endpoint),
+        "fixture-bucket".into(),
+        "fixture".into(),
+    )?;
+    assert!(matches!(next.admit_upload(), Err(S3UploadError::Busy)));
     {
-        let mut drain = std::pin::pin!(adapter.drain_uploads());
+        let mut drain = std::pin::pin!(runtime.drain_uploads());
         tokio::select! {
             biased;
             result = &mut drain => return Err(format!("Premature drain: {result:?}").into()),
@@ -87,7 +95,7 @@ async fn exercise(held: Held) -> Result<(), TestError> {
         }
         // End this waiter without permitting another upload.
     }
-    assert!(matches!(adapter.admit_upload(), Err(S3UploadError::Busy)));
+    assert!(matches!(next.admit_upload(), Err(S3UploadError::Busy)));
     let now = crate::AcceptanceTime::System.now()?;
     store
         .request_lifecycle(
@@ -122,8 +130,8 @@ async fn exercise(held: Held) -> Result<(), TestError> {
         Held::Complete => reply(&mut pending, "200 OK", "x-amz-version-id: late-complete\r\n",
             b"<CompleteMultipartUploadResult><ETag>fixture-complete</ETag></CompleteMultipartUploadResult>").await?,
     }
-    adapter.drain_uploads().await?;
-    assert!(matches!(adapter.admit_upload(), Err(S3UploadError::Busy)));
+    runtime.drain_uploads().await?;
+    assert!(matches!(next.admit_upload(), Err(S3UploadError::Busy)));
     let reopened = Store::connect_sqlite(path, cipher).await?;
     let records = reopened.chat_object_retirements(10).await?;
     assert_eq!(records.len(), 1);

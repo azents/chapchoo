@@ -167,7 +167,15 @@ pub struct S3ChatUploads {
     deadline: Duration,
 }
 
-/// The lifetime of admitted effects is independent of the configured S3 client.
+/// Owns one process's limits and upload shutdown independently of its S3 clients.
+#[derive(Clone)]
+pub struct S3UploadRuntime {
+    metadata: Store,
+    effects: Arc<S3AttachmentEffects>,
+    ceiling: u64,
+    deadline: Duration,
+}
+
 struct S3AttachmentEffects {
     permits: Arc<Semaphore>,
     upload_closed: parking_lot::Mutex<bool>,
@@ -179,6 +187,95 @@ struct S3AttachmentEffects {
 impl fmt::Debug for S3ChatUploads {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("S3ChatUploads")
+    }
+}
+
+impl fmt::Debug for S3UploadRuntime {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("S3UploadRuntime")
+    }
+}
+
+impl S3UploadRuntime {
+    pub fn new(
+        metadata: Store,
+        concurrency: num::NonZeroUsize,
+        ceiling: num::NonZeroU64,
+        deadline: Duration,
+    ) -> Result<Self, S3UploadError> {
+        if deadline.is_zero()
+            || concurrency.get() > Semaphore::MAX_PERMITS
+            || ceiling.get() > (PART_BYTES as u64) * (MAX_PARTS as u64)
+        {
+            return Err(S3UploadError::Configuration);
+        }
+        let upload_capacity =
+            u32::try_from(concurrency.get()).map_err(|_| S3UploadError::Configuration)?;
+        Ok(Self {
+            metadata,
+            effects: Arc::new(S3AttachmentEffects {
+                permits: Arc::new(Semaphore::new(concurrency.get())),
+                upload_closed: parking_lot::Mutex::new(false),
+                upload_cleanup_failed: Arc::new(AtomicBool::new(false)),
+                upload_capacity,
+                raster_permits: Arc::new(Semaphore::new(concurrency.get().min(2))),
+            }),
+            ceiling: ceiling.get(),
+            deadline,
+        })
+    }
+
+    /// The caller must authorize the location and client before handing them
+    /// to the byte adapter. Validation here only checks the namespace format.
+    pub fn connect(
+        &self,
+        s3: Client,
+        bucket: String,
+        prefix: String,
+    ) -> Result<S3ChatUploads, S3UploadError> {
+        if bucket.trim().is_empty()
+            || prefix.len() > 512
+            || (!prefix.is_empty()
+                && prefix.split('/').any(|segment| {
+                    segment.is_empty()
+                        || segment == "."
+                        || segment == ".."
+                        || !segment.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                        })
+                }))
+        {
+            return Err(S3UploadError::Configuration);
+        }
+        Ok(S3ChatUploads {
+            metadata: self.metadata.clone(),
+            s3,
+            bucket,
+            prefix,
+            effects: self.effects.clone(),
+            ceiling: self.ceiling,
+            deadline: self.deadline,
+        })
+    }
+
+    /// Wait for admitted writes across all clients from this runtime.
+    pub async fn drain_uploads(&self) -> Result<(), S3UploadError> {
+        self.effects.drain_uploads().await
+    }
+}
+
+impl S3AttachmentEffects {
+    async fn drain_uploads(&self) -> Result<(), S3UploadError> {
+        *self.upload_closed.lock() = true;
+        let _drained = self
+            .permits
+            .acquire_many(self.upload_capacity)
+            .await
+            .map_err(|_| S3UploadError::Unconfirmed)?;
+        if self.upload_cleanup_failed.load(Ordering::Acquire) {
+            return Err(S3UploadError::Unconfirmed);
+        }
+        Ok(())
     }
 }
 
@@ -199,17 +296,7 @@ impl S3ChatUploads {
     /// capacity, including independently owned write attempts. Losing this
     /// waiter cannot reopen admission or establish provider settlement.
     pub async fn drain_uploads(&self) -> Result<(), S3UploadError> {
-        *self.effects.upload_closed.lock() = true;
-        let _drained = self
-            .effects
-            .permits
-            .acquire_many(self.effects.upload_capacity)
-            .await
-            .map_err(|_| S3UploadError::Unconfirmed)?;
-        if self.effects.upload_cleanup_failed.load(Ordering::Acquire) {
-            return Err(S3UploadError::Unconfirmed);
-        }
-        Ok(())
+        self.effects.drain_uploads().await
     }
 
     pub(super) fn metadata(&self) -> &Store {
@@ -320,40 +407,7 @@ impl S3ChatUploads {
         ceiling: num::NonZeroU64,
         deadline: Duration,
     ) -> Result<Self, S3UploadError> {
-        if bucket.trim().is_empty()
-            || prefix.len() > 512
-            || (!prefix.is_empty()
-                && prefix.split('/').any(|segment| {
-                    segment.is_empty()
-                        || segment == "."
-                        || segment == ".."
-                        || !segment.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
-                        })
-                }))
-            || deadline.is_zero()
-            || concurrency.get() > Semaphore::MAX_PERMITS
-            || ceiling.get() > (PART_BYTES as u64) * (MAX_PARTS as u64)
-        {
-            return Err(S3UploadError::Configuration);
-        }
-        let upload_capacity =
-            u32::try_from(concurrency.get()).map_err(|_| S3UploadError::Configuration)?;
-        Ok(Self {
-            metadata,
-            s3,
-            bucket,
-            prefix,
-            effects: Arc::new(S3AttachmentEffects {
-                permits: Arc::new(Semaphore::new(concurrency.get())),
-                upload_closed: parking_lot::Mutex::new(false),
-                upload_cleanup_failed: Arc::new(AtomicBool::new(false)),
-                upload_capacity,
-                raster_permits: Arc::new(Semaphore::new(concurrency.get().min(2))),
-            }),
-            ceiling: ceiling.get(),
-            deadline,
-        })
+        S3UploadRuntime::new(metadata, concurrency, ceiling, deadline)?.connect(s3, bucket, prefix)
     }
 
     fn storage_key(&self, namespace: ChatObjectNamespace, key: &str) -> String {
