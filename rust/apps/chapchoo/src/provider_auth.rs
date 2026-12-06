@@ -175,7 +175,11 @@ mod tests {
             chapchoo_crypto::RootKey::parse(URL_SAFE.encode([84; 32]))?,
         )?);
         let path = dir.path().join("standalone.sqlite");
-        chapchoo_persistence::prepare_sqlite(&path, &cipher)?;
+        chapchoo_persistence::prepare_sqlite(
+            &path,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let store = chapchoo_persistence::Store::connect_sqlite(path, cipher.clone()).await?;
         let service = Arc::new(chapchoo_service::ComputersService::new(store));
         let control = service.register_control("http://chapchoo.memory").await?;

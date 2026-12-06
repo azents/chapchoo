@@ -138,7 +138,11 @@ fn compact_sqlite_accounts_sessions_and_catalogue_are_repository_owned() -> Resu
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("accounts.sqlite");
     let root = cipher()?;
-    crate::prepare_sqlite(&path, &root)?;
+    crate::prepare_sqlite(
+        &path,
+        &root,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let user_id = tokio::runtime::Runtime::new()?
         .block_on(async { exercise(Store::connect_sqlite(path.clone(), root).await?).await })?;
     let mut connection =
@@ -166,7 +170,11 @@ fn compact_postgres_accounts_sessions_and_catalogue_are_repository_owned() -> Re
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let root = cipher()?;
-        crate::prepare_postgres(&url, &root)?;
+        crate::prepare_postgres(
+            &url,
+            &root,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let user_id = tokio::runtime::Runtime::new()?.block_on(async {
             exercise(Store::connect_postgres(url.clone(), root).await?).await
         })?;

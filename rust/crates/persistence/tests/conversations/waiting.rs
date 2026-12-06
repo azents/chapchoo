@@ -574,7 +574,11 @@ fn sqlite_waiting_fifo_claim_and_wake_authority() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("waiting.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     tokio::runtime::Runtime::new()?.block_on(async {
@@ -603,7 +607,11 @@ fn postgres_waiting_fifo_claim_and_wake_authority() -> Result<(), TestError> {
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         tokio::runtime::Runtime::new()?.block_on(async {
             let store = Store::connect_postgres(url, cipher).await?;
@@ -648,7 +656,11 @@ fn postgres_wake_rechecks_session_after_lifecycle_lock_wait() -> Result<(), Test
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?.block_on(async {
             use diesel_async::{AsyncConnection, SimpleAsyncConnection};
             let store = Store::connect_postgres(url.clone(), cipher).await?;

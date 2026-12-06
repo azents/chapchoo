@@ -162,7 +162,11 @@ async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Resu
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([17; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let store = Store::connect_sqlite(path, cipher).await?;
     let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
     let scope = ChatUploadScope {
@@ -359,7 +363,11 @@ async fn abandon_user_upload(during_readback: bool) -> Result<(), TestError> {
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([30; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
     let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
@@ -429,7 +437,11 @@ async fn late_multipart_create_records_upload_id_without_continuing_after_remova
         let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
             URL_SAFE.encode([29; 32]),
         )?)?);
-        prepare_sqlite(&path, &cipher)?;
+        prepare_sqlite(
+            &path,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
         let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
@@ -555,7 +567,11 @@ async fn late_put_settles_and_reopened_worker_retires_only_the_exact_version()
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([52; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
     let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
 

@@ -377,10 +377,18 @@ fn sqlite_populated_preparation_preserves_credentials_relations_and_native_evide
         &credentials
     );
     drop(connection);
-    crate::prepare_sqlite(&path, &root)?;
+    crate::prepare_sqlite(
+        &path,
+        &root,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     crate::sqlite_ready(&path, &root)?;
     let before = std::fs::read(&path)?;
-    crate::prepare_sqlite(&path, &root)?;
+    crate::prepare_sqlite(
+        &path,
+        &root,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     assert_eq!(std::fs::read(&path)?, before);
     let owned_root = std::sync::Arc::new(cipher()?);
     tokio::runtime::Runtime::new()?.block_on(async {
@@ -402,7 +410,11 @@ fn sqlite_populated_preparation_preserves_credentials_relations_and_native_evide
         .bind::<IdentitySql,_>(extension).execute(&mut connection)?;
     drop(connection);
     let before = std::fs::read(&path)?;
-    crate::prepare_sqlite(&path, &root)?;
+    crate::prepare_sqlite(
+        &path,
+        &root,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     assert_eq!(std::fs::read(&path)?, before);
     crate::sqlite_ready(&path, &root)?;
     Ok(())
@@ -432,7 +444,14 @@ fn sqlite_failed_rewrap_rolls_back_and_allows_explicit_retry() -> Result<(), Tes
     connection.batch_execute("UPDATE provider_registration_credentials SET recovery_ciphertext=zeroblob(59) WHERE provider_id='native-provider'")?;
     drop(connection);
     let before = std::fs::read(&path)?;
-    assert!(crate::prepare_sqlite(&path, &root).is_err());
+    assert!(
+        crate::prepare_sqlite(
+            &path,
+            &root,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        )
+        .is_err()
+    );
     assert_eq!(std::fs::read(&path)?, before);
     let mut connection = diesel::SqliteConnection::establish(raw)?;
     assert_eq!(connection.applied_migrations()?.len(), 8);
@@ -445,7 +464,14 @@ fn sqlite_failed_rewrap_rolls_back_and_allows_explicit_retry() -> Result<(), Tes
     )?;
     drop(connection);
     let before = std::fs::read(&path)?;
-    assert!(crate::prepare_sqlite(&path, &root).is_err());
+    assert!(
+        crate::prepare_sqlite(
+            &path,
+            &root,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        )
+        .is_err()
+    );
     assert_eq!(std::fs::read(&path)?, before);
     let mut connection = diesel::SqliteConnection::establish(raw)?;
     connection.batch_execute("DROP TABLE unexpected_identity_dependency")?;
@@ -455,14 +481,25 @@ fn sqlite_failed_rewrap_rolls_back_and_allows_explicit_retry() -> Result<(), Tes
     )?;
     drop(connection);
     let before = std::fs::read(&path)?;
-    assert!(crate::prepare_sqlite(&path, &root).is_err());
+    assert!(
+        crate::prepare_sqlite(
+            &path,
+            &root,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        )
+        .is_err()
+    );
     assert_eq!(std::fs::read(&path)?, before);
     let mut connection = diesel::SqliteConnection::establish(raw)?;
     assert_eq!(connection.applied_migrations()?.len(), 8);
     assert_eq!(diesel::sql_query("SELECT count(*) AS n FROM sqlite_schema WHERE type='trigger' AND name='unexpected_identity_guard'").get_result::<Count>(&mut connection)?.n,1);
     connection.batch_execute("DROP TRIGGER unexpected_identity_guard")?;
     drop(connection);
-    crate::prepare_sqlite(&path, &root)?;
+    crate::prepare_sqlite(
+        &path,
+        &root,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let mut connection = diesel::SqliteConnection::establish(raw)?;
     verify!(&mut connection, false, &root, &credentials);
     Ok(())
@@ -502,7 +539,14 @@ fn postgres_populated_preparation_preserves_credentials_relations_and_native_evi
         connection.batch_execute("UPDATE provider_registration_credentials SET recovery_ciphertext=decode(repeat('00',59),'hex') WHERE provider_id='native-provider'")?;
         let before = postgres_snapshot!(&mut connection);
         drop(connection);
-        assert!(crate::prepare_postgres(&url, &root).is_err());
+        assert!(
+            crate::prepare_postgres(
+                &url,
+                &root,
+                chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+            )
+            .is_err()
+        );
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         assert_eq!(connection.applied_migrations()?.len(), 8);
         assert_eq!(postgres_snapshot!(&mut connection), before);
@@ -511,9 +555,17 @@ fn postgres_populated_preparation_preserves_credentials_relations_and_native_evi
             .bind::<Binary, _>(original.ciphertext.as_deref().ok_or("Missing original envelope")?)
             .execute(&mut connection)?;
         drop(connection);
-        crate::prepare_postgres(&url, &root)?;
+        crate::prepare_postgres(
+            &url,
+            &root,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         crate::postgres_ready(&url, &root)?;
-        crate::prepare_postgres(&url, &root)?;
+        crate::prepare_postgres(
+            &url,
+            &root,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let owned_root = std::sync::Arc::new(cipher()?);
         tokio::runtime::Runtime::new()?.block_on(async {
             recover_historical_results(
@@ -538,7 +590,11 @@ fn postgres_populated_preparation_preserves_credentials_relations_and_native_evi
             .map(|row| row.id)
             .collect::<Vec<_>>();
         drop(connection);
-        crate::prepare_postgres(&url, &root)?;
+        crate::prepare_postgres(
+            &url,
+            &root,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         assert_eq!(postgres_snapshot!(&mut connection), before);
         assert_eq!(

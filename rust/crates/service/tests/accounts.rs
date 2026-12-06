@@ -57,7 +57,11 @@ fn prepare() -> Result<
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([1; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     Ok((directory, path, cipher, BearerSecret::generate()?))
 }
 

@@ -1,4 +1,5 @@
 use chapchoo_crypto::{CredentialCipher, CryptoError, InstallationKeyCheck};
+use chapchoo_domain::{DisplaySettings, InvalidDisplaySettings};
 use diesel::{
     Connection, RunQueryDsl,
     connection::SimpleConnection,
@@ -311,7 +312,11 @@ macro_rules! verify_display {
 }
 
 /// Synchronous preparation serializes migration, backfill and binding atomically.
-pub fn prepare_sqlite(path: &Path, cipher: &CredentialCipher) -> Result<(), PreparationError> {
+pub fn prepare_sqlite(
+    path: &Path,
+    cipher: &CredentialCipher,
+    display: Result<DisplaySettings, InvalidDisplaySettings>,
+) -> Result<(), PreparationError> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -344,7 +349,6 @@ pub fn prepare_sqlite(path: &Path, cipher: &CredentialCipher) -> Result<(), Prep
     {
         return Err(PreparationError::MissingBinding);
     }
-    let environment = chapchoo_domain::DisplaySettings::from_environment();
     connection.immediate_transaction::<_, PreparationError, _>(|connection| {
         prepare_migrations!(connection, SQLITE_MIGRATIONS, false, cipher);
         if !already_bound {
@@ -362,7 +366,7 @@ pub fn prepare_sqlite(path: &Path, cipher: &CredentialCipher) -> Result<(), Prep
             .bind::<Binary, _>(check.as_bytes().as_slice())
             .execute(connection)?;
         }
-        initialize_display!(connection, false, environment);
+        initialize_display!(connection, false, display);
         crate::profile_catalogue::seed_catalogue!(connection, false);
         crate::profile_catalogue::verify_profiles!(connection, false);
         verify_display!(connection);
@@ -423,7 +427,11 @@ fn pg_binding(connection: &mut Pg, cipher: &CredentialCipher) -> Result<(), Prep
 
 /// One-shot synchronous entrypoint; its supported adapter owns a private runtime.
 /// Async callers must use their bounded blocking boundary rather than nesting it.
-pub fn prepare_postgres(url: &str, cipher: &CredentialCipher) -> Result<(), PreparationError> {
+pub fn prepare_postgres(
+    url: &str,
+    cipher: &CredentialCipher,
+    display: Result<DisplaySettings, InvalidDisplaySettings>,
+) -> Result<(), PreparationError> {
     let mut connection = Pg::establish(url).map_err(PreparationError::Connection)?;
     let locked = diesel::sql_query("SELECT pg_try_advisory_lock($1) AS held")
         .bind::<BigInt, _>(PG_LOCK)
@@ -448,7 +456,6 @@ pub fn prepare_postgres(url: &str, cipher: &CredentialCipher) -> Result<(), Prep
     {
         return Err(PreparationError::MissingBinding);
     }
-    let environment = chapchoo_domain::DisplaySettings::from_environment();
     connection.transaction::<_, PreparationError, _>(|connection| {
         prepare_migrations!(connection, POSTGRES_MIGRATIONS, true, cipher);
         if !already_bound {
@@ -466,7 +473,7 @@ pub fn prepare_postgres(url: &str, cipher: &CredentialCipher) -> Result<(), Prep
             .bind::<Binary, _>(check.as_bytes().as_slice())
             .execute(connection)?;
         }
-        initialize_display!(connection, true, environment);
+        initialize_display!(connection, true, display);
         crate::profile_catalogue::seed_catalogue!(connection, true);
         crate::profile_catalogue::verify_profiles!(connection, true);
         verify_display!(connection);

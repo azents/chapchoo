@@ -291,7 +291,11 @@ fn sqlite_team_provider_deletion_revokes_and_preserves_referenced_identity() -> 
     let cipher = std::sync::Arc::new(chapchoo_crypto::CredentialCipher::new(
         chapchoo_crypto::RootKey::parse(URL_SAFE.encode([1; 32]))?,
     )?);
-    chapchoo_persistence::prepare_sqlite(&path, &cipher)?;
+    chapchoo_persistence::prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let token = BearerSecret::generate()?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
@@ -321,7 +325,11 @@ fn postgres_team_provider_deletion_revokes_and_preserves_referenced_identity() -
         let cipher = std::sync::Arc::new(chapchoo_crypto::CredentialCipher::new(
             chapchoo_crypto::RootKey::parse(URL_SAFE.encode([1; 32]))?,
         )?);
-        chapchoo_persistence::prepare_postgres(&url, &cipher)?;
+        chapchoo_persistence::prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         connection.batch_execute(&team_fixture(&cipher, &token, true)?)?;
         tokio::runtime::Runtime::new()?.block_on(async {

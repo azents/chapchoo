@@ -745,7 +745,11 @@ fn sqlite_goal_projection_and_continuation_admission() -> Result<(), TestError> 
     let root = tempfile::tempdir()?;
     let path = root.path().join("goals.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let rt = tokio::runtime::Runtime::new()?;
     let store = rt.block_on(Store::connect_sqlite(path.clone(), cipher))?;
     let fixture = rt.block_on(fixture(&store))?;
@@ -812,7 +816,11 @@ fn postgres_goal_projection_and_continuation_admission() -> Result<(), TestError
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let rt = tokio::runtime::Runtime::new()?;
         let store = rt.block_on(Store::connect_postgres(url.clone(), cipher))?;
         let fixture = rt.block_on(fixture(&store))?;

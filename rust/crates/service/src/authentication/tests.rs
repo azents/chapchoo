@@ -41,7 +41,11 @@ async fn fixture() -> Result<Fixture, TestError> {
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([31; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let store = Store::connect_sqlite(path, cipher).await?;
     let setup = BearerSecret::generate()?;
     let account = NewAccount {

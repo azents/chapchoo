@@ -572,7 +572,11 @@ fn sqlite_outgoing_queue_lifecycle() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("outgoing.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     connection.batch_execute("CREATE TRIGGER reject_queue_fixture BEFORE INSERT ON conversation_inputs WHEN NEW.request_id='queue-rejected-replacement' BEGIN SELECT RAISE(ABORT,'Injected replacement failure'); END")?;
     let runtime = tokio::runtime::Runtime::new()?;
@@ -599,7 +603,11 @@ fn postgres_outgoing_queue_lifecycle() -> Result<(), TestError> {
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         connection.batch_execute("CREATE FUNCTION reject_queue_fixture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.request_id='queue-rejected-replacement' THEN RAISE EXCEPTION 'Injected replacement failure'; END IF; RETURN NEW; END; $$; CREATE TRIGGER reject_queue_fixture BEFORE INSERT ON conversation_inputs FOR EACH ROW EXECUTE FUNCTION reject_queue_fixture()")?;
         let runtime = tokio::runtime::Runtime::new()?;

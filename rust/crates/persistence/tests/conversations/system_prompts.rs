@@ -546,7 +546,11 @@ fn sqlite_saved_prompts_and_latest_payload() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("instructions.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let runtime = tokio::runtime::Runtime::new()?;
     let store = runtime.block_on(Store::connect_sqlite(path.clone(), cipher))?;
     let f = runtime.block_on(fixture(&store))?;
@@ -573,7 +577,11 @@ fn postgres_saved_prompts_and_latest_payload() -> Result<(), TestError> {
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let runtime = tokio::runtime::Runtime::new()?;
         let store = runtime.block_on(Store::connect_postgres(url.clone(), cipher))?;
         let f = runtime.block_on(fixture(&store))?;

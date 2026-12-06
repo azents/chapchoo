@@ -2476,7 +2476,11 @@ fn sqlite_current_source_execution_and_cleanup() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("execution.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     let owner = BearerSecret::generate()?;
@@ -2501,7 +2505,11 @@ fn postgres_current_source_execution_and_cleanup() -> Result<(), TestError> {
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         let owner = BearerSecret::generate()?;
         let provider = BearerSecret::generate()?;

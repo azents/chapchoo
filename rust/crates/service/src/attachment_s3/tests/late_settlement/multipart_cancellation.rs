@@ -23,7 +23,11 @@ async fn exercise(held: Held) -> Result<(), TestError> {
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([28; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
     let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;

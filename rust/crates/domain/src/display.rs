@@ -67,20 +67,14 @@ impl DisplaySettings {
             region: region.to_owned(),
         })
     }
-    pub fn from_environment() -> Result<Self, InvalidDisplaySettings> {
-        let zone = TimeZone::try_system().map_err(|_| InvalidDisplaySettings)?;
-        let name = zone.iana_name().ok_or(InvalidDisplaySettings)?;
-        let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
-            .iter()
-            .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))
-            .unwrap_or_default();
+    pub fn from_locale(locale: &str, time_zone: &str) -> Result<Self, InvalidDisplaySettings> {
         let (language, region) = match locale.split(['_', '-', '.']).next() {
             Some("ko") => ("ko", "ko-KR"),
             Some("ja") => ("ja", "ja-JP"),
             Some("fr") => ("fr", "fr-FR"),
             _ => ("en", "en-US"),
         };
-        Self::parse(language, name, region)
+        Self::parse(language, time_zone, region)
     }
     pub fn language(&self) -> &str {
         &self.language

@@ -517,7 +517,11 @@ fn sqlite_catalogue_permissions_mutations_and_historical_recovery() -> Result<()
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("external.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let (owner, id) = tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
         exercise(&store).await
@@ -543,7 +547,11 @@ fn postgres_catalogue_permissions_mutations_and_historical_recovery() -> Result<
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let (owner, id) = tokio::runtime::Runtime::new()?.block_on(async {
             let store = Store::connect_postgres(url.clone(), cipher.clone()).await?;
             exercise(&store).await

@@ -706,7 +706,11 @@ fn sqlite_component_credentials_and_directory_preserve_canonical_identity() -> R
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("provider.sqlite");
     let root = cipher()?;
-    crate::prepare_sqlite(&path, &root)?;
+    crate::prepare_sqlite(
+        &path,
+        &root,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?
         .block_on(async { exercise(Store::connect_sqlite(path, root).await?).await })
 }
@@ -730,7 +734,11 @@ fn postgres_component_credentials_and_directory_preserve_canonical_identity()
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let root = cipher()?;
-        crate::prepare_postgres(&url, &root)?;
+        crate::prepare_postgres(
+            &url,
+            &root,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?
             .block_on(async { exercise(Store::connect_postgres(url, root).await?).await })
     })();

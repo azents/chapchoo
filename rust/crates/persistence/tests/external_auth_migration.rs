@@ -151,7 +151,11 @@ fn sqlite_external_auth_schema_preserves_existing_receipts_and_rejects_invalid_s
 -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("auth.sqlite");
-    prepare_sqlite(&path, &cipher()?)?;
+    prepare_sqlite(
+        &path,
+        &cipher()?,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     exercise!(&mut connection, SQLITE_MIGRATIONS, false);
@@ -162,7 +166,11 @@ fn sqlite_external_auth_schema_preserves_existing_receipts_and_rejects_invalid_s
 fn sqlite_external_auth_binary_columns_reject_equal_length_text() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("binary.sqlite");
-    prepare_sqlite(&path, &cipher()?)?;
+    prepare_sqlite(
+        &path,
+        &cipher()?,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     // Disable foreign keys to isolate the column contract from unrelated FK
     // rejection. Each candidate is otherwise valid and passes with BLOB values.
@@ -301,7 +309,11 @@ fn postgres_external_auth_schema_preserves_existing_receipts_and_rejects_invalid
     let separator = if base.contains('?') { '&' } else { '?' };
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
-        prepare_postgres(&url, &cipher()?)?;
+        prepare_postgres(
+            &url,
+            &cipher()?,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let mut scoped = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         exercise!(&mut scoped, POSTGRES_MIGRATIONS, true);
         Ok(())

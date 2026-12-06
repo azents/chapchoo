@@ -365,7 +365,11 @@ async fn native_control_journey_acks_allocations_and_preserves_original_volume_w
             let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
                 URL_SAFE.encode([41; 32]),
             )?)?);
-            prepare_sqlite(&path, &cipher)?;
+            prepare_sqlite(
+                &path,
+                &cipher,
+                chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+            )?;
             let setup = BearerSecret::generate()?;
             let owner = cipher.issue_provider_bootstrap("provider")?;
             let proof = BootstrapProviderPermit::new("provider".into())?.authenticated();

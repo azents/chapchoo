@@ -1043,7 +1043,11 @@ fn sqlite_exercise(native_only_recovery: bool) -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("external_mcp.sqlite");
     let key = cipher()?;
-    prepare_sqlite(&path, &key)?;
+    prepare_sqlite(
+        &path,
+        &key,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(exercise(
         FixtureDatabase::Sqlite(path),
         native_only_recovery,
@@ -1076,7 +1080,11 @@ fn postgres_exercise(native_only_recovery: bool) -> Result<(), TestError> {
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let key = cipher()?;
-        prepare_postgres(&url, &key)?;
+        prepare_postgres(
+            &url,
+            &key,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?.block_on(exercise(
             FixtureDatabase::Postgres(url),
             native_only_recovery,

@@ -66,7 +66,11 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([37; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let setup = BearerSecret::generate()?;
     tokio::runtime::Runtime::new()?.block_on(support::scope(async |fixture| {
         let store = Store::connect_sqlite(path, cipher).await?;

@@ -57,7 +57,7 @@ async fn provider_stream_creates_pod_only_after_acknowledged_original_resource_u
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([39; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(&path, &cipher, chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"))?;
     let setup = BearerSecret::generate()?;
     let owner = cipher.issue_provider_bootstrap("provider")?;
     let proof = BootstrapProviderPermit::new("provider".into())?.authenticated();

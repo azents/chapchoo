@@ -21,7 +21,11 @@ async fn drain_waits_for_later_owned_work_after_an_earlier_worker_fails() -> Res
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([30; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let store = Store::connect_sqlite(path, cipher).await?;
     let service = Arc::new(ComputersService::new(store));
     let admission = Arc::new(AtomicBool::new(true));
@@ -126,7 +130,11 @@ fn delayed_admission_cannot_displace_a_new_provider_or_connector() -> Result<(),
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([29; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path, cipher).await?;
         let service = Arc::new(ComputersService::new(store.clone()));

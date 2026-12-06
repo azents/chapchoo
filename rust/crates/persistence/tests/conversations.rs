@@ -1307,14 +1307,22 @@ fn sqlite_conversation_operations_and_preserving_downgrade_guard() -> Result<(),
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("conversation.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let runtime = tokio::runtime::Runtime::new()?;
     let store = runtime.block_on(Store::connect_sqlite(path.clone(), cipher.clone()))?;
     let fixture = runtime.block_on(fixture(&store))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     preserving_upgrade!(&mut connection, SQLITE_MIGRATIONS);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     assert_eq!(
         runtime
             .block_on(store.agent(&fixture.owner.digest(), &fixture.agent.id, fixture.now))?
@@ -1351,13 +1359,21 @@ fn postgres_conversation_operations_and_preserving_downgrade_guard() -> Result<(
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let runtime = tokio::runtime::Runtime::new()?;
         let store = runtime.block_on(Store::connect_postgres(url.clone(), cipher.clone()))?;
         let fixture = runtime.block_on(fixture(&store))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         preserving_upgrade!(&mut connection, POSTGRES_MIGRATIONS);
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         assert_eq!(
             runtime
                 .block_on(store.agent(&fixture.owner.digest(), &fixture.agent.id, fixture.now))?

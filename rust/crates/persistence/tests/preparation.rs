@@ -28,27 +28,47 @@ fn sqlite_preparation_and_read_only_admission() -> Result<(), Box<dyn Error + Se
         Err(PreparationError::Unprepared)
     ));
     assert!(!path.exists());
-    prepare_sqlite(&path, &original)?;
+    prepare_sqlite(
+        &path,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     sqlite_ready(&path, &original)?;
-    prepare_sqlite(&path, &original)?;
+    prepare_sqlite(
+        &path,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let before = std::fs::read(&path)?;
     assert!(matches!(
         sqlite_ready(&path, &wrong),
         Err(PreparationError::Key(_))
     ));
     assert!(matches!(
-        prepare_sqlite(&path, &wrong),
+        prepare_sqlite(
+            &path,
+            &wrong,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        ),
         Err(PreparationError::Key(_))
     ));
     assert_eq!(std::fs::read(&path)?, before);
     let lock = OpenOptions::new().read(true).write(true).open(&path)?;
     lock.try_lock()?;
     assert!(matches!(
-        prepare_sqlite(&path, &original),
+        prepare_sqlite(
+            &path,
+            &original,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        ),
         Err(PreparationError::Busy)
     ));
     drop(lock);
-    prepare_sqlite(&path, &original)?;
+    prepare_sqlite(
+        &path,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
 
     let mut connection =
         diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
@@ -88,7 +108,11 @@ fn sqlite_preparation_and_read_only_admission() -> Result<(), Box<dyn Error + Se
     );
     connection.batch_execute("DELETE FROM installation_key_binding")?;
     assert!(matches!(
-        prepare_sqlite(&path, &original),
+        prepare_sqlite(
+            &path,
+            &original,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        ),
         Err(PreparationError::MissingBinding)
     ));
     Ok(())
@@ -108,7 +132,11 @@ fn explicit_sqlite_preparation_resumes_before_first_key_binding()
     drop(connection);
     let original = cipher(1)?;
     assert!(sqlite_ready(&path, &original).is_err());
-    prepare_sqlite(&path, &original)?;
+    prepare_sqlite(
+        &path,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     sqlite_ready(&path, &original)?;
     Ok(())
 }
@@ -140,11 +168,23 @@ fn postgres_preparation_in_schema(url: &str) -> Result<(), Box<dyn Error + Send 
         postgres_ready(url, &original),
         Err(PreparationError::Unprepared)
     ));
-    prepare_postgres(url, &original)?;
+    prepare_postgres(
+        url,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     postgres_ready(url, &original)?;
-    prepare_postgres(url, &original)?;
+    prepare_postgres(
+        url,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     assert!(matches!(
-        prepare_postgres(url, &wrong),
+        prepare_postgres(
+            url,
+            &wrong,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        ),
         Err(PreparationError::Key(_))
     ));
     assert!(matches!(
@@ -177,7 +217,11 @@ fn postgres_preparation_in_schema(url: &str) -> Result<(), Box<dyn Error + Send 
     );
     connection.batch_execute("DELETE FROM installation_key_binding")?;
     assert!(matches!(
-        prepare_postgres(url, &original),
+        prepare_postgres(
+            url,
+            &original,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        ),
         Err(PreparationError::MissingBinding)
     ));
     Ok(())

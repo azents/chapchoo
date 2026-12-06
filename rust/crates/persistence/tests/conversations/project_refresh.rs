@@ -768,7 +768,11 @@ fn sqlite_project_refresh_admission() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("project-refresh.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let runtime = tokio::runtime::Runtime::new()?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     let store = runtime.block_on(Store::connect_sqlite(path, cipher))?;
@@ -796,7 +800,11 @@ fn postgres_project_refresh_admission() -> Result<(), TestError> {
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let runtime = tokio::runtime::Runtime::new()?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         let store = runtime.block_on(Store::connect_postgres(url, cipher))?;

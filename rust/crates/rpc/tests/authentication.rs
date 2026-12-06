@@ -71,7 +71,11 @@ fn authentication_rpc_exposes_secret_free_catalogue_recovery_and_explicit_device
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([83; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let setup = BearerSecret::generate()?;
     tokio::runtime::Runtime::new()?.block_on(support::scope(async |fixture| {
         let store = Store::connect_sqlite(path, cipher).await?;

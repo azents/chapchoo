@@ -4,8 +4,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE};
 use chapchoo_crypto::{BearerSecret, CredentialCipher, RootKey};
 use chapchoo_domain::DisplaySettings;
 use chapchoo_persistence::{
-    POSTGRES_MIGRATIONS, SQLITE_MIGRATIONS, postgres_ready, prepare_postgres, prepare_sqlite,
-    sqlite_ready,
+    POSTGRES_MIGRATIONS, PreparationError, SQLITE_MIGRATIONS, postgres_ready, prepare_postgres,
+    prepare_sqlite, sqlite_ready,
 };
 use diesel::{
     Connection, RunQueryDsl,
@@ -82,12 +82,8 @@ fn sqlite_populated_upgrade_is_atomic_and_preserves_default_and_backfill_authori
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("upgrade.sqlite");
     let cipher = cipher()?;
-    let environment = DisplaySettings::from_environment()?;
-    let changed_zone = if environment.time_zone() == "Europe/London" {
-        "Asia/Seoul"
-    } else {
-        "Europe/London"
-    };
+    let environment = DisplaySettings::parse("ko", "Asia/Seoul", "ko-KR")?;
+    let changed_zone = "Europe/London";
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     connection
         .run_next_migration(SQLITE_MIGRATIONS)
@@ -97,7 +93,7 @@ fn sqlite_populated_upgrade_is_atomic_and_preserves_default_and_backfill_authori
         .execute(&mut connection)?;
     connection.batch_execute(LEGACY_USER)?;
     connection.batch_execute("CREATE TRIGGER fail_backfill BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT,'fixture backfill interruption'); END")?;
-    assert!(prepare_sqlite(&path, &cipher).is_err());
+    assert!(prepare_sqlite(&path, &cipher, Ok(environment.clone())).is_err());
     assert_eq!(
         diesel::sql_query(
             "SELECT count(*) AS n FROM __diesel_schema_migrations WHERE version='00000000000002'"
@@ -114,15 +110,29 @@ fn sqlite_populated_upgrade_is_atomic_and_preserves_default_and_backfill_authori
     );
     assert!(sqlite_ready(&path, &cipher).is_err());
     connection.batch_execute("DROP TRIGGER fail_backfill")?;
-    prepare_sqlite(&path, &cipher)?;
+    assert!(matches!(
+        prepare_sqlite(
+            &path,
+            &cipher,
+            DisplaySettings::parse("en", "Not/AZone", "en-US")
+        ),
+        Err(PreparationError::InvalidEnvironment)
+    ));
+    assert!(sqlite_ready(&path, &cipher).is_err());
+    prepare_sqlite(&path, &cipher, Ok(environment.clone()))?;
     assert_upgrade_data!(
         &mut connection,
         &environment,
         changed_zone,
-        prepare_sqlite(&path, &cipher),
+        prepare_sqlite(&path, &cipher, Ok(environment.clone())),
         sqlite_ready(&path, &cipher),
         false
     );
+    prepare_sqlite(
+        &path,
+        &cipher,
+        DisplaySettings::parse("en", "Not/AZone", "en-US"),
+    )?;
     Ok(())
 }
 #[test]
@@ -145,12 +155,8 @@ fn postgres_populated_upgrade_is_atomic_and_preserves_default_and_backfill_autho
 }
 fn postgres_upgrade(url: &str) -> Result<(), TestError> {
     let cipher = cipher()?;
-    let environment = DisplaySettings::from_environment()?;
-    let changed_zone = if environment.time_zone() == "Europe/London" {
-        "Asia/Seoul"
-    } else {
-        "Europe/London"
-    };
+    let environment = DisplaySettings::parse("ko", "Asia/Seoul", "ko-KR")?;
+    let changed_zone = "Europe/London";
     let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(url)?;
     connection
         .run_next_migration(POSTGRES_MIGRATIONS)
@@ -160,7 +166,7 @@ fn postgres_upgrade(url: &str) -> Result<(), TestError> {
         .execute(&mut connection)?;
     connection.batch_execute(LEGACY_USER)?;
     connection.batch_execute("CREATE FUNCTION reject_backfill() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture backfill interruption'; END $$; CREATE TRIGGER fail_backfill BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION reject_backfill()")?;
-    assert!(prepare_postgres(url, &cipher).is_err());
+    assert!(prepare_postgres(url, &cipher, Ok(environment.clone())).is_err());
     assert_eq!(
         diesel::sql_query(
             "SELECT count(*) AS n FROM __diesel_schema_migrations WHERE version='00000000000002'"
@@ -180,14 +186,28 @@ fn postgres_upgrade(url: &str) -> Result<(), TestError> {
     assert!(postgres_ready(url, &cipher).is_err());
     connection
         .batch_execute("DROP TRIGGER fail_backfill ON users; DROP FUNCTION reject_backfill()")?;
-    prepare_postgres(url, &cipher)?;
+    assert!(matches!(
+        prepare_postgres(
+            url,
+            &cipher,
+            DisplaySettings::parse("en", "Not/AZone", "en-US")
+        ),
+        Err(PreparationError::InvalidEnvironment)
+    ));
+    assert!(postgres_ready(url, &cipher).is_err());
+    prepare_postgres(url, &cipher, Ok(environment.clone()))?;
     assert_upgrade_data!(
         &mut connection,
         &environment,
         changed_zone,
-        prepare_postgres(url, &cipher),
+        prepare_postgres(url, &cipher, Ok(environment.clone())),
         postgres_ready(url, &cipher),
         true
     );
+    prepare_postgres(
+        url,
+        &cipher,
+        DisplaySettings::parse("en", "Not/AZone", "en-US"),
+    )?;
     Ok(())
 }

@@ -440,7 +440,11 @@ fn sqlite_private_team_agents_and_departure_cleanup() -> Result<(), TestError> {
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     legacy::sqlite(&mut connection, &cipher)?;
     connection.batch_execute(&seed(&cipher, &users, &provider, false)?)?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         exercise(
             Store::connect_sqlite(path, cipher).await?,
@@ -490,7 +494,11 @@ fn postgres_in_schema(url: &str) -> Result<(), TestError> {
     let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(url)?;
     legacy::postgres(&mut connection, &cipher)?;
     connection.batch_execute(&seed(&cipher, &users, &provider, true)?)?;
-    prepare_postgres(url, &cipher)?;
+    prepare_postgres(
+        url,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         exercise(
             Store::connect_postgres(url.into(), cipher).await?,

@@ -12,7 +12,11 @@ fn generated_connection_admission_context_cannot_steal_a_winner() -> Result<(), 
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([8; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path, cipher).await?;
         let policy = chapchoo_service::ComputerPolicy {
@@ -141,7 +145,11 @@ fn bootstrap_exchange_recovers_exact_result_and_preserves_connector_policy() -> 
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([7; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path, cipher).await?;
         let app = ComputersService::new(store.clone());

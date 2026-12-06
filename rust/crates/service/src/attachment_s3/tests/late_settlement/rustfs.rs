@@ -287,7 +287,11 @@ async fn exercise(s3: Client) -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("rustfs.sqlite");
     let cipher = fixture_cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
     let (owner, agent_id, conversation_id) = seed_conversation(&store).await?;
     let scope = ChatUploadScope {

@@ -902,7 +902,11 @@ fn sqlite_device_steps_fence_concurrency_cancellation_reauth_and_uncertainty()
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("device.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let (owner, id, reauthenticated) = tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
         exercise_device(&store).await
@@ -943,7 +947,11 @@ fn postgres_device_steps_fence_concurrency_cancellation_reauth_and_uncertainty()
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let (owner, id, reauthenticated) = tokio::runtime::Runtime::new()?.block_on(async {
             let store = Store::connect_postgres(url.clone(), cipher.clone()).await?;
             exercise_device(&store).await
