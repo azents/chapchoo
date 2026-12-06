@@ -23,7 +23,11 @@ fn accounts_read_current_saved_lifetimes_without_lifting_existing_absolute_caps(
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([1; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path, cipher).await?;
         let proof = BearerSecret::generate()?;

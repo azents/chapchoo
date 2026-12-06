@@ -29,7 +29,12 @@ class CiStructureTests(unittest.TestCase):
 
     def test_rust_and_frontend_checks_have_one_ci_owner(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yaml").read_text()
-        self.assertEqual(workflow.count("run: bash scripts/check-rust.sh"), 1)
+        self.assertEqual(
+            workflow.count("run: bash scripts/check-rust.sh --ci-checks\n"), 1
+        )
+        self.assertEqual(
+            workflow.count("run: bash scripts/check-rust.sh --docs-only\n"), 1
+        )
         self.assertIn("SKIP: rust-quality,ts-format,ts-lint,ts-typecheck", workflow)
         self.assertIn(
             "pnpm run format:check && pnpm run lint && pnpm run typecheck", workflow
@@ -60,12 +65,26 @@ class CiStructureTests(unittest.TestCase):
         )
         install = "uses: dtolnay/rust-toolchain@"
         cache = "uses: Swatinem/rust-cache@"
-        check = "run: bash scripts/check-rust.sh"
+        check = "run: bash scripts/check-rust.sh --ci-checks"
         self.assertEqual(workflow.count(isolation), 1)
         offsets = [rust_job.index(step) for step in (isolation, install, cache, check)]
         self.assertEqual(offsets, sorted(offsets))
         self.assertIn("env-vars: ImageOS", rust_job)
         self.assertNotIn("add-rust-environment-hash-key: false", rust_job)
+
+    def test_rust_docs_remain_mandatory_in_the_parallel_repository_job(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yaml").read_text()
+        repository_job = workflow.split("  repository-checks:", 1)[1].split(
+            "  frontend-quality:", 1
+        )[0]
+        hooks = "run: uvx pre-commit run --all-files"
+        docs_step = "- run: bash scripts/check-rust.sh --docs-only"
+        self.assertIn(f"\n      {docs_step}\n", repository_job)
+        self.assertLess(repository_job.index(hooks), repository_job.index(docs_step))
+        self.assertNotIn("continue-on-error:", repository_job)
+        self.assertIn("timeout-minutes: 15", repository_job)
+        rust_job = workflow.split("  rust:", 1)[1].split("  repository-checks:", 1)[0]
+        self.assertIn("timeout-minutes: 15", rust_job)
 
     def test_native_build_exports_outputs_to_one_downstream_browser_gate(self) -> None:
         workflow = (ROOT / ".github/workflows/linux-package.yaml").read_text()

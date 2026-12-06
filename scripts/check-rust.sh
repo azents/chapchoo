@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+mode="${1:-all}"
+if (( $# > 1 )) || [[ "$mode" != all && "$mode" != --ci-checks && "$mode" != --docs-only ]]; then
+  printf 'Usage: %s [--ci-checks | --docs-only]\n' "$0" >&2
+  exit 2
+fi
 cd "$(dirname "$0")/../rust"
 source ../scripts/rust-check-env.sh
 expected="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
@@ -8,10 +13,19 @@ if [[ "$actual" != "$expected" ]]; then
   printf 'Rust toolchain mismatch: expected %s, found %s\n' "$expected" "$actual" >&2
   exit 1
 fi
+check_docs() {
+  RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" cargo doc --locked --workspace --no-deps --document-private-items
+}
+if [[ "$mode" == --docs-only ]]; then
+  check_docs
+  exit 0
+fi
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --timings -- -D warnings
 python3 ../scripts/tests/test_rust_tooling.py
-RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" cargo doc --locked --workspace --no-deps --document-private-items
+if [[ "$mode" == all ]]; then
+  check_docs
+fi
 python3 ../scripts/run-rust-tests.py
 cargo metadata --locked --format-version 1 --no-deps | python3 -c '
 import json, sys
