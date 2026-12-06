@@ -1,7 +1,7 @@
 import type { StorybookConfig } from "@storybook/nextjs-vite";
 
 const config: StorybookConfig = {
-  staticDirs: ["../public"],
+  staticDirs: [{ from: "../public", to: "/" }],
   // Storybook owns the static copy; the Vite build runs alongside it.
   viteFinal: (config) => ({ ...config, publicDir: false }),
   stories: [

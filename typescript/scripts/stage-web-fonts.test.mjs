@@ -71,6 +71,11 @@ test("both web distributions preserve selected asset bytes and publish the defau
     );
     const configRoot = new URL(`../apps/${app}/.storybook/`, import.meta.url);
     const { default: config } = await import(new URL("main.ts", configRoot));
+    const vite = await config.viteFinal(
+      { publicDir: "public" },
+      { configType: "PRODUCTION" },
+    );
+    assert.equal(vite.publicDir, false, "Only Storybook copies public assets");
     const mappings = config.staticDirs;
     for (const left of mappings) {
       for (const right of mappings) {
