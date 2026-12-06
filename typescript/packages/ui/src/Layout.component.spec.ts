@@ -23,6 +23,7 @@ test("balanced geometry responds to width without changing typesetting", async (
   await expect(sidebar).toHaveCSS("width", "224px");
   await expect(row).toHaveCSS("min-height", "40px");
   await expect(reading).toHaveCSS("font-size", fontSize);
+  await expect(reading).toHaveCSS("padding-top", "6px");
   await row.focus();
   await expect(row).toBeFocused();
   await page.setViewportSize({ width: 1023, height: 900 });
