@@ -2,10 +2,14 @@
 
 ## Rust backend
 
-The account/team implementation is being delivered in phases. The workspace now
-contains domain/crypto, both-engine persistence, application services, generated
-RPC and a foreground backend/operator executable. Install the pinned toolchain
-and run its integrated checks:
+The Rust workspace contains domain and crypto crates, SQLite/PostgreSQL
+persistence, application services, generated RPC, Agent execution components and
+the backend/operator executable. Build, run and check the backend on Linux. Its
+harness uses Linux-specific filesystem operations. On macOS, use
+[the Docker-based Linux builds](#installed-linux-and-deployment-validation) for
+the backend. The web development servers run on the host.
+
+On Linux, install the pinned toolchain and run its integrated checks:
 
 ```sh
 rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
@@ -231,7 +235,7 @@ configuration. `grant-admin` acts directly on an existing account using local
 database/key authority; it is not a remote RPC.
 
 `CHAPCHOO_GENERAL_WEB_URL` controls issued link destinations (default
-`http://localhost:3000`). HTTP accepts loopback hosts only; remote URLs require
+`http://localhost:3003`). HTTP accepts loopback hosts only. Remote URLs require
 HTTPS. The independent Node web applications below serve the product screens.
 Optional `CHAPCHOO_SESSION_VALIDITY_DAYS` defaults to 180; optional
 `CHAPCHOO_SESSION_ABSOLUTE_DAYS` imposes a positive absolute lifetime cap.
@@ -327,7 +331,8 @@ upstream snapshot.
 
 ```sh
 pnpm install --frozen-lockfile
-CHAPCHOO_BACKEND_URL=http://127.0.0.1:50051 pnpm run dev --filter=@chapchoo/web
+CHAPCHOO_BACKEND_URL=http://127.0.0.1:50051 \
+  pnpm run dev --filter=@chapchoo/web --filter=@chapchoo/admin-web
 pnpm run format:check
 pnpm run lint
 pnpm run typecheck
@@ -358,21 +363,22 @@ deployment configuration is read only by running listeners. Development passes o
 the explicit public URL, listener and backend client settings to app commands.
 This does not pass database/root/bootstrap credentials into a web process.
 
-General uses port 3003 and Storybook 6006; Admin uses 3004 and Storybook 6007:
+General uses port 3003 and Admin uses port 3004. The combined development
+command above assumes that port 50051 serves both Client and Admin. Storybook
+uses port 6006 for General and 6007 for Admin.
 
 ```sh
 pnpm run storybook --filter=@chapchoo/web
-pnpm run dev --filter=@chapchoo/admin-web
 ```
 
 General renders account/password and personal/team journeys. Admin renders
 initial administrator setup, administrator login, and signup/reset link management.
 Both use `@chapchoo/ui` for the selected shared theme and controls, and
 app-owned tRPC adapters backed by `@chapchoo/web-core` and generated Node gRPC.
-Supported locales match the
-upstream web app: `en-US`, `ko-KR`, `ja-JP`, and `fr-FR`. Locale selection uses the
-`locale` cookie, then Accept-Language, then English; no locale URL segments.
-There is no account-preference lookup in the UI.
+Both apps support `en-US`, `ko-KR`, `ja-JP`, and `fr-FR` without locale URL
+segments. Signed-in rendering uses saved account display preferences. Visitors
+use explicit display choices, then browser-derived values, then installation
+defaults. See [display settings](docs/chapchoo/spec/domain/display-settings.md).
 Storybook renders the same theme and translation providers with static fixtures.
 
 ### Independent design references
@@ -395,8 +401,8 @@ Each app reads configuration only through `src/config/index.ts`.
 `http://localhost:3003` and `http://localhost:3004`). One deployment-neutral build
 can run at root or a different mount without rebuilding. `CHAPCHOO_WEB_HOST` defaults to `127.0.0.1`; local HTTP requires a
 loopback public host and listener. Remote public URLs require HTTPS.
-`CHAPCHOO_BACKEND_URL` selects the corresponding general/Admin endpoint (defaults:
-`http://127.0.0.1:50051` and `http://127.0.0.1:50052`). HTTPS backend calls use
+`CHAPCHOO_BACKEND_URL` is required in each app and selects its corresponding
+Client or Admin backend listener. HTTPS backend calls use
 normal CA/hostname verification. Node apps never receive the installation key,
 database URL or setup proof through their ordinary configuration.
 
