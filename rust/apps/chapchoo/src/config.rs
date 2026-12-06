@@ -754,6 +754,7 @@ impl BackendConfig {
 pub struct ApplicationConfig {
     pub accounts: chapchoo_service::AccountsConfig,
     pub session_overrides: SessionPolicyOverrides,
+    pub blob_overrides: Arc<chapchoo_persistence::BlobOverrides>,
     pub password_capacity: usize,
     pub mail: Option<MailConfig>,
     pub provider_bootstrap: chapchoo_rpc::ProviderBootstrapConfig,
@@ -885,6 +886,9 @@ impl ApplicationConfig {
                 session_policy: SessionPolicy::default(),
             },
             session_overrides: session_overrides(optional)?,
+            blob_overrides: Arc::new(chapchoo_persistence::BlobOverrides::capture(|name| {
+                env::var_os(name)
+            })),
             password_capacity,
             mail,
             provider_bootstrap,

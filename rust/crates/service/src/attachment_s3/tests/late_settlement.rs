@@ -478,7 +478,7 @@ async fn late_multipart_create_records_upload_id_without_continuing_after_remova
         if cancel_waiter {
             upload.abort();
         }
-        assert_eq!(adapter.permits.available_permits(), 0);
+        assert_eq!(adapter.effects.permits.available_permits(), 0);
 
         let now = crate::AcceptanceTime::System.now()?;
         store
@@ -522,7 +522,7 @@ async fn late_multipart_create_records_upload_id_without_continuing_after_remova
             ));
         }
         // Capacity returns only after the detached observer finishes the DB write.
-        let permit = timeout(Duration::from_secs(5), adapter.permits.acquire()).await??;
+        let permit = timeout(Duration::from_secs(5), adapter.effects.permits.acquire()).await??;
         drop(permit);
         let reopened = Store::connect_sqlite(path, cipher).await?;
         let records = reopened.chat_object_retirements(10).await?;
@@ -615,7 +615,7 @@ async fn late_put_settles_and_reopened_worker_retires_only_the_exact_version()
         .ok_or("Expected privately generated pending key")?;
     upload.abort();
     assert!(matches!(upload.await, Err(error) if error.is_cancelled()));
-    assert_eq!(adapter.permits.available_permits(), 0);
+    assert_eq!(adapter.effects.permits.available_permits(), 0);
 
     let now = crate::AcceptanceTime::System.now()?;
     store
@@ -646,7 +646,7 @@ async fn late_put_settles_and_reopened_worker_retires_only_the_exact_version()
         .map_err(|()| "Provider response was abandoned")?;
     let listener = timeout(Duration::from_secs(5), server).await???;
     // Capacity is returned only after the actual task has recorded its result.
-    let _permit = timeout(Duration::from_secs(5), adapter.permits.acquire()).await??;
+    let _permit = timeout(Duration::from_secs(5), adapter.effects.permits.acquire()).await??;
     let reopened = Store::connect_sqlite(path, cipher).await?;
     let retirements = reopened.chat_object_retirements(10).await?;
     assert!(matches!(retirements.as_slice(), [record] if

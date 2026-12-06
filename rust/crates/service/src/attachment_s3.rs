@@ -162,13 +162,18 @@ pub struct S3ChatUploads {
     s3: Client,
     bucket: String,
     prefix: String,
+    effects: Arc<S3AttachmentEffects>,
+    ceiling: u64,
+    deadline: Duration,
+}
+
+/// The lifetime of admitted effects is independent of the configured S3 client.
+struct S3AttachmentEffects {
     permits: Arc<Semaphore>,
-    upload_closed: Arc<parking_lot::Mutex<bool>>,
+    upload_closed: parking_lot::Mutex<bool>,
     upload_cleanup_failed: Arc<AtomicBool>,
     upload_capacity: u32,
     raster_permits: Arc<Semaphore>,
-    ceiling: u64,
-    deadline: Duration,
 }
 
 impl fmt::Debug for S3ChatUploads {
@@ -179,11 +184,12 @@ impl fmt::Debug for S3ChatUploads {
 
 impl S3ChatUploads {
     fn admit_upload(&self) -> Result<OwnedSemaphorePermit, S3UploadError> {
-        let closed = self.upload_closed.lock();
+        let closed = self.effects.upload_closed.lock();
         if *closed {
             return Err(S3UploadError::Busy);
         }
-        self.permits
+        self.effects
+            .permits
             .clone()
             .try_acquire_owned()
             .map_err(|_| S3UploadError::Busy)
@@ -193,13 +199,14 @@ impl S3ChatUploads {
     /// capacity, including independently owned write attempts. Losing this
     /// waiter cannot reopen admission or establish provider settlement.
     pub async fn drain_uploads(&self) -> Result<(), S3UploadError> {
-        *self.upload_closed.lock() = true;
+        *self.effects.upload_closed.lock() = true;
         let _drained = self
+            .effects
             .permits
-            .acquire_many(self.upload_capacity)
+            .acquire_many(self.effects.upload_capacity)
             .await
             .map_err(|_| S3UploadError::Unconfirmed)?;
-        if self.upload_cleanup_failed.load(Ordering::Acquire) {
+        if self.effects.upload_cleanup_failed.load(Ordering::Acquire) {
             return Err(S3UploadError::Unconfirmed);
         }
         Ok(())
@@ -337,11 +344,13 @@ impl S3ChatUploads {
             s3,
             bucket,
             prefix,
-            permits: Arc::new(Semaphore::new(concurrency.get())),
-            upload_closed: Arc::new(parking_lot::Mutex::new(false)),
-            upload_cleanup_failed: Arc::new(AtomicBool::new(false)),
-            upload_capacity,
-            raster_permits: Arc::new(Semaphore::new(concurrency.get().min(2))),
+            effects: Arc::new(S3AttachmentEffects {
+                permits: Arc::new(Semaphore::new(concurrency.get())),
+                upload_closed: parking_lot::Mutex::new(false),
+                upload_cleanup_failed: Arc::new(AtomicBool::new(false)),
+                upload_capacity,
+                raster_permits: Arc::new(Semaphore::new(concurrency.get().min(2))),
+            }),
             ceiling: ceiling.get(),
             deadline,
         })
@@ -727,7 +736,7 @@ impl S3ChatUploads {
     ) -> Result<SettledPendingWrite, S3UploadError> {
         let metadata = self.metadata.clone();
         let limit = self.deadline;
-        let cleanup_failed = self.upload_cleanup_failed.clone();
+        let cleanup_failed = self.effects.upload_cleanup_failed.clone();
         // Dropping the upload waiter does not withdraw an issued mutation.
         // If nobody receives its positive result, the guard abandons only
         // the same unfinished DB owner. It cannot issue another S3 action.

@@ -77,7 +77,7 @@ async fn exercise(held: Held) -> Result<(), TestError> {
     };
     upload.abort();
     assert!(matches!(upload.await, Err(join) if join.is_cancelled()));
-    assert_eq!(adapter.permits.available_permits(), 0);
+    assert_eq!(adapter.effects.permits.available_permits(), 0);
     {
         let mut drain = std::pin::pin!(adapter.drain_uploads());
         tokio::select! {

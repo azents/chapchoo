@@ -137,8 +137,8 @@ impl AccountsService {
         self
     }
 
-    pub fn with_chat_blob_overrides(mut self, overrides: BlobOverrides) -> Self {
-        self.blob_overrides = Arc::new(overrides);
+    pub fn with_chat_blob_overrides(mut self, overrides: impl Into<Arc<BlobOverrides>>) -> Self {
+        self.blob_overrides = overrides.into();
         self
     }
 
