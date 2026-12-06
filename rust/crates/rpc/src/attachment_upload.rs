@@ -9,8 +9,8 @@ use chapchoo_protocol::conversations::{
     chat_upload_frame::Part,
 };
 use chapchoo_service::{
-    AttachmentByteStore, AttachmentUploadError, ChatPreviewScope, ChatUploadScope,
-    ConversationMessageScope, FilesystemUploadError, S3ChatUploads, S3UploadError,
+    AttachmentByteStore, AttachmentConnection, AttachmentUploadError, ChatPreviewScope,
+    ChatUploadScope, ConversationMessageScope, FilesystemUploadError, S3ChatUploads, S3UploadError,
 };
 use prost::bytes::Bytes;
 use std::{
@@ -31,25 +31,27 @@ use tonic::{Request, Response, Status, Streaming};
 
 const MAX_MESSAGE: usize = 64 * 1024;
 const MAX_CONTENT: usize = 32 * 1024;
+const AVAILABILITY_BUDGET: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone)]
 pub struct ChatAttachmentUploadServices {
-    bytes: AttachmentByteStore,
+    storage: AttachmentConnection,
     admission: Arc<AtomicBool>,
     sessions: Arc<Semaphore>,
     deadline: Duration,
     originals: Option<crate::attachment_original::OriginalReader>,
-    hosted: Option<(bool, Arc<chapchoo_service::ComputersService>)>,
+    hosted: Option<Arc<chapchoo_service::ComputersService>>,
 }
+
 impl ChatAttachmentUploadServices {
     pub fn new(
-        bytes: AttachmentByteStore,
+        storage: impl Into<AttachmentConnection>,
         admission: Arc<AtomicBool>,
         sessions: NonZeroUsize,
         deadline: Duration,
     ) -> Self {
         Self {
-            bytes,
+            storage: storage.into(),
             admission,
             sessions: Arc::new(Semaphore::new(sessions.get())),
             deadline,
@@ -57,27 +59,41 @@ impl ChatAttachmentUploadServices {
             hosted: None,
         }
     }
+
     pub fn with_hosted_admission(
         mut self,
-        enabled: bool,
         computers: Arc<chapchoo_service::ComputersService>,
     ) -> Self {
-        self.hosted = Some((enabled, computers));
+        self.hosted = Some(computers);
         self
     }
     pub(crate) async fn upload_available(
         &self,
         actor: &chapchoo_service::SecretDigest,
         agent_id: &str,
+    ) -> bool {
+        timeout(
+            AVAILABILITY_BUDGET,
+            self.check_upload_available(actor, agent_id),
+        )
+        .await
+        .is_ok_and(|available| available.unwrap_or(false))
+    }
+
+    async fn check_upload_available(
+        &self,
+        actor: &chapchoo_service::SecretDigest,
+        agent_id: &str,
     ) -> Result<bool, Status> {
-        match &self.hosted {
-            Some((true, service)) => service
+        if let Some(service) = &self.hosted
+            && !service
                 .hosted_chat_attachment_target(actor, agent_id)
                 .await
-                .map_err(status),
-            Some((false, _)) => Ok(false),
-            None => Ok(true),
+                .map_err(status)?
+        {
+            return Ok(false);
         }
+        Ok(self.storage.admission_available().await)
     }
     pub fn with_originals(
         mut self,
@@ -124,27 +140,28 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
         let scope = query
             .scope
             .ok_or_else(|| Status::invalid_argument("Message scope is required"))?;
-        let AttachmentByteStore::S3(store) = &self.bytes else {
-            return Err(Status::unimplemented("Preview storage is unavailable"));
-        };
         let _permit = self
             .sessions
             .try_acquire()
             .map_err(|_| Status::resource_exhausted("Attachment reader is busy"))?;
+        let preview = ChatPreviewScope {
+            conversation: ConversationMessageScope {
+                agent_id: &scope.agent_id,
+                conversation_id: &scope.conversation_id,
+            },
+            attachment_id: &query.attachment_id,
+            message_id: query.message_id.as_deref(),
+            input_id: query.input_id.as_deref(),
+        };
+        if matches!(
+            &self.storage,
+            AttachmentConnection::Fixed(AttachmentByteStore::Filesystem(_))
+        ) {
+            return Err(Status::unimplemented("Preview storage is unavailable"));
+        }
         let png = timeout(
             self.deadline,
-            store.read_preview(
-                &credential,
-                &ChatPreviewScope {
-                    conversation: ConversationMessageScope {
-                        agent_id: &scope.agent_id,
-                        conversation_id: &scope.conversation_id,
-                    },
-                    attachment_id: &query.attachment_id,
-                    message_id: query.message_id.as_deref(),
-                    input_id: query.input_id.as_deref(),
-                },
-            ),
+            self.storage.read_preview(&credential, &preview),
         )
         .await
         .map_err(|_| Status::deadline_exceeded("Preview read timed out"))?;
@@ -184,13 +201,16 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
             if !self.admission.load(Ordering::Acquire) {
                 return Err(Status::unavailable("Client admission is closed"));
             }
-            if !self.upload_available(&credential, &header.agent_id).await? {
+            if !self
+                .check_upload_available(&credential, &header.agent_id)
+                .await?
+            {
                 return Err(Status::failed_precondition(
                     "New attachments are unavailable for this Computer",
                 ));
             }
             let conversation_id = if header.conversation_id.is_empty() {
-                let Some((true, computers)) = &self.hosted else {
+                let Some(computers) = &self.hosted else {
                     return Err(Status::invalid_argument("Conversation scope is required"));
                 };
                 computers
@@ -206,7 +226,7 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
             };
             let body = StreamReader::new(UploadFrames::new(stream));
             let result = self
-                .bytes
+                .storage
                 .upload(
                     &credential,
                     &scope,

@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     AttachmentByteStore, ConversationDeliveryTarget, ConversationMessageScope, DomainReason,
+    S3ConnectionSource,
 };
 use chapchoo_persistence::{
     AgentAttachmentFile, AttachmentPublicationScope, ConversationMessageReceipt,
@@ -97,8 +98,14 @@ struct PreviewWrite {
 
 #[derive(Clone)]
 pub(super) struct Publication {
-    pub(super) bytes: AttachmentByteStore,
+    pub(super) storage: PublicationStorage,
     pub(super) preview_ceiling: NonZeroU64,
+}
+
+#[derive(Clone)]
+pub(super) enum PublicationStorage {
+    Fixed(AttachmentByteStore),
+    Hosted(S3ConnectionSource),
 }
 
 pub(super) struct Work {
@@ -168,7 +175,11 @@ impl Work {
         Ok(self
             .publication
             .store()
-            .check_attachment_publication_scope(&caller.source(), &self.launch.scope(caller))
+            .check_attachment_publication_scope_for_storage(
+                &caller.source(),
+                &self.launch.scope(caller),
+                matches!(self.publication.storage, PublicationStorage::Hosted(_)),
+            )
             .await?)
     }
 
@@ -184,15 +195,38 @@ impl Work {
         }
         let caller = &request.scope;
         let store = self.publication.store();
-        let prepared = store
-            .reserve_agent_attachment_send(
-                &caller.source(),
-                self.launch.scope(caller),
-                action,
-                std::mem::take(&mut self.files),
-            )
-            .await?;
-        let result = self.await_commit(caller, &prepared, cancellation).await;
+        let files = std::mem::take(&mut self.files);
+        let route = caller.source();
+        let scope = self.launch.scope(caller);
+        let (prepared, bytes) = match &self.publication.storage {
+            PublicationStorage::Fixed(bytes) => (
+                store
+                    .reserve_agent_attachment_send(&route, scope, action, files)
+                    .await?,
+                bytes.clone(),
+            ),
+            PublicationStorage::Hosted(source) => {
+                self.authorize(caller).await?;
+                let storage = tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => return Err(closed()),
+                    storage = source.resolve() => storage.map_err(ServiceError::infrastructure)?,
+                };
+                if cancellation.is_cancelled() {
+                    return Err(closed());
+                }
+                let admission = storage.blob_admission().ok_or_else(closed)?;
+                let prepared = store
+                    .reserve_checked_agent_attachment_send(
+                        &route, scope, action, files, &admission, true,
+                    )
+                    .await?;
+                (prepared, AttachmentByteStore::S3(storage))
+            }
+        };
+        let result = self
+            .await_commit(caller, &prepared, &bytes, cancellation)
+            .await;
         match result {
             Ok(receipt) => backend::send_result(Some(receipt)),
             Err(primary) => {
@@ -218,6 +252,7 @@ impl Work {
         &mut self,
         caller: &ServerToolScope,
         prepared: &PreparedAgentAttachmentSend,
+        bytes: &AttachmentByteStore,
         cancellation: ToolCancellation,
     ) -> Result<ConversationMessageReceipt, ServiceError> {
         let mut previews_open = true;
@@ -238,7 +273,7 @@ impl Work {
                 }
                 write = self.previews.recv(), if previews_open => {
                     if let Some(write) = write {
-                        self.publication.write(prepared, write, &cancellation).await;
+                        self.publication.write(bytes, prepared, write, &cancellation).await;
                     } else {
                         previews_open = false;
                     }
@@ -258,13 +293,15 @@ struct CleanupFailure {
 
 impl Publication {
     fn store(&self) -> &Store {
-        match &self.bytes {
-            AttachmentByteStore::Filesystem(store) => store.metadata(),
-            AttachmentByteStore::S3(store) => store.metadata(),
+        match &self.storage {
+            PublicationStorage::Fixed(AttachmentByteStore::Filesystem(store)) => store.metadata(),
+            PublicationStorage::Fixed(AttachmentByteStore::S3(store)) => store.metadata(),
+            PublicationStorage::Hosted(source) => source.metadata(),
         }
     }
     async fn write(
         &self,
+        bytes: &AttachmentByteStore,
         prepared: &PreparedAgentAttachmentSend,
         write: PreviewWrite,
         stop: &ToolCancellation,
@@ -285,7 +322,7 @@ impl Publication {
             if stop.is_cancelled() {
                 return Err(closed());
             }
-            match &self.bytes {
+            match bytes {
                 AttachmentByteStore::Filesystem(store) => store
                     .write_agent_preview(
                         &source,

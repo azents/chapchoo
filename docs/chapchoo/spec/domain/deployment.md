@@ -104,13 +104,80 @@ remain separately unexecuted until publication and activation approval.
 ## Hosted Chat attachment storage
 
 `chatAttachments` configures a private S3 endpoint for Client and Control.
-Provide a TLS endpoint, region, bucket, optional prefix, and an existing
+Provide a TLS endpoint, region, bucket, attachment prefix, and an existing
 Secret containing `access-key-id`, `secret-access-key` and, when applicable,
 `session-token`. Do not place credential values in Helm values. Keep
 `chatAttachments.admission` false until the cooperating Web, backend, worker
-and supported Docker saved-volume execution are qualified together. With
+and chosen saved-volume execution are qualified together: supported Docker or
+the [qualified Kubernetes profile](computer-kubernetes.md#attachment-mount-qualification). With
 storage still configured, disabling admission is a write freeze for new
 attachments, not shutdown of reads, pickup, settlement, or retirement.
+
+The chart projects the same public environment overrides into Client, Control
+and Admin. Only the consumers receive S3 Secret references. A separate Admin
+gets a comma-separated list of private environment field names in
+`CHAPCHOO_ATTACHMENT_DEPLOYED_PRIVATE_FIELDS`; an explicit empty list means
+there are no private overrides. For a manual split deployment, project the
+same public values and declared private field names from the same deployment
+source; supply no S3 credentials to Admin. Missing or malformed declarations
+or local private overrides make the separate Admin's Blob fields read-only.
+The projection is not an observation of other processes' live environments.
+
+`chatAttachments.sessionTokenSource` defaults to `optionalSecret`, preserving
+the legacy optional `session-token` key and stored fallback. The split Admin
+does not know the presence of that key (`?` after its declared field name) and
+cannot edit only that field. Select `secret` to require the key on consumers
+and lock the field in Admin, or `admin` to omit the override and allow the
+stored token to be entered or cleared. To recover a stale fallback when the
+Secret has no token, switch to `admin` with admission off, then clear the
+stored token in Admin and verify the next consumer operation; do not put an
+empty token in the Secret.
+
+Changing the deployment's field ownership across independent workloads is a
+coordinated deployment change, not an ordinary Admin edit. Keep new attachment
+admission off. Before changing ownership, remove access to and drain the Admin
+RPC instances (including any direct RPC access); for a combined process this
+also drains its other roles. Roll Client and Control with the new declaration's
+inputs, confirm all old consumer instances stopped, then restore Admin RPC
+only with the matching projection. Verify source and writeability without
+printing credentials before reopening Admin access and keep admission off
+until qualified. This procedure does not require moving or deleting stored data
+and does not provide automatic mixed-generation detection. Roll the Admin Web
+decoder that supports unknown ownership before a backend can report it; reverse
+that order on rollback if the earlier Web decoder cannot represent it.
+
+The Hosted S3 client checks the resolved HTTPS origin against the
+deployment-configured endpoint before signing and again before transmission.
+Deployment still supplies DNS, proxy routing and TLS trust.
+
+Client and Control resolve committed Admin-owned settings for subsequent
+storage operations without a restart. Environment presence still wins per
+field, including an empty or invalid override. In particular, the chart
+projects `chatAttachments.admission` as a deployment override. Consumers
+require a valid effective connection to the recorded location; an incomplete,
+invalid or different selection cannot redirect ongoing or retained work.
+One in-flight storage operation keeps its exact selected connection for
+transfer and settlement. A later operation can use new credentials for the
+same location. New writes also recheck current effective admission at the
+applicable acceptance boundary; accepted receipts and cleanup do not become
+new work.
+
+On a fresh installation with a complete and valid deployment connection,
+the existing Client maintenance worker
+automatically checks the new location and records the binding even while new
+admission is off. It does not create the bucket or persist the environment
+settings. Saving an incomplete or Admin-only connection does not trigger
+that first binding. The consumer needs `ListBucket` only for the probe under
+`<prefix>/pending/connection-check/` and `<prefix>/previews/connection-check/`.
+This read-only check does not qualify write, read or deletion of objects. Check
+the Client's redacted initial-connection diagnostic if binding does not occur.
+
+For upgrades from versions that can write Hosted attachments without checking the
+binding, stop and verify drain of all such Client and Control processes before
+the first binding. Do not allow mixed attachment writers during this transition;
+empty object tables do not prove old work was fenced. If any unbound location
+has retained object or retirement evidence, automatic binding refuses it. Keep
+the former location and its data intact until a verified migration is supported.
 
 Do not change the store, bucket, or prefix once attachment ownership exists.
 Copying keys is not a cutover: destination object versions may differ. A

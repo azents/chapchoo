@@ -92,6 +92,7 @@ enum ChatBlobSetting {
 message ChatBlobSettingView {
   ChatBlobSetting field = 1;
   enum Source {
+    // Ownership is not established in the serving Admin process.
     SOURCE_UNSPECIFIED = 0;
     SOURCE_UNSET = 1;
     SOURCE_ADMIN = 2;
@@ -110,8 +111,11 @@ message ChatBlobSettingsView {
   int64 revision = 1;
   repeated ChatBlobSettingView fields = 2;
   optional ChatBlobSetting invalid_field = 3;
-  // The effective fields pass local validation; this does not check the remote store.
+  // The serving role validated all effective values locally. When private
+  // values belong to another role, its validation is not reported here.
   bool configuration_complete = 4;
+  // A storage location is recorded. This does not report live connection health.
+  optional bool location_bound = 5;
 }
 
 message ChatBlobSettingEdit {

@@ -200,6 +200,7 @@ fn two_control_replacement_cancellation_and_late_replies_preserve_current_stream
             .send(wire::ProviderFrame {
                 payload: Some(wire::provider_frame::Payload::Heartbeat(wire::Heartbeat {
                     connection_id: connected_a.connection_id.clone(),
+                    saved_mount: None,
                 })),
             })
             .await;
@@ -306,6 +307,7 @@ fn two_control_replacement_cancellation_and_late_replies_preserve_current_stream
             .send(wire::ProviderFrame {
                 payload: Some(wire::provider_frame::Payload::Heartbeat(wire::Heartbeat {
                     connection_id: owner_b.connection_id.clone(),
+                    saved_mount: None,
                 })),
             })
             .await?;

@@ -38,12 +38,39 @@ impl Control {
                     resources,
                     execution: fact as i32,
                     cleanup_complete: cleanup,
+                    saved_mount: None,
                 },
                 &self.key,
             )?)
             .await?;
         Ok(())
     }
+    pub async fn report_saved_mount(
+        &mut self,
+        context: &wire::ComputerContext,
+        observation: chapchoo_kubernetes::SavedMountObservation,
+    ) -> Result<(), AppError> {
+        self.auth
+            .report(request(
+                wire::ProviderReport {
+                    source: Some(self.source.clone()),
+                    computer: Some(context.clone()),
+                    resources: Vec::new(),
+                    execution: wire::ExecutionFact::Unspecified as i32,
+                    cleanup_complete: false,
+                    saved_mount: Some(wire::ProviderSavedMount {
+                        pod_uid: observation.pod_uid,
+                        pvc_uid: observation.claim_uid,
+                        bound_volume: observation.bound_volume,
+                        storage_class: observation.storage_class,
+                    }),
+                },
+                &self.key,
+            )?)
+            .await?;
+        Ok(())
+    }
+
     pub async fn reply(
         &self,
         command: &wire::ProviderCommand,

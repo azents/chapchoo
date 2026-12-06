@@ -17,7 +17,7 @@ use crate::{
 use chapchoo_crypto::{BearerSecret, SecretDigest, payload_fingerprint};
 use diesel::{
     OptionalExtension,
-    sql_types::{BigInt, Binary, Nullable, Text},
+    sql_types::{BigInt, Binary, Bool, Nullable, Text},
 };
 use diesel_async::RunQueryDsl;
 use std::fmt;
@@ -254,6 +254,34 @@ impl Store {
         &self,
         source: &ConnectorSource<'_>,
     ) -> Result<ConnectorIdentity, StoreError> {
+        self.check_connector_connection(source, None).await
+    }
+
+    /// Record only attachment evidence, not a lease renewal or file grant.
+    pub async fn record_connector_mount_sample(
+        &self,
+        source: &ConnectorSource<'_>,
+        pod_uid: &str,
+        ext4_root: &[u8; 20],
+    ) -> Result<(), StoreError> {
+        if pod_uid.is_empty()
+            || pod_uid.len() > 128
+            || !pod_uid
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err(StoreError::InvalidInput);
+        }
+        self.check_connector_connection(source, Some((pod_uid, ext4_root)))
+            .await?;
+        Ok(())
+    }
+
+    async fn check_connector_connection(
+        &self,
+        source: &ConnectorSource<'_>,
+        mount: Option<(&str, &[u8; 20])>,
+    ) -> Result<ConnectorIdentity, StoreError> {
         if ![source.session_id, source.control_id, source.connection_id]
             .into_iter()
             .all(valid_id)
@@ -284,6 +312,54 @@ impl Store {
             session.operational(source.credential, now)?;
             if row.expires_at <= now {
                 return Err(StoreError::InvalidTransition);
+            }
+            if let Some((pod_uid, ext4_root)) = mount {
+                #[derive(diesel::QueryableByName)]
+                struct CurrentPod {
+                    #[diesel(sql_type = Bool)]
+                    found: bool,
+                }
+                const CURRENT_POD: &str =
+                    "SELECT EXISTS (SELECT 1 FROM computers c
+                       JOIN computer_providers provider ON provider.id=c.provider_id
+                       JOIN computer_resources pod ON pod.computer_id=c.id
+                        AND pod.provider_id=c.provider_id AND pod.execution_id=c.current_execution_id
+                     WHERE c.id=? AND c.kind='CLOUD' AND c.desired_state='RUNNING'
+                       AND c.current_phase<>'RETIRING' AND c.cleanup_completed_at IS NULL
+                       AND c.current_execution_id=? AND provider.provider_kind='KUBERNETES'
+                       AND pod.resource_kind='POD' AND pod.presence='PRESENT'
+                       AND pod.absence_confirmed_at IS NULL AND pod.resource_uid=?) AS found";
+                let current = diesel::sql_query(dialect.query(CURRENT_POD))
+                    .bind::<IdentitySql, _>(session.computer_id)
+                    .bind::<IdentitySql, _>(session.execution_id)
+                    .bind::<Text, _>(pod_uid)
+                    .get_result::<CurrentPod>(connection)
+                    .await?;
+                if !current.found {
+                    return Err(StoreError::InvalidTransition);
+                }
+                diesel::sql_query(dialect.query(
+                    "INSERT INTO chat_kubernetes_connector_mount_samples
+                        (computer_id, execution_id, session_id, connection_id, pod_uid, ext4_root)
+                     VALUES (?,?,?,?,?,?)
+                     ON CONFLICT (computer_id) DO UPDATE SET
+                        execution_id=excluded.execution_id, session_id=excluded.session_id,
+                        connection_id=excluded.connection_id, pod_uid=excluded.pod_uid,
+                        ext4_root=excluded.ext4_root
+                     WHERE chat_kubernetes_connector_mount_samples.connection_id<>excluded.connection_id",
+                ))
+                .bind::<IdentitySql,_>(session.computer_id)
+                .bind::<IdentitySql,_>(session.execution_id)
+                .bind::<IdentitySql,_>(session.id)
+                .bind::<IdentitySql,_>(row.connection_id)
+                .bind::<Text,_>(pod_uid)
+                .bind::<Binary,_>(ext4_root.as_slice())
+                .execute(connection).await?;
+                crate::kubernetes_mounts::compare_kubernetes_mount!(
+                    connection,
+                    dialect,
+                    session.computer_id
+                );
             }
             Ok(ConnectorIdentity {
                 session_id: session.id.to_dto(EntityKind::ConnectorSession),

@@ -118,6 +118,15 @@ export interface ProviderReport {
   resources: ResourceEvidence[];
   execution: ExecutionFact;
   cleanupComplete: boolean;
+  /** A separate attachment-only report; not an execution or cleanup fact. */
+  savedMount: ProviderSavedMount | undefined;
+}
+
+export interface ProviderSavedMount {
+  podUid: string;
+  pvcUid: string;
+  boundVolume: string;
+  storageClass: string;
 }
 
 export interface ProviderCommandCheck {
@@ -220,6 +229,14 @@ export interface Connected {
 
 export interface Heartbeat {
   connectionId: string;
+  /** Connector-only observation on this authenticated connection, not a grant. */
+  savedMount: ConnectorSavedMount | undefined;
+}
+
+export interface ConnectorSavedMount {
+  podUid: string;
+  /** Descriptor-derived ext4 root evidence. It is not a backing lineage ID. */
+  ext4Root: Buffer;
 }
 
 export interface HeartbeatAccepted {
@@ -850,7 +867,14 @@ export const ConnectorConnectionCheck: MessageFns<ConnectorConnectionCheck> = {
 };
 
 function createBaseProviderReport(): ProviderReport {
-  return { source: undefined, computer: undefined, resources: [], execution: 0, cleanupComplete: false };
+  return {
+    source: undefined,
+    computer: undefined,
+    resources: [],
+    execution: 0,
+    cleanupComplete: false,
+    savedMount: undefined,
+  };
 }
 
 export const ProviderReport: MessageFns<ProviderReport> = {
@@ -869,6 +893,9 @@ export const ProviderReport: MessageFns<ProviderReport> = {
     }
     if (message.cleanupComplete !== false) {
       writer.uint32(40).bool(message.cleanupComplete);
+    }
+    if (message.savedMount !== undefined) {
+      ProviderSavedMount.encode(message.savedMount, writer.uint32(50).fork()).join();
     }
     return writer;
   },
@@ -926,6 +953,14 @@ export const ProviderReport: MessageFns<ProviderReport> = {
             message.cleanupComplete = reader.bool();
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.savedMount = ProviderSavedMount.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -952,6 +987,100 @@ export const ProviderReport: MessageFns<ProviderReport> = {
     message.resources = object.resources?.map((e) => ResourceEvidence.fromPartial(e)) || [];
     message.execution = object.execution ?? 0;
     message.cleanupComplete = object.cleanupComplete ?? false;
+    message.savedMount = (object.savedMount !== undefined && object.savedMount !== null)
+      ? ProviderSavedMount.fromPartial(object.savedMount)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseProviderSavedMount(): ProviderSavedMount {
+  return { podUid: "", pvcUid: "", boundVolume: "", storageClass: "" };
+}
+
+export const ProviderSavedMount: MessageFns<ProviderSavedMount> = {
+  encode(message: ProviderSavedMount, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.podUid !== "") {
+      writer.uint32(10).string(message.podUid);
+    }
+    if (message.pvcUid !== "") {
+      writer.uint32(18).string(message.pvcUid);
+    }
+    if (message.boundVolume !== "") {
+      writer.uint32(26).string(message.boundVolume);
+    }
+    if (message.storageClass !== "") {
+      writer.uint32(34).string(message.storageClass);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ProviderSavedMount {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseProviderSavedMount();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.podUid = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.pvcUid = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.boundVolume = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.storageClass = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ProviderSavedMount>, I>>(base?: I): ProviderSavedMount {
+    return ProviderSavedMount.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ProviderSavedMount>, I>>(object: I): ProviderSavedMount {
+    const message = createBaseProviderSavedMount();
+    message.podUid = object.podUid ?? "";
+    message.pvcUid = object.pvcUid ?? "";
+    message.boundVolume = object.boundVolume ?? "";
+    message.storageClass = object.storageClass ?? "";
     return message;
   },
 };
@@ -2184,13 +2313,16 @@ export const Connected: MessageFns<Connected> = {
 };
 
 function createBaseHeartbeat(): Heartbeat {
-  return { connectionId: "" };
+  return { connectionId: "", savedMount: undefined };
 }
 
 export const Heartbeat: MessageFns<Heartbeat> = {
   encode(message: Heartbeat, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.connectionId !== "") {
       writer.uint32(10).string(message.connectionId);
+    }
+    if (message.savedMount !== undefined) {
+      ConnectorSavedMount.encode(message.savedMount, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -2216,6 +2348,14 @@ export const Heartbeat: MessageFns<Heartbeat> = {
             message.connectionId = reader.string();
             continue;
           }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.savedMount = ConnectorSavedMount.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2234,6 +2374,76 @@ export const Heartbeat: MessageFns<Heartbeat> = {
   fromPartial<I extends Exact<DeepPartial<Heartbeat>, I>>(object: I): Heartbeat {
     const message = createBaseHeartbeat();
     message.connectionId = object.connectionId ?? "";
+    message.savedMount = (object.savedMount !== undefined && object.savedMount !== null)
+      ? ConnectorSavedMount.fromPartial(object.savedMount)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseConnectorSavedMount(): ConnectorSavedMount {
+  return { podUid: "", ext4Root: Buffer.alloc(0) };
+}
+
+export const ConnectorSavedMount: MessageFns<ConnectorSavedMount> = {
+  encode(message: ConnectorSavedMount, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.podUid !== "") {
+      writer.uint32(10).string(message.podUid);
+    }
+    if (message.ext4Root.length !== 0) {
+      writer.uint32(18).bytes(message.ext4Root);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConnectorSavedMount {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseConnectorSavedMount();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.podUid = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.ext4Root = Buffer.from(reader.bytes());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ConnectorSavedMount>, I>>(base?: I): ConnectorSavedMount {
+    return ConnectorSavedMount.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConnectorSavedMount>, I>>(object: I): ConnectorSavedMount {
+    const message = createBaseConnectorSavedMount();
+    message.podUid = object.podUid ?? "";
+    message.ext4Root = object.ext4Root ?? Buffer.alloc(0);
     return message;
   },
 };

@@ -207,6 +207,31 @@ impl Store {
         now: i64,
         hosted_enabled: Option<bool>,
     ) -> Result<ConversationInputAdmission, StoreError> {
+        self.admit_configured_input(actor, draft, upload_ids, now, hosted_enabled, None)
+            .await
+    }
+
+    pub async fn admit_live_hosted_conversation_input(
+        &self,
+        actor: &SecretDigest,
+        draft: &AcceptConversationInput,
+        upload_ids: &[String],
+        now: i64,
+        overrides: &crate::BlobOverrides,
+    ) -> Result<ConversationInputAdmission, StoreError> {
+        self.admit_configured_input(actor, draft, upload_ids, now, Some(true), Some(overrides))
+            .await
+    }
+
+    async fn admit_configured_input(
+        &self,
+        actor: &SecretDigest,
+        draft: &AcceptConversationInput,
+        upload_ids: &[String],
+        now: i64,
+        hosted_enabled: Option<bool>,
+        overrides: Option<&crate::BlobOverrides>,
+    ) -> Result<ConversationInputAdmission, StoreError> {
         request_id(&draft.request_id)?;
         let agent = EntityId::from_dto(EntityKind::Agent, &draft.agent_id)?;
         let expected = draft
@@ -310,6 +335,15 @@ impl Store {
                         return Err(StoreError::InvalidTransition);
                     }
                     _ => {}
+                }
+                if let Some(overrides) = overrides {
+                    crate::blob_settings::require_blob_admission!(
+                        connection,
+                        dialect,
+                        &self.cipher,
+                        overrides,
+                        None
+                    );
                 }
             }
             let source = row.source()?;

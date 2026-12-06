@@ -130,7 +130,7 @@ impl ServerHandler for Handler {
             tracing::debug!("Native MCP client read an optional catalogue");
         }
         self.state.observed.notify_waiters();
-        native_catalog(catalog, self.state.agent_files.is_some())
+        native_catalog(catalog, self.state.advertises_files())
     }
     async fn call_tool(
         &self,
@@ -160,7 +160,7 @@ impl ServerHandler for Handler {
         }
         let argument_charge = arguments.len();
         let (arguments, files) = if self.state.external.is_none() && request.name == "send" {
-            split_send(&mut input, arguments, self.state.agent_files.is_some())?
+            split_send(&mut input, arguments, self.state.advertises_files())?
         } else {
             (arguments, None)
         };

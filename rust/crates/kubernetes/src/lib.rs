@@ -5,7 +5,7 @@ use futures_util::{StreamExt, TryStreamExt};
 use k8s_openapi::{
     ByteString,
     api::core::v1::{
-        Capabilities, Container, EnvVar, EnvVarSource, PersistentVolumeClaim,
+        Capabilities, Container, EnvVar, EnvVarSource, ObjectFieldSelector, PersistentVolumeClaim,
         PersistentVolumeClaimSpec, PersistentVolumeClaimVolumeSource, Pod, PodSecurityContext,
         PodSpec, ResourceRequirements, SeccompProfile, Secret, SecretKeySelector, SecurityContext,
         Volume, VolumeMount, VolumeResourceRequirements,
@@ -23,6 +23,23 @@ pub mod authentication;
 const PROVIDER: &str = "chapchoo.io/provider";
 const COMPUTER: &str = "chapchoo.io/computer";
 const EXECUTION: &str = "chapchoo.io/execution";
+const POD_UID: &str = "CHAPCHOO_CONNECTOR_POD_UID";
+
+fn pod_uid_source() -> EnvVarSource {
+    EnvVarSource {
+        field_ref: Some(ObjectFieldSelector {
+            api_version: Some("v1".into()),
+            field_path: "metadata.uid".into(),
+        }),
+        ..Default::default()
+    }
+}
+
+fn supplies_pod_uid(var: &EnvVar) -> bool {
+    var.name == POD_UID
+        && var.value.as_deref().is_none_or(str::is_empty)
+        && var.value_from.as_ref() == Some(&pod_uid_source())
+}
 
 #[derive(thiserror::Error)]
 pub enum Error {
@@ -64,6 +81,17 @@ pub struct Observation {
     pub running: bool,
     pub terminal: bool,
 }
+
+/// Point-in-time API evidence; not an attestation of the mounted descriptor
+/// or permission to use that storage for attachments.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SavedMountObservation {
+    pub pod_uid: String,
+    pub claim_uid: String,
+    pub bound_volume: String,
+    pub storage_class: String,
+}
+
 #[derive(Clone)]
 pub struct Config {
     pub namespace: String,
@@ -462,6 +490,11 @@ impl Kubernetes {
             value: Some(self.config.saved_mount.clone()),
             ..Default::default()
         });
+        environment.push(EnvVar {
+            name: POD_UID.into(),
+            value: None,
+            value_from: Some(pod_uid_source()),
+        });
         let created = Pod {
             metadata: self.metadata(computer, pod)?,
             spec: Some(PodSpec {
@@ -539,12 +572,100 @@ impl Kubernetes {
         self.check_pod(&created, pvc, bootstrap)?;
         self.owned(computer, pod, &created.metadata)
     }
+    /// Observe the exact managed Pod profile and the bound claim it refers to.
+    /// A claim created with WaitForFirstConsumer is not expected to be bound
+    /// yet during Pod creation. Missing or incomplete evidence is not an error
+    /// in ordinary Computer startup and must not be promoted to eligibility.
+    pub async fn observe_saved_mount(
+        &self,
+        computer: &wire::ComputerContext,
+        pod: &wire::ManagedResource,
+        pvc: &wire::ManagedResource,
+        bootstrap: &wire::ManagedResource,
+    ) -> Result<Option<SavedMountObservation>, Error> {
+        if self.target(computer, pod)? != ResourceKind::Pod
+            || self.target(computer, pvc)? != ResourceKind::Pvc
+            || self.target(computer, bootstrap)? != ResourceKind::BootstrapSecret
+            || [pod, pvc, bootstrap]
+                .into_iter()
+                .any(|item| item.uid.as_deref().is_none_or(str::is_empty) || item.absence_confirmed)
+        {
+            return Err(Error::Ownership);
+        }
+        let pods = Api::<Pod>::namespaced(self.client.clone(), &pod.namespace);
+        let Some(actual_pod) = pods.get_opt(&pod.name).await? else {
+            return Ok(None);
+        };
+        let pod_uid = self.validate(computer, pod, &actual_pod.metadata)?;
+        let supplies_pod_uid = self.check_pod(&actual_pod, pvc, bootstrap)?;
+        if !supplies_pod_uid
+            || actual_pod.metadata.deletion_timestamp.is_some()
+            || actual_pod
+                .status
+                .as_ref()
+                .and_then(|status| status.phase.as_deref())
+                != Some("Running")
+        {
+            return Ok(None);
+        }
+        let claims = Api::<PersistentVolumeClaim>::namespaced(self.client.clone(), &pvc.namespace);
+        let Some(claim) = claims.get_opt(&pvc.name).await? else {
+            return Ok(None);
+        };
+        let claim_uid = self.validate(computer, pvc, &claim.metadata)?;
+        if claim.metadata.deletion_timestamp.is_some()
+            || claim
+                .metadata
+                .annotations
+                .as_ref()
+                .and_then(|annotations| annotations.get("volume.kubernetes.io/storage-provisioner"))
+                .map(String::as_str)
+                != Some("rancher.io/local-path")
+            || claim
+                .status
+                .as_ref()
+                .and_then(|status| status.phase.as_deref())
+                != Some("Bound")
+        {
+            return Ok(None);
+        }
+        let Some(spec) = claim.spec else {
+            return Ok(None);
+        };
+        let (Some(bound_volume), Some(storage_class)) = (spec.volume_name, spec.storage_class_name)
+        else {
+            return Ok(None);
+        };
+        if bound_volume.is_empty()
+            || storage_class.is_empty()
+            || self
+                .config
+                .storage_class
+                .as_ref()
+                .is_some_and(|expected| expected != &storage_class)
+            || spec
+                .volume_mode
+                .as_deref()
+                .is_some_and(|mode| mode != "Filesystem")
+            || spec.data_source.is_some()
+            || spec.data_source_ref.is_some()
+        {
+            return Ok(None);
+        }
+        Ok(Some(SavedMountObservation {
+            pod_uid,
+            claim_uid,
+            bound_volume,
+            storage_class,
+        }))
+    }
+
     fn check_pod(
         &self,
         pod: &Pod,
         pvc: &wire::ManagedResource,
         bootstrap: &wire::ManagedResource,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         let spec = pod.spec.as_ref().ok_or(Error::Ownership)?;
         if spec.containers.len() != 1
             || spec.init_containers.as_ref().is_some_and(|v| !v.is_empty())
@@ -608,37 +729,37 @@ impl Kubernetes {
         }) {
             return Err(Error::Ownership);
         }
-        if !container.env.as_ref().is_some_and(|vars| {
-            vars.len() == 4
-                && vars.iter().any(|v| {
-                    v.name == "CHAPCHOO_COMPUTER_SAVED_ROOT"
-                        && v.value.as_deref() == Some(self.config.saved_mount.as_str())
-                        && v.value_from.is_none()
+        let vars = container.env.as_deref().ok_or(Error::Ownership)?;
+        let has_uid = vars.iter().any(supplies_pod_uid);
+        let expected_count = if has_uid { 5 } else { 4 };
+        if !(vars.len() == expected_count
+            && vars.iter().any(|v| {
+                v.name == "CHAPCHOO_COMPUTER_SAVED_ROOT"
+                    && v.value.as_deref() == Some(self.config.saved_mount.as_str())
+                    && v.value_from.is_none()
+            })
+            && [
+                ("CHAPCHOO_CONNECTOR_INITIAL_KEY", "initial-key"),
+                ("CHAPCHOO_CONNECTOR_SESSION_ID", "session-id"),
+                ("CHAPCHOO_CONTROL_ENDPOINT", "control-endpoint"),
+            ]
+            .into_iter()
+            .all(|(name, key)| {
+                vars.iter().any(|v| {
+                    v.name == name
+                        && v.value.is_none()
+                        && v.value_from
+                            .as_ref()
+                            .and_then(|v| v.secret_key_ref.as_ref())
+                            .is_some_and(|r| {
+                                r.name == bootstrap.name && r.key == key && r.optional != Some(true)
+                            })
                 })
-                && [
-                    ("CHAPCHOO_CONNECTOR_INITIAL_KEY", "initial-key"),
-                    ("CHAPCHOO_CONNECTOR_SESSION_ID", "session-id"),
-                    ("CHAPCHOO_CONTROL_ENDPOINT", "control-endpoint"),
-                ]
-                .into_iter()
-                .all(|(name, key)| {
-                    vars.iter().any(|v| {
-                        v.name == name
-                            && v.value.is_none()
-                            && v.value_from
-                                .as_ref()
-                                .and_then(|v| v.secret_key_ref.as_ref())
-                                .is_some_and(|r| {
-                                    r.name == bootstrap.name
-                                        && r.key == key
-                                        && r.optional != Some(true)
-                                })
-                    })
-                })
-        }) {
+            }))
+        {
             return Err(Error::Ownership);
         }
-        Ok(())
+        Ok(has_uid)
     }
     /// Delete the exact current Pod and observe API-level absence. A fresh 404
     /// or exact deleted event completes retirement without historical events.

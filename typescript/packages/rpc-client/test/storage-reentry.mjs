@@ -37,6 +37,25 @@ export function storageReentry(kubeconfig, namespace, computerId) {
   const proof =
     "/workspace/.chapchoo-native/project-source/fsGroup-reentry-proof";
   return {
+    async attachmentDigests() {
+      const observed = await kubectl([
+        "exec",
+        await pod(),
+        "-c",
+        "computer-connector",
+        "--",
+        "cat",
+        "/workspace/attachment-receipt-fixture",
+      ]);
+      const digests = observed.trim().split(/\r?\n/);
+      if (
+        digests.length !== 2 ||
+        !digests.every((value) => /^[a-f0-9]{64}$/.test(value))
+      ) {
+        throw new Error("Missing deterministic native receipt digests");
+      }
+      return digests;
+    },
     async seed() {
       const first = await pod();
       // This test owns this disposable Computer and its sole reserved PVC.

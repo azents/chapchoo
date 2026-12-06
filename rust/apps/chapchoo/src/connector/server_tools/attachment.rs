@@ -27,13 +27,25 @@ impl AgentFiles {
         storage: &NativeStorage,
         identify: Arc<StagedOriginalIdentifier>,
     ) -> Result<Self, AppError> {
-        Ok(Self {
-            directory: storage.attachment_workspace()?,
-            workspace: storage.workspace(),
+        Ok(Self::from_workspace(
+            storage.attachment_workspace()?,
+            storage.workspace(),
+            identify,
+        ))
+    }
+
+    pub(in crate::connector) fn from_workspace(
+        directory: AttachmentDirectory,
+        workspace: std::path::PathBuf,
+        identify: Arc<StagedOriginalIdentifier>,
+    ) -> Self {
+        Self {
+            directory,
+            workspace,
             identify,
             previews: AttachmentPreviewWorkers::default(),
             capacity: Arc::new(Semaphore::new(1)),
-        })
+        }
     }
 }
 
@@ -265,7 +277,10 @@ async fn dispatch(
     };
     let preflight = fence.clone();
     let expected = target.clone();
-    let files = state.agent_files.as_ref().ok_or(Error::OwnerChanged)?;
+    let files = state
+        .files_on_route(&route)
+        .cloned()
+        .ok_or(Error::OwnerChanged)?;
     let permit = Arc::new(
         files
             .capacity
@@ -280,7 +295,7 @@ async fn dispatch(
     } = tokio::select! {
         biased;
         _ = cancellation.cancelled() => return Err(Error::OwnerChanged),
-        result = prepare_files(files, paths, &fence, &target, &permit) => result?,
+        result = prepare_files(&files, paths, &fence, &target, &permit) => result?,
     };
     // Wait before opening the server invocation: it owns an execution slot
     // until commitment, and a preceding input receipt must be free to settle.
@@ -338,6 +353,49 @@ mod tests {
     use std::cell::Cell;
 
     mod wire_round_trip;
+
+    #[tokio::test]
+    async fn agent_files_require_a_new_witness_after_route_replacement() -> Result<(), AppError> {
+        let current = CurrentRoute::default();
+        let key = BearerSecret::generate()?;
+        let channel = tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+        let first = CaptureSource {
+            session_id: "session".into(),
+            control_id: "control".into(),
+            connection_id: "first".into(),
+        };
+        let temporary = tempfile::tempdir()?;
+        let storage = NativeStorage::open(&temporary.path().canonicalize()?)?;
+        let files = AgentFiles::new(
+            &storage,
+            Arc::new(|_| Err(std::io::Error::other("Fixture does not read originals"))),
+        )?;
+        current.open(channel.clone(), first.clone(), &key, true)?;
+        assert!(matches!(
+            current.snapshot()?.files,
+            super::super::RouteFiles::Observing
+        ));
+        current.install_agent_files("first", files.clone());
+        let old = current.snapshot()?;
+        assert!(matches!(old.files, super::super::RouteFiles::Ready(_)));
+        let replacement = CaptureSource {
+            connection_id: "replacement".into(),
+            ..first
+        };
+        current.open(channel, replacement, &key, true)?;
+        assert!(!old.restore_route.is_open());
+        current.install_agent_files("first", files.clone());
+        assert!(matches!(
+            current.snapshot()?.files,
+            super::super::RouteFiles::Observing
+        ));
+        current.install_agent_files("replacement", files);
+        assert!(matches!(
+            current.snapshot()?.files,
+            super::super::RouteFiles::Ready(_)
+        ));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn only_current_route_launch_target_and_uncancelled_call_can_enqueue()

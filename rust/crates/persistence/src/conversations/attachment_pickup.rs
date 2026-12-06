@@ -233,6 +233,20 @@ impl Store {
         draft: &ConversationOperationForwarding<'_>,
         request_id: &str,
     ) -> Result<QueuedAttachmentPreparation, StoreError> {
+        self.queued_attachment_preparation_for_storage(
+            authority, expected, draft, request_id, false,
+        )
+        .await
+    }
+
+    pub async fn queued_attachment_preparation_for_storage(
+        &self,
+        authority: &ConversationInputAuthority,
+        expected: &crate::ResolvedRoute,
+        draft: &ConversationOperationForwarding<'_>,
+        request_id: &str,
+        hosted: bool,
+    ) -> Result<QueuedAttachmentPreparation, StoreError> {
         if authority.agent_id != draft.agent_id
             || authority.conversation_id != draft.conversation_id
             || authority.input_id != draft.operation_id
@@ -281,6 +295,17 @@ impl Store {
             if exact.n != 1 {
                 return Err(StoreError::Conflict);
             }
+            // Before issuing a staging call, let the current Kubernetes
+            // route finish its mount observation. This is a retryable
+            // pre-effect transition, never a rejection of the accepted input.
+            if hosted {
+                crate::kubernetes_mounts::require_live_hosted_mount!(
+                    connection,
+                    dialect,
+                    route.computer_id,
+                    &expected.component.connection_id
+                );
+            }
             Ok(QueuedAttachmentPreparation::Stage {
                 computer_id: route.computer_id.to_dto(EntityKind::Computer),
                 execution_id: route._execution_id.to_dto(EntityKind::Execution),
@@ -293,8 +318,18 @@ impl Store {
         source: &crate::ConnectorSource<'_>,
         pickup: &AttachmentPickup<'_>,
     ) -> Result<Vec<PendingAttachment>, StoreError> {
+        self.connector_attachment_manifest_for_storage(source, pickup, false)
+            .await
+    }
+
+    pub async fn connector_attachment_manifest_for_storage(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        pickup: &AttachmentPickup<'_>,
+        hosted: bool,
+    ) -> Result<Vec<PendingAttachment>, StoreError> {
         Ok(self
-            .attachment_pickup_snapshot(PickupRoute::Connector(source), pickup, None)
+            .attachment_pickup_snapshot(PickupRoute::Connector(source), pickup, None, hosted)
             .await?
             .0)
     }
@@ -309,10 +344,29 @@ impl Store {
         observed_manifest: &[PendingAttachment],
         missing: &PendingAttachment,
     ) -> Result<(), StoreError> {
+        self.confirm_missing_pending_attachment_for_storage(
+            source,
+            pickup,
+            observed_manifest,
+            missing,
+            false,
+        )
+        .await
+    }
+
+    pub async fn confirm_missing_pending_attachment_for_storage(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        pickup: &AttachmentPickup<'_>,
+        observed_manifest: &[PendingAttachment],
+        missing: &PendingAttachment,
+        hosted: bool,
+    ) -> Result<(), StoreError> {
         self.attachment_pickup_snapshot(
             PickupRoute::Connector(source),
             pickup,
             Some((observed_manifest, missing)),
+            hosted,
         )
         .await?;
         Ok(())
@@ -324,8 +378,19 @@ impl Store {
         pickup: &AttachmentPickup<'_>,
         reported: &[StagedAttachment],
     ) -> Result<VerifiedAttachmentPickup, StoreError> {
+        self.verify_connector_attachment_pickup_for_storage(source, pickup, reported, false)
+            .await
+    }
+
+    pub async fn verify_connector_attachment_pickup_for_storage(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        pickup: &AttachmentPickup<'_>,
+        reported: &[StagedAttachment],
+        hosted: bool,
+    ) -> Result<VerifiedAttachmentPickup, StoreError> {
         let (manifest, authority) = self
-            .attachment_pickup_snapshot(PickupRoute::Connector(source), pickup, None)
+            .attachment_pickup_snapshot(PickupRoute::Connector(source), pickup, None, hosted)
             .await?;
         if !matches_manifest(&manifest, reported) {
             return Err(StoreError::Conflict);
@@ -344,6 +409,27 @@ impl Store {
         stage_call_id: &str,
         reported: &[StagedAttachment],
     ) -> Result<VerifiedAttachmentPickup, StoreError> {
+        self.verify_queued_attachment_observation_for_storage(
+            authority,
+            expected,
+            expected_execution,
+            draft,
+            (stage_call_id, reported),
+            false,
+        )
+        .await
+    }
+
+    pub async fn verify_queued_attachment_observation_for_storage(
+        &self,
+        authority: &ConversationInputAuthority,
+        expected: &crate::ResolvedRoute,
+        expected_execution: &str,
+        draft: &ConversationOperationForwarding<'_>,
+        observation: (&str, &[StagedAttachment]),
+        hosted: bool,
+    ) -> Result<VerifiedAttachmentPickup, StoreError> {
+        let (stage_call_id, reported) = observation;
         if authority.agent_id != draft.agent_id
             || authority.conversation_id != draft.conversation_id
             || authority.input_id != draft.operation_id
@@ -363,6 +449,7 @@ impl Store {
                 },
                 &pickup,
                 None,
+                hosted,
             )
             .await?;
         if !matches_manifest(&manifest, reported) {
@@ -377,6 +464,7 @@ impl Store {
         pickup_route: PickupRoute<'_>,
         pickup: &AttachmentPickup<'_>,
         missing_in_manifest: Option<(&[PendingAttachment], &PendingAttachment)>,
+        require_live_mount: bool,
     ) -> Result<(Vec<PendingAttachment>, VerifiedAttachmentPickup), StoreError> {
         let draft = pickup.operation;
         let (agent, conversation, operation) = super::delivery::ids(draft)?;
@@ -438,6 +526,14 @@ impl Store {
             };
             if route.computer_id != owner.computer_id {
                 return Err(StoreError::NotFound);
+            }
+            if require_live_mount {
+                crate::kubernetes_mounts::require_live_hosted_mount!(
+                    connection,
+                    dialect,
+                    route.computer_id,
+                    connection_id
+                );
             }
             let row = conversation!(connection, dialect, conversation);
             super::delivery::current(&row, agent, draft.target)?;

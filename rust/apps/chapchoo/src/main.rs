@@ -142,6 +142,7 @@ async fn execute(cli: Cli) -> Result<(), AppError> {
                 stop.clone(),
                 storage,
                 options.docker_saved_volume,
+                std::env::var("CHAPCHOO_CONNECTOR_POD_UID").ok(),
             );
             tokio::pin!(task);
             tokio::select! {

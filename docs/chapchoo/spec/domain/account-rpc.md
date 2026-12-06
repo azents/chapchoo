@@ -91,12 +91,16 @@ without a restart.
 installation administrator. The projection reports per-field source, editability,
 stored fallback timestamps, and local validation without returning credential
 values. Updates require the observed revision and explicit set or clear actions
-for addressed fields. Omitted fields are unchanged. A field with an environment
-binding on the serving Admin backend rejects writes. This staging view does not
-discover environment bindings on separate Client and Control processes or
-report the active storage connection. The calls read or save settings in the
-database only, without probing, binding, or activating a remote store. The
-active consumer boundary is described in
+for addressed fields. Omitted fields are unchanged. Environment-owned fields
+reject writes. A separate Hosted Admin uses the [deployment's ownership
+declaration](deployment.md#hosted-chat-attachment-storage), not a discovery RPC
+to Client or Control. Unknown ownership is read-only and carries no effective
+value or configured claim. Only the serving role's locally validated values
+can contribute to `configuration_complete`; declared private inputs are not
+observed by a separate Admin. Recording a location in the shared database is
+independent of this declaration, credential validity, connectivity and
+admission. These calls only read or save settings in the database. The
+consumer boundary is described in
 [Hosted deployment](deployment.md#hosted-chat-attachment-storage).
 
 Every User snapshot includes complete independent display language (`en`, `ko`,

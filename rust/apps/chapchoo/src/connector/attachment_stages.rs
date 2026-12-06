@@ -90,6 +90,10 @@ impl AttachmentStages {
         }
     }
 
+    pub(super) fn set_identifier(&mut self, identify: Option<Arc<StagedOriginalIdentifier>>) {
+        self.identify = identify;
+    }
+
     pub(super) fn admit(
         &mut self,
         identity: Option<&wire::CallIdentity>,

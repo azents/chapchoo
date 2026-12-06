@@ -1,7 +1,10 @@
 use super::*;
 use chapchoo_domain::SettingSource;
-use chapchoo_persistence::{BlobEdit, BlobField as F, BlobOverrides};
-use std::collections::BTreeMap;
+use chapchoo_persistence::{
+    BlobAdminPolicy, BlobAdmission, BlobEdit, BlobField as F, BlobOverrides, ChatUploadScope,
+    PendingS3Write,
+};
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(diesel::QueryableByName)]
 struct Persisted {
@@ -37,6 +40,8 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
     let f = fixture(store).await?;
     let owner = f.owner.digest();
     let none = BlobOverrides::capture(|_| None);
+    assert_eq!(none.deployment_endpoint()?, None);
+    assert!(!store.bound_chat_blob_admission_available(&none).await?);
     assert_eq!(
         store
             .admin_blob_settings(&owner, &none, f.now)
@@ -75,7 +80,24 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
         .await?;
     assert_eq!(saved.revision, 1);
     assert!(saved.connection_configured);
+    assert!(!saved.location_bound);
     assert!(!format!("{saved:?}").contains("synthetic-"));
+    // A persisted candidate is never deployment trust. A binding is either
+    // valid or an error; an explicitly empty value must not authorize it.
+    assert_eq!(none.deployment_endpoint()?, None);
+    let no_endpoint =
+        BlobOverrides::capture(|name| (name == F::Endpoint.environment()).then(Default::default));
+    assert!(matches!(
+        no_endpoint.deployment_endpoint(),
+        Err(StoreError::InvalidInput)
+    ));
+    let trusted = BlobOverrides::capture(|name| {
+        (name == F::Endpoint.environment()).then(|| "https://BLOB.example.invalid:443".into())
+    });
+    assert_eq!(
+        trusted.deployment_endpoint()?,
+        Some(url::Url::parse("https://blob.example.invalid/")?)
+    );
     let present_empty =
         BlobOverrides::capture(|name| (name == F::Region.environment()).then(Default::default));
     let view = store
@@ -91,7 +113,7 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
     assert_eq!(region.saved_at, Some(f.now));
     assert_eq!(
         region.source,
-        SettingSource::Environment(F::Region.environment())
+        Some(SettingSource::Environment(F::Region.environment()))
     );
     assert!(!region.writable);
     let edits = BTreeMap::from([(F::Region, BlobEdit::Set("us-west-1".into()))]);
@@ -155,6 +177,12 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
         .ok_or("Missing saved storage")?;
     assert_eq!(saved.secret_access_key.as_str(), "synthetic-secret-key");
     assert_eq!(saved.region, "us-east-1");
+    assert!(
+        store
+            .resolve_bound_chat_blob_connection(&none)
+            .await?
+            .is_none()
+    );
     let other_prefix = BlobOverrides::capture(|name| {
         (name == F::Prefix.environment()).then(|| "different-namespace".into())
     });
@@ -173,9 +201,120 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
             .prefix,
         "different-namespace"
     );
-    store
-        .bind_checked_chat_blob_connection(&none, &saved)
+    assert!(matches!(
+        store.bind_checked_chat_blob_connection(&none, &saved).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let deployment = BlobOverrides::capture(|name| {
+        let value = match F::ALL
+            .into_iter()
+            .find(|field| field.environment() == name)?
+        {
+            F::Endpoint => "https://blob.example.invalid",
+            F::Region => "us-east-1",
+            F::Bucket => "chapchoo",
+            F::Prefix => "attachments",
+            F::AccessKeyId => "synthetic-access-key",
+            F::SecretAccessKey => "synthetic-secret-key",
+            F::Admission => "false",
+            F::SessionToken => return None,
+        };
+        Some(value.into())
+    });
+    assert!(
+        store
+            .initial_deployment_chat_blob_connection(&trusted)
+            .await?
+            .is_none()
+    );
+    assert!(
+        !store
+            .initial_deployment_chat_blob_connection(&deployment)
+            .await?
+            .ok_or("Missing deployment candidate")?
+            .admission
+    );
+    assert!(
+        store
+            .resolve_bound_chat_blob_connection(&deployment)
+            .await?
+            .is_none()
+    );
+    let input = store
+        .accept_conversation_input(
+            &owner,
+            &AcceptConversationInput {
+                agent_id: f.agent.id.clone(),
+                conversation_id: None,
+                request_id: "blob-grant-fixture".into(),
+                target: ConversationTarget::NotStarted,
+                text: ConversationText::parse("Fixture".into())?,
+            },
+            f.now,
+        )
         .await?;
+    let scope = ChatUploadScope {
+        agent_id: &f.agent.id,
+        conversation_id: &input.conversation_id,
+    };
+    let legacy = store
+        .reserve_pending_s3_upload(
+            &owner,
+            &scope,
+            "legacy-fixture.bin",
+            std::time::Duration::from_secs(30),
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .initial_deployment_chat_blob_connection(&deployment)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .bind_checked_chat_blob_connection(&trusted, &saved)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    store.abandon_unissued_s3_upload(&legacy).await?;
+    assert!(matches!(
+        store
+            .bind_checked_chat_blob_connection(&trusted, &saved)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let retirement = store
+        .chat_object_retirements(1)
+        .await?
+        .pop()
+        .ok_or("Missing fixture retirement")?;
+    assert!(matches!(
+        retirement.s3_write(),
+        Some(PendingS3Write::Reserved)
+    ));
+    store
+        .acknowledge_chat_object_retirement(&retirement)
+        .await?;
+    store
+        .bind_checked_chat_blob_connection(&trusted, &saved)
+        .await?;
+    let from_admin_only = store.admin_blob_settings(&owner, &none, f.now).await?;
+    assert_eq!(from_admin_only.revision, 2);
+    assert!(from_admin_only.location_bound);
+    assert!(
+        store
+            .initial_deployment_chat_blob_connection(&deployment)
+            .await?
+            .is_none()
+    );
+    let bound = store
+        .resolve_bound_chat_blob_connection(&none)
+        .await?
+        .ok_or("Expected bound storage even with admission off")?;
+    assert!(!bound.admission);
+    assert!(!store.bound_chat_blob_admission_available(&trusted).await?);
+    assert_eq!(bound.prefix, saved.prefix);
     assert!(matches!(
         store.inspect_chat_blob_connection(&other_prefix).await,
         Err(StoreError::InvalidTransition)
@@ -191,17 +330,50 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
         F::SessionToken,
         BlobEdit::Set("synthetic-temporary-token".into()),
     )]);
+    let projected = Arc::new(BlobOverrides::capture(|_| None));
+    let admin_owned = BlobAdminPolicy::split(projected.clone(), Some(""));
+    for declaration in [
+        None,
+        Some("not-an-environment-field"),
+        Some("CHAPCHOO_ATTACHMENT_S3_SESSION_TOKEN?"),
+    ] {
+        let locked = BlobAdminPolicy::split(projected.clone(), declaration);
+        let view = store.admin_blob_settings(&owner, &locked, f.now).await?;
+        let item = view
+            .fields
+            .iter()
+            .find(|item| item.field == F::SessionToken)
+            .ok_or("Missing session token projection")?;
+        assert_eq!(item.source, None);
+        assert!(!item.writable && !item.configured && item.value.is_none());
+        assert!(view.location_bound);
+        assert!(matches!(
+            store
+                .patch_blob_settings(&owner, 2, &locked, &token, f.now)
+                .await,
+            Err(StoreError::InvalidTransition)
+        ));
+    }
     assert_eq!(
         store
-            .patch_blob_settings(&owner, 2, &none, &token, f.now)
+            .patch_blob_settings(&owner, 2, &admin_owned, &token, f.now)
             .await?
             .revision,
         3
     );
+    let rotated = store
+        .resolve_bound_chat_blob_connection(&none)
+        .await?
+        .ok_or("Expected rotated connection")?;
+    assert_eq!(
+        rotated.session_token.as_deref().map(String::as_str),
+        Some("synthetic-temporary-token")
+    );
+    assert!(bound.session_token.is_none());
     let clear = BTreeMap::from([(F::SessionToken, BlobEdit::Clear)]);
     assert_eq!(
         store
-            .patch_blob_settings(&owner, 3, &none, &clear, f.now)
+            .patch_blob_settings(&owner, 3, &admin_owned, &clear, f.now)
             .await?
             .revision,
         4
@@ -234,6 +406,52 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
         .await?
         .ok_or("Missing committed connection")?;
     assert_eq!(final_selection.region, winner);
+    store
+        .patch_blob_settings(
+            &owner,
+            5,
+            &trusted,
+            &BTreeMap::from([(F::Admission, BlobEdit::Set("true".into()))]),
+            f.now,
+        )
+        .await?;
+    assert!(store.bound_chat_blob_admission_available(&trusted).await?);
+    assert!(!store.bound_chat_blob_admission_available(&none).await?);
+    let invalid_region = BlobOverrides::capture(|name| {
+        if name == F::Endpoint.environment() {
+            Some("https://blob.example.invalid".into())
+        } else if name == F::Region.environment() {
+            Some(Default::default())
+        } else {
+            None
+        }
+    });
+    assert!(
+        !store
+            .bound_chat_blob_admission_available(&invalid_region)
+            .await?
+    );
+    let selected = store
+        .resolve_bound_chat_blob_connection(&trusted)
+        .await?
+        .ok_or("Expected bound connection")?;
+    let grant = BlobAdmission {
+        overrides: &trusted,
+        selection: &selected,
+    };
+    // A valid Blob grant does not qualify the fixture's Kubernetes Computer.
+    assert!(matches!(
+        store
+            .reserve_checked_pending_s3_upload(
+                &owner,
+                &scope,
+                "unsupported-target.bin",
+                std::time::Duration::from_secs(30),
+                &grant,
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     Ok(())
 }
 

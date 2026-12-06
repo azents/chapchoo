@@ -39,7 +39,7 @@ macro_rules! current_upload {
     ($connection:expr, $dialect:expr, $actor:expr, $scope:expr, $reservation:expr) => {{
         let agent = EntityId::from_dto(EntityKind::Agent, $scope.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, $scope.conversation_id)?;
-        let (user, _) = upload_owner!($connection, $dialect, $actor, agent, conversation);
+        let (user, _, _) = upload_owner!($connection, $dialect, $actor, agent, conversation);
         if $reservation.conversation != conversation || $reservation.user != user {
             return Err(StoreError::NotFound);
         }

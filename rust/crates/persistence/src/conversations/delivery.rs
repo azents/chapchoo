@@ -64,6 +64,7 @@ pub struct AttachmentForwardingStage<'a> {
     pub call_id: &'a str,
     pub verification: &'a super::VerifiedAttachmentPickup,
     pub measured: &'a [super::StagedAttachment],
+    pub require_live_hosted_mount: bool,
 }
 #[derive(diesel::QueryableByName)]
 struct InputChunkRow {
@@ -638,6 +639,14 @@ impl Store {
             }
             super::input_queue::require_consumer!(connection, dialect, operation_id, claim_id);
             if let Some(stage) = stage {
+                if stage.require_live_hosted_mount {
+                    crate::kubernetes_mounts::require_live_hosted_mount!(
+                        connection,
+                        dialect,
+                        route.computer_id,
+                        expected.component.connection_id.as_str()
+                    );
+                }
                 let manifest = super::attachment_pickup::pending_manifest!(
                     connection,
                     dialect,

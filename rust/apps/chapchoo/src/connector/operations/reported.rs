@@ -175,7 +175,7 @@ mod tests {
                 },
             )),
         };
-        let lease = operations.tool_route(channel.clone(), first.clone(), &key)?;
+        let lease = operations.tool_route(channel.clone(), first.clone(), &key, false)?;
         let old_route = operations
             .tools_route
             .setup_route(&first)
@@ -221,7 +221,7 @@ mod tests {
         assert_eq!(rx.await??, outcome);
         // The original result never made it to Control.
         drop(lease);
-        let _replacement = operations.tool_route(channel.clone(), next.clone(), &key)?;
+        let _replacement = operations.tool_route(channel.clone(), next.clone(), &key, false)?;
         assert!(!old_route.is_open());
         let mut changed = command.clone();
         changed.context = Some(c::setup_command::Context::Initial(

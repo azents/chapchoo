@@ -170,14 +170,17 @@ async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Resu
         conversation_id: &conversation_id,
     };
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
-    let adapter = S3ChatUploads::new(
+    let runtime = S3UploadRuntime::new(
         store.clone(),
-        loopback_client(format!("http://{}", listener.local_addr()?)),
-        "fixture-bucket".into(),
-        "fixture".into(),
         num::NonZeroUsize::MIN,
         num::NonZeroU64::new(4096).ok_or("Invalid fixture ceiling")?,
         Duration::from_secs(10),
+    )?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let adapter = runtime.connect(
+        loopback_client(endpoint.clone()),
+        "fixture-bucket".into(),
+        "fixture".into(),
     )?;
     let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgEnzw1IUNAAclAiP4mmERAAAAAElFTkSuQmCC")?;
     let damaged = b"\x89PNG\r\n\x1a\n";
@@ -200,6 +203,9 @@ async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Resu
         let (key, _, mut socket) = user_preview_request(&listener, "GET").await?;
         expect_exact_read(&key, &preview, "preview-version");
         fixture_reply(&mut socket, "preview-version", &derivative).await?;
+        let (key, _, mut socket) = user_preview_request(&listener, "GET").await?;
+        expect_exact_read(&key, &preview, "preview-version");
+        fixture_reply(&mut socket, "preview-version", &derivative).await?;
         let (bad, body, mut socket) = user_preview_request(&listener, "PUT").await?;
         assert_eq!(body, damaged);
         fixture_reply(&mut socket, "bad-version", &[]).await?;
@@ -209,7 +215,7 @@ async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Resu
         Ok::<_, TestError>((pending, preview, bad))
     };
     let client = async {
-        adapter
+        let finalized = adapter
             .upload(
                 &owner,
                 &scope,
@@ -218,6 +224,37 @@ async fn hosted_user_preview_is_verified_and_committed_with_the_upload() -> Resu
                 png.as_slice(),
             )
             .await?;
+        let preview = ChatPreviewScope {
+            conversation: chapchoo_persistence::ConversationMessageScope {
+                agent_id: &agent_id,
+                conversation_id: &conversation_id,
+            },
+            attachment_id: &finalized.upload_id,
+            message_id: None,
+            input_id: None,
+        };
+        let untrusted = BearerSecret::generate()?.digest();
+        assert!(matches!(
+            runtime
+                .read_preview_using(&untrusted, &preview, || async {
+                    Err(S3UploadError::Configuration)
+                })
+                .await,
+            Err(S3UploadError::Metadata(StoreError::Unauthenticated))
+        ));
+        let received = runtime
+            .read_preview_using(&owner, &preview, || async {
+                runtime.connect(
+                    loopback_client(endpoint.clone()),
+                    "fixture-bucket".into(),
+                    "fixture".into(),
+                )
+            })
+            .await?;
+        assert_eq!(
+            chapchoo_attachment_raster::classify(&received),
+            Some(chapchoo_attachment_raster::AttachmentRasterFormat::Png)
+        );
         assert!(store.chat_object_retirements(10).await?.is_empty());
         let error = adapter
             .upload(&owner, &scope, "damaged", None, damaged.as_slice())
@@ -478,7 +515,7 @@ async fn late_multipart_create_records_upload_id_without_continuing_after_remova
         if cancel_waiter {
             upload.abort();
         }
-        assert_eq!(adapter.permits.available_permits(), 0);
+        assert_eq!(adapter.effects.permits.available_permits(), 0);
 
         let now = crate::AcceptanceTime::System.now()?;
         store
@@ -522,7 +559,7 @@ async fn late_multipart_create_records_upload_id_without_continuing_after_remova
             ));
         }
         // Capacity returns only after the detached observer finishes the DB write.
-        let permit = timeout(Duration::from_secs(5), adapter.permits.acquire()).await??;
+        let permit = timeout(Duration::from_secs(5), adapter.effects.permits.acquire()).await??;
         drop(permit);
         let reopened = Store::connect_sqlite(path, cipher).await?;
         let records = reopened.chat_object_retirements(10).await?;
@@ -615,7 +652,7 @@ async fn late_put_settles_and_reopened_worker_retires_only_the_exact_version()
         .ok_or("Expected privately generated pending key")?;
     upload.abort();
     assert!(matches!(upload.await, Err(error) if error.is_cancelled()));
-    assert_eq!(adapter.permits.available_permits(), 0);
+    assert_eq!(adapter.effects.permits.available_permits(), 0);
 
     let now = crate::AcceptanceTime::System.now()?;
     store
@@ -646,7 +683,7 @@ async fn late_put_settles_and_reopened_worker_retires_only_the_exact_version()
         .map_err(|()| "Provider response was abandoned")?;
     let listener = timeout(Duration::from_secs(5), server).await???;
     // Capacity is returned only after the actual task has recorded its result.
-    let _permit = timeout(Duration::from_secs(5), adapter.permits.acquire()).await??;
+    let _permit = timeout(Duration::from_secs(5), adapter.effects.permits.acquire()).await??;
     let reopened = Store::connect_sqlite(path, cipher).await?;
     let retirements = reopened.chat_object_retirements(10).await?;
     assert!(matches!(retirements.as_slice(), [record] if

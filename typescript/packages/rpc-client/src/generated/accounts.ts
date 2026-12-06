@@ -132,6 +132,7 @@ export interface ChatBlobSettingView {
 }
 
 export enum ChatBlobSettingView_Source {
+  /** SOURCE_UNSPECIFIED - Ownership is not established in the serving Admin process. */
   SOURCE_UNSPECIFIED = 0,
   SOURCE_UNSET = 1,
   SOURCE_ADMIN = 2,
@@ -145,8 +146,13 @@ export interface ChatBlobSettingsView {
   invalidField?:
     | ChatBlobSetting
     | undefined;
-  /** The effective fields pass local validation; this does not check the remote store. */
+  /**
+   * The serving role validated all effective values locally. When private
+   * values belong to another role, its validation is not reported here.
+   */
   configurationComplete: boolean;
+  /** A storage location is recorded. This does not report live connection health. */
+  locationBound?: boolean | undefined;
 }
 
 export interface ChatBlobSettingEdit {
@@ -667,7 +673,7 @@ export const ChatBlobSettingView: MessageFns<ChatBlobSettingView> = {
 };
 
 function createBaseChatBlobSettingsView(): ChatBlobSettingsView {
-  return { revision: 0n, fields: [], invalidField: undefined, configurationComplete: false };
+  return { revision: 0n, fields: [], invalidField: undefined, configurationComplete: false, locationBound: undefined };
 }
 
 export const ChatBlobSettingsView: MessageFns<ChatBlobSettingsView> = {
@@ -686,6 +692,9 @@ export const ChatBlobSettingsView: MessageFns<ChatBlobSettingsView> = {
     }
     if (message.configurationComplete !== false) {
       writer.uint32(32).bool(message.configurationComplete);
+    }
+    if (message.locationBound !== undefined) {
+      writer.uint32(40).bool(message.locationBound);
     }
     return writer;
   },
@@ -735,6 +744,14 @@ export const ChatBlobSettingsView: MessageFns<ChatBlobSettingsView> = {
             message.configurationComplete = reader.bool();
             continue;
           }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.locationBound = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -756,6 +773,7 @@ export const ChatBlobSettingsView: MessageFns<ChatBlobSettingsView> = {
     message.fields = object.fields?.map((e) => ChatBlobSettingView.fromPartial(e)) || [];
     message.invalidField = object.invalidField ?? undefined;
     message.configurationComplete = object.configurationComplete ?? false;
+    message.locationBound = object.locationBound ?? undefined;
     return message;
   },
 };

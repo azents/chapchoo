@@ -234,7 +234,19 @@ impl ServerTools {
         preview_ceiling: NonZeroU64,
     ) -> Self {
         self.publication = Some(attachment::Publication {
-            bytes,
+            storage: attachment::PublicationStorage::Fixed(bytes),
+            preview_ceiling,
+        });
+        self
+    }
+
+    pub fn with_hosted_attachment_publication(
+        mut self,
+        source: crate::S3ConnectionSource,
+        preview_ceiling: NonZeroU64,
+    ) -> Self {
+        self.publication = Some(attachment::Publication {
+            storage: attachment::PublicationStorage::Hosted(source),
             preview_ceiling,
         });
         self

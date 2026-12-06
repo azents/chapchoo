@@ -50,6 +50,8 @@ fn assert_reason(error: &Status, code: Code, reason: &str) {
 async fn exercise_blob_settings(
     installation: &mut InstallationClient<Channel>,
     owner_token: &str,
+    store: &Store,
+    overrides: &BlobOverrides,
 ) -> Result<(), TestError> {
     use wire::{
         ChatBlobSetting as Field, chat_blob_setting_edit::Action, chat_blob_setting_view::Source,
@@ -74,6 +76,7 @@ async fn exercise_blob_settings(
         .ok_or("Missing Endpoint metadata")?;
     assert_eq!(current.revision, 0);
     assert!(!current.configuration_complete);
+    assert_eq!(current.location_bound, Some(false));
     assert_eq!(endpoint.source, Source::Environment as i32);
     assert!(!endpoint.writable);
     assert_eq!(
@@ -102,6 +105,7 @@ async fn exercise_blob_settings(
         .into_inner();
     assert_eq!(result.revision, 1);
     assert!(result.configuration_complete);
+    assert_eq!(result.location_bound, Some(false));
     for field in [Field::AccessKeyId, Field::SecretAccessKey] {
         let item = result
             .fields
@@ -156,6 +160,48 @@ async fn exercise_blob_settings(
             .into_inner(),
         result
     );
+
+    // Stand in for the worker's successful initial connectivity check. The
+    // same listener now edits the Admin base used by the next live selection.
+    let checked = store
+        .inspect_chat_blob_connection(overrides)
+        .await?
+        .ok_or("Missing initial Blob candidate")?;
+    let selected = store
+        .bind_checked_chat_blob_connection(overrides, &checked)
+        .await?;
+    let rotated = installation
+        .update_chat_blob_settings(authenticated(
+            wire::UpdateChatBlobSettingsRequest {
+                expected_revision: Some(1),
+                edits: vec![
+                    edit(Field::SecretAccessKey, "fixture-secret-rotated"),
+                    edit(Field::Admission, "true"),
+                ],
+            },
+            owner_token,
+        )?)
+        .await?
+        .into_inner();
+    assert_eq!(rotated.revision, 2);
+    assert_eq!(rotated.location_bound, Some(true));
+    assert!(
+        rotated
+            .fields
+            .iter()
+            .find(|item| item.field == Field::SecretAccessKey as i32)
+            .is_some_and(|item| item.configured && item.value.is_none())
+    );
+    let next = store
+        .resolve_bound_chat_blob_connection(overrides)
+        .await?
+        .ok_or("Missing bound Blob selection after Admin edit")?;
+    assert_eq!(next.endpoint, selected.endpoint);
+    assert_eq!(next.bucket, selected.bucket);
+    assert_eq!(next.prefix, selected.prefix);
+    assert!(next.secret_access_key.as_str() == "fixture-secret-rotated");
+    assert!(selected.secret_access_key.as_str() == "fixture-secret-canary");
+    assert!(next.admission && !selected.admission);
     Ok(())
 }
 
@@ -164,6 +210,8 @@ async fn exercise(
     admin: Channel,
     proof: &BearerSecret,
     admission: Arc<AtomicBool>,
+    store: &Store,
+    overrides: &BlobOverrides,
 ) -> Result<(), TestError> {
     let mut installation = InstallationClient::new(admin.clone());
     let mut account_grants = AccountGrantsClient::new(admin.clone());
@@ -202,7 +250,7 @@ async fn exercise(
         .await?
         .into_inner();
     let owner_id = owner.user.as_ref().ok_or("Missing owner user")?.id.clone();
-    exercise_blob_settings(&mut installation, &owner.token).await?;
+    exercise_blob_settings(&mut installation, &owner.token, store, overrides).await?;
     assert_eq!(
         installation
             .session_lifetime_policy(())
@@ -581,9 +629,13 @@ async fn two_listeners_enforce_surfaces_credentials_and_typed_ingress() -> Resul
         prepare_sqlite(&path, &cipher)?;
         let store = Store::connect_sqlite(path, cipher).await?;
         let proof = BearerSecret::generate()?;
+        let blob_overrides = Arc::new(BlobOverrides::capture(|name| {
+            (name == "CHAPCHOO_ATTACHMENT_S3_ENDPOINT")
+                .then(|| "https://storage.example.invalid".into())
+        }));
         let application = Arc::new(
             AccountsService::new(
-                store,
+                store.clone(),
                 PasswordWork::new(2, PasswordCost::new(10)?)?,
                 None,
                 AccountsConfig {
@@ -593,10 +645,7 @@ async fn two_listeners_enforce_surfaces_credentials_and_typed_ingress() -> Resul
                 },
             )?
             .with_installation_session_policy(SessionPolicyOverrides::from_days(Some(180), None)?)
-            .with_chat_blob_overrides(BlobOverrides::capture(|name| {
-                (name == "CHAPCHOO_ATTACHMENT_S3_ENDPOINT")
-                    .then(|| "https://storage.example.invalid".into())
-            })),
+            .with_chat_blob_overrides(blob_overrides.clone()),
         );
         let admission = Arc::new(AtomicBool::new(true));
         let adapter = AccountServices::new(application).with_admission(admission.clone());
@@ -652,7 +701,7 @@ async fn two_listeners_enforce_surfaces_credentials_and_typed_ingress() -> Resul
         let admin = Channel::from_shared(format!("http://{admin_address}"))?
             .connect()
             .await?;
-        exercise(general, admin, &proof, admission).await
+        exercise(general, admin, &proof, admission, &store, &blob_overrides).await
     })
     .await
 }

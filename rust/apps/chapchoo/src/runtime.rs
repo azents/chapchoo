@@ -211,6 +211,19 @@ async fn start_backends(
 ) -> Result<(), AppError> {
     let mut application = ApplicationConfig::load()?;
     let store = config.connect().await?;
+    let groups = ServiceGroups::new(options.groups.iter().map(|group| group.domain()));
+    let blob_admin_policy = if groups.contains(ServiceGroup::Admin)
+        && !groups.contains(ServiceGroup::Client)
+        && !groups.contains(ServiceGroup::Control)
+        && !options.standalone_docker
+    {
+        chapchoo_persistence::BlobAdminPolicy::split(
+            application.blob_overrides.clone(),
+            application.blob_deployed_private_fields.as_deref(),
+        )
+    } else {
+        chapchoo_persistence::BlobAdminPolicy::local(application.blob_overrides.clone())
+    };
     let mailer: Option<Arc<dyn Mailer>> = match application.mail {
         Some(mail) => Some(Arc::new(chapchoo_mail::SmtpMailer::new(
             mail.sender,
@@ -230,11 +243,8 @@ async fn start_backends(
         )?
         .with_installation_session_policy(application.session_overrides)
         .with_computer_display_overrides(application.computer_display_overrides)
-        .with_chat_blob_overrides(chapchoo_persistence::BlobOverrides::capture(|name| {
-            std::env::var_os(name)
-        })),
+        .with_chat_blob_admin_policy(blob_admin_policy),
     );
-    let groups = ServiceGroups::new(options.groups.iter().map(|group| group.domain()));
     if groups.contains(ServiceGroup::Client) {
         // Publish the fallible effect owner before any later startup await.
         // Partial startup failure therefore retains the same explicit drain.
@@ -244,7 +254,14 @@ async fn start_backends(
             16,
         )?));
     }
-    let attachments = attachments::Hosted::start(&store, options, groups, stop, tasks)?;
+    let attachments = attachments::Hosted::start(
+        &store,
+        application.blob_overrides,
+        options,
+        groups,
+        stop,
+        tasks,
+    )?;
     if groups.contains(ServiceGroup::Control) {
         let client = Arc::new(chapchoo_openai_auth::OpenAiDeviceClient::new()?);
         authentication.execution = Some(Arc::new(ExecutionAuthenticationService::new(

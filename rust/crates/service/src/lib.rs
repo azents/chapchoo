@@ -22,8 +22,8 @@ pub use attachment_pickup::{
 };
 pub use attachment_retirement::{AttachmentRetirementReport, AttachmentRetirementWorker};
 pub use attachment_retry::{AttachmentRetryVerificationError, AttachmentRetryVerifier};
-pub use attachment_s3::{S3ChatUploads, S3UploadError};
-pub use attachment_upload::AttachmentUploadError;
+pub use attachment_s3::{S3ChatUploads, S3ConnectionSource, S3UploadError, S3UploadRuntime};
+pub use attachment_upload::{AttachmentConnection, AttachmentUploadError};
 pub use authentication::{
     AuthenticationProgress, AuthenticationRefreshProgress, AuthenticationRefreshService,
     AuthenticationService, ChatGptRefreshProvider, DEVICE_VERIFICATION_URI, DeviceApproval,
@@ -76,7 +76,7 @@ pub use chapchoo_persistence::{
     MAX_SYSTEM_PROMPT_BYTES, ManagedComputer, ManagedResource, ManagedResourceKind, MemberSummary,
     NativeActivitySample, NativeRetirementAdmission, ProjectInstructionEvidence, ProofPreview,
     ProviderCapabilities, ProviderChoice, ProviderCredentialResult, ProviderIdentity,
-    ProviderInventorySummary, ProviderSource, PublishConversationMessage,
+    ProviderInventorySummary, ProviderMountReport, ProviderSource, PublishConversationMessage,
     QueuedConversationCommand, QueuedSetupContext, ReauthenticateTarget, RegisterApiKey,
     RenameAuthentication, ReplaceApiKey, ResolvedRoute, ResourceCursor, ResourceEvidence,
     ResourceReport, RetainedConversationInput, RetryConversationInput, SaveHarnessSupply,

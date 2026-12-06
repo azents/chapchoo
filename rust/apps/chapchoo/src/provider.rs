@@ -474,7 +474,7 @@ async fn connected(
                 effects.reap_completed()?;
                 adapter.verify().await?;
                 if acknowledged.elapsed()>=Duration::from_millis(u64::from(connected.validity_ms)){return Err("Provider heartbeat acknowledgement expired".into());}
-                sender.try_send(wire::ProviderFrame{payload:Some(wire::provider_frame::Payload::Heartbeat(wire::Heartbeat{connection_id:connected.connection_id.clone()}))})?;
+                sender.try_send(wire::ProviderFrame{payload:Some(wire::provider_frame::Payload::Heartbeat(wire::Heartbeat{connection_id:connected.connection_id.clone(),saved_mount:None}))})?;
             }
             frame=stream.message()=>{
                 let frame=frame?.ok_or("Provider stream closed")?;
@@ -573,7 +573,58 @@ impl Worker {
                 }
             }
         };
-        let _ = self.reply(&command, outcome).await;
+        if self.reply(&command, outcome).await.is_ok() && outcome == wire::CommandOutcome::Completed
+        {
+            // This follows ordinary lifecycle reporting and command reply.
+            // A failed sample is not a failed lifecycle command.
+            let _ = tokio::time::timeout(
+                Duration::from_millis(700),
+                self.try_report_saved_mount(&command),
+            )
+            .await;
+        }
+    }
+    async fn try_report_saved_mount(&mut self, command: &wire::ProviderCommand) {
+        use wire::{ResourceKind, provider_command::Operation};
+        let Some(context) = &command.computer else {
+            return;
+        };
+        let (pod, pvc, bootstrap) = match &command.operation {
+            Some(Operation::Observe(value)) => {
+                let exact = |kind| {
+                    value.resources.iter().find(|resource| {
+                        resource.kind == kind as i32
+                            && resource.execution_id.as_deref()
+                                == (kind != ResourceKind::Pvc)
+                                    .then_some(context.execution_id.as_str())
+                    })
+                };
+                (
+                    exact(ResourceKind::Pod),
+                    exact(ResourceKind::Pvc),
+                    exact(ResourceKind::BootstrapSecret),
+                )
+            }
+            Some(Operation::Prepare(value)) => (
+                value.pod.as_ref(),
+                value.saved_pvc.as_ref(),
+                value.bootstrap_secret.as_ref(),
+            ),
+            _ => return,
+        };
+        let (Some(pod), Some(pvc), Some(bootstrap)) = (pod, pvc, bootstrap) else {
+            return;
+        };
+        if pod.uid.is_none() || pvc.uid.is_none() || bootstrap.uid.is_none() {
+            return;
+        }
+        if let Ok(Some(observation)) = self
+            .adapter
+            .observe_saved_mount(context, pod, pvc, bootstrap)
+            .await
+        {
+            let _ = self.control.report_saved_mount(context, observation).await;
+        }
     }
     async fn observed(
         &mut self,
@@ -712,6 +763,8 @@ impl Worker {
                     false,
                 )
                 .await?;
+                value.pod = Some(pod.clone());
+                command.operation = Some(wire::provider_command::Operation::Prepare(value));
                 self.observed(&context, self.adapter.observe(&context, &pod).await?)
                     .await?;
             }
