@@ -237,9 +237,11 @@ and withdraws the action; its last displayed label remains unchanged through exi
 Reduced motion returns immediately, and preference changes preserve detached reading.
 
 When the Agent is idle, the Activity Indicator shows its name without an idle
-status label. The chip stays centered and transitions its measured size when
-status content appears, changes or clears. Initial render and reduced motion
-settle without an animated transition.
+status label. The centered chip fits its current visible content in both
+dimensions within the available width. It transitions to the new size when text
+or controls appear, change or disappear, including when the Start button gives
+way to the Starting status. Initial render and reduced motion settle without an
+animated transition.
 
 During current, positively observed work, the chip gently grows and settles in
 a repeating 4.4-second pulse with a softer second beat. The glow starts at the

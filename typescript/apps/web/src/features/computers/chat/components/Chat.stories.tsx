@@ -93,6 +93,7 @@ type FixtureProps = {
   initialModelReadFailed?: boolean;
   underfilled?: boolean;
   reviewComputerPlacement?: boolean;
+  simulateStart?: boolean;
 };
 
 function StaticHistory({
@@ -140,7 +141,7 @@ function StaticHistory({
   );
 }
 function Fixture({
-  mode,
+  mode: initialMode,
   locale,
   name,
   initialActivityOpened = false,
@@ -148,7 +149,10 @@ function Fixture({
   initialModelReadFailed = false,
   underfilled = false,
   reviewComputerPlacement = false,
+  simulateStart = false,
 }: FixtureProps): ReactElement {
+  const [startAccepted, setStartAccepted] = useState(false);
+  const mode = startAccepted ? "computerStarting" : initialMode;
   const [settingsPage, setSettingsPage] = useState<ChatSettingsPage | null>(
     null,
   );
@@ -452,7 +456,11 @@ function Fixture({
   const writable = mode !== "signedOut";
   const actions = useComputerActions({
     pending: false,
-    submit: () => {},
+    submit: (action) => {
+      if (simulateStart && action === "start") {
+        setStartAccepted(true);
+      }
+    },
     reset: () => {},
   });
   const product: AgentsProps = {
@@ -1076,6 +1084,9 @@ export const ComposerEmpty: Story = {
   args: { mode: "empty", locale: "en-US", name: "Corgi" },
 };
 export const Stopped: Story = { args: { mode: "stopped" } };
+export const StartTransition: Story = {
+  args: { mode: "stopped", simulateStart: true },
+};
 export const FailedStart: Story = { args: { mode: "startError" } };
 export const Disconnected: Story = { args: { mode: "disconnected" } };
 export const Unknown: Story = { args: { mode: "unknown" } };
