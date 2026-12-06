@@ -531,7 +531,11 @@ fn authentication_on_sqlite() -> Result<(), TestError> {
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([1; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?
         .block_on(async { exercise(Store::connect_sqlite(path, cipher).await?).await })
 }
@@ -552,7 +556,11 @@ fn authentication_on_postgres() -> Result<(), TestError> {
         let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
             URL_SAFE.encode([1; 32]),
         )?)?);
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?
             .block_on(async { exercise(Store::connect_postgres(url, cipher).await?).await })
     })();

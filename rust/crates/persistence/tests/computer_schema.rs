@@ -193,21 +193,33 @@ fn sqlite_computer_constraints_and_provider_only_root_guard() -> Result<(), Test
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("computers.sqlite");
     let original = cipher(1)?;
-    prepare_sqlite(&path, &original)?;
+    prepare_sqlite(
+        &path,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let mut connection =
         diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     connection.batch_execute(&provider_sql("root-guard", postgres))?;
     connection.batch_execute("DELETE FROM installation_key_binding")?;
     assert!(matches!(
-        prepare_sqlite(&path, &cipher(2)?),
+        prepare_sqlite(
+            &path,
+            &cipher(2)?,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        ),
         Err(PreparationError::MissingBinding)
     ));
     connection.batch_execute(&compact_fixture_sql(
         "DELETE FROM computer_providers WHERE id='root-guard'",
         postgres,
     ))?;
-    prepare_sqlite(&path, &original)?;
+    prepare_sqlite(
+        &path,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     exercise_constraints(&mut connection, false)?;
     assert!(
         connection
@@ -254,19 +266,31 @@ fn postgres_computer_constraints_and_provider_only_root_guard() -> Result<(), Te
 fn postgres_in_schema(url: &str) -> Result<(), TestError> {
     let postgres = true;
     let original = cipher(1)?;
-    prepare_postgres(url, &original)?;
+    prepare_postgres(
+        url,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(url)?;
     connection.batch_execute(&provider_sql("root-guard", postgres))?;
     connection.batch_execute("DELETE FROM installation_key_binding")?;
     assert!(matches!(
-        prepare_postgres(url, &cipher(2)?),
+        prepare_postgres(
+            url,
+            &cipher(2)?,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        ),
         Err(PreparationError::MissingBinding)
     ));
     connection.batch_execute(&compact_fixture_sql(
         "DELETE FROM computer_providers WHERE id='root-guard'",
         postgres,
     ))?;
-    prepare_postgres(url, &original)?;
+    prepare_postgres(
+        url,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let actual = diesel::sql_query("SELECT count(*) AS n FROM pg_constraint WHERE conname='current_execution_belongs_to_computer' AND conrelid='computers'::regclass AND contype='f' AND condeferrable").get_result::<Count>(&mut connection)?;
     assert_eq!(actual.n, 1);
     exercise_constraints(&mut connection, true)?;

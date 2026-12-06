@@ -18,7 +18,11 @@ fn proofs_use_the_final_acceptance_instant_and_login_uses_that_same_instant()
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([1; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let bootstrap = BearerSecret::generate()?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path, cipher).await?;

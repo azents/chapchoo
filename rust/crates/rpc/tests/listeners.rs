@@ -414,7 +414,11 @@ async fn two_listeners_enforce_surfaces_credentials_and_typed_ingress() -> Resul
         let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
             URL_SAFE.encode([2; 32]),
         )?)?);
-        prepare_sqlite(&path, &cipher)?;
+        prepare_sqlite(
+            &path,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let store = Store::connect_sqlite(path, cipher).await?;
         let proof = BearerSecret::generate()?;
         let application = Arc::new(AccountsService::new(

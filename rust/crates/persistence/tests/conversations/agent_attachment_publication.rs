@@ -671,7 +671,11 @@ fn sqlite_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("publication.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let runtime = tokio::runtime::Runtime::new()?;
     let store = runtime.block_on(Store::connect_sqlite(path.clone(), cipher))?;
     runtime.block_on(scenario(&store, async |sql| {
@@ -703,7 +707,11 @@ fn postgres_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let runtime = tokio::runtime::Runtime::new()?;
         let store = runtime.block_on(Store::connect_postgres(url.clone(), cipher))?;
         runtime.block_on(scenario(&store, async |sql| {

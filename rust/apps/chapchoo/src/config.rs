@@ -716,9 +716,12 @@ impl BackendConfig {
 
     pub async fn prepare(&self) -> Result<(), AppError> {
         let config = self.clone();
-        tokio::task::spawn_blocking(move || match &config.database {
-            Database::Sqlite(path) => prepare_sqlite(path, &config.cipher),
-            Database::Postgres(url) => prepare_postgres(url, &config.cipher),
+        tokio::task::spawn_blocking(move || {
+            let display = preparation_display();
+            match &config.database {
+                Database::Sqlite(path) => prepare_sqlite(path, &config.cipher, display),
+                Database::Postgres(url) => prepare_postgres(url, &config.cipher, display),
+            }
         })
         .await??;
         Ok(())
@@ -748,6 +751,18 @@ impl BackendConfig {
             }
         })
     }
+}
+
+fn preparation_display()
+-> Result<chapchoo_domain::DisplaySettings, chapchoo_domain::InvalidDisplaySettings> {
+    use chapchoo_domain::{DisplaySettings, InvalidDisplaySettings};
+    let zone = jiff::tz::TimeZone::try_system().map_err(|_| InvalidDisplaySettings)?;
+    let name = zone.iana_name().ok_or(InvalidDisplaySettings)?;
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(|key| env::var(key).ok().filter(|value| !value.is_empty()))
+        .unwrap_or_default();
+    DisplaySettings::from_locale(&locale, name)
 }
 
 pub struct ApplicationConfig {

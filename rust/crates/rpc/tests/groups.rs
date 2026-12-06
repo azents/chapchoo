@@ -40,7 +40,11 @@ fn selectable_group_unions_deduplicate_shared_services_and_exclude_peers() -> Re
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([36; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(support::scope(async |fixture| {
         let store = Store::connect_sqlite(path, cipher).await?;
         let account = AccountServices::new(Arc::new(AccountsService::new(

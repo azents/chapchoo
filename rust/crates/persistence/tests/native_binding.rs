@@ -111,7 +111,11 @@ fn sqlite_native_binding_is_scoped_immutable_and_race_safe() -> Result<(), Error
         diesel::SqliteConnection::establish(path.to_str().ok_or("Non-UTF8 fixture path")?)?;
     legacy::sqlite(&mut connection, &cipher)?;
     connection.batch_execute(FOREIGN_OWNER_FIXTURE)?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path, cipher).await?;
         exercise(store).await
@@ -135,7 +139,11 @@ fn postgres_native_binding_is_scoped_immutable_and_race_safe() -> Result<(), Err
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         legacy::postgres(&mut connection, &cipher)?;
         connection.batch_execute(FOREIGN_OWNER_FIXTURE)?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?.block_on(async {
             let store = Store::connect_postgres(url, cipher).await?;
             exercise(store).await

@@ -244,7 +244,11 @@ fn sqlite_server_user_team_exchange_and_revocation() -> Result<(), Error> {
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     legacy::sqlite(&mut connection, &cipher)?;
     connection.batch_execute(&seed(&cipher, &credentials, false)?)?;
-    chapchoo_persistence::prepare_sqlite(&path, &cipher)?;
+    chapchoo_persistence::prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let store=Store::connect_sqlite(path,cipher).await?;
         exercise(&store,&credentials).await?;
@@ -279,7 +283,11 @@ fn postgres_server_user_team_exchange_and_revocation() -> Result<(), Error> {
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         legacy::postgres(&mut connection, &cipher)?;
         connection.batch_execute(&seed(&cipher, &credentials, true)?)?;
-        chapchoo_persistence::prepare_postgres(&url, &cipher)?;
+        chapchoo_persistence::prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?.block_on(async {
             let store=Store::connect_postgres(url,cipher).await?;
             exercise(&store,&credentials).await?;

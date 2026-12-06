@@ -131,7 +131,11 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([9; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let owner = cipher.issue_provider_bootstrap("provider")?;
     let setup = BearerSecret::generate()?;
     tokio::runtime::Runtime::new()?.block_on(support::scope(async |fixture| {
@@ -750,7 +754,11 @@ fn standalone_trust_is_private_bound_and_prohibitable() -> Result<(), TestError>
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([19; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(support::scope(async |fixture| {
         let store = Store::connect_sqlite(path, cipher.clone()).await?;
         let app = Arc::new(ComputersService::new(store));

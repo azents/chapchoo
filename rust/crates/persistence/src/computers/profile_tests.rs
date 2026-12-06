@@ -592,7 +592,11 @@ fn sqlite_agent_acceptance_profiles_and_scoped_lookup() -> Result<(), TestError>
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("profiles.sqlite");
     let cipher = cipher()?;
-    crate::prepare_sqlite(&path, &cipher)?;
+    crate::prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?
         .block_on(async { exercise(Store::connect_sqlite(path, cipher).await?).await })
 }
@@ -614,7 +618,11 @@ fn postgres_agent_acceptance_profiles_and_scoped_lookup() -> Result<(), TestErro
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        crate::prepare_postgres(&url, &cipher)?;
+        crate::prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?
             .block_on(async { exercise(Store::connect_postgres(url, cipher).await?).await })
     })();

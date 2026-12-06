@@ -674,7 +674,11 @@ fn team_and_invitation_operations_on_sqlite() -> Result<(), TestError> {
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([1; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let tokens = (0..4)
         .map(|_| BearerSecret::generate())
         .collect::<Result<Vec<_>, _>>()?;
@@ -704,7 +708,11 @@ fn team_and_invitation_operations_on_postgres() -> Result<(), TestError> {
         let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
             URL_SAFE.encode([1; 32]),
         )?)?);
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let tokens = (0..4)
             .map(|_| BearerSecret::generate())
             .collect::<Result<Vec<_>, _>>()?;

@@ -439,7 +439,11 @@ fn sqlite_run(scoped_delete: bool) -> Result<(), Error> {
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     legacy::sqlite(&mut connection, &cipher)?;
     connection.batch_execute(&seed(&cipher, &user, &provider, false)?)?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         exercise(
             Store::connect_sqlite(path, cipher).await?,
@@ -478,7 +482,11 @@ fn postgres_run(scoped_delete: bool) -> Result<(), Error> {
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         legacy::postgres(&mut connection, &cipher)?;
         connection.batch_execute(&seed(&cipher, &user, &provider, true)?)?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?.block_on(async {
             exercise(
                 Store::connect_postgres(url, cipher).await?,

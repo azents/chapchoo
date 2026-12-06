@@ -35,7 +35,7 @@ async fn connector_process_exchanges_connects_and_observes_independently_of_prov
         let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
             URL_SAFE.encode([38; 32]),
         )?)?);
-        prepare_sqlite(&path, &cipher)?;
+        prepare_sqlite(&path, &cipher, chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"))?;
         let setup = BearerSecret::generate()?;
         let proof = BootstrapProviderPermit::new("provider".into())?.authenticated();
         let store = Store::connect_sqlite(path, cipher).await?;

@@ -495,7 +495,11 @@ fn sqlite_conversation_work_transition() -> Result<(), TestError> {
     let root = tempfile::tempdir()?;
     let path = root.path().join("work.sqlite");
     let key = cipher()?;
-    prepare_sqlite(&path, &key)?;
+    prepare_sqlite(
+        &path,
+        &key,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let rt = tokio::runtime::Runtime::new()?;
     let store = rt.block_on(Store::connect_sqlite(path.clone(), key))?;
     let fixture = rt.block_on(fixture(&store))?;
@@ -543,7 +547,11 @@ fn postgres_conversation_work_transition() -> Result<(), TestError> {
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let key = cipher()?;
-        prepare_postgres(&url, &key)?;
+        prepare_postgres(
+            &url,
+            &key,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let rt = tokio::runtime::Runtime::new()?;
         let store = rt.block_on(Store::connect_postgres(url.clone(), key))?;
         let fixture = rt.block_on(fixture(&store))?;

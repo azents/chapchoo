@@ -78,7 +78,8 @@ and preserves existing credential/native evidence inside the preparation
 transaction; it is not a startup fallback or automatic mixed-format admission.
 
 Display defaults initialize once from the first successful preparation machine:
-its IANA time zone and supported environment locale, with English/en-US for an
+the `prepare` command supplies its IANA time zone and supported environment
+locale to either database implementation, with English/en-US for an
 unsupported locale. Undetectable/invalid machine time zones fail preparation when
 initial values are needed. Bundled Jiff timezone data validates names without a
 host tzdata prerequisite. Existing users' missing time zones use the current

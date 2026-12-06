@@ -66,7 +66,11 @@ fn explicit_not_owner_is_the_only_bounded_retry_and_native_error_is_uncertain() 
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([35; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(support::scope(async |fixture| {
         let app = Arc::new(ComputersService::new(
             Store::connect_sqlite(path, cipher).await?,

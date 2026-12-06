@@ -641,7 +641,11 @@ fn sqlite_retained_setup_failure_reads() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("setup-reads.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
         let store = Store::connect_sqlite(path, cipher).await?;
@@ -664,7 +668,11 @@ fn postgres_retained_setup_failure_reads() -> Result<(), TestError> {
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?.block_on(async {
             let store = Store::connect_postgres(url, cipher).await?;
             let f = fixture(&store).await?;

@@ -1135,7 +1135,11 @@ fn computer_operations_sqlite() -> Result<(), TestError> {
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     legacy::sqlite(&mut connection, &cipher)?;
     connection.batch_execute(&seed(&cipher, &users, &provider, false)?)?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?
         .block_on(async { exercise(Store::connect_sqlite(path, cipher).await?, &users).await })?;
     assert_eq!(diesel::sql_query("SELECT count(*) AS n FROM computers WHERE current_request_id='delete' AND agent_removed_at IS NOT NULL AND desired_state='DELETING'").get_result::<Count>(&mut connection)?.n,1);
@@ -1173,7 +1177,11 @@ fn postgres_in_schema(url: &str) -> Result<(), TestError> {
     let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(url)?;
     legacy::postgres(&mut connection, &cipher)?;
     connection.batch_execute(&seed(&cipher, &users, &provider, true)?)?;
-    prepare_postgres(url, &cipher)?;
+    prepare_postgres(
+        url,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         exercise(
             Store::connect_postgres(url.to_owned(), cipher).await?,

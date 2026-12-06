@@ -168,7 +168,11 @@ fn sqlite_preserves_retained_original_input_prefix() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("chat-transfer.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     let runtime = tokio::runtime::Runtime::new()?;
     let store = runtime.block_on(Store::connect_sqlite(path.clone(), cipher.clone()))?;
     let f = runtime.block_on(fixture(&store))?;
@@ -178,7 +182,11 @@ fn sqlite_preserves_retained_original_input_prefix() -> Result<(), TestError> {
     connection.batch_execute(OLD_INPUTS)?;
     let order = diesel::sql_query(ORDER).load::<OriginalOrder>(&mut connection)?;
     let original = runtime.block_on(original_inputs(&store, &f, &order))?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     runtime.block_on(verify_transfer(&store, &f, &original))?;
     isolate_pre_instructions_migration!(&mut connection, SQLITE_MIGRATIONS);
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
@@ -202,7 +210,11 @@ fn postgres_preserves_retained_original_input_prefix() -> Result<(), TestError> 
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         let runtime = tokio::runtime::Runtime::new()?;
         let store = runtime.block_on(Store::connect_postgres(url.clone(), cipher.clone()))?;
         let f = runtime.block_on(fixture(&store))?;
@@ -211,7 +223,11 @@ fn postgres_preserves_retained_original_input_prefix() -> Result<(), TestError> 
         connection.batch_execute(OLD_INPUTS)?;
         let order = diesel::sql_query(ORDER).load::<OriginalOrder>(&mut connection)?;
         let original = runtime.block_on(original_inputs(&store, &f, &order))?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         runtime.block_on(verify_transfer(&store, &f, &original))?;
         isolate_pre_instructions_migration!(&mut connection, POSTGRES_MIGRATIONS);
         assert!(

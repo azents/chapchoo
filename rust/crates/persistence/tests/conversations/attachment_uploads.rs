@@ -1747,7 +1747,11 @@ fn sqlite_pending_upload_is_private_and_does_not_enqueue() -> Result<(), TestErr
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("uploads.sqlite");
     let cipher = cipher()?;
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let store = Store::connect_sqlite(path.clone(), cipher).await?;
         exercise(&store, async move |sql| {
@@ -1772,7 +1776,11 @@ fn postgres_pending_upload_is_private_and_does_not_enqueue() -> Result<(), TestE
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?.block_on(async {
             let store = Store::connect_postgres(url.clone(), cipher).await?;
             exercise(&store, async move |sql: &str| {

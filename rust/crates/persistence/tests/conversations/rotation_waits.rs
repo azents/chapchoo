@@ -27,7 +27,11 @@ fn postgres_queued_authority_rechecks_after_user_and_computer_waits() -> Result<
     let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
     let result = (|| -> Result<(), TestError> {
         let cipher = cipher()?;
-        prepare_postgres(&url, &cipher)?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
         tokio::runtime::Runtime::new()?.block_on(async {
             use diesel_async::{AsyncConnection, SimpleAsyncConnection};
             let store = Store::connect_postgres(url.clone(), cipher).await?;

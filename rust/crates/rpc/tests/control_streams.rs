@@ -109,7 +109,11 @@ fn two_control_replacement_cancellation_and_late_replies_preserve_current_stream
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([10; 32]),
     )?)?);
-    prepare_sqlite(&path, &cipher)?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
     tokio::runtime::Runtime::new()?.block_on(support::scope(async |fixture| {
         fixture.shutdown_budget(Duration::from_secs(5));
         let app = Arc::new(ComputersService::new(
