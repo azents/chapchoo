@@ -1,5 +1,9 @@
+use chapchoo_domain::SettingSource;
 use chapchoo_protocol::accounts as wire;
-use chapchoo_service::{AcceptanceTime, DomainReason};
+use chapchoo_service::{
+    AcceptanceTime, DomainReason, SessionDaysEdit, SessionDaysView, SessionPolicyEdits,
+    SessionPolicyView,
+};
 use std::num::NonZeroU64;
 use tonic::{Request, Response, Status};
 
@@ -13,6 +17,47 @@ pub struct InstallationAdapter {
 
 #[tonic::async_trait]
 impl wire::installation_server::Installation for InstallationAdapter {
+    async fn session_lifetime_policy(
+        &self,
+        request: Request<()>,
+    ) -> Result<Response<wire::SessionLifetimeSettings>, Status> {
+        self.context.admit()?;
+        let actor = input::actor(&request)?;
+        let policy = self
+            .context
+            .service
+            .admin_session_policy(&actor, input::now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(session_settings(policy)))
+    }
+
+    async fn update_session_lifetime_policy(
+        &self,
+        request: Request<wire::UpdateSessionLifetimeSettings>,
+    ) -> Result<Response<wire::SessionLifetimeSettings>, Status> {
+        self.context.admit()?;
+        let actor = input::actor(&request)?;
+        let update = request.into_inner();
+        let revision = update
+            .expected_revision
+            .filter(|value| *value >= 0)
+            .ok_or_else(|| {
+                Status::invalid_argument("The expected settings revision is required")
+            })?;
+        let edits = SessionPolicyEdits {
+            validity: session_edit(update.validity)?,
+            absolute: session_edit(update.absolute)?,
+        };
+        let policy = self
+            .context
+            .service
+            .update_session_policy(&actor, revision, edits, input::now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(session_settings(policy)))
+    }
+
     async fn chat_attachment_limits(
         &self,
         request: Request<()>,
@@ -97,5 +142,41 @@ fn attachment_policy(limits: chapchoo_domain::AttachmentLimits) -> wire::Attachm
         file_bytes: limits.file_bytes.get(),
         message_bytes: limits.message_bytes.get(),
         count: limits.count.get(),
+    }
+}
+
+fn session_edit(field: Option<wire::SessionLifetimeEdit>) -> Result<SessionDaysEdit, Status> {
+    use wire::session_lifetime_edit::Action;
+    match field.map(|field| field.action) {
+        None => Ok(SessionDaysEdit::Keep),
+        Some(Some(Action::Days(days))) => Ok(SessionDaysEdit::Set(days)),
+        Some(Some(Action::Clear(()))) => Ok(SessionDaysEdit::Clear),
+        Some(None) => Err(Status::invalid_argument(
+            "A lifetime edit requires an action",
+        )),
+    }
+}
+
+fn session_settings(value: SessionPolicyView) -> wire::SessionLifetimeSettings {
+    fn field(value: SessionDaysView) -> wire::SessionLifetimeField {
+        use wire::session_lifetime_field::Source;
+        let (source, environment_variable) = match value.source {
+            SettingSource::Unset => (Source::Default, None),
+            SettingSource::Admin => (Source::Admin, None),
+            SettingSource::Environment(name) => (Source::Environment, Some(name.to_owned())),
+        };
+        wire::SessionLifetimeField {
+            effective_days: value.effective_days,
+            source: source.into(),
+            writable: value.writable,
+            environment_variable,
+            saved_at_ms: value.saved_at,
+        }
+    }
+    wire::SessionLifetimeSettings {
+        revision: value.revision,
+        max_days: value.max_days,
+        validity: Some(field(value.validity)),
+        absolute: Some(field(value.absolute)),
     }
 }

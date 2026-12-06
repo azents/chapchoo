@@ -3,7 +3,8 @@ use chapchoo_domain::{DisplayPatch, DisplaySettings, EmailAddress, MembershipRol
 use chapchoo_persistence::{
     CreateTeam, EmailLoginOutcome, GrantDraft, GrantKind, GrantSummary, InvitationSummary,
     InviteMember, MemberSummary, NewAccount, NewChallenge, NewSession, ProofPreview, SessionPolicy,
-    SessionResult, Store, StoreError, TeamPatch, TeamSignupGrant, TeamSummary, UserSummary,
+    SessionPolicyEdits, SessionPolicyOverrides, SessionPolicyView, SessionResult, Store,
+    StoreError, TeamPatch, TeamSignupGrant, TeamSummary, UserSummary,
 };
 use std::{fmt, sync::Arc};
 use url::Url;
@@ -72,6 +73,7 @@ pub struct AccountsService {
     general_web_url: Url,
     setup_proof: Option<SecretDigest>,
     sessions: SessionPolicy,
+    session_overrides: Option<SessionPolicyOverrides>,
 }
 
 impl fmt::Debug for AccountsService {
@@ -123,7 +125,50 @@ impl AccountsService {
             general_web_url,
             setup_proof: config.setup_proof,
             sessions: config.session_policy,
+            session_overrides: None,
         })
+    }
+
+    pub fn with_installation_session_policy(mut self, overrides: SessionPolicyOverrides) -> Self {
+        self.session_overrides = Some(overrides);
+        self
+    }
+
+    pub async fn admin_session_policy(
+        &self,
+        actor: &SecretDigest,
+        now: i64,
+    ) -> Result<SessionPolicyView, ServiceError> {
+        let overrides = self
+            .session_overrides
+            .ok_or_else(|| ServiceError::domain(DomainReason::InvalidTransition))?;
+        Ok(self
+            .store
+            .admin_session_policy(actor, overrides, now)
+            .await?)
+    }
+
+    pub async fn update_session_policy(
+        &self,
+        actor: &SecretDigest,
+        revision: i64,
+        edits: SessionPolicyEdits,
+        now: i64,
+    ) -> Result<SessionPolicyView, ServiceError> {
+        let overrides = self
+            .session_overrides
+            .ok_or_else(|| ServiceError::domain(DomainReason::InvalidTransition))?;
+        Ok(self
+            .store
+            .patch_session_policy(actor, overrides, revision, edits, now)
+            .await?)
+    }
+
+    async fn session_policy(&self) -> Result<SessionPolicy, ServiceError> {
+        match self.session_overrides {
+            Some(overrides) => Ok(self.store.effective_session_policy(overrides).await?),
+            None => Ok(self.sessions),
+        }
     }
 
     pub fn methods(&self) -> LoginMethods {
@@ -146,9 +191,10 @@ impl AccountsService {
             .await?
             .ok_or_else(|| ServiceError::domain(DomainReason::InvalidCredentials))?;
         let verified = self.passwords.verify(snapshot, password).await?;
+        let policy = self.session_policy().await?;
         let now = clock.now()?;
         self.store
-            .accept_password_login(&verified, &new_session()?, now, self.sessions)
+            .accept_password_login(&verified, &new_session()?, now, policy)
             .await
             .map_err(|error| match error {
                 StoreError::Unauthenticated => {
@@ -196,9 +242,10 @@ impl AccountsService {
         now: i64,
     ) -> Result<SessionResult, ServiceError> {
         self.mailer()?;
+        let policy = self.session_policy().await?;
         match self
             .store
-            .verify_login_challenge(email, binding, code, &new_session()?, now, self.sessions)
+            .verify_login_challenge(email, binding, code, &new_session()?, now, policy)
             .await
             .map_err(|error| match error {
                 StoreError::InvalidProof => ServiceError::domain(DomainReason::InvalidCode),
@@ -216,7 +263,8 @@ impl AccountsService {
         token: &BearerSecret,
         now: i64,
     ) -> Result<SessionResult, ServiceError> {
-        Ok(self.store.renew_session(token, now, self.sessions).await?)
+        let policy = self.session_policy().await?;
+        Ok(self.store.renew_session(token, now, policy).await?)
     }
 
     pub async fn identity(
@@ -331,9 +379,10 @@ impl AccountsService {
     ) -> Result<SessionResult, ServiceError> {
         let hash = self.passwords.hash(password).await?;
         let draft = account(email, hash, display)?;
+        let policy = self.session_policy().await?;
         Ok(self
             .store
-            .redeem_signup(&proof.digest(), &draft, clock.now()?, self.sessions)
+            .redeem_signup(&proof.digest(), &draft, clock.now()?, policy)
             .await?)
     }
 
@@ -385,15 +434,10 @@ impl AccountsService {
         }
         let hash = self.passwords.hash(password).await?;
         let draft = account(email, hash, display)?;
+        let policy = self.session_policy().await?;
         Ok(self
             .store
-            .initialize_admin(
-                configured,
-                installation_proof,
-                &draft,
-                clock.now()?,
-                self.sessions,
-            )
+            .initialize_admin(configured, installation_proof, &draft, clock.now()?, policy)
             .await?)
     }
 

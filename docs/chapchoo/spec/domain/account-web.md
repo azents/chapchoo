@@ -100,6 +100,13 @@ the former scaffold layout without changing app-owned actions or permissions. Ge
 [design reference workspace](design-reference.md); app Storybooks retain their
 product-state review role.
 
+Admin's server settings include a supplementary login lifetime form. An
+environment-owned input is read-only and names its environment variable. A
+saved writable field can be reset to its default without editing the other
+lifetime. The web update uses explicit set and clear actions; omitted fields
+remain unchanged. The form follows the Admin display language. A stale edit is
+not replayed against a newer revision; reload before submitting a new edit.
+
 ## Verification boundary
 
 Focused tests cover Origin/POST admission, cookie attributes/caps/disposition,

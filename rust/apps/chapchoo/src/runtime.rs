@@ -221,12 +221,15 @@ async fn start_backends(
         )?)),
         None => None,
     };
-    let service = Arc::new(AccountsService::new(
-        store.clone(),
-        PasswordWork::new(application.password_capacity, PasswordCost::default())?,
-        mailer,
-        application.accounts,
-    )?);
+    let service = Arc::new(
+        AccountsService::new(
+            store.clone(),
+            PasswordWork::new(application.password_capacity, PasswordCost::default())?,
+            mailer,
+            application.accounts,
+        )?
+        .with_installation_session_policy(application.session_overrides),
+    );
     let groups = ServiceGroups::new(options.groups.iter().map(|group| group.domain()));
     if groups.contains(ServiceGroup::Client) {
         // Publish the fallible effect owner before any later startup await.

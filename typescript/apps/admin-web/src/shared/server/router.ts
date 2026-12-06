@@ -16,12 +16,15 @@ import { authRouter } from "@/shared/server/auth";
 import { computersRouter } from "@/shared/server/computers";
 import { displayInput, displayPatch } from "@/shared/server/displayInput";
 import { inventoryInput } from "@/shared/server/inventory";
+import {
+  sessionLifetimeEdit,
+  sessionLifetimeUpdate,
+} from "@/shared/server/sessionLifetimeInput";
 import { procedure, router } from "@/shared/server/trpc";
 import type { IssuedGrant } from "@chapchoo/web-core/browser";
 
 const email = z.object({ email: z.string().min(1).max(320) }).strict();
 const revoke = z.object({ grantId: z.string().min(1).max(128) }).strict();
-
 function issued(value: IssuedGrant): IssuedGrant {
   if (value.grant == null || !/^[A-Za-z0-9_-]{43}$/.test(value.proof)) {
     return invalidResponse();
@@ -107,6 +110,38 @@ export const appRouter = router({
   }),
   computers: computersRouter,
   auth: authRouter,
+  sessionLifetimes: router({
+    read: procedure.query(({ ctx }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.installation.sessionLifetimePolicy.bind(
+              ctx.backend.installation,
+            ),
+            {},
+            token,
+          ),
+        ),
+      ),
+    ),
+    update: procedure.input(sessionLifetimeUpdate).mutation(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.installation.updateSessionLifetimePolicy.bind(
+              ctx.backend.installation,
+            ),
+            {
+              expectedRevision: input.expectedRevision,
+              validity: sessionLifetimeEdit(input.validity),
+              absolute: sessionLifetimeEdit(input.absolute),
+            },
+            token,
+          ),
+        ),
+      ),
+    ),
+  }),
   attachmentLimits: router({
     read: procedure.query(({ ctx }) =>
       attempt(() =>

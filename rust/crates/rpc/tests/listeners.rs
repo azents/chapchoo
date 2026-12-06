@@ -7,7 +7,7 @@ use std::sync::{
 
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use chapchoo_crypto::{BearerSecret, CredentialCipher, PasswordCost, RootKey};
-use chapchoo_persistence::{SessionPolicy, Store, prepare_sqlite};
+use chapchoo_persistence::{SessionPolicy, SessionPolicyOverrides, Store, prepare_sqlite};
 use chapchoo_protocol::accounts::{
     self as wire, account_grants_client::AccountGrantsClient,
     account_lifecycle_client::AccountLifecycleClient, authentication_client::AuthenticationClient,
@@ -88,6 +88,46 @@ async fn exercise(
         .await?
         .into_inner();
     let owner_id = owner.user.as_ref().ok_or("Missing owner user")?.id.clone();
+    assert_eq!(
+        installation
+            .session_lifetime_policy(())
+            .await
+            .err()
+            .ok_or("Anonymous session settings read")?
+            .code(),
+        Code::Unauthenticated
+    );
+    let lifetime = installation
+        .session_lifetime_policy(authenticated((), &owner.token)?)
+        .await?
+        .into_inner();
+    assert_eq!(lifetime.revision, 0);
+    let validity = lifetime.validity.ok_or("Missing validity projection")?;
+    assert_eq!(validity.effective_days, Some(180));
+    assert!(!validity.writable);
+    assert_eq!(
+        validity.environment_variable.as_deref(),
+        Some("CHAPCHOO_SESSION_VALIDITY_DAYS")
+    );
+    let absolute = wire::SessionLifetimeEdit {
+        action: Some(wire::session_lifetime_edit::Action::Days(365)),
+    };
+    let saved = installation
+        .update_session_lifetime_policy(authenticated(
+            wire::UpdateSessionLifetimeSettings {
+                expected_revision: Some(0),
+                validity: None,
+                absolute: Some(absolute),
+            },
+            &owner.token,
+        )?)
+        .await?
+        .into_inner();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(
+        saved.absolute.and_then(|field| field.effective_days),
+        Some(365)
+    );
     let personal = workspaces
         .list_teams(authenticated((), &owner.token)?)
         .await?
@@ -421,16 +461,19 @@ async fn two_listeners_enforce_surfaces_credentials_and_typed_ingress() -> Resul
         )?;
         let store = Store::connect_sqlite(path, cipher).await?;
         let proof = BearerSecret::generate()?;
-        let application = Arc::new(AccountsService::new(
-            store,
-            PasswordWork::new(2, PasswordCost::new(10)?)?,
-            None,
-            AccountsConfig {
-                general_web_url: "http://localhost:3000".into(),
-                setup_proof: Some(proof.digest()),
-                session_policy: SessionPolicy::default(),
-            },
-        )?);
+        let application = Arc::new(
+            AccountsService::new(
+                store,
+                PasswordWork::new(2, PasswordCost::new(10)?)?,
+                None,
+                AccountsConfig {
+                    general_web_url: "http://localhost:3000".into(),
+                    setup_proof: Some(proof.digest()),
+                    session_policy: SessionPolicy::default(),
+                },
+            )?
+            .with_installation_session_policy(SessionPolicyOverrides::from_days(Some(180), None)?),
+        );
         let admission = Arc::new(AtomicBool::new(true));
         let adapter = AccountServices::new(application).with_admission(admission.clone());
         let general_listener = TcpListener::bind("127.0.0.1:0").await?;

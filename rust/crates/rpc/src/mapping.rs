@@ -1,4 +1,4 @@
-use chapchoo_domain::{TeamKind, TeamRole};
+use chapchoo_domain::{MAX_ACCOUNT_TIMESTAMP_MS, TeamKind, TeamRole};
 use chapchoo_protocol::accounts as wire;
 use chapchoo_service::{
     DomainReason, GrantKind, GrantSummary, GrantsPage, InvitationStatus, InvitationSummary,
@@ -11,7 +11,7 @@ use crate::status::reject;
 
 pub(crate) fn timestamp(milliseconds: i64) -> Result<Timestamp, Status> {
     let seconds = milliseconds.div_euclid(1000);
-    if !(-62_135_596_800..=253_402_300_799).contains(&seconds) {
+    if !(-62_135_596_800..=MAX_ACCOUNT_TIMESTAMP_MS / 1000).contains(&seconds) {
         return Err(reject(DomainReason::Internal));
     }
     let nanos = i32::try_from(milliseconds.rem_euclid(1000) * 1_000_000)

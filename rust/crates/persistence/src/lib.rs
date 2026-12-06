@@ -23,6 +23,7 @@ mod preparation;
 mod profile_catalogue;
 mod profile_initialization;
 mod profile_preparation;
+mod session_settings;
 mod sessions;
 mod store;
 mod teams;
@@ -124,6 +125,10 @@ pub use preparation::{
     prepare_sqlite, sqlite_ready,
 };
 pub use profile_catalogue::AgentProfileImage;
+pub use session_settings::{
+    SESSION_ABSOLUTE_ENV, SESSION_VALIDITY_ENV, SessionDaysEdit, SessionDaysView,
+    SessionPolicyEdits, SessionPolicyOverrides, SessionPolicyView,
+};
 pub use sessions::{NewSession, SessionPolicy, SessionResult};
 pub use store::{Store, StoreError};
 pub use teams::{

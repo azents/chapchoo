@@ -367,6 +367,8 @@ pub mod computers {
 /// Generated Protobuf messages and Tonic clients/servers.
 pub mod accounts {
     tonic::include_proto!("chapchoo.accounts");
+    use session_lifetime_edit::Action as SessionLifetimeEditAction;
+    use session_lifetime_field::Source as SessionLifetimeFieldSource;
 
     macro_rules! redacted_debug {
         ($($message:ident),+ $(,)?) => {
@@ -402,6 +404,12 @@ pub mod accounts {
         SetupStatusResult,
         InitializeRequest,
         AttachmentPolicy,
+        SessionLifetimeSettings,
+        SessionLifetimeField,
+        SessionLifetimeFieldSource,
+        SessionLifetimeEdit,
+        SessionLifetimeEditAction,
+        UpdateSessionLifetimeSettings,
         Team,
         Teams,
         TeamRequest,

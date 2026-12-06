@@ -1,4 +1,19 @@
 {
+  "AdminSessionLifetimes": {
+    "title": "Durée de la session de connexion",
+    "validity": "Durée de validité (jours)",
+    "absolute": "Durée maximale (jours)",
+    "noLimit": "Aucune limite",
+    "clear": "Utiliser la valeur par défaut",
+    "clearValidity": "Utiliser la durée de validité par défaut",
+    "clearAbsolute": "Utiliser la durée maximale par défaut",
+    "save": "Enregistrer",
+    "discardAndReload": "Ignorer les modifications et recharger",
+    "reload": "Recharger les durées",
+    "loading": "Chargement des durées…",
+    "stale": "Les paramètres ont été modifiés dans une autre session.",
+    "saveError": "Impossible d’enregistrer les durées."
+  },
   "Appearance": {
     "label": "Apparence",
     "system": "Système",
