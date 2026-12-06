@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ActionIcon,
   Button,
   FileButton,
   Group,
@@ -8,11 +9,14 @@ import {
   Modal,
   Stack,
   Text,
+  Tooltip,
 } from "@mantine/core";
 import { useLocale } from "next-intl";
 import { useEffect, useState } from "react";
+import classes from "./Chat.module.css";
 import type { ChatProps } from "../types";
 import type { ConversationMessageAttachment } from "@chapchoo/web-core/conversation-message-types";
+import type { ReactElement } from "react";
 
 const safeImage = new Set([
   "image/png",
@@ -34,12 +38,60 @@ function FileThumb({ file }: { file: File }) {
   return src ? <Image src={src} alt="" w={24} h={24} radius="xs" /> : null;
 }
 
+type ComposerFileState = NonNullable<ChatProps["files"]>;
+
+export function ComposerFilePicker({
+  files,
+}: {
+  files: Pick<ComposerFileState, "add" | "selecting">;
+}): ReactElement {
+  const label = useLocale().startsWith("ko") ? "파일 첨부" : "Attach files";
+  return (
+    <FileButton onChange={files.add} multiple>
+      {(trigger) => (
+        <Tooltip
+          label={label}
+          events={{ hover: true, focus: true, touch: false }}
+        >
+          <ActionIcon
+            {...trigger}
+            type="button"
+            variant="subtle"
+            color="gray"
+            size="2.75rem"
+            className={classes.attach}
+            disabled={!files.selecting}
+            aria-label={label}
+          >
+            <svg
+              width="1.25rem"
+              height="1.25rem"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m8 13 6-6a2.12 2.12 0 0 1 3 3l-7 7a3.54 3.54 0 0 1-5-5l8-8a4.95 4.95 0 0 1 7 7l-8 8" />
+            </svg>
+          </ActionIcon>
+        </Tooltip>
+      )}
+    </FileButton>
+  );
+}
+
 export function ComposerFiles({
   files,
 }: {
-  files: NonNullable<ChatProps["files"]>;
-}) {
+  files: ComposerFileState;
+}): ReactElement | null {
   const ko = useLocale().startsWith("ko");
+  if (!files.selected.length && !files.error) {
+    return null;
+  }
   const errors = {
     upload: ko
       ? "첨부를 올리지 못했습니다. 잠시 후 다시 보내세요."
@@ -77,18 +129,6 @@ export function ComposerFiles({
           ))}
         </Group>
       ) : null}
-      <FileButton onChange={files.add} multiple>
-        {(trigger) => (
-          <Button
-            {...trigger}
-            variant="subtle"
-            size="compact-xs"
-            disabled={!files.selecting}
-          >
-            {ko ? "파일 첨부" : "Attach files"}
-          </Button>
-        )}
-      </FileButton>
       {files.error ? (
         <Text size="xs" c="red" role="alert">
           {errors[files.error]}

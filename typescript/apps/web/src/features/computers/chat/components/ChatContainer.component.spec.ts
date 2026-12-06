@@ -14,6 +14,9 @@ for (const first of [false, true]) {
   test(`Chat selects files, uploads once in order, and recovers the ${first ? "first" : "existing"} conversation Send`, async ({
     page,
   }) => {
+    if (first) {
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
     const input = first
       ? firstAttachmentContainerInput
       : attachmentContainerInput;
@@ -149,10 +152,37 @@ for (const first of [false, true]) {
       expect(originals).toEqual(["HEAD", "GET"]);
       await page.keyboard.press("Escape");
     }
+    const attach = page.getByRole("button", {
+      name: "Attach files",
+      exact: true,
+    });
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    const editor = page.getByRole("textbox", { name: "Message", exact: true });
+    await expect(attach).toHaveText("");
+    await expect(attach.locator("svg")).toBeVisible();
+    const [attachBox, sendBox, editorBox] = await Promise.all([
+      attach.boundingBox(),
+      send.boundingBox(),
+      editor.boundingBox(),
+    ]);
+    if (!attachBox || !sendBox || !editorBox) {
+      throw new Error("The actions and editor must have visible bounds");
+    }
+    expect(Math.abs(attachBox.x - editorBox.x)).toBeLessThan(
+      attachBox.width / 2,
+    );
+    expect(attachBox.x + attachBox.width).toBeLessThan(sendBox.x);
+    expect(
+      Math.abs(
+        attachBox.y + attachBox.height / 2 - (sendBox.y + sendBox.height / 2),
+      ),
+    ).toBeLessThan(2);
     const chooser = page.waitForEvent("filechooser");
-    await page
-      .getByRole("button", { name: "Attach files", exact: true })
-      .click();
+    if (first) {
+      await attach.click();
+    } else {
+      await attach.press("Enter");
+    }
     await (
       await chooser
     ).setFiles([
@@ -169,10 +199,8 @@ for (const first of [false, true]) {
     ]);
     await expect(page.getByText("second.bin", { exact: true })).toBeVisible();
     expect(selected).toEqual([]);
-    await page
-      .getByRole("textbox", { name: "Message", exact: true })
-      .fill("Use both files");
-    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await editor.fill("Use both files");
+    await send.click();
     await expect
       .poll(() => submitted)
       .toMatchObject({
@@ -183,13 +211,10 @@ for (const first of [false, true]) {
         },
       });
     expect(selected).toEqual(["first.bin", "second.bin"]);
-    await expect(
-      page.getByRole("button", { name: "Send", exact: true }),
-    ).toBeDisabled();
+    await expect(send).toBeDisabled();
+    await expect(attach).toBeDisabled();
     admitted = true;
-    await expect(
-      page.getByRole("textbox", { name: "Message", exact: true }),
-    ).toHaveText("");
+    await expect(editor).toHaveText("");
     await expect(page.getByText("second.bin", { exact: true })).toHaveCount(0);
     expect(sends).toBe(1);
     expect(selected).toEqual(["first.bin", "second.bin"]);

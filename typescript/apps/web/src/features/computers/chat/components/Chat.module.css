@@ -420,16 +420,22 @@
 .composerActions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   margin-top: var(--mantine-spacing-xs);
 }
 .composerActions button {
   border-radius: var(--mantine-radius-md);
 }
+.attach {
+  flex-shrink: 0;
+}
+.attach:not(:disabled) {
+  color: var(--profile-ink);
+}
 .composerRight {
   display: flex;
   align-items: center;
   gap: var(--mantine-spacing-lg);
+  margin-inline-start: auto;
 }
 .composerRight > span {
   font-size: var(--mantine-font-size-xs);
