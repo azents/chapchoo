@@ -7,7 +7,7 @@ use diesel::{
 };
 use diesel_async::{AsyncPgConnection, async_connection_wrapper::AsyncConnectionWrapper};
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
-use std::{error::Error, fs::OpenOptions, path::Path};
+use std::{error::Error, path::Path};
 
 pub const SQLITE_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/sqlite");
 pub const POSTGRES_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgres");
@@ -324,13 +324,7 @@ pub fn prepare_sqlite(
     cipher: &CredentialCipher,
     display: Result<DisplaySettings, InvalidDisplaySettings>,
 ) -> Result<(), PreparationError> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
-        .map_err(PreparationError::File)?;
+    let file = open_sqlite_preparation_lock(path)?;
     match file.try_lock() {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => return Err(PreparationError::Busy),
@@ -384,6 +378,62 @@ pub fn prepare_sqlite(
     // Dropping the owned file also releases this advisory lock on every error path.
     drop(file);
     Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_sqlite_preparation_lock(path: &Path) -> Result<std::fs::File, PreparationError> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(PreparationError::File)
+}
+
+#[cfg(target_os = "macos")]
+fn open_sqlite_preparation_lock(path: &Path) -> Result<std::fs::File, PreparationError> {
+    use rustix::fs::{Mode, OFlags, open};
+    use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt};
+
+    // Darwin's advisory lock on the database inode conflicts with SQLite I/O.
+    let canonical = match fs::canonicalize(path) {
+        Ok(existing) => {
+            let metadata = fs::metadata(&existing).map_err(PreparationError::File)?;
+            if !metadata.is_file() || metadata.nlink() != 1 {
+                return Err(PreparationError::Unprepared);
+            }
+            existing
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            match fs::symlink_metadata(path) {
+                Ok(_) => return Err(PreparationError::Unprepared),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(PreparationError::File(error)),
+            }
+            let name = path.file_name().ok_or(PreparationError::Unprepared)?;
+            let parent = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            fs::canonicalize(parent)
+                .map_err(PreparationError::File)?
+                .join(name)
+        }
+        Err(error) => return Err(PreparationError::File(error)),
+    };
+    let lock = open(
+        canonical.with_added_extension("prepare.lock"),
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map(fs::File::from)
+    .map_err(|error| PreparationError::File(error.into()))?;
+    let metadata = lock.metadata().map_err(PreparationError::File)?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(PreparationError::Unprepared);
+    }
+    Ok(lock)
 }
 
 /// Read-only file opening prevents readiness from creating an absent database.

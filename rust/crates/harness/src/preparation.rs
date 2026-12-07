@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     fmt, fs,
     io::Read,
     os::unix::fs::PermissionsExt,
@@ -13,6 +14,9 @@ use std::{
     sync::{Arc, Weak},
     time::Duration,
 };
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod macos;
 
 #[cfg(test)]
 mod tests;
@@ -105,27 +109,9 @@ struct LockedPackage {
 
 impl Preparer {
     pub fn new(storage: NativeStorage) -> Result<Self, Error> {
-        use rustls_platform_verifier::BuilderVerifierExt;
-        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|_| Error::Process)?
-        .with_platform_verifier()
-        .map_err(|_| Error::Process)?
-        .with_no_client_auth();
-        let client = reqwest::Client::builder()
-            .use_preconfigured_tls(tls)
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(120))
-            .build()
-            .map_err(|_| Error::Process)?;
         Ok(Self {
             storage,
-            client,
+            client: acquisition_client(reqwest::redirect::Policy::none())?,
             leases: BTreeMap::new(),
         })
     }
@@ -459,8 +445,31 @@ fn check_existing_codex(path: &Path) -> Result<(), Error> {
     }
 }
 
+const CODEX_VERSION: &str = "0.171.0";
+
 fn compatible_codex(value: &str) -> bool {
-    value == "0.171.0"
+    value == CODEX_VERSION
+}
+
+fn acquisition_client(redirect: reqwest::redirect::Policy) -> Result<reqwest::Client, Error> {
+    use rustls_platform_verifier::BuilderVerifierExt;
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|_| Error::Process)?
+    .with_platform_verifier()
+    .map_err(|_| Error::Process)?
+    .with_no_client_auth();
+    reqwest::Client::builder()
+        .use_preconfigured_tls(tls)
+        .https_only(true)
+        .redirect(redirect)
+        .retry(reqwest::retry::never())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|_| Error::Process)
 }
 async fn download(client: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<u8>, Error> {
     let mut response = client.get(url).send().await.map_err(acquisition_failure)?;
@@ -629,13 +638,21 @@ async fn probe_version(
     node: &Path,
     script: bool,
 ) -> Result<String, Error> {
-    let log = tempfile::NamedTempFile::new_in(storage.temporary()).map_err(|_| Error::Storage)?;
     let mut command = storage.command(if script { node } else { executable });
-    command.env("PATH", super::runtime::explicit_path(node)?);
     if script {
         command.arg(executable);
     }
+    read_version(storage, command, super::runtime::explicit_path(node)?).await
+}
+
+async fn read_version(
+    storage: &NativeStorage,
+    mut command: tokio::process::Command,
+    path: OsString,
+) -> Result<String, Error> {
+    let log = tempfile::NamedTempFile::new_in(storage.temporary()).map_err(|_| Error::Storage)?;
     command
+        .env("PATH", path)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(log.reopen().map_err(|_| Error::Storage)?)

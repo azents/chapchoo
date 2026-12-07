@@ -24,6 +24,9 @@ getrandom.workspace = true
 any_ascii.workspace = true
 url.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 rustls.workspace = true

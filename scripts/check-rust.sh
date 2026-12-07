@@ -40,7 +40,7 @@ allowed = {
     "chapchoo-persistence": {
         "chapchoo-crypto", "chapchoo-domain", "diesel", "diesel-async",
         "diesel_migrations", "libsqlite3-sys", "thiserror", "zeroize", "tokio",
-        "base64", "tempfile", "serde", "serde_json", "uuid", "getrandom", "any_ascii", "url",
+        "base64", "tempfile", "serde", "serde_json", "uuid", "getrandom", "any_ascii", "url", "rustix",
     },
     "chapchoo-protocol": {
         "prost", "prost-types", "tonic", "tonic-prost", "tonic-prost-build",
@@ -76,7 +76,7 @@ allowed = {
     },
     "chapchoo-harness": {
         "agent-client-protocol", "chapchoo-domain", "chapchoo-crypto", "tokio", "tokio-util",
-        "futures-util", "nix", "reqwest", "rustls", "rustls-platform-verifier",
+        "futures-util", "nix", "reqwest", "rustix", "rustls", "rustls-platform-verifier",
         "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff", "chapchoo-attachment-raster",
     },
     "chapchoo": {
