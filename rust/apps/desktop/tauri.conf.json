@@ -12,8 +12,10 @@
     "windows": [
       {
         "title": "Chapchoo",
-        "width": 640,
-        "height": 420,
+        "width": 1120,
+        "height": 736,
+        "minWidth": 640,
+        "minHeight": 480,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true
       }

@@ -17,18 +17,18 @@ const shared = fileURLToPath(
 const output = join(app, "public/fonts");
 await rm(output, { recursive: true, force: true });
 await cp(join(shared, "fonts"), output, { recursive: true });
-if (name !== "desktop") {
-  const illustrations = join(app, "public/design-assets");
-  await rm(illustrations, { recursive: true, force: true });
-  await mkdir(illustrations, { recursive: true });
-  for (const asset of await readdir(join(shared, "illustrations"))) {
-    if (asset.endsWith(".webp")) {
-      await copyFile(
-        join(shared, "illustrations", asset),
-        join(illustrations, asset),
-      );
-    }
+const illustrations = join(app, "public/design-assets");
+await rm(illustrations, { recursive: true, force: true });
+await mkdir(illustrations, { recursive: true });
+for (const asset of await readdir(join(shared, "illustrations"))) {
+  if (asset.endsWith(".webp")) {
+    await copyFile(
+      join(shared, "illustrations", asset),
+      join(illustrations, asset),
+    );
   }
+}
+if (name !== "desktop") {
   const icons = join(illustrations, "icons");
   await mkdir(icons, { recursive: true });
   for (const entry of await readdir(join(shared, "icons"), {

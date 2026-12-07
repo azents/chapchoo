@@ -1,8 +1,9 @@
 use super::*;
 use chapchoo_crypto::{ExternalSecret, RootKey};
 use chapchoo_persistence::{
-    AgentSummary, AuthenticationAcceptedResult, AuthenticationScope, CreateAgentProfile,
-    CreateLocalAgent, LocalAgentSave, RegisterApiKey, ResolvedRoute,
+    AgentSummary, AuthenticationAcceptedResult, AuthenticationScope, ConversationMessageRead,
+    ConversationMessageRole, ConversationMessageScope, ConversationMessageWindow,
+    CreateAgentProfile, CreateLocalAgent, LocalAgentSave, RegisterApiKey, ResolvedRoute,
 };
 
 type TestResult<T = ()> = Result<T, chapchoo::AppError>;
@@ -76,6 +77,54 @@ async fn wait_route(host: &Host, agent: &str) -> TestResult<ResolvedRoute> {
                 return Ok(route);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?
+}
+
+async fn wait_reply(
+    host: &Host,
+    agent: &AgentSummary,
+    conversation: &str,
+    timeout: Duration,
+) -> TestResult<String> {
+    tokio::time::timeout(timeout, async {
+        let scope = ConversationMessageScope {
+            agent_id: &agent.id,
+            conversation_id: conversation,
+        };
+        loop {
+            let messages = host
+                .store
+                .conversation_messages(
+                    &host.owner,
+                    &scope,
+                    ConversationMessageWindow::Latest,
+                    25,
+                    now()?,
+                )
+                .await?;
+            if let Some(message) = messages
+                .messages
+                .iter()
+                .find(|value| value.receipt.role == ConversationMessageRole::Agent)
+            {
+                let chunk = host
+                    .store
+                    .conversation_message_chunk(
+                        &host.owner,
+                        &ConversationMessageRead {
+                            scope,
+                            message_id: &message.receipt.id,
+                            offset: 0,
+                            length: 4096,
+                        },
+                        now()?,
+                    )
+                    .await?;
+                return Ok(String::from_utf8(chunk.bytes)?);
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
         }
     })
     .await?
@@ -168,13 +217,10 @@ async fn two_desktop_connectors_have_separate_routes_and_reopen_the_same_workspa
 }
 
 #[tokio::test]
-#[ignore = "requires a compatible local Codex and a disposable Responses fixture on loopback"]
+#[ignore = "requires a compatible Codex and a disposable Responses fixture on loopback"]
 async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult {
     use chapchoo_domain::{ConversationTarget, ConversationText};
-    use chapchoo_persistence::{
-        AcceptConversationInput, ConversationAnswer, ConversationMessageRead,
-        ConversationMessageRole, ConversationMessageScope, ConversationMessageWindow,
-    };
+    use chapchoo_persistence::{AcceptConversationInput, ConversationAnswer};
     use chapchoo_service::{AcceptanceTime, ConversationAnswerDraft};
 
     let _ = tracing_subscriber::fmt()
@@ -188,19 +234,32 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
     let approvals = std::env::var_os("CHAPCHOO_TEST_APPROVALS").is_some();
     assert!(address.ip().is_loopback());
     let temp = tempfile::tempdir()?;
-    let host = Host::open_installation(installation(&temp.path().join("app-data")).await?).await?;
-    let result = async {
+    let root = temp.path().join("app-data");
+    let host = Host::open_installation(installation(&root).await?).await?;
+    let prepared = async {
         let first = agent(&host, "first-fixture").await?;
         let second = agent(&host, "second-fixture").await?;
         let config = format!(
             "model = \"gpt-5.4\"\nmodel_provider = \"fixture\"\napproval_policy = \"on-request\"\n[model_providers.fixture]\nname = \"Desktop fixture\"\nbase_url = \"http://{address}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = true\n"
         );
-        host.set_codex_source(StandaloneCodexSource::Local).await?;
+        let source = if std::env::var_os("CHAPCHOO_TEST_MANAGED").is_some() {
+            StandaloneCodexSource::Managed
+        } else {
+            StandaloneCodexSource::Local
+        };
+        host.set_codex_source(source).await?;
         for agent in [&first, &second] {
             let storage = NativeStorage::open_local_agent(&host.root, &agent.id)?;
             std::fs::write(storage.state().join("config.toml"), &config)?;
         }
-        tokio::try_join!(host.ensure_execution(&first.id), host.ensure_execution(&second.id))?;
+        if approvals && source == StandaloneCodexSource::Managed {
+            let storage = NativeStorage::open_local_agent(&host.root, &first.id)?;
+            host.preparer.prepare(&storage, &HarnessSupply::Managed).await?;
+        }
+        if approvals {
+            tokio::try_join!(host.ensure_execution(&first.id), host.ensure_execution(&second.id))?;
+            tokio::try_join!(wait_route(&host, &first.id), wait_route(&host, &second.id))?;
+        }
         let send = |agent: &AgentSummary| {
             let agent_id = agent.id.clone();
             let request_id = format!("send-{}", agent.handle);
@@ -214,66 +273,186 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
                     target: ConversationTarget::NotStarted,
                     text: ConversationText::parse(instruction)?,
                 };
-                Ok::<_, chapchoo::AppError>(host.input.accept_local(host.owner.clone(), draft, AcceptanceTime::System).await?)
+                if approvals {
+                    return Ok(host.input.accept_local(host.owner.clone(), draft, AcceptanceTime::System).await?);
+                }
+                let accepted = host.store.admit_local_conversation_input(&host.owner, &draft, now()?)
+                    .await?
+                    .into_receipt();
+                Ok::<_, chapchoo::AppError>((&accepted).into())
             }
         };
         let (first_acceptance, second_acceptance) = tokio::try_join!(send(&first), send(&second))?;
-        for (agent, receipt) in [
-            (&first, first_acceptance),
-            (&second, second_acceptance),
-        ] {
+        Ok::<_, chapchoo::AppError>((first, second, first_acceptance, second_acceptance))
+    }.await;
+    let (first, second, first_acceptance, second_acceptance) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            host.shutdown().await;
+            return Err(error);
+        }
+    };
+    let host = if approvals {
+        host
+    } else {
+        host.shutdown().await;
+        drop(host);
+        Host::open_installation(installation(&root).await?).await?
+    };
+    let result = async {
+        if !approvals {
+            use super::super::commands::resume_input;
+            tokio::try_join!(
+                resume_input(
+                    &host,
+                    &first.id,
+                    &first_acceptance.conversation_id,
+                    &first_acceptance.request_id,
+                    &first_acceptance.id,
+                ),
+                resume_input(
+                    &host,
+                    &second.id,
+                    &second_acceptance.conversation_id,
+                    &second_acceptance.request_id,
+                    &second_acceptance.id,
+                )
+            )?;
+        }
+        for (agent, receipt) in [(&first, &first_acceptance), (&second, &second_acceptance)] {
             if approvals && agent.id == first.id {
-                let (target, responder) = tokio::time::timeout(Duration::from_secs(20), async {
+                let (target, responder) = tokio::time::timeout(Duration::from_secs(75), async {
                     loop {
-                        if let Some(observed) = host.store.conversation_native_observation(
-                            &host.owner, &agent.id, &receipt.conversation_id, now()?,
-                        ).await? {
-                            let requests = host.store.conversation_live_requests(
-                                &host.owner, &agent.id, &receipt.conversation_id, &observed.target, now()?,
-                            ).await?;
+                        if let Some(observed) = host
+                            .store
+                            .conversation_native_observation(
+                                &host.owner,
+                                &agent.id,
+                                &receipt.conversation_id,
+                                now()?,
+                            )
+                            .await?
+                        {
+                            let requests = host
+                                .store
+                                .conversation_live_requests(
+                                    &host.owner,
+                                    &agent.id,
+                                    &receipt.conversation_id,
+                                    &observed.target,
+                                    now()?,
+                                )
+                                .await?;
                             if let Some(request) = requests.first() {
-                                break Ok::<_, chapchoo::AppError>((observed.target, request.responder_token.clone()));
+                                break Ok::<_, chapchoo::AppError>((
+                                    observed.target,
+                                    request.responder_token.clone(),
+                                ));
                             }
                         }
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
-                }).await??;
-                let question = host.conversation.permission_question((&host.owner).into(), &ConversationMessageScope {
-                    agent_id: &agent.id, conversation_id: &receipt.conversation_id,
-                }, &target, &responder, now()?).await?;
-                assert!(question.description.as_deref().is_some_and(|text| text.contains("desktop fixture")));
-                assert!(question.options.iter().any(|option| option.option_id.to_string() == "approve-once"));
-                host.answers.accept_local(host.owner.clone(), ConversationAnswerDraft {
-                    agent_id: agent.id.clone(), conversation_id: receipt.conversation_id.clone(),
-                    request_id: format!("approval-{}", agent.handle), target,
-                    responder_token: responder,
-                    answer: ConversationAnswer::PermissionSelected { option_id: "approve-once".into() },
-                }, AcceptanceTime::System).await?;
+                })
+                .await??;
+                let question = host
+                    .conversation
+                    .permission_question(
+                        (&host.owner).into(),
+                        &ConversationMessageScope {
+                            agent_id: &agent.id,
+                            conversation_id: &receipt.conversation_id,
+                        },
+                        &target,
+                        &responder,
+                        now()?,
+                    )
+                    .await?;
+                assert!(
+                    question
+                        .description
+                        .as_deref()
+                        .is_some_and(|text| text.contains("desktop fixture"))
+                );
+                assert!(
+                    question
+                        .options
+                        .iter()
+                        .any(|option| option.option_id.to_string() == "approve-once")
+                );
+                let other = wait_reply(
+                    &host,
+                    &second,
+                    &second_acceptance.conversation_id,
+                    Duration::from_secs(45),
+                )
+                .await
+                .map_err(|error| {
+                    format!("Second Agent reply while approval was pending: {error}")
+                })?;
+                assert!(other.contains(&second.handle));
+                host.answers
+                    .accept_local(
+                        host.owner.clone(),
+                        ConversationAnswerDraft {
+                            agent_id: agent.id.clone(),
+                            conversation_id: receipt.conversation_id.clone(),
+                            request_id: format!("approval-{}", agent.handle),
+                            target,
+                            responder_token: responder,
+                            answer: ConversationAnswer::PermissionSelected {
+                                option_id: "approve-once".into(),
+                            },
+                        },
+                        AcceptanceTime::System,
+                    )
+                    .await?;
             }
-            let body = tokio::time::timeout(Duration::from_secs(55), async {
-                let scope = ConversationMessageScope {
-                    agent_id: &agent.id, conversation_id: &receipt.conversation_id,
-                };
-                loop {
-                    let messages = host.store.conversation_messages(
-                        &host.owner, &scope, ConversationMessageWindow::Latest, 25, now()?,
-                    ).await?;
-                    if let Some(message) = messages.messages.iter().find(|value| value.receipt.role == ConversationMessageRole::Agent) {
-                        let chunk = host.store.conversation_message_chunk(&host.owner, &ConversationMessageRead {
-                            scope,
-                            message_id: &message.receipt.id,
-                            offset: 0, length: 4096,
-                        }, now()?).await?;
-                        break Ok::<_, chapchoo::AppError>(String::from_utf8(chunk.bytes)?);
-                    }
-                    tokio::time::sleep(Duration::from_millis(150)).await;
-                }
-            }).await??;
+            let body = wait_reply(
+                &host,
+                agent,
+                &receipt.conversation_id,
+                Duration::from_secs(150),
+            )
+            .await?;
             assert!(body.contains(&agent.handle));
+            let recorded = host
+                .store
+                .current_conversation(&host.owner, &agent.id, now()?)
+                .await?
+                .ok_or("Missing delivered conversation")?;
+            let snapshot = recorded
+                .source
+                .snapshot()
+                .ok_or("Missing delivered snapshot")?;
+            assert!(
+                host.store
+                    .local_conversation_input_completed(
+                        &host.owner,
+                        &agent.id,
+                        &recorded.id,
+                        &receipt.request_id,
+                        now()?,
+                    )
+                    .await?
+            );
+            let duplicate = AcceptConversationInput {
+                agent_id: agent.id.clone(),
+                conversation_id: Some(recorded.id),
+                request_id: receipt.request_id.clone(),
+                target: ConversationTarget::Snapshot(snapshot.clone()),
+                text: ConversationText::parse("Repeat an already accepted request".into())?,
+            };
+            assert!(matches!(
+                host.store
+                    .admit_local_conversation_input(&host.owner, &duplicate, now()?)
+                    .await,
+                Err(chapchoo_persistence::StoreError::Conflict)
+            ));
         }
         assert_eq!(host.streams.active_streams(), 2);
         Ok::<_, chapchoo::AppError>(())
-    }.await;
+    }
+    .await;
     host.shutdown().await;
     result
 }

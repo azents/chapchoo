@@ -1,5 +1,43 @@
 use super::*;
 
+macro_rules! completed_local_input {
+    ($connection:expr, $dialect:expr, $conversation:expr, $request:expr) => {{
+        #[derive(diesel::QueryableByName)]
+        struct Completed {
+            #[diesel(sql_type = diesel::sql_types::Bool)]
+            present: bool,
+        }
+        diesel::sql_query($dialect.query(
+            "SELECT EXISTS (SELECT 1 FROM conversation_messages
+                 WHERE conversation_id=? AND source_input_request_id=? AND role='USER') AS present",
+        ))
+        .bind::<IdentitySql, _>($conversation)
+        .bind::<Text, _>($request)
+        .get_result::<Completed>($connection)
+        .await?
+        .present
+    }};
+}
+pub(super) use completed_local_input;
+
+/// A delivered text input's immutable message owns its request ID. Recover
+/// the result with a scoped read rather than admitting the operation again.
+macro_rules! fence_completed_local_input {
+    ($connection:expr, $dialect:expr, $actor:expr, $conversation:expr, $request:expr) => {
+        if matches!($actor, crate::OwnerAdmission::Local(_))
+            && $crate::conversations::inputs::completed_local_input!(
+                $connection,
+                $dialect,
+                $conversation,
+                $request
+            )
+        {
+            return Err(StoreError::Conflict);
+        }
+    };
+}
+pub(super) use fence_completed_local_input;
+
 #[derive(Clone)]
 pub struct AcceptConversationInput {
     pub agent_id: String,
@@ -122,6 +160,34 @@ impl InputRow {
 }
 
 impl Store {
+    pub async fn local_conversation_input_completed(
+        &self,
+        owner: &crate::LocalOwner,
+        agent_id: &str,
+        conversation_id: &str,
+        request: &str,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        request_id(request)?;
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
+        operation!(self, |connection, dialect| {
+            let _ = super::authority::product_owned_agent!(
+                self,
+                connection,
+                dialect,
+                owner.into(),
+                agent,
+                now
+            );
+            let row = conversation!(connection, dialect, id);
+            if row.agent_id != agent {
+                return Err(StoreError::NotFound);
+            }
+            Ok(completed_local_input!(connection, dialect, id, request))
+        })
+    }
+
     pub async fn conversation_input_reference<'a>(
         &self,
         actor: impl Into<crate::OwnerAdmission<'a>>,
@@ -313,6 +379,7 @@ impl Store {
                 }
                 return Ok(ConversationInputAdmission::Existing(previous));
             }
+            fence_completed_local_input!(connection, dialect, actor, row.id, &draft.request_id);
             let retained = diesel::sql_query(dialect.query(
                 "SELECT m.source_input_id AS id,m.conversation_id,m.source_input_request_id AS request_id,r.target_snapshot,m.body AS submitted_text,m.original_accepted_at AS accepted_at FROM conversation_messages m JOIN chat_attachment_input_receipts r ON r.message_id=m.id WHERE m.conversation_id=? AND m.source_input_request_id=? AND m.role='USER'",
             ))

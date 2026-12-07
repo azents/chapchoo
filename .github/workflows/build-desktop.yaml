@@ -42,6 +42,8 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
           cargo doc --locked --no-deps --document-private-items
+      - name: Verify independent Agent replies and native approval
+        run: bash scripts/check-standalone-macos.sh --managed
       - name: Build, archive, and verify the ARM64 app
         run: bash scripts/package-desktop-macos.sh "$RUNNER_TEMP/desktop-artifact"
       - name: Smoke-test the production frontend

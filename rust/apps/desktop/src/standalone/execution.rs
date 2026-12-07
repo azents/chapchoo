@@ -230,6 +230,19 @@ impl Host {
         Ok(())
     }
 
+    pub async fn has_execution(&self, agent: &str) -> bool {
+        let slot = self.executions.lock().await.get(agent).cloned();
+        if let Some(slot) = slot {
+            return slot
+                .current
+                .lock()
+                .await
+                .as_ref()
+                .is_some_and(|execution| !execution.task.is_finished());
+        }
+        false
+    }
+
     pub async fn ensure_execution(&self, agent: &str) -> DesktopResult<()> {
         self.store.local_agent(&self.owner, agent, now()?).await?;
         let slot = {

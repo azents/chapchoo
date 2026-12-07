@@ -17,9 +17,11 @@
   },
   "dependencies": {
     "@chapchoo/ui": "workspace:*",
+    "@chapchoo/web-core": "workspace:*",
     "@mantine/core": "^9.5.1",
     "@mantine/hooks": "^9.5.1",
     "@mantine/modals": "^9.5.1",
+    "@tauri-apps/api": "2.13.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
