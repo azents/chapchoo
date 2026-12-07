@@ -6,8 +6,9 @@ Read `.claude/rules/typescript-conventions.md` and applicable bodies.
 For web applications, shared web packages, and browser verification, also read
 `.claude/rules/web-conventions.md`; web behavior is a separate convention scope.
 
-The current apps are `apps/web` (`@chapchoo/web`) and
-`apps/admin-web` (`@chapchoo/admin-web`). Shared presentation and Node
+The frontend apps are `apps/web` (`@chapchoo/web`),
+`apps/admin-web` (`@chapchoo/admin-web`), and
+`apps/desktop` (`@chapchoo/desktop`). Shared presentation and Node
 transport live in `packages/`; apps must not depend on other apps.
 `apps/e2e` is the executable Playwright runner. Reusable assembly/process/seed
 support lives in `testenv/chapchoo` (`@chapchoo/testenv`), which must not import

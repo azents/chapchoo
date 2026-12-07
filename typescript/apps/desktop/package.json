@@ -1,0 +1,38 @@
+{
+  "name": "@chapchoo/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node ../../scripts/stage-web-fonts.mjs desktop && vite",
+    "build": "node ../../scripts/stage-web-fonts.mjs desktop && vite build",
+    "preview": "vite preview",
+    "tauri": "cross-env TAURI_APP_PATH=../../../rust/apps/desktop TAURI_FRONTEND_PATH=. tauri",
+    "test": "playwright test",
+    "lint": "eslint src '*.ts' --max-warnings 0",
+    "lint:fix": "eslint src '*.ts' --max-warnings 0 --fix",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write 'src/**/*.{ts,tsx}' '*.ts' '*.mjs' index.html",
+    "format:check": "prettier --check 'src/**/*.{ts,tsx}' '*.ts' '*.mjs' index.html"
+  },
+  "dependencies": {
+    "@chapchoo/ui": "workspace:*",
+    "@mantine/core": "^9.5.1",
+    "@mantine/hooks": "^9.5.1",
+    "@mantine/modals": "^9.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@tauri-apps/cli": "2.13.0",
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "cross-env": "^10.1.0",
+    "eslint": "^10.8.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.67.0",
+    "vite": "^8.3.5"
+  }
+}

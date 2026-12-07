@@ -323,7 +323,7 @@ independent explicit `CHAPCHOO_GENERAL_BACKEND_URL` and
 
 ## Frontend
 
-The apps use the same frontend foundation as Azents: Next.js App Router,
+The General and Admin web apps use the same frontend foundation as Azents: Next.js App Router,
 React, TypeScript, Mantine and the shared UI theme, bundled Pretendard/Geist Mono fonts, cookie/header-based
 next-intl localization, pnpm workspaces, Turborepo, ESLint, Prettier, and Storybook.
 The initial dependency ranges and pinned Next.js version come from the recorded
@@ -396,7 +396,7 @@ It holds general cross-platform references, local experiments and non-web
 representations, not app functional tests or UI QA. Common UI owns the promoted web theme/assets and is reused by reference. See root [DESIGN.md](DESIGN.md) for visual design context and the
 reference package guide for its current catalog.
 
-Each app reads configuration only through `src/config/index.ts`.
+Each web app reads configuration only through `src/config/index.ts`.
 `CHAPCHOO_PUBLIC_URL` supplies the exact public origin/path (defaults:
 `http://localhost:3003` and `http://localhost:3004`). One deployment-neutral build
 can run at root or a different mount without rebuilding. `CHAPCHOO_WEB_HOST` defaults to `127.0.0.1`; local HTTP requires a
@@ -417,6 +417,40 @@ and disposable PostgreSQL/process ownership are documented in
 server-rendered, then observed through visible-view bounded unary reads; see
 [Computer web contracts](docs/chapchoo/spec/domain/computer-web.md).
 Sentry upload configuration and Azents product pages were not copied.
+
+## Desktop (macOS)
+
+`@chapchoo/desktop` builds the React greeting using the [shared UI](typescript/packages/ui).
+The [Tauri host](rust/apps/desktop) uses the pinned Rust toolchain and its own
+lockfile. On Apple Silicon macOS with the Xcode Command Line Tools, run from the
+repository root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @chapchoo/desktop run tauri dev
+```
+
+The development command starts the loopback Vite server and opens the native
+window. The packaged app embeds its production frontend.
+
+```sh
+pnpm exec turbo run format:check lint typecheck --filter=@chapchoo/desktop
+pnpm --filter @chapchoo/desktop exec playwright install chromium
+bash scripts/package-desktop-macos.sh /tmp/chapchoo-desktop
+pnpm --filter @chapchoo/desktop test
+```
+
+The packaging command writes `chapchoo-macos-arm64.zip` and its SHA-256 file.
+Extract the ZIP and open `Chapchoo.app` locally. The bundle declares macOS 14
+or newer and the [CI job](.github/workflows/build-desktop.yaml) validates and
+uploads the Apple Silicon archive on macOS 26. CI uses ad hoc signing. Public
+distribution will require Developer ID signing and notarization.
+
+The desktop icons are Tauri exports from the shared
+[default identity](typescript/packages/ui/assets/icons/01-retriever/icon-1024.png).
+When updating the source, run `tauri icon` through the desktop package with the
+source PNG and a temporary output directory, then copy `icon.icns` and
+`32x32.png` into the host's icon directory as `icon.icns` and `icon.png`.
 
 ## Installed Linux and deployment validation
 

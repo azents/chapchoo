@@ -1,0 +1,52 @@
+name: Build macOS desktop artifact
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
+        with:
+          toolchain: 1.99.1
+          components: clippy,rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust/apps/desktop
+          shared-key: desktop-macos-arm64
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Check the desktop Rust crate
+        working-directory: rust/apps/desktop
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo doc --locked --no-deps --document-private-items
+      - name: Build, archive, and verify the ARM64 app
+        run: bash scripts/package-desktop-macos.sh "$RUNNER_TEMP/desktop-artifact"
+      - name: Smoke-test the production frontend
+        run: |
+          pnpm --filter @chapchoo/desktop exec playwright install chromium
+          pnpm --filter @chapchoo/desktop test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chapchoo-macos-arm64
+          path: ${{ runner.temp }}/desktop-artifact/
+          if-no-files-found: error

@@ -276,8 +276,16 @@ class CiStructureTests(unittest.TestCase):
                 r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", ci, re.MULTILINE | re.DOTALL
             )
         )
-        for owner in ["repository-checks", "frontend-quality", "frontend-tests"]:
+        for owner in [
+            "repository-checks",
+            "frontend-quality",
+            "frontend-tests",
+            "desktop-macos",
+        ]:
             self.assertNotIn("needs:", jobs[owner])
+        self.assertIn(
+            "uses: ./.github/workflows/build-desktop.yaml", jobs["desktop-macos"]
+        )
         for architecture, runner, machine, node in [
             ("x86", "ubuntu-24.04", "x86_64", "x64"),
             ("arm", "ubuntu-24.04-arm", "aarch64", "arm64"),
@@ -303,7 +311,7 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("needs: native-build\n", jobs["browser-e2e"])
         self.assertIn("if: always()", jobs["validate"])
         self.assertIn(
-            "needs: [repository-checks, frontend-quality, frontend-tests]",
+            "needs: [repository-checks, frontend-quality, frontend-tests, desktop-macos]",
             jobs["validate"],
         )
         self.assertIn("toJSON(needs.*.result)", jobs["validate"])

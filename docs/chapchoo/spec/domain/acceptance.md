@@ -80,6 +80,13 @@ product-test lane. Snapshot checks the exact images it publishes as well.
 Workflow configuration is not an executed success; actual exact-head CI results
 must be reported separately.
 
+The macOS desktop job builds an Apple Silicon application with bundled
+frontend assets and an ad hoc signature. It checks the ZIP checksum, extracted
+bundle identity and icon, ARM64 architecture, and signature before uploading.
+The production frontend smoke test checks its heading, system appearance, and
+bundled font loading via Vite preview. Native window rendering is a separate
+macOS check. See [Desktop development](../../../../DEVELOPMENT.md#desktop-macos).
+
 The `docker-integration` job uses the x86-64 web and binary artifacts
 to build and smoke-test the native images, independently of archive preparation.
 The tested backend image is reused for both the browser-free real Docker
