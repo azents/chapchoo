@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 test("full history clips at the header boundary after leaving Activity", async ({
   page,
 }) => {
+  // Measure the settled layout, not separate frames of the opening transition.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 600 });
   await page.goto(
     "/iframe.html?id=chat-conversation--activity-sheet&viewMode=story",
