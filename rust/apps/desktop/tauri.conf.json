@@ -3,9 +3,9 @@
   "productName": "Chapchoo",
   "identifier": "io.chapchoo.desktop",
   "build": {
-    "beforeDevCommand": "pnpm run dev",
+    "beforeDevCommand": "pnpm exec turbo run dev --filter=@chapchoo/desktop",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "pnpm run build",
+    "beforeBuildCommand": "pnpm exec turbo run build --filter=@chapchoo/desktop",
     "frontendDist": "../../../typescript/apps/desktop/dist"
   },
   "app": {

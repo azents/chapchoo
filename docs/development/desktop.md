@@ -10,10 +10,11 @@ pnpm install --frozen-lockfile
 pnpm --filter @chapchoo/desktop run tauri dev
 ```
 
-The development command starts the loopback Vite server and opens the native
-window. The content extends beneath the native window controls. Drag the
-top of the canvas to move the window. The packaged app embeds its
-production frontend.
+Tauri builds the shared workspace packages through Turbo before running Vite
+for development or packaging. The development command starts the loopback Vite
+server and opens the native window. The content extends beneath the native
+window controls. Drag the top of the canvas to move the window. The packaged
+app embeds its production frontend.
 
 Open **New Agent** to select or connect Codex and save an Agent on this Mac.
 The app prepares an Agent workspace and downloads the managed Codex release
