@@ -268,8 +268,14 @@ export function ComposerFiles({
       {files.uploadProgress ? (
         <div className={styles.cards} role="status">
           <Text size="xs">
-            {ko ? "첨부 파일 올리는 중" : "Uploading attachments"} ·{" "}
-            {files.uploadProgress.completed} / {files.uploadProgress.total}
+            {files.uploadProgress.completed === files.uploadProgress.total
+              ? ko
+                ? "업로드 완료 · 메시지 접수 중"
+                : "Uploads complete · Waiting for message acceptance"
+              : ko
+                ? "첨부 파일 올리는 중"
+                : "Uploading attachments"}{" "}
+            · {files.uploadProgress.completed} / {files.uploadProgress.total}
           </Text>
           <Progress
             size="xs"

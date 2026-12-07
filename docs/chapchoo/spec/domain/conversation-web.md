@@ -482,7 +482,9 @@ and distinguish the exceeded limit from service capacity or connectivity.
 
 The composer shows the first two selected files as cards; the remaining
 count opens a list where the owner can remove any selection. During Send, the
-composer displays completed uploads separately from message acceptance.
+composer displays the number of completed uploads. Once all are uploaded, it
+keeps the completed count while awaiting the Send response, without implying
+message acceptance or delivery.
 Outgoing text and attachment cards share one bubble, including while waiting
 or failed. Both directions show at most two cards per message and open the
 same viewer at the selected attachment, directly or from the full list.

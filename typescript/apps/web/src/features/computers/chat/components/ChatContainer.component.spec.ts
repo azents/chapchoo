@@ -28,6 +28,7 @@ for (const first of [false, true]) {
     let admitted = false;
     let sends = 0;
     const secondUpload = Promise.withResolvers<void>();
+    const sendResponse = Promise.withResolvers<void>();
     await page.route("**/api/chat-attachments/upload?**", async (route) => {
       const url = new URL(route.request().url());
       const name = url.searchParams.get("displayName") ?? "";
@@ -103,6 +104,7 @@ for (const first of [false, true]) {
           submitted = route.request().postDataJSON();
           requestId = (submitted as { json: { requestId: string } }).json
             .requestId;
+          await sendResponse.promise;
           await route.abort("failed");
           return;
         case "conversations.inputAcceptance":
@@ -213,20 +215,32 @@ for (const first of [false, true]) {
     } finally {
       secondUpload.resolve();
     }
-    await expect
-      .poll(() => submitted)
-      .toMatchObject({
-        json: {
-          conversationId: "conversation",
-          text: "Use both files",
-          uploadIds: ["uploaded-1", "uploaded-2"],
-        },
-      });
+    try {
+      await expect
+        .poll(() => submitted)
+        .toMatchObject({
+          json: {
+            conversationId: "conversation",
+            text: "Use both files",
+            uploadIds: ["uploaded-1", "uploaded-2"],
+          },
+        });
+      await expect(
+        page.getByText(
+          "Uploads complete · Waiting for message acceptance · 2 / 2",
+        ),
+      ).toBeVisible();
+    } finally {
+      sendResponse.resolve();
+    }
     expect(selected).toEqual(["first.bin", "second.bin"]);
     await expect(send).toBeDisabled();
     await expect(attach).toBeDisabled();
     admitted = true;
     await expect(editor).toHaveText("");
+    await expect(page.getByText(/Waiting for message acceptance/)).toHaveCount(
+      0,
+    );
     await expect(page.getByText("second.bin", { exact: true })).toHaveCount(0);
     expect(sends).toBe(1);
     expect(selected).toEqual(["first.bin", "second.bin"]);
