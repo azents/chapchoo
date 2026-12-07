@@ -115,7 +115,11 @@ export function useChatContainer(props: ChatInput): ChatProps {
     key: "",
     files: [],
   });
-  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
+  const attachmentSendPending = uploadProgress !== null;
   const [fileError, setFileError] = useState<{
     key: string;
     error: ChatFileError;
@@ -367,12 +371,11 @@ export function useChatContainer(props: ChatInput): ChatProps {
       requestId,
       text,
     };
-    let uploadIds: string[] | null = null;
+    const uploadIds: string[] = [];
     try {
       if (files.length > 0) {
-        setUploading(true);
+        setUploadProgress({ completed: 0, total: files.length });
         try {
-          uploadIds = [];
           for (const file of files) {
             const query = new URLSearchParams({
               agentId: target.agentId,
@@ -433,17 +436,19 @@ export function useChatContainer(props: ChatInput): ChatProps {
               throw new Error("Upload conversation changed");
             }
             uploadIds.push(value.uploadId);
+            setUploadProgress({
+              completed: uploadIds.length,
+              total: files.length,
+            });
           }
         } catch {
           setFileError({ key: fileDraft.key, error: "upload" });
           return;
-        } finally {
-          setUploading(false);
         }
       }
       await sendMutation.mutateAsync({
         ...target,
-        ...(uploadIds ? { uploadIds } : {}),
+        ...(uploadIds.length ? { uploadIds } : {}),
       });
       setInput((current) => (current === text ? "" : current));
       setFileDraft((current) =>
@@ -463,15 +468,11 @@ export function useChatContainer(props: ChatInput): ChatProps {
             : reason === "DOMAIN_REASON_ATTACHMENT_COUNT"
               ? "count"
               : null;
-      if (uploadIds?.length && limit && outcome === "rejected") {
+      if (uploadIds.length && limit && outcome === "rejected") {
         setFileError({ key: fileDraft.key, error: limit });
         return;
       }
-      if (
-        uploadIds?.length &&
-        target.conversationId &&
-        outcome !== "rejected"
-      ) {
+      if (uploadIds.length && target.conversationId && outcome !== "rejected") {
         setUnsettled({
           ...target,
           conversationId: target.conversationId,
@@ -487,6 +488,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
         error: outcome,
       });
     } finally {
+      setUploadProgress(null);
       inputBusy.current = false;
     }
     await refreshAfterEffect();
@@ -839,8 +841,12 @@ export function useChatContainer(props: ChatInput): ChatProps {
     input,
     files: {
       selected: files,
+      uploadProgress: uploadProgress ?? void 0,
       selecting:
-        writable && !unsettled && !uploading && !sendMutation.isPending,
+        writable &&
+        !unsettled &&
+        !attachmentSendPending &&
+        !sendMutation.isPending,
       error:
         fileError?.key === fileKey ||
         (files.length > 0 && fileError?.key === fileDraft.key)
@@ -883,7 +889,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
         setFileError(null);
       },
     },
-    enqueuePending: uploading || sendMutation.isPending || unsettled != null,
+    enqueuePending:
+      attachmentSendPending || sendMutation.isPending || unsettled != null,
     inputError:
       inputError?.agentId === agent.id &&
       (inputError.conversationId === region.header.conversationId ||
@@ -912,7 +919,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     sendable:
       writable &&
       !unsettled &&
-      !uploading &&
+      !attachmentSendPending &&
       !sendMutation.isPending &&
       Boolean(input.trim()),
     status: presentation.label,

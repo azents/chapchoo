@@ -27,6 +27,8 @@ for (const first of [false, true]) {
     let requestId: string | null = null;
     let admitted = false;
     let sends = 0;
+    const secondUpload = Promise.withResolvers<void>();
+    const sendResponse = Promise.withResolvers<void>();
     await page.route("**/api/chat-attachments/upload?**", async (route) => {
       const url = new URL(route.request().url());
       const name = url.searchParams.get("displayName") ?? "";
@@ -35,6 +37,9 @@ for (const first of [false, true]) {
         first && selected.length === 0 ? null : "conversation",
       );
       selected.push(name);
+      if (selected.length === 2) {
+        await secondUpload.promise;
+      }
       await route.fulfill({
         status: 201,
         json: {
@@ -99,6 +104,7 @@ for (const first of [false, true]) {
           submitted = route.request().postDataJSON();
           requestId = (submitted as { json: { requestId: string } }).json
             .requestId;
+          await sendResponse.promise;
           await route.abort("failed");
           return;
         case "conversations.inputAcceptance":
@@ -129,7 +135,7 @@ for (const first of [false, true]) {
       await page
         .getByRole("button", { name: "waiting.gif", exact: true })
         .click();
-      const pending = page.getByRole("dialog", { name: "waiting.gif" });
+      const pending = page.getByRole("dialog", { name: "Attachments" });
       await expect(pending).toBeVisible();
       await expect.poll(() => retainedPreview).toBe(true);
       await expect(
@@ -201,20 +207,40 @@ for (const first of [false, true]) {
     expect(selected).toEqual([]);
     await editor.fill("Use both files");
     await send.click();
-    await expect
-      .poll(() => submitted)
-      .toMatchObject({
-        json: {
-          conversationId: "conversation",
-          text: "Use both files",
-          uploadIds: ["uploaded-1", "uploaded-2"],
-        },
-      });
+    try {
+      await expect(
+        page.getByText("Uploading attachments · 1 / 2"),
+      ).toBeVisible();
+      expect(submitted).toBeUndefined();
+    } finally {
+      secondUpload.resolve();
+    }
+    try {
+      await expect
+        .poll(() => submitted)
+        .toMatchObject({
+          json: {
+            conversationId: "conversation",
+            text: "Use both files",
+            uploadIds: ["uploaded-1", "uploaded-2"],
+          },
+        });
+      await expect(
+        page.getByText(
+          "Uploads complete · Waiting for message acceptance · 2 / 2",
+        ),
+      ).toBeVisible();
+    } finally {
+      sendResponse.resolve();
+    }
     expect(selected).toEqual(["first.bin", "second.bin"]);
     await expect(send).toBeDisabled();
     await expect(attach).toBeDisabled();
     admitted = true;
     await expect(editor).toHaveText("");
+    await expect(page.getByText(/Waiting for message acceptance/)).toHaveCount(
+      0,
+    );
     await expect(page.getByText("second.bin", { exact: true })).toHaveCount(0);
     expect(sends).toBe(1);
     expect(selected).toEqual(["first.bin", "second.bin"]);

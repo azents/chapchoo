@@ -492,13 +492,17 @@ export function Chat(props: ChatProps): ReactElement {
                           agentId: agent.id,
                           conversationId: attachmentConversation,
                           power:
-                            agent.computer.power === "stopped"
-                              ? "stopped"
-                              : agent.computer.power === "running" &&
-                                  agent.computer.connector === "connected" &&
-                                  !p.stale
-                                ? "running"
-                                : "unavailable",
+                            !p.stale &&
+                            agent.computer.intent === "running" &&
+                            agent.computer.phase === "starting"
+                              ? "starting"
+                              : agent.computer.power === "stopped"
+                                ? "stopped"
+                                : agent.computer.power === "running" &&
+                                    agent.computer.connector === "connected" &&
+                                    !p.stale
+                                  ? "running"
+                                  : "unavailable",
                           start:
                             !p.stale && !p.pending && start?.available
                               ? () => p.onAction("start")
@@ -561,7 +565,12 @@ export function Chat(props: ChatProps): ReactElement {
                   onChange={props.onInput}
                   onSend={props.onSend}
                 />
-                <ComposerFiles files={props.files} />
+                <ComposerFiles
+                  files={props.files}
+                  focusComposer={() =>
+                    f.editorRef.current?.focus({ preventScroll: true })
+                  }
+                />
                 <div className={classes.composerActions}>
                   <ComposerFilePicker files={props.files} />
                   <div className={classes.composerRight}>

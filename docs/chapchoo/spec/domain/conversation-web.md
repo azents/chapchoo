@@ -480,10 +480,20 @@ matching draft; a missing lookup response is not evidence of rejection.
 Definitive file-size, message-total-size and count rejections keep the draft
 and distinguish the exceeded limit from service capacity or connectivity.
 
-Waiting and failed outgoing items show the ordered attachment names and can
-open saved previews under their exact input and attachment scope. They have
-no access to Computer originals. After a Chat receipt, saved previews and
-Computer originals are checked independently with exact message and attachment scope.
+The composer shows the first two selected files as cards; the remaining
+count opens a list where the owner can remove any selection. During Send, the
+composer displays the number of completed uploads. Once all are uploaded, it
+keeps the completed count while awaiting the Send response, without implying
+message acceptance or delivery.
+Outgoing text and attachment cards share one bubble, including while waiting
+or failed. Both directions show at most two cards per message and open the
+same viewer at the selected attachment, directly or from the full list.
+The viewer moves through that message's attachments without opening originals.
+Waiting and failed items can open saved previews under their exact input
+and attachment scope. They have no access to Computer originals. After a
+Chat receipt, saved previews and Computer originals are checked independently
+with exact message and attachment scope. A stopped Computer can be started
+only through an explicit, authorized action in the viewer.
 An original probe does not read its body or start the Computer; opening or
 downloading the original is explicit. Only confirmed absence is presented as
 missing. Denied or unavailable reads do not assert that the file is gone.
