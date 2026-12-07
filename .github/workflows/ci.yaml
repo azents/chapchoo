@@ -13,6 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  desktop-macos:
+    uses: ./.github/workflows/build-desktop.yaml
   web-x86:
     uses: ./.github/workflows/build-web.yaml
     with:
@@ -248,7 +250,7 @@ jobs:
   validate:
     # Keep the existing aggregate check fail-closed for every split validation job.
     if: always()
-    needs: [repository-checks, frontend-quality, frontend-tests]
+    needs: [repository-checks, frontend-quality, frontend-tests, desktop-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

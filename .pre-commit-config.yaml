@@ -6,12 +6,20 @@ repos:
         entry: bash scripts/check-rust.sh
         language: system
         files: ^(rust/|scripts/(check-rust\.sh|rust-check-env\.sh|run-rust-tests\.py|tests/test_rust_tooling\.py)$)
+        exclude: ^rust/apps/desktop/
+        pass_filenames: false
+      - id: desktop-rust-format
+        name: Format check for desktop Rust
+        entry: cargo fmt --manifest-path rust/apps/desktop/Cargo.toml --all -- --check
+        language: system
+        files: ^rust/apps/desktop/.*\.(rs|toml)$
         pass_filenames: false
       - id: rpc-contracts
         name: Generated RPC contracts and live Node/Rust interoperability
         entry: bash scripts/check-rpc.sh
         language: system
         files: ^(proto/|rust/|typescript/packages/rpc-client/|scripts/(generate-rpc-clients\.sh|check-rpc\.sh|rust-check-env\.sh|test-rpc-clients\.py|run-rust-tests\.py)$)
+        exclude: ^rust/apps/desktop/
         pass_filenames: false
       - id: snapshot-contracts
         name: Validate complete native snapshot publication contracts

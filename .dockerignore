@@ -61,6 +61,7 @@ node_modules
 **/.turbo
 .turbo
 rust/target
+rust/apps/desktop
 **/test-results
 **/playwright-report
 typescript/apps/e2e/artifacts
