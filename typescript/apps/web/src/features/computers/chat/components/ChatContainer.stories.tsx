@@ -4,6 +4,7 @@ import { useChatContainer } from "../containers/useChatContainer";
 import { Chat } from "./Chat";
 import {
   attachmentContainerInput,
+  attachmentPresentation,
   containerFailure,
   containerInput,
   containerUser,
@@ -22,20 +23,22 @@ function Container({
 }: {
   queued: boolean;
   state?: DeferredComputerState;
-  attachments: boolean | "first" | "unavailable";
+  attachments: boolean | "first" | "unavailable" | "presentation";
 }): ReactElement {
   const props = useChatContainer(
     queued
       ? containerFailure
-      : state
-        ? deferredContainerInput(state)
-        : attachments === "first"
-          ? firstAttachmentContainerInput
-          : attachments === "unavailable"
-            ? unavailableAttachmentContainerInput
-            : attachments
-              ? attachmentContainerInput
-              : containerInput,
+      : attachments === "presentation"
+        ? attachmentPresentation(state === "stopped")
+        : state
+          ? deferredContainerInput(state)
+          : attachments === "first"
+            ? firstAttachmentContainerInput
+            : attachments === "unavailable"
+              ? unavailableAttachmentContainerInput
+              : attachments
+                ? attachmentContainerInput
+                : containerInput,
   );
   return <Chat {...props} />;
 }
@@ -47,7 +50,7 @@ function Fixture({
 }: {
   queued?: boolean;
   state?: DeferredComputerState;
-  attachments?: boolean | "first" | "unavailable";
+  attachments?: boolean | "first" | "unavailable" | "presentation";
 }): ReactElement {
   const value = { language: "en", region: "en-US", timeZone: "UTC" };
   const identity = { type: "LOADED" as const, data: containerUser };
@@ -83,6 +86,12 @@ export const Starting: Story = { args: { state: "starting" } };
 export const Restoring: Story = { args: { state: "restoring" } };
 export const Attachments: Story = { args: { attachments: true } };
 export const FirstAttachments: Story = { args: { attachments: "first" } };
+export const AttachmentPresentation: Story = {
+  args: { attachments: "presentation" },
+};
+export const StoppedAttachmentPresentation: Story = {
+  args: { attachments: "presentation", state: "stopped" },
+};
 export const UnavailableAttachments: Story = {
   args: { attachments: "unavailable" },
 };

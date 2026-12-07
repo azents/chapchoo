@@ -756,7 +756,16 @@ export function ConversationBody({
             >
               {message.role === "user" ? (
                 <UserMessageBody copy={copy}>
-                  <Markdown text={message.text} preserveLineBreaks />
+                  {message.text ? (
+                    <Markdown text={message.text} preserveLineBreaks />
+                  ) : null}
+                  {attachmentAccess && message.attachments?.length ? (
+                    <ChatFiles
+                      access={attachmentAccess}
+                      owner={{ messageId: message.id }}
+                      files={message.attachments}
+                    />
+                  ) : null}
                 </UserMessageBody>
               ) : (
                 <>
@@ -771,15 +780,15 @@ export function ConversationBody({
                     <strong>{agentName}</strong>
                   </div>
                   <Markdown text={message.text} />
+                  {attachmentAccess && message.attachments?.length ? (
+                    <ChatFiles
+                      access={attachmentAccess}
+                      owner={{ messageId: message.id }}
+                      files={message.attachments}
+                    />
+                  ) : null}
                 </>
               )}
-              {attachmentAccess && message.attachments?.length ? (
-                <ChatFiles
-                  access={attachmentAccess}
-                  owner={{ messageId: message.id }}
-                  files={message.attachments}
-                />
-              ) : null}
               {(controls.region.inputs ?? [])
                 .filter((input) => input.id === message.sourceInputId)
                 .map((input) => (
@@ -978,20 +987,22 @@ export function ConversationBody({
             data-input-state={input.observation}
             data-kind="user"
           >
-            {input.text ? (
+            {input.text || (attachmentAccess && input.attachments?.length) ? (
               <UserMessageBody copy={copy}>
-                <Markdown text={input.text} preserveLineBreaks />
+                {input.text ? (
+                  <Markdown text={input.text} preserveLineBreaks />
+                ) : null}
+                {attachmentAccess && input.attachments?.length ? (
+                  <ChatFiles
+                    access={{
+                      ...attachmentAccess,
+                      conversationId: input.conversationId,
+                    }}
+                    owner={{ inputId: input.id }}
+                    files={input.attachments}
+                  />
+                ) : null}
               </UserMessageBody>
-            ) : null}
-            {attachmentAccess && input.attachments?.length ? (
-              <ChatFiles
-                access={{
-                  ...attachmentAccess,
-                  conversationId: input.conversationId,
-                }}
-                owner={{ inputId: input.id }}
-                files={input.attachments}
-              />
             ) : null}
             <InputResult
               input={input}

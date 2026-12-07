@@ -27,6 +27,7 @@ for (const first of [false, true]) {
     let requestId: string | null = null;
     let admitted = false;
     let sends = 0;
+    const secondUpload = Promise.withResolvers<void>();
     await page.route("**/api/chat-attachments/upload?**", async (route) => {
       const url = new URL(route.request().url());
       const name = url.searchParams.get("displayName") ?? "";
@@ -35,6 +36,9 @@ for (const first of [false, true]) {
         first && selected.length === 0 ? null : "conversation",
       );
       selected.push(name);
+      if (selected.length === 2) {
+        await secondUpload.promise;
+      }
       await route.fulfill({
         status: 201,
         json: {
@@ -129,7 +133,7 @@ for (const first of [false, true]) {
       await page
         .getByRole("button", { name: "waiting.gif", exact: true })
         .click();
-      const pending = page.getByRole("dialog", { name: "waiting.gif" });
+      const pending = page.getByRole("dialog", { name: "Attachments" });
       await expect(pending).toBeVisible();
       await expect.poll(() => retainedPreview).toBe(true);
       await expect(
@@ -201,6 +205,14 @@ for (const first of [false, true]) {
     expect(selected).toEqual([]);
     await editor.fill("Use both files");
     await send.click();
+    try {
+      await expect(
+        page.getByText("Uploading attachments · 1 / 2"),
+      ).toBeVisible();
+      expect(submitted).toBeUndefined();
+    } finally {
+      secondUpload.resolve();
+    }
     await expect
       .poll(() => submitted)
       .toMatchObject({

@@ -78,6 +78,91 @@ export const unavailableAttachmentContainerInput: ChatInput = {
     },
   },
 };
+const presentationFiles = [
+  { id: "photo", displayName: "Lake.png", hasSavedPreview: true },
+  { id: "report", displayName: "Report.pdf", hasSavedPreview: false },
+  { id: "notes", displayName: "Notes.txt", hasSavedPreview: false },
+  { id: "lost", displayName: "Missing.png", hasSavedPreview: true },
+];
+export const attachmentPresentationInput: ChatInput = {
+  ...containerInput,
+  initialConversation: {
+    ...containerInput.initialConversation,
+    header: {
+      ...containerInput.initialConversation.header,
+      attachmentUploadAvailable: true,
+    },
+    inputs: [
+      {
+        id: "pending",
+        requestId: "pending-request",
+        conversationId: "conversation",
+        acceptedAt: 3n,
+        observation: "accepted",
+        text: "Review this while it is waiting.",
+        attachments: [
+          {
+            id: "pending-photo",
+            displayName: "Waiting.png",
+            hasSavedPreview: true,
+          },
+        ],
+      },
+    ],
+  },
+  initialMessages: {
+    ...containerInput.initialMessages,
+    through: 2n,
+    messages: [
+      {
+        id: "sent",
+        role: "user",
+        text: "Use these files for the cover.",
+        order: 1n,
+        receivedAt: 1n,
+        attachments: presentationFiles,
+      },
+      {
+        id: "received",
+        role: "agent",
+        text: "Here's the revised cover.",
+        order: 2n,
+        receivedAt: 2n,
+        attachments: [
+          {
+            id: "received-photo",
+            displayName: "Cover.png",
+            hasSavedPreview: true,
+          },
+        ],
+      },
+    ],
+  },
+};
+export function attachmentPresentation(stopped: boolean): ChatInput {
+  const input = attachmentPresentationInput;
+  if (!stopped || input.initial.type !== "detail") {
+    return input;
+  }
+  return {
+    ...input,
+    initial: {
+      ...input.initial,
+      agent: {
+        ...input.initial.agent,
+        computer: {
+          ...input.initial.agent.computer,
+          operation: "stop",
+          intent: "stopped",
+          power: "stopped",
+          lastKnownPower: "stopped",
+          connector: "disconnected",
+          actions: [{ action: "start", available: true, reason: null }],
+        },
+      },
+    },
+  };
+}
 export const attachmentContainerInput: ChatInput = {
   ...containerInput,
   initialConversation: {

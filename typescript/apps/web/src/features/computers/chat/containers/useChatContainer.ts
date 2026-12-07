@@ -115,7 +115,11 @@ export function useChatContainer(props: ChatInput): ChatProps {
     key: "",
     files: [],
   });
-  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
+  const uploading = uploadProgress !== null;
   const [fileError, setFileError] = useState<{
     key: string;
     error: ChatFileError;
@@ -370,7 +374,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     let uploadIds: string[] | null = null;
     try {
       if (files.length > 0) {
-        setUploading(true);
+        setUploadProgress({ completed: 0, total: files.length });
         try {
           uploadIds = [];
           for (const file of files) {
@@ -433,12 +437,16 @@ export function useChatContainer(props: ChatInput): ChatProps {
               throw new Error("Upload conversation changed");
             }
             uploadIds.push(value.uploadId);
+            setUploadProgress({
+              completed: uploadIds.length,
+              total: files.length,
+            });
           }
         } catch {
           setFileError({ key: fileDraft.key, error: "upload" });
           return;
         } finally {
-          setUploading(false);
+          setUploadProgress(null);
         }
       }
       await sendMutation.mutateAsync({
@@ -839,6 +847,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     input,
     files: {
       selected: files,
+      uploadProgress: uploadProgress ?? void 0,
       selecting:
         writable && !unsettled && !uploading && !sendMutation.isPending,
       error:

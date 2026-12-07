@@ -100,6 +100,7 @@ export interface ChatProps {
   files: {
     selected: File[];
     selecting: boolean;
+    uploadProgress?: { completed: number; total: number };
     error: ChatFileError | null;
     openPicker: () => boolean;
     add: (files: File[]) => void;
