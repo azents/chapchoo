@@ -34,7 +34,7 @@ import { MessageEditor } from "../MessageEditor";
 import { ReturnToLatest } from "../ReturnToLatest";
 import { ActivitySettings } from "./ActivitySettings";
 import classes from "./Chat.module.css";
-import { ComposerFiles } from "./ChatFiles";
+import { ComposerFilePicker, ComposerFiles } from "./ChatFiles";
 import { ConversationBody, ConversationContent } from "./ConversationBody";
 import { RecentConversationRecord } from "./ConversationRecord";
 import { ModelSelectionEntry } from "./ModelSelection";
@@ -563,6 +563,9 @@ export function Chat(props: ChatProps): ReactElement {
                 />
                 {props.files ? <ComposerFiles files={props.files} /> : null}
                 <div className={classes.composerActions}>
+                  {props.files ? (
+                    <ComposerFilePicker files={props.files} />
+                  ) : null}
                   <div className={classes.composerRight}>
                     <span>{c.codex}</span>
                     <ActionIcon

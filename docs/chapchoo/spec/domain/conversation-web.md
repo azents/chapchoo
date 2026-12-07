@@ -464,7 +464,8 @@ still apply, and the native owner remains final authority over that work token.
 
 ## Chat files
 
-On an eligible Hosted Computer with admission enabled, the composer keeps
+On an eligible Hosted Computer with admission enabled, the paperclip at the
+start of the composer's action row opens the file picker. The composer keeps
 selected files local until Send. It uploads the files in order and submits
 the text and ordered upload IDs together. When there was no conversation ID,
 the first upload returns the scope for the remaining uploads and Send.

@@ -95,6 +95,7 @@ type FixtureProps = {
   reviewComputerPlacement?: boolean;
   densityStudy?: boolean;
   simulateStart?: boolean;
+  attachmentPicker?: "enabled" | "disabled";
 };
 
 function StaticHistory({
@@ -152,8 +153,10 @@ function Fixture({
   reviewComputerPlacement = false,
   densityStudy = false,
   simulateStart = false,
+  attachmentPicker,
 }: FixtureProps): ReactElement {
   const [startAccepted, setStartAccepted] = useState(false);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const mode = startAccepted ? "computerStarting" : initialMode;
   const [settingsPage, setSettingsPage] = useState<ChatSettingsPage | null>(
     null,
@@ -862,6 +865,21 @@ function Fixture({
           onAnswer: () => {},
         }}
         input={input}
+        files={
+          attachmentPicker
+            ? {
+                selected: selectedFiles,
+                selecting: attachmentPicker === "enabled",
+                error: null,
+                add: (files) =>
+                  setSelectedFiles((current) => [...current, ...files]),
+                remove: (index) =>
+                  setSelectedFiles((current) =>
+                    current.filter((_, position) => position !== index),
+                  ),
+              }
+            : void 0
+        }
         enqueuePending={false}
         inputError={mode === "inputError" ? copy.connectionError : void 0}
         activity={mode === "readerError" ? "unavailable" : displayedActivity}
@@ -1047,6 +1065,14 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Connected: Story = {};
+export const AttachmentPicker: Story = {
+  args: { attachmentPicker: "enabled" },
+  globals: { locale: "ko-KR" },
+};
+export const AttachmentPickerDisabled: Story = {
+  args: { attachmentPicker: "disabled" },
+  globals: { locale: "ko-KR" },
+};
 export const DensityStudy: Story = {
   args: {
     mode: "connected",
