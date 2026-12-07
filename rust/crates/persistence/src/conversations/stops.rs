@@ -132,14 +132,13 @@ impl Store {
             {
                 return Err(StoreError::InvalidTransition);
             }
-            #[derive(diesel::QueryableByName)]
-            struct Execution {
-                #[diesel(sql_type=Nullable<IdentitySql>)]
-                current_execution_id: Option<EntityId>,
-            }
-            let execution=diesel::sql_query(dialect.query("SELECT current_execution_id FROM computers WHERE id=? AND desired_state<>'DELETING'"))
-                .bind::<IdentitySql,_>(owner.computer_id).get_result::<Execution>(connection).await.optional()?.ok_or(StoreError::InvalidTransition)?;
-            if execution.current_execution_id != Some(observed.execution_id) {
+            let execution = super::authority::current_agent_execution!(
+                connection,
+                dialect,
+                owner.computer_id,
+                agent
+            );
+            if execution != Some(observed.execution_id) {
                 return Err(StoreError::InvalidTransition);
             }
             let operation = EntityId::generate(now)?;

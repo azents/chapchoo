@@ -207,7 +207,7 @@ macro_rules! observed_pickup_computer {
         .bind::<IdentitySql,_>($agent)
         .bind::<IdentitySql,_>(observed.computer_id)
         .get_result::<$crate::conversations::attachment_pickup::PickupScopeCount>($connection).await?;
-        if scope.n != 1 {
+        if scope.n != 1 || !observed.matches_agent($agent, observed.computer_id) {
             return Err(StoreError::NotFound);
         }
         observed.computer_id
@@ -269,12 +269,22 @@ impl Store {
             if attempts.n != 0 {
                 return Ok(QueuedAttachmentPreparation::AlreadyAttempted);
             }
-            let (route, _) =
-                super::delivery::dispatch_route!(connection, dialect, expected, owner.computer_id);
+            let (route, _) = super::delivery::dispatch_route!(
+                connection,
+                dialect,
+                expected,
+                owner.computer_id,
+                agent
+            );
             let row = conversation!(connection, dialect, conversation);
             super::delivery::current(&row, agent, draft.target)?;
             if row.source_state != "READY"
-                || !super::authority::input_ready!(connection, dialect, route.computer_id)
+                || !super::authority::input_ready!(
+                    connection,
+                    dialect,
+                    route.computer_id,
+                    Some(agent)
+                )
             {
                 return Err(StoreError::InvalidTransition);
             }
@@ -511,7 +521,8 @@ impl Store {
                         connection,
                         dialect,
                         expected,
-                        owner.computer_id
+                        owner.computer_id,
+                        agent
                     );
                     if route._execution_id != execution {
                         return Err(StoreError::Conflict);
@@ -524,7 +535,7 @@ impl Store {
                     )
                 }
             };
-            if route.computer_id != owner.computer_id {
+            if !route.matches_agent(agent, owner.computer_id) {
                 return Err(StoreError::NotFound);
             }
             if require_live_mount {
@@ -538,7 +549,12 @@ impl Store {
             let row = conversation!(connection, dialect, conversation);
             super::delivery::current(&row, agent, draft.target)?;
             if row.source_state != "READY"
-                || !super::authority::input_ready!(connection, dialect, route.computer_id)
+                || !super::authority::input_ready!(
+                    connection,
+                    dialect,
+                    route.computer_id,
+                    Some(agent)
+                )
             {
                 return Err(StoreError::InvalidTransition);
             }

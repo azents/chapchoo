@@ -124,6 +124,36 @@ impl GrantRow {
     }
 }
 
+macro_rules! insert_personal_context {
+    ($connection:expr, $dialect:expr, $user:expr, $team:expr, $now:expr) => {{
+        diesel::sql_query($dialect.query(
+            "INSERT INTO teams(id,kind,name,handle,owner_user_id,created_at)
+             VALUES(?,'PERSONAL','Personal',NULL,?,?)",
+        ))
+        .bind::<IdentitySql, _>($team)
+        .bind::<IdentitySql, _>($user)
+        .bind::<BigInt, _>($now)
+        .execute($connection)
+        .await?;
+        diesel::sql_query(
+            $dialect.query("INSERT INTO memberships(team_id,user_id,role) VALUES(?,?,'MEMBER')"),
+        )
+        .bind::<IdentitySql, _>($team)
+        .bind::<IdentitySql, _>($user)
+        .execute($connection)
+        .await?;
+        diesel::sql_query(
+            $dialect.query("INSERT INTO personal_contexts(user_id,team_id) VALUES(?,?)"),
+        )
+        .bind::<IdentitySql, _>($user)
+        .bind::<IdentitySql, _>($team)
+        .execute($connection)
+        .await?;
+    }};
+}
+
+pub(crate) use insert_personal_context;
+
 macro_rules! new_account {
     ($connection:expr, $dialect:expr, $draft:expr, $admin:expr, $now:expr) => {{
         let draft = $draft;
@@ -157,29 +187,7 @@ macro_rules! new_account {
                 StoreError::EmailRegistered,
             )
         })?;
-        diesel::sql_query($dialect.query(
-            "INSERT INTO teams(id,kind,name,handle,owner_user_id,created_at)
-             VALUES(?,'PERSONAL','Personal',NULL,?,?)",
-        ))
-        .bind::<IdentitySql, _>(personal_team_id)
-        .bind::<IdentitySql, _>(user_id)
-        .bind::<BigInt, _>($now)
-        .execute($connection)
-        .await?;
-        diesel::sql_query(
-            $dialect.query("INSERT INTO memberships(team_id,user_id,role) VALUES(?,?,'MEMBER')"),
-        )
-        .bind::<IdentitySql, _>(personal_team_id)
-        .bind::<IdentitySql, _>(user_id)
-        .execute($connection)
-        .await?;
-        diesel::sql_query(
-            $dialect.query("INSERT INTO personal_contexts(user_id,team_id) VALUES(?,?)"),
-        )
-        .bind::<IdentitySql, _>(user_id)
-        .bind::<IdentitySql, _>(personal_team_id)
-        .execute($connection)
-        .await?;
+        insert_personal_context!($connection, $dialect, user_id, personal_team_id, $now);
         UserSummary {
             id: user_id.to_dto(EntityKind::User),
             email: draft.email.clone(),

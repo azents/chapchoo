@@ -73,9 +73,11 @@ macro_rules! source_conversation {
         diesel::sql_query($dialect.query(team_sql)).bind::<IdentitySql,_>($id)
             .get_result::<LockedTeam>($connection).await.optional()?.ok_or(StoreError::NotFound)?;
         let context=connector!($connection,$dialect,$source);
-        diesel::sql_query($dialect.query("SELECT c.* FROM conversations c JOIN agents a ON a.id=c.agent_id JOIN memberships m ON m.user_id=a.owner_user_id AND m.team_id=a.team_id WHERE c.id=? AND a.computer_id=?"))
+        let row=diesel::sql_query($dialect.query("SELECT c.* FROM conversations c JOIN agents a ON a.id=c.agent_id JOIN memberships m ON m.user_id=a.owner_user_id AND m.team_id=a.team_id WHERE c.id=? AND a.computer_id=?"))
             .bind::<IdentitySql,_>($id).bind::<IdentitySql,_>(context.computer_id)
-            .get_result::<ConversationRow>($connection).await.optional()?.ok_or(StoreError::NotFound)?
+            .get_result::<ConversationRow>($connection).await.optional()?.ok_or(StoreError::NotFound)?;
+        if !context.matches_agent(row.agent_id,context.computer_id) { return Err(StoreError::NotFound); }
+        row
     }};
 }
 pub(super) use source_conversation;
@@ -112,7 +114,14 @@ impl Store {
     ) -> Result<Option<ConversationSummary>, StoreError> {
         let session = EntityId::from_dto(EntityKind::ConnectorSession, source.session_id)?;
         operation!(self, |connection, dialect| {
-            let initial=diesel::sql_query(dialect.query("SELECT c.* FROM conversations c JOIN agent_conversations ac ON ac.conversation_id=c.id AND ac.agent_id=c.agent_id JOIN agents a ON a.id=c.agent_id JOIN computer_executions e ON e.computer_id=a.computer_id JOIN connector_sessions s ON s.execution_id=e.id WHERE s.id=?"))
+            let initial=diesel::sql_query(dialect.query(
+                "SELECT c.* FROM connector_sessions s
+                 JOIN current_connector_executions b ON b.execution_id=s.execution_id AND b.computer_id=s.computer_id
+                 JOIN agents a ON a.computer_id=b.computer_id AND (b.local_agent_id IS NULL OR b.local_agent_id=a.id)
+                 JOIN agent_conversations ac ON ac.agent_id=a.id
+                 JOIN conversations c ON c.id=ac.conversation_id AND c.agent_id=a.id
+                 WHERE s.id=?",
+            ))
                 .bind::<IdentitySql,_>(session).get_result::<ConversationRow>(connection).await.optional()?;
             let Some(initial) = initial else {
                 let _ = connector!(connection, dialect, source);

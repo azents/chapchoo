@@ -136,16 +136,17 @@ impl Store {
                   SELECT 1 FROM conversations c
                   JOIN agent_conversations ac ON ac.agent_id=c.agent_id AND ac.conversation_id=c.id
                   JOIN agents a ON a.id=c.agent_id JOIN computers co ON co.id=a.computer_id
+                  JOIN current_connector_executions b ON b.computer_id=co.id AND (b.local_agent_id IS NULL OR b.local_agent_id=a.id)
                   JOIN connector_connections r ON r.computer_id=co.id
-                  JOIN connector_sessions s ON s.id=r.session_id AND s.execution_id=co.current_execution_id
+                  JOIN connector_sessions s ON s.id=r.session_id AND s.execution_id=b.execution_id
                   LEFT JOIN conversation_startups p ON p.operation_id=c.current_preparation_operation_id
-                    AND p.conversation_id=c.id AND p.execution_id=co.current_execution_id
+                    AND p.conversation_id=c.id AND p.execution_id=b.execution_id
                     AND (p.preparation_state='POSSIBLE' OR (p.preparation_state='READY' AND p.external_selection_reused=TRUE))
                     AND c.source_state='READY'
                     AND p.intended_snapshot=c.source_snapshot AND p.intended_native_session=c.native_session_id
                   WHERE c.id=? AND c.agent_id=?
                     AND ? IN (c.current_preparation_operation_id,p.external_predecessor_id)
-                    AND co.current_execution_id=? AND r.session_id=? AND r.control_id=? AND r.connection_id=?
+                    AND b.execution_id=? AND r.session_id=? AND r.control_id=? AND r.connection_id=?
                     AND s.revoked_at IS NULL AND co.desired_state<>'DELETING'
                 ) AS retained",
             );

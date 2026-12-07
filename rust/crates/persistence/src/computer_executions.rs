@@ -374,6 +374,8 @@ macro_rules! revoke_execution {
     }};
 }
 
+pub(crate) use revoke_execution;
+
 impl Store {
     /// The exact live Delete manifest is checked separately by Control. This
     /// transaction proves no current/live execution or unresolved container can

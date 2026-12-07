@@ -320,7 +320,12 @@ impl Store {
                 (false, None) => return Err(StoreError::NotFound),
             };
             if input.is_none() {
-                if !super::authority::input_ready!(connection, dialect, route.computer_id) {
+                if !super::authority::input_ready!(
+                    connection,
+                    dialect,
+                    route.computer_id,
+                    Some(agent)
+                ) {
                     return Err(StoreError::InvalidTransition);
                 }
                 let intent = diesel::sql_query(dialect.query(
@@ -435,8 +440,13 @@ impl Store {
             ) else {
                 return Err(StoreError::InvalidTransition);
             };
-            let (route, session_id) =
-                super::delivery::dispatch_route!(connection, dialect, expected, owner.computer_id);
+            let (route, session_id) = super::delivery::dispatch_route!(
+                connection,
+                dialect,
+                expected,
+                owner.computer_id,
+                agent
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
@@ -450,7 +460,8 @@ impl Store {
                     previous.facts()?,
                 ));
             }
-            if !super::authority::input_ready!(connection, dialect, owner.computer_id) {
+            if !super::authority::input_ready!(connection, dialect, owner.computer_id, Some(agent))
+            {
                 return Err(StoreError::InvalidTransition);
             }
             super::input_queue::require_consumer!(connection, dialect, operation, claim_id);
@@ -980,11 +991,17 @@ impl Store {
         let conversation = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
         operation!(self, |connection, dialect| {
             let owner = owned_agent!(connection, dialect, actor, agent, now);
-            if owner.desired_state != "RUNNING" {
+            if !super::authority::input_ready!(connection, dialect, owner.computer_id, Some(agent))
+            {
                 return Ok(None);
             }
             diesel::sql_query(dialect.query(
-                "SELECT f.failure_kind FROM conversation_codex_launch_failures f JOIN conversations c ON c.id=f.conversation_id AND c.current_preparation_operation_id=f.operation_id JOIN agent_conversations a ON a.conversation_id=c.id AND a.agent_id=c.agent_id JOIN computers h ON h.id=? AND h.current_execution_id=f.execution_id WHERE c.id=? AND c.agent_id=?",
+                "SELECT f.failure_kind FROM conversation_codex_launch_failures f
+                 JOIN conversations c ON c.id=f.conversation_id AND c.current_preparation_operation_id=f.operation_id
+                 JOIN agent_conversations a ON a.conversation_id=c.id AND a.agent_id=c.agent_id
+                 JOIN current_connector_executions b ON b.computer_id=? AND b.execution_id=f.execution_id
+                     AND (b.local_agent_id IS NULL OR b.local_agent_id=a.agent_id)
+                 WHERE c.id=? AND c.agent_id=?",
             ))
             .bind::<IdentitySql,_>(owner.computer_id)
             .bind::<IdentitySql,_>(conversation)

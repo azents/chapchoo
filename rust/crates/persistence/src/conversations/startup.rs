@@ -27,6 +27,23 @@ use diesel_async::RunQueryDsl;
 
 const RUNNING_COMPUTER_PAGE: u32 = 100;
 
+#[derive(Debug, Clone)]
+pub struct ConnectionStartupTarget {
+    pub computer_id: String,
+    pub execution_id: String,
+    pub local_agent_id: Option<String>,
+}
+
+#[derive(diesel::QueryableByName)]
+struct StartupTargetRow {
+    #[diesel(sql_type = IdentitySql)]
+    computer_id: EntityId,
+    #[diesel(sql_type = IdentitySql)]
+    execution_id: EntityId,
+    #[diesel(sql_type = Nullable<IdentitySql>)]
+    local_agent_id: Option<EntityId>,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum ConnectionStartupContext {
     Initial,
@@ -105,6 +122,13 @@ struct ComputerGate {
 struct DispatchGate {
     #[diesel(sql_type = Nullable<IdentitySql>)]
     current_execution_id: Option<EntityId>,
+}
+#[derive(diesel::QueryableByName)]
+struct DispatchOperation {
+    #[diesel(sql_type = IdentitySql)]
+    execution_id: EntityId,
+    #[diesel(sql_type = IdentitySql)]
+    agent_id: EntityId,
 }
 #[derive(diesel::QueryableByName)]
 struct CountRow {
@@ -553,37 +577,37 @@ macro_rules! admit_agent {
 }
 
 impl Store {
-    /// One bounded page of desired-running Computers. Route and authentication
-    /// are rechecked by admission; this read does not start a harness.
-    pub async fn running_computer_ids(
+    /// One bounded page of current execution candidates. Startup admits each
+    /// candidate again under its current Connector route.
+    pub async fn connection_startup_targets(
         &self,
         after: Option<&str>,
         limit: u32,
-    ) -> Result<Vec<String>, StoreError> {
+    ) -> Result<Vec<ConnectionStartupTarget>, StoreError> {
         let after = after
-            .map(|id| EntityId::from_dto(EntityKind::Computer, id))
+            .map(|id| EntityId::from_dto(EntityKind::Execution, id))
             .transpose()?;
         let limit = i64::from(limit.clamp(1, RUNNING_COMPUTER_PAGE));
         operation!(self, |connection, dialect| {
-            let rows = if let Some(after) = after {
-                diesel::sql_query(dialect.query(
-                    "SELECT id FROM computers WHERE desired_state='RUNNING' AND current_execution_id IS NOT NULL AND id>? ORDER BY id LIMIT ?",
-                ))
-                .bind::<IdentitySql, _>(after)
-                .bind::<BigInt, _>(limit)
-                .load::<LockedId>(connection)
-                .await?
-            } else {
-                diesel::sql_query(dialect.query(
-                    "SELECT id FROM computers WHERE desired_state='RUNNING' AND current_execution_id IS NOT NULL ORDER BY id LIMIT ?",
-                ))
-                .bind::<BigInt, _>(limit)
-                .load::<LockedId>(connection)
-                .await?
-            };
+            let rows = diesel::sql_query(dialect.query(
+                "SELECT b.* FROM current_connector_executions b
+                 JOIN computers c ON c.id=b.computer_id
+                 JOIN computer_executions e ON e.id=b.execution_id AND e.retired_at IS NULL
+                 WHERE (b.local_agent_id IS NOT NULL OR c.desired_state='RUNNING')
+                   AND (? IS NULL OR b.execution_id>?) ORDER BY b.execution_id LIMIT ?",
+            ))
+            .bind::<Nullable<IdentitySql>, _>(after)
+            .bind::<Nullable<IdentitySql>, _>(after)
+            .bind::<BigInt, _>(limit)
+            .load::<StartupTargetRow>(connection)
+            .await?;
             Ok(rows
                 .into_iter()
-                .map(|row| row.id.to_dto(EntityKind::Computer))
+                .map(|row| ConnectionStartupTarget {
+                    computer_id: row.computer_id.to_dto(EntityKind::Computer),
+                    execution_id: row.execution_id.to_dto(EntityKind::Execution),
+                    local_agent_id: row.local_agent_id.map(|id| id.to_dto(EntityKind::Agent)),
+                })
                 .collect())
         })
     }
@@ -596,7 +620,20 @@ impl Store {
         computer_id: &str,
         route: &crate::ResolvedRoute,
     ) -> Result<Vec<ConnectionStartupAdmission>, StoreError> {
+        self.admit_scoped_connection_startup(computer_id, route, None)
+            .await
+    }
+
+    pub async fn admit_scoped_connection_startup(
+        &self,
+        computer_id: &str,
+        route: &crate::ResolvedRoute,
+        expected_execution: Option<&str>,
+    ) -> Result<Vec<ConnectionStartupAdmission>, StoreError> {
         let computer = EntityId::from_dto(EntityKind::Computer, computer_id)?;
+        let expected_execution = expected_execution
+            .map(|id| EntityId::from_dto(EntityKind::Execution, id))
+            .transpose()?;
         operation!(self, |connection, dialect| {
             let teams =
                 diesel::sql_query(dialect.query(
@@ -635,6 +672,9 @@ impl Store {
                 return Ok(Vec::new());
             }
             let (execution, _session) = dispatch_route!(connection, dialect, route, computer);
+            if expected_execution.is_some_and(|expected| execution._execution_id != expected) {
+                return Ok(Vec::new());
+            }
             let gate = diesel::sql_query(
                 dialect.query("SELECT current_request_id FROM computers WHERE id=?"),
             )
@@ -645,13 +685,20 @@ impl Store {
             let Some(gate) = gate else {
                 return Ok(Vec::new());
             };
-            if !super::authority::input_ready!(connection, dialect, computer) {
+            if !super::authority::input_ready!(
+                connection,
+                dialect,
+                computer,
+                execution.local_agent_id
+            ) {
                 return Ok(Vec::new());
             }
             let agents = diesel::sql_query(dialect.query(
-                "SELECT a.id AS agent_id,a.owner_user_id,a.team_id FROM agents a JOIN teams t ON t.id=a.team_id AND t.deletion_requested_at IS NULL JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id WHERE a.computer_id=? ORDER BY a.id",
+                "SELECT a.id AS agent_id,a.owner_user_id,a.team_id FROM agents a JOIN teams t ON t.id=a.team_id AND t.deletion_requested_at IS NULL JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id WHERE a.computer_id=? AND (? IS NULL OR a.id=?) ORDER BY a.id",
             ))
             .bind::<IdentitySql, _>(computer)
+            .bind::<Nullable<IdentitySql>, _>(execution.local_agent_id)
+            .bind::<Nullable<IdentitySql>, _>(execution.local_agent_id)
             .load::<AgentBinding>(connection)
             .await?;
             if agents
@@ -768,19 +815,16 @@ impl Store {
                 return Ok(false);
             };
             let owned = diesel::sql_query(dialect.query(
-                "SELECT s.execution_id AS id FROM conversation_startups s JOIN conversations c ON c.id=s.conversation_id JOIN agents a ON a.id=c.agent_id WHERE s.operation_id=? AND a.computer_id=? AND s.preparation_state='POSSIBLE'",
+                "SELECT s.execution_id,a.id AS agent_id FROM conversation_startups s JOIN conversations c ON c.id=s.conversation_id JOIN agents a ON a.id=c.agent_id WHERE s.operation_id=? AND a.computer_id=? AND s.preparation_state='POSSIBLE'",
             ))
             .bind::<IdentitySql, _>(operation)
             .bind::<IdentitySql, _>(computer)
-            .get_result::<LockedId>(connection)
+            .get_result::<DispatchOperation>(connection)
             .await
             .optional()?;
             let Some(owned) = owned else {
                 return Ok(false);
             };
-            if !super::authority::input_ready!(connection, dialect, computer) {
-                return Ok(false);
-            }
             let connected = diesel::sql_query(dialect.query(
                 "SELECT session_id AS id FROM connector_connections WHERE computer_id=? AND control_id=? AND connection_id=?",
             ))
@@ -800,8 +844,16 @@ impl Store {
                 return Ok(false);
             }
             let (execution, _session) = dispatch_route!(connection, dialect, route, computer);
-            Ok(owned.id == execution._execution_id
-                && gate.current_execution_id == Some(execution._execution_id))
+            Ok(owned.execution_id == execution._execution_id
+                && execution.matches_agent(owned.agent_id, computer)
+                && (execution.local_agent_id.is_some()
+                    || gate.current_execution_id == Some(execution._execution_id))
+                && super::authority::input_ready!(
+                    connection,
+                    dialect,
+                    computer,
+                    Some(owned.agent_id)
+                ))
         })
     }
 }

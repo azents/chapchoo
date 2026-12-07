@@ -278,13 +278,13 @@ macro_rules! admit_agent_team {
 }
 
 #[derive(diesel::QueryableByName)]
-struct CreationReceiptRow {
+pub(crate) struct CreationReceiptRow {
     #[diesel(sql_type = IdentitySql)]
-    team_id: EntityId,
+    pub(crate) team_id: EntityId,
     #[diesel(sql_type = Binary)]
-    payload_hash: Vec<u8>,
+    pub(crate) payload_hash: Vec<u8>,
     #[diesel(sql_type = IdentitySql)]
-    assigned_agent_id: EntityId,
+    pub(crate) assigned_agent_id: EntityId,
 }
 
 macro_rules! lock_owned_agent_team {

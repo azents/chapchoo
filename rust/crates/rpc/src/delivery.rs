@@ -1,5 +1,5 @@
 //! Direct, reusable peer channels with one explicit pre-forwarding reroute.
-use crate::status::status;
+use crate::{ComponentConnectionServices, status::status};
 use chapchoo_protocol::control::{self as wire, peer_relay_client::PeerRelayClient};
 use chapchoo_service::{BearerSecret, ComputersService, ResolvedRoute};
 use std::{
@@ -18,6 +18,7 @@ pub struct PeerDelivery {
     service: Arc<ComputersService>,
     channels: Arc<Mutex<BTreeMap<String, Channel>>>,
     local: Arc<Mutex<Option<(String, Channel)>>>,
+    local_connectors: Option<ComponentConnectionServices>,
     pending: Arc<Semaphore>,
 }
 impl PeerDelivery {
@@ -81,8 +82,42 @@ impl PeerDelivery {
             service,
             channels: Arc::new(Mutex::new(BTreeMap::new())),
             local: Arc::new(Mutex::new(None)),
+            local_connectors: None,
             pending: Arc::new(Semaphore::new(256)),
         }
+    }
+
+    pub fn with_local_connectors(mut self, streams: ComponentConnectionServices) -> Self {
+        self.local_connectors = Some(streams);
+        self
+    }
+
+    /// Dispatch an already admitted local effect through its current private stream.
+    pub async fn local_connector(
+        &self,
+        agent_id: &str,
+        route: &ResolvedRoute,
+        mut command: wire::ConnectorCommand,
+        deadline: Instant,
+    ) -> Result<wire::ConnectorInvocationResult, Status> {
+        let _permit = self
+            .pending
+            .try_acquire()
+            .map_err(|_| Status::resource_exhausted("Connector pending capacity is exhausted"))?;
+        let streams = self
+            .local_connectors
+            .as_ref()
+            .ok_or_else(|| Status::unavailable("Local Connectors are unavailable"))?;
+        update(
+            &mut command.identity,
+            &mut command.remaining_ms,
+            route,
+            deadline,
+            false,
+        )?;
+        streams
+            .invoke_local_connector(agent_id, &owner(route), command, deadline)
+            .await
     }
     /// Install the same-handler local memory channel for this process identity.
     pub fn register_local(&self, instance_id: String, channel: Channel) -> Result<(), Status> {

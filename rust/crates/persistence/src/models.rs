@@ -1,10 +1,10 @@
-use chapchoo_crypto::{PasswordHash, PasswordHasher};
+use chapchoo_crypto::{PasswordHash, PasswordHasher, SecretDigest};
 use chapchoo_domain::{DisplaySettings, EmailAddress};
 use diesel::sql_types::{BigInt, Bool, Text};
 use std::fmt;
 
 use crate::{
-    StoreError,
+    LocalOwner, StoreError,
     entity_id::{EntityId, EntityKind, IdentitySql},
 };
 
@@ -151,6 +151,51 @@ macro_rules! authenticate {
 }
 
 pub(crate) use authenticate;
+
+/// An existing user session or the native host's installation-scoped caller.
+#[derive(Debug, Clone, Copy)]
+pub enum OwnerAdmission<'a> {
+    Session(&'a SecretDigest),
+    Local(&'a LocalOwner),
+}
+
+impl<'a> From<&'a SecretDigest> for OwnerAdmission<'a> {
+    fn from(value: &'a SecretDigest) -> Self {
+        Self::Session(value)
+    }
+}
+
+impl<'a> From<&'a LocalOwner> for OwnerAdmission<'a> {
+    fn from(value: &'a LocalOwner) -> Self {
+        Self::Local(value)
+    }
+}
+
+macro_rules! admit_owner {
+    ($store:expr, $connection:expr, $dialect:expr, $actor:expr, $now:expr) => {{
+        match $crate::OwnerAdmission::from($actor) {
+            $crate::OwnerAdmission::Session(digest) => {
+                $crate::models::authenticate!($connection, $dialect, digest, $now).id
+            }
+            $crate::OwnerAdmission::Local(owner) => {
+                let id = $store.local_owner_identity(owner)?;
+                let row = diesel::sql_query($dialect.query(
+                    "SELECT l.user_id FROM standalone_installations l JOIN users u ON u.id=l.user_id
+                     WHERE l.singleton=1 AND l.user_id=? AND u.identity_kind='LOCAL'",
+                ))
+                .bind::<$crate::entity_id::IdentitySql, _>(id)
+                .get_result::<$crate::models::UserId>($connection)
+                .await;
+                diesel::OptionalExtension::optional(row)?
+                    .ok_or($crate::StoreError::Unauthenticated)?
+                    .user_id
+                    .to_dto($crate::entity_id::EntityKind::User)
+            }
+        }
+    }};
+}
+
+pub(crate) use admit_owner;
 
 #[cfg(test)]
 mod tests;

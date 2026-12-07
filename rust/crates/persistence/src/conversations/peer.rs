@@ -50,6 +50,12 @@ struct Found {
     #[diesel(sql_type=BigInt)]
     n: i64,
 }
+#[derive(diesel::QueryableByName)]
+struct LocalRequest {
+    #[diesel(sql_type=Text)]
+    current_request_id: String,
+}
+
 impl Store {
     /// Restricted internal Connector Setup/Input admission. Every field is bound
     /// to this issued input, current submitting session and exact live claim in
@@ -61,6 +67,32 @@ impl Store {
         execution: &str,
         command: &QueuedConversationCommand<'_>,
     ) -> Result<crate::DeliverySnapshot, StoreError> {
+        self.qualify_queued_connector_delivery(authority, scope, execution, command, None)
+            .await?
+            .ok_or(StoreError::Integrity)
+    }
+
+    pub async fn verify_queued_local_connector_delivery(
+        &self,
+        authority: &ConversationInputAuthority,
+        scope: crate::ComputerRequest<'_>,
+        execution: &str,
+        command: &QueuedConversationCommand<'_>,
+        route: &crate::ResolvedRoute,
+    ) -> Result<(), StoreError> {
+        self.qualify_queued_connector_delivery(authority, scope, execution, command, Some(route))
+            .await?;
+        Ok(())
+    }
+
+    async fn qualify_queued_connector_delivery(
+        &self,
+        authority: &ConversationInputAuthority,
+        scope: crate::ComputerRequest<'_>,
+        execution: &str,
+        command: &QueuedConversationCommand<'_>,
+        local_route: Option<&crate::ResolvedRoute>,
+    ) -> Result<Option<crate::DeliverySnapshot>, StoreError> {
         let (command_agent, command_conversation, command_input) = match command {
             QueuedConversationCommand::Setup { draft, .. } => {
                 (draft.agent_id, draft.conversation_id, draft.operation_id)
@@ -81,16 +113,46 @@ impl Store {
         let conversation =
             EntityId::from_dto(EntityKind::Conversation, &authority.conversation_id)?;
         let execution_id = EntityId::from_dto(EntityKind::Execution, execution)?;
+        let agent = EntityId::from_dto(EntityKind::Agent, &authority.agent_id)?;
         operation!(self, |connection, dialect| {
             let (owner, _) = waiting::queued_owned_agent!(connection, dialect, authority)
                 .ok_or(StoreError::InvalidTransition)?;
             if owner.computer_id != EntityId::from_dto(EntityKind::Computer, scope.computer_id)? {
                 return Err(StoreError::NotFound);
             }
-            let computer = crate::delivery::locked_computer!(connection, dialect, scope);
-            if computer.current_execution_id.as_deref() != Some(execution)
-                || !authority::input_ready!(connection, dialect, owner.computer_id)
-            {
+            let cloud = if let Some(route) = local_route {
+                if !matches!(
+                    command,
+                    QueuedConversationCommand::Setup { .. } | QueuedConversationCommand::Input(_)
+                ) {
+                    return Err(StoreError::Forbidden);
+                }
+                let (connector, _) =
+                    delivery::dispatch_route!(connection, dialect, route, owner.computer_id, agent);
+                if connector.local_agent_id != Some(agent)
+                    || connector._execution_id != execution_id
+                {
+                    return Err(StoreError::Conflict);
+                }
+                let request =
+                    diesel::sql_query(dialect.query(
+                        "SELECT current_request_id FROM computers WHERE id=? AND kind='LOCAL'",
+                    ))
+                    .bind::<IdentitySql, _>(owner.computer_id)
+                    .get_result::<LocalRequest>(connection)
+                    .await?;
+                if request.current_request_id != scope.request_id {
+                    return Err(StoreError::Conflict);
+                }
+                None
+            } else {
+                let computer = crate::delivery::locked_computer!(connection, dialect, scope);
+                if computer.current_execution_id.as_deref() != Some(execution) {
+                    return Err(StoreError::InvalidTransition);
+                }
+                Some(computer)
+            };
+            if !authority::input_ready!(connection, dialect, owner.computer_id, Some(agent)) {
                 return Err(StoreError::InvalidTransition);
             }
             let row = conversation!(connection, dialect, conversation);
@@ -164,8 +226,13 @@ impl Store {
                     if row.source_state != "READY" {
                         return Err(StoreError::InvalidTransition);
                     }
-                    let (connector, session) =
-                        delivery::dispatch_route!(connection, dialect, route, owner.computer_id);
+                    let (connector, session) = delivery::dispatch_route!(
+                        connection,
+                        dialect,
+                        route,
+                        owner.computer_id,
+                        EntityId::from_dto(EntityKind::Agent, &authority.agent_id)?
+                    );
                     if connector._execution_id != execution_id {
                         return Err(StoreError::Conflict);
                     }
@@ -209,15 +276,28 @@ impl Store {
             }
             // Route/source locks and reads may wait; session and claim expiry are
             // checked at the final completed admission, not its entry instant.
-            let snapshot =
-                crate::delivery::snapshot!(connection, dialect, computer, scope, Some(execution));
-            if snapshot
-                .execution
-                .as_ref()
-                .is_none_or(|execution| execution.retired_at.is_some())
-            {
-                return Err(StoreError::InvalidTransition);
-            }
+            let snapshot = if let Some(computer) = cloud {
+                let snapshot = crate::delivery::snapshot!(
+                    connection,
+                    dialect,
+                    computer,
+                    scope,
+                    Some(execution)
+                );
+                if snapshot
+                    .execution
+                    .as_ref()
+                    .is_none_or(|execution| execution.retired_at.is_some())
+                {
+                    return Err(StoreError::InvalidTransition);
+                }
+                Some(snapshot)
+            } else {
+                let route = local_route.ok_or(StoreError::Integrity)?;
+                let _ =
+                    delivery::dispatch_route!(connection, dialect, route, owner.computer_id, agent);
+                None
+            };
             input_queue::require_consumer!(connection, dialect, input, &authority.claim_id);
             Ok(snapshot)
         })

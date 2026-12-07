@@ -181,7 +181,7 @@ impl PeerServices {
         };
         let snapshot = match queued {
             Some(wire::peer_authority::Context::QueuedInput(authority)) => {
-                self.authorize_queued(authority, context, &command, attachment_route.as_ref())
+                self.authorize_queued(authority, &command, attachment_route.as_ref())
                     .await?
             }
             _ if matches!(
@@ -268,124 +268,154 @@ impl PeerServices {
     async fn authorize_queued(
         &self,
         reference: &wire::QueuedInputAuthority,
-        context: &wire::ComputerContext,
         command: &wire::ConnectorCommand,
         attachment_route: Option<&chapchoo_service::ResolvedRoute>,
     ) -> Result<DeliverySnapshot, Status> {
-        use chapchoo_protocol::conversations::setup_command::Context;
-        use chapchoo_service::{
-            ConversationInputAuthority, ConversationInputPreparation,
-            ConversationOperationForwarding, QueuedConversationCommand, QueuedSetupContext,
-        };
-        let authority = ConversationInputAuthority {
+        let authority = chapchoo_service::ConversationInputAuthority {
             agent_id: reference.agent_id.clone(),
             conversation_id: reference.conversation_id.clone(),
             input_id: reference.input_id.clone(),
             claim_id: reference.claim_id.clone(),
         };
-        let (supply, target);
-        use wire::connector_command::Operation;
-        let operation = command.operation.as_ref();
-        let staging = match operation {
-            Some(Operation::ObserveStagedAttachments(observe)) => {
-                if observe.stage_call_id.is_empty() || observe.stage_call_id.len() > 128 {
-                    return Err(Status::invalid_argument("Staging call identity is invalid"));
-                }
-                Some(
-                    observe
-                        .stage
-                        .as_ref()
-                        .ok_or_else(|| Status::invalid_argument("Staging scope is required"))?,
-                )
+        authorize_queued_command(&self.service, &authority, command, attachment_route, None)
+            .await?
+            .ok_or_else(|| Status::internal("Cloud delivery snapshot is missing"))
+    }
+}
+
+pub(crate) async fn authorize_queued_command(
+    service: &ComputersService,
+    authority: &chapchoo_service::ConversationInputAuthority,
+    command: &wire::ConnectorCommand,
+    attachment_route: Option<&chapchoo_service::ResolvedRoute>,
+    local_route: Option<&chapchoo_service::ResolvedRoute>,
+) -> Result<Option<DeliverySnapshot>, Status> {
+    use chapchoo_protocol::conversations::setup_command::Context;
+    use chapchoo_service::{
+        ConversationInputPreparation, ConversationOperationForwarding, QueuedConversationCommand,
+        QueuedSetupContext,
+    };
+    let context = command
+        .computer
+        .as_ref()
+        .ok_or_else(|| Status::invalid_argument("Computer context is required"))?;
+    let (supply, target);
+    use wire::connector_command::Operation;
+    let operation = command.operation.as_ref();
+    let staging = match operation {
+        Some(Operation::ObserveStagedAttachments(observe)) => {
+            if observe.stage_call_id.is_empty() || observe.stage_call_id.len() > 128 {
+                return Err(Status::invalid_argument("Staging call identity is invalid"));
             }
-            Some(Operation::StageAttachments(stage)) => Some(stage),
-            Some(Operation::ForwardStagedAttachments(forward)) => Some(
-                forward
+            Some(
+                observe
                     .stage
                     .as_ref()
                     .ok_or_else(|| Status::invalid_argument("Staging scope is required"))?,
-            ),
-            _ => None,
-        };
-        let queued = match (operation, staging) {
-            (Some(Operation::Setup(setup)), _) => {
-                supply = crate::conversations::supply(setup.supply.clone())?;
-                let context = match setup.context.as_ref() {
-                    Some(Context::Initial(initial)) => QueuedSetupContext::Initial {
-                        allow_fresh: initial.allow_fresh,
-                        require_retained_source: initial.require_retained_source,
-                    },
-                    Some(Context::Existing(native)) => {
-                        target = queued_target(Some(native))?;
-                        QueuedSetupContext::Existing(&target)
-                    }
-                    None => return Err(Status::invalid_argument("Setup context is required")),
-                };
-                QueuedConversationCommand::Setup {
-                    draft: ConversationInputPreparation {
-                        agent_id: &setup.agent_id,
-                        conversation_id: &setup.conversation_id,
-                        operation_id: &setup.operation_id,
-                    },
-                    supply: &supply,
-                    context,
+            )
+        }
+        Some(Operation::StageAttachments(stage)) => Some(stage),
+        Some(Operation::ForwardStagedAttachments(forward)) => Some(
+            forward
+                .stage
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("Staging scope is required"))?,
+        ),
+        _ => None,
+    };
+    let queued = match (operation, staging) {
+        (Some(Operation::Setup(setup)), _) => {
+            supply = crate::conversations::supply(setup.supply.clone())?;
+            let context = match setup.context.as_ref() {
+                Some(Context::Initial(initial)) => QueuedSetupContext::Initial {
+                    allow_fresh: initial.allow_fresh,
+                    require_retained_source: initial.require_retained_source,
+                },
+                Some(Context::Existing(native)) => {
+                    target = queued_target(Some(native))?;
+                    QueuedSetupContext::Existing(&target)
                 }
+                None => return Err(Status::invalid_argument("Setup context is required")),
+            };
+            QueuedConversationCommand::Setup {
+                draft: ConversationInputPreparation {
+                    agent_id: &setup.agent_id,
+                    conversation_id: &setup.conversation_id,
+                    operation_id: &setup.operation_id,
+                },
+                supply: &supply,
+                context,
             }
-            (Some(Operation::Input(input)), _) => {
-                target = queued_target(input.target.as_ref())?;
-                QueuedConversationCommand::Input(ConversationOperationForwarding {
-                    agent_id: &input.agent_id,
-                    conversation_id: &input.conversation_id,
-                    operation_id: &input.operation_id,
-                    target: &target,
-                })
-            }
-            (_, Some(stage)) => {
-                if stage.claim_id.is_empty() || stage.claim_id != reference.claim_id {
-                    return Err(Status::permission_denied(
-                        "Attachment staging claim does not match",
-                    ));
-                }
-                let input = stage
-                    .input
-                    .as_ref()
-                    .ok_or_else(|| Status::invalid_argument("Attachment input is required"))?;
-                target = queued_target(input.target.as_ref())?;
-                let draft = ConversationOperationForwarding {
-                    agent_id: &input.agent_id,
-                    conversation_id: &input.conversation_id,
-                    operation_id: &input.operation_id,
-                    target: &target,
-                };
-                if let Some(Operation::ForwardStagedAttachments(forward)) = operation {
-                    QueuedConversationCommand::ForwardAttachments {
-                        draft,
-                        stage_call_id: &forward.stage_call_id,
-                        route: attachment_route.ok_or_else(|| {
-                            Status::permission_denied("Exact attachment route required")
-                        })?,
-                    }
-                } else {
-                    QueuedConversationCommand::StageAttachments(draft)
-                }
-            }
-            _ => {
+        }
+        (Some(Operation::Input(input)), _) => {
+            target = queued_target(input.target.as_ref())?;
+            QueuedConversationCommand::Input(ConversationOperationForwarding {
+                agent_id: &input.agent_id,
+                conversation_id: &input.conversation_id,
+                operation_id: &input.operation_id,
+                target: &target,
+            })
+        }
+        (_, Some(stage)) => {
+            if stage.claim_id.is_empty() || stage.claim_id != authority.claim_id {
                 return Err(Status::permission_denied(
-                    "Queued input authority requires its exact Connector operation",
+                    "Attachment staging claim does not match",
                 ));
             }
-        };
-        self.service
-            .queued_connector_delivery_snapshot(
-                &authority,
+            let input = stage
+                .input
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("Attachment input is required"))?;
+            target = queued_target(input.target.as_ref())?;
+            let draft = ConversationOperationForwarding {
+                agent_id: &input.agent_id,
+                conversation_id: &input.conversation_id,
+                operation_id: &input.operation_id,
+                target: &target,
+            };
+            if let Some(Operation::ForwardStagedAttachments(forward)) = operation {
+                QueuedConversationCommand::ForwardAttachments {
+                    draft,
+                    stage_call_id: &forward.stage_call_id,
+                    route: attachment_route.ok_or_else(|| {
+                        Status::permission_denied("Exact attachment route required")
+                    })?,
+                }
+            } else {
+                QueuedConversationCommand::StageAttachments(draft)
+            }
+        }
+        _ => {
+            return Err(Status::permission_denied(
+                "Queued input authority requires its exact Connector operation",
+            ));
+        }
+    };
+    if let Some(route) = local_route {
+        service
+            .verify_queued_local_connector_delivery(
+                authority,
                 scope(context),
                 &context.execution_id,
                 &queued,
+                route,
             )
             .await
-            .map_err(status)
+            .map_err(status)?;
+        return Ok(None);
     }
+    service
+        .queued_connector_delivery_snapshot(
+            authority,
+            scope(context),
+            &context.execution_id,
+            &queued,
+        )
+        .await
+        .map(Some)
+        .map_err(status)
 }
+
 fn queued_target(
     target: Option<&chapchoo_protocol::conversations::NativeTarget>,
 ) -> Result<chapchoo_service::ConversationDeliveryTarget, Status> {

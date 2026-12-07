@@ -173,7 +173,7 @@ pub(super) struct RouteSession {
     pub(super) session_id: EntityId,
 }
 macro_rules! dispatch_route {
-    ($connection:expr,$dialect:expr,$expected:expr,$computer:expr)=>{{
+    ($connection:expr,$dialect:expr,$expected:expr,$computer:expr$(,$agent:expr)?)=>{{
         let expected=$expected;
         if expected.component.control_id!=expected.control.id { return Err(StoreError::InvalidInput); }
         let credential=SecretDigest::from_bytes(expected.component.credential_hash.as_slice().try_into().map_err(|_|StoreError::Integrity)?);
@@ -188,6 +188,7 @@ macro_rules! dispatch_route {
             connection_id:&expected.component.connection_id,credential:&credential };
         let route=connector!($connection,$dialect,&source);
         if route.computer_id!=$computer { return Err(StoreError::NotFound); }
+        $(if !route.matches_agent($agent,$computer) { return Err(StoreError::NotFound); })?
         (route,session_id)
     }};
 }
@@ -336,12 +337,17 @@ impl Store {
                     return Err(StoreError::NotFound);
                 }
                 let route = connector!(connection, dialect, source);
-                if route.computer_id != owner.computer_id {
+                if !route.matches_agent(agent, owner.computer_id) {
                     return Err(StoreError::NotFound);
                 }
                 let row = conversation!(connection, dialect, id);
                 if row.source_state != "READY"
-                    || !super::authority::input_ready!(connection, dialect, route.computer_id)
+                    || !super::authority::input_ready!(
+                        connection,
+                        dialect,
+                        route.computer_id,
+                        Some(agent)
+                    )
                 {
                     return Err(StoreError::InvalidTransition);
                 }
@@ -494,7 +500,7 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             };
             let (route, session_id) =
-                dispatch_route!(connection, dialect, expected, owner.computer_id);
+                dispatch_route!(connection, dialect, expected, owner.computer_id, agent);
             let row = conversation!(connection, dialect, id);
             current(&row, agent, draft.target)?;
             let input = input!(connection, dialect, id, operation_id).reference()?;
@@ -542,7 +548,12 @@ impl Store {
                 ));
             }
             if row.source_state != "READY"
-                || !super::authority::input_ready!(connection, dialect, owner.computer_id)
+                || !super::authority::input_ready!(
+                    connection,
+                    dialect,
+                    owner.computer_id,
+                    Some(agent)
+                )
             {
                 return Err(StoreError::InvalidTransition);
             }

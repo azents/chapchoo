@@ -367,21 +367,16 @@ impl Store {
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
             }
-            #[derive(diesel::QueryableByName)]
-            struct Execution {
-                #[diesel(sql_type=Nullable<IdentitySql>)]
-                current_execution_id: Option<EntityId>,
-            }
-            let execution = diesel::sql_query(
-                dialect.query("SELECT current_execution_id FROM computers WHERE id=?"),
-            )
-            .bind::<IdentitySql, _>(owner.computer_id)
-            .get_result::<Execution>(connection)
-            .await?;
+            let execution = super::authority::current_agent_execution!(
+                connection,
+                dialect,
+                owner.computer_id,
+                agent
+            );
             let Some(observed) = native_state!(connection, dialect, id) else {
                 return Ok(None);
             };
-            if execution.current_execution_id != Some(observed.execution_id) {
+            if execution != Some(observed.execution_id) {
                 return Ok(None);
             }
             let mut view = observed.observation()?;

@@ -314,10 +314,11 @@ impl ConversationService {
         &self,
         computer_id: &str,
         route: &chapchoo_persistence::ResolvedRoute,
+        execution_id: &str,
     ) -> Result<Vec<chapchoo_persistence::ConnectionStartupAdmission>, ServiceError> {
         Ok(self
             .store
-            .admit_connection_startup(computer_id, route)
+            .admit_scoped_connection_startup(computer_id, route, Some(execution_id))
             .await?)
     }
     pub async fn connection_startup_may_dispatch(

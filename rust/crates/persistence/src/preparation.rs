@@ -11,7 +11,7 @@ use std::{error::Error, path::Path};
 
 pub const SQLITE_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/sqlite");
 pub const POSTGRES_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgres");
-pub(crate) const VERSIONS: [&str; 46] = [
+pub(crate) const VERSIONS: [&str; 47] = [
     "00000000000001",
     "00000000000002",
     "00000000000003",
@@ -58,6 +58,7 @@ pub(crate) const VERSIONS: [&str; 46] = [
     "00000000000044",
     "00000000000045",
     "00000000000046",
+    "00000000000047",
 ];
 const PG_LOCK: i64 = 1_960_261_029;
 #[cfg(test)]
@@ -75,6 +76,9 @@ const PRODUCT_ROWS: &str = "SELECT
 // permitting a first root binding after preparation.
 fn prepared_product_query() -> String {
     let tables = [
+        "standalone_installations",
+        "standalone_agent_workspaces",
+        "local_agent_executions",
         "computer_providers",
         "provider_keys",
         "provider_key_requests",

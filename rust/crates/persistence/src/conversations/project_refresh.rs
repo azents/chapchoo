@@ -114,8 +114,8 @@ impl Store {
                 .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(conversation)
                 .get_result::<RefreshOwner>(connection).await.optional()?.ok_or(StoreError::NotFound)?;
             let (route, _) =
-                delivery::dispatch_route!(connection, dialect, expected, owner.computer_id);
-            if !authority::input_ready!(connection, dialect, route.computer_id) {
+                delivery::dispatch_route!(connection, dialect, expected, owner.computer_id, agent);
+            if !authority::input_ready!(connection, dialect, route.computer_id, Some(agent)) {
                 return Ok(None);
             }
             let owner = diesel::sql_query(dialect.query("SELECT a.computer_id,c.current_request_id,c.desired_state FROM agents a JOIN computers c ON c.id=a.computer_id WHERE a.id=?"))

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Store, models::authenticate, store::operation};
+use crate::{OwnerAdmission, Store, models::admit_owner, store::operation};
 use chapchoo_crypto::ExternalSecret;
 
 pub struct RegisterApiKey {
@@ -59,26 +59,27 @@ impl Store {
     /// Preflight ends before encryption. Acceptance independently rechecks scope.
     pub(super) async fn external_scope(
         &self,
-        actor: &SecretDigest,
+        actor: OwnerAdmission<'_>,
         scope: &AuthenticationScope,
         manage: bool,
         now: i64,
     ) -> Result<(String, Owner), StoreError> {
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, scope, &user.id, manage);
-            Ok((user.id, owner))
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, scope, &user, manage);
+            Ok((user, owner))
         })
     }
 
-    pub async fn external_authentications(
+    pub async fn external_authentications<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         scope: &AuthenticationScope,
         after: Option<&str>,
         limit: u32,
         now: i64,
     ) -> Result<Vec<AuthenticationSummary>, StoreError> {
+        let actor = actor.into();
         if !(1..=100).contains(&limit) {
             return Err(StoreError::InvalidInput);
         }
@@ -86,8 +87,8 @@ impl Store {
             .map(|value| EntityId::from_dto(EntityKind::Authentication, value))
             .transpose()?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, scope, &user.id, false);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, scope, &user, false);
             let (column, id) = match (owner.user, owner.team) {
                 (Some(id), None) => ("owner_user_id", id),
                 (None, Some(id)) => ("owner_team_id", id),
@@ -115,32 +116,34 @@ impl Store {
         })
     }
 
-    pub async fn external_authentication(
+    pub async fn external_authentication<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         scope: &AuthenticationScope,
         authentication_id: &str,
         now: i64,
     ) -> Result<AuthenticationSummary, StoreError> {
+        let actor = actor.into();
         let id = EntityId::from_dto(EntityKind::Authentication, authentication_id)?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, scope, &user.id, false);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, scope, &user, false);
             lock_record!(connection, dialect, id, owner).summary()
         })
     }
 
     /// Read-only recovery never needs the original secret or a still-live catalogue row.
-    pub async fn external_authentication_request_result(
+    pub async fn external_authentication_request_result<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         request: &str,
         now: i64,
     ) -> Result<Option<AuthenticationRequestResult>, StoreError> {
+        let actor = actor.into();
         request_id(request)?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let Some(row) = receipt!(connection, dialect, &user.id, request) else {
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let Some(row) = receipt!(connection, dialect, &user, request) else {
                 return Ok(None);
             };
             let operation = AuthenticationOperation::parse(&row.operation)?;
@@ -148,7 +151,7 @@ impl Store {
                 connection,
                 dialect,
                 &row.owner().scope()?,
-                &user.id,
+                &user,
                 operation.needs_management()
             );
             if owner != row.owner() {
@@ -158,12 +161,13 @@ impl Store {
         })
     }
 
-    pub async fn register_external_api_key(
+    pub async fn register_external_api_key<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         draft: &RegisterApiKey,
         now: i64,
     ) -> Result<AuthenticationAcceptedResult, StoreError> {
+        let actor = actor.into();
         request_id(&draft.request_id)?;
         name(&draft.name)?;
         validate_key(&draft.key)?;
@@ -186,12 +190,12 @@ impl Store {
             &draft.key,
         )?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let accepted_owner = admit_scope!(connection, dialect, &draft.scope, &user.id, true);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let accepted_owner = admit_scope!(connection, dialect, &draft.scope, &user, true);
             if accepted_owner != owner {
                 return Err(StoreError::Forbidden);
             }
-            if let Some(receipt) = receipt!(connection, dialect, &user.id, &draft.request_id) {
+            if let Some(receipt) = receipt!(connection, dialect, &user, &draft.request_id) {
                 return receipt.replay(owner, operation, &fingerprint);
             }
             diesel::sql_query(dialect.query("INSERT INTO external_authentications(id,owner_user_id,owner_team_id,kind,name,nonce,ciphertext,current_request_id,created_at,updated_at) VALUES(?,?,?,'OPENAI_API_KEY',?,?,?,?,?,?)"))
@@ -201,7 +205,7 @@ impl Store {
             save_receipt!(
                 connection,
                 dialect,
-                &user.id,
+                &user,
                 owner,
                 &draft.request_id,
                 operation,
@@ -217,12 +221,13 @@ impl Store {
         })
     }
 
-    pub async fn replace_external_api_key(
+    pub async fn replace_external_api_key<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         draft: &ReplaceApiKey,
         now: i64,
     ) -> Result<AuthenticationAcceptedResult, StoreError> {
+        let actor = actor.into();
         request_id(&draft.request_id)?;
         request_id(&draft.expected_request_id)?;
         validate_key(&draft.key)?;
@@ -249,9 +254,9 @@ impl Store {
             &draft.key,
         )?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, &draft.scope, &user.id, true);
-            if let Some(receipt) = receipt!(connection, dialect, &user.id, &draft.request_id) {
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, &draft.scope, &user, true);
+            if let Some(receipt) = receipt!(connection, dialect, &user, &draft.request_id) {
                 return receipt.replay(owner, operation, &fingerprint);
             }
             let row = lock_record!(connection, dialect, id, owner);
@@ -266,7 +271,7 @@ impl Store {
             save_receipt!(
                 connection,
                 dialect,
-                &user.id,
+                &user,
                 owner,
                 &draft.request_id,
                 operation,
@@ -282,12 +287,13 @@ impl Store {
         })
     }
 
-    pub async fn rename_external_authentication(
+    pub async fn rename_external_authentication<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         draft: &RenameAuthentication,
         now: i64,
     ) -> Result<AuthenticationAcceptedResult, StoreError> {
+        let actor = actor.into();
         request_id(&draft.request_id)?;
         request_id(&draft.expected_request_id)?;
         name(&draft.name)?;
@@ -306,9 +312,9 @@ impl Store {
             ],
         )?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, &draft.scope, &user.id, true);
-            if let Some(receipt) = receipt!(connection, dialect, &user.id, &draft.request_id) {
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, &draft.scope, &user, true);
+            if let Some(receipt) = receipt!(connection, dialect, &user, &draft.request_id) {
                 return receipt.replay(owner, operation, &fingerprint);
             }
             let row = lock_record!(connection, dialect, id, owner);
@@ -321,7 +327,7 @@ impl Store {
             save_receipt!(
                 connection,
                 dialect,
-                &user.id,
+                &user,
                 owner,
                 &draft.request_id,
                 operation,
@@ -337,12 +343,13 @@ impl Store {
         })
     }
 
-    pub async fn delete_external_authentication(
+    pub async fn delete_external_authentication<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         draft: &DeleteAuthentication,
         now: i64,
     ) -> Result<DeleteAuthenticationOutcome, StoreError> {
+        let actor = actor.into();
         #[derive(diesel::QueryableByName)]
         struct Count {
             #[diesel(sql_type=BigInt)]
@@ -364,9 +371,9 @@ impl Store {
             ],
         )?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, &draft.scope, &user.id, true);
-            if let Some(receipt) = receipt!(connection, dialect, &user.id, &draft.request_id) {
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, &draft.scope, &user, true);
+            if let Some(receipt) = receipt!(connection, dialect, &user, &draft.request_id) {
                 return Ok(DeleteAuthenticationOutcome::Accepted(receipt.replay(
                     owner,
                     operation,
@@ -399,7 +406,7 @@ impl Store {
             save_receipt!(
                 connection,
                 dialect,
-                &user.id,
+                &user,
                 owner,
                 &draft.request_id,
                 operation,

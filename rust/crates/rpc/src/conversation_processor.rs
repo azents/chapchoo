@@ -1,14 +1,15 @@
 //! Actual server input processing over existing exact-call PeerDelivery.
 use crate::PeerDelivery;
-use chapchoo_domain::{ConversationSource, ConversationTarget, HarnessSupply};
+use chapchoo_domain::{ComputerKind, ConversationSource, ConversationTarget, HarnessSupply};
 use chapchoo_protocol::{control, conversations as wire};
 use chapchoo_service::{
-    AcceptanceTime, AcceptedConversationInput, AttachmentForwardingStage, ComputersService,
-    ConversationForwardingAdmission, ConversationInputAuthority, ConversationInputFuture,
-    ConversationInputPreparation, ConversationInputProcessor, ConversationOperationForwarding,
-    ConversationPreparationAdmission, ConversationPreparationOutcome, ConversationPreparationState,
-    ConversationService, DomainReason, QueuedAttachmentPreparation, ResolvedRoute, ServiceError,
-    StagedAttachment, VerifiedAttachmentPickup,
+    AcceptanceTime, AcceptedConversationInput, AgentSummary, AttachmentForwardingStage,
+    ComputersService, ConversationForwardingAdmission, ConversationInputAuthority,
+    ConversationInputFuture, ConversationInputPreparation, ConversationInputProcessor,
+    ConversationOperationForwarding, ConversationPreparationAdmission,
+    ConversationPreparationOutcome, ConversationPreparationState, ConversationService,
+    DomainReason, QueuedAttachmentPreparation, ResolvedRoute, ServiceError, StagedAttachment,
+    VerifiedAttachmentPickup,
 };
 use std::{
     sync::{
@@ -87,6 +88,24 @@ impl ConversationControlProcessor {
         self.require_live_hosted_mount = true;
         self
     }
+    async fn resolve_agent_route(
+        &self,
+        agent: &AgentSummary,
+    ) -> Result<Option<ResolvedRoute>, ServiceError> {
+        match agent.computer.kind {
+            ComputerKind::Cloud => {
+                self.computers
+                    .resolve_connector_route(&agent.computer.id)
+                    .await
+            }
+            ComputerKind::Local => {
+                self.computers
+                    .resolve_local_connector_route(&agent.id)
+                    .await
+            }
+        }
+    }
+
     async fn process_owned(&self, input: AcceptedConversationInput) -> Result<(), ServiceError> {
         if !self.admission.load(Ordering::Acquire) {
             return Ok(());
@@ -94,11 +113,7 @@ impl ConversationControlProcessor {
         let deadline = Instant::now() + Duration::from_secs(300);
         let authority = input.authority();
         let mut agent = self.conversation.queued_agent(&authority).await?;
-        let Some(route) = self
-            .computers
-            .resolve_connector_route(&agent.computer.id)
-            .await?
-        else {
+        let Some(route) = self.resolve_agent_route(&agent).await? else {
             return Ok(());
         };
         let draft = ConversationInputPreparation {
@@ -166,8 +181,8 @@ impl ConversationControlProcessor {
             if !self
                 .invoke_queued(
                     &input,
-                    &agent.computer.id,
-                    &agent.computer.current_request_id,
+                    &agent,
+                    &route,
                     &execution,
                     control::connector_command::Operation::Setup(setup),
                 )
@@ -178,7 +193,7 @@ impl ConversationControlProcessor {
         }
         // Product acceptance has already returned. This finite setup observation
         // budget is not a native task queue or model-completion waiter.
-        let (target, grant) = loop {
+        let (target, grant, route) = loop {
             if !self.admission.load(Ordering::Acquire) || Instant::now() >= deadline {
                 return Ok(());
             }
@@ -209,11 +224,7 @@ impl ConversationControlProcessor {
                     failure,
                 )) if startup_operation.is_some() && failure.safe_before_launch_rejection() => {
                     agent = self.conversation.queued_agent(&authority).await?;
-                    let Some(route) = self
-                        .computers
-                        .resolve_connector_route(&agent.computer.id)
-                        .await?
-                    else {
+                    let Some(route) = self.resolve_agent_route(&agent).await? else {
                         return Ok(());
                     };
                     match self
@@ -254,8 +265,8 @@ impl ConversationControlProcessor {
                             if !self
                                 .invoke_queued(
                                     &input,
-                                    &agent.computer.id,
-                                    &agent.computer.current_request_id,
+                                    &agent,
+                                    &route,
                                     &grant.execution_id,
                                     control::connector_command::Operation::Setup(setup),
                                 )
@@ -318,11 +329,7 @@ impl ConversationControlProcessor {
                             continue;
                         }
                         agent = self.conversation.queued_agent(&authority).await?;
-                        let Some(route) = self
-                            .computers
-                            .resolve_connector_route(&agent.computer.id)
-                            .await?
-                        else {
+                        let Some(route) = self.resolve_agent_route(&agent).await? else {
                             return Ok(());
                         };
                         let operation = ConversationOperationForwarding {
@@ -396,7 +403,7 @@ impl ConversationControlProcessor {
                             }
                             Err(error) => return Err(error),
                         };
-                        break (target, grant);
+                        break (target, grant, route);
                     }
                 }
                 ConversationPreparationState::PossibleForwarding => {}
@@ -415,8 +422,8 @@ impl ConversationControlProcessor {
         let dispatched = self
             .invoke_queued(
                 &input,
-                &agent.computer.id,
-                &agent.computer.current_request_id,
+                &agent,
+                &route,
                 &grant.execution_id,
                 control::connector_command::Operation::Input(command),
             )
@@ -682,11 +689,36 @@ impl ConversationControlProcessor {
     async fn invoke_queued(
         &self,
         input: &AcceptedConversationInput,
-        computer: &str,
-        request: &str,
+        agent: &AgentSummary,
+        route: &ResolvedRoute,
         execution: &str,
         operation: control::connector_command::Operation,
     ) -> Result<bool, ServiceError> {
+        let computer = &agent.computer.id;
+        let request = &agent.computer.current_request_id;
+        if agent.computer.kind == ComputerKind::Local {
+            let command = connector_command(computer, request, execution, operation)?;
+            crate::peer::authorize_queued_command(
+                &self.computers,
+                &input.authority(),
+                &command,
+                None,
+                Some(route),
+            )
+            .await
+            .map_err(ServiceError::infrastructure)?;
+            let result = self
+                .delivery
+                .local_connector(
+                    &agent.id,
+                    route,
+                    command,
+                    Instant::now() + Duration::from_secs(10),
+                )
+                .await
+                .map_err(ServiceError::infrastructure)?;
+            return Ok(command_admitted(result));
+        }
         self.invoke_authorized(
             control::peer_authority::Context::QueuedInput(control::QueuedInputAuthority {
                 agent_id: input.agent_id.clone(),
@@ -728,14 +760,7 @@ impl ConversationControlProcessor {
         execution: &str,
         operation: control::connector_command::Operation,
     ) -> Result<bool, ServiceError> {
-        let call =
-            chapchoo_crypto::BearerSecret::generate().map_err(ServiceError::infrastructure)?;
-        let call_id = call
-            .digest()
-            .as_bytes()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let command = connector_command(computer, request, execution, operation)?;
         let result = self
             .delivery
             .connector(
@@ -745,32 +770,44 @@ impl ConversationControlProcessor {
                     authority: Some(control::PeerAuthority {
                         context: Some(authority),
                     }),
-                    command: Some(control::ConnectorCommand {
-                        identity: Some(control::CallIdentity {
-                            request_id: request.into(),
-                            call_id,
-                            connection_id: String::new(),
-                        }),
-                        computer: Some(control::ComputerContext {
-                            computer_id: computer.into(),
-                            request_id: request.into(),
-                            execution_id: execution.into(),
-                        }),
-                        remaining_ms: 10_000,
-                        operation: Some(operation),
-                    }),
+                    command: Some(command),
                 },
                 Instant::now() + Duration::from_secs(10),
             )
             .await
             .map_err(ServiceError::infrastructure)?;
-        Ok(
-            result.outcome == control::ForwardingOutcome::Completed as i32
-                && result
-                    .result
-                    .is_some_and(|result| result.admitted == Some(true)),
-        )
+        Ok(command_admitted(result))
     }
+}
+
+fn connector_command(
+    computer: &str,
+    request: &str,
+    execution: &str,
+    operation: control::connector_command::Operation,
+) -> Result<control::ConnectorCommand, ServiceError> {
+    let call_id = crate::delivery::new_call_id().map_err(ServiceError::infrastructure)?;
+    Ok(control::ConnectorCommand {
+        identity: Some(control::CallIdentity {
+            request_id: request.into(),
+            call_id,
+            connection_id: String::new(),
+        }),
+        computer: Some(control::ComputerContext {
+            computer_id: computer.into(),
+            request_id: request.into(),
+            execution_id: execution.into(),
+        }),
+        remaining_ms: 10_000,
+        operation: Some(operation),
+    })
+}
+
+fn command_admitted(result: control::ConnectorInvocationResult) -> bool {
+    result.outcome == control::ForwardingOutcome::Completed as i32
+        && result
+            .result
+            .is_some_and(|result| result.admitted == Some(true))
 }
 fn attachment_stage(
     authority: &ConversationInputAuthority,

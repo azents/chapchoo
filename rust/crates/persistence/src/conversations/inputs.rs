@@ -207,7 +207,7 @@ impl Store {
         now: i64,
         hosted_enabled: Option<bool>,
     ) -> Result<ConversationInputAdmission, StoreError> {
-        self.admit_configured_input(actor, draft, upload_ids, now, hosted_enabled, None)
+        self.admit_configured_input(actor.into(), draft, upload_ids, now, hosted_enabled, None)
             .await
     }
 
@@ -219,13 +219,30 @@ impl Store {
         now: i64,
         overrides: &crate::BlobOverrides,
     ) -> Result<ConversationInputAdmission, StoreError> {
-        self.admit_configured_input(actor, draft, upload_ids, now, Some(true), Some(overrides))
+        self.admit_configured_input(
+            actor.into(),
+            draft,
+            upload_ids,
+            now,
+            Some(true),
+            Some(overrides),
+        )
+        .await
+    }
+
+    pub async fn admit_local_conversation_input(
+        &self,
+        owner: &crate::LocalOwner,
+        draft: &AcceptConversationInput,
+        now: i64,
+    ) -> Result<ConversationInputAdmission, StoreError> {
+        self.admit_configured_input(owner.into(), draft, &[], now, None, None)
             .await
     }
 
     async fn admit_configured_input(
         &self,
-        actor: &SecretDigest,
+        actor: crate::OwnerAdmission<'_>,
         draft: &AcceptConversationInput,
         upload_ids: &[String],
         now: i64,
@@ -244,7 +261,9 @@ impl Store {
         }
         let uploads = super::attachments::parse_uploads(upload_ids)?;
         operation!(self, |connection, dialect| {
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let current = diesel::sql_query(dialect.query("SELECT c.* FROM conversations c JOIN agent_conversations a ON a.conversation_id=c.id AND a.agent_id=c.agent_id WHERE a.agent_id=?"))
                 .bind::<IdentitySql,_>(agent).get_result::<ConversationRow>(connection).await.optional()?;
             let row = match current {
@@ -368,20 +387,13 @@ impl Store {
                 .bind::<IdentitySql, _>(row.id)
                 .get_result::<InputCount>(connection)
                 .await?;
-                #[derive(diesel::QueryableByName)]
-                struct CurrentExecution {
-                    #[diesel(sql_type = Nullable<IdentitySql>)]
-                    current_execution_id: Option<EntityId>,
-                }
-                let execution = diesel::sql_query(
-                    dialect.query("SELECT current_execution_id FROM computers WHERE id=?"),
+                let execution_id = super::authority::current_agent_execution!(
+                    connection,
+                    dialect,
+                    owner.computer_id,
+                    agent
                 )
-                .bind::<IdentitySql, _>(owner.computer_id)
-                .get_result::<CurrentExecution>(connection)
-                .await?;
-                let Some(execution_id) = execution.current_execution_id else {
-                    return Err(StoreError::InvalidTransition);
-                };
+                .ok_or(StoreError::InvalidTransition)?;
                 let snapshot = row.source_snapshot.clone();
                 let native = row.native_session_id.clone();
                 let startup = diesel::sql_query(dialect.query(
@@ -403,17 +415,26 @@ impl Store {
             if expected.is_none() && draft.target != ConversationTarget::NotStarted {
                 return Err(StoreError::InvalidInput);
             }
-            let now = if uploads.is_empty() {
-                now
-            } else {
-                super::attachments::validate_input_uploads!(
-                    connection,
-                    dialect,
-                    actor,
-                    row.id,
-                    &uploads,
-                    draft.text.as_str()
-                )
+            let (actor, now) = match actor {
+                crate::OwnerAdmission::Session(digest) => {
+                    let now = if uploads.is_empty() {
+                        now
+                    } else {
+                        super::attachments::validate_input_uploads!(
+                            connection,
+                            dialect,
+                            digest,
+                            row.id,
+                            &uploads,
+                            draft.text.as_str()
+                        )
+                    };
+                    (super::waiting::QueueSubmission::Session(digest), now)
+                }
+                crate::OwnerAdmission::Local(local) => (
+                    super::waiting::QueueSubmission::Local(self.local_owner_identity(local)?),
+                    now,
+                ),
             };
             let id = EntityId::generate(now)?;
             super::waiting::insert_waiting_input!(
