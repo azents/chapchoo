@@ -561,11 +561,9 @@ export function Chat(props: ChatProps): ReactElement {
                   onChange={props.onInput}
                   onSend={props.onSend}
                 />
-                {props.files ? <ComposerFiles files={props.files} /> : null}
+                <ComposerFiles files={props.files} />
                 <div className={classes.composerActions}>
-                  {props.files ? (
-                    <ComposerFilePicker files={props.files} />
-                  ) : null}
+                  <ComposerFilePicker files={props.files} />
                   <div className={classes.composerRight}>
                     <span>{c.codex}</span>
                     <ActionIcon

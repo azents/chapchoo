@@ -95,7 +95,7 @@ type FixtureProps = {
   reviewComputerPlacement?: boolean;
   densityStudy?: boolean;
   simulateStart?: boolean;
-  attachmentPicker?: "enabled" | "disabled";
+  attachmentPicker?: "enabled" | "disabled" | "unavailable";
 };
 
 function StaticHistory({
@@ -157,6 +157,7 @@ function Fixture({
 }: FixtureProps): ReactElement {
   const [startAccepted, setStartAccepted] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [attachmentUnavailable, setAttachmentUnavailable] = useState(false);
   const mode = startAccepted ? "computerStarting" : initialMode;
   const [settingsPage, setSettingsPage] = useState<ChatSettingsPage | null>(
     null,
@@ -865,21 +866,21 @@ function Fixture({
           onAnswer: () => {},
         }}
         input={input}
-        files={
-          attachmentPicker
-            ? {
-                selected: selectedFiles,
-                selecting: attachmentPicker === "enabled",
-                error: null,
-                add: (files) =>
-                  setSelectedFiles((current) => [...current, ...files]),
-                remove: (index) =>
-                  setSelectedFiles((current) =>
-                    current.filter((_, position) => position !== index),
-                  ),
-              }
-            : void 0
-        }
+        files={{
+          selected: selectedFiles,
+          selecting: writable && attachmentPicker !== "disabled",
+          error: attachmentUnavailable ? "unavailable" : null,
+          openPicker: () => {
+            const available = attachmentPicker === "enabled";
+            setAttachmentUnavailable(!available);
+            return available;
+          },
+          add: (files) => setSelectedFiles((current) => [...current, ...files]),
+          remove: (index) =>
+            setSelectedFiles((current) =>
+              current.filter((_, position) => position !== index),
+            ),
+        }}
         enqueuePending={false}
         inputError={mode === "inputError" ? copy.connectionError : void 0}
         activity={mode === "readerError" ? "unavailable" : displayedActivity}
@@ -1072,6 +1073,10 @@ export const AttachmentPicker: Story = {
 export const AttachmentPickerDisabled: Story = {
   args: { attachmentPicker: "disabled" },
   globals: { locale: "ko-KR" },
+};
+export const AttachmentPickerUnavailable: Story = {
+  args: { attachmentPicker: "unavailable" },
+  globals: { locale: "ko-KR", colorScheme: "dark" },
 };
 export const DensityStudy: Story = {
   args: {

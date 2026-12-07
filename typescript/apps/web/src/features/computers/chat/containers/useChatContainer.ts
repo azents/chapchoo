@@ -158,6 +158,10 @@ export function useChatContainer(props: ChatInput): ChatProps {
     props.initialReadErrors?.activity,
   );
   const region = reader.region;
+  const uploadAvailable = region.header.attachmentUploadAvailable === true;
+  if (uploadAvailable && fileError?.error === "unavailable") {
+    setFileError(null);
+  }
   const fileKey = `${agent.id}:${region.header.conversationId ?? ""}`;
   const files =
     fileDraft.key === fileKey || fileDraft.key === `${agent.id}:`
@@ -346,6 +350,10 @@ export function useChatContainer(props: ChatInput): ChatProps {
   async function send(): Promise<void> {
     const text = input;
     if (!writable || inputBusy.current || unsettled || !text.trim()) {
+      return;
+    }
+    if (files.length > 0 && !uploadAvailable) {
+      setFileError({ key: fileKey, error: "unavailable" });
       return;
     }
     inputBusy.current = true;
@@ -829,39 +837,52 @@ export function useChatContainer(props: ChatInput): ChatProps {
     recentRead: recentReader.read,
     onReadRecent: recentReader.refresh,
     input,
-    files: region.header.attachmentUploadAvailable
-      ? {
-          selected: files,
-          selecting:
-            writable && !unsettled && !uploading && !sendMutation.isPending,
-          error:
-            fileError?.key === fileKey ||
-            (files.length > 0 && fileError?.key === fileDraft.key)
-              ? fileError.error
-              : null,
-          add: (selected) => {
-            if (inputBusy.current || unsettled) {
-              return;
-            }
-            if (files.length + selected.length > 16) {
-              setFileError({ key: fileKey, error: "count" });
-              return;
-            }
-            setFileDraft({ key: fileKey, files: [...files, ...selected] });
-            setFileError(null);
-          },
-          remove: (index) => {
-            if (inputBusy.current || unsettled) {
-              return;
-            }
-            setFileDraft({
-              key: fileKey,
-              files: files.filter((_, position) => position !== index),
-            });
-            setFileError(null);
-          },
+    files: {
+      selected: files,
+      selecting:
+        writable && !unsettled && !uploading && !sendMutation.isPending,
+      error:
+        fileError?.key === fileKey ||
+        (files.length > 0 && fileError?.key === fileDraft.key)
+          ? fileError.error
+          : null,
+      openPicker: () => {
+        if (!writable || inputBusy.current || unsettled) {
+          return false;
         }
-      : void 0,
+        if (!uploadAvailable) {
+          setFileError({ key: fileKey, error: "unavailable" });
+          return false;
+        }
+        setFileError(null);
+        return true;
+      },
+      add: (selected) => {
+        if (inputBusy.current || unsettled || !selected.length) {
+          return;
+        }
+        if (!uploadAvailable) {
+          setFileError({ key: fileKey, error: "unavailable" });
+          return;
+        }
+        if (files.length + selected.length > 16) {
+          setFileError({ key: fileKey, error: "count" });
+          return;
+        }
+        setFileDraft({ key: fileKey, files: [...files, ...selected] });
+        setFileError(null);
+      },
+      remove: (index) => {
+        if (inputBusy.current || unsettled) {
+          return;
+        }
+        setFileDraft({
+          key: fileKey,
+          files: files.filter((_, position) => position !== index),
+        });
+        setFileError(null);
+      },
+    },
     enqueuePending: uploading || sendMutation.isPending || unsettled != null,
     inputError:
       inputError?.agentId === agent.id &&
