@@ -57,8 +57,11 @@ pub struct ConversationNativePreparation {
 }
 impl ConversationNativePreparation {
     fn validate(&self) -> Result<(), StoreError> {
+        if self.codex.is_empty() || self.node.is_empty() != self.adapter.is_empty() {
+            return Err(StoreError::InvalidInput);
+        }
         for version in [&self.node, &self.adapter, &self.codex] {
-            if version.is_empty() || version.len() > 256 || version.chars().any(char::is_control) {
+            if version.len() > 256 || version.chars().any(char::is_control) {
                 return Err(StoreError::InvalidInput);
             }
         }
@@ -251,6 +254,11 @@ impl Store {
         operation!(self, |connection, dialect| {
             let row = super::records::source_conversation!(connection, dialect, source, id);
             let route = connector!(connection, dialect, source);
+            if let Some(preparation) = &observation.preparation
+                && preparation.node.is_empty() != route.local_agent_id.is_some()
+            {
+                return Err(StoreError::InvalidInput);
+            }
             super::delivery::current(&row, row.agent_id, &observation.target)?;
             let pair=diesel::sql_query(dialect.query("SELECT ordinal FROM conversation_event_pairs WHERE conversation_id=? AND occurrence_id=?"))
                 .bind::<IdentitySql,_>(id).bind::<Text,_>(observation.position.occurrence().as_str()).get_result::<Pair>(connection).await.optional()?;
@@ -352,17 +360,20 @@ impl Store {
     }
     /// An observed state is not a guarantee of present process liveness. A Stop
     /// still carries this exact work identity and checks the actual native owner.
-    pub async fn conversation_native_observation(
+    pub async fn conversation_native_observation<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         conversation_id: &str,
         now: i64,
     ) -> Result<Option<ConversationNativeObservation>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

@@ -24,6 +24,11 @@ async fn live_state_with_scope(
         .spawn()?;
     let launch = tempfile::tempdir()?;
     let mut state = state(storage)?;
+    let versions = crate::NativeComponentVersions {
+        node: "v24.0.0".into(),
+        adapter: "2.6.0".into(),
+        codex: "0.165.0".into(),
+    };
     state.live = Some(Live {
         child,
         protocol: tokio::spawn(async move {
@@ -36,19 +41,20 @@ async fn live_state_with_scope(
         restore: None,
         session: None,
         requests: Arc::default(),
-        _supply: AppliedSupply {
+        _installation: RuntimeInstallation::Hosted(AppliedSupply {
             lease: Arc::new(launch.path().into()),
             node: "/unused/node".into(),
             adapter: "/unused/adapter".into(),
             codex: "/unused/codex".into(),
             freshness: crate::Freshness::Current,
-            versions: crate::NativeComponentVersions {
-                node: "v24.0.0".into(),
-                adapter: "2.6.0".into(),
-                codex: "0.165.0".into(),
-            },
+            versions: versions.clone(),
+        }),
+        preparation: crate::NativePreparationObservation {
+            freshness: crate::Freshness::Current,
+            versions,
         },
         requested_supply: HarnessSupply::Managed,
+        applied_supply: HarnessSupply::Managed,
         _launch: launch,
         capture,
         observations: observations.clone(),

@@ -55,7 +55,7 @@ pub use conversation_processor::{ConversationControlProcessor, PreparedAttachmen
 pub use conversations::ConversationServices;
 pub use delivery::PeerDelivery;
 pub use groups::{ServiceGroup, ServiceGroups};
-pub use memory::{MemoryIncoming, memory_transport};
+pub use memory::{MemoryIncoming, memory_transport, memory_transport_pair};
 pub use peer::PeerServices;
 pub use provider_authentication::{
     ProviderAuthenticator, ProviderBootstrapConfig, ReviewedServiceAccount, ServiceAccountReviewer,

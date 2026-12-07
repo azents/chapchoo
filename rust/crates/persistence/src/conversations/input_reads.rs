@@ -59,9 +59,9 @@ pub(super) fn matches(
 impl Store {
     /// Explicit replacement deletes the failed row before fresh admission.
     /// Both changes commit together, preserving its text if admission fails.
-    pub async fn retry_failed_conversation_input(
+    pub async fn retry_failed_conversation_input<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         draft: &RetryConversationInput,
         now: i64,
     ) -> Result<ConversationInputAdmission, StoreError> {
@@ -86,8 +86,11 @@ impl Store {
             #[diesel(sql_type=Nullable<Text>)]
             attachment_retry_of_request: Option<String>,
         }
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             matches(
                 &row,
@@ -160,12 +163,20 @@ impl Store {
                 .execute(connection)
                 .await?;
             let id = EntityId::generate(now)?;
+            let submitter = match actor {
+                crate::OwnerAdmission::Session(session) => {
+                    super::waiting::QueueSubmission::Session(session)
+                }
+                crate::OwnerAdmission::Local(local) => {
+                    super::waiting::QueueSubmission::Local(self.local_owner_identity(local)?)
+                }
+            };
             super::waiting::insert_waiting_input!(
                 connection,
                 dialect,
                 id,
                 conversation,
-                actor,
+                submitter,
                 owner.computer_id,
                 &draft.request_id,
                 draft.target.snapshot().map(SnapshotId::as_str),

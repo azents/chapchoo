@@ -55,9 +55,11 @@ impl AcceptedConversationInput {
     }
 }
 enum Submission {
-    New(AcceptConversationInput),
-    Attached(AcceptConversationInput, Vec<String>),
-    Retry(RetryConversationInput),
+    New(SecretDigest, AcceptConversationInput),
+    Local(chapchoo_persistence::LocalOwner, AcceptConversationInput),
+    Attached(SecretDigest, AcceptConversationInput, Vec<String>),
+    Retry(SecretDigest, RetryConversationInput),
+    LocalRetry(chapchoo_persistence::LocalOwner, RetryConversationInput),
 }
 pub type ConversationInputFuture =
     Pin<Box<dyn Future<Output = Result<(), ServiceError>> + Send + 'static>>;
@@ -147,7 +149,17 @@ impl ConversationInputService {
         clock: AcceptanceTime,
     ) -> Result<ConversationInputAcceptance, ServiceError> {
         let bytes = draft.text.as_str().len();
-        self.enqueue(actor, Submission::New(draft), bytes, clock)
+        self.enqueue(Submission::New(actor, draft), bytes, clock)
+            .await
+    }
+    pub async fn accept_local(
+        &self,
+        owner: chapchoo_persistence::LocalOwner,
+        draft: AcceptConversationInput,
+        clock: AcceptanceTime,
+    ) -> Result<ConversationInputAcceptance, ServiceError> {
+        let bytes = draft.text.as_str().len();
+        self.enqueue(Submission::Local(owner, draft), bytes, clock)
             .await
     }
     pub async fn accept_attached(
@@ -167,7 +179,7 @@ impl ConversationInputService {
                     .saturating_add(id.len())
                     .saturating_add(std::mem::size_of::<String>())
             });
-        self.enqueue(actor, Submission::Attached(draft, upload_ids), bytes, clock)
+        self.enqueue(Submission::Attached(actor, draft, upload_ids), bytes, clock)
             .await
     }
     pub async fn retry(
@@ -177,12 +189,24 @@ impl ConversationInputService {
         clock: AcceptanceTime,
     ) -> Result<ConversationInputAcceptance, ServiceError> {
         // Reserve the maximum retained body before loading it from storage.
-        self.enqueue(actor, Submission::Retry(draft), 16 * 1024 * 1024, clock)
+        self.enqueue(Submission::Retry(actor, draft), 16 * 1024 * 1024, clock)
             .await
+    }
+    pub async fn retry_local(
+        &self,
+        owner: chapchoo_persistence::LocalOwner,
+        draft: RetryConversationInput,
+        clock: AcceptanceTime,
+    ) -> Result<ConversationInputAcceptance, ServiceError> {
+        self.enqueue(
+            Submission::LocalRetry(owner, draft),
+            16 * 1024 * 1024,
+            clock,
+        )
+        .await
     }
     async fn enqueue(
         &self,
-        actor: SecretDigest,
         draft: Submission,
         bytes: usize,
         clock: AcceptanceTime,
@@ -196,16 +220,21 @@ impl ConversationInputService {
                 let admission = owner.admission();
                 let result: Result<ConversationInputAdmission, ServiceError> = async {
                     Ok(match &draft {
-                        Submission::New(value) => {
+                        Submission::New(actor, value) => {
                             store
-                                .admit_conversation_input(&actor, value, clock.now()?)
+                                .admit_conversation_input(actor, value, clock.now()?)
                                 .await?
                         }
-                        Submission::Attached(value, uploads) => match live_blob.as_deref() {
+                        Submission::Local(owner, value) => {
+                            store
+                                .admit_local_conversation_input(owner, value, clock.now()?)
+                                .await?
+                        }
+                        Submission::Attached(actor, value, uploads) => match live_blob.as_deref() {
                             Some(overrides) => {
                                 store
                                     .admit_live_hosted_conversation_input(
-                                        &actor,
+                                        actor,
                                         value,
                                         uploads,
                                         clock.now()?,
@@ -216,7 +245,7 @@ impl ConversationInputService {
                             None => {
                                 store
                                     .admit_conversation_input_with_uploads(
-                                        &actor,
+                                        actor,
                                         value,
                                         uploads,
                                         clock.now()?,
@@ -224,16 +253,21 @@ impl ConversationInputService {
                                     .await?
                             }
                         },
-                        Submission::Retry(value) => {
+                        Submission::Retry(actor, value) => {
                             admit_retry(
                                 &store,
                                 attachment_retry.as_ref(),
-                                &actor,
+                                actor,
                                 value,
                                 clock,
                                 live_blob.as_deref(),
                             )
                             .await?
+                        }
+                        Submission::LocalRetry(owner, value) => {
+                            store
+                                .retry_failed_conversation_input(owner, value, clock.now()?)
+                                .await?
                         }
                     })
                 }
@@ -264,14 +298,15 @@ impl ConversationInputService {
     }
     /// Reads wait only for already-existing admission handoffs, then report
     /// ownership without dispatching or inventing native outcome evidence.
-    pub async fn input(
+    pub async fn input<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent_id: &str,
         conversation_id: &str,
         request_id: &str,
         clock: AcceptanceTime,
     ) -> Result<Option<ConversationInputStatus>, ServiceError> {
+        let actor = actor.into();
         self.work.reap()?;
         self.consumer.check()?;
         let receipt = self

@@ -73,7 +73,14 @@ async fn standalone_reopens_the_same_private_installation() -> Result<(), TestEr
     let auth_count = diesel::sql_query("SELECT count(*) AS total FROM auth_sessions")
         .get_result::<Count>(&mut database)?;
     assert_eq!(auth_count.total, 0);
+    assert_eq!(
+        database
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
+        "00000000000048"
+    );
     assert!(database.revert_last_migration(SQLITE_MIGRATIONS).is_err());
+    database.run_pending_migrations(SQLITE_MIGRATIONS)?;
 
     let synthetic_session = BearerSecret::generate()?.digest();
     diesel::sql_query(
@@ -298,11 +305,60 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
         initial_key: BearerSecret::generate()?,
     };
     let (first, second) = tokio::try_join!(
-        store.reserve_local_execution(&install.owner, first_agent, &start, now),
+        store.reserve_local_execution_for_boot(
+            &install.owner,
+            first_agent,
+            &start,
+            Some("previous-boot-fixture"),
+            now,
+        ),
         store.reserve_local_execution(&install.owner, second_agent, &other_start, now),
     )?;
     assert_ne!(first.id, second.id);
     assert_ne!(first.execution_id, second.execution_id);
+    let mut database = SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
+    assert!(database.revert_last_migration(SQLITE_MIGRATIONS).is_err());
+    drop(database);
+    assert!(
+        store
+            .previous_local_execution_boot(
+                &install.owner,
+                first_agent,
+                &first.execution_id,
+                "current-boot-fixture"
+            )
+            .await?
+    );
+    assert!(
+        !store
+            .previous_local_execution_boot(
+                &install.owner,
+                first_agent,
+                &first.execution_id,
+                "previous-boot-fixture"
+            )
+            .await?
+    );
+    assert!(
+        !store
+            .previous_local_execution_boot(
+                &install.owner,
+                second_agent,
+                &first.execution_id,
+                "current-boot-fixture"
+            )
+            .await?
+    );
+    assert!(
+        !store
+            .previous_local_execution_boot(
+                &install.owner,
+                second_agent,
+                &second.execution_id,
+                "current-boot-fixture"
+            )
+            .await?
+    );
     let control = store
         .register_control("http://127.0.0.1:1", DirectoryPolicy::default())
         .await?;
@@ -368,6 +424,42 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
         connection_id: &second_owner.connection_id,
         credential: &second_key,
     };
+    let scope = || chapchoo_persistence::ComputerRequest {
+        computer_id: &install.computer_id,
+        request_id: "standalone-installation",
+    };
+    store
+        .verify_local_connector_command(&source_a, scope(), &first.execution_id, first_agent)
+        .await?;
+    store
+        .verify_local_connector_command(&source_b, scope(), &second.execution_id, second_agent)
+        .await?;
+    assert!(
+        store
+            .verify_local_connector_command(&source_a, scope(), &second.execution_id, second_agent)
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .verify_local_connector_command(&source_a, scope(), &first.execution_id, second_agent)
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .verify_local_connector_command(
+                &source_a,
+                chapchoo_persistence::ComputerRequest {
+                    request_id: "stale",
+                    ..scope()
+                },
+                &first.execution_id,
+                first_agent,
+            )
+            .await
+            .is_err()
+    );
     assert!(
         store
             .connector_current_conversation(&source_a)

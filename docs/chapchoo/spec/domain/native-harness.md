@@ -57,11 +57,20 @@ managed, pinned Codex release. Managed preparation verifies the official
 archive digest, permitted paths and file types, archive limits, required
 executables and actual version before publishing the cache entry. Cache reads
 recheck the complete file receipt. All Agents sharing the same preparer share
-its serialized cache publication. The Mac supply component is a library entry
-point pending desktop composition.
+its serialized cache publication. The desktop host selects this supply at
+physical start and keeps a separate runtime owner and Connector for each Agent.
+The macOS App Server path retains Codex's effective sandbox and approval
+settings when opening threads and sending turns.
 
-The applied descriptor retains exact Node, adapter and Codex versions. Existing
-mode records the actual probed CLI version rather than the managed CLI's version.
+The Mac owner watches its child for fork and exit before releasing it to
+execute. It stops observed, identity-qualified processes during retirement.
+An unresolved fork or a lost desktop host retains the preceding execution
+binding. Reopening can retire that binding after an authenticated change of
+macOS boot. The desktop does not signal persisted process IDs on reopening.
+
+The hosted applied descriptor retains exact Node, adapter and Codex versions.
+The macOS descriptor has only the qualified Codex version. Existing mode records
+the actual probed CLI version.
 A read-only owner preparation query exposes these nonsecret identities and the
 freshness outcome from the physically started combination; it never acquires,
 starts or refreshes anything. An owner without a live native process reports no

@@ -8,8 +8,8 @@ use chapchoo_service::{
     ConversationInputFuture, ConversationInputPreparation, ConversationInputProcessor,
     ConversationOperationForwarding, ConversationPreparationAdmission,
     ConversationPreparationOutcome, ConversationPreparationState, ConversationService,
-    DomainReason, QueuedAttachmentPreparation, ResolvedRoute, ServiceError, StagedAttachment,
-    VerifiedAttachmentPickup,
+    DomainReason, OwnerAdmission, QueuedAttachmentPreparation, ResolvedRoute, ServiceError,
+    StagedAttachment, VerifiedAttachmentPickup,
 };
 use std::{
     sync::{
@@ -1032,21 +1032,38 @@ impl chapchoo_service::ConversationAnswerProcessor for ConversationControlProces
             if !processor.admission.load(Ordering::Acquire) {
                 return Ok(());
             }
-            let agent = processor
-                .computers
-                .agent(&answer.actor, &answer.agent_id, AcceptanceTime::System)
-                .await?;
-            let Some(route) = processor
-                .computers
-                .resolve_connector_route(&agent.computer.id)
-                .await?
-            else {
+            let actor = answer.admission();
+            let (agent, route) = match actor {
+                OwnerAdmission::Session(actor) => {
+                    let agent = processor
+                        .computers
+                        .agent(actor, &answer.agent_id, AcceptanceTime::System)
+                        .await?;
+                    let route = processor
+                        .computers
+                        .resolve_connector_route(&agent.computer.id)
+                        .await?;
+                    (agent, route)
+                }
+                OwnerAdmission::Local(owner) => {
+                    let agent = processor
+                        .computers
+                        .local_agent(owner, &answer.agent_id, AcceptanceTime::System)
+                        .await?;
+                    let route = processor
+                        .computers
+                        .resolve_local_connector_route(&answer.agent_id)
+                        .await?;
+                    (agent, route)
+                }
+            };
+            let Some(route) = route else {
                 return Ok(());
             };
             let grant = processor
                 .conversation
                 .begin_answer(
-                    &answer.actor,
+                    actor,
                     &route,
                     &ConversationOperationForwarding {
                         agent_id: &answer.agent_id,
@@ -1062,23 +1079,46 @@ impl chapchoo_service::ConversationAnswerProcessor for ConversationControlProces
                 return Ok(());
             };
             let command = wire::AnswerCommand {
-                agent_id: answer.agent_id,
-                conversation_id: answer.receipt.conversation_id,
-                operation_id: answer.receipt.id,
+                agent_id: answer.agent_id.clone(),
+                conversation_id: answer.receipt.conversation_id.clone(),
+                operation_id: answer.receipt.id.clone(),
                 target: Some(wire::NativeTarget {
                     snapshot_id: answer.target.snapshot.as_str().into(),
                     native_session_id: answer.target.native_session.as_str().into(),
                 }),
             };
-            let _ = processor
-                .invoke(
-                    &answer.actor,
-                    &agent.computer.id,
-                    &agent.computer.current_request_id,
-                    &grant.execution_id,
-                    control::connector_command::Operation::Answer(command),
-                )
-                .await?;
+            let operation = control::connector_command::Operation::Answer(command);
+            match actor {
+                OwnerAdmission::Session(actor) => {
+                    let _ = processor
+                        .invoke(
+                            actor,
+                            &agent.computer.id,
+                            &agent.computer.current_request_id,
+                            &grant.execution_id,
+                            operation,
+                        )
+                        .await?;
+                }
+                OwnerAdmission::Local(_) => {
+                    let command = connector_command(
+                        &agent.computer.id,
+                        &agent.computer.current_request_id,
+                        &grant.execution_id,
+                        operation,
+                    )?;
+                    let _ = processor
+                        .delivery
+                        .local_connector(
+                            &agent.id,
+                            &route,
+                            command,
+                            Instant::now() + Duration::from_secs(10),
+                        )
+                        .await
+                        .map_err(ServiceError::infrastructure)?;
+                }
+            }
             Ok(())
         })
     }

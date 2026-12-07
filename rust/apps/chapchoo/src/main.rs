@@ -1,7 +1,5 @@
 //! Foreground composition root and local operator commands.
-mod completion;
 mod config;
-mod connector;
 mod control_plane;
 mod diagnostics;
 mod health;
@@ -14,11 +12,10 @@ mod runtime;
 mod test_support;
 mod web;
 
+use chapchoo::{AppError, completion, connector};
 use clap::Parser;
 use config::{Cli, Command};
-use std::{backtrace::Backtrace, error::Error, process::ExitCode, time::Duration};
-
-type AppError = Box<dyn Error + Send + Sync>;
+use std::{backtrace::Backtrace, process::ExitCode, time::Duration};
 
 fn main() -> ExitCode {
     diagnostics::initialize();

@@ -122,9 +122,9 @@ impl InputRow {
 }
 
 impl Store {
-    pub async fn conversation_input_reference(
+    pub async fn conversation_input_reference<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         conversation_id: &str,
         request: &str,
@@ -133,8 +133,11 @@ impl Store {
         request_id(request)?;
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

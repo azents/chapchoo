@@ -120,17 +120,21 @@ pub(super) use product_owned_agent;
 /// Only private shared Store implementations accept this sum type. Public owner
 /// entrypoints keep credential admission; queued entrypoints use an issued claim.
 pub(super) enum OwnerAuthority<'a> {
-    Credential { actor: &'a SecretDigest, now: i64 },
+    Product {
+        actor: crate::OwnerAdmission<'a>,
+        now: i64,
+    },
     Queued(&'a ConversationInputAuthority),
 }
 macro_rules! owned_authority {
-    ($connection:expr,$dialect:expr,$authority:expr,$agent:expr,$conversation:expr) => {{
+    ($store:expr,$connection:expr,$dialect:expr,$authority:expr,$agent:expr,$conversation:expr) => {{
         match $authority {
-            $crate::conversations::authority::OwnerAuthority::Credential { actor, now } => Some((
-                $crate::conversations::authority::owned_agent!(
+            $crate::conversations::authority::OwnerAuthority::Product { actor, now } => Some((
+                $crate::conversations::authority::product_owned_agent!(
+                    $store,
                     $connection,
                     $dialect,
-                    actor,
+                    *actor,
                     $agent,
                     *now
                 ),

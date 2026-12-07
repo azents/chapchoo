@@ -11,6 +11,7 @@ mod server_tools;
 mod system_input;
 use crate::AppError;
 use chapchoo_crypto::BearerSecret;
+use chapchoo_harness::{NativeOwner, NativeStorage, Retirement};
 use chapchoo_protocol::control::{
     self as wire, connector_authentication_client::ConnectorAuthenticationClient,
     connector_connection_client::ConnectorConnectionClient,
@@ -133,20 +134,90 @@ pub async fn run(
         let _ = docker_saved_volume;
         None
     };
+    let channels = ConnectorChannels {
+        control: endpoint(endpoint_url)?.connect_lazy(),
+        tools: endpoint(endpoint_url)?
+            .buffer_size(128)
+            .concurrency_limit(128)
+            .connect_lazy(),
+    };
+    let native = NativeOwner::new(storage.clone())?;
+    run_owned(
+        channels,
+        session_id,
+        initial_key,
+        stop,
+        storage,
+        native,
+        (original_source, mount_probe),
+    )
+    .await?;
+    Ok(())
+}
+
+/// One execution-owned Connector using the desktop host's private channels.
+#[cfg(target_os = "macos")]
+pub async fn run_standalone(
+    control: Channel,
+    tools: Channel,
+    session_id: String,
+    initial_key: BearerSecret,
+    stop: CancellationToken,
+    storage: NativeStorage,
+    native: NativeOwner,
+) -> Result<Retirement, AppError> {
+    run_owned(
+        ConnectorChannels { control, tools },
+        session_id,
+        initial_key,
+        stop,
+        storage,
+        native,
+        (None, None),
+    )
+    .await
+}
+
+struct ConnectorChannels {
+    control: Channel,
+    tools: Channel,
+}
+
+async fn run_owned(
+    channels: ConnectorChannels,
+    session_id: String,
+    initial_key: BearerSecret,
+    stop: CancellationToken,
+    storage: NativeStorage,
+    native: NativeOwner,
+    sources: (
+        Option<std::sync::Arc<original_reads::OriginalSource>>,
+        Option<KubernetesMountProbe>,
+    ),
+) -> Result<Retirement, AppError> {
+    let (original_source, mount_probe) = sources;
     let identify = original_source
         .as_ref()
         .map(|source| source.identify.clone());
-    let agent_files = identify
+    let agent_files = match identify
         .clone()
         .map(|identify| server_tools::AgentFiles::new(&storage, identify))
-        .transpose()?;
-    let native = chapchoo_harness::NativeOwner::new(storage)?;
+        .transpose()
+    {
+        Ok(agent_files) => agent_files,
+        Err(error) => {
+            return crate::completion::complete(
+                Err(error),
+                native.finish().await.map(|_| ()).map_err(Into::into),
+            );
+        }
+    };
     // This owner survives every operational key/stream replacement. Reads and
     // connectivity do not start native work; source-qualified commands do later.
     let mut operations = operations::Operations::new(native.handle());
     operations.set_agent_files(agent_files);
     let mut stages = attachment_stages::AttachmentStages::new(
-        workspace,
+        storage.workspace(),
         operations.input_payload_capacity(),
         identify,
     );
@@ -156,7 +227,7 @@ pub async fn run(
         operations.model_reports(),
     );
     let primary = reconnect(
-        endpoint_url,
+        channels,
         session_id,
         initial_key,
         stop,
@@ -182,7 +253,7 @@ pub async fn run(
         (Err(primary), Err(cleanup)) => Err(ConnectorCleanupFailure { primary, cleanup }.into()),
         (Err(primary), Ok(_)) => Err(primary),
         (Ok(()), Err(cleanup)) => Err(cleanup.into()),
-        (Ok(()), Ok(_)) => Ok(()),
+        (Ok(()), Ok(retirement)) => Ok(retirement),
     }
 }
 struct ConnectorCleanupFailure {
@@ -207,7 +278,7 @@ impl std::error::Error for ConnectorCleanupFailure {
     }
 }
 async fn reconnect(
-    endpoint_url: &str,
+    channels: ConnectorChannels,
     session_id: String,
     initial_key: BearerSecret,
     stop: CancellationToken,
@@ -220,12 +291,10 @@ async fn reconnect(
     ),
 ) -> Result<(), AppError> {
     let (operations, stages, original_source, mount_probe) = workers;
-    let channel = endpoint(endpoint_url)?.connect_lazy();
-    // Long tool streams must not occupy the Control/auth channel's eight slots.
-    let tools_channel = endpoint(endpoint_url)?
-        .buffer_size(128)
-        .concurrency_limit(128)
-        .connect_lazy();
+    let ConnectorChannels {
+        control: channel,
+        tools: tools_channel,
+    } = channels;
     let mut authentication = ConnectorAuthenticationClient::new(channel.clone())
         .max_decoding_message_size(64 * 1024)
         .max_encoding_message_size(64 * 1024);

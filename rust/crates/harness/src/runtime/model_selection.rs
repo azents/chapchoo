@@ -116,9 +116,9 @@ pub(super) async fn prompt(
     let session = live.session.as_ref().ok_or(Error::NotAdmitted)?;
     let observations = &live.observations;
     let direct = matches!(session, Session::AppServer(_));
-    let vetted = direct || qualified(&live._supply.versions);
+    let vetted = direct || qualified(&live.preparation.versions);
     let builtin = !direct
-        && live._supply.versions.adapter == "2.8.0"
+        && live.preparation.versions.adapter == "2.8.0"
         && matches!(kind, PromptKind::Ordinary { .. })
         && native_command(text.as_str());
     let target = observations.current()?.target.ok_or(Error::NotAdmitted)?;
@@ -278,7 +278,7 @@ pub(super) fn observe(live: &Live) -> Result<NativeModelObservation, Error> {
         .model(&live._authentication.operation_id, live.api_key_source)?;
     if let Some(Session::AppServer(thread)) = &live.session {
         model.options = thread.models();
-    } else if !qualified(&live._supply.versions) {
+    } else if !qualified(&live.preparation.versions) {
         // An installed successor can prove replacement even when its model
         // commands and options are not qualified.
         model.options = None;

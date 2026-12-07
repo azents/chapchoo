@@ -77,7 +77,7 @@ impl NativeAuthenticationProvider for CountingProvider {
 }
 fn state(storage: NativeStorage) -> Result<State, Error> {
     Ok(State {
-        preparer: Preparer::new(storage.clone())?,
+        preparer: RuntimePreparation::Hosted(Preparer::new(storage.clone())?),
         storage,
         live: None,
         scope: None,
@@ -150,6 +150,11 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
         "/owner/codex".into(),
     )?);
     state.retained_capture = Some(source.clone());
+    let versions = crate::NativeComponentVersions {
+        node: "v24.0.0".into(),
+        adapter: "2.6.0".into(),
+        codex: "0.165.0".into(),
+    };
     state.live = Some(Live {
         child,
         protocol: tokio::spawn(async move {
@@ -164,19 +169,20 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
         restore: None,
         session: Some(Session::from_acp(session)),
         requests: Arc::default(),
-        _supply: AppliedSupply {
+        _installation: RuntimeInstallation::Hosted(AppliedSupply {
             lease: Arc::new(launch.path().into()),
             node: "/unused/node".into(),
             adapter: "/unused/adapter".into(),
             codex: "/unused/codex".into(),
             freshness: crate::Freshness::Current,
-            versions: crate::NativeComponentVersions {
-                node: "v24.0.0".into(),
-                adapter: "2.6.0".into(),
-                codex: "0.165.0".into(),
-            },
+            versions: versions.clone(),
+        }),
+        preparation: crate::NativePreparationObservation {
+            freshness: crate::Freshness::Current,
+            versions,
         },
         requested_supply: applied_choice.clone(),
+        applied_supply: applied_choice.clone(),
         _launch: launch,
         capture: source.clone(),
         observations: Arc::default(),

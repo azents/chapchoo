@@ -30,6 +30,10 @@ zeroize.workspace = true
 jiff.workspace = true
 chapchoo-attachment-raster.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.14.11"
+nix = { workspace = true, features = ["event", "fs", "user"] }
+
 [dev-dependencies]
 image.workspace = true
 

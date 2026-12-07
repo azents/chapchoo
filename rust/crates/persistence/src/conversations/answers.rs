@@ -364,9 +364,9 @@ impl Store {
         })
     }
     /// Current open responder references only. Original questions remain in normalized fields.
-    pub async fn conversation_live_requests(
+    pub async fn conversation_live_requests<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         target: &ConversationDeliveryTarget,
@@ -387,8 +387,11 @@ impl Store {
             #[diesel(sql_type=Nullable<Text>)]
             answer_request_id: Option<String>,
         }
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             super::delivery::current(&row, agent, target)?;
             if row.source_state != "READY" {
@@ -610,21 +613,45 @@ impl Store {
     /// Read the original normalized question under current private/source authority.
     /// Validation happens outside locks; final answer admission revalidates the same
     /// immutable occurrence and its actual live responder.
-    pub async fn conversation_answer_question(
+    pub async fn conversation_answer_question<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         draft: &AcceptConversationAnswer<'_>,
         now: i64,
     ) -> Result<ConversationAnswerQuestion, StoreError> {
-        request_id(draft.responder_token)?;
-        let agent = EntityId::from_dto(EntityKind::Agent, draft.agent_id)?;
-        let id = EntityId::from_dto(EntityKind::Conversation, draft.conversation_id)?;
+        self.conversation_question(
+            actor,
+            &super::messages::ConversationMessageScope {
+                agent_id: draft.agent_id,
+                conversation_id: draft.conversation_id,
+            },
+            draft.target,
+            draft.responder_token,
+            now,
+        )
+        .await
+    }
+
+    pub async fn conversation_question<'a>(
+        &self,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
+        scope: &super::messages::ConversationMessageScope<'_>,
+        target: &ConversationDeliveryTarget,
+        responder_token: &str,
+        now: i64,
+    ) -> Result<ConversationAnswerQuestion, StoreError> {
+        request_id(responder_token)?;
+        let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
+        let id = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
-            super::delivery::current(&row, agent, draft.target)?;
-            let request = request!(connection, dialect, id, draft.responder_token)
-                .ok_or(StoreError::NotFound)?;
+            super::delivery::current(&row, agent, target)?;
+            let request =
+                request!(connection, dialect, id, responder_token).ok_or(StoreError::NotFound)?;
             let question=diesel::sql_query(dialect.query("SELECT content FROM conversation_record_fields WHERE conversation_id=? AND record_kind='REQUEST' AND native_id=? AND field_name='REQUEST' AND updated_ordinal=?"))
                 .bind::<IdentitySql,_>(id).bind::<Text,_>(&request.occurrence_id).bind::<BigInt,_>(request.ordinal)
                 .get_result::<QuestionContent>(connection).await.optional()?.ok_or(StoreError::InvalidTransition)?;
@@ -649,9 +676,9 @@ impl Store {
         })
     }
     /// Persist a single effective typed answer. This receipt is not a dispatch grant.
-    pub async fn accept_conversation_answer(
+    pub async fn accept_conversation_answer<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         draft: &AcceptConversationAnswer<'_>,
         now: i64,
     ) -> Result<ConversationAnswerAdmission, StoreError> {
@@ -660,8 +687,11 @@ impl Store {
         let bytes = draft.answer.encoded()?;
         let agent = EntityId::from_dto(EntityKind::Agent, draft.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, draft.conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             super::delivery::current(&row, agent, draft.target)?;
             if let Some(previous) = answer!(connection, dialect, id, draft.request_id) {
@@ -704,16 +734,19 @@ impl Store {
         })
     }
     /// Persist possible forwarding before crossing the exact native response boundary.
-    pub async fn begin_conversation_answer_forwarding(
+    pub async fn begin_conversation_answer_forwarding<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         expected: &crate::ResolvedRoute,
         draft: &ConversationOperationForwarding<'_>,
         now: i64,
     ) -> Result<ConversationAnswerForwardingAdmission, StoreError> {
         let (agent, id, operation) = super::delivery::ids(draft)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let (route, session_id) = super::delivery::dispatch_route!(
                 connection,
                 dialect,

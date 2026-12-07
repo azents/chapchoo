@@ -53,6 +53,14 @@ struct Root {
 pub(in crate::runtime) struct Connection {
     client: wire::Client,
     ingress: Arc<Ingress>,
+    permissions: PermissionAuthority,
+}
+
+#[derive(Clone, Copy)]
+enum PermissionAuthority {
+    Hosted,
+    #[cfg(target_os = "macos")]
+    Native,
 }
 
 pub(in crate::runtime) struct LiveThread {
@@ -81,7 +89,20 @@ impl Connection {
         let (client, driver) = wire::connect_with_requests(read, write, done, move |raw, frame| {
             receive.record(raw, frame)
         });
-        (Self { client, ingress }, driver)
+        (
+            Self {
+                client,
+                ingress,
+                permissions: PermissionAuthority::Hosted,
+            },
+            driver,
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(in crate::runtime) fn using_native_permissions(mut self) -> Self {
+        self.permissions = PermissionAuthority::Native;
+        self
     }
 
     pub(in crate::runtime) async fn open(
@@ -104,7 +125,14 @@ impl Connection {
             } => return Err(Error::CaptureConflict),
         };
         initialize(&self.client, initial_key).await?;
-        let opened = Thread::open(&self.client, cwd, existing, declarations).await?;
+        let opened = Thread::open(
+            &self.client,
+            cwd,
+            existing,
+            declarations,
+            matches!(self.permissions, PermissionAuthority::Hosted),
+        )
+        .await?;
         let id = opened.id;
         let full_access_at_open = opened.full_access;
         if existing.is_none() {
@@ -120,10 +148,20 @@ impl Connection {
         }
         let (catalogue, permission_modes) = tokio::join!(
             tokio::time::timeout(Duration::from_secs(5), model_catalog(&self.client)),
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                permissions::discover(&self.client, cwd, id.as_str()),
-            ),
+            async {
+                match self.permissions {
+                    PermissionAuthority::Hosted => tokio::time::timeout(
+                        Duration::from_secs(5),
+                        permissions::discover(&self.client, cwd, id.as_str()),
+                    )
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default(),
+                    #[cfg(target_os = "macos")]
+                    PermissionAuthority::Native => Vec::new(),
+                }
+            },
         );
         let options = catalogue
             .ok()
@@ -177,10 +215,7 @@ impl Connection {
                 option_id: "model".into(),
                 current,
                 options,
-                permission_modes: permission_modes
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or_default(),
+                permission_modes,
             },
         })
     }
@@ -384,15 +419,28 @@ impl LiveThread {
             return Err(Error::NotAdmitted);
         }
         let permission_modes = &self.options.permission_modes;
-        let permissions = match tuning.permission_mode {
-            Some(mode) if permission_modes.contains(&mode) => Some(mode.into()),
-            Some(_) => return Err(Error::NotAdmitted),
-            None => ConversationPermissionMode::default_from(permission_modes).map(Into::into),
+        let permissions = match self.connection.permissions {
+            PermissionAuthority::Hosted => {
+                let permissions = match tuning.permission_mode {
+                    Some(mode) if permission_modes.contains(&mode) => Some(mode.into()),
+                    Some(_) => return Err(Error::NotAdmitted),
+                    None => {
+                        ConversationPermissionMode::default_from(permission_modes).map(Into::into)
+                    }
+                };
+                if permissions.is_none() && self.full_access_at_open {
+                    return Err(Error::NotAdmitted);
+                }
+                permissions
+            }
+            #[cfg(target_os = "macos")]
+            PermissionAuthority::Native => {
+                if tuning.permission_mode.is_some() {
+                    return Err(Error::NotAdmitted);
+                }
+                None
+            }
         };
-        if permissions.is_none() && self.full_access_at_open {
-            // A retained disabled sandbox is not a newly resolved default.
-            return Err(Error::NotAdmitted);
-        }
         let root = self
             .connection
             .ingress

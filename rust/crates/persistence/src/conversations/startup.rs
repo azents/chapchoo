@@ -346,7 +346,7 @@ macro_rules! startup_facts {
 }
 
 macro_rules! admit_agent {
-    ($connection:expr, $dialect:expr, $agent:expr, $execution:expr, $request:expr, $now:expr, $connection_id:expr) => {{
+    ($connection:expr, $dialect:expr, $agent:expr, $execution:expr, $request:expr, $now:expr, $connection_id:expr, $local:expr) => {{
         let agent = $agent;
         let execution_id = $execution;
         let request_id = $request;
@@ -384,6 +384,24 @@ macro_rules! admit_agent {
             };
             if row.agent_id != agent.agent_id {
                 break 'agent Err(StoreError::Integrity);
+            }
+            if $local {
+                // A desktop input can reserve its own setup before the route
+                // reconciler observes the Connector. Keep that setup selected
+                // through forwarding instead of replacing its instruction evidence.
+                let input_setup = diesel::sql_query($dialect.query(
+                    "SELECT count(*) AS n FROM conversation_input_preparation p
+                     JOIN conversation_inputs i ON i.id=p.operation_id
+                     WHERE i.conversation_id=? AND p.execution_id=? AND i.queue_state='PENDING'
+                       AND i.deleted_at IS NULL AND p.preparation_state IN ('POSSIBLE','READY')",
+                ))
+                .bind::<IdentitySql, _>(row.id)
+                .bind::<IdentitySql, _>(*execution_id)
+                .get_result::<CountRow>($connection)
+                .await?;
+                if input_setup.n > 0 {
+                    break 'agent Ok(None);
+                }
             }
             let saved = diesel::sql_query($dialect.query(
                 "SELECT s.authentication_id FROM agent_authentication_selections s JOIN external_authentications a ON a.id=s.authentication_id WHERE s.agent_id=? AND (a.owner_user_id=? OR a.owner_team_id=?)",
@@ -717,7 +735,8 @@ impl Store {
                     &execution._execution_id,
                     &gate.current_request_id,
                     now,
-                    EntityId::from_dto(EntityKind::Connection, &route.component.connection_id)?
+                    EntityId::from_dto(EntityKind::Connection, &route.component.connection_id)?,
+                    execution.local_agent_id.is_some()
                 )? {
                     admissions.push(admission);
                 }
@@ -734,7 +753,10 @@ impl Store {
         now: i64,
     ) -> Result<Option<ConnectionStartupObservation>, StoreError> {
         self.connection_startup_for(
-            super::authority::OwnerAuthority::Credential { actor, now },
+            super::authority::OwnerAuthority::Product {
+                actor: actor.into(),
+                now,
+            },
             agent_id,
         )
         .await
@@ -756,9 +778,9 @@ impl Store {
     ) -> Result<Option<ConnectionStartupObservation>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         operation!(self, |connection, dialect| {
-            let Some((_owner, _now)) =
-                super::authority::owned_authority!(connection, dialect, &authority, agent, None)
-            else {
+            let Some((_owner, _now)) = super::authority::owned_authority!(
+                self, connection, dialect, &authority, agent, None
+            ) else {
                 return Ok(None);
             };
             let current = diesel::sql_query(dialect.query(

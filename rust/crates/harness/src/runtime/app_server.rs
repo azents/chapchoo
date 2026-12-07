@@ -315,7 +315,7 @@ impl<'a> Thread<'a> {
         id: &NativeConversationId,
         cwd: &Path,
     ) -> Result<Self, Error> {
-        Self::open(link, cwd, Some(id), &[]).await
+        Self::open(link, cwd, Some(id), &[], true).await
     }
 
     async fn open(
@@ -323,6 +323,7 @@ impl<'a> Thread<'a> {
         cwd: &Path,
         existing: Option<&NativeConversationId>,
         mcp: &[&crate::NativeMcpDeclaration],
+        hosted_permissions: bool,
     ) -> Result<Self, Error> {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -352,8 +353,8 @@ impl<'a> Thread<'a> {
                 cwd,
                 thread_id: existing.map(NativeConversationId::as_str),
                 exclude_turns: existing.map(|_| true),
-                approval_policy: prepared.as_ref().map(|_| "on-request"),
-                approvals_reviewer: prepared.as_ref().map(|_| "user"),
+                approval_policy: (hosted_permissions && prepared.is_some()).then_some("on-request"),
+                approvals_reviewer: (hosted_permissions && prepared.is_some()).then_some("user"),
                 config: prepared.as_ref().map(tools::Prepared::config),
             },
         )

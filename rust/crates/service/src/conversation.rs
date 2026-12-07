@@ -100,9 +100,9 @@ impl ConversationService {
             .conversation_live_requests(actor, agent, conversation, target, now)
             .await?)
     }
-    pub async fn begin_answer(
+    pub async fn begin_answer<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         route: &chapchoo_persistence::ResolvedRoute,
         draft: &chapchoo_persistence::ConversationOperationForwarding<'_>,
         now: i64,
