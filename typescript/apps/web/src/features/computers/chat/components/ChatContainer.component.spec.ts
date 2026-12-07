@@ -221,6 +221,142 @@ for (const first of [false, true]) {
   });
 }
 
+for (const mode of ["unavailable", "omitted", "lost"] as const) {
+  test(`Chat keeps the attachment action and text Send when upload availability is ${mode}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let available = mode === "omitted" ? void 0 : mode === "lost";
+    const sent: unknown[] = [];
+    let uploads = 0;
+    let pickers = 0;
+    page.on("filechooser", () => pickers++);
+    await page.route("**/api/chat-attachments/upload?**", async (route) => {
+      uploads++;
+      await route.abort();
+    });
+    await page.route("**/api/trpc/**", async (route) => {
+      const method = new URL(route.request().url()).pathname.split("/").at(-1);
+      let value: unknown;
+      switch (method) {
+        case "auth.identity":
+          value = containerUser;
+          break;
+        case "computers.get":
+          if (containerInput.initial.type !== "detail") {
+            throw new Error("Fixture requires Agent detail");
+          }
+          value = containerInput.initial.agent;
+          break;
+        case "conversations.region":
+        case "conversations.activity":
+          value = {
+            ...containerInput.initialConversation,
+            header: {
+              ...containerInput.initialConversation.header,
+              attachmentUploadAvailable: available,
+            },
+            closedInputs:
+              mode === "lost" && !available ? ["retained-input"] : void 0,
+            inputs:
+              mode === "lost" && available
+                ? attachmentContainerInput.initialConversation.inputs
+                : [],
+          };
+          break;
+        case "conversations.messages":
+          value = containerInput.initialMessages;
+          break;
+        case "conversations.model":
+          value = {};
+          break;
+        case "conversations.send":
+          sent.push(route.request().postDataJSON());
+          break;
+        default:
+          throw new Error(`Unexpected attachment fixture request: ${method}`);
+      }
+      await route.fulfill({
+        json: { result: { data: superjson.serialize(value) } },
+      });
+    });
+    const story =
+      mode === "lost"
+        ? "attachments"
+        : mode === "omitted"
+          ? "enqueue-failure"
+          : "unavailable-attachments";
+    await page.goto(
+      `/iframe.html?id=chat-container-transport--${story}&viewMode=story`,
+    );
+    const attach = page.getByRole("button", {
+      name: "Attach files",
+      exact: true,
+    });
+    const editor = page.getByRole("textbox", { name: "Message", exact: true });
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    const error = page.getByRole("alert").filter({
+      hasText: "File attachments are unavailable in this conversation.",
+    });
+    await expect(attach).toBeEnabled();
+    await editor.fill("Keep this draft");
+    if (mode === "lost") {
+      const retainedInput = page.getByRole("button", { name: "waiting.gif" });
+      await expect(retainedInput).toBeVisible();
+      const file = {
+        name: "retained.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("fixture"),
+      };
+      const chooseFile = async (): Promise<void> => {
+        const chooser = page.waitForEvent("filechooser");
+        await attach.click();
+        const picker = await chooser;
+        await picker.setFiles(file);
+        await expect(page.locator('input[type="file"]')).toHaveValue("");
+      };
+      await chooseFile();
+      const remove = page.getByRole("button", { name: "Remove retained.txt" });
+      await expect(remove).toBeEnabled();
+      available = false;
+      // The same Activity update closes this retained input and changes availability.
+      await expect(retainedInput).toHaveCount(0);
+      await send.click();
+      await expect(error).toContainText("Remove the selected files");
+      await expect(editor).toHaveText("Keep this draft");
+      await expect(remove).toBeEnabled();
+      expect(pickers).toBe(1);
+      expect(uploads).toBe(0);
+      expect(sent).toHaveLength(0);
+      available = true;
+      await expect(retainedInput).toBeVisible();
+      await expect(error).toHaveCount(0);
+      await expect(remove).toBeEnabled();
+      await remove.click();
+      await expect(remove).toHaveCount(0);
+      await chooseFile();
+      await expect(remove).toBeEnabled();
+      expect(pickers).toBe(2);
+      await remove.click();
+    } else {
+      await expect(error).toHaveCount(0);
+      await attach.press("Enter");
+      await expect(error).toBeVisible();
+      expect(pickers).toBe(0);
+    }
+    await expect(editor).toHaveText("Keep this draft");
+    await send.click();
+    await expect(editor).toHaveText("");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ json: { text: "Keep this draft" } });
+    expect(sent[0]).not.toMatchObject({
+      json: { uploadIds: expect.anything() },
+    });
+    expect(uploads).toBe(0);
+    await expect(attach).toBeEnabled();
+  });
+}
+
 test("permissions can be saved independently of model discovery", async ({
   page,
 }) => {

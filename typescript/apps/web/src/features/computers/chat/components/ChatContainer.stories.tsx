@@ -9,6 +9,7 @@ import {
   containerUser,
   deferredContainerInput,
   firstAttachmentContainerInput,
+  unavailableAttachmentContainerInput,
 } from "./chatContainerFixture";
 import type { DeferredComputerState } from "./chatContainerFixture";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
@@ -21,7 +22,7 @@ function Container({
 }: {
   queued: boolean;
   state?: DeferredComputerState;
-  attachments: boolean | "first";
+  attachments: boolean | "first" | "unavailable";
 }): ReactElement {
   const props = useChatContainer(
     queued
@@ -30,9 +31,11 @@ function Container({
         ? deferredContainerInput(state)
         : attachments === "first"
           ? firstAttachmentContainerInput
-          : attachments
-            ? attachmentContainerInput
-            : containerInput,
+          : attachments === "unavailable"
+            ? unavailableAttachmentContainerInput
+            : attachments
+              ? attachmentContainerInput
+              : containerInput,
   );
   return <Chat {...props} />;
 }
@@ -44,7 +47,7 @@ function Fixture({
 }: {
   queued?: boolean;
   state?: DeferredComputerState;
-  attachments?: boolean | "first";
+  attachments?: boolean | "first" | "unavailable";
 }): ReactElement {
   const value = { language: "en", region: "en-US", timeZone: "UTC" };
   const identity = { type: "LOADED" as const, data: containerUser };
@@ -80,3 +83,6 @@ export const Starting: Story = { args: { state: "starting" } };
 export const Restoring: Story = { args: { state: "restoring" } };
 export const Attachments: Story = { args: { attachments: true } };
 export const FirstAttachments: Story = { args: { attachments: "first" } };
+export const UnavailableAttachments: Story = {
+  args: { attachments: "unavailable" },
+};

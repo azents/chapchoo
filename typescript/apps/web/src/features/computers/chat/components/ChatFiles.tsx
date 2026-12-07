@@ -12,7 +12,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useLocale } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import classes from "./Chat.module.css";
 import type { ChatProps } from "../types";
 import type { ConversationMessageAttachment } from "@chapchoo/web-core/conversation-message-types";
@@ -38,23 +38,35 @@ function FileThumb({ file }: { file: File }) {
   return src ? <Image src={src} alt="" w={24} h={24} radius="xs" /> : null;
 }
 
-type ComposerFileState = NonNullable<ChatProps["files"]>;
+type ComposerFileState = ChatProps["files"];
 
 export function ComposerFilePicker({
   files,
 }: {
-  files: Pick<ComposerFileState, "add" | "selecting">;
+  files: Pick<ComposerFileState, "add" | "openPicker" | "selecting">;
 }): ReactElement {
   const label = useLocale().startsWith("ko") ? "파일 첨부" : "Attach files";
+  const resetPicker = useRef<() => void>(null);
   return (
-    <FileButton onChange={files.add} multiple>
+    <FileButton
+      onChange={(selected) => {
+        files.add(selected);
+        resetPicker.current?.();
+      }}
+      resetRef={resetPicker}
+      multiple
+    >
       {(trigger) => (
         <Tooltip
           label={label}
           events={{ hover: true, focus: true, touch: false }}
         >
           <ActionIcon
-            {...trigger}
+            onClick={() => {
+              if (files.openPicker()) {
+                trigger.onClick();
+              }
+            }}
             type="button"
             variant="subtle"
             color="gray"
@@ -93,6 +105,13 @@ export function ComposerFiles({
     return null;
   }
   const errors = {
+    unavailable: ko
+      ? files.selected.length
+        ? "이 대화에서는 지금 파일을 첨부할 수 없어요. 파일을 빼면 메시지를 보낼 수 있어요."
+        : "이 대화에서는 지금 파일을 첨부할 수 없어요."
+      : files.selected.length
+        ? "File attachments are unavailable in this conversation. Remove the selected files to send your message."
+        : "File attachments are unavailable in this conversation.",
     upload: ko
       ? "첨부를 올리지 못했습니다. 잠시 후 다시 보내세요."
       : "Could not upload the attachments. Try sending again.",

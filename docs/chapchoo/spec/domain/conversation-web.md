@@ -464,8 +464,13 @@ still apply, and the native owner remains final authority over that work token.
 
 ## Chat files
 
-On an eligible Hosted Computer with admission enabled, the paperclip at the
-start of the composer's action row opens the file picker. The composer keeps
+The paperclip at the start of the composer's action row remains visible
+independently of attachment availability. When the server reports upload
+availability, it opens the file picker. Otherwise activating it shows an
+inline error without opening the picker or affecting text-only Send. If
+availability is lost after file selection, an attached Send preserves the
+text and selected files; the owner can remove the files to send text alone.
+The server still enforces upload and Send admission. The composer keeps
 selected files local until Send. It uploads the files in order and submits
 the text and ordered upload IDs together. When there was no conversation ID,
 the first upload returns the scope for the remaining uploads and Send.

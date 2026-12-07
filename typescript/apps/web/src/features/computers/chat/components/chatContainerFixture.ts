@@ -68,6 +68,16 @@ export const containerInput: ChatInput = {
     renderedAt: 1,
   },
 };
+export const unavailableAttachmentContainerInput: ChatInput = {
+  ...containerInput,
+  initialConversation: {
+    ...containerInput.initialConversation,
+    header: {
+      ...containerInput.initialConversation.header,
+      attachmentUploadAvailable: false,
+    },
+  },
+};
 export const attachmentContainerInput: ChatInput = {
   ...containerInput,
   initialConversation: {
