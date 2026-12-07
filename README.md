@@ -26,12 +26,13 @@ requires explicit operator-owned namespace/image/credential policy; no cluster i
 created merely by starting the web app.
 Docker Providers instead require an explicitly reachable selected daemon and a
 container-to-Control network route. They never install/start Docker/Desktop,
-switch contexts or replace missing saved data.
+switch contexts or replace missing saved data. Follow the
+[local backend setup](docs/development/backend.md#local-backend-and-operator-commands)
+before starting the web apps.
 
 ```sh
 uvx pre-commit install
 pnpm install --frozen-lockfile
-# First prepare and start the backend using DEVELOPMENT.md.
 CHAPCHOO_BACKEND_URL=http://127.0.0.1:50051 \
   pnpm run dev --filter=@chapchoo/web --filter=@chapchoo/admin-web
 ```
@@ -42,8 +43,8 @@ groups. With separate listeners, give each app its corresponding backend URL.
 Keep fixed keys, first-admin proof and scoped Provider owner credentials out of
 tracked files, arguments, logs and chat. Preserve the original installation key
 with its data.
-[DEVELOPMENT.md](DEVELOPMENT.md) provides generation/setup instructions, runnable
-backend/component commands and validation prerequisites.
+The [development guides](DEVELOPMENT.md) cover tooling, component setup,
+desktop packaging and verification.
 
 [The Helm chart](infra/charts/chapchoo/README.md) packages reusable explicit
 configuration, not private infrastructure. Source/synthetic acceptance and live
