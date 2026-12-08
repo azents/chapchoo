@@ -245,8 +245,21 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
         } else {
             None
         };
+        // Keep the smoke test independent of marketplace sync and its background Git process.
         let config = format!(
-            "model = \"gpt-5.4\"\nmodel_provider = \"fixture\"\napproval_policy = \"on-request\"\n[model_providers.fixture]\nname = \"Desktop fixture\"\nbase_url = \"http://{address}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = true\n"
+            r#"model = "gpt-5.4"
+model_provider = "fixture"
+approval_policy = "on-request"
+
+[features]
+plugins = false
+
+[model_providers.fixture]
+name = "Desktop fixture"
+base_url = "http://{address}/v1"
+wire_api = "responses"
+requires_openai_auth = true
+"#
         );
         let source = if std::env::var_os("CHAPCHOO_TEST_MANAGED").is_some() {
             StandaloneCodexSource::Managed
@@ -260,10 +273,15 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
         }
         if approvals && source == StandaloneCodexSource::Managed {
             let storage = NativeStorage::open_local_agent(&host.root, &first.id)?;
-            host.preparer.prepare(&storage, &HarnessSupply::Managed).await?;
+            host.preparer
+                .prepare(&storage, &HarnessSupply::Managed)
+                .await?;
         }
         if approvals {
-            tokio::try_join!(host.ensure_execution(&first.id), host.ensure_execution(&second.id))?;
+            tokio::try_join!(
+                host.ensure_execution(&first.id),
+                host.ensure_execution(&second.id)
+            )?;
             tokio::try_join!(wait_route(&host, &first.id), wait_route(&host, &second.id))?;
         }
         let send = |agent: &AgentSummary| {
@@ -280,9 +298,14 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
                     text: ConversationText::parse(instruction)?,
                 };
                 if approvals {
-                    return Ok(host.input.accept_local(host.owner.clone(), draft, AcceptanceTime::System).await?);
+                    return Ok(host
+                        .input
+                        .accept_local(host.owner.clone(), draft, AcceptanceTime::System)
+                        .await?);
                 }
-                let accepted = host.store.admit_local_conversation_input(&host.owner, &draft, now()?)
+                let accepted = host
+                    .store
+                    .admit_local_conversation_input(&host.owner, &draft, now()?)
                     .await?
                     .into_receipt();
                 Ok::<_, chapchoo::AppError>((&accepted).into())
@@ -304,7 +327,8 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
             second_acceptance,
             stop_agent.zip(stop_input),
         ))
-    }.await;
+    }
+    .await;
     let (first, second, first_acceptance, second_acceptance, stop_fixture) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {

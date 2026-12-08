@@ -54,8 +54,9 @@ recovery otherwise. Tool-launched background jobs remain under Codex's policy.
 | Verification | Scenario and evidence |
 | --- | --- |
 | Installed macOS end to end | Open the packaged app with the old job unloaded and a retained Agent in the existing installation. Close the window during a run, reopen to the same work, quit, and reopen again to the saved conversation and a new run. Record the bundle revision, gate results and process observations. Keychain access is a local prerequisite. |
-| macOS native integration | Use a temporary SQLite installation and workspaces with two distinct Agent fixtures and independent Connectors. Exercise overlapping replies, native approval, Stop, and removal of execution bindings on shutdown using the pinned managed Codex runtime. A separate test reopens the same installation and verifies the saved workspaces. The macOS CI job requires the managed smoke test to pass. |
-| macOS process and browser checks | Use controlled subprocesses for confirmed exit and a surviving background child. Run the desktop production browser tests for navigation and window layout using the mocked invoke boundary. These tests need no real account and run in ordinary PR CI. |
+| macOS native integration | Use a temporary SQLite installation and workspaces with two distinct Agent fixtures and independent Connectors. Exercise overlapping replies, native approval, Stop, and removal of execution bindings on shutdown using the pinned managed Codex runtime and a loopback model fixture. Disable external plugin sync in the fixture. A separate test reopens the same installation and verifies the saved workspaces. The macOS CI job requires the managed smoke test to pass. |
+| macOS process | Run the harness test locally on macOS with controlled subprocesses for confirmed exit and a surviving background child. |
+| Desktop browser checks | Run the desktop production browser tests for navigation and window layout using the mocked invoke boundary. These tests need no real account and run in ordinary PR CI. |
 
 The packaged lifecycle check uses a local macOS session because browser
 fixtures cannot drive AppKit or the Keychain prompt. Unavailable local Keychain
