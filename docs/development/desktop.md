@@ -40,6 +40,9 @@ using its existing loopback public URL. Launch the desktop development process
 with `CHAPCHOO_DESKTOP_ALLOW_LOOPBACK_HTTP=1`. The two addresses must remain
 loopback for the native validation command to admit plaintext. A deployed
 installation advertises its HTTPS Client API origin.
+The desktop development build exposes **Server connections** in Settings for
+testing additional sign-ins and workspace selection. The packaged Client
+entry point follows the complete Agent and Chat acceptance matrix.
 
 The packaging command writes `chapchoo-macos-arm64.zip` and its SHA-256 file.
 Extract the ZIP and open `Chapchoo.app` locally. The bundle declares macOS 14

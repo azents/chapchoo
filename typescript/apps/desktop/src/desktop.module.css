@@ -7,9 +7,12 @@
 
 .shell {
   --desktop-sidebar-width: 224px;
-  --desktop-header-height: 48px;
+  --desktop-header-height: 44px;
+  --desktop-control-leading: 88px;
+  --desktop-control-center: 22px;
+  --desktop-server-rail-width: 0px;
   display: grid;
-  grid-template-columns: var(--desktop-sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--desktop-server-rail-width) var(--desktop-sidebar-width) minmax(0, 1fr);
   grid-template-rows: var(--desktop-header-height) minmax(0, 1fr);
   height: 100%;
   background: var(--chapchoo-color-canvas);
@@ -17,7 +20,24 @@
 }
 
 .shell[data-sidebar-open="false"] {
-  grid-template-columns: 0px minmax(0, 1fr);
+  grid-template-columns: var(--desktop-server-rail-width) 0px minmax(0, 1fr);
+}
+
+.shell[data-server-rail="true"] {
+  --desktop-server-rail-width: 56px;
+}
+
+.serverRail {
+  grid-column: 1;
+  grid-row: 2;
+  min-height: 0;
+  overflow: auto;
+  background: var(--chapchoo-color-navigation);
+  transition: background-color 180ms ease-in-out;
+}
+
+.shell[data-sidebar-open="false"] .serverRail {
+  background-color: var(--chapchoo-color-canvas);
 }
 
 .windowHeader {
@@ -25,13 +45,46 @@
   grid-row: 1;
   z-index: 1;
   display: flex;
-  align-items: center;
+  position: relative;
+  align-items: stretch;
   gap: 4px;
-  padding-left: 88px;
+  padding-left: var(--desktop-control-leading);
+  background: color-mix(in srgb, var(--chapchoo-color-canvas) 86%, transparent);
+  backdrop-filter: blur(16px);
+}
+
+.windowHeader::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: calc(var(--desktop-sidebar-width) + var(--desktop-server-rail-width));
+  background: var(--chapchoo-color-navigation);
+  content: "";
+  pointer-events: none;
+  transition: opacity 180ms ease-in-out;
+}
+
+.shell[data-sidebar-open="false"] .windowHeader::before {
+  opacity: 0;
+}
+
+.shell[data-native-toolbar="true"] .windowHeader {
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.shell[data-native-toolbar="true"] .windowHeader::before {
+  visibility: hidden;
+}
+
+.shell[data-native-toolbar="true"] .sidebarToggle svg {
+  visibility: hidden;
 }
 
 .sidebarToggle {
+  position: relative;
   align-self: flex-start;
+  margin-top: calc(var(--desktop-control-center) - 14px);
   display: grid;
   place-items: center;
   width: 28px;
@@ -51,7 +104,7 @@
 }
 
 .sidebar {
-  grid-column: 1;
+  grid-column: 2;
   grid-row: 1 / -1;
   position: relative;
   min-width: 0;
@@ -61,7 +114,7 @@
 
 .sidebar::after {
   position: absolute;
-  inset-block: 0;
+  inset-block: var(--desktop-header-height) 0;
   inset-inline-end: 0;
   width: 1px;
   background: var(--chapchoo-color-border);
@@ -125,7 +178,7 @@
 }
 
 .main {
-  grid-column: 2;
+  grid-column: 3;
   grid-row: 2;
   min-width: 0;
   min-height: 0;
@@ -216,5 +269,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell { transition: none; }
+  .shell,
+  .serverRail,
+  .windowHeader::before { transition: none; }
 }

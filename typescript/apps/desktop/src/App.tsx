@@ -9,15 +9,24 @@ import {
   Button,
   Group,
   Radio,
+  Select,
   Stack,
   Text,
   Title,
   UnstyledButton,
 } from "@mantine/core";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { DesktopWindowToolbar } from "./DesktopWindowToolbar";
+import {
+  ConnectionRecovery,
+  ServerConnections,
+  ServerRail,
+} from "./ServerConnections";
 import { desktop, desktopError } from "./desktop";
 import classes from "./desktop.module.css";
+import { useClientContext } from "./useClientContext";
 import type { PendingChatSend, UpdateChatSend } from "./AgentChat";
+import type { AccountKey } from "./clientConnections";
 import type { Agent, CodexSource } from "./desktop";
 import type { ReactElement } from "react";
 
@@ -27,6 +36,8 @@ const AgentCreation = lazy(async () => ({
 const DesktopChat = lazy(async () => ({
   default: (await import("./AgentChat")).DesktopChat,
 }));
+
+const clientModeAvailable = import.meta.env.DEV;
 
 type Selection =
   { kind: "agents" } | { kind: "agent"; id: string } | { kind: "settings" };
@@ -41,6 +52,7 @@ interface AppViewProps {
   source: CodexSource;
   selection: Selection;
   selected: Agent | undefined;
+  client: ReturnType<typeof useClientContext>;
   sidebarOpen: boolean;
   savingSource: boolean;
   creating: boolean;
@@ -58,6 +70,7 @@ interface AppViewProps {
 }
 
 function useAppContainer(): AppViewProps {
+  const client = useClientContext(clientModeAvailable);
   const [startup, setStartup] = useState<Startup>({ kind: "opening" });
   const [source, setSource] = useState<CodexSource>("managed");
   const [selection, setSelection] = useState<Selection>({ kind: "agents" });
@@ -159,6 +172,7 @@ function useAppContainer(): AppViewProps {
     source,
     selection,
     selected,
+    client,
     sidebarOpen,
     savingSource,
     creating,
@@ -181,6 +195,7 @@ function AppView({
   source,
   selection,
   selected,
+  client,
   sidebarOpen,
   savingSource,
   creating,
@@ -197,28 +212,44 @@ function AppView({
   saveAgent,
 }: AppViewProps): ReactElement {
   const agents = startup.kind === "ready" ? startup.agents : null;
-  const Content = selected ? "div" : "main";
+  const active = client.active;
+  const hasServerRail = client.connections.length > 0;
+  const localChat = Boolean(selected && !active);
+  const Content = localChat ? "div" : "main";
+
+  function selectConnection(key: AccountKey | null): void {
+    client.select(key);
+    select({ kind: "agents" });
+  }
+
+  async function openConnection(key: AccountKey): Promise<void> {
+    await client.completeLogin(key);
+    select({ kind: "agents" });
+  }
+
   return (
     <>
       <FontFaces basePath="" />
       <AppMantineProvider defaultColorScheme="auto">
-        <div className={classes.shell} data-sidebar-open={sidebarOpen}>
-          <div className={classes.windowHeader}>
-            <UnstyledButton
-              className={classes.sidebarToggle}
-              aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-              aria-controls="desktop-sidebar"
-              aria-expanded={sidebarOpen}
-              onClick={toggleSidebar}
-            >
-              <NavigationIcon name="sidebar" size="sm" />
-            </UnstyledButton>
-            <div
-              className={classes.drag}
-              data-tauri-drag-region
-              aria-hidden="true"
-            />
-          </div>
+        <div
+          className={classes.shell}
+          data-sidebar-open={sidebarOpen}
+          data-server-rail={hasServerRail}
+        >
+          <DesktopWindowToolbar
+            sidebarOpen={sidebarOpen}
+            hasServerRail={hasServerRail}
+            toggleSidebar={toggleSidebar}
+          />
+          {hasServerRail && (
+            <div className={classes.serverRail}>
+              <ServerRail
+                connections={client.connections}
+                active={active?.key ?? null}
+                onSelect={selectConnection}
+              />
+            </div>
+          )}
           <aside
             id="desktop-sidebar"
             className={classes.sidebar}
@@ -228,10 +259,23 @@ function AppView({
             <div className={classes.sidebarContents}>
               <Group gap={8} className={classes.workspace}>
                 <NavigationIcon name="personal" />
-                <Text fw={650}>This Mac</Text>
+                <Stack miw={0} gap={0}>
+                  <Text fw={650} truncate>
+                    {active?.serverName ?? "This Mac"}
+                  </Text>
+                  {active && (
+                    <Text size="xs" c="dimmed" truncate>
+                      {active.account.email}
+                    </Text>
+                  )}
+                </Stack>
               </Group>
               <nav
-                aria-label="Agents on this Mac"
+                aria-label={
+                  active
+                    ? "Agents on " + active.serverName
+                    : "Agents on this Mac"
+                }
                 className={classes.navigation}
               >
                 <UnstyledButton
@@ -244,23 +288,24 @@ function AppView({
                 >
                   <NavigationIcon name="agents" /> All Agents
                 </UnstyledButton>
-                {agents?.map((agent) => (
-                  <UnstyledButton
-                    key={agent.id}
-                    className={classes.navItem}
-                    data-selected={selected?.id === agent.id}
-                    aria-current={
-                      selected?.id === agent.id ? "page" : undefined
-                    }
-                    onClick={() => select({ kind: "agent", id: agent.id })}
-                  >
-                    <CharacterArtwork
-                      assetKey={agent.imageAssetKey}
-                      className={classes.thumbnail}
-                    />
-                    <span className={classes.clip}>{agent.name}</span>
-                  </UnstyledButton>
-                ))}
+                {!active &&
+                  agents?.map((agent) => (
+                    <UnstyledButton
+                      key={agent.id}
+                      className={classes.navItem}
+                      data-selected={selected?.id === agent.id}
+                      aria-current={
+                        selected?.id === agent.id ? "page" : undefined
+                      }
+                      onClick={() => select({ kind: "agent", id: agent.id })}
+                    >
+                      <CharacterArtwork
+                        assetKey={agent.imageAssetKey}
+                        className={classes.thumbnail}
+                      />
+                      <span className={classes.clip}>{agent.name}</span>
+                    </UnstyledButton>
+                  ))}
               </nav>
               <UnstyledButton
                 className={classes.navItem}
@@ -268,15 +313,97 @@ function AppView({
                 aria-current={
                   selection.kind === "settings" ? "page" : undefined
                 }
-                disabled={agents === null}
+                disabled={agents === null && !clientModeAvailable}
                 onClick={() => select({ kind: "settings" })}
               >
                 <NavigationIcon name="settings" /> Settings
               </UnstyledButton>
             </div>
           </aside>
-          <Content className={classes.main} data-chat={Boolean(selected)}>
-            {agents === null ? (
+          <Content className={classes.main} data-chat={localChat}>
+            {selection.kind === "settings" ? (
+              <Stack className={classes.settings}>
+                <Title order={1}>Settings</Title>
+                {clientModeAvailable && (
+                  <ServerConnections
+                    connections={client.connections}
+                    error={client.connectionsError}
+                    statuses={client.statuses}
+                    onRefresh={client.refreshConnections}
+                    onLogin={openConnection}
+                    onOpen={selectConnection}
+                    onRemove={client.remove}
+                  />
+                )}
+                {!active && agents !== null && (
+                  <Radio.Group
+                    label="Codex runtime"
+                    value={source}
+                    onChange={changeSource}
+                  >
+                    <Stack gap="sm" mt="sm">
+                      <Radio
+                        value="managed"
+                        label="Chapchoo-managed Codex"
+                        disabled={savingSource}
+                        description="Downloads the supported release when an Agent first runs."
+                      />
+                      <Radio
+                        value="local"
+                        label="Local Codex"
+                        disabled={savingSource}
+                        description="Uses a compatible Codex CLI installed on this Mac."
+                      />
+                    </Stack>
+                  </Radio.Group>
+                )}
+                {error && (
+                  <Alert color="red" role="alert">
+                    {error}
+                  </Alert>
+                )}
+              </Stack>
+            ) : active ? (
+              <Stack align="start" gap="sm">
+                <Title order={1}>Workspace</Title>
+                {active.state.kind === "ready" &&
+                  active.state.workspaces.length > 0 && (
+                    <Select
+                      label="Workspace"
+                      data={active.state.workspaces.map((workspace) => ({
+                        value: workspace.id,
+                        label: workspace.name,
+                      }))}
+                      value={active.workspaceId}
+                      allowDeselect={false}
+                      disabled={client.savingWorkspace}
+                      onChange={(workspaceId) => {
+                        if (workspaceId)
+                          void client.chooseWorkspace(active.key, workspaceId);
+                      }}
+                    />
+                  )}
+                {active.state.kind === "ready" &&
+                  active.state.workspaces.length === 0 && (
+                    <Text size="sm" c="dimmed">
+                      No workspaces are available.
+                    </Text>
+                  )}
+                {active.state.kind === "opening" && (
+                  <Text role="status" c="dimmed">
+                    Opening workspace…
+                  </Text>
+                )}
+                <ConnectionRecovery
+                  key={JSON.stringify(active.key)}
+                  active={active}
+                  onRetry={client.retryWorkspaceRead}
+                  onLogin={openConnection}
+                  onRemove={client.remove}
+                  onRefresh={client.refreshConnections}
+                />
+              </Stack>
+            ) : agents === null ? (
               <Stack align="start" gap="sm">
                 <Title order={1}>Agents</Title>
                 {startup.kind === "unavailable" ? (
@@ -290,35 +417,6 @@ function AppView({
                   <Text role="status" c="dimmed">
                     Opening this Mac…
                   </Text>
-                )}
-              </Stack>
-            ) : selection.kind === "settings" ? (
-              <Stack className={classes.settings}>
-                <Title order={1}>Settings</Title>
-                <Radio.Group
-                  label="Codex runtime"
-                  value={source}
-                  onChange={changeSource}
-                >
-                  <Stack gap="sm" mt="sm">
-                    <Radio
-                      value="managed"
-                      label="Chapchoo-managed Codex"
-                      disabled={savingSource}
-                      description="Downloads the supported release when an Agent first runs."
-                    />
-                    <Radio
-                      value="local"
-                      label="Local Codex"
-                      disabled={savingSource}
-                      description="Uses a compatible Codex CLI installed on this Mac."
-                    />
-                  </Stack>
-                </Radio.Group>
-                {error && (
-                  <Alert color="red" role="alert">
-                    {error}
-                  </Alert>
                 )}
               </Stack>
             ) : selected ? (

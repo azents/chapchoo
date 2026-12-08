@@ -134,8 +134,12 @@ pub(super) fn run() -> tauri::Result<()> {
     }
     let app = tauri::Builder::default()
         .setup(|app| {
+            let path = app.path().app_local_data_dir()?;
+            app.manage(crate::client::connections::ClientState::new(
+                path.join("client"),
+            ));
             app.manage(DesktopState {
-                path: app.path().app_local_data_dir()?,
+                path,
                 host: Mutex::new(None),
                 closing: CancellationToken::new(),
             });
@@ -152,7 +156,15 @@ pub(super) fn run() -> tauri::Result<()> {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            crate::client::desktop_validate_connection,
+            crate::toolbar::desktop_toolbar,
+            crate::client::connections::desktop_validate_connection,
+            crate::client::connections::desktop_client_cancel_validation,
+            crate::client::connections::desktop_client_login,
+            crate::client::connections::desktop_client_connections,
+            crate::client::connections::desktop_client_rename_server,
+            crate::client::connections::desktop_client_disconnect,
+            crate::client::connections::desktop_client_workspaces,
+            crate::client::connections::desktop_client_select_workspace,
             invoke::desktop_start,
             invoke::desktop_agents,
             invoke::desktop_connections,

@@ -1,5 +1,8 @@
 //! Credential-free discovery of the installation's published Client endpoint.
 
+pub(crate) mod connections;
+mod registry;
+
 use std::{sync::Arc, time::Duration};
 
 use chapchoo_protocol::accounts::{
@@ -44,7 +47,7 @@ struct Descriptor {
     client_api_url: String,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct VerifiedDestination {
     installation_address: String,
@@ -59,13 +62,8 @@ impl std::fmt::Debug for VerifiedDestination {
     }
 }
 
-#[tauri::command]
-pub(crate) async fn desktop_validate_connection(
-    address: String,
-) -> Result<VerifiedDestination, ValidationError> {
-    let allow_loopback =
-        std::env::var_os("CHAPCHOO_DESKTOP_ALLOW_LOOPBACK_HTTP").is_some_and(|value| value == "1");
-    verify_installation(&address, allow_loopback).await
+fn allows_loopback() -> bool {
+    std::env::var_os("CHAPCHOO_DESKTOP_ALLOW_LOOPBACK_HTTP").is_some_and(|value| value == "1")
 }
 
 async fn verify_installation(

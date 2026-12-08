@@ -4,6 +4,8 @@
 mod client;
 #[cfg(target_os = "macos")]
 mod standalone;
+#[cfg(target_os = "macos")]
+mod toolbar;
 
 fn main() -> tauri::Result<()> {
     #[cfg(target_os = "macos")]

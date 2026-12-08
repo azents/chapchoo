@@ -1,0 +1,35 @@
+.server {
+  padding: var(--mantine-spacing-md);
+  border: 1px solid var(--chapchoo-color-border);
+  border-radius: var(--mantine-radius-md);
+}
+
+.account {
+  min-width: 0;
+  padding-block-start: var(--mantine-spacing-xs);
+  border-block-start: 1px solid var(--chapchoo-color-border);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-sm);
+  overflow-y: auto;
+}
+
+.railItem {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: var(--chapchoo-color-secondary);
+  border-radius: var(--mantine-radius-md);
+}
+
+.railItem:hover,
+.railItem[aria-current="true"] {
+  color: var(--chapchoo-color-ink);
+  background: var(--chapchoo-color-selected);
+}
