@@ -14,9 +14,7 @@ concurrency:
 
 jobs:
   desktop-macos:
-    uses: ./.github/workflows/build-desktop.yaml
-    with:
-      validation-build: true
+    uses: ./.github/workflows/check-desktop.yaml
   web-x86:
     uses: ./.github/workflows/build-web.yaml
     with:

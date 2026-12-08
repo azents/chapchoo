@@ -80,8 +80,9 @@ product-test lane. Snapshot checks the exact images it publishes as well.
 Workflow configuration is not an executed success; actual exact-head CI results
 must be reported separately.
 
-The macOS workflow runs formatting, Clippy and Rustdoc, native Rust and Codex
-tests, and app packaging on independent runners. Packaging builds an Apple
+Required macOS CI runs formatting, Clippy and Rustdoc alongside native Rust
+and Codex tests. The separate packaging workflow runs on manual dispatch or
+when a repository writer requests `/package-macos` on an open PR. It builds an Apple
 Silicon application with bundled frontend assets and an ad hoc signature.
 It checks the ZIP checksum, extracted
 bundle identity and icon, ARM64 architecture, and signature before uploading.
@@ -115,9 +116,8 @@ a passed test; raw guest/bootstrap output remains private.
 Separate reusable web and binary build jobs produce architecture-matched
 artifacts. The web job builds Next on a native Linux runner and exports validated
 standalone/static/public inputs; the binary job uses the pinned Bookworm Rust
-build environment. CI produces native Linux and macOS validation artifacts with
-code-generation optimization level 1. Snapshot and manual macOS artifact builds
-use production release optimization. Same-run artifact transfer preserves hidden Next files and
+build environment. CI produces native Linux validation artifacts with optimization level 1.
+Snapshot and on-demand macOS artifact builds use production release optimization. Same-run artifact transfer preserves hidden Next files and
 symlinks inside tar files. Image and archive jobs both consume those outputs.
 `images/chapchoo/Dockerfile` is packaging-only: named `binary-artifacts` and
 `web-artifacts` contexts are required and it never runs Cargo, Next or pnpm.
