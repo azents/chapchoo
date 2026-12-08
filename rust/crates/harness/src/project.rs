@@ -3,7 +3,7 @@ use crate::{Error, NativeStorage, storage::PrivateClass};
 use chapchoo_crypto::BearerSecret;
 use nix::{
     errno::Errno,
-    fcntl::{AtFlags, OFlag, RenameFlags, openat, renameat, renameat2},
+    fcntl::{AtFlags, OFlag, openat, renameat},
     sys::stat::{FileStat, Mode, SFlag, fchmod, fstat, fstatat},
     unistd::{UnlinkatFlags, getuid, unlinkat},
 };
@@ -97,15 +97,15 @@ fn publish_once(directory: &File, name: &str, bytes: &[u8]) -> Result<(), Error>
     let result = (|| {
         pending.write(bytes)?;
         pending.check()?;
-        match renameat2(
+        match rustix::fs::renameat_with(
             directory,
             pending.name.as_str(),
             directory,
             name,
-            RenameFlags::RENAME_NOREPLACE,
+            rustix::fs::RenameFlags::NOREPLACE,
         ) {
             Ok(()) => {}
-            Err(Errno::EEXIST)
+            Err(rustix::io::Errno::EXIST)
                 if read_regular(directory, name, bytes.len())?.as_deref() == Some(bytes) => {}
             Err(_) => return Err(Error::Storage),
         }

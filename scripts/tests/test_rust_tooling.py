@@ -39,7 +39,7 @@ class RustCheckDebugDefaultsTest(unittest.TestCase):
                         "bash",
                         "-eu",
                         "-c",
-                        'source "$1"; printenv "$2" "$3"',
+                        'source "$1"; printenv "$2"; printenv "$3"',
                         "rust-check-env-test",
                         str(script),
                         *profiles,

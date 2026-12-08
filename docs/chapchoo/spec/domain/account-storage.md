@@ -55,7 +55,12 @@ Collaborative handles are immutable, and Team settings update name only. See
 
 ## Preparation, Binding and Readiness
 
-- SQLite preparation owns an advisory lock on a non-truncated database file.
+- SQLite preparation owns an advisory lock on a non-truncated database file on
+  Linux. On macOS it locks a persistent private `prepare.lock` sidecar derived
+  from the canonical database path, keeping the database inode available to
+  SQLite. Symlinks to an existing regular database resolve to the same
+  sidecar. Preparation rejects dangling database symlinks, hard-linked
+  database files, and a linked sidecar on macOS.
   PostgreSQL owns a dedicated session advisory lock throughout all migrations
   and initial binding. Another preparation invocation fails visibly as busy.
 - Existing binding is verified before migrations. Migrations, first key binding,

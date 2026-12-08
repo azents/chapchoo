@@ -84,6 +84,7 @@ fn valid_pod_uid(value: &str) -> bool {
 /// The scheme and witness describe one Provider-authorized saved allocation.
 #[derive(Clone, Copy)]
 pub(super) enum SavedVolume {
+    #[cfg(any(target_os = "linux", test))]
     Docker([u8; 32]),
     Kubernetes([u8; 20]),
 }
@@ -100,6 +101,7 @@ impl SavedVolume {
 
     fn identity(&self) -> (&'static str, &[u8]) {
         match self {
+            #[cfg(any(target_os = "linux", test))]
             Self::Docker(witness) => ("linux-ext4-docker-v1", witness),
             Self::Kubernetes(witness) => ("linux-ext4-kubernetes-v1", witness),
         }

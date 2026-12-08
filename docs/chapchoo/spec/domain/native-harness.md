@@ -51,6 +51,15 @@ the latest complete combination protect their complete self-contained closure.
 Collection removes only inactive superseded owned installation directories;
 native context, credentials, captures and workspace are outside deletion.
 
+On Apple Silicon macOS, the harness exports a separate native Codex supply
+component. It qualifies the explicitly supplied installed executable or the
+managed, pinned Codex release. Managed preparation verifies the official
+archive digest, permitted paths and file types, archive limits, required
+executables and actual version before publishing the cache entry. Cache reads
+recheck the complete file receipt. All Agents sharing the same preparer share
+its serialized cache publication. The Mac supply component is a library entry
+point pending desktop composition.
+
 The applied descriptor retains exact Node, adapter and Codex versions. Existing
 mode records the actual probed CLI version rather than the managed CLI's version.
 A read-only owner preparation query exposes these nonsecret identities and the

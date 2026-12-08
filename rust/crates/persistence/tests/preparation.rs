@@ -53,7 +53,11 @@ fn sqlite_preparation_and_read_only_admission() -> Result<(), Box<dyn Error + Se
         Err(PreparationError::Key(_))
     ));
     assert_eq!(std::fs::read(&path)?, before);
-    let lock = OpenOptions::new().read(true).write(true).open(&path)?;
+    #[cfg(target_os = "macos")]
+    let lock_path = path.with_added_extension("prepare.lock");
+    #[cfg(not(target_os = "macos"))]
+    let lock_path = &path;
+    let lock = OpenOptions::new().read(true).write(true).open(lock_path)?;
     lock.try_lock()?;
     assert!(matches!(
         prepare_sqlite(
@@ -63,6 +67,19 @@ fn sqlite_preparation_and_read_only_admission() -> Result<(), Box<dyn Error + Se
         ),
         Err(PreparationError::Busy)
     ));
+    #[cfg(target_os = "macos")]
+    {
+        let alias = directory.path().join("alias.sqlite");
+        std::os::unix::fs::symlink(&path, &alias)?;
+        assert!(matches!(
+            prepare_sqlite(
+                &alias,
+                &original,
+                chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+            ),
+            Err(PreparationError::Busy)
+        ));
+    }
     drop(lock);
     prepare_sqlite(
         &path,
@@ -114,6 +131,41 @@ fn sqlite_preparation_and_read_only_admission() -> Result<(), Box<dyn Error + Se
             chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
         ),
         Err(PreparationError::MissingBinding)
+    ));
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn sqlite_preparation_rejects_paths_without_a_unique_lock_identity()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("fresh.sqlite");
+    let alias = directory.path().join("dangling.sqlite");
+    let cipher = cipher(3)?;
+    let prepare = |path: &std::path::Path| {
+        prepare_sqlite(
+            path,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )
+    };
+    std::os::unix::fs::symlink(&path, &alias)?;
+    assert!(matches!(prepare(&alias), Err(PreparationError::Unprepared)));
+    assert!(!path.exists());
+
+    let lock = path.with_added_extension("prepare.lock");
+    std::os::unix::fs::symlink(&alias, &lock)?;
+    assert!(matches!(prepare(&path), Err(PreparationError::File(_))));
+    assert!(!path.exists());
+    std::fs::remove_file(lock)?;
+
+    prepare(&path)?;
+    let hardlink = directory.path().join("linked.sqlite");
+    std::fs::hard_link(&path, &hardlink)?;
+    assert!(matches!(
+        prepare(&hardlink),
+        Err(PreparationError::Unprepared)
     ));
     Ok(())
 }
