@@ -236,10 +236,7 @@ async fn two_desktop_connectors_have_separate_routes_and_reopen_the_same_workspa
 #[tokio::test]
 #[ignore = "requires a compatible Codex and a disposable Responses fixture on loopback"]
 async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult {
-    use super::super::{
-        chat::{self, actions, inputs, records, settings},
-        commands::{desktop_conversation, desktop_stop},
-    };
+    use super::super::chat::{self, actions, inputs, records, settings};
     use chapchoo_domain::{ConversationTarget, ConversationText};
     use chapchoo_persistence::AcceptConversationInput;
     use chapchoo_service::AcceptanceTime;
@@ -380,26 +377,29 @@ requires_openai_auth = true
         .collect::<Vec<_>>();
     let result = async {
         if !approvals {
-            use super::super::commands::resume_input;
             let acceptance = inputs::chat_input_acceptance(
                 &host, first.id.clone(), None, first_acceptance.request_id.clone(),
             ).await?.ok_or("Missing accepted input after reopen")?;
             assert_eq!(serde_json::to_value(acceptance)?["id"], first_acceptance.id);
             assert!(!host.has_execution(&first.id).await);
             tokio::try_join!(
-                resume_input(
+                inputs::chat_resume_input(
                     &host,
-                    &first.id,
-                    &first_acceptance.conversation_id,
-                    &first_acceptance.request_id,
-                    &first_acceptance.id,
+                    serde_json::from_value(serde_json::json!({
+                        "agentId": first.id,
+                        "conversationId": first_acceptance.conversation_id,
+                    }))?,
+                    first_acceptance.request_id.clone(),
+                    first_acceptance.id.clone(),
                 ),
-                resume_input(
+                inputs::chat_resume_input(
                     &host,
-                    &second.id,
-                    &second_acceptance.conversation_id,
-                    &second_acceptance.request_id,
-                    &second_acceptance.id,
+                    serde_json::from_value(serde_json::json!({
+                        "agentId": second.id,
+                        "conversationId": second_acceptance.conversation_id,
+                    }))?,
+                    second_acceptance.request_id.clone(),
+                    second_acceptance.id.clone(),
                 )
             )?;
         }
@@ -481,15 +481,19 @@ requires_openai_auth = true
                     .await?;
                 for _ in 0..2 {
                     let observed = serde_json::to_value(
-                        desktop_conversation(&host, agent.id.clone(), None, None).await?,
+                        chat::chat_current(&host, agent.id.clone()).await?,
                     )?;
                     assert_eq!(
-                        observed["id"].as_str(),
+                        observed["capture"]["conversationId"].as_str(),
                         Some(receipt.conversation_id.as_str())
                     );
                     assert_eq!(
-                        observed["approvals"][0]["responderToken"].as_str(),
-                        Some(responder.as_str())
+                        observed["capture"]["native"]["snapshotId"],
+                        target.snapshot.as_str()
+                    );
+                    assert_eq!(
+                        observed["capture"]["native"]["nativeSessionId"],
+                        target.native_session.as_str()
                     );
                     assert_eq!(
                         host.store
@@ -588,15 +592,16 @@ requires_openai_auth = true
             ));
         }
         if let Some((agent, input)) = stop_fixture {
-            let (snapshot, work) = tokio::time::timeout(Duration::from_secs(75), async {
+            let (target, work) = tokio::time::timeout(Duration::from_secs(75), async {
                 loop {
                     let view = serde_json::to_value(
-                        desktop_conversation(&host, agent.id.clone(), None, None).await?,
+                        chat::chat_current(&host, agent.id.clone()).await?,
                     )?;
-                    if let (Some(snapshot), Some(work)) =
-                        (view["snapshot"].as_str(), view["activeWorkId"].as_str())
+                    let capture = &view["capture"];
+                    if let Some(work) = capture["observed"]["workId"].as_str()
+                        && !capture["native"].is_null()
                     {
-                        break Ok::<_, chapchoo::AppError>((snapshot.to_owned(), work.to_owned()));
+                        break Ok::<_, chapchoo::AppError>((capture["native"].clone(), work.to_owned()));
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
@@ -604,10 +609,9 @@ requires_openai_auth = true
             .await??;
             let request = |work_id: &str, request_id: &str| {
                 serde_json::from_value(serde_json::json!({
-                    "agentId": agent.id,
-                    "conversationId": input.conversation_id,
+                    "scope": { "agentId": agent.id, "conversationId": input.conversation_id },
                     "requestId": request_id,
-                    "snapshot": snapshot,
+                    "target": target,
                     "workId": work_id,
                 }))
             };
@@ -616,11 +620,28 @@ requires_openai_auth = true
                 .local_execution_id(&host.owner, &agent.id)
                 .await?;
             assert!(
-                desktop_stop(&host, request("stale-work-fixture", "stale-stop-fixture")?)
+                actions::chat_stop(&host, request("stale-work-fixture", "stale-stop-fixture")?)
                     .await
                     .is_err()
             );
-            desktop_stop(&host, request(&work, "stop-native-fixture")?).await?;
+            actions::chat_stop(&host, request(&work, "stop-native-fixture")?).await?;
+            tokio::time::timeout(Duration::from_secs(12), async {
+                loop {
+                    let result = actions::chat_stop_result(
+                        &host,
+                        serde_json::from_value(serde_json::json!({
+                            "agentId": agent.id,
+                            "conversationId": input.conversation_id,
+                        }))?,
+                        "stop-native-fixture".to_owned(),
+                    ).await?;
+                    match serde_json::to_value(result)?["observation"].as_str() {
+                        Some("published") => break Ok::<_, chapchoo::AppError>(()),
+                        Some("pending") => tokio::time::sleep(Duration::from_millis(125)).await,
+                        _ => break Err("Stop did not publish for the selected work".into()),
+                    }
+                }
+            }).await??;
             assert_eq!(
                 host.store
                     .local_execution_id(&host.owner, &agent.id)

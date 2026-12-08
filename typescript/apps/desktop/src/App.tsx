@@ -14,17 +14,18 @@ import {
   Title,
   UnstyledButton,
 } from "@mantine/core";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { desktop, desktopError } from "./desktop";
 import classes from "./desktop.module.css";
-import type { Agent, CodexSource, InputAttempt } from "./desktop";
+import type { PendingChatSend, UpdateChatSend } from "./AgentChat";
+import type { Agent, CodexSource } from "./desktop";
 import type { ReactElement } from "react";
 
 const AgentCreation = lazy(async () => ({
   default: (await import("./AgentCreation")).AgentCreation,
 }));
-const AgentConversation = lazy(async () => ({
-  default: (await import("./AgentConversation")).AgentConversation,
+const DesktopChat = lazy(async () => ({
+  default: (await import("./AgentChat")).DesktopChat,
 }));
 
 type Selection =
@@ -44,10 +45,12 @@ interface AppViewProps {
   savingSource: boolean;
   creating: boolean;
   error: string | null;
-  inputAttempts: Map<string, InputAttempt>;
+  pendingSend: PendingChatSend | undefined;
+  updateSend: UpdateChatSend;
   toggleSidebar: () => void;
   select: (selection: Selection) => void;
   changeSource: (source: string) => void;
+  observeSource: (source: CodexSource) => void;
   retryStart: () => void;
   openCreation: () => void;
   closeCreation: () => void;
@@ -63,7 +66,20 @@ function useAppContainer(): AppViewProps {
   const [creating, setCreating] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [inputAttempts] = useState(() => new Map<string, InputAttempt>());
+  const [pendingSends, setPendingSends] = useState(
+    () => new Map<string, PendingChatSend>(),
+  );
+  const updateSend: UpdateChatSend = useCallback((agentId, update): void => {
+    setPendingSends((previous) => {
+      const active = previous.get(agentId);
+      const next = update(active);
+      if (active === next) return previous;
+      const pending = new Map(previous);
+      if (next) pending.set(agentId, next);
+      else pending.delete(agentId);
+      return pending;
+    });
+  }, []);
   const selected =
     selection.kind === "agent"
       ? startup.kind === "ready"
@@ -147,10 +163,12 @@ function useAppContainer(): AppViewProps {
     savingSource,
     creating,
     error,
-    inputAttempts,
+    pendingSend: selected ? pendingSends.get(selected.id) : undefined,
+    updateSend,
     toggleSidebar,
     select,
     changeSource,
+    observeSource: setSource,
     retryStart,
     openCreation,
     closeCreation,
@@ -167,16 +185,19 @@ function AppView({
   savingSource,
   creating,
   error,
-  inputAttempts,
+  pendingSend,
+  updateSend,
   toggleSidebar,
   select,
   changeSource,
+  observeSource,
   retryStart,
   openCreation,
   closeCreation,
   saveAgent,
 }: AppViewProps): ReactElement {
   const agents = startup.kind === "ready" ? startup.agents : null;
+  const Content = selected ? "div" : "main";
   return (
     <>
       <FontFaces basePath="" />
@@ -254,7 +275,7 @@ function AppView({
               </UnstyledButton>
             </div>
           </aside>
-          <main className={classes.main}>
+          <Content className={classes.main} data-chat={Boolean(selected)}>
             {agents === null ? (
               <Stack align="start" gap="sm">
                 <Title order={1}>Agents</Title>
@@ -302,10 +323,13 @@ function AppView({
               </Stack>
             ) : selected ? (
               <Suspense fallback={<Text role="status">Opening Agent…</Text>}>
-                <AgentConversation
+                <DesktopChat
                   key={selected.id}
                   agent={selected}
-                  attempts={inputAttempts}
+                  source={source}
+                  onSource={observeSource}
+                  pending={pendingSend}
+                  updateSend={updateSend}
                 />
               </Suspense>
             ) : (
@@ -363,7 +387,7 @@ function AppView({
                 )}
               </Stack>
             )}
-          </main>
+          </Content>
         </div>
         {creating && (
           <Suspense fallback={null}>

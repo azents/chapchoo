@@ -1,5 +1,7 @@
+import { conversationStatus } from "@chapchoo/chat/chatStatus";
 import { computerOperation } from "@chapchoo/web-core/computer-messages";
 import type { ConversationControls } from "./types";
+import type { ChatStatusView } from "@chapchoo/chat/chatStatus";
 import type { ComputerView } from "@chapchoo/web-core/computer";
 import type { ComputerCopy } from "@chapchoo/web-core/computer-messages";
 import type { ConversationActivity } from "@chapchoo/web-core/conversation-activity";
@@ -43,15 +45,6 @@ export function chatThinking({
     ) &&
     (stop === "idle" || stop === "rejected")
   );
-}
-
-export interface ChatStatusView {
-  label: string;
-  refreshing: boolean;
-  working?: true;
-  issue?:
-    | "authenticationRequired"
-    | NonNullable<ConversationHeader["codexLaunchFailure"]>;
 }
 
 /** Retained presentation never restores current power or native effect authority. */
@@ -110,45 +103,17 @@ export function chatStatus({
     read !== "ready" ||
     computer.power === "unknown" ||
     computer.connector !== "connected";
-  if (!refreshing && waitingForInput) {
-    return { label: activityLabel("requiresAction"), refreshing: false };
-  }
-  if (foreground === "working") {
-    if (refreshing || withdrawing || computer.intent !== "running") {
-      return { label: "", refreshing: refreshing && !withdrawing };
-    }
-    return progress
-      ? { label: progressLabel(progress), refreshing: false, working: true }
-      : { label: "", refreshing: true };
-  }
-  if (foreground === "idle") {
-    return { label: "", refreshing };
-  }
-  if (foreground !== "unavailable") {
-    return { label: activityLabel(foreground), refreshing };
-  }
-  if (!stale && read === "ready") {
-    if (activity === "authenticationRequired") {
-      return {
-        label: activityLabel(activity),
-        refreshing: false,
-        issue: "authenticationRequired",
-      };
-    }
-    if (codexLaunchFailure) {
-      return {
-        label: activityLabel("startFailed"),
-        refreshing: false,
-        issue: codexLaunchFailure,
-      };
-    }
-  }
-  if (activity === "starting" || activity === "notStarted") {
-    return {
-      label: activityLabel(activity),
-      refreshing: refreshing || activity === "starting",
-    };
-  }
-  // Other failures belong to the operation that failed, not to the indicator.
-  return { label: "", refreshing: refreshing || activity === "unavailable" };
+  return conversationStatus({
+    activity,
+    foreground,
+    refreshing,
+    showIssue: !stale && read === "ready",
+    codexLaunchFailure,
+    activityLabel,
+    progress,
+    progressLabel,
+    waitingForInput,
+    withdrawing,
+    workingAllowed: computer.intent === "running",
+  });
 }

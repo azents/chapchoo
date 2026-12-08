@@ -192,3 +192,22 @@ pub(in crate::standalone) async fn chat_system_prompt(
         .await?
         .map(InstructionEvidence::from))
 }
+
+pub(in crate::standalone) async fn chat_open_external(
+    _host: &Host,
+    url: String,
+) -> DesktopResult<()> {
+    let url = tauri::Url::parse(&url).map_err(|_| super::DesktopError::InvalidInput)?;
+    if !matches!(url.scheme(), "http" | "https" | "mailto") {
+        return Err(super::DesktopError::InvalidInput);
+    }
+    let status = tokio::process::Command::new("/usr/bin/open")
+        .args(["--", url.as_str()])
+        .status()
+        .await
+        .map_err(|_| super::DesktopError::Unavailable)?;
+    if !status.success() {
+        return Err(super::DesktopError::Unavailable);
+    }
+    Ok(())
+}

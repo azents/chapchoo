@@ -2,7 +2,6 @@ import type { SupplyCopy } from "./supplyCopy";
 import type {
   ConversationHeader,
   HarnessSupplyChoice,
-  SavedHarnessSupply,
 } from "@chapchoo/web-core/conversation-types";
 
 export interface SupplyInput {
@@ -15,14 +14,17 @@ export interface SupplyInput {
     "preparation" | "savedAuthenticationId" | "appliedAuthenticationId"
   >;
 }
+export type SupplyChoice =
+  HarnessSupplyChoice | { type: "existing"; path?: never };
+
 export type SupplyState =
   | { type: "loading" }
   | { type: "error" }
   | {
       type: "ready";
-      saved: SavedHarnessSupply;
-      applied?: HarnessSupplyChoice;
-      draft: HarnessSupplyChoice;
+      saved: { choice: SupplyChoice };
+      applied?: SupplyChoice;
+      draft: SupplyChoice;
       submission: "ready" | "saving" | "saved";
       saveError?: string;
       stale: boolean;
@@ -36,7 +38,7 @@ export interface SupplyProps {
   state: SupplyState;
   onToggle: () => void;
   onMode: (mode: "managed" | "existing") => void;
-  onPath: (path: string) => void;
+  onPath?: (path: string) => void;
   onSave: () => void;
   onRead: () => void;
 }

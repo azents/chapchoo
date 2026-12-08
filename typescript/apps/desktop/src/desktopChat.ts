@@ -371,6 +371,10 @@ interface SendDraft {
   uploadIds?: string[];
 }
 
+type SendResult =
+  | { type: "accepted"; receipt: InputReceipt }
+  | { type: "rejected"; error: string };
+
 interface RetryDraft {
   agentId: string;
   conversationId: string;
@@ -448,6 +452,8 @@ function displayInstant(value: string): number {
 
 export const desktopChat = {
   current,
+  openExternal: (url: string): Promise<void> =>
+    invoke("chat_open_external", { url }),
   messages: (input: {
     agentId: string;
     expectedConversationId?: string | null;
@@ -460,7 +466,7 @@ export const desktopChat = {
     readProjectedRegion(projectionReader, input, "activity"),
   history: (input: ConversationReadInput): Promise<ConversationRegion> =>
     readProjectedRegion(projectionReader, input, "history"),
-  send: (draft: SendDraft): Promise<InputReceipt> =>
+  send: (draft: SendDraft): Promise<SendResult> =>
     invoke("chat_send", { draft }),
   retry: (draft: RetryDraft): Promise<InputReceipt> =>
     invoke("chat_retry_input", { draft }),
@@ -470,19 +476,23 @@ export const desktopChat = {
     inputId: string,
   ): Promise<void> =>
     invoke("chat_delete_input", { scope, requestId, inputId }),
-  acceptance: (input: {
+  acceptance: ({
+    agentId,
+    conversationId,
+    requestId,
+  }: {
     agentId: string;
     conversationId?: string;
     requestId: string;
-  }): Promise<InputReceipt | null> => invoke("chat_input_acceptance", input),
+  }): Promise<InputReceipt | null> =>
+    invoke("chat_input_acceptance", { agentId, conversationId, requestId }),
   resume: (
     agentId: string,
     { id, conversationId, requestId }: InputReceipt,
   ): Promise<void> =>
-    invoke("desktop_resume", {
-      agentId,
+    invoke("chat_resume_input", {
+      scope: { agentId, conversationId },
       inputId: id,
-      conversationId,
       requestId,
     }),
   answer: ({
@@ -542,6 +552,7 @@ export const desktopChat = {
     invoke("chat_model_result", { agentId, requestId }),
   systemPrompt: async (
     agentId: string,
+    conversationId: string,
   ): Promise<InstructionEvidenceView | null> => {
     const value = await invoke<NativePrompt | null>("chat_system_prompt", {
       agentId,
@@ -549,7 +560,7 @@ export const desktopChat = {
     if (!value) {
       return null;
     }
-    if (value.agentId !== agentId) {
+    if (value.agentId !== agentId || value.conversationId !== conversationId) {
       throw new Error("Instruction evidence owner changed");
     }
     return {

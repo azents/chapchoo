@@ -15,9 +15,46 @@ available. This is not evidence that real model credentials work.
 The owner can continue composing and submitting while
 [configuration refresh](agent-instructions.md#common-refresh-and-continuing-input)
 waits for native work to finish. Native-action readiness does not disable server
-input admission. Activity's System prompt link navigates to a separate
-server-rendered page for the latest selected prompt, independently of current
-saved settings and native history. It has no history selection or pagination.
+input admission. Activity opens a separate System prompt panel for the latest
+selected prompt. Its scoped read starts on opening the panel. It has no history
+selection or pagination.
+
+## Standalone Chat
+
+General Web and macOS Standalone use the shared Chat workspace, design-system
+primitives, and transcript and record read controllers. The platform owns its
+surrounding window and navigation. Standalone fills the native content area,
+uses the Mac's locale and system appearance, and presents the local Agent
+instead of account, Team or externally managed Computer settings.
+
+Standalone reads its SQLite installation through Tauri under the local owner.
+The visible document schedules local receipt, Activity and History reads
+without requiring network reachability. A read does not start Codex or resume
+a queued input. When a retained input needs a Connector after reopening,
+**Resume conversation** requests the exact retained input. The app delivers
+explicit Send, Retry, Delete, typed answers and Stop to the same private
+conversation services as the web. Each effect retains its Agent and
+conversation scope, and native answers and Stop use the current session and
+responder or work identity. A lost response uses a scoped receipt or record
+read without replaying the effect.
+
+Activity uses the per-Agent native observation, work summary, recent records,
+and live questions. The local System prompt panel shows the latest scoped
+prepared or supplied prompt. Model and Permissions use the local harness's
+reported capabilities and the same launch and previous-save fences. Codex
+setup shows the installation's saved managed or local runtime choice and
+any applied source, version and authentication evidence. The runtime choice
+applies at the next physical start. Local mode resolves the installed
+executable on the Mac.
+
+The shared attachment composer uses the macOS file chooser and transfers
+bounded pieces into an exact local upload reservation before Send. Saved
+previews remain private to the Agent and retained input or message. Opening
+or saving an original uses the native file action and requires a receipt-owned
+attachment and a qualified workspace file. The exact original can remain
+available after an in-place edit; a different file at the same path cannot
+inherit its authorization. A confirmed missing file and an unavailable
+identity or read have different states.
 
 ## Conversation Work summary
 
@@ -581,6 +618,8 @@ saved. No mutation is automatically replayed.
 - [`Chat server loader`](../../../../typescript/apps/web/src/features/computers/chat/server/loadChat.ts)
 - [`Message read owner`](../../../../typescript/apps/web/src/features/computers/chat/containers/useMessageReader.ts)
 - [`Activity and history read owner`](../../../../typescript/apps/web/src/features/computers/chat/containers/useConversationReader.ts)
-- [`Conversation renderer`](../../../../typescript/apps/web/src/features/computers/chat/components/ConversationBody.tsx)
+- [`Shared Chat workspace`](../../../../typescript/packages/chat/src/components/Chat.tsx)
+- [`Standalone Chat composition`](../../../../typescript/apps/desktop/src/AgentChat.tsx)
+- [`Standalone conversation and file projection`](../../../../typescript/apps/desktop/src/desktopChat.ts)
 - [`Generated-client boundary`](../../../../typescript/packages/web-core/src/conversation.ts)
 - [`Message client boundary`](../../../../typescript/packages/web-core/src/conversation-messages.ts)

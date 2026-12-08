@@ -7,7 +7,7 @@ use super::{
         files::{
             self, FilePreviewScope, OriginalScope, OriginalStatus, UploadDraft, UploadSession,
         },
-        inputs::{self, InputAnchor, InputPage, InputReceipt, InputScope, InputState},
+        inputs::{self, InputAnchor, InputPage, InputReceipt, InputScope, InputState, SendResult},
         records::{
             self, Field, FieldScope, LiveRequest, ReadField, Record, RecordAnchor, RetainedAnswer,
             SourceScope,
@@ -46,13 +46,6 @@ native_commands! {
     desktop_profiles(after: Option<String>) -> Vec<Profile>,
     desktop_create_agent(draft: AgentDraft) -> Agent,
     desktop_codex_source(source: CodexSource) -> (),
-    desktop_conversation(agent_id: String, before: Option<i64>, request_id: Option<String>) -> Option<DesktopConversation>,
-    desktop_read_message(agent_id: String, conversation_id: String, message_id: String, offset: u32) -> MessageChunk,
-    desktop_send(draft: MessageDraft) -> InputAcceptance,
-    desktop_retry(draft: RetryDraft) -> InputAcceptance,
-    desktop_resume(agent_id: String, conversation_id: String, request_id: String, input_id: String) -> (),
-    desktop_stop(draft: StopDraft) -> (),
-    desktop_answer(draft: ApprovalDraft) -> String,
 }
 
 native_commands! {
@@ -87,10 +80,10 @@ native_commands! {
     chat_inputs(scope: InputScope, before: Option<InputAnchor>, known: Vec<String>) -> InputPage,
     chat_read_input(scope: InputScope, request_id: String, offset: u32) -> Chunk,
     chat_delete_input(scope: InputScope, request_id: String, input_id: String) -> (),
-    chat_send(draft: MessageDraft) -> InputReceipt,
     chat_retry_input(draft: RetryDraft) -> InputReceipt,
     chat_input_acceptance(agent_id: String, conversation_id: Option<String>, request_id: String) -> Option<InputReceipt>,
     chat_input_status(scope: MessageScope, request_id: String) -> Option<InputState>,
+    chat_resume_input(scope: MessageScope, request_id: String, input_id: String) -> (),
 }
 
 native_commands! {
@@ -99,6 +92,7 @@ native_commands! {
     chat_save_model(draft: ModelDraft) -> ModelReceipt,
     chat_model_result(agent_id: String, request_id: String) -> Option<ModelReceipt>,
     chat_system_prompt(agent_id: String) -> Option<InstructionEvidence>,
+    chat_open_external(url: String) -> (),
 }
 
 native_commands! {
@@ -110,6 +104,17 @@ native_commands! {
     chat_preview_file(scope: FilePreviewScope) -> tauri::ipc::Response,
     chat_probe_original(scope: OriginalScope) -> OriginalStatus,
     chat_open_original(scope: OriginalScope) -> (),
+}
+
+#[tauri::command]
+pub(super) async fn chat_send(
+    state: State<'_, DesktopState>,
+    draft: MessageDraft,
+) -> DesktopResult<SendResult> {
+    match state.host().await {
+        Ok(host) => inputs::chat_send(&host, draft).await,
+        Err(error) => Ok(SendResult::Rejected { error }),
+    }
 }
 
 #[tauri::command]

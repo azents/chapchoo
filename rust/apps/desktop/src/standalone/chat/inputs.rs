@@ -190,11 +190,24 @@ pub(in crate::standalone) async fn chat_delete_input(
         .await?)
 }
 
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub(in crate::standalone) enum SendResult {
+    Accepted { receipt: InputReceipt },
+    Rejected { error: DesktopError },
+}
+
 pub(in crate::standalone) async fn chat_send(
     host: &Host,
     draft: MessageDraft,
-) -> DesktopResult<InputReceipt> {
-    Ok(submit_text(host, draft).await?.into())
+) -> DesktopResult<SendResult> {
+    match submit_text(host, draft).await {
+        Ok(receipt) => Ok(SendResult::Accepted {
+            receipt: receipt.into(),
+        }),
+        Err(DesktopError::Unavailable) => Err(DesktopError::Unavailable),
+        Err(error) => Ok(SendResult::Rejected { error }),
+    }
 }
 
 pub(in crate::standalone) async fn chat_retry_input(
@@ -310,4 +323,21 @@ pub(in crate::standalone) async fn chat_input_status(
         inserted_native_message_id,
         needs_execution,
     }))
+}
+
+pub(in crate::standalone) async fn chat_resume_input(
+    host: &Host,
+    scope: MessageScope,
+    request_id: String,
+    input_id: String,
+) -> DesktopResult<()> {
+    let agent_id = scope.agent_id.clone();
+    let state = chat_input_status(host, scope, request_id)
+        .await?
+        .filter(|state| state.receipt.id == input_id)
+        .ok_or(DesktopError::NotFound)?;
+    if !state.needs_execution {
+        return Err(DesktopError::Conflict);
+    }
+    host.ensure_execution(&agent_id).await
 }

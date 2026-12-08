@@ -51,62 +51,6 @@ export interface DeviceProgress {
       };
 }
 
-export interface Approval {
-  responderToken: string;
-  title: string;
-  description: string | null;
-  choices: Array<{ id: string; label: string }>;
-}
-
-export interface MessageReceipt {
-  id: string;
-  role: "user" | "agent";
-  order: number;
-}
-
-export interface Conversation {
-  id: string;
-  source: "not_started" | "loading" | "ready";
-  snapshot: string | null;
-  messages: MessageReceipt[];
-  pendingInput:
-    (SubmittedInput & { requestId: string; status: InputStatus }) | null;
-  completedInput: boolean;
-  activity: "idle" | "running" | "requires_action" | null;
-  activeWorkId: string | null;
-  approvals: Approval[];
-}
-
-export interface SubmittedInput {
-  id: string;
-  conversationId: string;
-}
-export interface InputStatus {
-  delivery: "queued" | "delivered" | "failed" | "possible_forwarding";
-  preparationFailure: string | null;
-  needsExecution: boolean;
-}
-
-interface SendDraft {
-  agentId: string;
-  conversationId: string | null;
-  requestId: string;
-  snapshot: string | null;
-  text: string;
-}
-
-interface RetryDraft {
-  agentId: string;
-  conversationId: string;
-  snapshot: string | null;
-  originalInputId: string;
-  originalRequestId: string;
-  requestId: string;
-}
-
-export type InputAttempt =
-  { kind: "send"; draft: SendDraft } | { kind: "retry"; draft: RetryDraft };
-
 async function catalogue<T extends { id: string }>(
   command: string,
 ): Promise<T[]> {
@@ -147,75 +91,9 @@ export const desktop = {
     invoke<Agent>("desktop_create_agent", { draft }),
   codexSource: (source: CodexSource): Promise<void> =>
     invoke<void>("desktop_codex_source", { source }),
-  conversation: (
-    agentId: string,
-    before: number | null = null,
-    requestId: string | null = null,
-  ): Promise<Conversation | null> =>
-    invoke<Conversation | null>("desktop_conversation", {
-      agentId,
-      before,
-      requestId,
-    }),
-  readMessage: async (
-    agentId: string,
-    conversationId: string,
-    messageId: string,
-  ): Promise<string> => {
-    const decoder = new TextDecoder();
-    let body = "";
-    let offset = 0;
-    for (;;) {
-      const chunk: { bytes: number[]; totalBytes: number } = await invoke(
-        "desktop_read_message",
-        {
-          agentId,
-          conversationId,
-          messageId,
-          offset,
-        },
-      );
-      offset += chunk.bytes.length;
-      const more = offset < chunk.totalBytes;
-      body += decoder.decode(Uint8Array.from(chunk.bytes), { stream: more });
-      if (!more) return body;
-      if (chunk.bytes.length === 0) throw new Error("Incomplete message");
-    }
-  },
-  submitInput: (attempt: InputAttempt): Promise<SubmittedInput> =>
-    invoke(attempt.kind === "send" ? "desktop_send" : "desktop_retry", {
-      draft: attempt.draft,
-    }),
-  resumeInput: (
-    agentId: string,
-    input: SubmittedInput & { requestId: string },
-  ): Promise<void> =>
-    invoke("desktop_resume", {
-      agentId,
-      conversationId: input.conversationId,
-      inputId: input.id,
-      requestId: input.requestId,
-    }),
-  stop: (draft: {
-    agentId: string;
-    conversationId: string;
-    snapshot: string;
-    workId: string;
-    requestId: string;
-  }): Promise<void> => invoke("desktop_stop", { draft }),
-  answer: (draft: {
-    agentId: string;
-    conversationId: string;
-    snapshot: string;
-    requestId: string;
-    responderToken: string;
-    optionId: string;
-  }): Promise<string> => invoke("desktop_answer", { draft }),
 };
 
 const errors: Record<string, string> = {
-  stop_rejected: "Codex did not accept Stop for this work.",
-  stop_uncertain: "Chapchoo could not confirm that Codex received Stop.",
   keychain: "Allow Chapchoo to use its key in Keychain, then try again.",
   already_open: "Chapchoo is already open.",
   storage: "Chapchoo could not open its local storage.",
@@ -227,15 +105,11 @@ const errors: Record<string, string> = {
     "Install Codex 0.171.0 with npm install -g @openai/codex@0.171.0, or select Chapchoo-managed Codex in Settings.",
   local_codex_incompatible:
     "Update Local Codex to the supported 0.171.0 release, or select Chapchoo-managed Codex.",
+  input_not_admitted:
+    "The message could not be accepted. Try sending it again.",
   invalid_input: "Check the fields and try again.",
   not_found: "This item is no longer available.",
   conflict: "The saved information changed. Try again.",
-  connection_unavailable: "Codex could not use this model connection.",
-  runtime_preparation:
-    "Codex preparation failed. Check the network and runtime setting before retrying.",
-  native_rejected: "Codex did not accept the setup.",
-  source_unavailable: "The previous Codex conversation is unavailable.",
-  local_codex: "The selected Codex executable is unavailable.",
 };
 export function desktopError(error: unknown): string {
   return (

@@ -49,12 +49,10 @@ enum DesktopError {
     NotFound,
     #[error("The requested operation conflicts with a saved value.")]
     Conflict,
+    #[error("The message could not be accepted. Try sending it again.")]
+    InputNotAdmitted,
     #[error("The requested operation is temporarily unavailable.")]
     Unavailable,
-    #[error("Codex did not accept Stop for this work.")]
-    StopRejected,
-    #[error("Chapchoo could not confirm that Codex received Stop.")]
-    StopUncertain,
 }
 
 impl From<chapchoo_domain::AttachmentLimitExceeded> for DesktopError {
@@ -86,7 +84,8 @@ impl From<ServiceError> for DesktopError {
             chapchoo_service::DomainReason::NotFound => Self::NotFound,
             chapchoo_service::DomainReason::InvalidInput => Self::InvalidInput,
             chapchoo_service::DomainReason::AttachmentLimit(limit) => limit.into(),
-            chapchoo_service::DomainReason::Conflict => Self::Conflict,
+            chapchoo_service::DomainReason::Conflict
+            | chapchoo_service::DomainReason::InvalidTransition => Self::Conflict,
             _ => Self::Unavailable,
         }
     }
@@ -167,13 +166,6 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::desktop_profiles,
             invoke::desktop_create_agent,
             invoke::desktop_codex_source,
-            invoke::desktop_conversation,
-            invoke::desktop_read_message,
-            invoke::desktop_send,
-            invoke::desktop_retry,
-            invoke::desktop_resume,
-            invoke::desktop_stop,
-            invoke::desktop_answer,
             invoke::chat_current,
             invoke::chat_conversation_id,
             invoke::chat_messages,
@@ -196,10 +188,12 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::chat_retry_input,
             invoke::chat_input_acceptance,
             invoke::chat_input_status,
+            invoke::chat_resume_input,
             invoke::chat_model,
             invoke::chat_save_model,
             invoke::chat_model_result,
             invoke::chat_system_prompt,
+            invoke::chat_open_external,
             invoke::chat_begin_upload,
             invoke::chat_upload_piece,
             invoke::chat_finish_upload,

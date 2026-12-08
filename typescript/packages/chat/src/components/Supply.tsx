@@ -1,4 +1,3 @@
-import { sameHarnessSupply } from "@chapchoo/web-core/conversation-supply";
 import { harnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
 import {
   Alert,
@@ -10,12 +9,13 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import type { SupplyProps } from "../supplyTypes";
-import type { HarnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
+import type { SupplyChoice, SupplyProps } from "../supplyTypes";
 import type { ReactElement } from "react";
 
-function choiceLabel(choice: HarnessSupplyChoice, managed: string): string {
-  return choice.type === "managed" ? managed : choice.path;
+function choiceLabel(choice: SupplyChoice, copy: SupplyProps["copy"]): string {
+  return choice.type === "managed"
+    ? copy.managed
+    : (choice.path ?? copy.existing);
 }
 export function Supply({
   opened,
@@ -51,7 +51,12 @@ export function SupplyContent({
   const ready = state.type === "ready" ? state : null;
   const locked = !ready?.writable || ready.submission === "saving";
   const changed =
-    ready?.applied && !sameHarnessSupply(ready.saved.choice, ready.applied);
+    ready?.applied &&
+    (ready.saved.choice.type !== ready.applied.type ||
+      (onPath &&
+        ready.saved.choice.type === "existing" &&
+        ready.applied.type === "existing" &&
+        ready.saved.choice.path !== ready.applied.path));
   return (
     <Stack gap="md" role="region" aria-label={copy.title}>
       {observation?.preparation ? (
@@ -104,7 +109,7 @@ export function SupplyContent({
               {copy.saved}
             </Text>
             <Text style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
-              {choiceLabel(state.saved.choice, copy.managed)}
+              {choiceLabel(state.saved.choice, copy)}
             </Text>
           </section>
           {state.applied ? (
@@ -115,7 +120,7 @@ export function SupplyContent({
               <Text
                 style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
               >
-                {choiceLabel(state.applied, copy.managed)}
+                {choiceLabel(state.applied, copy)}
               </Text>
             </section>
           ) : null}
@@ -136,10 +141,10 @@ export function SupplyContent({
               <Radio value="existing" label={copy.existing} disabled={locked} />
             </Stack>
           </Radio.Group>
-          {state.draft.type === "existing" ? (
+          {state.draft.type === "existing" && onPath ? (
             <TextInput
               label={copy.path}
-              value={state.draft.path}
+              value={state.draft.path ?? ""}
               error={
                 state.draft.path &&
                 !harnessSupplyChoice.safeParse(state.draft).success
