@@ -5,7 +5,7 @@ import {
   chatCopy,
   inputStatus,
   preparationStatus,
-} from "./copy.ts";
+} from "@chapchoo/chat/copy";
 
 void test("startup diagnoses are localized, harness-specific and distinct from actual read errors", () => {
   const cases: [string, string][] = [

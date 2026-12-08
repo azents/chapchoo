@@ -746,9 +746,9 @@ impl Store {
     }
 
     /// Owner projection of the newest connection startup. Absence is not a failure.
-    pub async fn connection_startup(
+    pub async fn connection_startup<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         now: i64,
     ) -> Result<Option<ConnectionStartupObservation>, StoreError> {

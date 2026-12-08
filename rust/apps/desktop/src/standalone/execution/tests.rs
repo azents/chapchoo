@@ -86,6 +86,7 @@ async fn wait_reply(
     host: &Host,
     agent: &AgentSummary,
     conversation: &str,
+    request_id: &str,
     timeout: Duration,
 ) -> TestResult<String> {
     tokio::time::timeout(timeout, async {
@@ -94,6 +95,22 @@ async fn wait_reply(
             conversation_id: conversation,
         };
         loop {
+            if host
+                .input
+                .input(
+                    &host.owner,
+                    &agent.id,
+                    conversation,
+                    request_id,
+                    chapchoo_service::AcceptanceTime::System,
+                )
+                .await?
+                .is_some_and(|input| input.failed)
+            {
+                return Err(
+                    format!("Fixture input for {} could not be delivered", agent.handle).into(),
+                );
+            }
             let messages = host
                 .store
                 .conversation_messages(
@@ -219,7 +236,7 @@ async fn two_desktop_connectors_have_separate_routes_and_reopen_the_same_workspa
 #[tokio::test]
 #[ignore = "requires a compatible Codex and a disposable Responses fixture on loopback"]
 async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult {
-    use super::super::commands::{desktop_answer, desktop_conversation, desktop_stop};
+    use super::super::chat::{self, actions, inputs, records, settings};
     use chapchoo_domain::{ConversationTarget, ConversationText};
     use chapchoo_persistence::AcceptConversationInput;
     use chapchoo_service::AcceptanceTime;
@@ -233,6 +250,7 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
         .try_init();
     let address: std::net::SocketAddr = std::env::var("CHAPCHOO_TEST_MODEL_FIXTURE")?.parse()?;
     let approvals = std::env::var_os("CHAPCHOO_TEST_APPROVALS").is_some();
+    let attachments = std::env::var_os("CHAPCHOO_TEST_ATTACHMENTS").is_some();
     assert!(address.ip().is_loopback());
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("app-data");
@@ -271,6 +289,11 @@ requires_openai_auth = true
             let storage = NativeStorage::open_local_agent(&host.root, &agent.id)?;
             std::fs::write(storage.state().join("config.toml"), &config)?;
         }
+        if attachments {
+            let storage = NativeStorage::open_local_agent(&host.root, &first.id)?;
+            std::fs::write(storage.workspace().join("published.png"), fixture_png())?;
+            std::fs::write(storage.workspace().join("published.txt"), b"original text")?;
+        }
         if approvals && source == StandaloneCodexSource::Managed {
             let storage = NativeStorage::open_local_agent(&host.root, &first.id)?;
             host.preparer
@@ -289,7 +312,11 @@ requires_openai_auth = true
             let request_id = format!("send-{}", agent.handle);
             let instruction = format!("Use the send tool to reply to {}.", agent.handle);
             let host = &host;
+            let attach = attachments && agent.handle == "first-fixture";
             async move {
+                if attach {
+                    return accept_fixture_upload(host, agent_id, request_id, instruction).await;
+                }
                 let draft = AcceptConversationInput {
                     agent_id,
                     conversation_id: None,
@@ -350,21 +377,29 @@ requires_openai_auth = true
         .collect::<Vec<_>>();
     let result = async {
         if !approvals {
-            use super::super::commands::resume_input;
+            let acceptance = inputs::chat_input_acceptance(
+                &host, first.id.clone(), None, first_acceptance.request_id.clone(),
+            ).await?.ok_or("Missing accepted input after reopen")?;
+            assert_eq!(serde_json::to_value(acceptance)?["id"], first_acceptance.id);
+            assert!(!host.has_execution(&first.id).await);
             tokio::try_join!(
-                resume_input(
+                inputs::chat_resume_input(
                     &host,
-                    &first.id,
-                    &first_acceptance.conversation_id,
-                    &first_acceptance.request_id,
-                    &first_acceptance.id,
+                    serde_json::from_value(serde_json::json!({
+                        "agentId": first.id,
+                        "conversationId": first_acceptance.conversation_id,
+                    }))?,
+                    first_acceptance.request_id.clone(),
+                    first_acceptance.id.clone(),
                 ),
-                resume_input(
+                inputs::chat_resume_input(
                     &host,
-                    &second.id,
-                    &second_acceptance.conversation_id,
-                    &second_acceptance.request_id,
-                    &second_acceptance.id,
+                    serde_json::from_value(serde_json::json!({
+                        "agentId": second.id,
+                        "conversationId": second_acceptance.conversation_id,
+                    }))?,
+                    second_acceptance.request_id.clone(),
+                    second_acceptance.id.clone(),
                 )
             )?;
         }
@@ -432,6 +467,7 @@ requires_openai_auth = true
                     &host,
                     &second,
                     &second_acceptance.conversation_id,
+                    &second_acceptance.request_id,
                     Duration::from_secs(45),
                 )
                 .await
@@ -445,15 +481,19 @@ requires_openai_auth = true
                     .await?;
                 for _ in 0..2 {
                     let observed = serde_json::to_value(
-                        desktop_conversation(&host, agent.id.clone(), None, None).await?,
+                        chat::chat_current(&host, agent.id.clone()).await?,
                     )?;
                     assert_eq!(
-                        observed["id"].as_str(),
+                        observed["capture"]["conversationId"].as_str(),
                         Some(receipt.conversation_id.as_str())
                     );
                     assert_eq!(
-                        observed["approvals"][0]["responderToken"].as_str(),
-                        Some(responder.as_str())
+                        observed["capture"]["native"]["snapshotId"],
+                        target.snapshot.as_str()
+                    );
+                    assert_eq!(
+                        observed["capture"]["native"]["nativeSessionId"],
+                        target.native_session.as_str()
                     );
                     assert_eq!(
                         host.store
@@ -462,20 +502,27 @@ requires_openai_auth = true
                         execution
                     );
                 }
+                let scope = serde_json::json!({ "agentId": agent.id, "conversationId": receipt.conversation_id });
+                let native_target = serde_json::json!({ "snapshotId": target.snapshot.as_str(), "nativeSessionId": target.native_session.as_str() });
+                let live = records::chat_live_requests(&host, agent.id.clone(), receipt.conversation_id.clone(), serde_json::from_value(native_target.clone())?).await?;
+                assert_eq!(serde_json::to_value(live)?[0]["responderToken"], responder);
+                let request_id = format!("approval-{}", agent.handle);
                 let answer = serde_json::from_value(serde_json::json!({
-                    "agentId": agent.id,
-                    "conversationId": receipt.conversation_id,
-                    "requestId": format!("approval-{}", agent.handle),
-                    "snapshot": target.snapshot.as_str(),
+                    "scope": scope,
+                    "target": native_target,
+                    "requestId": request_id,
                     "responderToken": responder,
-                    "optionId": "approve-once",
+                    "answer": { "type": "permission", "optionId": "approve-once" },
                 }))?;
-                assert!(!desktop_answer(&host, answer).await?.is_empty());
+                let accepted = serde_json::to_value(actions::chat_answer(&host, answer).await?)?;
+                let recovered = serde_json::to_value(actions::chat_answer_result(&host, serde_json::from_value(scope)?, request_id).await?)?;
+                assert_eq!(accepted["id"], recovered["id"]);
             }
             let body = wait_reply(
                 &host,
                 agent,
                 &receipt.conversation_id,
+                &receipt.request_id,
                 Duration::from_secs(150),
             )
             .await?;
@@ -489,6 +536,36 @@ requires_openai_auth = true
                 .source
                 .snapshot()
                 .ok_or("Missing delivered snapshot")?;
+            let header = serde_json::to_value(chat::chat_current(&host, agent.id.clone()).await?)?;
+            assert_eq!(header["capture"]["conversationId"], recorded.id);
+            assert_eq!(header["capture"]["snapshotId"], snapshot.as_str());
+            let profile = serde_json::to_value(settings::chat_system_prompt(&host, agent.id.clone()).await?)?;
+            assert_eq!(profile["agentId"], agent.id);
+            let recovered = inputs::chat_input_acceptance(
+                &host, agent.id.clone(), Some(recorded.id.clone()), receipt.request_id.clone(),
+            ).await?.ok_or("Missing input receipt after dispatch")?;
+            assert_eq!(serde_json::to_value(recovered)?["id"], receipt.id);
+            let messages = chat::chat_messages(&host, serde_json::from_value(serde_json::json!({
+                "agentId": agent.id,
+                "conversationId": recorded.id,
+            }))?, serde_json::from_value(serde_json::json!({ "type": "latest" }))?).await?;
+            let page = serde_json::to_value(messages)?;
+            assert!(page["through"].is_string());
+            if attachments && agent.id == first.id {
+                let status = inputs::chat_input_status(
+                    &host,
+                    serde_json::from_value(serde_json::json!({ "agentId": agent.id, "conversationId": recorded.id }))?,
+                    receipt.request_id.clone(),
+                ).await?;
+                assert_eq!(serde_json::to_value(status)?["observation"], "inserted");
+                fixture_file_scopes(&host, &page, &agent.id, &second.id, &recorded.id).await?;
+            }
+            assert!(page["messages"].as_array().is_some_and(|items| items.iter().any(|value| value["role"] == "agent" && value["order"].is_string())));
+            let crossed = chat::chat_messages(&host, serde_json::from_value(serde_json::json!({
+                "agentId": if agent.id == first.id { &second.id } else { &first.id },
+                "conversationId": recorded.id,
+            }))?, serde_json::from_value(serde_json::json!({ "type": "latest" }))?).await;
+            assert!(matches!(crossed, Err(DesktopError::NotFound)));
             assert!(
                 host.store
                     .local_conversation_input_completed(
@@ -515,15 +592,16 @@ requires_openai_auth = true
             ));
         }
         if let Some((agent, input)) = stop_fixture {
-            let (snapshot, work) = tokio::time::timeout(Duration::from_secs(75), async {
+            let (target, work) = tokio::time::timeout(Duration::from_secs(75), async {
                 loop {
                     let view = serde_json::to_value(
-                        desktop_conversation(&host, agent.id.clone(), None, None).await?,
+                        chat::chat_current(&host, agent.id.clone()).await?,
                     )?;
-                    if let (Some(snapshot), Some(work)) =
-                        (view["snapshot"].as_str(), view["activeWorkId"].as_str())
+                    let capture = &view["capture"];
+                    if let Some(work) = capture["observed"]["workId"].as_str()
+                        && !capture["native"].is_null()
                     {
-                        break Ok::<_, chapchoo::AppError>((snapshot.to_owned(), work.to_owned()));
+                        break Ok::<_, chapchoo::AppError>((capture["native"].clone(), work.to_owned()));
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
@@ -531,10 +609,9 @@ requires_openai_auth = true
             .await??;
             let request = |work_id: &str, request_id: &str| {
                 serde_json::from_value(serde_json::json!({
-                    "agentId": agent.id,
-                    "conversationId": input.conversation_id,
+                    "scope": { "agentId": agent.id, "conversationId": input.conversation_id },
                     "requestId": request_id,
-                    "snapshot": snapshot,
+                    "target": target,
                     "workId": work_id,
                 }))
             };
@@ -543,11 +620,28 @@ requires_openai_auth = true
                 .local_execution_id(&host.owner, &agent.id)
                 .await?;
             assert!(
-                desktop_stop(&host, request("stale-work-fixture", "stale-stop-fixture")?)
+                actions::chat_stop(&host, request("stale-work-fixture", "stale-stop-fixture")?)
                     .await
                     .is_err()
             );
-            desktop_stop(&host, request(&work, "stop-native-fixture")?).await?;
+            actions::chat_stop(&host, request(&work, "stop-native-fixture")?).await?;
+            tokio::time::timeout(Duration::from_secs(12), async {
+                loop {
+                    let result = actions::chat_stop_result(
+                        &host,
+                        serde_json::from_value(serde_json::json!({
+                            "agentId": agent.id,
+                            "conversationId": input.conversation_id,
+                        }))?,
+                        "stop-native-fixture".to_owned(),
+                    ).await?;
+                    match serde_json::to_value(result)?["observation"].as_str() {
+                        Some("published") => break Ok::<_, chapchoo::AppError>(()),
+                        Some("pending") => tokio::time::sleep(Duration::from_millis(125)).await,
+                        _ => break Err("Stop did not publish for the selected work".into()),
+                    }
+                }
+            }).await??;
             assert_eq!(
                 host.store
                     .local_execution_id(&host.owner, &agent.id)
@@ -569,5 +663,283 @@ requires_openai_auth = true
             None
         );
     }
+    if attachments {
+        drop(host);
+        let reopened = Host::open_installation(installation(&root).await?).await?;
+        let result =
+            fixture_reopened_file(&reopened, &first.id, &first_acceptance.conversation_id).await;
+        reopened.shutdown().await;
+        result?;
+    }
+    Ok(())
+}
+
+fn fixture_png() -> &'static [u8] {
+    // 1x1 RGBA, with verified PNG chunks.
+    &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
+        0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240,
+        31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ]
+}
+
+async fn accept_fixture_upload(
+    host: &Host,
+    agent_id: String,
+    request_id: String,
+    instruction: String,
+) -> TestResult<chapchoo_service::ConversationInputAcceptance> {
+    use super::super::chat::files;
+    use chapchoo_domain::{ConversationTarget, ConversationText};
+    use chapchoo_persistence::AcceptConversationInput;
+    use serde_json::{from_value, json, to_value};
+    let begin = |name: &str, bytes: usize| {
+        from_value(json!({
+            "agentId": agent_id, "displayName": name, "sizeBytes": bytes,
+        }))
+    };
+    let png = fixture_png();
+    let interrupted =
+        to_value(files::chat_begin_upload(host, begin("interrupted.png", png.len())?).await?)?;
+    let interrupted = interrupted["transferId"]
+        .as_str()
+        .ok_or("Missing upload ID")?;
+    assert!(
+        files::chat_upload_piece(host, interrupted.into(), 1, png[..1].into())
+            .await
+            .is_err()
+    );
+    files::chat_upload_piece(host, interrupted.into(), 0, png[..1].into()).await?;
+    files::chat_cancel_upload(host, interrupted.into()).await?;
+    assert!(
+        files::chat_finish_upload(host, interrupted.into())
+            .await
+            .is_err()
+    );
+
+    let upload =
+        to_value(files::chat_begin_upload(host, begin("uploaded.png", png.len())?).await?)?;
+    let transfer = upload["transferId"].as_str().ok_or("Missing upload ID")?;
+    for (index, piece) in png.chunks(32).enumerate() {
+        files::chat_upload_piece(
+            host,
+            transfer.into(),
+            u64::try_from(index * 32)?,
+            piece.into(),
+        )
+        .await?;
+    }
+    let upload_id = files::chat_finish_upload(host, transfer.into()).await?;
+    let conversation_id = upload["conversationId"]
+        .as_str()
+        .ok_or("Missing conversation ID")?;
+    let file_store = host
+        .attachments
+        .as_ref()
+        .ok_or("Missing test attachment store")?
+        .bytes();
+    let chapchoo_service::AttachmentByteStore::Filesystem(storage) = file_store else {
+        return Err("Expected filesystem attachment store".into());
+    };
+    let scope = chapchoo_persistence::ChatUploadScope {
+        agent_id: &agent_id,
+        conversation_id,
+    };
+    for data in [b"".as_slice(), png] {
+        let (confirmation, confirmed) = tokio::sync::oneshot::channel();
+        drop(confirmation);
+        let cancelled = storage
+            .upload_local_confirmed(
+                &host.owner,
+                &scope,
+                "cancelled.png",
+                u64::try_from(data.len())?,
+                data,
+                confirmed,
+            )
+            .await;
+        assert!(matches!(
+            cancelled,
+            Err(chapchoo_service::FilesystemUploadError::Cancelled)
+        ));
+    }
+    let failed = to_value(files::chat_begin_upload(host, begin("invalid.png", 8)?).await?)?;
+    let transfer = failed["transferId"]
+        .as_str()
+        .ok_or("Missing failed transfer ID")?;
+    files::chat_upload_piece(host, transfer.into(), 0, png[..8].into()).await?;
+    assert!(
+        files::chat_finish_upload(host, transfer.into())
+            .await
+            .is_err()
+    );
+
+    let draft = AcceptConversationInput {
+        agent_id,
+        conversation_id: Some(conversation_id.into()),
+        request_id,
+        target: ConversationTarget::NotStarted,
+        text: ConversationText::parse(instruction)?,
+    };
+    let accepted = host
+        .store
+        .admit_local_input_with_uploads(&host.owner, &draft, &[upload_id], now()?)
+        .await?;
+    Ok((&accepted.into_receipt()).into())
+}
+
+async fn fixture_file_scopes(
+    host: &Host,
+    page: &serde_json::Value,
+    agent: &str,
+    other: &str,
+    conversation: &str,
+) -> TestResult {
+    use super::super::chat::files;
+    use serde_json::{Value, from_value, json, to_value};
+    use tauri::ipc::{InvokeResponseBody, IpcResponse};
+    let messages = page["messages"]
+        .as_array()
+        .ok_or("Missing conversation messages")?;
+    let user = messages
+        .iter()
+        .find(|message| message["role"] == "user")
+        .ok_or("Missing user message")?;
+    let reply = messages
+        .iter()
+        .find(|message| message["role"] == "agent")
+        .ok_or("Missing reply")?;
+    let preview = |agent: &str, message: &Value| {
+        from_value(json!({
+            "conversation": { "agentId": agent, "conversationId": conversation },
+            "messageId": message["id"],
+            "attachmentId": message["attachments"][0]["id"],
+        }))
+    };
+    let original = |agent: &str, message: &Value, file: usize| {
+        from_value(json!({
+            "conversation": { "agentId": agent, "conversationId": conversation },
+            "messageId": message["id"],
+            "attachmentId": message["attachments"][file]["id"],
+        }))
+    };
+    assert_eq!(user["attachments"][0]["displayName"], "uploaded.png");
+    assert_eq!(reply["attachments"][0]["displayName"], "published.png");
+    assert_eq!(reply["attachments"][1]["displayName"], "published.txt");
+    for message in [user, reply] {
+        assert_eq!(message["attachments"][0]["hasSavedPreview"], true);
+        let response = files::chat_preview_file(host, preview(agent, message)?)
+            .await?
+            .body()?;
+        assert!(
+            matches!(response, InvokeResponseBody::Raw(bytes) if bytes.starts_with(b"\x89PNG"))
+        );
+        assert!(
+            files::chat_preview_file(host, preview(other, message)?)
+                .await
+                .is_err()
+        );
+    }
+    let probe = |scope| async {
+        Ok::<_, chapchoo::AppError>(to_value(files::chat_probe_original(host, scope).await?)?)
+    };
+    assert_eq!(probe(original(agent, user, 0)?).await?["state"], "image");
+    assert_eq!(probe(original(other, reply, 0)?).await?["state"], "missing");
+    assert_eq!(probe(original(agent, reply, 0)?).await?["state"], "image");
+    assert_eq!(probe(original(agent, reply, 1)?).await?["state"], "file");
+
+    let workspace = NativeStorage::open_local_agent(&host.root, agent)?.workspace();
+    let path = workspace.join("published.txt");
+    std::fs::write(&path, b"edited in place")?;
+    assert_eq!(probe(original(agent, reply, 1)?).await?["state"], "file");
+    let retired = workspace.join("renamed.txt");
+    std::fs::rename(&path, &retired)?;
+    assert_eq!(probe(original(agent, reply, 1)?).await?["state"], "missing");
+    std::os::unix::fs::symlink(&retired, &path)?;
+    assert_ne!(probe(original(agent, reply, 1)?).await?["state"], "file");
+    std::fs::remove_file(&path)?;
+    std::fs::write(&path, b"edited in place")?;
+    assert_eq!(probe(original(agent, reply, 1)?).await?["state"], "missing");
+    Ok(())
+}
+
+async fn fixture_reopened_file(host: &Host, agent: &str, conversation: &str) -> TestResult {
+    use super::super::chat::files;
+    use chapchoo_persistence::{ChatOriginalScope, ChatPreviewScope};
+    use serde_json::{from_value, json, to_value};
+    let scope = || ConversationMessageScope {
+        agent_id: agent,
+        conversation_id: conversation,
+    };
+    let page = host
+        .store
+        .conversation_messages(
+            &host.owner,
+            &scope(),
+            ConversationMessageWindow::Latest,
+            25,
+            now()?,
+        )
+        .await?;
+    let message = page
+        .messages
+        .iter()
+        .find(|message| message.receipt.role == ConversationMessageRole::Agent)
+        .ok_or("Missing saved Agent reply after reopening")?;
+    let attachment = message
+        .attachments
+        .first()
+        .ok_or("Missing saved attachment after reopening")?;
+    let request = json!({
+        "conversation": { "agentId": agent, "conversationId": conversation },
+        "messageId": message.receipt.id,
+        "attachmentId": attachment.id,
+    });
+    let original = host
+        .store
+        .chat_original(
+            &host.owner,
+            &ChatOriginalScope {
+                conversation: scope(),
+                message_id: &message.receipt.id,
+                attachment_id: &attachment.id,
+            },
+        )
+        .await?;
+    let identity = &host
+        .attachments
+        .as_ref()
+        .ok_or("Missing reopened attachment storage")?
+        .identity;
+    let file = identity.open_original(&host.root, agent, &original)?;
+    assert_eq!(file.read_chunk(0, fixture_png().len())?, fixture_png());
+    files::chat_preview_file(host, from_value(request.clone())?).await?;
+    let stored = host
+        .store
+        .local_chat_preview(
+            &host.owner,
+            &ChatPreviewScope {
+                conversation: scope(),
+                message_id: Some(&message.receipt.id),
+                input_id: None,
+                attachment_id: &attachment.id,
+            },
+        )
+        .await?;
+    std::fs::remove_file(
+        host.root
+            .join("chat-attachments")
+            .join("previews")
+            .join(stored.object_key),
+    )?;
+    assert!(matches!(
+        files::chat_preview_file(host, from_value(request.clone())?).await,
+        Err(DesktopError::NotFound)
+    ));
+    assert_eq!(
+        to_value(files::chat_probe_original(host, from_value(request)?).await?)?["state"],
+        "image"
+    );
+    assert!(!host.has_execution(agent).await);
     Ok(())
 }

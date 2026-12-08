@@ -10,6 +10,8 @@ import {
 } from "./chatContainerFixture";
 import type { Route } from "@playwright/test";
 
+test.use({ timezoneId: containerUser.display.timeZone });
+
 for (const first of [false, true]) {
   test(`Chat selects files, uploads once in order, and recovers the ${first ? "first" : "existing"} conversation Send`, async ({
     page,

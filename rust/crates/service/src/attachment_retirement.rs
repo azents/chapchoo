@@ -85,13 +85,15 @@ impl AttachmentRetirementWorker {
                 } else {
                     Some(0)
                 };
-                let expired_settled_uploads = if matches!(&bytes, AttachmentByteStore::S3(_)) {
-                    metadata
+                let expired_settled_uploads = match &bytes {
+                    AttachmentByteStore::S3(_) => metadata
                         .expire_settled_unfinished_s3_uploads(BATCH)
                         .await
-                        .ok()
-                } else {
-                    Some(0)
+                        .ok(),
+                    AttachmentByteStore::Filesystem(_) => metadata
+                        .expire_unfinished_filesystem_uploads(BATCH)
+                        .await
+                        .ok(),
                 };
                 let expired_uploads = metadata.expire_completed_chat_uploads(BATCH).await.ok();
                 let expired_failed_objects =

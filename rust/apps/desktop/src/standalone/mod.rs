@@ -1,3 +1,4 @@
+mod chat;
 mod commands;
 mod execution;
 mod installation;
@@ -36,18 +37,33 @@ enum DesktopError {
     LocalCodexMissing,
     #[error("Update local Codex to a supported version, or select Chapchoo-managed Codex.")]
     LocalCodexIncompatible,
+    #[error("The attachment exceeds the per-file limit.")]
+    AttachmentFileBytes,
+    #[error("The attachments exceed the per-message byte limit.")]
+    AttachmentMessageBytes,
+    #[error("The message exceeds the attachment count limit.")]
+    AttachmentCount,
     #[error("The supplied fields are invalid.")]
     InvalidInput,
     #[error("This item is no longer available.")]
     NotFound,
     #[error("The requested operation conflicts with a saved value.")]
     Conflict,
+    #[error("The message could not be accepted. Try sending it again.")]
+    InputNotAdmitted,
     #[error("The requested operation is temporarily unavailable.")]
     Unavailable,
-    #[error("Codex did not accept Stop for this work.")]
-    StopRejected,
-    #[error("Chapchoo could not confirm that Codex received Stop.")]
-    StopUncertain,
+}
+
+impl From<chapchoo_domain::AttachmentLimitExceeded> for DesktopError {
+    fn from(limit: chapchoo_domain::AttachmentLimitExceeded) -> Self {
+        use chapchoo_domain::AttachmentLimitExceeded as Limit;
+        match limit {
+            Limit::FileBytes => Self::AttachmentFileBytes,
+            Limit::MessageBytes => Self::AttachmentMessageBytes,
+            Limit::Count => Self::AttachmentCount,
+        }
+    }
 }
 
 impl From<StoreError> for DesktopError {
@@ -55,6 +71,7 @@ impl From<StoreError> for DesktopError {
         match error {
             StoreError::NotFound => Self::NotFound,
             StoreError::InvalidInput => Self::InvalidInput,
+            StoreError::AttachmentLimit(limit) => limit.into(),
             StoreError::Conflict | StoreError::HandleConflict => Self::Conflict,
             _ => Self::Unavailable,
         }
@@ -66,7 +83,9 @@ impl From<ServiceError> for DesktopError {
         match error.reason() {
             chapchoo_service::DomainReason::NotFound => Self::NotFound,
             chapchoo_service::DomainReason::InvalidInput => Self::InvalidInput,
-            chapchoo_service::DomainReason::Conflict => Self::Conflict,
+            chapchoo_service::DomainReason::AttachmentLimit(limit) => limit.into(),
+            chapchoo_service::DomainReason::Conflict
+            | chapchoo_service::DomainReason::InvalidTransition => Self::Conflict,
             _ => Self::Unavailable,
         }
     }
@@ -147,13 +166,42 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::desktop_profiles,
             invoke::desktop_create_agent,
             invoke::desktop_codex_source,
-            invoke::desktop_conversation,
-            invoke::desktop_read_message,
-            invoke::desktop_send,
-            invoke::desktop_retry,
-            invoke::desktop_resume,
-            invoke::desktop_stop,
-            invoke::desktop_answer,
+            invoke::chat_current,
+            invoke::chat_conversation_id,
+            invoke::chat_messages,
+            invoke::chat_read_message,
+            invoke::chat_records,
+            invoke::chat_latest_plan,
+            invoke::chat_fields,
+            invoke::chat_read_field,
+            invoke::chat_live_requests,
+            invoke::chat_historical_answer,
+            invoke::chat_answer,
+            invoke::chat_answer_result,
+            invoke::chat_read_answer,
+            invoke::chat_stop,
+            invoke::chat_stop_result,
+            invoke::chat_inputs,
+            invoke::chat_read_input,
+            invoke::chat_delete_input,
+            invoke::chat_send,
+            invoke::chat_retry_input,
+            invoke::chat_input_acceptance,
+            invoke::chat_input_status,
+            invoke::chat_resume_input,
+            invoke::chat_model,
+            invoke::chat_save_model,
+            invoke::chat_model_result,
+            invoke::chat_system_prompt,
+            invoke::chat_open_external,
+            invoke::chat_begin_upload,
+            invoke::chat_upload_piece,
+            invoke::chat_finish_upload,
+            invoke::chat_cancel_upload,
+            invoke::chat_preview_file,
+            invoke::chat_probe_original,
+            invoke::chat_open_original,
+            invoke::chat_save_original,
         ])
         .build(tauri::generate_context!())?;
     app.run(|app, event| {

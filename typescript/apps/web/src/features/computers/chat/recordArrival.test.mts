@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasMessageArrival } from "./recordArrival.ts";
+import { hasMessageArrival } from "@chapchoo/chat/recordArrival";
 
 void test("new-record notification excludes prepends, updates, removal and source replacement", () => {
   const previous = {

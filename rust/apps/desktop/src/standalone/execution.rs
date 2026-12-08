@@ -1,5 +1,8 @@
 use super::{
-    DesktopError, DesktopResult, installation::Installation, now, prepare_workspace,
+    DesktopError, DesktopResult,
+    chat::files::{self, LocalChatFiles},
+    installation::Installation,
+    now, prepare_workspace,
     retirement::boot_identity,
 };
 use chapchoo_crypto::BearerSecret;
@@ -12,7 +15,8 @@ use chapchoo_rpc::{
     reconcile_connection_startups,
 };
 use chapchoo_service::{
-    AuthenticationService, ComputersService, ConversationAnswerService, ConversationInputService,
+    AttachmentRetirementWorker, AttachmentRetryVerifier, AuthenticationService, ComputersService,
+    ConnectorAttachmentData, ConversationAnswerService, ConversationInputService,
     ConversationService, ConversationStopService, ConversationToolBackend,
     ExecutionAuthenticationService, ServerTools,
 };
@@ -40,6 +44,8 @@ pub(super) struct Host {
     pub device: AuthenticationService,
     pub input: ConversationInputService,
     pub answers: ConversationAnswerService,
+    pub answer_readers: tokio::sync::Semaphore,
+    pub attachments: Option<LocalChatFiles>,
     pub stops: ConversationStopService,
     pub conversation: Arc<ConversationService>,
     preparer: Arc<MacCodexPreparer>,
@@ -117,39 +123,89 @@ impl Host {
             client,
             16,
         )?);
-        let capture = ConversationCaptureServices::new(
+        let attachments = tokio::task::spawn_blocking({
+            let root = root.clone();
+            let store = store.clone();
+            move || LocalChatFiles::open(store, &root)
+        })
+        .await
+        .map_err(|_| DesktopError::Unavailable)?
+        .ok();
+        let mut capture = ConversationCaptureServices::new(
             conversation.clone(),
             admission.clone(),
             credentials.clone(),
         );
-        let server_tools = ServerToolServices::new(
-            ServerTools::new(Arc::new(ConversationToolBackend::new(conversation.clone()))),
-            admission.clone(),
-        );
-        let processor = Arc::new(ConversationControlProcessor::new(
+        let mut tool_owner =
+            ServerTools::new(Arc::new(ConversationToolBackend::new(conversation.clone())));
+        let mut processor = ConversationControlProcessor::new(
             computers.clone(),
             conversation.clone(),
             delivery.clone(),
             admission.clone(),
-        ));
-        let input = ConversationInputService::new(store.clone(), processor.clone(), 32)?;
+        );
+        if let Some(files) = &attachments {
+            let data = ConnectorAttachmentData::new(
+                store.clone(),
+                files.bytes(),
+                files::CAPACITY,
+                files::DEADLINE,
+            )
+            .ok_or(DesktopError::Unavailable)?;
+            capture = capture.with_attachment_data(data).with_attachment_pickup();
+            tool_owner =
+                tool_owner.with_attachment_publication(files.bytes(), files::PREVIEW_BYTES);
+            processor = processor
+                .with_attachment_staging(|_, _| true)
+                .with_attachment_forwarding(|_, _| true);
+        }
+        let server_tools = ServerToolServices::new(tool_owner, admission.clone());
+        let (server_tools, attachment_previews) = if attachments.is_some() {
+            let (tools, preview) = server_tools.with_attachment_ingress();
+            (tools, Some(preview.server()))
+        } else {
+            (server_tools, None)
+        };
+        let processor = Arc::new(processor);
+        let mut input = ConversationInputService::new(store.clone(), processor.clone(), 32)?;
+        if let Some(files) = &attachments {
+            let verifier =
+                AttachmentRetryVerifier::new(files.bytes(), files::CAPACITY, files::DEADLINE)
+                    .ok_or(DesktopError::Unavailable)?;
+            input = input.with_attachment_retry(verifier);
+        }
         let answers = ConversationAnswerService::new(conversation.clone(), processor.clone())?;
         let stops = ConversationStopService::new(store.clone(), processor)?;
         let (control, tools, incoming) = memory_transport_pair();
         let stop = CancellationToken::new();
         let (startup_stop, startup_rx) = watch::channel(false);
         let mut workers = Vec::new();
+        if let Some(files) = &attachments {
+            let mut retire = AttachmentRetirementWorker::start(files.bytes())?;
+            let stop = stop.clone();
+            workers.push(tokio::spawn(async move {
+                stop.cancelled().await;
+                if retire.finish().await.is_err() {
+                    tracing::warn!("Desktop attachment retirement drain was incomplete");
+                }
+            }));
+        }
 
         let server_stop = stop.clone();
         let serving = admission.clone();
         let connector = streams.connector_server();
         let tool_server = server_tools.server();
+        let attachment_transfer = capture.attachment_transfer_server();
+        let attachment_pickup = capture.attachment_pickup_server();
         workers.push(tokio::spawn(async move {
             let result = Server::builder()
                 .add_service(auth.connector_server())
                 .add_service(connector)
                 .add_service(capture.server())
                 .add_service(tool_server)
+                .add_optional_service(attachment_transfer)
+                .add_optional_service(attachment_pickup)
+                .add_optional_service(attachment_previews)
                 .serve_with_incoming_shutdown(incoming, server_stop.cancelled_owned())
                 .await;
             serving.store(false, Ordering::Release);
@@ -195,6 +251,8 @@ impl Host {
             device,
             input,
             answers,
+            answer_readers: tokio::sync::Semaphore::new(1),
+            attachments,
             stops,
             conversation,
             preparer,
@@ -311,8 +369,14 @@ impl Host {
             session.id,
             session.initial_key,
             stop.clone(),
-            storage,
-            native,
+            chapchoo::connector::StandaloneConnector {
+                storage,
+                native,
+                attachments: self
+                    .attachments
+                    .as_ref()
+                    .map(|files| files.identity.clone()),
+            },
         ));
         *execution = Some(Execution {
             id: session.execution_id,
@@ -325,6 +389,9 @@ impl Host {
     pub async fn shutdown(&self) {
         self.admission.store(false, Ordering::Release);
         let _ = self.startup_stop.send(true);
+        if let Some(files) = &self.attachments {
+            files.close().await;
+        }
         self.input.close();
         self.answers.close();
         self.stops.close();
@@ -512,7 +579,7 @@ fn existing_codex() -> Result<ExistingCodexPath, chapchoo_harness::Error> {
     Err(chapchoo_harness::Error::CodexExecutableMissing)
 }
 
-fn request_id() -> DesktopResult<String> {
+pub(super) fn request_id() -> DesktopResult<String> {
     Ok(BearerSecret::generate()
         .map_err(|_| DesktopError::Runtime)?
         .expose()

@@ -4,6 +4,7 @@ const { zstdDecompressSync } = require("node:zlib");
 
 const labels = ["first-fixture", "second-fixture"];
 const approvals = process.argv.includes("--approval");
+const files = process.argv.includes("--attachments");
 if (approvals) labels.push("stop-fixture");
 const firstRequests = new Map();
 
@@ -48,7 +49,13 @@ function reply(response, label, model, stage, tools) {
             sandbox_permissions: "require_escalated",
             justification: "Confirm the desktop's native approval path.",
           }
-        : { action: "finish", message: `Hello from ${label}` },
+        : {
+            action: "finish",
+            message: `Hello from ${label}`,
+            ...(files && label === "first-fixture"
+              ? { files: ["published.png", "published.txt"] }
+              : {}),
+          },
     );
     const token = shell ? "shell" : "send";
     const item = {

@@ -1,7 +1,7 @@
+import { Supply } from "@chapchoo/chat/components/Supply";
+import { supplyCopy } from "@chapchoo/chat/supplyCopy";
 import { useState } from "react";
-import { supplyCopy } from "../supplyCopy";
-import { Supply } from "./Supply";
-import type { SupplyProps } from "../supplyTypes";
+import type { SupplyProps } from "@chapchoo/chat/supplyTypes";
 import type { HarnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";

@@ -25,11 +25,17 @@ a later saved change never authorizes borrowing an older Ready bundle.
 
 ## Private admission and saved supply
 
-Owner reads/mutations authenticate the current account session, require the
+Hosted owner reads and mutations authenticate the current account session, require the
 individual Agent owner and current Team membership, then lock/revalidate the
 Computer context. Team management or installation administration alone does not
 grant access to another owner's Agent. User, Team and Computer admission remains
 inside the completed database operation, including lock-wait revalidation.
+
+Standalone uses the installation's local owner with the same private
+conversation service projections. Local admission checks the Agent against
+the enrolled installation and its exact Connector for native operations.
+The installation owns the Codex source setting. Changing it preserves the
+running process's applied observation and affects a later native start.
 
 An absent supply row reads as managed preparation without writing a new owner
 choice. Explicit existing mode retains an absolute executable path; syntax is not

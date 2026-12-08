@@ -1,3 +1,15 @@
+import { ConversationHistory } from "@chapchoo/chat/components/ConversationHistory";
+import { InstructionEvidenceContent } from "@chapchoo/chat/components/InstructionEvidence";
+import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
+import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
+import {
+  activityStatus,
+  chatCopy,
+  chatProgressStatus,
+} from "@chapchoo/chat/copy";
+import { instructionEvidenceCopy } from "@chapchoo/chat/instructionEvidenceCopy";
+import { modelSelectionCopy } from "@chapchoo/chat/modelSelectionCopy";
+import { supplyCopy } from "@chapchoo/chat/supplyCopy";
 import { computerCopy } from "@chapchoo/web-core/computer-messages";
 import { conversationActivity } from "@chapchoo/web-core/conversation-activity";
 import { useState } from "react";
@@ -9,23 +21,15 @@ import { computerDetailCopy } from "../../detailCopy";
 import { chatStatus, chatThinking } from "../chatStatus";
 import { useChatFocus } from "../containers/useChatFocus";
 import { useChatNavigation } from "../containers/useChatNavigation";
-import { useFloatingChat } from "../containers/useFloatingChat";
-import { useHistoryScroll } from "../containers/useHistoryScroll";
-import { activityStatus, chatCopy, chatProgressStatus } from "../copy";
-import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
-import { modelSelectionCopy } from "../modelSelectionCopy";
-import { supplyCopy } from "../supplyCopy";
 import { Chat } from "./Chat";
-import { ConversationHistory } from "./ConversationHistory";
 import { conversationReviewRecords } from "./conversationReviewFixture";
-import { InstructionEvidenceContent } from "./InstructionEvidence";
 import { conversationReviewRecords as presentationRecords } from "./recordPresentationFixture";
 import { SupplySheetPreview } from "./SupplySheetPreview";
 import type { AgentsProps, InitialAgents } from "../../types";
-import type { ChatCopy } from "../copy";
 import type { ChatSettingsPage } from "../types";
 import type { ConversationControls } from "../types";
 import type { ModelSelectionControls } from "./ModelSelection";
+import type { ChatCopy } from "@chapchoo/chat/copy";
 import type { AgentView } from "@chapchoo/web-core/computer";
 import type { ConversationMessage } from "@chapchoo/web-core/conversation-message-types";
 import type {

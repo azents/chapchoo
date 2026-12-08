@@ -7,6 +7,12 @@
     "SWC_NATIVE_BINDING_CACHE"
   ],
   "tasks": {
+    "@chapchoo/chat#build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": []
+    },
     "@chapchoo/integration#build": {
       "dependsOn": [
         "^build"

@@ -1,6 +1,6 @@
+import classes from "@chapchoo/chat/components/Chat.module.css";
+import { MessageEditor } from "@chapchoo/chat/MessageEditor";
 import { useId, useRef, useState } from "react";
-import { MessageEditor } from "../MessageEditor";
-import classes from "./Chat.module.css";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";
 

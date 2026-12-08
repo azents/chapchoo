@@ -121,12 +121,6 @@ impl Store {
                 return Err(StoreError::NotFound);
             }
             let cloud = if let Some(route) = local_route {
-                if !matches!(
-                    command,
-                    QueuedConversationCommand::Setup { .. } | QueuedConversationCommand::Input(_)
-                ) {
-                    return Err(StoreError::Forbidden);
-                }
                 let (connector, _) =
                     delivery::dispatch_route!(connection, dialect, route, owner.computer_id, agent);
                 if connector.local_agent_id != Some(agent)

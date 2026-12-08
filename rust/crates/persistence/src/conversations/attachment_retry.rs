@@ -129,21 +129,28 @@ macro_rules! recover_retry {
 }
 
 macro_rules! lock_owner {
-    ($connection:ident, $dialect:ident, $actor:expr, $agent:expr, $conversation:expr) => {{
+    ($store:expr, $connection:ident, $dialect:ident, $actor:expr, $agent:expr, $conversation:expr) => {{
         let now = database_now!($connection, $dialect);
-        let owner = owned_agent!($connection, $dialect, $actor, $agent, now);
+        let owner = super::authority::product_owned_agent!(
+            $store,
+            $connection,
+            $dialect,
+            $actor,
+            $agent,
+            now
+        );
         let row = conversation!($connection, $dialect, $conversation);
         if row.agent_id != $agent {
             return Err(StoreError::NotFound);
         }
         let now = database_now!($connection, $dialect);
-        let _ = crate::models::authenticate!($connection, $dialect, $actor, now);
+        let _ = crate::models::admit_owner!($store, $connection, $dialect, $actor, now);
         (owner, row)
     }};
 }
 
 macro_rules! lock_retry {
-    ($connection:ident, $dialect:ident, $actor:expr, $draft:expr, $ids:expr, $owner:ident, $row:ident) => {{
+    ($store:expr, $connection:ident, $dialect:ident, $actor:expr, $draft:expr, $ids:expr, $owner:ident, $row:ident) => {{
             let connection = &mut *$connection;
             let dialect = $dialect;
             let actor = $actor;
@@ -177,7 +184,7 @@ macro_rules! lock_retry {
                 .optional()?
                 .ok_or(StoreError::InvalidTransition)?;
             let now = database_now!(connection, dialect);
-            let _ = crate::models::authenticate!(connection, dialect, actor, now);
+            let _ = crate::models::admit_owner!($store, connection, dialect, actor, now);
             let expires_at = failure.confirmed_at.saturating_add(RETENTION_MS);
             if now < failure.confirmed_at || now >= expires_at {
                 return Err(StoreError::InvalidTransition);
@@ -203,14 +210,22 @@ macro_rules! lock_retry {
 impl Store {
     /// A concurrent exact commit is observed under the same owner lock, before
     /// any attempt to read or measure the old input's attachments.
-    pub async fn attachment_retry_disposition(
+    pub async fn attachment_retry_disposition<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         draft: &RetryConversationInput,
     ) -> Result<AttachmentRetryDisposition, StoreError> {
         let ids = RetryIds::parse(draft)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let (owner, row) = lock_owner!(connection, dialect, actor, ids.agent, ids.conversation);
+            let (owner, row) = lock_owner!(
+                self,
+                connection,
+                dialect,
+                actor,
+                ids.agent,
+                ids.conversation
+            );
             if let Some(receipt) = recover_retry!(connection, dialect, draft, ids) {
                 return Ok(AttachmentRetryDisposition::Existing(receipt));
             }
@@ -218,7 +233,7 @@ impl Store {
                 return Ok(AttachmentRetryDisposition::Text);
             }
             let (_, expires_at, members) =
-                lock_retry!(connection, dialect, actor, draft, ids, owner, row);
+                lock_retry!(self, connection, dialect, actor, draft, ids, owner, row);
             Ok(AttachmentRetryDisposition::Verify(AttachmentRetryPlan {
                 request: draft.clone(),
                 expires_at,
@@ -229,14 +244,22 @@ impl Store {
 
     /// Recover exact accepted Retry without pending bytes or a live Computer.
     /// Both possible receipt representations are read in one database snapshot.
-    pub async fn recover_attachment_retry(
+    pub async fn recover_attachment_retry<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         draft: &RetryConversationInput,
     ) -> Result<Option<ConversationInputReceipt>, StoreError> {
         let ids = RetryIds::parse(draft)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = lock_owner!(connection, dialect, actor, ids.agent, ids.conversation);
+            let _ = lock_owner!(
+                self,
+                connection,
+                dialect,
+                actor,
+                ids.agent,
+                ids.conversation
+            );
             Ok(recover_retry!(connection, dialect, draft, ids))
         })
     }
@@ -249,10 +272,18 @@ impl Store {
         draft: &RetryConversationInput,
     ) -> Result<AttachmentRetryPlan, StoreError> {
         let ids = RetryIds::parse(draft)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let (owner, row) = lock_owner!(connection, dialect, actor, ids.agent, ids.conversation);
+            let (owner, row) = lock_owner!(
+                self,
+                connection,
+                dialect,
+                actor,
+                ids.agent,
+                ids.conversation
+            );
             let (_, expires_at, members) =
-                lock_retry!(connection, dialect, actor, draft, ids, owner, row);
+                lock_retry!(self, connection, dialect, actor, draft, ids, owner, row);
             Ok(AttachmentRetryPlan {
                 request: draft.clone(),
                 expires_at,
@@ -263,9 +294,9 @@ impl Store {
 
     /// Commit the exact plan and independent whole-set observation. This does
     /// not apply today's upload limits or create an unbound ownership interval.
-    pub async fn commit_attachment_retry(
+    pub async fn commit_attachment_retry<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         plan: &AttachmentRetryPlan,
         measured: &[StagedAttachment],
     ) -> Result<ConversationInputAdmission, StoreError> {
@@ -286,9 +317,9 @@ impl Store {
             .await
     }
 
-    async fn commit_configured_attachment_retry(
+    async fn commit_configured_attachment_retry<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         plan: &AttachmentRetryPlan,
         measured: &[StagedAttachment],
         overrides: Option<&crate::BlobOverrides>,
@@ -300,13 +331,15 @@ impl Store {
             original,
             ..
         } = ids;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let (owner, row) = lock_owner!(connection, dialect, actor, ids.agent, conversation);
+            let (owner, row) =
+                lock_owner!(self, connection, dialect, actor, ids.agent, conversation);
             if let Some(receipt) = recover_retry!(connection, dialect, draft, ids) {
                 return Ok(ConversationInputAdmission::Existing(receipt));
             }
             let (now, expires_at, members) =
-                lock_retry!(connection, dialect, actor, draft, ids, owner, row);
+                lock_retry!(self, connection, dialect, actor, draft, ids, owner, row);
             if expires_at != plan.expires_at
                 || members != plan.members
                 || !super::attachment_pickup::matches_manifest(&members, measured)
@@ -340,6 +373,14 @@ impl Store {
                     None
                 );
             }
+            let actor = match actor {
+                crate::OwnerAdmission::Session(digest) => {
+                    super::waiting::QueueSubmission::Session(digest)
+                }
+                crate::OwnerAdmission::Local(local) => {
+                    super::waiting::QueueSubmission::Local(self.local_owner_identity(local)?)
+                }
+            };
             let id = EntityId::generate(now)?;
             super::waiting::insert_waiting_input!(
                 connection,

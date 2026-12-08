@@ -1,3 +1,6 @@
+import { ConversationHistory } from "@chapchoo/chat/components/ConversationHistory";
+import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
+import { chatCopy } from "@chapchoo/chat/copy";
 import { Box, Button } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpLink } from "@trpc/client";
@@ -5,9 +8,6 @@ import { useState } from "react";
 import superjson from "superjson";
 import { trpc } from "@/shared/rpc/client";
 import { useConversationReader } from "../containers/useConversationReader";
-import { useHistoryScroll } from "../containers/useHistoryScroll";
-import { chatCopy } from "../copy";
-import { ConversationHistory } from "./ConversationHistory";
 import type { ConversationControls } from "../types";
 import type { ConversationRegion } from "@chapchoo/web-core/conversation-types";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";

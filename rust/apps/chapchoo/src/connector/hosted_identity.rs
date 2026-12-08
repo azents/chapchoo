@@ -87,6 +87,8 @@ pub(super) enum SavedVolume {
     #[cfg(any(target_os = "linux", test))]
     Docker([u8; 32]),
     Kubernetes([u8; 20]),
+    #[cfg(target_os = "macos")]
+    Mac([u8; 16]),
 }
 
 impl SavedVolume {
@@ -104,6 +106,8 @@ impl SavedVolume {
             #[cfg(any(target_os = "linux", test))]
             Self::Docker(witness) => ("linux-ext4-docker-v1", witness),
             Self::Kubernetes(witness) => ("linux-ext4-kubernetes-v1", witness),
+            #[cfg(target_os = "macos")]
+            Self::Mac(witness) => (super::mac_identity::KIND, witness),
         }
     }
 

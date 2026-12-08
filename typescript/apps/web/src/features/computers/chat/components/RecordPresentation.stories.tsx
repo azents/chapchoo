@@ -1,7 +1,7 @@
+import { ConversationBody } from "@chapchoo/chat/components/ConversationBody";
+import { chatCopy } from "@chapchoo/chat/copy";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { Box } from "@mantine/core";
-import { chatCopy } from "../copy";
-import { ConversationBody } from "./ConversationBody";
 import { conversationReviewRecords } from "./recordPresentationFixture";
 import type { ConversationControls } from "../types";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";

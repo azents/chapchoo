@@ -1,5 +1,5 @@
+import { instructionEvidenceCopy } from "@chapchoo/chat/instructionEvidenceCopy";
 import { expect, test } from "@playwright/test";
-import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
 const copy = instructionEvidenceCopy("en");
 test("system prompt page renders exact current instructions and links back to the conversation", async ({
   page,

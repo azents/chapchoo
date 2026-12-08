@@ -94,16 +94,21 @@ struct OriginalRow {
 impl Store {
     /// Establish only the private conversation that owns an upload. The
     /// Agent lifecycle lock serializes this with ordinary first Send.
-    pub async fn ensure_chat_upload_conversation(
+    pub async fn ensure_chat_upload_conversation<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
     ) -> Result<String, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
-            if !hosted_target!(connection, dialect, owner.computer_id) {
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
+            if matches!(actor, crate::OwnerAdmission::Session(_))
+                && !hosted_target!(connection, dialect, owner.computer_id)
+            {
                 return Err(StoreError::InvalidTransition);
             }
             #[derive(diesel::QueryableByName)]
@@ -151,9 +156,9 @@ impl Store {
         })
     }
 
-    pub async fn chat_original(
+    pub async fn chat_original<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ChatOriginalScope<'_>,
     ) -> Result<OwnedChatOriginal, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.conversation.agent_id)?;
@@ -161,9 +166,12 @@ impl Store {
             EntityId::from_dto(EntityKind::Conversation, scope.conversation.conversation_id)?;
         let message = EntityId::from_dto(EntityKind::ConversationMessage, scope.message_id)?;
         let attachment = EntityId::from_dto(EntityKind::ChatAttachment, scope.attachment_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             if conversation!(connection, dialect, conversation).agent_id != agent
                 || owner.desired_state == "DELETING"
             {

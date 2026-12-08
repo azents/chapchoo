@@ -1,4 +1,18 @@
 "use client";
+import {
+  InstructionEvidenceContent,
+  InstructionEvidenceNotice,
+} from "@chapchoo/chat/components/InstructionEvidence";
+import { SupplyContent } from "@chapchoo/chat/components/Supply";
+import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
+import {
+  activityStatus,
+  chatCopy,
+  chatProgressStatus,
+  requestErrorLabel,
+} from "@chapchoo/chat/copy";
+import { instructionEvidenceCopy } from "@chapchoo/chat/instructionEvidenceCopy";
+import { modelSelectionCopy } from "@chapchoo/chat/modelSelectionCopy";
 import { HeaderControlsContext } from "@chapchoo/ui/AppHeader";
 import { AppNavigationContext } from "@chapchoo/ui/AppNavigation";
 import { conversationActivity } from "@chapchoo/web-core/conversation-activity";
@@ -17,25 +31,11 @@ import {
 } from "@/shared/rpc/request-error";
 import { useAgentsContainer } from "../../containers/useAgentsContainer";
 import { chatStatus, chatThinking } from "../chatStatus";
-import {
-  InstructionEvidenceContent,
-  InstructionEvidenceNotice,
-} from "../components/InstructionEvidence";
 import { useModelSelection } from "../components/ModelSelection";
-import { SupplyContent } from "../components/Supply";
 import { ConversationHistoryPage } from "../ConversationHistoryPage";
-import {
-  activityStatus,
-  chatCopy,
-  chatProgressStatus,
-  requestErrorLabel,
-} from "../copy";
-import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
-import { modelSelectionCopy } from "../modelSelectionCopy";
 import { useChatFocus } from "./useChatFocus";
 import { useChatNavigation } from "./useChatNavigation";
 import { useConversationReader } from "./useConversationReader";
-import { useFloatingChat } from "./useFloatingChat";
 import { useMessageReader } from "./useMessageReader";
 import { useSupplyContainer } from "./useSupplyContainer";
 import type {

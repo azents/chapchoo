@@ -15,15 +15,20 @@ import {
 } from "@chapchoo/rpc-client/conversations";
 import { z } from "zod";
 import {
-  decodeContent,
-  decodeDescription,
-  decodeLines,
-  decodeLocations,
-  decodePlan,
-  decodeQuestion,
-  decodeString,
-  decodeToolPayload,
-} from "./conversation-decode.js";
+  conversationPieceBytes as pieceBytes,
+  readProjectionBytes,
+  readProjectionRecord,
+} from "./conversation-projection.js";
+import { readProjectedRegion } from "./conversation-region-projection.js";
+import type {
+  ProjectionField,
+  ProjectionRecord,
+} from "./conversation-projection.js";
+import type {
+  ConversationProjectionReader,
+  ConversationReadInput,
+  ProjectedInputScope,
+} from "./conversation-region-projection.js";
 import { call } from "./rpc.js";
 import { decodeHarnessSupply } from "./conversation-supply.js";
 import type * as Wire from "@chapchoo/rpc-client/conversations";
@@ -35,7 +40,6 @@ import type {
   ConversationRecord,
   ConversationSource,
   ConversationWorkSummary,
-  ConversationAnchor,
   InputReceipt,
   InputObservation,
   InputPreparation,
@@ -270,441 +274,195 @@ const kinds: Partial<Record<RecordKind, ConversationRecord["kind"]>> = {
   [RecordKind.RECORD_KIND_STATE]: "state",
   [RecordKind.RECORD_KIND_NOTICE]: "notice",
 };
-const pieceBytes = 32 * 1024;
-/** Assemble UTF-8 only after all byte-bound continuations agree, including the final authority check. */
 export async function readConversationBytes(
   read: (offset: number) => Promise<Wire.FieldChunk>,
   expected?: bigint,
 ): Promise<Buffer> {
-  const pieces: Buffer[] = [];
-  let offset = 0;
-  let total = expected;
-  for (;;) {
-    const chunk = await read(offset);
-    total ??= chunk.totalBytes;
-    if (
-      chunk.offset !== offset ||
-      chunk.totalBytes !== total ||
-      chunk.content.length > pieceBytes ||
-      BigInt(offset + chunk.content.length) > total ||
-      total > BigInt(Number.MAX_SAFE_INTEGER)
-    )
-      throw new Error("Conversation continuation changed");
-    if (BigInt(offset) === total) {
-      if (chunk.content.length)
-        throw new Error("Conversation continuation exceeds its body");
-      return Buffer.concat(pieces, offset);
-    }
-    if (!chunk.content.length)
-      throw new Error("Conversation continuation is incomplete");
-    pieces.push(chunk.content);
-    offset += chunk.content.length;
-  }
+  return Buffer.from(await readProjectionBytes(read, expected));
 }
+const fields: Partial<Record<RecordField, ProjectionField>> = {
+  [RecordField.RECORD_FIELD_CONTENT]: "content",
+  [RecordField.RECORD_FIELD_TOOL_INPUT]: "toolInput",
+  [RecordField.RECORD_FIELD_TOOL_OUTPUT]: "toolOutput",
+  [RecordField.RECORD_FIELD_TITLE]: "title",
+  [RecordField.RECORD_FIELD_DESCRIPTION]: "description",
+  [RecordField.RECORD_FIELD_STATUS]: "status",
+  [RecordField.RECORD_FIELD_KIND]: "kind",
+  [RecordField.RECORD_FIELD_LOCATIONS]: "locations",
+  [RecordField.RECORD_FIELD_REQUEST]: "request",
+  [RecordField.RECORD_FIELD_FOREGROUND]: "foreground",
+};
+
 export async function readConversationRecord(
   api: ConversationApi,
   header: ConversationHeader,
   metadata: Wire.RecordMetadata,
 ): Promise<ConversationRecord> {
-  const source = header.source;
   const kind = kinds[metadata.kind];
-  if (!source || !kind || !metadata.anchor)
+  if (!header.source || !kind || !metadata.anchor)
     throw new Error("Conversation record is invalid");
-  const record = { source, kind: metadata.kind, nativeId: metadata.nativeId };
-  const values = new Map<RecordField, unknown[]>();
-  const initialFields = (await api.fields(record)).fields;
-  for (const field of initialFields) {
-    const bytes = await readConversationBytes(
-      (offset) =>
-        api.readField({
+  const record = {
+    source: header.source,
+    kind: metadata.kind,
+    nativeId: metadata.nativeId,
+  };
+  return readProjectionRecord(
+    {
+      fields: async () =>
+        (await api.fields(record)).fields.map((field) => {
+          const name = fields[field.field];
+          if (!name) throw new Error("Conversation record field is invalid");
+          return { ...field, field: name };
+        }),
+      field: (_, field, offset) => {
+        const id = Object.entries(fields).find(
+          ([, name]) => name === field.field,
+        )?.[0];
+        if (!id) throw new Error("Conversation record field is invalid");
+        return api.readField({
           record,
-          field: field.field,
+          field: Number(id),
           updatedOrdinal: field.updatedOrdinal,
           offset,
           length: pieceBytes,
-        }),
-      field.totalBytes,
-    );
-    values.set(field.field, decodeLines(bytes));
-  }
-  const value: ConversationRecord = {
-    key: `${kind}:${metadata.nativeId}`,
-    kind,
-    nativeId: metadata.nativeId,
-    anchor: metadata.anchor,
-    updatedOrdinal: initialFields.reduce(
-      (ordinal, field) =>
-        field.updatedOrdinal > ordinal ? field.updatedOrdinal : ordinal,
-      metadata.updatedOrdinal,
-    ),
-    content: (values.get(RecordField.RECORD_FIELD_CONTENT) ?? []).map(
-      decodeContent,
-    ),
-    toolInput: decodeToolPayload(
-      values.get(RecordField.RECORD_FIELD_TOOL_INPUT) ?? [],
-    ),
-    toolOutput: decodeToolPayload(
-      values.get(RecordField.RECORD_FIELD_TOOL_OUTPUT) ?? [],
-    ),
-    title: decodeString(values.get(RecordField.RECORD_FIELD_TITLE) ?? []),
-    description: decodeDescription(
-      values.get(RecordField.RECORD_FIELD_DESCRIPTION) ?? [],
-    ),
-    status:
-      kind === "terminal"
-        ? undefined
-        : decodeString(values.get(RecordField.RECORD_FIELD_STATUS) ?? []),
-    toolKind: decodeString(values.get(RecordField.RECORD_FIELD_KIND) ?? []),
-    locations: decodeLocations(
-      values.get(RecordField.RECORD_FIELD_LOCATIONS) ?? [],
-    ),
-  };
-  if (kind === "terminal") {
-    const pieces = (values.get(RecordField.RECORD_FIELD_CONTENT) ?? []).map(
-      (item) => {
-        const data = z.looseObject({ data: z.string() }).parse(item).data;
-        const bytes = Buffer.from(data, "base64");
-        if (bytes.toString("base64") !== data)
-          throw new Error("Terminal output encoding is invalid");
-        return bytes;
+        });
       },
-    );
-    const bytes = Buffer.concat(pieces);
-    const exit = values.get(RecordField.RECORD_FIELD_STATUS)?.at(-1);
-    const status =
-      exit === undefined
-        ? undefined
-        : z
-            .looseObject({
-              exitCode: z.union([z.bigint(), z.number().int()]).nullish(),
-              signal: z.string().nullish(),
-            })
-            .parse(exit);
-    value.terminal = {
-      text: new TextDecoder().decode(bytes),
-      base64: bytes.toString("base64"),
-      exitCode: status?.exitCode ?? undefined,
-      signal: status?.signal ?? undefined,
-    };
-    value.content = [];
-  }
-  if (kind === "plan") {
-    const latest = values.get(RecordField.RECORD_FIELD_CONTENT)?.at(-1);
-    if (latest !== undefined) value.plan = decodePlan(latest);
-    value.content = [];
-  }
-  if (kind === "request") {
-    value.question = decodeQuestion(
-      values.get(RecordField.RECORD_FIELD_REQUEST)?.at(-1),
-      header.native?.nativeSessionId ?? "",
-    );
-    const retained = (
-      await api.requestAnswer({ source, occurrenceId: metadata.nativeId })
-    ).acceptance;
-    if (retained) {
-      const bytes = await readConversationBytes((offset) =>
-        api.readAnswer({
-          source,
-          operationId: retained.id,
-          offset,
-          length: pieceBytes,
+      answer: async (source, occurrenceId) => {
+        const retained = (await api.requestAnswer({ source, occurrenceId }))
+          .acceptance;
+        if (!retained) return undefined;
+        const bytes = await readConversationBytes((offset) =>
+          api.readAnswer({
+            source,
+            operationId: retained.id,
+            offset,
+            length: pieceBytes,
+          }),
+        );
+        return {
+          value: decodeAnswer(TypedAnswer.decode(bytes)),
+          delivery: answerDelivery(retained.delivery),
+        };
+      },
+    },
+    header,
+    { ...metadata, kind, anchor: metadata.anchor },
+  );
+}
+function projectedInputScope(scope: ProjectedInputScope): Wire.OwnerInputScope {
+  return {
+    agentId: scope.agentId,
+    conversationId: scope.conversationId,
+    target: scope.snapshotId
+      ? { snapshotId: scope.snapshotId }
+      : { notStarted: {} },
+  };
+}
+
+function recordProjection(metadata: Wire.RecordMetadata): ProjectionRecord {
+  const kind = kinds[metadata.kind];
+  if (!kind || !metadata.anchor)
+    throw new Error("Conversation record is invalid");
+  return { ...metadata, kind, anchor: metadata.anchor };
+}
+
+function wireRecord(kind: ProjectionRecord["kind"]): RecordKind {
+  const id = Object.entries(kinds).find(([, name]) => name === kind)?.[0];
+  if (!id) throw new Error("Conversation record kind is invalid");
+  return Number(id);
+}
+
+function projectionReader(api: ConversationApi): ConversationProjectionReader {
+  return {
+    current: async (agentId) =>
+      conversationHeader(agentId, await api.current({ agentId })),
+    inputs: async (scope, before, knownIds) => {
+      const page = await api.inputs({
+        scope: projectedInputScope(scope),
+        before,
+        limit: 24,
+        knownIds,
+      });
+      return {
+        inputs: page.inputs.map((input) => {
+          if (!input.acceptance) throw new Error("Retained input is invalid");
+          return { ...input, reference: input.acceptance };
         }),
-      );
-      value.answer = {
-        value: decodeAnswer(TypedAnswer.decode(bytes)),
-        delivery: answerDelivery(retained.delivery),
+        latest: page.latest,
+        closedInputs: page.closedIds,
       };
-    }
-  }
-  // Recheck owner/source authority after completing the coherent initial field
-  // extents. Later appends and fields belong to the next poll.
-  await api.fields(record);
-  return value;
+    },
+    inputStatus: async (scope) => {
+      const status = await api.inputResult(scope);
+      return status.acceptance
+        ? {
+            receipt: status.acceptance,
+            observation: inputObservation(status),
+            preparation: inputPreparation(status),
+            insertedNativeMessageId: status.delivery?.insertedNativeMessageId,
+          }
+        : undefined;
+    },
+    readInput: ({ scope, requestId, offset }) =>
+      api.readInput({
+        scope: projectedInputScope(scope),
+        requestId,
+        offset,
+        length: pieceBytes,
+      }),
+    stopResult: async ({ agentId, conversationId, requestId }) => {
+      const { receipt } = await api.stopResult({
+        agentId,
+        conversationId,
+        requestId,
+      });
+      return (
+        receipt && {
+          requestId: receipt.requestId,
+          observation: stopObservation(receipt),
+        }
+      );
+    },
+    liveRequests: async (input) =>
+      (await api.liveRequests(input)).requests.map((value) => {
+        if (!value.occurrence)
+          throw new Error("Live question occurrence is unavailable");
+        return {
+          nativeId: value.occurrence.occurrenceId,
+          ordinal: value.occurrence.ordinal,
+          responderToken: value.responderToken,
+          answerRequestId: value.answerRequestId,
+        };
+      }),
+    records: async (source, before) =>
+      (await api.records({ source, before, limit: 24 })).records.map(
+        recordProjection,
+      ),
+    latestPlan: async (source) =>
+      (await api.latestPlan(source)).records.map(recordProjection)[0],
+    record: (header, metadata) =>
+      readConversationRecord(api, header, {
+        ...metadata,
+        kind: wireRecord(metadata.kind),
+      }),
+  };
 }
-export interface ConversationReadInput {
-  agentId: string;
-  before?: ConversationAnchor;
-  expectedSnapshotId?: string;
-  expectedConversationId?: string;
-  known?: { key: string; updatedOrdinal: bigint }[];
-  inputBefore?: Wire.InputAnchor;
-  knownInputs?: string[];
-  checkInputs?: string[];
-  stop?: { requestId: string; conversationId: string; snapshotId: string };
-}
+
+export type { ConversationReadInput } from "./conversation-region-projection.js";
+
 export function readConversationRegion(
   api: ConversationApi,
   input: ConversationReadInput,
 ): Promise<ConversationRegion> {
-  return readNativeRegion(api, input, "history");
+  return readProjectedRegion(projectionReader(api), input, "history");
 }
-/** Live controls require actual requests and plan, not a transcript body scan. */
 export function readConversationActivity(
   api: ConversationApi,
   input: Omit<ConversationReadInput, "before" | "known">,
 ): Promise<ConversationRegion> {
-  return readNativeRegion(api, input, "activity");
+  return readProjectedRegion(projectionReader(api), input, "activity");
 }
-async function readNativeRegion(
-  api: ConversationApi,
-  input: ConversationReadInput,
-  surface: "activity" | "history",
-): Promise<ConversationRegion> {
-  const header = conversationHeader(
-    input.agentId,
-    await api.current({ agentId: input.agentId }),
-  );
-  const sameSource =
-    input.expectedSnapshotId === header.source?.snapshotId &&
-    input.expectedConversationId === header.conversationId;
-  const before = sameSource ? input.before : undefined;
-  if (input.expectedSnapshotId !== undefined && !sameSource)
-    return { header, records: [], renderedAt: Date.now(), refill: true };
-  const inputScope: Wire.OwnerInputScope | undefined = header.conversationId
-    ? {
-        agentId: input.agentId,
-        conversationId: header.conversationId,
-        target: header.source
-          ? { snapshotId: header.source.snapshotId }
-          : { notStarted: {} },
-      }
-    : undefined;
-  const retainedPage =
-    inputScope && surface === "activity"
-      ? await api.inputs({
-          scope: inputScope,
-          before: sameSource ? input.inputBefore : undefined,
-          limit: 24,
-          knownIds: sameSource ? (input.checkInputs ?? []) : [],
-        })
-      : { inputs: [], latest: undefined, closedIds: [] };
-  const closedInputs = new Set(retainedPage.closedIds);
-  const retained = retainedPage.inputs;
-  const inputs: NonNullable<ConversationRegion["inputs"]> = [];
-  for (const item of retained) {
-    if (!item.acceptance || !inputScope)
-      throw new Error("Retained input is invalid");
-    const receipt = item.acceptance;
-    let status = await api.inputResult({
-      agentId: input.agentId,
-      conversationId: receipt.conversationId,
-      requestId: receipt.requestId,
-    });
-    if (status.acceptance?.id !== receipt.id) {
-      closedInputs.add(receipt.id);
-      continue;
-    }
-    let text: string | undefined;
-    if (!(sameSource && input.knownInputs?.includes(receipt.id))) {
-      try {
-        text = new TextDecoder("utf-8", { fatal: true }).decode(
-          await readConversationBytes(
-            (offset) =>
-              api.readInput({
-                scope: inputScope,
-                requestId: receipt.requestId,
-                offset,
-                length: pieceBytes,
-              }),
-            item.totalBytes,
-          ),
-        );
-        // A consumed Request ID can be explicitly submitted again. Do not
-        // attach that new operation's body to the old list reference.
-        status = await api.inputResult({
-          agentId: input.agentId,
-          conversationId: receipt.conversationId,
-          requestId: receipt.requestId,
-        });
-        if (status.acceptance?.id !== receipt.id) {
-          closedInputs.add(receipt.id);
-          continue;
-        }
-      } catch (error) {
-        const current = await api.inputResult({
-          agentId: input.agentId,
-          conversationId: receipt.conversationId,
-          requestId: receipt.requestId,
-        });
-        if (current.acceptance?.id !== receipt.id) {
-          closedInputs.add(receipt.id);
-          continue;
-        }
-        throw error;
-      }
-    }
-    inputs.push({
-      id: receipt.id,
-      conversationId: receipt.conversationId,
-      requestId: receipt.requestId,
-      acceptedAt: receipt.acceptedAt,
-      text,
-      observation: inputObservation(status),
-      preparation: inputPreparation(status),
-      ...(item.attachments?.length ? { attachments: item.attachments } : {}),
-      insertedNativeMessageId: status.delivery?.insertedNativeMessageId,
-    });
-  }
-  const newest = retainedPage.latest;
-  const firstInput = newest
-    ? inputs.find((item) => item.id === newest.id)
-    : undefined;
-  let latestInput: ConversationRegion["latestInput"] = firstInput
-    ? {
-        requestId: firstInput.requestId,
-        observation: firstInput.observation,
-        preparation: firstInput.preparation,
-      }
-    : undefined;
-  // The source-qualified latest live operation is independent of history pages.
-  if (newest && !firstInput) {
-    const status = await api.inputResult({
-      agentId: input.agentId,
-      conversationId: newest.conversationId,
-      requestId: newest.requestId,
-    });
-    if (status.acceptance?.id !== newest.id) closedInputs.add(newest.id);
-    latestInput =
-      status.acceptance?.id !== newest.id
-        ? undefined
-        : {
-            requestId: newest.requestId,
-            observation: inputObservation(status),
-            preparation: inputPreparation(status),
-          };
-  }
-  const inputLast = retained.at(-1)?.acceptance;
-  const inputOlder =
-    retained.length === 24 && inputLast
-      ? { acceptedAt: inputLast.acceptedAt, requestId: inputLast.requestId }
-      : undefined;
-  const stopReceipt =
-    input.stop &&
-    input.stop.snapshotId === header.source?.snapshotId &&
-    input.stop.conversationId === header.conversationId
-      ? (
-          await api.stopResult({
-            agentId: input.agentId,
-            conversationId: input.stop.conversationId,
-            requestId: input.stop.requestId,
-          })
-        ).receipt
-      : undefined;
-  const stop = stopReceipt && {
-    requestId: stopReceipt.requestId,
-    observation: stopObservation(stopReceipt),
-  };
-  if (!header.source || header.state === "loading") {
-    const final = conversationHeader(
-      input.agentId,
-      await api.current({ agentId: input.agentId }),
-    );
-    if (
-      final.state !== header.state ||
-      final.conversationId !== header.conversationId ||
-      final.source?.snapshotId !== header.source?.snapshotId
-    )
-      throw new Error("Conversation source changed during read");
-    return {
-      header: final,
-      records: [],
-      inputs: inputs.reverse(),
-      closedInputs: [...closedInputs],
-      latestInput,
-      inputOlder,
-      renderedAt: Date.now(),
-    };
-  }
-  const live =
-    header.native && header.conversationId
-      ? (
-          await api.liveRequests({
-            agentId: input.agentId,
-            conversationId: header.conversationId,
-            target: header.native,
-          })
-        ).requests
-      : [];
-  const region: Wire.RecordRegion =
-    surface === "history"
-      ? await api.records({ source: header.source, before, limit: 24 })
-      : {
-          records: live
-            .map((request) => {
-              if (!request.occurrence)
-                throw new Error("Live question occurrence is unavailable");
-              // The normalizer emits exactly one REQUEST record at slot zero
-              // for this captured occurrence. Its body is read from that record.
-              return {
-                kind: RecordKind.RECORD_KIND_REQUEST,
-                nativeId: request.occurrence.occurrenceId,
-                anchor: { ordinal: request.occurrence.ordinal, index: 0n },
-                updatedOrdinal: request.occurrence.ordinal,
-              };
-            })
-            .sort((left, right) =>
-              left.anchor.ordinal > right.anchor.ordinal
-                ? -1
-                : left.anchor.ordinal < right.anchor.ordinal
-                  ? 1
-                  : 0,
-            ),
-        };
-  const records: ConversationRecord[] = [];
-  for (const metadata of region.records) {
-    const key = `${kinds[metadata.kind]}:${metadata.nativeId}`;
-    // Request authority/answer state can change without a new captured body ordinal.
-    if (
-      metadata.kind !== RecordKind.RECORD_KIND_REQUEST &&
-      sameSource &&
-      input.known?.some(
-        (known) =>
-          known.key === key && known.updatedOrdinal === metadata.updatedOrdinal,
-      )
-    )
-      continue;
-    const record = await readConversationRecord(api, header, metadata);
-    const responder = live.find(
-      (request) => request.occurrence?.occurrenceId === metadata.nativeId,
-    );
-    if (responder && !record.answer)
-      record.responder = {
-        token: responder.responderToken,
-        answerRequestId: responder.answerRequestId,
-      };
-    records.push(record);
-  }
-  const planMetadata = (await api.latestPlan(header.source)).records[0];
-  const latestPlan = planMetadata
-    ? await readConversationRecord(api, header, planMetadata)
-    : null;
-  const final = conversationHeader(
-    input.agentId,
-    await api.current({ agentId: input.agentId }),
-  );
-  if (
-    final.source?.snapshotId !== header.source.snapshotId ||
-    final.conversationId !== header.conversationId ||
-    final.state !== "ready"
-  )
-    throw new Error("Conversation source changed during read");
-  return {
-    header: final,
-    records: records.reverse(),
-    inputs: inputs.reverse(),
-    closedInputs: [...closedInputs],
-    latestInput,
-    inputOlder,
-    latestPlan,
-    stop,
-    before,
-    older:
-      surface === "history" && region.records.length === 24
-        ? region.records.at(-1)?.anchor
-        : undefined,
-    renderedAt: Date.now(),
-  };
-}
+
 export function encodeAnswer(value: ConversationAnswer): Wire.TypedAnswer {
   switch (value.type) {
     case "permission":

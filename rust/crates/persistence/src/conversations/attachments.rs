@@ -3,7 +3,9 @@
 use super::*;
 use crate::directory::database_now;
 
-pub use user_preview::{IssuedUserS3Preview, ReservedUserS3Preview, SettledUserS3Preview};
+pub use user_preview::{
+    IssuedUserS3Preview, ReservedUserFilesystemPreview, ReservedUserS3Preview, SettledUserS3Preview,
+};
 
 pub struct ChatUploadScope<'a> {
     pub agent_id: &'a str,
@@ -237,15 +239,15 @@ macro_rules! input_uploads {
 pub(super) use input_uploads;
 
 macro_rules! validate_input_uploads {
-    ($connection:expr, $dialect:expr, $actor:expr, $conversation:expr, $uploads:expr, $body:expr) => {{
+    ($store:expr, $connection:expr, $dialect:expr, $actor:expr, $conversation:expr, $uploads:expr, $body:expr) => {{
         let limits = crate::attachment_limits::lock_attachment_limits!($connection, $dialect);
         let uploads = $uploads;
         if u64::try_from(uploads.len()).map_or(true, |count| count > limits.count.get()) {
             return Err(chapchoo_domain::AttachmentLimitExceeded::Count.into());
         }
         let now = crate::directory::database_now!($connection, $dialect);
-        let user = crate::models::authenticate!($connection, $dialect, $actor, now);
-        let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
+        let user = crate::models::admit_owner!($store, $connection, $dialect, $actor, now);
+        let user_id = EntityId::from_dto(EntityKind::User, &user)?;
         const ELIGIBLE: &str = "SELECT o.completed_at,o.size_bytes,a.display_name FROM chat_attachments a JOIN chat_attachment_objects o ON o.attachment_id=a.id AND o.namespace='PENDING' WHERE a.id=? AND a.conversation_id=? AND a.uploader_user_id=? AND a.input_id IS NULL AND a.message_id IS NULL AND o.completed_at IS NOT NULL";
         let sql = match $dialect {
             Dialect::Postgres => format!("{ELIGIBLE} FOR UPDATE OF a"),
@@ -268,7 +270,7 @@ macro_rules! validate_input_uploads {
             names.push(eligible.display_name);
         }
         let now = crate::directory::database_now!($connection, $dialect);
-        let _ = crate::models::authenticate!($connection, $dialect, $actor, now);
+        let _ = crate::models::admit_owner!($store, $connection, $dialect, $actor, now);
         if !super::attachments::unbound_upload_is_live(oldest, now) {
             return Err(StoreError::InvalidTransition);
         }
@@ -285,9 +287,16 @@ pub(super) fn unbound_upload_is_live(completed_at: i64, now: i64) -> bool {
 }
 
 macro_rules! upload_owner {
-    ($connection:expr, $dialect:expr, $actor:expr, $agent:expr, $conversation:expr) => {{
+    ($store:expr, $connection:expr, $dialect:expr, $actor:expr, $agent:expr, $conversation:expr) => {{
         let now = database_now!($connection, $dialect);
-        let owner = owned_agent!($connection, $dialect, $actor, $agent, now);
+        let owner = super::authority::product_owned_agent!(
+            $store,
+            $connection,
+            $dialect,
+            $actor,
+            $agent,
+            now
+        );
         let row = conversation!($connection, $dialect, $conversation);
         if row.agent_id != $agent {
             return Err(StoreError::NotFound);
@@ -296,9 +305,9 @@ macro_rules! upload_owner {
             return Err(StoreError::InvalidTransition);
         }
         let now = database_now!($connection, $dialect);
-        let user = crate::models::authenticate!($connection, $dialect, $actor, now);
+        let user = crate::models::admit_owner!($store, $connection, $dialect, $actor, now);
         (
-            EntityId::from_dto(EntityKind::User, &user.id)?,
+            EntityId::from_dto(EntityKind::User, &user)?,
             now,
             owner.computer_id,
         )
@@ -488,9 +497,9 @@ impl Store {
     }
 
     /// Persist exact write ownership before the byte adapter starts any write.
-    pub async fn reserve_pending_chat_upload(
+    pub async fn reserve_pending_chat_upload<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ChatUploadScope<'_>,
         display_name: &str,
     ) -> Result<ReservedPendingUpload, StoreError> {
@@ -539,9 +548,9 @@ impl Store {
             .await
     }
 
-    async fn reserve_upload(
+    async fn reserve_upload<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ChatUploadScope<'_>,
         display_name: &str,
         s3_intake_millis: Option<i64>,
@@ -555,9 +564,10 @@ impl Store {
         }
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
             let (user, now, computer) =
-                upload_owner!(connection, dialect, actor, agent, conversation);
+                upload_owner!(self, connection, dialect, actor, agent, conversation);
             if let Some(admission) = admission {
                 if !super::attachment_original::hosted_target!(connection, dialect, computer) {
                     return Err(StoreError::InvalidTransition);
@@ -609,16 +619,17 @@ impl Store {
     }
 
     /// Recheck pending write authority after acquiring the storage fence.
-    pub async fn check_pending_chat_write(
+    pub async fn check_pending_chat_write<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ChatUploadScope<'_>,
         reservation: &ReservedPendingUpload,
     ) -> Result<(), StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let (user, _, _) = upload_owner!(connection, dialect, actor, agent, conversation);
+            let (user, _, _) = upload_owner!(self, connection, dialect, actor, agent, conversation);
             if reservation.conversation != conversation || reservation.user != user {
                 return Err(StoreError::NotFound);
             }
@@ -638,9 +649,9 @@ impl Store {
     }
 
     /// Records the settled representation, not Send or a wake.
-    pub async fn finalize_pending_chat_upload(
+    pub async fn finalize_pending_chat_upload<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ChatUploadScope<'_>,
         reservation: &ReservedPendingUpload,
         verified: &VerifiedPendingBytes,
@@ -663,25 +674,48 @@ impl Store {
             scope,
             reservation,
             verified,
-            Some((preview, derivative)),
+            Some((user_preview::SettledUserPreview::S3(preview), derivative)),
         )
         .await
     }
 
-    async fn finalize_upload(
+    pub async fn finalize_local_upload_with_preview(
         &self,
-        actor: &SecretDigest,
+        owner: &crate::LocalOwner,
         scope: &ChatUploadScope<'_>,
         reservation: &ReservedPendingUpload,
         verified: &VerifiedPendingBytes,
-        preview: Option<(SettledUserS3Preview, &VerifiedPendingBytes)>,
+        preview: ReservedUserFilesystemPreview,
+        derivative: &VerifiedPendingBytes,
+    ) -> Result<FinalizedPendingUpload, StoreError> {
+        self.finalize_upload(
+            owner,
+            scope,
+            reservation,
+            verified,
+            Some((
+                user_preview::SettledUserPreview::Filesystem(preview),
+                derivative,
+            )),
+        )
+        .await
+    }
+
+    async fn finalize_upload<'a>(
+        &self,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
+        scope: &ChatUploadScope<'_>,
+        reservation: &ReservedPendingUpload,
+        verified: &VerifiedPendingBytes,
+        preview: Option<(user_preview::SettledUserPreview, &VerifiedPendingBytes)>,
     ) -> Result<FinalizedPendingUpload, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
         let size_bytes =
             i64::try_from(verified.size_bytes).map_err(|_| StoreError::InvalidInput)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let (user, _, _) = upload_owner!(connection, dialect, actor, agent, conversation);
+            let (user, _, _) = upload_owner!(self, connection, dialect, actor, agent, conversation);
             if reservation.conversation != conversation || reservation.user != user {
                 return Err(StoreError::NotFound);
             }
@@ -700,7 +734,7 @@ impl Store {
                 .optional()?
                 .ok_or(StoreError::NotFound)?;
             let now = database_now!(connection, dialect);
-            let _ = crate::models::authenticate!(connection, dialect, actor, now);
+            let _ = crate::models::admit_owner!(self, connection, dialect, actor, now);
             if let Some(context) = object.write_context.as_deref()
                 && !matches!(
                     serde_json::from_str(context).map_err(|_| StoreError::Integrity)?,
@@ -918,6 +952,39 @@ impl Store {
                 .execute(connection).await?;
             }
             Ok(removed)
+        })
+    }
+
+    /// Retire abandoned filesystem reservations left by a cancelled writer or
+    /// process exit. The cutoff exceeds an active upload's bounded lifetime.
+    pub async fn expire_unfinished_filesystem_uploads(
+        &self,
+        limit: i64,
+    ) -> Result<usize, StoreError> {
+        if !(1..=1000).contains(&limit) {
+            return Err(StoreError::InvalidInput);
+        }
+        operation!(self, |connection, dialect| {
+            let cutoff =
+                database_now!(connection, dialect).saturating_sub(UNBOUND_UPLOAD_LIFETIME_MS);
+            const SELECT: &str = "SELECT a.id FROM chat_attachments a JOIN chat_attachment_objects o ON o.attachment_id=a.id
+                WHERE o.namespace='PENDING' AND o.completed_at IS NULL AND o.write_context IS NULL AND o.write_started_at<=?
+                AND a.uploader_user_id IS NOT NULL AND a.input_id IS NULL AND a.message_id IS NULL
+                ORDER BY o.write_started_at,a.id LIMIT ?";
+            let lock = match dialect {
+                Dialect::Postgres => " FOR UPDATE OF a SKIP LOCKED",
+                Dialect::Sqlite => "",
+            };
+            let sql = format!(
+                "DELETE FROM chat_attachments WHERE id IN ({SELECT}{lock}) AND input_id IS NULL AND message_id IS NULL
+                 AND EXISTS (SELECT 1 FROM chat_attachment_objects WHERE attachment_id=chat_attachments.id
+                             AND namespace='PENDING' AND completed_at IS NULL AND write_context IS NULL)"
+            );
+            Ok(diesel::sql_query(dialect.query(&sql))
+                .bind::<BigInt, _>(cutoff)
+                .bind::<BigInt, _>(limit)
+                .execute(connection)
+                .await?)
         })
     }
 

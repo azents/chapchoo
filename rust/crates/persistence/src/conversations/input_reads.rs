@@ -205,9 +205,9 @@ impl Store {
         })
     }
 
-    pub async fn closed_conversation_inputs(
+    pub async fn closed_conversation_inputs<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ConversationInputScope<'_>,
         known: &[String],
         now: i64,
@@ -226,8 +226,11 @@ impl Store {
             #[diesel(sql_type=BigInt)]
             n: i64,
         }
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             matches(&row, scope, agent)?;
             let mut closed = Vec::new();
@@ -246,9 +249,9 @@ impl Store {
             Ok(closed)
         })
     }
-    pub async fn latest_conversation_input(
+    pub async fn latest_conversation_input<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ConversationInputScope<'_>,
         now: i64,
     ) -> Result<Option<RetainedConversationInput>, StoreError> {
@@ -329,10 +332,11 @@ impl Store {
                 let attachments = diesel::sql_query(dialect.query(
                     "SELECT a.id,a.display_name, EXISTS(
                         SELECT 1 FROM chat_attachment_objects p WHERE p.attachment_id=a.id
-                        AND p.namespace='PREVIEW' AND p.completed_at IS NOT NULL AND p.write_context IS NOT NULL
+                        AND p.namespace='PREVIEW' AND p.completed_at IS NOT NULL AND (p.write_context IS NULL)=?
                     ) AS has_saved_preview FROM chat_attachments a
                     WHERE a.conversation_id=? AND a.input_id=? AND a.message_id IS NULL ORDER BY a.ordinal",
                 ))
+                .bind::<diesel::sql_types::Bool,_>(matches!(actor, crate::OwnerAdmission::Local(_)))
                 .bind::<IdentitySql,_>(conversation)
                 .bind::<IdentitySql,_>(value.id)
                 .load::<AttachmentName>(connection)
@@ -366,6 +370,37 @@ impl Store {
         request: &str,
         now: i64,
     ) -> Result<(), StoreError> {
+        self.delete_failed_conversation_input_matching(actor.into(), scope, request, None, now)
+            .await
+    }
+
+    pub async fn delete_local_failed_conversation_input(
+        &self,
+        owner: &crate::LocalOwner,
+        scope: &ConversationInputScope<'_>,
+        request: &str,
+        input_id: &str,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let expected = EntityId::from_dto(EntityKind::ConversationOperation, input_id)?;
+        self.delete_failed_conversation_input_matching(
+            owner.into(),
+            scope,
+            request,
+            Some(expected),
+            now,
+        )
+        .await
+    }
+
+    async fn delete_failed_conversation_input_matching(
+        &self,
+        actor: crate::OwnerAdmission<'_>,
+        scope: &ConversationInputScope<'_>,
+        request: &str,
+        expected: Option<EntityId>,
+        now: i64,
+    ) -> Result<(), StoreError> {
         request_id(request)?;
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
@@ -379,7 +414,9 @@ impl Store {
             attachment_non_delivery_at: Option<i64>,
         }
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             matches(&row, scope, agent)?;
             const INPUT: &str = "SELECT id,(queue_state='ERROR') AS failed,attachment_non_delivery_at FROM conversation_inputs WHERE conversation_id=? AND request_id=?";
@@ -397,12 +434,15 @@ impl Store {
                 // Exact deletion response recovery performs no new effect.
                 return Ok(());
             };
+            if expected.is_some_and(|id| id != input.id) {
+                return Err(StoreError::Conflict);
+            }
             if !input.failed {
                 return Err(StoreError::InvalidTransition);
             }
             if !super::attachments::input_uploads!(connection, dialect, input.id).is_empty() {
                 let now = crate::directory::database_now!(connection, dialect);
-                let _ = crate::models::authenticate!(connection, dialect, actor, now);
+                let _ = crate::models::admit_owner!(self, connection, dialect, actor, now);
                 #[derive(diesel::QueryableByName)]
                 struct Grant {
                     #[diesel(sql_type=diesel::sql_types::Bool)]
@@ -431,9 +471,9 @@ impl Store {
             Ok(())
         })
     }
-    pub async fn conversation_input_text(
+    pub async fn conversation_input_text<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ConversationInputScope<'_>,
         request: &str,
         offset: u32,
@@ -453,8 +493,11 @@ impl Store {
             #[diesel(sql_type=BigInt)]
             total_bytes: i64,
         }
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             matches(&row, scope, agent)?;
             let query = match dialect {

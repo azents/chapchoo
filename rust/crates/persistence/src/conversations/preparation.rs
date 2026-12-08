@@ -984,17 +984,20 @@ impl Store {
         })
     }
     /// Project a failure only for the current conversation, preparation and execution.
-    pub async fn codex_launch_failure(
+    pub async fn codex_launch_failure<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         conversation_id: &str,
         now: i64,
     ) -> Result<Option<CodexLaunchFailure>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             if !super::authority::input_ready!(connection, dialect, owner.computer_id, Some(agent))
             {
                 return Ok(None);

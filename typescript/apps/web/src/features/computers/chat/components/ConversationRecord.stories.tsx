@@ -1,10 +1,10 @@
-import { Box, Stack } from "@mantine/core";
-import { chatCopy } from "../copy";
-import { ConversationContent } from "./ConversationBody";
+import { ConversationContent } from "@chapchoo/chat/components/ConversationBody";
 import {
   ConversationRecordDisclosure,
   RecentConversationRecord,
-} from "./ConversationRecord";
+} from "@chapchoo/chat/components/ConversationRecord";
+import { chatCopy } from "@chapchoo/chat/copy";
+import { Box, Stack } from "@mantine/core";
 import { conversationReviewRecords } from "./conversationReviewFixture";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";

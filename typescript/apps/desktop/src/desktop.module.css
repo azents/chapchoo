@@ -110,14 +110,12 @@
 }
 
 .thumbnail,
-.portrait,
 .cardArt,
 .profileArt {
   flex: none;
 }
 
 .thumbnail { width: 28px; height: 28px; }
-.portrait { width: 48px; height: 48px; }
 .cardArt { width: 96px; height: 96px; }
 .profileArt { width: 48px; height: 48px; }
 
@@ -136,13 +134,19 @@
   overflow: auto;
 }
 
-.main h1 {
+.main[data-chat="true"] {
+  display: grid;
+  padding: 0;
+  overflow: hidden;
+}
+
+.main:not([data-chat="true"]) h1 {
   font-size: var(--mantine-h1-font-size);
   line-height: 1.25;
   margin: 0;
 }
 
-.main h2 {
+.main:not([data-chat="true"]) h2 {
   font-size: var(--mantine-h2-font-size);
 }
 
@@ -205,68 +209,10 @@
   outline-offset: 2px;
 }
 
-.conversation {
-  display: flex;
-  flex-direction: column;
-  width: min(100%, 760px);
-  height: 100%;
-  margin-inline: auto;
-}
-
-.conversationHeader {
-  padding: 0 0 16px;
-  border-bottom: 1px solid var(--chapchoo-color-border);
-}
-
-.thread {
-  display: flex;
-  flex-direction: column;
-  align-items: start;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  gap: 16px;
-  padding: 20px 0;
-}
-
-.message {
-  max-width: 100%;
-  min-width: 0;
-}
-
-.message[data-role="user"] {
-  align-self: end;
-  width: fit-content;
-  max-width: 85%;
-  padding: 8px 12px;
-  background: var(--chapchoo-color-accentSoft);
-  border-radius: var(--mantine-radius-md);
-}
-
-.messageBody {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.approval {
-  align-self: stretch;
-}
-
-.composer {
-  display: grid;
-  gap: 8px;
-  padding: 12px 0 0;
-  background: var(--chapchoo-color-canvas);
-}
-
-.composer button {
-  min-height: 40px;
-}
-
 @media (max-width: 760px) {
   .shell { --desktop-sidebar-width: 168px; }
   .grid { grid-template-columns: minmax(0, 1fr); }
-  .main { padding-inline: 16px; }
+  .main:not([data-chat="true"]) { padding-inline: 16px; }
   .sidebarContents { padding-inline: 12px; }
 }
 

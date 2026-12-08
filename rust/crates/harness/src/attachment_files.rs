@@ -49,6 +49,10 @@ impl AttachmentDirectory {
         Ok(Self(Arc::new(directory)))
     }
 
+    pub fn descriptor(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+
     /// Blocking. Verify that the stored absolute location still names the
     /// authorized workspace before recording paths under it.
     pub fn check_location(&self, location: &Path) -> io::Result<()> {

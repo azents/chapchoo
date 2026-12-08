@@ -1,4 +1,4 @@
-import { ConversationContent } from "./ConversationBody";
+import { ConversationContent } from "@chapchoo/chat/components/ConversationBody";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 
 const meta = {

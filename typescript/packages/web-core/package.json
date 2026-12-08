@@ -20,6 +20,10 @@
       "types": "./dist/conversation-message-state.d.ts",
       "default": "./dist/conversation-message-state.js"
     },
+    "./conversation-message-projection": {
+      "types": "./dist/conversation-message-projection.d.ts",
+      "default": "./dist/conversation-message-projection.js"
+    },
     "./conversation-activity": {
       "types": "./dist/conversation-activity.d.ts",
       "default": "./dist/conversation-activity.js"
@@ -39,6 +43,14 @@
     "./conversation-form": {
       "types": "./dist/conversation-form.d.ts",
       "default": "./dist/conversation-form.js"
+    },
+    "./conversation-projection": {
+      "types": "./dist/conversation-projection.d.ts",
+      "default": "./dist/conversation-projection.js"
+    },
+    "./conversation-region-projection": {
+      "types": "./dist/conversation-region-projection.d.ts",
+      "default": "./dist/conversation-region-projection.js"
     },
     "./conversation": {
       "types": "./dist/conversation.d.ts",

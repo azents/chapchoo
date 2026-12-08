@@ -208,3 +208,22 @@ test("limits the composer to two cards and removes a hidden selection from its l
   ).toBeFocused();
   await expect(cards.getByRole("listitem")).toHaveCount(2);
 });
+
+test("a failed native destination keeps the verified original available to save again", async ({
+  page,
+}) => {
+  await page.goto(
+    "/iframe.html?id=chat-container-transport--native-attachment-action-recovery&viewMode=story",
+  );
+  await page.getByRole("button", { name: "Fixture.txt", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Attachments" });
+  const save = dialog.getByRole("button", { name: "Download" });
+  await save.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Could not save the file. Try another location.",
+  );
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Saved fixture")).toHaveCount(1);
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+});

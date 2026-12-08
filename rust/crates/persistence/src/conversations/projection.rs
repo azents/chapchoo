@@ -173,16 +173,19 @@ struct FieldRow {
     bytes: i64,
 }
 impl Store {
-    pub async fn conversation_latest_plan(
+    pub async fn conversation_latest_plan<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         read: &ConversationRegionRead<'_>,
         now: i64,
     ) -> Result<Vec<ConversationRecordMetadata>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, read.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, read.conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
@@ -209,9 +212,9 @@ impl Store {
         })
     }
     /// Keyset metadata only; large content has independently fenced continuations.
-    pub async fn conversation_region(
+    pub async fn conversation_region<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         read: &ConversationRegionRead<'_>,
         now: i64,
     ) -> Result<Vec<ConversationRecordMetadata>, StoreError> {
@@ -226,8 +229,11 @@ impl Store {
             ordinal: i64::MAX,
             index: i64::MAX,
         });
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
@@ -254,16 +260,19 @@ impl Store {
                 .collect()
         })
     }
-    pub async fn conversation_fields(
+    pub async fn conversation_fields<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         read: &ConversationFieldRead<'_>,
         now: i64,
     ) -> Result<Vec<ConversationFieldMetadata>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, read.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, read.conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
@@ -286,9 +295,9 @@ impl Store {
     }
     /// Read a complete body extent at one captured ordinal despite later appends.
     /// Replacement deletes its old extent; source and owner admission remain current.
-    pub async fn conversation_field_chunk(
+    pub async fn conversation_field_chunk<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         read: &ConversationFieldChunkRead<'_>,
         now: i64,
     ) -> Result<EventPayloadChunk, StoreError> {
@@ -306,8 +315,11 @@ impl Store {
             #[diesel(sql_type=BigInt)]
             current_bytes: i64,
         }
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

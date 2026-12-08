@@ -16,6 +16,7 @@
     "format:check": "prettier --check 'src/**/*.{ts,tsx}' '*.ts' '*.mjs' index.html"
   },
   "dependencies": {
+    "@chapchoo/chat": "workspace:*",
     "@chapchoo/ui": "workspace:*",
     "@chapchoo/web-core": "workspace:*",
     "@mantine/core": "^9.5.1",

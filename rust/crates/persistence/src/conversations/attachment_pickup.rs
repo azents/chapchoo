@@ -290,8 +290,10 @@ impl Store {
             }
             let exact = diesel::sql_query(dialect.query(
                 "SELECT CAST(count(*) AS BIGINT) AS n FROM computers c
+                 JOIN current_connector_executions e ON e.computer_id=c.id
                  JOIN conversation_inputs i ON i.conversation_id=? AND i.id=?
-                 WHERE c.id=? AND c.current_request_id=? AND c.current_execution_id=?
+                 WHERE c.id=? AND c.current_request_id=? AND e.execution_id=?
+                 AND (e.local_agent_id IS NULL OR e.local_agent_id=?)
                  AND (i.target_snapshot IS NULL OR i.target_snapshot=?)",
             ))
             .bind::<IdentitySql, _>(conversation)
@@ -299,6 +301,7 @@ impl Store {
             .bind::<IdentitySql, _>(route.computer_id)
             .bind::<Text, _>(request_id)
             .bind::<IdentitySql, _>(route._execution_id)
+            .bind::<IdentitySql, _>(agent)
             .bind::<Text, _>(draft.target.snapshot.as_str())
             .get_result::<PickupScopeCount>(connection)
             .await?;

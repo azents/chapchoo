@@ -63,8 +63,8 @@ struct PreviewRow {
     size_bytes: i64,
     #[diesel(sql_type = Binary)]
     sha256: Vec<u8>,
-    #[diesel(sql_type = Text)]
-    write_context: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    write_context: Option<String>,
 }
 /// Newer pages remain inside the finite head observed by their first page.
 #[derive(Debug, Clone, Copy)]
@@ -223,6 +223,22 @@ impl Store {
         actor: &SecretDigest,
         scope: &ChatPreviewScope<'_>,
     ) -> Result<StoredChatPreview, StoreError> {
+        self.chat_preview_owned(actor.into(), scope).await
+    }
+
+    pub async fn local_chat_preview(
+        &self,
+        owner: &crate::LocalOwner,
+        scope: &ChatPreviewScope<'_>,
+    ) -> Result<StoredChatPreview, StoreError> {
+        self.chat_preview_owned(owner.into(), scope).await
+    }
+
+    async fn chat_preview_owned(
+        &self,
+        actor: crate::OwnerAdmission<'_>,
+        scope: &ChatPreviewScope<'_>,
+    ) -> Result<StoredChatPreview, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.conversation.agent_id)?;
         let conversation =
             EntityId::from_dto(EntityKind::Conversation, scope.conversation.conversation_id)?;
@@ -238,18 +254,21 @@ impl Store {
         if message.is_some() && input.is_some() {
             return Err(StoreError::InvalidInput);
         }
+        let filesystem = matches!(actor, crate::OwnerAdmission::Local(_));
         operation!(self, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             if conversation!(connection, dialect, conversation).agent_id != agent {
                 return Err(StoreError::NotFound);
             }
-            let user = crate::models::authenticate!(connection, dialect, actor, now);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
             let row = diesel::sql_query(dialect.query(
                 "SELECT p.object_id,p.size_bytes,p.sha256,p.write_context
                  FROM chat_attachments a JOIN chat_attachment_objects p ON p.attachment_id=a.id
                  WHERE a.conversation_id=? AND a.id=? AND p.namespace='PREVIEW'
-                 AND p.completed_at IS NOT NULL AND p.write_context IS NOT NULL
+                 AND p.completed_at IS NOT NULL AND (p.write_context IS NULL)=?
                  AND (a.message_id=? OR (a.input_id=? AND a.message_id IS NULL)
                       OR (? IS NULL AND ? IS NULL AND a.message_id IS NULL AND a.input_id IS NULL
                       AND a.uploader_user_id=? AND EXISTS(
@@ -259,20 +278,23 @@ impl Store {
             ))
             .bind::<IdentitySql, _>(conversation)
             .bind::<IdentitySql, _>(attachment)
+            .bind::<diesel::sql_types::Bool, _>(filesystem)
             .bind::<Nullable<IdentitySql>, _>(message)
             .bind::<Nullable<IdentitySql>, _>(input)
             .bind::<Nullable<IdentitySql>, _>(message)
             .bind::<Nullable<IdentitySql>, _>(input)
-            .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
+            .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user)?)
             .bind::<BigInt, _>(now.saturating_sub(super::attachments::UNBOUND_UPLOAD_LIFETIME_MS))
             .get_result::<PreviewRow>(connection)
             .await
             .optional()?
             .ok_or(StoreError::NotFound)?;
-            let Ok(super::PendingS3Write::Published { version_id }) =
-                serde_json::from_str(&row.write_context)
-            else {
-                return Err(StoreError::Integrity);
+            let version_id = match row.write_context.as_deref() {
+                Some(context) => match serde_json::from_str(context) {
+                    Ok(super::PendingS3Write::Published { version_id }) => version_id,
+                    _ => return Err(StoreError::Integrity),
+                },
+                None => None,
             };
             Ok(StoredChatPreview {
                 object_key: row.object_id.to_dto(EntityKind::ChatAttachmentObject),

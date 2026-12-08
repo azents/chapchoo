@@ -1,14 +1,14 @@
 "use client";
+import { chatCopy, requestErrorLabel } from "@chapchoo/chat/copy";
+import { supplyCopy } from "@chapchoo/chat/supplyCopy";
 import { sameHarnessSupply } from "@chapchoo/web-core/conversation-supply";
 import { harnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
 import { useLocale } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/shared/rpc/client";
 import { requestError } from "@/shared/rpc/request-error";
-import { chatCopy, requestErrorLabel } from "../copy";
-import { supplyCopy } from "../supplyCopy";
-import type { SupplyInput, SupplyProps } from "../supplyTypes";
 import type { RequestError } from "@/shared/rpc/request-error";
+import type { SupplyInput, SupplyProps } from "@chapchoo/chat/supplyTypes";
 import type { HarnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
 
 type Submission =

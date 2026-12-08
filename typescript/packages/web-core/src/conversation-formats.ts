@@ -1,16 +1,38 @@
-import { Ajv } from "ajv";
 import addFormats from "ajv-formats";
+import type { Format, FormatDefinition } from "ajv";
+import type { FormatName } from "ajv-formats";
 
-const validator = new Ajv({ strict: true });
-addFormats.default(validator, {
-  mode: "full",
-  formats: ["email", "uri", "date", "date-time"],
-});
+function isStringDefinition(
+  definition: Format,
+): definition is FormatDefinition<string> {
+  return (
+    typeof definition === "object" &&
+    "validate" in definition &&
+    !definition.async &&
+    definition.type !== "number"
+  );
+}
+
+function formatCheck(name: FormatName): (value: string) => boolean {
+  const definition = addFormats.default.get(name, "full");
+  const validate = isStringDefinition(definition)
+    ? definition.validate
+    : definition;
+  if (validate instanceof RegExp) {
+    return (value) => validate.test(value);
+  }
+  if (typeof validate === "function") {
+    return validate;
+  }
+  throw new Error(`Expected a synchronous string validator for ${name}`);
+}
+
+// Reuse the full format rules without compiling a schema in the WebView.
 const formats = new Map([
-  ["email", validator.compile({ type: "string", format: "email" })],
-  ["uri", validator.compile({ type: "string", format: "uri" })],
-  ["date", validator.compile({ type: "string", format: "date" })],
-  ["date-time", validator.compile({ type: "string", format: "date-time" })],
+  ["email", formatCheck("email")],
+  ["uri", formatCheck("uri")],
+  ["date", formatCheck("date")],
+  ["date-time", formatCheck("date-time")],
 ]);
 /** Only producer-defined known formats constrain input; unknown formats are annotations. */
 export function validConversationFormat(

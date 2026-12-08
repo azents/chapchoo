@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type { Agent, Connection, Conversation } from "./desktop";
-import type { Page } from "@playwright/test";
+import type { Agent, Connection } from "./desktop";
+import type { Locator, Page } from "@playwright/test";
 
 const first: Agent = {
   id: "first",
@@ -20,63 +20,144 @@ const second: Agent = {
 async function installFixture(
   page: Page,
   initialAgents: Agent[],
-  mode: "standard" | "lost_ack" | "queued" = "standard",
+  mode:
+    "standard" | "lost_ack" | "queued" | "working" | "rejected" = "standard",
 ): Promise<void> {
   await page.addInitScript(
     ({ initial, mode }) => {
+      interface FixtureMessage {
+        id: string;
+        role: "user" | "agent";
+        text: string;
+        requestId?: string;
+      }
+      interface FixtureReceipt {
+        id: string;
+        conversationId: string;
+        requestId: string;
+      }
+      interface FixtureChat {
+        receipt: FixtureReceipt;
+        text: string;
+        foreground: "idle" | "working" | "requiresAction" | "unavailable";
+        messages: FixtureMessage[];
+        pending: boolean;
+        answered: boolean;
+        stopRequestId?: string;
+        savedModel?: {
+          requestId: string;
+          model: { id: string; label: string };
+          tuning: Record<string, unknown>;
+        };
+      }
       const agents = [...initial];
       const connections: Connection[] = [];
-      const conversations = new Map<string, Conversation>();
-      const texts = new Map<string, string>();
-      const completed = new Map<string, string>();
+      const conversations = new Map<string, FixtureChat>();
+      const native = (
+        agent: string,
+      ): { snapshotId: string; nativeSessionId: string } => ({
+        snapshotId: `${agent}-snapshot`,
+        nativeSessionId: `${agent}-native`,
+      });
+      const encoder = new TextEncoder();
+      let rejected = false;
+      let rejectedModel = false;
+      const request = (agent: string): string =>
+        JSON.stringify({
+          sessionId: native(agent).nativeSessionId,
+          title: "Run a command?",
+          description: "Print a fixture greeting.",
+          options: [
+            { optionId: "allow", name: "Allow once", kind: "allow_once" },
+          ],
+        }) + "\n";
+      const chunk = (
+        text: string,
+        offset = 0,
+      ): { offset: number; totalBytes: string; content: number[] } => {
+        const bytes = encoder.encode(text);
+        return {
+          offset,
+          totalBytes: String(bytes.length),
+          content: Array.from(bytes.slice(offset)),
+        };
+      };
+      const record = {
+        kind: "request",
+        nativeId: "permission",
+        anchor: { ordinal: "1", index: "0" },
+        updatedOrdinal: "1",
+      };
+      const options = ["fixture-default", "fixture-next"].map((id) => ({
+        id,
+        label: id === "fixture-default" ? "Fixture Default" : "Fixture Next",
+        capabilities: {
+          efforts: ["low", "high"],
+          speeds: ["standard", "fast"],
+        },
+      }));
+
       if (mode === "queued") {
         conversations.set("first", {
-          id: "first-chat",
-          source: "not_started",
-          snapshot: null,
-          activity: null,
-          activeWorkId: null,
-          completedInput: false,
-          messages: [],
-          pendingInput: {
+          receipt: {
             id: "first-input",
             conversationId: "first-chat",
             requestId: "retained-request",
-            status: {
-              delivery: "queued",
-              preparationFailure: null,
-              needsExecution: true,
-            },
           },
-          approvals: [],
+          text: "Same accepted text",
+          foreground: "unavailable",
+          messages: [],
+          pending: true,
+          answered: false,
         });
       }
+
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
           invoke(
             command: string,
             args: {
               agentId?: string;
-              messageId?: string;
-              inputId?: string;
+              scope?: {
+                agentId?: string;
+                conversationId?: string;
+                source?: { agentId: string };
+              };
               conversationId?: string;
+              inputId?: string;
+              messageId?: string;
               requestId?: string;
               source?: string;
+              offset?: number;
+              before?: object;
+              read?: { scope: { source: { agentId: string } }; offset: number };
+              window?: { type: string; order?: string; through?: string };
               draft?: {
                 agentId?: string;
+                scope?: { agentId: string; conversationId: string };
+                target?: object;
                 authenticationId?: string;
                 name?: string;
                 handle?: string;
                 text?: string;
                 requestId?: string;
                 responderToken?: string;
-                optionId?: string;
-                conversationId?: string;
-                snapshot?: string;
+                answer?: { type: string; optionId?: string };
+                modelId?: string;
+                tuning?: Record<string, unknown>;
+                expectedRequestId?: string;
                 workId?: string;
               };
             } = {},
           ): unknown {
+            const agentId =
+              args.agentId ??
+              args.scope?.agentId ??
+              args.draft?.scope?.agentId ??
+              args.draft?.agentId ??
+              "";
+            const chat = conversations.get(agentId);
+            const conversationId = chat?.receipt.conversationId;
             switch (command) {
               case "desktop_start":
                 return {
@@ -105,9 +186,8 @@ async function installFixture(
                 return connection;
               }
               case "desktop_create_agent": {
-                if (args.draft?.authenticationId !== "connection") {
+                if (args.draft?.authenticationId !== "connection")
                   throw new Error("Fixture requires a connection");
-                }
                 const agent: Agent = {
                   id: "saved-agent",
                   name: args.draft.name ?? "",
@@ -119,150 +199,312 @@ async function installFixture(
                 return agent;
               }
               case "desktop_codex_source":
-                if (args.source) {
+                if (args.source)
                   sessionStorage.setItem("fixture-runtime", args.source);
-                }
                 return;
-              case "desktop_conversation": {
-                const agentId = args.agentId ?? "";
-                const conversation = conversations.get(agentId);
-                return conversation
+              case "chat_current":
+                return {
+                  savedAuthenticationId: "fixture-connection",
+                  attachmentUploadAvailable: true,
+                  capture: chat
+                    ? {
+                        conversationId,
+                        snapshotId: chat.pending
+                          ? null
+                          : native(agentId).snapshotId,
+                        native: chat.pending ? null : native(agentId),
+                        state: chat.pending ? "notStarted" : "ready",
+                        waitingForInput: chat.foreground === "requiresAction",
+                        observed: {
+                          foreground: chat.foreground,
+                          workId:
+                            chat.foreground === "working" ||
+                            chat.foreground === "requiresAction"
+                              ? `${agentId}-work`
+                              : null,
+                        },
+                      }
+                    : null,
+                };
+              case "chat_conversation_id":
+                return conversationId ?? null;
+              case "chat_messages":
+                if (mode === "working" && agentId === "second" && chat)
+                  throw new Error("Fixture transcript unavailable");
+                return {
+                  through:
+                    args.window?.through ?? String(chat?.messages.length ?? 0),
+                  messages: (chat?.messages ?? [])
+                    .map((message, i) => ({
+                      id: message.id,
+                      role: message.role,
+                      order: String(i + 1),
+                      receivedAt: "1760000000000",
+                      originalAcceptedAt: null,
+                      totalBytes: String(encoder.encode(message.text).length),
+                      sourceInputId: message.requestId ? message.id : null,
+                      sourceInputRequestId: message.requestId ?? null,
+                    }))
+                    .filter(
+                      (message) =>
+                        args.window?.type !== "after" ||
+                        BigInt(message.order) > BigInt(args.window.order ?? 0),
+                    ),
+                };
+              case "chat_read_message":
+                return chunk(
+                  chat?.messages.find(({ id }) => id === args.messageId)
+                    ?.text ?? "",
+                  args.offset,
+                );
+              case "chat_inputs": {
+                const reference = chat?.pending
+                  ? { receipt: chat.receipt, acceptedAt: "1760000000000" }
+                  : null;
+                return {
+                  inputs:
+                    chat && reference
+                      ? [
+                          {
+                            reference,
+                            totalBytes: String(
+                              encoder.encode(chat.text).length,
+                            ),
+                            attachments: [],
+                          },
+                        ]
+                      : [],
+                  latest: reference,
+                  closedInputs: chat && !chat.pending ? [chat.receipt.id] : [],
+                };
+              }
+              case "chat_read_input":
+                return chunk(chat?.text ?? "", args.offset);
+              case "chat_input_status":
+                return chat?.pending &&
+                  chat.receipt.requestId === args.requestId
                   ? {
-                      ...conversation,
-                      completedInput:
-                        Boolean(args.requestId) &&
-                        completed.get(agentId) === args.requestId,
+                      receipt: chat.receipt,
+                      observation: "accepted",
+                      needsExecution: true,
                     }
                   : null;
+              case "chat_input_acceptance":
+                return chat?.receipt.requestId === args.requestId
+                  ? chat?.receipt
+                  : null;
+              case "chat_records":
+                return !args.before &&
+                  (chat?.answered || chat?.foreground === "requiresAction")
+                  ? [record]
+                  : [];
+              case "chat_latest_plan":
+                return null;
+              case "chat_live_requests":
+                return chat?.foreground === "requiresAction"
+                  ? [
+                      {
+                        nativeId: "permission",
+                        ordinal: "1",
+                        responderToken: `${agentId}-responder`,
+                        answerRequestId: null,
+                      },
+                    ]
+                  : [];
+              case "chat_fields": {
+                const owner = args.scope?.source;
+                if (!owner) throw new Error("Missing field owner");
+                return [
+                  {
+                    field: "request",
+                    updatedOrdinal: "1",
+                    totalBytes: String(
+                      encoder.encode(request(owner.agentId)).length,
+                    ),
+                  },
+                ];
               }
-              case "desktop_read_message": {
-                const bytes = Array.from(
-                  new TextEncoder().encode(
-                    texts.get(args.messageId ?? "") ?? "",
-                  ),
+              case "chat_read_field":
+                if (!args.read) throw new Error("Missing scoped field");
+                return chunk(
+                  request(args.read.scope.source.agentId),
+                  args.read.offset,
                 );
-                return { bytes, totalBytes: bytes.length };
-              }
-              case "desktop_send": {
-                const agentId = args.draft?.agentId ?? "";
-                const conversationId = `${agentId}-chat`;
-                const inputId = `${agentId}-input`;
-                if (conversations.has(agentId)) {
-                  throw new Error("Fixture forbids a duplicate Send");
+              case "chat_historical_answer":
+                return chat?.answered
+                  ? { operationId: "answer", delivery: "delivered" }
+                  : null;
+              case "chat_read_answer":
+                return chunk(
+                  JSON.stringify({ type: "permission", optionId: "allow" }),
+                  args.offset,
+                );
+              case "chat_send": {
+                if (mode === "rejected" && !rejected) {
+                  rejected = true;
+                  return { type: "rejected", error: "input_not_admitted" };
                 }
-                completed.set(agentId, args.draft?.requestId ?? "");
-                texts.set(inputId, args.draft?.text ?? "");
+                if (chat || !args.draft?.requestId)
+                  throw new Error("Fixture forbids a duplicate Send");
+                const receipt = {
+                  id: `${agentId}-input`,
+                  conversationId: `${agentId}-chat`,
+                  requestId: args.draft.requestId,
+                };
+                const text = args.draft.text ?? "";
                 conversations.set(agentId, {
-                  id: conversationId,
-                  source: "ready",
-                  snapshot: `${agentId}-snapshot`,
-                  activity: "requires_action",
-                  activeWorkId: `${agentId}-work`,
-                  pendingInput: null,
-                  completedInput: false,
+                  receipt,
+                  text,
+                  foreground: mode === "working" ? "working" : "requiresAction",
                   messages:
                     mode === "lost_ack"
                       ? []
                       : [
                           {
-                            id: inputId,
-                            order: 1,
+                            id: receipt.id,
                             role: "user",
+                            text,
+                            requestId: receipt.requestId,
                           },
                         ],
-                  approvals: [
-                    {
-                      responderToken: `${agentId}-responder`,
-                      title: "Run a command?",
-                      description: "Print a fixture greeting.",
-                      choices: [{ id: "allow", label: "Allow once" }],
-                    },
-                  ],
+                  pending: false,
+                  answered: false,
                 });
-                if (mode === "lost_ack") {
+                if (mode === "lost_ack")
                   throw new Error("Fixture dropped the acknowledgement");
-                }
-                return { id: inputId, conversationId };
+                return { type: "accepted", receipt };
               }
-              case "desktop_resume": {
-                const agentId = args.agentId ?? "";
-                const conversation = conversations.get(agentId);
-                const pending = conversation?.pendingInput;
+              case "chat_resume_input":
                 if (
-                  !conversation ||
-                  !pending ||
-                  conversation.id !== args.conversationId ||
-                  pending.id !== args.inputId ||
-                  pending.requestId !== args.requestId
-                ) {
+                  !chat?.pending ||
+                  conversationId !== args.scope?.conversationId ||
+                  chat.receipt.id !== args.inputId ||
+                  chat.receipt.requestId !== args.requestId
+                )
                   throw new Error("Fixture requires the exact retained input");
-                }
-                texts.set(pending.id, "Same accepted text");
-                completed.set(agentId, pending.requestId);
-                conversations.set(agentId, {
-                  ...conversation,
-                  source: "ready",
-                  snapshot: "resumed-snapshot",
-                  pendingInput: null,
-                  messages: [
-                    {
-                      id: pending.id,
-                      order: 1,
-                      role: "user",
-                    },
-                  ],
-                });
+                chat.pending = false;
+                chat.foreground = "idle";
+                chat.messages = [
+                  {
+                    id: chat.receipt.id,
+                    role: "user",
+                    text: chat.text,
+                    requestId: chat.receipt.requestId,
+                  },
+                ];
                 return;
-              }
-              case "desktop_stop": {
-                const agentId = args.draft?.agentId ?? "";
-                const conversation = conversations.get(agentId);
+              case "chat_stop":
                 if (
-                  !conversation ||
-                  args.draft?.conversationId !== conversation.id ||
-                  args.draft.snapshot !== conversation.snapshot ||
-                  args.draft.workId !== conversation.activeWorkId
-                ) {
+                  !chat ||
+                  !args.draft ||
+                  args.draft.scope?.conversationId !== conversationId ||
+                  JSON.stringify(args.draft.target) !==
+                    JSON.stringify(native(agentId)) ||
+                  args.draft.workId !== `${agentId}-work`
+                )
                   throw new Error("Fixture requires the exact displayed work");
-                }
-                conversations.set(agentId, {
-                  ...conversation,
-                  activity: "idle",
-                  activeWorkId: null,
-                  approvals: [],
-                });
-                return;
-              }
-              case "desktop_answer": {
-                const agentId = args.draft?.agentId ?? "";
-                const conversation = conversations.get(agentId);
+                chat.stopRequestId = args.draft.requestId;
+                chat.foreground = "idle";
+                return {
+                  requestId: chat.stopRequestId,
+                  conversationId,
+                  workId: args.draft.workId,
+                  target: native(agentId),
+                  observation: "published",
+                };
+              case "chat_stop_result":
+                return chat?.stopRequestId === args.requestId
+                  ? { requestId: args.requestId, observation: "published" }
+                  : null;
+              case "chat_answer":
                 if (
-                  !conversation ||
-                  args.draft?.responderToken !== `${agentId}-responder` ||
-                  args.draft.optionId !== "allow"
-                ) {
+                  !chat ||
+                  !args.draft ||
+                  args.draft.scope?.conversationId !== conversationId ||
+                  args.draft.responderToken !== `${agentId}-responder` ||
+                  args.draft.answer?.type !== "permission" ||
+                  args.draft.answer.optionId !== "allow"
+                )
                   throw new Error(
                     "Fixture requires the active Agent's approval",
                   );
-                }
-                const responseId = `${agentId}-response`;
-                texts.set(responseId, "Hello from Codex.");
-                conversations.set(agentId, {
-                  ...conversation,
-                  activity: "idle",
-                  activeWorkId: null,
-                  approvals: [],
-                  messages: [
-                    ...conversation.messages,
-                    {
-                      id: responseId,
-                      order: 2,
-                      role: "agent",
-                    },
-                  ],
+                chat.answered = true;
+                chat.foreground = "idle";
+                chat.messages.push({
+                  id: `${agentId}-response`,
+                  role: "agent",
+                  text: "Hello from Codex.",
                 });
-                return "answered";
+                return {
+                  id: "answer",
+                  conversationId,
+                  requestId: args.draft.requestId,
+                  responderToken: args.draft.responderToken,
+                  delivery: "accepted",
+                };
+              case "chat_model":
+                return chat && !chat.pending
+                  ? {
+                      target: {
+                        conversationId,
+                        native: native(agentId),
+                        launchOperationId: "launch",
+                      },
+                      model: chat.savedModel?.model ?? options[0],
+                      savedRequestId: chat.savedModel?.requestId ?? null,
+                      recoveryOperationId: null,
+                      options,
+                      tuning: chat.savedModel?.tuning ?? {},
+                      permissionModes: ["ask_for_approval", "full_access"],
+                    }
+                  : null;
+              case "chat_save_model": {
+                if (!rejectedModel) {
+                  rejectedModel = true;
+                  // The native command rejects with the serialized domain error.
+                  // eslint-disable-next-line @typescript-eslint/only-throw-error
+                  throw "conflict";
+                }
+                const model =
+                  options.find(({ id }) => id === args.draft?.modelId) ??
+                  chat?.savedModel?.model ??
+                  options[0];
+                if (
+                  !chat ||
+                  !model ||
+                  !args.draft?.requestId ||
+                  args.draft.expectedRequestId !== chat.savedModel?.requestId
+                )
+                  throw new Error("Model scope changed");
+                chat.savedModel = {
+                  model,
+                  requestId: args.draft.requestId,
+                  tuning: args.draft.tuning ?? {},
+                };
+                return chat.savedModel;
               }
+              case "chat_model_result":
+                return chat?.savedModel?.requestId === args.requestId
+                  ? chat?.savedModel
+                  : null;
+              case "chat_system_prompt":
+                return chat
+                  ? {
+                      agentId,
+                      conversationId,
+                      operationId: "launch",
+                      executionId: "execution",
+                      createdAt: "1760000000000",
+                      appliedAt: null,
+                      sources: [
+                        {
+                          role: "product",
+                          text: "Fixture instruction evidence.",
+                        },
+                      ],
+                      document: "Fixture instruction evidence.",
+                    }
+                  : null;
               default:
                 throw new Error(`Unexpected desktop command ${command}`);
             }
@@ -372,7 +614,7 @@ test("opens This Mac and saves an Agent only after connecting Codex", async ({
   await wizard.getByLabel("OpenAI API key").fill("fixture-only");
   await wizard.getByRole("button", { name: "Connect Codex" }).click();
   await wizard.getByRole("button", { name: "Create Agent" }).click();
-  await expect(page.getByRole("heading", { name: "Juniper" })).toBeVisible();
+  await expect(page.getByRole("main", { name: "Juniper" })).toBeVisible();
   await expect(
     page.getByRole("navigation").getByRole("button", { name: "Juniper" }),
   ).toBeVisible();
@@ -388,13 +630,14 @@ test("switches Agents, answers a native approval and preserves the selected runt
   });
   await navigation.getByRole("button", { name: "Atlas" }).click();
   await page.getByRole("textbox", { name: "Message" }).fill("Say hello.");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByText("Run a command?")).toBeVisible();
   await navigation.getByRole("button", { name: "Nova" }).click();
-  await expect(page.getByRole("heading", { name: "Nova" })).toBeVisible();
+  await expect(page.getByRole("main", { name: "Nova" })).toBeVisible();
   await expect(page.getByText("Run a command?")).toHaveCount(0);
   await navigation.getByRole("button", { name: "Atlas" }).click();
-  await page.getByRole("button", { name: "Allow once" }).click();
+  await page.getByRole("radio", { name: /Allow once/ }).check();
+  await page.getByRole("button", { name: "Send answers" }).click();
   await expect(page.getByText("Hello from Codex.")).toBeVisible();
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("radio", { name: "Local Codex" }).check();
@@ -407,7 +650,7 @@ test("switches Agents, answers a native approval and preserves the selected runt
 test("stops only the work displayed for the selected Agent", async ({
   page,
 }) => {
-  await installFixture(page, [first, second]);
+  await installFixture(page, [first, second], "working");
   await page.goto("/");
   const navigation = page.getByRole("navigation", {
     name: "Agents on this Mac",
@@ -417,19 +660,30 @@ test("stops only the work displayed for the selected Agent", async ({
     await page
       .getByRole("textbox", { name: "Message" })
       .fill(`Work for ${name}`);
-    await page.getByRole("button", { name: "Send" }).click();
-    await expect(
-      page.getByRole("button", { name: "Stop", exact: true }),
-    ).toBeVisible();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    if (name === "Atlas") {
+      await expect(
+        page.getByRole("log").getByText("Work for Atlas", { exact: true }),
+      ).toBeVisible();
+    } else {
+      await expect(
+        page.getByText("Conversation could not be updated", { exact: true }),
+      ).toBeVisible();
+    }
   }
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  const activity = (agent: string): Locator =>
+    page.getByRole("button", { name: new RegExp(`^${agent} ·`) });
+  await activity("Nova").click();
+  await page.getByRole("button", { name: "Stop work", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Stop", exact: true }),
+    page.getByRole("button", { name: "Stop work", exact: true }),
   ).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await navigation.getByRole("button", { name: "Atlas" }).click();
+  await activity("Atlas").click();
   await expect(
-    page.getByRole("button", { name: "Stop", exact: true }),
-  ).toBeVisible();
+    page.getByRole("button", { name: "Stop work", exact: true }),
+  ).toBeEnabled();
 });
 
 test("recovers the accepted Send after a lost acknowledgement and an Agent switch", async ({
@@ -440,18 +694,47 @@ test("recovers the accepted Send after a lost acknowledgement and an Agent switc
   const navigation = page.getByRole("navigation");
   await navigation.getByRole("button", { name: "Atlas" }).click();
   await page.getByRole("textbox", { name: "Message" }).fill("Send only once.");
-  await page.getByRole("button", { name: "Send" }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   await navigation.getByRole("button", { name: "Nova" }).click();
   await navigation.getByRole("button", { name: "Atlas" }).click();
   await expect(page.getByText("Run a command?", { exact: true })).toBeVisible();
   await expect(page.getByText("Send only once.", { exact: true })).toHaveCount(
     0,
   );
-  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveText("");
   await expect(
     page.getByRole("button", { name: "Retry submission" }),
   ).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeDisabled();
+});
+
+test("keeps a rejected draft editable and allows a fresh explicit Send", async ({
+  page,
+}) => {
+  await installFixture(page, [first], "rejected");
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  const editor = page.getByRole("textbox", { name: "Message" });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await editor.fill("This draft is still mine.");
+  await send.click();
+  await expect(
+    page.getByText("The message could not be accepted. Try sending it again."),
+  ).toBeVisible();
+  await expect(editor).toHaveText("This draft is still mine.");
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(
+    page
+      .getByRole("log")
+      .getByText("This draft is still mine.", { exact: true }),
+  ).toHaveCount(1);
+  await expect(editor).toHaveText("");
 });
 
 test("resumes the exact queued input from a reopened installation", async ({
@@ -463,10 +746,76 @@ test("resumes the exact queued input from a reopened installation", async ({
     .getByRole("navigation")
     .getByRole("button", { name: "Atlas" })
     .click();
-  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
-  await page.getByRole("button", { name: "Resume message" }).click();
+  await expect(
+    page.getByRole("button", { name: "Send", exact: true }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Resume conversation" }).click();
   await expect(page.getByText("Same accepted text")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Resume message" }),
+    page.getByRole("button", { name: "Resume conversation" }),
   ).toHaveCount(0);
+});
+
+test("uses the shared Activity, History and settings for the local Agent", async ({
+  page,
+}) => {
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await page
+    .getByRole("textbox", { name: "Message" })
+    .fill("Open the local fixture.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Run a command?" }),
+  ).toBeVisible();
+
+  const opener = page.getByRole("button", { name: /^Atlas ·/ });
+  await opener.click();
+  const activity = page.getByRole("dialog", { name: "Activity" });
+  await expect(
+    activity.getByRole("button", { name: /Model.*Fixture Default/ }),
+  ).toBeEnabled();
+  await activity
+    .getByRole("button", { name: /Model.*Fixture Default/ })
+    .click();
+  const picker = page.getByRole("dialog", { name: "Change model" });
+  await picker.getByText("Fixture Next", { exact: true }).click();
+  const saveModel = picker.getByRole("button", { name: "Save", exact: true });
+  await saveModel.click();
+  await expect(picker.getByRole("alert")).toBeVisible();
+  await expect(saveModel).toBeEnabled();
+  await saveModel.click();
+  await expect(
+    activity.getByRole("button", { name: /Model.*Fixture Next/ }),
+  ).toBeEnabled();
+
+  await activity.getByRole("button", { name: "System prompt" }).click();
+  const prompt = page.getByRole("dialog", { name: /System prompt/ });
+  await expect(prompt.getByText("Fixture instruction evidence.")).toBeVisible();
+  await prompt.getByRole("button", { name: "Back" }).click();
+
+  await activity.getByRole("button", { name: "Codex setup" }).click();
+  const setup = page.getByRole("dialog", { name: /Codex setup/ });
+  await setup
+    .getByRole("radio", { name: "Existing Codex installation" })
+    .check();
+  await setup.getByRole("button", { name: "Save selection" }).click();
+  await expect(
+    setup.getByText("Selection saved", { exact: true }),
+  ).toBeVisible();
+  await setup.getByRole("button", { name: "Back" }).click();
+
+  await activity.getByRole("button", { name: "Full history" }).click();
+  const history = page.getByRole("dialog", { name: "Full history" });
+  await expect(
+    history.getByRole("button", { name: /Run a command/ }),
+  ).toBeVisible();
+  await history.getByRole("button", { name: "Close" }).click();
+  await expect(activity).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
 });

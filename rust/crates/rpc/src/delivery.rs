@@ -108,12 +108,13 @@ impl PeerDelivery {
             .local_connectors
             .as_ref()
             .ok_or_else(|| Status::unavailable("Local Connectors are unavailable"))?;
+        let pinned = pins_connector_call(&command);
         update(
             &mut command.identity,
             &mut command.remaining_ms,
             route,
             deadline,
-            false,
+            pinned,
         )?;
         streams
             .invoke_local_connector(agent_id, &owner(route), command, deadline)
@@ -238,18 +239,7 @@ impl PeerDelivery {
             .try_acquire()
             .map_err(|_| Status::resource_exhausted("Peer pending capacity is exhausted"))?;
         let deadline = deadline.min(Instant::now() + Duration::from_secs(10));
-        let pinned = matches!(
-            invocation
-                .command
-                .as_ref()
-                .and_then(|command| command.operation.as_ref()),
-            Some(
-                wire::connector_command::Operation::StageAttachments(_)
-                    | wire::connector_command::Operation::ObserveStagedAttachments(_)
-                    | wire::connector_command::Operation::ForwardStagedAttachments(_)
-                    | wire::connector_command::Operation::ReadSharedOriginal(_)
-            )
-        );
+        let pinned = invocation.command.as_ref().is_some_and(pins_connector_call);
         let exact = if pinned {
             Some(invocation.owner.clone().ok_or_else(|| {
                 Status::invalid_argument("Attachment operation requires an exact Connector route")
@@ -317,6 +307,19 @@ impl PeerDelivery {
         })
     }
 }
+fn pins_connector_call(command: &wire::ConnectorCommand) -> bool {
+    use wire::connector_command::Operation;
+    matches!(
+        command.operation,
+        Some(
+            Operation::StageAttachments(_)
+                | Operation::ObserveStagedAttachments(_)
+                | Operation::ForwardStagedAttachments(_)
+                | Operation::ReadSharedOriginal(_)
+        )
+    )
+}
+
 fn owner(route: &ResolvedRoute) -> wire::ExpectedOwner {
     wire::ExpectedOwner {
         instance_id: route.component.control_id.clone(),

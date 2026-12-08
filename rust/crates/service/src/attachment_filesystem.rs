@@ -1,14 +1,13 @@
 //! Byte storage for Standalone Mac. Hosted must use its object-store adapter.
 
-use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
-    ChatObjectNamespace, ChatUploadScope, ConnectorSource, FinalizedPendingUpload,
+    ChatObjectNamespace, ChatUploadScope, ConnectorSource, FinalizedPendingUpload, OwnerAdmission,
     PendingAttachment, PreparedAgentAttachmentSend, Store, StoreError, VerifiedPendingBytes,
 };
 use sha2::{Digest, Sha256};
 use std::{
     fmt, fs,
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind, Read, Write},
     num::NonZeroU64,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
@@ -17,7 +16,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    sync::Semaphore,
+    sync::{Semaphore, oneshot},
     time::timeout,
 };
 
@@ -30,6 +29,8 @@ pub enum FilesystemUploadError {
     TooLarge,
     #[error("Attachment upload length did not match the declared length")]
     LengthMismatch,
+    #[error("Attachment upload was cancelled before confirmation")]
+    Cancelled,
     #[error("Attachment storage is busy")]
     Busy,
     #[error("Attachment upload deadline reached")]
@@ -54,7 +55,9 @@ pub struct FilesystemChatUploads {
     pending: PathBuf,
     previews: PathBuf,
     locks: PathBuf,
+    preview_locks: PathBuf,
     writers: Arc<Semaphore>,
+    preview_readers: Arc<Semaphore>,
     ceiling: u64,
     deadline: Duration,
 }
@@ -92,6 +95,34 @@ impl FilesystemChatUploads {
         Ok(file)
     }
 
+    pub async fn read_local_preview(
+        &self,
+        owner: &chapchoo_persistence::LocalOwner,
+        scope: &chapchoo_persistence::ChatPreviewScope<'_>,
+    ) -> Result<Vec<u8>, FilesystemUploadError> {
+        let reference = self.store.local_chat_preview(owner, scope).await?;
+        let path = self.previews.join(reference.object_key);
+        let cutoff = std::time::Instant::now() + self.deadline;
+        let permit = timeout(self.deadline, self.preview_readers.clone().acquire_owned())
+            .await
+            .map_err(|_| FilesystemUploadError::Deadline)?
+            .map_err(|_| FilesystemUploadError::Busy)?;
+        let bytes = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let bytes = checked_body(
+                &path,
+                reference.size_bytes,
+                &reference.sha256,
+                chapchoo_attachment_raster::OUTPUT_BYTES,
+            )?;
+            chapchoo_attachment_raster::validate_preview_png(&bytes, cutoff)
+                .map_err(io::Error::other)?;
+            Ok::<_, io::Error>(bytes)
+        })
+        .await??;
+        Ok(bytes)
+    }
+
     /// The app composition supplies its trusted data directory, not a path
     /// from the request or the Companion Computer's workspace.
     pub fn open(
@@ -113,11 +144,13 @@ impl FilesystemChatUploads {
         let root = app_data.join("chat-attachments");
         let pending = root.join("pending");
         let locks = root.join("locks");
+        let preview_locks = root.join("preview-locks");
         private_dir(&root)?;
         private_dir(&pending)?;
         let previews = root.join("previews");
         private_dir(&previews)?;
         private_dir(&locks)?;
+        private_dir(&preview_locks)?;
         fs::File::open(&root)?.sync_all()?;
         fs::File::open(app_data)?.sync_all()?;
         Ok(Self {
@@ -125,7 +158,9 @@ impl FilesystemChatUploads {
             pending,
             previews,
             locks,
+            preview_locks,
             writers: Arc::new(Semaphore::new(concurrency.get())),
+            preview_readers: Arc::new(Semaphore::new(concurrency.get())),
             ceiling: ceiling.get(),
             deadline,
         })
@@ -139,11 +174,10 @@ impl FilesystemChatUploads {
             if object.s3_write().is_some() {
                 continue;
             }
-            let parent = match object.namespace() {
-                ChatObjectNamespace::Pending => self.pending.clone(),
-                ChatObjectNamespace::Preview => self.previews.clone(),
+            let (parent, locks) = match object.namespace() {
+                ChatObjectNamespace::Pending => (self.pending.clone(), self.locks.clone()),
+                ChatObjectNamespace::Preview => (self.previews.clone(), self.preview_locks.clone()),
             };
-            let locks = self.locks.clone();
             let key = object.object_key();
             let outcome = tokio::task::spawn_blocking(move || {
                 ObjectWrite::acquire(parent, &locks, &key)?.remove()?;
@@ -166,13 +200,55 @@ impl FilesystemChatUploads {
 
     /// Finish a bounded private upload. File bytes never pass through the
     /// metadata transaction, and the result grants no Send or wake authority.
-    pub async fn upload<R: AsyncRead + Unpin>(
+    pub async fn upload<'a, R: AsyncRead + Unpin>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         scope: &ChatUploadScope<'_>,
         display_name: &str,
         declared_bytes: Option<u64>,
         source: R,
+    ) -> Result<FinalizedPendingUpload, FilesystemUploadError> {
+        self.upload_intake(
+            actor.into(),
+            scope,
+            display_name,
+            declared_bytes,
+            source,
+            None,
+        )
+        .await
+    }
+
+    /// An interrupted native transfer can reach EOF after writing its final
+    /// piece. Only an explicit finish can turn those bytes into a pending upload.
+    pub async fn upload_local_confirmed<R: AsyncRead + Unpin>(
+        &self,
+        owner: &chapchoo_persistence::LocalOwner,
+        scope: &ChatUploadScope<'_>,
+        display_name: &str,
+        declared_bytes: u64,
+        source: R,
+        confirmed: oneshot::Receiver<()>,
+    ) -> Result<FinalizedPendingUpload, FilesystemUploadError> {
+        self.upload_intake(
+            owner.into(),
+            scope,
+            display_name,
+            Some(declared_bytes),
+            source,
+            Some(confirmed),
+        )
+        .await
+    }
+
+    async fn upload_intake<R: AsyncRead + Unpin>(
+        &self,
+        actor: OwnerAdmission<'_>,
+        scope: &ChatUploadScope<'_>,
+        display_name: &str,
+        declared_bytes: Option<u64>,
+        source: R,
+        confirmed: Option<oneshot::Receiver<()>>,
     ) -> Result<FinalizedPendingUpload, FilesystemUploadError> {
         if declared_bytes.is_some_and(|bytes| bytes > self.ceiling) {
             return Err(FilesystemUploadError::TooLarge);
@@ -201,9 +277,15 @@ impl FilesystemChatUploads {
                 self.store
                     .check_pending_chat_write(actor, scope, &reservation)
                     .await?;
-                lease
+                let transferred = lease
                     .write(source, declared_bytes, self.ceiling, permit)
-                    .await
+                    .await?;
+                if let Some(confirmed) = confirmed {
+                    confirmed
+                        .await
+                        .map_err(|_| FilesystemUploadError::Cancelled)?;
+                }
+                Ok(transferred)
             }
             .await;
             let (lease, verified) = match written {
@@ -222,15 +304,109 @@ impl FilesystemChatUploads {
                     return Err(upload);
                 }
             };
-            let result = self
-                .store
-                .finalize_pending_chat_upload(actor, scope, &reservation, &verified)
-                .await?;
+            let result = match actor {
+                OwnerAdmission::Local(owner) => {
+                    self.finish_local_upload(owner, scope, &reservation, &lease, &verified)
+                        .await
+                }
+                OwnerAdmission::Session(_) => self
+                    .store
+                    .finalize_pending_chat_upload(actor, scope, &reservation, &verified)
+                    .await
+                    .map_err(FilesystemUploadError::from),
+            };
             drop(lease);
-            Ok(result)
+            match result {
+                Ok(result) => Ok(result),
+                Err(upload) => match self
+                    .store
+                    .abandon_unfinished_filesystem_upload(&reservation)
+                    .await
+                {
+                    Ok(()) => Err(upload),
+                    Err(retirement) => Err(FilesystemUploadError::Retirement {
+                        upload: Box::new(upload),
+                        retirement,
+                    }),
+                },
+            }
         })
         .await
         .map_err(|_| FilesystemUploadError::Deadline)?
+    }
+
+    async fn finish_local_upload(
+        &self,
+        owner: &chapchoo_persistence::LocalOwner,
+        scope: &ChatUploadScope<'_>,
+        pending: &chapchoo_persistence::ReservedPendingUpload,
+        lease: &ObjectWrite,
+        verified: &VerifiedPendingBytes,
+    ) -> Result<FinalizedPendingUpload, FilesystemUploadError> {
+        use chapchoo_attachment_raster::{INPUT_BYTES, OUTPUT_BYTES, classify, derive_png};
+        let path = lease.body.clone();
+        let (size, hash) = (verified.size_bytes, verified.sha256);
+        let permit = self
+            .writers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| FilesystemUploadError::Busy)?;
+        let cutoff = std::time::Instant::now() + self.deadline;
+        let preview = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut prefix = [0_u8; 12];
+            let sample =
+                usize::try_from(size.min(prefix.len() as u64)).map_err(io::Error::other)?;
+            open_private_file(&path)?.read_exact(&mut prefix[..sample])?;
+            let Some(format) = classify(&prefix[..sample]) else {
+                return Ok(None);
+            };
+            let bytes = checked_body(&path, size, &hash, INPUT_BYTES)?;
+            derive_png(&bytes, format, cutoff)
+                .map(Some)
+                .map_err(io::Error::other)
+        })
+        .await??;
+        let Some(preview) = preview else {
+            return Ok(self
+                .store
+                .finalize_pending_chat_upload(owner, scope, pending, verified)
+                .await?);
+        };
+        let reserved = self
+            .store
+            .reserve_user_filesystem_preview(owner, scope, pending)
+            .await?;
+        let permit = self
+            .writers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| FilesystemUploadError::Busy)?;
+        let parent = self.previews.clone();
+        let locks = self.preview_locks.clone();
+        let key = reserved.object_key();
+        let (preview_lease, permit) = tokio::task::spawn_blocking(move || {
+            ObjectWrite::acquire(parent, &locks, &key).map(|lease| (lease, permit))
+        })
+        .await??;
+        self.store
+            .check_user_filesystem_preview_write(owner, scope, pending, &reserved)
+            .await?;
+        let length = u64::try_from(preview.len()).map_err(|_| FilesystemUploadError::TooLarge)?;
+        let (preview_lease, measure) = preview_lease
+            .write(
+                preview.as_slice(),
+                Some(length),
+                OUTPUT_BYTES as u64,
+                permit,
+            )
+            .await?;
+        let result = self
+            .store
+            .finalize_local_upload_with_preview(owner, scope, pending, verified, reserved, &measure)
+            .await;
+        drop(preview_lease);
+        Ok(result?)
     }
 
     /// Store a bounded derivative for one unpublished member. The caller owns
@@ -261,7 +437,7 @@ impl FilesystemChatUploads {
                 .await?;
             let key = preview.object_key();
             let parent = self.previews.clone();
-            let locks = self.locks.clone();
+            let locks = self.preview_locks.clone();
             let (lease, permit) = tokio::task::spawn_blocking(move || {
                 let lease = ObjectWrite::acquire(parent, &locks, &key)?;
                 Ok::<_, FilesystemUploadError>((lease, permit))
@@ -283,6 +459,47 @@ impl FilesystemChatUploads {
         .await
         .map_err(|_| FilesystemUploadError::Deadline)?
     }
+}
+
+fn open_private_file(path: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::MetadataExt;
+    let expected = fs::symlink_metadata(path)?;
+    if !expected.is_file() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "Attachment is not a regular file",
+        ));
+    }
+    let file = fs::File::open(path)?;
+    let opened = file.metadata()?;
+    if opened.dev() != expected.dev() || opened.ino() != expected.ino() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "Attachment was replaced",
+        ));
+    }
+    Ok(file)
+}
+
+fn checked_body(path: &Path, size: u64, hash: &[u8; 32], ceiling: usize) -> io::Result<Vec<u8>> {
+    let expected = usize::try_from(size).map_err(io::Error::other)?;
+    if expected > ceiling {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "Attachment exceeds its byte ceiling",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(expected);
+    open_private_file(path)?
+        .take(size.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() != expected || Sha256::digest(&bytes).as_slice() != hash {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "Attachment bytes changed",
+        ));
+    }
+    Ok(bytes)
 }
 
 struct ObjectWrite {
