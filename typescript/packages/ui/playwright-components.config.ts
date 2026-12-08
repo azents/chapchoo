@@ -18,7 +18,7 @@ export default defineConfig({
   },
   webServer: {
     command:
-      "python3 -m http.server 6018 --bind 127.0.0.1 --directory storybook-static",
+      "python3 ../../../scripts/serve-storybook.py 6018 storybook-static",
     url: "http://127.0.0.1:6018",
     reuseExistingServer: false,
   },
