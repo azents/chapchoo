@@ -73,6 +73,7 @@ export interface Conversation {
     (SubmittedInput & { requestId: string; status: InputStatus }) | null;
   completedInput: boolean;
   activity: "idle" | "running" | "requires_action" | null;
+  activeWorkId: string | null;
   approvals: Approval[];
 }
 
@@ -195,6 +196,13 @@ export const desktop = {
       inputId: input.id,
       requestId: input.requestId,
     }),
+  stop: (draft: {
+    agentId: string;
+    conversationId: string;
+    snapshot: string;
+    workId: string;
+    requestId: string;
+  }): Promise<void> => invoke("desktop_stop", { draft }),
   answer: (draft: {
     agentId: string;
     conversationId: string;
@@ -206,6 +214,12 @@ export const desktop = {
 };
 
 const errors: Record<string, string> = {
+  background_approval:
+    "Enable Chapchoo in System Settings under Login Items & Extensions, then try again.",
+  background_unavailable:
+    "Chapchoo could not connect to its background runtime. Try again.",
+  stop_rejected: "Codex did not accept Stop for this work.",
+  stop_uncertain: "Chapchoo could not confirm that Codex received Stop.",
   keychain: "Allow Chapchoo to use its key in Keychain, then try again.",
   already_open: "Chapchoo is already open.",
   storage: "Chapchoo could not open its local storage.",

@@ -1,4 +1,4 @@
-use super::{DesktopError, DesktopResult, DesktopState, Host, now, prepare_workspace};
+use super::{DesktopError, DesktopResult, Host, now, prepare_workspace};
 use chapchoo_crypto::ExternalSecret;
 use chapchoo_domain::{ConversationSource, ConversationTarget, ConversationText, SnapshotId};
 use chapchoo_persistence::{
@@ -8,13 +8,13 @@ use chapchoo_persistence::{
     ConversationInputOutcome, ConversationInputPreparation, ConversationInputScope,
     ConversationMessageRead, ConversationMessageRole, ConversationMessageScope,
     ConversationMessageWindow, ConversationPreparationFailure, ConversationPreparationOutcome,
-    ConversationPreparationState, ConversationRequestKind, CreateAgentProfile, CreateLocalAgent,
-    DeviceAuthenticationState, LocalAgentSave, RegisterApiKey, RetryConversationInput,
-    StandaloneCodexSource, StartDeviceAuthentication,
+    ConversationPreparationState, ConversationRequestKind, ConversationStopState,
+    ConversationWorkTarget, CreateAgentProfile, CreateLocalAgent, DeviceAuthenticationState,
+    LocalAgentSave, RegisterApiKey, RetryConversationInput, StandaloneCodexSource,
+    StartDeviceAuthentication,
 };
 use chapchoo_service::{AcceptanceTime, AuthenticationProgress, ConversationAnswerDraft};
 use serde::{Deserialize, Serialize};
-use tauri::State;
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,9 +45,7 @@ pub(super) struct DesktopStartup {
     codex_source: CodexSource,
 }
 
-#[tauri::command]
-pub(super) async fn desktop_start(state: State<'_, DesktopState>) -> DesktopResult<DesktopStartup> {
-    let host = state.host().await?;
+pub(super) async fn desktop_start(host: &Host) -> DesktopResult<DesktopStartup> {
     let install = host.store.bootstrap_standalone(now()?).await?;
     Ok(DesktopStartup {
         codex_source: install.codex_source.into(),
@@ -75,12 +73,10 @@ impl From<AgentSummary> for Agent {
     }
 }
 
-#[tauri::command]
 pub(super) async fn desktop_agents(
-    state: State<'_, DesktopState>,
+    host: &Host,
     after: Option<String>,
 ) -> DesktopResult<Vec<Agent>> {
-    let host = state.host().await?;
     Ok(host
         .store
         .local_agents(&host.owner, after.as_deref(), 50, now()?)
@@ -110,12 +106,10 @@ impl From<AuthenticationSummary> for ModelConnection {
     }
 }
 
-#[tauri::command]
 pub(super) async fn desktop_connections(
-    state: State<'_, DesktopState>,
+    host: &Host,
     after: Option<String>,
 ) -> DesktopResult<Vec<ModelConnection>> {
-    let host = state.host().await?;
     Ok(host
         .device
         .list(
@@ -131,14 +125,12 @@ pub(super) async fn desktop_connections(
         .collect())
 }
 
-#[tauri::command]
 pub(super) async fn desktop_register_key(
-    state: State<'_, DesktopState>,
+    host: &Host,
     request_id: String,
     name: String,
     key: String,
 ) -> DesktopResult<ModelConnection> {
-    let host = state.host().await?;
     let draft = RegisterApiKey {
         scope: AuthenticationScope::Personal,
         request_id,
@@ -228,13 +220,11 @@ impl From<AuthenticationProgress> for DeviceProgress {
     }
 }
 
-#[tauri::command]
 pub(super) async fn desktop_start_device(
-    state: State<'_, DesktopState>,
+    host: &Host,
     request_id: String,
     name: String,
 ) -> DesktopResult<DeviceProgress> {
-    let host = state.host().await?;
     let draft = StartDeviceAuthentication {
         scope: AuthenticationScope::Personal,
         request_id,
@@ -247,25 +237,21 @@ pub(super) async fn desktop_start_device(
         .await?
         .into())
 }
-#[tauri::command]
 pub(super) async fn desktop_poll_device(
-    state: State<'_, DesktopState>,
+    host: &Host,
     attempt_id: String,
 ) -> DesktopResult<DeviceProgress> {
-    let host = state.host().await?;
     Ok(host
         .device
         .poll_device(&host.owner, attempt_id, AcceptanceTime::System)
         .await?
         .into())
 }
-#[tauri::command]
 pub(super) async fn desktop_cancel_device(
-    state: State<'_, DesktopState>,
+    host: &Host,
     attempt_id: String,
     request_id: String,
 ) -> DesktopResult<DeviceProgress> {
-    let host = state.host().await?;
     Ok(host
         .device
         .cancel_device(&host.owner, &attempt_id, &request_id, now()?)
@@ -273,9 +259,8 @@ pub(super) async fn desktop_cancel_device(
         .into())
 }
 
-#[tauri::command]
-pub(super) async fn desktop_open_device(state: State<'_, DesktopState>) -> DesktopResult<()> {
-    state.host().await?;
+pub(super) async fn desktop_open_device(host: &Host) -> DesktopResult<()> {
+    host.check()?;
     let status = tokio::process::Command::new("/usr/bin/open")
         .arg(chapchoo_openai_auth::DEVICE_VERIFICATION_URI)
         .status()
@@ -303,12 +288,10 @@ impl From<AgentProfileImage> for Profile {
         }
     }
 }
-#[tauri::command]
 pub(super) async fn desktop_profiles(
-    state: State<'_, DesktopState>,
+    host: &Host,
     after: Option<String>,
 ) -> DesktopResult<Vec<Profile>> {
-    let host = state.host().await?;
     Ok(host
         .store
         .agent_profile_images(&host.owner, after.as_deref(), 50, now()?)
@@ -318,7 +301,7 @@ pub(super) async fn desktop_profiles(
         .collect())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct AgentDraft {
     request_id: String,
@@ -328,12 +311,7 @@ pub(super) struct AgentDraft {
     palette_key: String,
     authentication_id: String,
 }
-#[tauri::command]
-pub(super) async fn desktop_create_agent(
-    state: State<'_, DesktopState>,
-    draft: AgentDraft,
-) -> DesktopResult<Agent> {
-    let host = state.host().await?;
+pub(super) async fn desktop_create_agent(host: &Host, draft: AgentDraft) -> DesktopResult<Agent> {
     let draft = CreateLocalAgent {
         request_id: draft.request_id,
         name: draft.name,
@@ -364,12 +342,7 @@ pub(super) async fn desktop_create_agent(
     }
 }
 
-#[tauri::command]
-pub(super) async fn desktop_codex_source(
-    state: State<'_, DesktopState>,
-    source: CodexSource,
-) -> DesktopResult<()> {
-    let host = state.host().await?;
+pub(super) async fn desktop_codex_source(host: &Host, source: CodexSource) -> DesktopResult<()> {
     host.set_codex_source(source.into()).await?;
     Ok(())
 }
@@ -391,6 +364,7 @@ pub(super) struct DesktopConversation {
     pending_input: Option<PendingInput>,
     completed_input: bool,
     activity: Option<&'static str>,
+    active_work_id: Option<String>,
     approvals: Vec<Approval>,
 }
 
@@ -418,14 +392,12 @@ struct PendingInput {
     status: InputStatus,
 }
 
-#[tauri::command]
 pub(super) async fn desktop_conversation(
-    state: State<'_, DesktopState>,
+    host: &Host,
     agent_id: String,
     before: Option<i64>,
     request_id: Option<String>,
 ) -> DesktopResult<Option<DesktopConversation>> {
-    let host = state.host().await?;
     let Some(conversation) = host
         .store
         .current_conversation(&host.owner, &agent_id, now()?)
@@ -453,6 +425,12 @@ pub(super) async fn desktop_conversation(
         ConversationForeground::Idle => "idle",
         ConversationForeground::Running | ConversationForeground::OtherActive => "running",
         ConversationForeground::RequiresAction => "requires_action",
+    });
+    let active_work_id = native.as_ref().and_then(|value| {
+        (value.foreground != ConversationForeground::Idle
+            && conversation.source.snapshot() == Some(&value.target.snapshot))
+        .then(|| value.work_id.clone())
+        .flatten()
     });
     let mut approvals = Vec::new();
     if let Some(value) = native
@@ -526,7 +504,7 @@ pub(super) async fn desktop_conversation(
             Ok(retained) => {
                 if let Some(input) = retained.into_iter().next()
                     && let Some(status) = input_status(
-                        &host,
+                        host,
                         &agent_id,
                         &conversation.id,
                         &input.reference.request_id,
@@ -586,8 +564,78 @@ pub(super) async fn desktop_conversation(
         pending_input,
         completed_input,
         activity,
+        active_work_id,
         approvals,
     }))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct StopDraft {
+    agent_id: String,
+    conversation_id: String,
+    snapshot: String,
+    work_id: String,
+    request_id: String,
+}
+
+pub(super) async fn desktop_stop(host: &Host, draft: StopDraft) -> DesktopResult<()> {
+    let conversation = host
+        .store
+        .current_conversation(&host.owner, &draft.agent_id, now()?)
+        .await?
+        .filter(|current| current.id == draft.conversation_id)
+        .ok_or(DesktopError::NotFound)?;
+    let snapshot = SnapshotId::parse(draft.snapshot).map_err(|_| DesktopError::InvalidInput)?;
+    if conversation.source.snapshot() != Some(&snapshot) {
+        return Err(DesktopError::Conflict);
+    }
+    let native_session = conversation
+        .native_session_id
+        .ok_or(DesktopError::Conflict)?;
+    let receipt = host
+        .stops
+        .accept_local(
+            host.owner.clone(),
+            draft.agent_id.clone(),
+            draft.conversation_id.clone(),
+            draft.request_id.clone(),
+            ConversationWorkTarget {
+                source: ConversationDeliveryTarget {
+                    snapshot,
+                    native_session,
+                },
+                work_id: draft.work_id,
+            },
+            AcceptanceTime::System,
+        )
+        .await?;
+    use std::time::Duration;
+    tokio::time::timeout(Duration::from_secs(12), async {
+        let mut state = receipt.state;
+        loop {
+            match state {
+                ConversationStopState::CancelPublished => return Ok(()),
+                ConversationStopState::Rejected => return Err(DesktopError::StopRejected),
+                ConversationStopState::PossibleForwarding => {}
+            }
+            tokio::time::sleep(Duration::from_millis(125)).await;
+            state = host
+                .store
+                .conversation_stop(
+                    &host.owner,
+                    &draft.agent_id,
+                    &draft.conversation_id,
+                    &draft.request_id,
+                    now()?,
+                )
+                .await?
+                .ok_or(DesktopError::StopUncertain)?
+                .state;
+        }
+    })
+    .await
+    .map_err(|_| DesktopError::StopUncertain)?
 }
 
 #[derive(Serialize)]
@@ -596,15 +644,13 @@ pub(super) struct MessageChunk {
     bytes: Vec<u8>,
     total_bytes: i64,
 }
-#[tauri::command]
 pub(super) async fn desktop_read_message(
-    state: State<'_, DesktopState>,
+    host: &Host,
     agent_id: String,
     conversation_id: String,
     message_id: String,
     offset: u32,
 ) -> DesktopResult<MessageChunk> {
-    let host = state.host().await?;
     let chunk = host
         .store
         .conversation_message_chunk(
@@ -627,7 +673,7 @@ pub(super) async fn desktop_read_message(
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct MessageDraft {
     agent_id: String,
@@ -642,12 +688,10 @@ pub(super) struct InputAcceptance {
     id: String,
     conversation_id: String,
 }
-#[tauri::command]
 pub(super) async fn desktop_send(
-    state: State<'_, DesktopState>,
+    host: &Host,
     draft: MessageDraft,
 ) -> DesktopResult<InputAcceptance> {
-    let host = state.host().await?;
     let draft = AcceptConversationInput {
         agent_id: draft.agent_id,
         conversation_id: draft.conversation_id,
@@ -671,7 +715,7 @@ pub(super) async fn desktop_send(
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RetryDraft {
     agent_id: String,
@@ -682,12 +726,10 @@ pub(super) struct RetryDraft {
     request_id: String,
 }
 
-#[tauri::command]
 pub(super) async fn desktop_retry(
-    state: State<'_, DesktopState>,
+    host: &Host,
     draft: RetryDraft,
 ) -> DesktopResult<InputAcceptance> {
-    let host = state.host().await?;
     let target = draft
         .snapshot
         .map(SnapshotId::parse)
@@ -787,16 +829,14 @@ async fn input_status(
     }))
 }
 
-#[tauri::command]
 pub(super) async fn desktop_resume(
-    state: State<'_, DesktopState>,
+    host: &Host,
     agent_id: String,
     conversation_id: String,
     request_id: String,
     input_id: String,
 ) -> DesktopResult<()> {
-    let host = state.host().await?;
-    resume_input(&host, &agent_id, &conversation_id, &request_id, &input_id).await
+    resume_input(host, &agent_id, &conversation_id, &request_id, &input_id).await
 }
 
 pub(super) async fn resume_input(
@@ -815,7 +855,7 @@ pub(super) async fn resume_input(
     host.ensure_execution(agent_id).await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ApprovalDraft {
     agent_id: String,
@@ -826,12 +866,7 @@ pub(super) struct ApprovalDraft {
     option_id: String,
 }
 
-#[tauri::command]
-pub(super) async fn desktop_answer(
-    state: State<'_, DesktopState>,
-    draft: ApprovalDraft,
-) -> DesktopResult<String> {
-    let host = state.host().await?;
+pub(super) async fn desktop_answer(host: &Host, draft: ApprovalDraft) -> DesktopResult<String> {
     let conversation = host
         .store
         .current_conversation(&host.owner, &draft.agent_id, now()?)

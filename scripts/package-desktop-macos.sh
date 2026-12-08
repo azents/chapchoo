@@ -29,7 +29,11 @@ ditto -c -k --keepParent "$bundle" "$scratch/$archive"
   plist="unpacked/$app/Contents/Info.plist"
   executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
   icon="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$plist")"
+  launch_agent="unpacked/$app/Contents/Library/LaunchAgents/io.chapchoo.desktop.runtime.plist"
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = io.chapchoo.desktop
+  test "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$launch_agent")" = io.chapchoo.desktop.runtime
+  test "$(/usr/libexec/PlistBuddy -c 'Print :BundleProgram' "$launch_agent")" = "Contents/MacOS/$executable"
+  test "$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$launch_agent")" = --standalone-worker
   test -s "unpacked/$app/Contents/Resources/$icon"
   test "$(lipo -archs "unpacked/$app/Contents/MacOS/$executable")" = arm64
   codesign --verify --deep --strict "unpacked/$app"

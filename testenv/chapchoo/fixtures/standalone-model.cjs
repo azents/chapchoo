@@ -4,6 +4,7 @@ const { zstdDecompressSync } = require("node:zlib");
 
 const labels = ["first-fixture", "second-fixture"];
 const approvals = process.argv.includes("--approval");
+if (approvals) labels.push("stop-fixture");
 const firstRequests = new Map();
 
 function reply(response, label, model, stage, tools) {
@@ -134,7 +135,7 @@ async function handle(request, response) {
     outputs.some((item) => item.call_id === `call_${kind}_${label}`);
   const stage = callReturned("send")
     ? "done"
-    : approvals && label === "first-fixture" && !callReturned("shell")
+    : approvals && label !== "second-fixture" && !callReturned("shell")
       ? "approval"
       : "reply";
   const finish = () => {

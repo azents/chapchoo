@@ -1133,13 +1133,10 @@ impl chapchoo_service::ConversationStopProcessor for ConversationControlProcesso
             if !processor.admission.load(Ordering::Acquire) {
                 return Ok(());
             }
-            let agent = processor
-                .computers
-                .agent(&stop.actor, &stop.agent_id, AcceptanceTime::System)
-                .await?;
+            let actor = stop.admission();
             let command = wire::StopCommand {
-                conversation_id: stop.receipt.conversation_id,
-                operation_id: stop.receipt.id,
+                conversation_id: stop.receipt.conversation_id.clone(),
+                operation_id: stop.receipt.id.clone(),
                 target: Some(wire::WorkTarget {
                     source: Some(wire::NativeTarget {
                         snapshot_id: stop.receipt.target.source.snapshot.as_str().into(),
@@ -1151,18 +1148,56 @@ impl chapchoo_service::ConversationStopProcessor for ConversationControlProcesso
                             .as_str()
                             .into(),
                     }),
-                    work_id: stop.receipt.target.work_id,
+                    work_id: stop.receipt.target.work_id.clone(),
                 }),
             };
-            let _ = processor
-                .invoke(
-                    &stop.actor,
-                    &agent.computer.id,
-                    &agent.computer.current_request_id,
-                    &stop.receipt.execution_id,
-                    control::connector_command::Operation::Stop(command),
-                )
-                .await?;
+            let operation = control::connector_command::Operation::Stop(command);
+            match actor {
+                OwnerAdmission::Session(actor) => {
+                    let agent = processor
+                        .computers
+                        .agent(actor, &stop.agent_id, AcceptanceTime::System)
+                        .await?;
+                    let _ = processor
+                        .invoke(
+                            actor,
+                            &agent.computer.id,
+                            &agent.computer.current_request_id,
+                            &stop.receipt.execution_id,
+                            operation,
+                        )
+                        .await?;
+                }
+                OwnerAdmission::Local(owner) => {
+                    let agent = processor
+                        .computers
+                        .local_agent(owner, &stop.agent_id, AcceptanceTime::System)
+                        .await?;
+                    let Some(route) = processor
+                        .computers
+                        .resolve_local_connector_route(&agent.id)
+                        .await?
+                    else {
+                        return Ok(());
+                    };
+                    let command = connector_command(
+                        &agent.computer.id,
+                        &agent.computer.current_request_id,
+                        &stop.receipt.execution_id,
+                        operation,
+                    )?;
+                    let _ = processor
+                        .delivery
+                        .local_connector(
+                            &agent.id,
+                            &route,
+                            command,
+                            Instant::now() + Duration::from_secs(10),
+                        )
+                        .await
+                        .map_err(ServiceError::infrastructure)?;
+                }
+            }
             Ok(())
         })
     }

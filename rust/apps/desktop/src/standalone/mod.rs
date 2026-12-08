@@ -1,3 +1,5 @@
+mod background;
+mod bridge;
 mod commands;
 mod execution;
 mod installation;
@@ -5,22 +7,17 @@ mod retirement;
 
 use chapchoo_persistence::{LocalOwner, Store, StoreError};
 use chapchoo_service::{AcceptanceTime, ServiceError};
-use serde::Serialize;
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
-use tauri::{Manager, RunEvent};
-use tokio::sync::Mutex;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use tauri::Manager;
 
+use self::background::DesktopState;
+use self::bridge::commands_to_worker;
 use self::execution::Host;
 
 type DesktopResult<T> = Result<T, DesktopError>;
 
-#[derive(Clone, Copy, Debug, Serialize, thiserror::Error)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
 enum DesktopError {
     #[error("Please allow Chapchoo to use its installation key in Keychain, then try again.")]
@@ -47,6 +44,14 @@ enum DesktopError {
     Conflict,
     #[error("The requested operation is temporarily unavailable.")]
     Unavailable,
+    #[error("Enable Chapchoo in System Settings under Login Items & Extensions and try again.")]
+    BackgroundApproval,
+    #[error("Chapchoo could not connect to its background runtime.")]
+    BackgroundUnavailable,
+    #[error("Codex did not accept Stop for this work.")]
+    StopRejected,
+    #[error("Chapchoo could not confirm that Codex received Stop.")]
+    StopUncertain,
 }
 
 impl From<StoreError> for DesktopError {
@@ -75,28 +80,6 @@ fn now() -> DesktopResult<i64> {
     Ok(AcceptanceTime::System.now()?)
 }
 
-struct DesktopState {
-    path: PathBuf,
-    host: Mutex<Option<Arc<Host>>>,
-    closing: AtomicBool,
-}
-
-impl DesktopState {
-    async fn host(&self) -> DesktopResult<Arc<Host>> {
-        let mut host = self.host.lock().await;
-        if self.closing.load(Ordering::Acquire) {
-            return Err(DesktopError::Unavailable);
-        }
-        if let Some(host) = host.as_ref() {
-            host.check()?;
-            return Ok(host.clone());
-        }
-        let opened = Arc::new(Host::open(self.path.clone()).await?);
-        *host = Some(opened.clone());
-        Ok(opened)
-    }
-}
-
 pub(super) fn run() -> tauri::Result<()> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -104,59 +87,35 @@ pub(super) fn run() -> tauri::Result<()> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
         )
         .try_init();
-    let app = tauri::Builder::default()
+    if background::is_worker() {
+        return background::run_worker();
+    }
+    tauri::Builder::default()
         .setup(|app| {
-            let path = app.path().app_local_data_dir()?;
-            app.manage(DesktopState {
-                path,
-                host: Mutex::new(None),
-                closing: AtomicBool::new(false),
-            });
+            app.manage(DesktopState::new()?);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::desktop_start,
-            commands::desktop_agents,
-            commands::desktop_connections,
-            commands::desktop_register_key,
-            commands::desktop_start_device,
-            commands::desktop_poll_device,
-            commands::desktop_cancel_device,
-            commands::desktop_open_device,
-            commands::desktop_profiles,
-            commands::desktop_create_agent,
-            commands::desktop_codex_source,
-            commands::desktop_conversation,
-            commands::desktop_read_message,
-            commands::desktop_send,
-            commands::desktop_retry,
-            commands::desktop_resume,
-            commands::desktop_answer,
+            commands_to_worker::desktop_start,
+            commands_to_worker::desktop_agents,
+            commands_to_worker::desktop_connections,
+            commands_to_worker::desktop_register_key,
+            commands_to_worker::desktop_start_device,
+            commands_to_worker::desktop_poll_device,
+            commands_to_worker::desktop_cancel_device,
+            commands_to_worker::desktop_open_device,
+            commands_to_worker::desktop_profiles,
+            commands_to_worker::desktop_create_agent,
+            commands_to_worker::desktop_codex_source,
+            commands_to_worker::desktop_conversation,
+            commands_to_worker::desktop_read_message,
+            commands_to_worker::desktop_send,
+            commands_to_worker::desktop_retry,
+            commands_to_worker::desktop_resume,
+            commands_to_worker::desktop_stop,
+            commands_to_worker::desktop_answer,
         ])
-        .build(tauri::generate_context!())?;
-    app.run(|app, event| {
-        let RunEvent::ExitRequested {
-            api, code: None, ..
-        } = event
-        else {
-            return;
-        };
-        api.prevent_exit();
-        let state = app.state::<DesktopState>();
-        if state.closing.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let app = app.clone();
-        let _shutdown = tauri::async_runtime::spawn(async move {
-            let state = app.state::<DesktopState>();
-            let host = state.host.lock().await.take();
-            if let Some(host) = host {
-                host.shutdown().await;
-            }
-            app.exit(0);
-        });
-    });
-    Ok(())
+        .run(tauri::generate_context!())
 }
 
 async fn prepare_workspace(
