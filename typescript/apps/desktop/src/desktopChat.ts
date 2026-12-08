@@ -451,6 +451,8 @@ function displayInstant(value: string): number {
 }
 
 export const desktopChat = {
+  prepare: (agentId: string): Promise<void> =>
+    invoke("chat_prepare", { agentId }),
   current,
   openExternal: (url: string): Promise<void> =>
     invoke("chat_open_external", { url }),

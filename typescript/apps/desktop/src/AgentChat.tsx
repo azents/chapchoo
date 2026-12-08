@@ -290,6 +290,23 @@ export function DesktopChat({
     recent.refresh();
   };
 
+  const [prepareAttempt, setPrepareAttempt] = useState(0);
+  const [prepareError, setPrepareError] = useState<string>();
+  useEffect(() => {
+    let active = true;
+    void desktopChat.prepare(agent.id).then(
+      () => {
+        if (active) refreshChat.current();
+      },
+      (failure: unknown) => {
+        if (active) setPrepareError(desktopError(failure));
+      },
+    );
+    return (): void => {
+      active = false;
+    };
+  }, [agent.id, prepareAttempt]);
+
   useEffect(() => {
     if (!pending || pending.state === "sending") return;
     const { request } = pending;
@@ -783,6 +800,10 @@ export function DesktopChat({
     waitingForInput: waiting,
     withdrawing: stopInProgress,
   });
+  const prepareIssue =
+    prepareError && (!native || header.foreground === "unavailable")
+      ? prepareError
+      : undefined;
   const attachmentConversation = transcript ?? conversationId;
   const openDetails = (event: MouseEvent<HTMLAnchorElement>): void => {
     event.preventDefault();
@@ -886,6 +907,17 @@ export function DesktopChat({
                 ? "대화 계속하기"
                 : "Resume conversation"}
             </Button>
+          ) : prepareIssue ? (
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              onClick={() => {
+                setPrepareError(undefined);
+                setPrepareAttempt((value) => value + 1);
+              }}
+            >
+              {copy.retry}
+            </Button>
           ) : undefined
         }
         activity={reader.read === "error" ? "unavailable" : activity}
@@ -909,7 +941,12 @@ export function DesktopChat({
                       ? copy.codexExecutableMissingDetail
                       : copy.codexSpawnFailedDetail,
               }
-            : undefined
+            : prepareIssue
+              ? {
+                  title: activityStatus(copy, "startFailed"),
+                  description: prepareIssue,
+                }
+              : undefined
         }
         opened={opened}
         historyOpened={Boolean(history)}

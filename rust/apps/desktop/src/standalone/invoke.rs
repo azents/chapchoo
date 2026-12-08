@@ -50,6 +50,7 @@ native_commands! {
 
 native_commands! {
     chat;
+    chat_prepare(agent_id: String) -> (),
     chat_current(agent_id: String) -> ChatHeader,
     chat_conversation_id(agent_id: String) -> Option<String>,
     chat_messages(scope: MessageScope, window: MessageWindow) -> MessagePage,

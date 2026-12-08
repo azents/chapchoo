@@ -29,9 +29,13 @@ instead of account, Team or externally managed Computer settings.
 
 Standalone reads its SQLite installation through Tauri under the local owner.
 The visible document schedules local receipt, Activity and History reads
-without requiring network reachability. A read does not start Codex or resume
-a queued input. When a retained input needs a Connector after reopening,
-**Resume conversation** requests the exact retained input. The app delivers
+without requiring network reachability. Opening an Agent starts its local
+Connector and prepares the Codex conversation before the first message. Codex
+reports the model and tuning choices during preparation. The app keeps each
+opened Agent's Connector across window close and Agent switching, and drains
+it on Quit. Receipt and record reads are side-effect free. When a retained
+input needs a Connector after reopening, the Agent waits for **Resume
+conversation** or a new explicit Send before starting that Connector. The app delivers
 explicit Send, Retry, Delete, typed answers and Stop to the same private
 conversation services as the web. Each effect retains its Agent and
 conversation scope, and native answers and Stop use the current session and

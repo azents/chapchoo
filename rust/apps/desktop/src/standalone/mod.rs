@@ -166,6 +166,7 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::desktop_profiles,
             invoke::desktop_create_agent,
             invoke::desktop_codex_source,
+            invoke::chat_prepare,
             invoke::chat_current,
             invoke::chat_conversation_id,
             invoke::chat_messages,

@@ -302,10 +302,23 @@ requires_openai_auth = true
         }
         if approvals {
             tokio::try_join!(
-                host.ensure_execution(&first.id),
-                host.ensure_execution(&second.id)
+                chat::chat_prepare(&host, first.id.clone()),
+                chat::chat_prepare(&host, second.id.clone())
             )?;
-            tokio::try_join!(wait_route(&host, &first.id), wait_route(&host, &second.id))?;
+            for agent in [&first, &second] {
+                tokio::time::timeout(Duration::from_secs(60), async {
+                    loop {
+                        if settings::chat_model(&host, agent.id.clone())
+                            .await?
+                            .is_some()
+                        {
+                            break Ok::<_, DesktopError>(());
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                })
+                .await??;
+            }
         }
         let send = |agent: &AgentSummary| {
             let agent_id = agent.id.clone();
@@ -317,11 +330,21 @@ requires_openai_auth = true
                 if attach {
                     return accept_fixture_upload(host, agent_id, request_id, instruction).await;
                 }
+                let current = host
+                    .store
+                    .current_conversation(&host.owner, &agent_id, now()?)
+                    .await?;
+                let target = current
+                    .as_ref()
+                    .and_then(|value| value.source.snapshot())
+                    .map_or(ConversationTarget::NotStarted, |snapshot| {
+                        ConversationTarget::Snapshot(snapshot.clone())
+                    });
                 let draft = AcceptConversationInput {
                     agent_id,
-                    conversation_id: None,
+                    conversation_id: current.map(|value| value.id),
                     request_id,
-                    target: ConversationTarget::NotStarted,
+                    target,
                     text: ConversationText::parse(instruction)?,
                 };
                 if approvals {
@@ -381,6 +404,7 @@ requires_openai_auth = true
                 &host, first.id.clone(), None, first_acceptance.request_id.clone(),
             ).await?.ok_or("Missing accepted input after reopen")?;
             assert_eq!(serde_json::to_value(acceptance)?["id"], first_acceptance.id);
+            chat::chat_prepare(&host, first.id.clone()).await?;
             assert!(!host.has_execution(&first.id).await);
             tokio::try_join!(
                 inputs::chat_resume_input(
