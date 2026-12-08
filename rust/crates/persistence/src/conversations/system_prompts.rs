@@ -548,9 +548,9 @@ impl Store {
                 .evidence()
         })
     }
-    pub async fn latest_system_prompt(
+    pub async fn latest_system_prompt<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         now: i64,
     ) -> Result<Option<ProjectInstructionEvidence>, StoreError> {

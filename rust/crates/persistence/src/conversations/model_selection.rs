@@ -368,6 +368,8 @@ impl SaveRow {
 struct AppliedBinding {
     #[diesel(sql_type = IdentitySql)]
     authentication_id: EntityId,
+    #[diesel(sql_type = IdentitySql)]
+    execution_id: EntityId,
     #[diesel(sql_type = Text)]
     kind: String,
 }
@@ -436,7 +438,7 @@ macro_rules! receipt {
 macro_rules! applied_binding {
     ($cx:expr, $dialect:expr, $conversation:expr, $computer:expr, $launch:expr, $target:expr) => {
         diesel::sql_query($dialect.query(
-            "SELECT a.id AS authentication_id, a.kind \
+            "SELECT a.id AS authentication_id, x.execution_id, a.kind \
                 FROM conversations v JOIN agent_conversations av ON av.conversation_id=v.id AND av.agent_id=v.agent_id \
                 JOIN agents g ON g.id=v.agent_id JOIN memberships m ON m.team_id=g.team_id AND m.user_id=g.owner_user_id \
                 JOIN computers c ON c.id=g.computer_id \
@@ -461,15 +463,18 @@ macro_rules! applied_binding {
 impl Store {
     /// Current scope read. A stored choice can survive process loss but
     /// cannot represent the current model until continuity is proved.
-    pub async fn conversation_model(
+    pub async fn conversation_model<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         now: i64,
     ) -> Result<Option<ConversationModelProjection>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let context = owned_agent!(connection, dialect, actor, agent, now);
+            let context = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = diesel::sql_query(dialect.query(
                 "SELECT s.* FROM conversation_model_scopes s \
                  JOIN agent_conversations a ON a.conversation_id=s.conversation_id \
@@ -499,26 +504,29 @@ impl Store {
         })
     }
 
-    pub async fn conversation_model_save_result(
+    pub async fn conversation_model_save_result<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         id: &str,
         now: i64,
     ) -> Result<Option<ConversationModelSaveReceipt>, StoreError> {
         request_id(id)?;
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             receipt!(connection, dialect, agent, id)
                 .map(SaveRow::receipt)
                 .transpose()
         })
     }
 
-    pub async fn save_conversation_model(
+    pub async fn save_conversation_model<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         draft: &ConversationModelSave,
         now: i64,
@@ -540,8 +548,11 @@ impl Store {
         }
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let (conversation, launch) = draft.target.ids()?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let context = owned_agent!(connection, dialect, actor, agent, now);
+            let context = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             if let Some(prior) = receipt!(connection, dialect, agent, &draft.request_id) {
                 if prior.conversation_id != conversation
                     || prior.launch_operation_id != launch
@@ -562,7 +573,7 @@ impl Store {
             let scope = scope!(connection, dialect, conversation)
                 .filter(|row| row.matches(&draft.target, launch))
                 .ok_or(StoreError::InvalidTransition)?;
-            let same_binding = applied_binding!(
+            let binding = applied_binding!(
                 connection,
                 dialect,
                 conversation,
@@ -570,11 +581,9 @@ impl Store {
                 launch,
                 draft.target
             )
-            .is_some_and(|applied| applied.authentication_id == scope.authentication_id);
-            if context.desired_state == "DELETING"
-                || !same_binding
-                || pending!(connection, dialect, conversation)
-            {
+            .filter(|applied| applied.authentication_id == scope.authentication_id)
+            .ok_or(StoreError::InvalidTransition)?;
+            if context.desired_state == "DELETING" || pending!(connection, dialect, conversation) {
                 return Err(StoreError::InvalidTransition);
             }
             if scope.saved_request_id != draft.expected_request_id {
@@ -584,16 +593,14 @@ impl Store {
                 // An older Connector can already hold an ungoverned handoff.
                 let preceding = diesel::sql_query(dialect.query(
                     "SELECT (EXISTS(SELECT 1 FROM conversation_input_delivery d JOIN conversation_inputs i ON i.id=d.operation_id
-                         JOIN computers c ON c.id=? AND c.current_execution_id=d.execution_id
-                         WHERE i.conversation_id=? AND d.delivery_state='POSSIBLE'
+                         WHERE d.execution_id=? AND i.conversation_id=? AND d.delivery_state='POSSIBLE'
                            AND NOT EXISTS(SELECT 1 FROM conversation_model_starts s WHERE s.conversation_id=i.conversation_id AND s.operation_id=d.operation_id AND s.settlement IS NOT NULL))
                        OR EXISTS(SELECT 1 FROM conversation_continuation_inputs q
-                         JOIN computers c ON c.id=? AND c.current_execution_id=q.execution_id
-                         WHERE q.conversation_id=? AND q.delivery_state='POSSIBLE'
+                         WHERE q.execution_id=? AND q.conversation_id=? AND q.delivery_state='POSSIBLE'
                            AND NOT EXISTS(SELECT 1 FROM conversation_model_starts s WHERE s.conversation_id=q.conversation_id AND s.operation_id=q.id AND s.settlement IS NOT NULL))) AS present",
                 ))
-                .bind::<IdentitySql,_>(context.computer_id).bind::<IdentitySql,_>(conversation)
-                .bind::<IdentitySql,_>(context.computer_id).bind::<IdentitySql,_>(conversation)
+                .bind::<IdentitySql,_>(binding.execution_id).bind::<IdentitySql,_>(conversation)
+                .bind::<IdentitySql,_>(binding.execution_id).bind::<IdentitySql,_>(conversation)
                 .get_result::<Present>(connection).await?.present;
                 if preceding {
                     return Err(StoreError::InvalidTransition);

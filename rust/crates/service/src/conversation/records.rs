@@ -6,9 +6,9 @@ use chapchoo_persistence::{
     ConversationRecordMetadata, ConversationRegionRead, EventPayloadChunk,
 };
 impl ConversationService {
-    pub async fn closed_inputs(
+    pub async fn closed_inputs<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         scope: &chapchoo_persistence::ConversationInputScope<'_>,
         known: &[String],
         now: i64,
@@ -18,9 +18,9 @@ impl ConversationService {
             .closed_conversation_inputs(actor, scope, known, now)
             .await?)
     }
-    pub async fn latest_plan(
+    pub async fn latest_plan<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         read: &ConversationRegionRead<'_>,
         now: i64,
     ) -> Result<Vec<ConversationRecordMetadata>, ServiceError> {
@@ -29,9 +29,9 @@ impl ConversationService {
             .conversation_latest_plan(actor, read, now)
             .await?)
     }
-    pub async fn inputs(
+    pub async fn inputs<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         scope: &chapchoo_persistence::ConversationInputScope<'_>,
         before: Option<&chapchoo_persistence::ConversationInputAnchor>,
         limit: i64,
@@ -42,9 +42,9 @@ impl ConversationService {
             .conversation_inputs(actor, scope, before, limit, now)
             .await?)
     }
-    pub async fn latest_input(
+    pub async fn latest_input<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         scope: &chapchoo_persistence::ConversationInputScope<'_>,
         now: i64,
     ) -> Result<Option<chapchoo_persistence::RetainedConversationInput>, ServiceError> {
@@ -53,9 +53,9 @@ impl ConversationService {
             .latest_conversation_input(actor, scope, now)
             .await?)
     }
-    pub async fn input_text(
+    pub async fn input_text<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         scope: &chapchoo_persistence::ConversationInputScope<'_>,
         request: &str,
         offset: u32,
@@ -79,25 +79,38 @@ impl ConversationService {
             .delete_failed_conversation_input(actor, scope, request, now)
             .await?)
     }
-    pub async fn records(
+    pub async fn delete_local_input(
         &self,
-        actor: &SecretDigest,
+        owner: &chapchoo_persistence::LocalOwner,
+        scope: &chapchoo_persistence::ConversationInputScope<'_>,
+        request: &str,
+        input_id: &str,
+        now: i64,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .delete_local_failed_conversation_input(owner, scope, request, input_id, now)
+            .await?)
+    }
+    pub async fn records<'a>(
+        &self,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         read: &ConversationRegionRead<'_>,
         now: i64,
     ) -> Result<Vec<ConversationRecordMetadata>, ServiceError> {
         Ok(self.store.conversation_region(actor, read, now).await?)
     }
-    pub async fn fields(
+    pub async fn fields<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         read: &ConversationFieldRead<'_>,
         now: i64,
     ) -> Result<Vec<ConversationFieldMetadata>, ServiceError> {
         Ok(self.store.conversation_fields(actor, read, now).await?)
     }
-    pub async fn field_chunk(
+    pub async fn field_chunk<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         read: &ConversationFieldChunkRead<'_>,
         now: i64,
     ) -> Result<EventPayloadChunk, ServiceError> {

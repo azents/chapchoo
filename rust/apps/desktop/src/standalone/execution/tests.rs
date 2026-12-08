@@ -219,7 +219,10 @@ async fn two_desktop_connectors_have_separate_routes_and_reopen_the_same_workspa
 #[tokio::test]
 #[ignore = "requires a compatible Codex and a disposable Responses fixture on loopback"]
 async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult {
-    use super::super::commands::{desktop_answer, desktop_conversation, desktop_stop};
+    use super::super::{
+        chat::{self, actions, inputs, records, settings},
+        commands::{desktop_conversation, desktop_stop},
+    };
     use chapchoo_domain::{ConversationTarget, ConversationText};
     use chapchoo_persistence::AcceptConversationInput;
     use chapchoo_service::AcceptanceTime;
@@ -351,6 +354,11 @@ requires_openai_auth = true
     let result = async {
         if !approvals {
             use super::super::commands::resume_input;
+            let acceptance = inputs::chat_input_acceptance(
+                &host, first.id.clone(), None, first_acceptance.request_id.clone(),
+            ).await?.ok_or("Missing accepted input after reopen")?;
+            assert_eq!(serde_json::to_value(acceptance)?["id"], first_acceptance.id);
+            assert!(!host.has_execution(&first.id).await);
             tokio::try_join!(
                 resume_input(
                     &host,
@@ -462,15 +470,21 @@ requires_openai_auth = true
                         execution
                     );
                 }
+                let scope = serde_json::json!({ "agentId": agent.id, "conversationId": receipt.conversation_id });
+                let native_target = serde_json::json!({ "snapshotId": target.snapshot.as_str(), "nativeSessionId": target.native_session.as_str() });
+                let live = records::chat_live_requests(&host, agent.id.clone(), receipt.conversation_id.clone(), serde_json::from_value(native_target.clone())?).await?;
+                assert_eq!(serde_json::to_value(live)?[0]["responderToken"], responder);
+                let request_id = format!("approval-{}", agent.handle);
                 let answer = serde_json::from_value(serde_json::json!({
-                    "agentId": agent.id,
-                    "conversationId": receipt.conversation_id,
-                    "requestId": format!("approval-{}", agent.handle),
-                    "snapshot": target.snapshot.as_str(),
+                    "scope": scope,
+                    "target": native_target,
+                    "requestId": request_id,
                     "responderToken": responder,
-                    "optionId": "approve-once",
+                    "answer": { "type": "permission", "optionId": "approve-once" },
                 }))?;
-                assert!(!desktop_answer(&host, answer).await?.is_empty());
+                let accepted = serde_json::to_value(actions::chat_answer(&host, answer).await?)?;
+                let recovered = serde_json::to_value(actions::chat_answer_result(&host, serde_json::from_value(scope)?, request_id).await?)?;
+                assert_eq!(accepted["id"], recovered["id"]);
             }
             let body = wait_reply(
                 &host,
@@ -489,6 +503,27 @@ requires_openai_auth = true
                 .source
                 .snapshot()
                 .ok_or("Missing delivered snapshot")?;
+            let header = serde_json::to_value(chat::chat_current(&host, agent.id.clone()).await?)?;
+            assert_eq!(header["capture"]["conversationId"], recorded.id);
+            assert_eq!(header["capture"]["snapshotId"], snapshot.as_str());
+            let profile = serde_json::to_value(settings::chat_system_prompt(&host, agent.id.clone()).await?)?;
+            assert_eq!(profile["agentId"], agent.id);
+            let recovered = inputs::chat_input_acceptance(
+                &host, agent.id.clone(), Some(recorded.id.clone()), receipt.request_id.clone(),
+            ).await?.ok_or("Missing input receipt after dispatch")?;
+            assert_eq!(serde_json::to_value(recovered)?["id"], receipt.id);
+            let messages = chat::chat_messages(&host, serde_json::from_value(serde_json::json!({
+                "agentId": agent.id,
+                "conversationId": recorded.id,
+            }))?, serde_json::from_value(serde_json::json!({ "type": "latest" }))?).await?;
+            let page = serde_json::to_value(messages)?;
+            assert!(page["through"].is_string());
+            assert!(page["messages"].as_array().is_some_and(|items| items.iter().any(|value| value["role"] == "agent" && value["order"].is_string())));
+            let crossed = chat::chat_messages(&host, serde_json::from_value(serde_json::json!({
+                "agentId": if agent.id == first.id { &second.id } else { &first.id },
+                "conversationId": recorded.id,
+            }))?, serde_json::from_value(serde_json::json!({ "type": "latest" }))?).await;
+            assert!(matches!(crossed, Err(DesktopError::NotFound)));
             assert!(
                 host.store
                     .local_conversation_input_completed(

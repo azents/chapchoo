@@ -1,6 +1,9 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use chapchoo_crypto::{BearerSecret, CredentialCipher, ExternalSecret, RootKey, SecretDigest};
-use chapchoo_domain::{ConversationTarget, ConversationText, DisplaySettings, HarnessSupply};
+use chapchoo_domain::{
+    ConversationTarget, ConversationText, DisplaySettings, HarnessSupply, NativeConversationId,
+    SnapshotId,
+};
 use chapchoo_persistence::{
     AcceptConversationInput, AuthenticationAcceptedResult, AuthenticationScope, ComponentKeyDraft,
     ComponentKeyPolicy, ComputerRequest, ConnectionOwner, ConnectionStartupAdmission,
@@ -9,6 +12,10 @@ use chapchoo_persistence::{
     CreateLocalAgent, DirectoryPolicy, LocalAgentSave, QueuedConversationCommand,
     QueuedSetupContext, RegisterApiKey, SQLITE_MIGRATIONS, StandaloneCodexSource, Store,
     StoreError, WorkspacePreparation, prepare_sqlite,
+};
+use chapchoo_persistence::{
+    ConversationInputScope, ConversationModelChoice, ConversationModelObservation,
+    ConversationModelSave, ConversationModelTarget, SourceBinding,
 };
 use diesel::{
     Connection, RunQueryDsl, SqliteConnection,
@@ -600,6 +607,129 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
             .conversation_input_queue_state(&input.conversation_id, &input.id)
             .await?,
         ConversationInputQueueState::Error
+    );
+    let snapshot = SnapshotId::parse("fixture-local-model-snapshot".into())?;
+    let native = NativeConversationId::parse("fixture-local-model-native".into())?;
+    store
+        .bind_conversation_source(
+            &source_b,
+            &SourceBinding {
+                conversation_id: input.conversation_id.clone(),
+                expected_previous: None,
+                snapshot: snapshot.clone(),
+                native_session: native.clone(),
+            },
+        )
+        .await?;
+    store
+        .complete_conversation_source(&source_b, &input.conversation_id, &snapshot, None)
+        .await?;
+    let material = store
+        .execution_authentication_material(&source_b, &setup, None)
+        .await?;
+    let target = ConversationModelTarget {
+        conversation_id: input.conversation_id.clone(),
+        snapshot: snapshot.clone(),
+        native_session: native,
+        launch_operation_id: applied.operation_id,
+    };
+    let choice = ConversationModelChoice {
+        id: "fixture-local-model".into(),
+        label: "Fixture model".into(),
+        capabilities: None,
+    };
+    store
+        .observe_conversation_model(
+            &source_b,
+            &ConversationModelObservation {
+                target: target.clone(),
+                order: 0,
+                current: None,
+                options: Some(vec![choice.clone()]),
+                api_key_source: Some(*material.source.as_bytes()),
+                permission_modes: Vec::new(),
+            },
+        )
+        .await?;
+    database.batch_execute(
+        "INSERT INTO conversation_input_delivery(operation_id,execution_id,source_snapshot,native_session_id,delivery_state)
+         SELECT i.id,b.execution_id,c.source_snapshot,c.native_session_id,'POSSIBLE' FROM conversation_inputs i
+         JOIN conversations c ON c.id=i.conversation_id JOIN local_agent_executions b ON b.agent_id=c.agent_id;",
+    )?;
+    let save = ConversationModelSave {
+        target,
+        request_id: "fixture-local-model-save".into(),
+        expected_request_id: None,
+        model_id: Some(choice.id.clone()),
+        tuning: Default::default(),
+    };
+    assert!(matches!(
+        store
+            .save_conversation_model(&install.owner, second_agent, &save, now)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    database.batch_execute("UPDATE conversation_input_delivery SET delivery_state='FAILED'")?;
+    let saved = store
+        .save_conversation_model(&install.owner, second_agent, &save, now)
+        .await?;
+    assert_eq!(saved.model.ok_or("Missing saved model")?.id, choice.id);
+
+    let target = ConversationTarget::Snapshot(snapshot);
+    let input_scope = ConversationInputScope {
+        agent_id: second_agent,
+        conversation_id: &input.conversation_id,
+        target: &target,
+    };
+    store
+        .delete_local_failed_conversation_input(
+            &install.owner,
+            &input_scope,
+            &input.request_id,
+            &input.id,
+            now,
+        )
+        .await?;
+    let replacement_input = store
+        .admit_local_conversation_input(
+            &install.owner,
+            &AcceptConversationInput {
+                agent_id: second_agent.clone(),
+                conversation_id: Some(input.conversation_id.clone()),
+                request_id: input.request_id.clone(),
+                text: ConversationText::parse("Replacement input".into())?,
+                target: target.clone(),
+            },
+            now,
+        )
+        .await?
+        .into_receipt();
+    database.batch_execute("UPDATE conversation_inputs SET queue_state='ERROR'")?;
+    assert_ne!(replacement_input.id, input.id);
+    assert!(matches!(
+        store
+            .delete_local_failed_conversation_input(
+                &install.owner,
+                &input_scope,
+                &input.request_id,
+                &input.id,
+                now
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert_eq!(
+        store
+            .local_conversation_input_id(
+                &install.owner,
+                second_agent,
+                &input.conversation_id,
+                &input.request_id,
+                now
+            )
+            .await?
+            .as_deref(),
+        Some(replacement_input.id.as_str())
     );
     assert!(
         store

@@ -89,9 +89,9 @@ impl ConversationService {
             .project_instructions(source, agent, conversation, operation)
             .await?)
     }
-    pub async fn latest_system_prompt(
+    pub async fn latest_system_prompt<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent: &str,
         now: i64,
     ) -> Result<Option<ProjectInstructionEvidence>, ServiceError> {

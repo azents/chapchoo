@@ -1,7 +1,6 @@
 //! Message-only reads and receipt writes retain their completed Store boundary.
 use super::ConversationService;
 use crate::ServiceError;
-use chapchoo_crypto::SecretDigest;
 use chapchoo_domain::SendAction;
 use chapchoo_persistence::{
     ConnectorSource, ConversationMessageChunk, ConversationMessageRead, ConversationMessageReceipt,
@@ -21,9 +20,9 @@ impl ConversationService {
             .await?)
     }
 
-    pub async fn messages(
+    pub async fn messages<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         scope: &ConversationMessageScope<'_>,
         window: ConversationMessageWindow,
         limit: i64,
@@ -35,9 +34,9 @@ impl ConversationService {
             .await?)
     }
 
-    pub async fn message_chunk(
+    pub async fn message_chunk<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         read: &ConversationMessageRead<'_>,
         now: i64,
     ) -> Result<ConversationMessageChunk, ServiceError> {
@@ -59,9 +58,9 @@ impl ConversationService {
             .await?)
     }
 
-    pub async fn work_presentation(
+    pub async fn work_presentation<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         scope: &ConversationMessageScope<'_>,
         now: i64,
     ) -> Result<(Option<ConversationWorkSummary>, bool), ServiceError> {

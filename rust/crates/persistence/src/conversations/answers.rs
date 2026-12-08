@@ -284,9 +284,9 @@ macro_rules! answer_operation {
 }
 impl Store {
     /// Discover a retained answer without requiring a currently open responder.
-    pub async fn conversation_request_answer(
+    pub async fn conversation_request_answer<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         snapshot: &SnapshotId,
@@ -310,8 +310,11 @@ impl Store {
             #[diesel(sql_type=Text)]
             delivery_state: String,
         }
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
@@ -335,9 +338,9 @@ impl Store {
                 }).transpose()
         })
     }
-    pub async fn conversation_retained_answer(
+    pub async fn conversation_retained_answer<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         snapshot: &SnapshotId,
@@ -347,8 +350,11 @@ impl Store {
         let agent = EntityId::from_dto(EntityKind::Agent, agent)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, conversation)?;
         let operation = EntityId::from_dto(EntityKind::ConversationOperation, operation)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
@@ -427,9 +433,9 @@ impl Store {
                 .collect()
         })
     }
-    pub async fn conversation_answer_reference(
+    pub async fn conversation_answer_reference<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         request: &str,
@@ -453,8 +459,11 @@ impl Store {
             #[diesel(sql_type=Text)]
             delivery_state: String,
         }
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

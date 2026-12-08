@@ -692,6 +692,17 @@ pub(super) async fn desktop_send(
     host: &Host,
     draft: MessageDraft,
 ) -> DesktopResult<InputAcceptance> {
+    let result = submit_text(host, draft).await?;
+    Ok(InputAcceptance {
+        id: result.id,
+        conversation_id: result.conversation_id,
+    })
+}
+
+pub(super) async fn submit_text(
+    host: &Host,
+    draft: MessageDraft,
+) -> DesktopResult<chapchoo_service::ConversationInputAcceptance> {
     let draft = AcceptConversationInput {
         agent_id: draft.agent_id,
         conversation_id: draft.conversation_id,
@@ -705,14 +716,10 @@ pub(super) async fn desktop_send(
             .map_or(ConversationTarget::NotStarted, ConversationTarget::Snapshot),
     };
     host.ensure_execution(&draft.agent_id).await?;
-    let result = host
+    Ok(host
         .input
         .accept_local(host.owner.clone(), draft, AcceptanceTime::System)
-        .await?;
-    Ok(InputAcceptance {
-        id: result.id,
-        conversation_id: result.conversation_id,
-    })
+        .await?)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -730,6 +737,17 @@ pub(super) async fn desktop_retry(
     host: &Host,
     draft: RetryDraft,
 ) -> DesktopResult<InputAcceptance> {
+    let result = retry_input(host, draft).await?;
+    Ok(InputAcceptance {
+        id: result.id,
+        conversation_id: result.conversation_id,
+    })
+}
+
+pub(super) async fn retry_input(
+    host: &Host,
+    draft: RetryDraft,
+) -> DesktopResult<chapchoo_service::ConversationInputAcceptance> {
     let target = draft
         .snapshot
         .map(SnapshotId::parse)
@@ -737,7 +755,7 @@ pub(super) async fn desktop_retry(
         .map_err(|_| DesktopError::InvalidInput)?
         .map_or(ConversationTarget::NotStarted, ConversationTarget::Snapshot);
     host.ensure_execution(&draft.agent_id).await?;
-    let result = host
+    Ok(host
         .input
         .retry_local(
             host.owner.clone(),
@@ -751,11 +769,7 @@ pub(super) async fn desktop_retry(
             },
             AcceptanceTime::System,
         )
-        .await?;
-    Ok(InputAcceptance {
-        id: result.id,
-        conversation_id: result.conversation_id,
-    })
+        .await?)
 }
 
 #[derive(Serialize)]

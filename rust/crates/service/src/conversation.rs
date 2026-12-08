@@ -58,9 +58,9 @@ impl ConversationService {
             .authentication
             .map(|selection| selection.authentication_id))
     }
-    pub async fn request_answer(
+    pub async fn request_answer<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         snapshot: &SnapshotId,
@@ -73,9 +73,9 @@ impl ConversationService {
             .await?
             .map(Into::into))
     }
-    pub async fn retained_answer(
+    pub async fn retained_answer<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         snapshot: &SnapshotId,
@@ -87,9 +87,9 @@ impl ConversationService {
             .conversation_retained_answer(actor, agent, conversation, snapshot, operation, now)
             .await?)
     }
-    pub async fn live_requests(
+    pub async fn live_requests<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         target: &chapchoo_persistence::ConversationDeliveryTarget,
@@ -134,9 +134,9 @@ impl ConversationService {
             .complete_conversation_answer_forwarding(source, draft, result)
             .await?)
     }
-    pub async fn native_observation(
+    pub async fn native_observation<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         now: i64,
@@ -289,9 +289,9 @@ impl ConversationService {
             .begin_conversation_input_preparation(actor, route, draft, now, claim_id)
             .await?)
     }
-    pub async fn codex_launch_failure(
+    pub async fn codex_launch_failure<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent_id: &str,
         conversation_id: &str,
         now: i64,
@@ -302,9 +302,9 @@ impl ConversationService {
             .await?)
     }
 
-    pub async fn connection_startup(
+    pub async fn connection_startup<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent_id: &str,
         now: i64,
     ) -> Result<Option<chapchoo_persistence::ConnectionStartupObservation>, ServiceError> {
@@ -332,9 +332,9 @@ impl ConversationService {
             .connection_startup_may_dispatch(computer_id, route, operation_id)
             .await?)
     }
-    pub async fn setup_facts(
+    pub async fn setup_facts<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         draft: &chapchoo_persistence::ConversationInputPreparation<'_>,
         now: i64,
     ) -> Result<Option<chapchoo_persistence::ConversationPreparationFacts>, ServiceError> {
@@ -343,9 +343,9 @@ impl ConversationService {
             .conversation_input_preparation(actor, draft, now)
             .await?)
     }
-    pub async fn owner_conversation(
+    pub async fn owner_conversation<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent_id: &str,
         now: i64,
     ) -> Result<Option<ConversationSummary>, ServiceError> {

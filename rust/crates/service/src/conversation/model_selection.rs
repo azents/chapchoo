@@ -4,21 +4,20 @@ use crate::{
     ConversationModelSaveReceipt, ConversationModelStart, ConversationModelStartAdmission,
     ConversationModelStartOutcome,
 };
-use chapchoo_crypto::SecretDigest;
 
 impl ConversationService {
-    pub async fn model(
+    pub async fn model<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent: &str,
         now: i64,
     ) -> Result<Option<ConversationModelProjection>, ServiceError> {
         Ok(self.store.conversation_model(actor, agent, now).await?)
     }
 
-    pub async fn save_model(
+    pub async fn save_model<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent: &str,
         draft: &ConversationModelSave,
         now: i64,
@@ -29,9 +28,9 @@ impl ConversationService {
             .await?)
     }
 
-    pub async fn model_save_result(
+    pub async fn model_save_result<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent: &str,
         request: &str,
         now: i64,

@@ -160,6 +160,57 @@ impl InputRow {
 }
 
 impl Store {
+    /// Recover the exact local input ID even after transient delivery rows are removed.
+    pub async fn local_conversation_input_id(
+        &self,
+        owner: &crate::LocalOwner,
+        agent_id: &str,
+        conversation_id: &str,
+        request: &str,
+        now: i64,
+    ) -> Result<Option<String>, StoreError> {
+        request_id(request)?;
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
+        operation!(self, |connection, dialect| {
+            let _ = super::authority::product_owned_agent!(
+                self,
+                connection,
+                dialect,
+                owner.into(),
+                agent,
+                now
+            );
+            if conversation!(connection, dialect, id).agent_id != agent {
+                return Err(StoreError::NotFound);
+            }
+            #[derive(diesel::QueryableByName)]
+            struct Accepted {
+                #[diesel(sql_type = IdentitySql)]
+                input_id: EntityId,
+            }
+            let accepted = diesel::sql_query(dialect.query(
+                "SELECT id AS input_id FROM conversation_inputs WHERE conversation_id=? AND request_id=?
+                 UNION
+                 SELECT source_input_id AS input_id FROM conversation_messages
+                 WHERE conversation_id=? AND source_input_request_id=? AND role='USER' AND source_input_id IS NOT NULL",
+            ))
+            .bind::<IdentitySql, _>(id)
+            .bind::<Text, _>(request)
+            .bind::<IdentitySql, _>(id)
+            .bind::<Text, _>(request)
+            .load::<Accepted>(connection)
+            .await?;
+            match accepted.as_slice() {
+                [] => Ok(None),
+                [accepted] => Ok(Some(
+                    accepted.input_id.to_dto(EntityKind::ConversationOperation),
+                )),
+                _ => Err(StoreError::Integrity),
+            }
+        })
+    }
+
     pub async fn local_conversation_input_completed(
         &self,
         owner: &crate::LocalOwner,

@@ -1,3 +1,4 @@
+mod chat;
 mod commands;
 mod execution;
 mod installation;
@@ -154,6 +155,32 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::desktop_resume,
             invoke::desktop_stop,
             invoke::desktop_answer,
+            invoke::chat_current,
+            invoke::chat_conversation_id,
+            invoke::chat_messages,
+            invoke::chat_read_message,
+            invoke::chat_records,
+            invoke::chat_latest_plan,
+            invoke::chat_fields,
+            invoke::chat_read_field,
+            invoke::chat_live_requests,
+            invoke::chat_historical_answer,
+            invoke::chat_answer,
+            invoke::chat_answer_result,
+            invoke::chat_read_answer,
+            invoke::chat_stop,
+            invoke::chat_stop_result,
+            invoke::chat_inputs,
+            invoke::chat_read_input,
+            invoke::chat_delete_input,
+            invoke::chat_send,
+            invoke::chat_retry_input,
+            invoke::chat_input_acceptance,
+            invoke::chat_input_status,
+            invoke::chat_model,
+            invoke::chat_save_model,
+            invoke::chat_model_result,
+            invoke::chat_system_prompt,
         ])
         .build(tauri::generate_context!())?;
     app.run(|app, event| {

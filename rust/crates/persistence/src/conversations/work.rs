@@ -263,9 +263,9 @@ impl Store {
         })
     }
 
-    pub async fn conversation_work_summary(
+    pub async fn conversation_work_summary<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ConversationMessageScope<'_>,
         now: i64,
     ) -> Result<Option<ConversationWorkSummary>, StoreError> {
@@ -275,16 +275,19 @@ impl Store {
             .0)
     }
 
-    pub async fn conversation_work_presentation(
+    pub async fn conversation_work_presentation<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ConversationMessageScope<'_>,
         now: i64,
     ) -> Result<(Option<ConversationWorkSummary>, bool), StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

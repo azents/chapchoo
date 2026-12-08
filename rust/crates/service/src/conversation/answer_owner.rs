@@ -185,9 +185,9 @@ impl ConversationAnswerService {
             })
             .await
     }
-    pub async fn current(
+    pub async fn current<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         request: &str,

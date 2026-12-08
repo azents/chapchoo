@@ -1,11 +1,22 @@
 use super::{
     DesktopResult, DesktopState,
+    chat::{self, ChatHeader, Chunk, MessagePage, MessageScope, MessageWindow},
+    chat::{
+        NativeTarget,
+        actions::{self, AnswerDraft, AnswerReceipt, StopDraft as ChatStopDraft, StopReceipt},
+        inputs::{self, InputAnchor, InputPage, InputReceipt, InputScope, InputState},
+        records::{
+            self, Field, FieldScope, LiveRequest, ReadField, Record, RecordAnchor, RetainedAnswer,
+            SourceScope,
+        },
+        settings::{self, InstructionEvidence, Model, ModelDraft, ModelReceipt},
+    },
     commands::{self, *},
 };
 use tauri::State;
 
 macro_rules! native_commands {
-    ($($command:ident($($parameter:ident: $ty:ty),*) -> $result:ty),+ $(,)?) => {
+    ($module:ident; $($command:ident($($parameter:ident: $ty:ty),*) -> $result:ty),+ $(,)?) => {
         $(
             #[tauri::command]
             pub(super) async fn $command(
@@ -13,13 +24,14 @@ macro_rules! native_commands {
                 $($parameter: $ty),*
             ) -> DesktopResult<$result> {
                 let host = state.host().await?;
-                commands::$command(&host, $($parameter),*).await
+                $module::$command(&host, $($parameter),*).await
             }
         )+
     };
 }
 
 native_commands! {
+    commands;
     desktop_start() -> DesktopStartup,
     desktop_agents(after: Option<String>) -> Vec<Agent>,
     desktop_connections(after: Option<String>) -> Vec<ModelConnection>,
@@ -38,4 +50,50 @@ native_commands! {
     desktop_resume(agent_id: String, conversation_id: String, request_id: String, input_id: String) -> (),
     desktop_stop(draft: StopDraft) -> (),
     desktop_answer(draft: ApprovalDraft) -> String,
+}
+
+native_commands! {
+    chat;
+    chat_current(agent_id: String) -> ChatHeader,
+    chat_conversation_id(agent_id: String) -> Option<String>,
+    chat_messages(scope: MessageScope, window: MessageWindow) -> MessagePage,
+    chat_read_message(scope: MessageScope, message_id: String, offset: u32) -> Chunk,
+}
+
+native_commands! {
+    records;
+    chat_records(scope: SourceScope, before: Option<RecordAnchor>) -> Vec<Record>,
+    chat_latest_plan(scope: SourceScope) -> Option<Record>,
+    chat_fields(scope: FieldScope) -> Vec<Field>,
+    chat_read_field(read: ReadField) -> Chunk,
+    chat_live_requests(agent_id: String, conversation_id: String, target: NativeTarget) -> Vec<LiveRequest>,
+    chat_historical_answer(scope: SourceScope, occurrence_id: String) -> Option<RetainedAnswer>,
+}
+
+native_commands! {
+    actions;
+    chat_answer(draft: AnswerDraft) -> AnswerReceipt,
+    chat_answer_result(scope: MessageScope, request_id: String) -> Option<AnswerReceipt>,
+    chat_read_answer(scope: SourceScope, operation_id: String, offset: u32) -> Chunk,
+    chat_stop(draft: ChatStopDraft) -> StopReceipt,
+    chat_stop_result(scope: MessageScope, request_id: String) -> Option<StopReceipt>,
+}
+
+native_commands! {
+    inputs;
+    chat_inputs(scope: InputScope, before: Option<InputAnchor>, known: Vec<String>) -> InputPage,
+    chat_read_input(scope: InputScope, request_id: String, offset: u32) -> Chunk,
+    chat_delete_input(scope: InputScope, request_id: String, input_id: String) -> (),
+    chat_send(draft: MessageDraft) -> InputReceipt,
+    chat_retry_input(draft: RetryDraft) -> InputReceipt,
+    chat_input_acceptance(agent_id: String, conversation_id: Option<String>, request_id: String) -> Option<InputReceipt>,
+    chat_input_status(scope: MessageScope, request_id: String) -> Option<InputState>,
+}
+
+native_commands! {
+    settings;
+    chat_model(agent_id: String) -> Option<Model>,
+    chat_save_model(draft: ModelDraft) -> ModelReceipt,
+    chat_model_result(agent_id: String, request_id: String) -> Option<ModelReceipt>,
+    chat_system_prompt(agent_id: String) -> Option<InstructionEvidence>,
 }
