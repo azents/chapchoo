@@ -11,6 +11,7 @@ export default defineConfig({
     browserName: "chromium",
     viewport: { width: 1280, height: 900 },
     locale: "en-US",
+    timezoneId: "UTC",
     colorScheme: "light",
     trace: "off",
     video: "off",
