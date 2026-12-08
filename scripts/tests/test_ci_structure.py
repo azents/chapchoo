@@ -345,13 +345,16 @@ class CiStructureTests(unittest.TestCase):
         desktop = (workflows / "build-desktop.yaml").read_text()
         self.assertIn("workflow_dispatch:", desktop)
         self.assertIn("issue_comment:", desktop)
-        self.assertIn("pull_request_target:", desktop)
+        self.assertIn(
+            "workflow_run:\n    workflows: [CI]\n    types: [requested]", desktop
+        )
+        self.assertIn("github.event.workflow_run.event == 'pull_request'", desktop)
+        self.assertIn("cache-mode: none", desktop)
         self.assertNotIn("workflow_call:", desktop)
         access, package = desktop.split("  macos-arm64:", 1)
         self.assertNotIn("checkout@", access)
         self.assertIn("getCollaboratorPermissionLevel", access)
         self.assertIn("username: comment.user.login", access)
-        self.assertIn("body?.includes(marker)", access)
         self.assertIn("contents: read", package)
         self.assertNotIn(": write", package)
         self.assertIn("persist-credentials: false", package)
@@ -363,6 +366,68 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("default: false", binary)
         self.assertIn("inputs.validation-build && '1' || '3'", binary)
         self.assertNotIn("validation-build", (workflows / "snapshot.yaml").read_text())
+
+    def test_desktop_package_notice_resolves_fork_pr_and_posts_once(self) -> None:
+        workflow = (ROOT / ".github/workflows/build-desktop.yaml").read_text()
+        notice = (
+            workflow.split("  explain-on-pr:", 1)[1]
+            .split("  authorize-comment:", 1)[0]
+            .split("          script: |\n", 1)[1]
+        )
+        script = "\n".join(line[12:] for line in notice.splitlines())
+        harness = """
+          const assert = (await import('node:assert/strict')).default;
+          const notify = new (Object.getPrototypeOf(async function() {}).constructor)(
+            'context', 'github', process.env.NOTICE
+          );
+          const sha = 'e'.repeat(40);
+          const branch = 'packaging-test';
+          const run = {
+            path: '.github/workflows/ci.yaml@refs/pull/123/merge',
+            head_repository: { id: 42, owner: { login: 'contributor' } },
+            head_branch: branch, head_sha: sha, pull_requests: [],
+          };
+          const context = {
+            repo: { owner: 'azents', repo: 'chapchoo' },
+            serverUrl: 'https://github.com', payload: { workflow_run: run },
+          };
+          const posts = [];
+          const pullHead = { repo: { id: 42 }, ref: branch, sha };
+          const rest = { pulls: { list() {} }, issues: { listComments() {},
+            async createComment(post) {
+              posts.push({ ...post, user: { login: 'github-actions[bot]' } });
+            },
+          } };
+          const github = { rest, async paginate(endpoint, args) {
+            assert.equal(args.owner, 'azents');
+            assert.equal(args.repo, 'chapchoo');
+            if (endpoint === rest.pulls.list) {
+              assert.equal(args.state, 'open');
+              assert.equal(args.head, 'contributor:packaging-test');
+              return [
+                { number: 123, head: pullHead },
+                { number: 456, head: { ...pullHead, sha: 'f'.repeat(40) } },
+                { number: 789, head: { ...pullHead, repo: { id: 14 } } },
+              ];
+            }
+            assert.equal(endpoint, rest.issues.listComments);
+            assert.equal(args.issue_number, 123);
+            return [{ user: { login: 'other' }, body: '<!-- chapchoo-macos-package-help -->' },
+                    ...posts];
+          } };
+          await notify(context, github);
+          await notify(context, github);
+          assert.equal(posts.length, 1);
+          assert.match(posts[0].body, /`\\/package-macos`/);
+          assert.match(posts[0].body, /build-desktop\\.yaml/);
+          run.path = '.github/workflows/another.yaml@refs/pull/123/merge';
+          await notify(context, { get rest() { assert.fail('wrong workflow'); } });
+        """
+        subprocess.run(
+            ["node", "--input-type=module", "-e", harness],
+            env={**os.environ, "NOTICE": script},
+            check=True,
+        )
 
     def test_desktop_package_comment_requires_live_write_permission(self) -> None:
         workflow = (ROOT / ".github/workflows/build-desktop.yaml").read_text()

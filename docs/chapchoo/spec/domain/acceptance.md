@@ -83,7 +83,10 @@ must be reported separately.
 Required macOS CI runs formatting, Clippy and Rustdoc alongside native Rust
 and Codex tests. The frontend owner runs the desktop Vite build and browser
 smoke tests on each PR. The separate packaging workflow runs on manual dispatch or
-when a repository writer requests `/package-macos` on an open PR. It builds an Apple
+when a repository writer requests `/package-macos` on an open PR. When PR CI is
+requested, the separate workflow posts one comment explaining how to request a
+package. The notice resolves the PR through GitHub and runs independently of CI.
+The packaging job builds an Apple
 Silicon application with bundled frontend assets and an ad hoc signature.
 It checks the ZIP checksum, extracted
 bundle identity and icon, ARM64 architecture, and signature before uploading.
