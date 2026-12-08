@@ -5,7 +5,6 @@ mod code;
 mod error;
 mod external;
 mod fingerprint;
-mod local_ipc;
 mod password;
 mod provider;
 mod root;
@@ -19,7 +18,6 @@ pub use external::{
     ExternalSecretOwner,
 };
 pub use fingerprint::payload_fingerprint;
-pub use local_ipc::{LocalIpcDirection, LocalIpcKey};
 pub use password::{PasswordCost, PasswordHash, PasswordHasher};
 pub use provider::ProviderBootstrapCredential;
 pub use root::{CredentialCipher, InstallationKeyCheck, RecoveryEnvelope, RootKey};

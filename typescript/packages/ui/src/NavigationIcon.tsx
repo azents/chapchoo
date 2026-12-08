@@ -20,6 +20,7 @@ export interface NavigationIconProps {
     | "info"
     | "check"
     | "agents"
+    | "sidebar"
     | "connections"
     | "cloud"
     | "mail";
@@ -93,6 +94,11 @@ export function NavigationIcon({
           <rect x="14" y="3" width="7" height="7" rx="2" />
           <rect x="3" y="14" width="7" height="7" rx="2" />
           <rect x="14" y="14" width="7" height="7" rx="2" />
+        </>
+      ) : name === "sidebar" ? (
+        <>
+          <rect x="3" y="4" width="18" height="16" rx="3" />
+          <path d="M9 4v16" />
         </>
       ) : name === "cloud" ? (
         <path d="M6 19h12a5 5 0 0 0 .4-10A7 7 0 0 0 5 8.5 5.3 5.3 0 0 0 6 19Z" />

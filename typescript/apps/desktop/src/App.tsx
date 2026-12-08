@@ -40,10 +40,12 @@ interface AppViewProps {
   source: CodexSource;
   selection: Selection;
   selected: Agent | undefined;
+  sidebarOpen: boolean;
   savingSource: boolean;
   creating: boolean;
   error: string | null;
   inputAttempts: Map<string, InputAttempt>;
+  toggleSidebar: () => void;
   select: (selection: Selection) => void;
   changeSource: (source: string) => void;
   retryStart: () => void;
@@ -56,6 +58,7 @@ function useAppContainer(): AppViewProps {
   const [startup, setStartup] = useState<Startup>({ kind: "opening" });
   const [source, setSource] = useState<CodexSource>("managed");
   const [selection, setSelection] = useState<Selection>({ kind: "agents" });
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [savingSource, setSavingSource] = useState(false);
   const [creating, setCreating] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -87,6 +90,10 @@ function useAppContainer(): AppViewProps {
       current = false;
     };
   }, [attempt]);
+
+  function toggleSidebar(): void {
+    setSidebarOpen((open) => !open);
+  }
 
   function select(next: Selection): void {
     setError(null);
@@ -136,10 +143,12 @@ function useAppContainer(): AppViewProps {
     source,
     selection,
     selected,
+    sidebarOpen,
     savingSource,
     creating,
     error,
     inputAttempts,
+    toggleSidebar,
     select,
     changeSource,
     retryStart,
@@ -154,10 +163,12 @@ function AppView({
   source,
   selection,
   selected,
+  sidebarOpen,
   savingSource,
   creating,
   error,
   inputAttempts,
+  toggleSidebar,
   select,
   changeSource,
   retryStart,
@@ -170,48 +181,78 @@ function AppView({
     <>
       <FontFaces basePath="" />
       <AppMantineProvider defaultColorScheme="auto">
-        <div className={classes.shell}>
-          <div className={classes.drag} data-tauri-drag-region />
-          <div className={classes.switcher} aria-hidden="true" />
-          <aside className={classes.sidebar}>
-            <Group gap={8} className={classes.workspace}>
-              <NavigationIcon name="personal" />
-              <Text fw={650}>This Mac</Text>
-            </Group>
-            <nav aria-label="Agents on this Mac" className={classes.navigation}>
+        <div className={classes.shell} data-sidebar-open={sidebarOpen}>
+          <div className={classes.windowHeader}>
+            <UnstyledButton
+              className={classes.sidebarToggle}
+              aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+              aria-controls="desktop-sidebar"
+              aria-expanded={sidebarOpen}
+              onClick={toggleSidebar}
+            >
+              <NavigationIcon name="sidebar" size="sm" />
+            </UnstyledButton>
+            <div
+              className={classes.drag}
+              data-tauri-drag-region
+              aria-hidden="true"
+            />
+          </div>
+          <aside
+            id="desktop-sidebar"
+            className={classes.sidebar}
+            inert={!sidebarOpen}
+            aria-hidden={!sidebarOpen}
+          >
+            <div className={classes.sidebarContents}>
+              <Group gap={8} className={classes.workspace}>
+                <NavigationIcon name="personal" />
+                <Text fw={650}>This Mac</Text>
+              </Group>
+              <nav
+                aria-label="Agents on this Mac"
+                className={classes.navigation}
+              >
+                <UnstyledButton
+                  className={classes.navItem}
+                  data-selected={selection.kind === "agents"}
+                  aria-current={
+                    selection.kind === "agents" ? "page" : undefined
+                  }
+                  onClick={() => select({ kind: "agents" })}
+                >
+                  <NavigationIcon name="agents" /> All Agents
+                </UnstyledButton>
+                {agents?.map((agent) => (
+                  <UnstyledButton
+                    key={agent.id}
+                    className={classes.navItem}
+                    data-selected={selected?.id === agent.id}
+                    aria-current={
+                      selected?.id === agent.id ? "page" : undefined
+                    }
+                    onClick={() => select({ kind: "agent", id: agent.id })}
+                  >
+                    <CharacterArtwork
+                      assetKey={agent.imageAssetKey}
+                      className={classes.thumbnail}
+                    />
+                    <span className={classes.clip}>{agent.name}</span>
+                  </UnstyledButton>
+                ))}
+              </nav>
               <UnstyledButton
                 className={classes.navItem}
-                data-selected={selection.kind === "agents"}
-                aria-current={selection.kind === "agents" ? "page" : undefined}
-                onClick={() => select({ kind: "agents" })}
+                data-selected={selection.kind === "settings"}
+                aria-current={
+                  selection.kind === "settings" ? "page" : undefined
+                }
+                disabled={agents === null}
+                onClick={() => select({ kind: "settings" })}
               >
-                <NavigationIcon name="agents" /> All Agents
+                Settings
               </UnstyledButton>
-              {agents?.map((agent) => (
-                <UnstyledButton
-                  key={agent.id}
-                  className={classes.navItem}
-                  data-selected={selected?.id === agent.id}
-                  aria-current={selected?.id === agent.id ? "page" : undefined}
-                  onClick={() => select({ kind: "agent", id: agent.id })}
-                >
-                  <CharacterArtwork
-                    assetKey={agent.imageAssetKey}
-                    className={classes.thumbnail}
-                  />
-                  <span className={classes.clip}>{agent.name}</span>
-                </UnstyledButton>
-              ))}
-            </nav>
-            <UnstyledButton
-              className={classes.navItem}
-              data-selected={selection.kind === "settings"}
-              aria-current={selection.kind === "settings" ? "page" : undefined}
-              disabled={agents === null}
-              onClick={() => select({ kind: "settings" })}
-            >
-              Settings
-            </UnstyledButton>
+            </div>
           </aside>
           <main className={classes.main}>
             {agents === null ? (

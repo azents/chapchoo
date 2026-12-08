@@ -1,23 +1,23 @@
-mod background;
-mod bridge;
 mod commands;
 mod execution;
 mod installation;
+mod invoke;
 mod retirement;
 
 use chapchoo_persistence::{LocalOwner, Store, StoreError};
 use chapchoo_service::{AcceptanceTime, ServiceError};
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use tauri::Manager;
+use serde::Serialize;
+use std::{path::PathBuf, sync::Arc};
+use tauri::{Manager, RunEvent, WindowEvent};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
-use self::background::DesktopState;
-use self::bridge::commands_to_worker;
 use self::execution::Host;
 
 type DesktopResult<T> = Result<T, DesktopError>;
+const MAIN_WINDOW: &str = "main";
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, thiserror::Error)]
+#[derive(Clone, Copy, Debug, Serialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
 enum DesktopError {
     #[error("Please allow Chapchoo to use its installation key in Keychain, then try again.")]
@@ -44,10 +44,6 @@ enum DesktopError {
     Conflict,
     #[error("The requested operation is temporarily unavailable.")]
     Unavailable,
-    #[error("Enable Chapchoo in System Settings under Login Items & Extensions and try again.")]
-    BackgroundApproval,
-    #[error("Chapchoo could not connect to its background runtime.")]
-    BackgroundUnavailable,
     #[error("Codex did not accept Stop for this work.")]
     StopRejected,
     #[error("Chapchoo could not confirm that Codex received Stop.")]
@@ -80,6 +76,32 @@ fn now() -> DesktopResult<i64> {
     Ok(AcceptanceTime::System.now()?)
 }
 
+struct DesktopState {
+    path: PathBuf,
+    host: Mutex<Option<Arc<Host>>>,
+    closing: CancellationToken,
+}
+
+impl DesktopState {
+    async fn host(&self) -> DesktopResult<Arc<Host>> {
+        let mut host = self.host.lock().await;
+        if self.closing.is_cancelled() {
+            return Err(DesktopError::Unavailable);
+        }
+        if let Some(open) = host.as_ref() {
+            open.check()?;
+            return Ok(open.clone());
+        }
+        let open = tokio::select! {
+            biased;
+            () = self.closing.cancelled() => return Err(DesktopError::Unavailable),
+            result = Host::open(self.path.clone()) => Arc::new(result?),
+        };
+        *host = Some(open.clone());
+        Ok(open)
+    }
+}
+
 pub(super) fn run() -> tauri::Result<()> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -87,35 +109,87 @@ pub(super) fn run() -> tauri::Result<()> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
         )
         .try_init();
-    if background::is_worker() {
-        return background::run_worker();
+    // A stale registration from a development build can still invoke its retired entry point.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|argument| argument == "--standalone-worker")
+    {
+        return Ok(());
     }
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(|app| {
-            app.manage(DesktopState::new()?);
+            app.manage(DesktopState {
+                path: app.path().app_local_data_dir()?,
+                host: Mutex::new(None),
+                closing: CancellationToken::new(),
+            });
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == MAIN_WINDOW
+                && let WindowEvent::CloseRequested { api, .. } = event
+            {
+                api.prevent_close();
+                if let Err(error) = window.hide() {
+                    tracing::warn!(%error, "Could not close the Chapchoo window");
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
-            commands_to_worker::desktop_start,
-            commands_to_worker::desktop_agents,
-            commands_to_worker::desktop_connections,
-            commands_to_worker::desktop_register_key,
-            commands_to_worker::desktop_start_device,
-            commands_to_worker::desktop_poll_device,
-            commands_to_worker::desktop_cancel_device,
-            commands_to_worker::desktop_open_device,
-            commands_to_worker::desktop_profiles,
-            commands_to_worker::desktop_create_agent,
-            commands_to_worker::desktop_codex_source,
-            commands_to_worker::desktop_conversation,
-            commands_to_worker::desktop_read_message,
-            commands_to_worker::desktop_send,
-            commands_to_worker::desktop_retry,
-            commands_to_worker::desktop_resume,
-            commands_to_worker::desktop_stop,
-            commands_to_worker::desktop_answer,
+            invoke::desktop_start,
+            invoke::desktop_agents,
+            invoke::desktop_connections,
+            invoke::desktop_register_key,
+            invoke::desktop_start_device,
+            invoke::desktop_poll_device,
+            invoke::desktop_cancel_device,
+            invoke::desktop_open_device,
+            invoke::desktop_profiles,
+            invoke::desktop_create_agent,
+            invoke::desktop_codex_source,
+            invoke::desktop_conversation,
+            invoke::desktop_read_message,
+            invoke::desktop_send,
+            invoke::desktop_retry,
+            invoke::desktop_resume,
+            invoke::desktop_stop,
+            invoke::desktop_answer,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())?;
+    app.run(|app, event| {
+        let state = app.state::<DesktopState>();
+        match event {
+            RunEvent::ExitRequested {
+                api, code: None, ..
+            } => {
+                api.prevent_exit();
+                if state.closing.is_cancelled() {
+                    return;
+                }
+                state.closing.cancel();
+                let app = app.clone();
+                let _shutdown = tauri::async_runtime::spawn(async move {
+                    let host = app.state::<DesktopState>().host.lock().await.take();
+                    if let Some(host) = host {
+                        host.shutdown().await;
+                    }
+                    app.exit(0);
+                });
+            }
+            RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } if !state.closing.is_cancelled() => {
+                if let Some(window) = app.get_webview_window(MAIN_WINDOW)
+                    && let Err(error) = window.show().and_then(|()| window.set_focus())
+                {
+                    tracing::warn!(%error, "Could not reopen the Chapchoo window");
+                }
+            }
+            _ => (),
+        }
+    });
+    Ok(())
 }
 
 async fn prepare_workspace(

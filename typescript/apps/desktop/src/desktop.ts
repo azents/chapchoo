@@ -214,10 +214,6 @@ export const desktop = {
 };
 
 const errors: Record<string, string> = {
-  background_approval:
-    "Enable Chapchoo in System Settings under Login Items & Extensions, then try again.",
-  background_unavailable:
-    "Chapchoo could not connect to its background runtime. Try again.",
   stop_rejected: "Codex did not accept Stop for this work.",
   stop_uncertain: "Chapchoo could not confirm that Codex received Stop.",
   keychain: "Allow Chapchoo to use its key in Keychain, then try again.",

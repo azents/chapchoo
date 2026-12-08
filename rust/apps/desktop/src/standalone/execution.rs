@@ -2,7 +2,7 @@ use super::{
     DesktopError, DesktopResult, installation::Installation, now, prepare_workspace,
     retirement::boot_identity,
 };
-use chapchoo_crypto::{BearerSecret, LocalIpcKey};
+use chapchoo_crypto::BearerSecret;
 use chapchoo_domain::{ExistingCodexPath, HarnessSupply};
 use chapchoo_harness::{MacCodexPreparer, NativeOwner, NativeStorage, Retirement};
 use chapchoo_persistence::{ConnectorSessionDraft, LocalOwner, StandaloneCodexSource, Store};
@@ -42,7 +42,6 @@ pub(super) struct Host {
     pub answers: ConversationAnswerService,
     pub stops: ConversationStopService,
     pub conversation: Arc<ConversationService>,
-    pub ipc_key: LocalIpcKey,
     preparer: Arc<MacCodexPreparer>,
     codex_source: watch::Sender<StandaloneCodexSource>,
     source_update: Mutex<()>,
@@ -84,7 +83,6 @@ impl Host {
             cache,
             store,
             lock,
-            ipc_key,
         } = installation;
         let installation = store.bootstrap_standalone(now()?).await?;
         let owner = installation.owner;
@@ -199,7 +197,6 @@ impl Host {
             answers,
             stops,
             conversation,
-            ipc_key,
             preparer,
             codex_source,
             source_update: Mutex::new(()),

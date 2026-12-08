@@ -1,10 +1,6 @@
-//! Kernel-observed Darwin root and process identities held by the live Rust owner.
+//! Kernel proof for the exact Codex App Server process owned by Standalone.
 use crate::{Error, NativeStorage};
-use libproc::{
-    bsd_info::BSDInfo,
-    proc_pid::pidinfo,
-    processes::{ProcFilter, pids_by_type},
-};
+use libproc::{bsd_info::BSDInfo, proc_pid::pidinfo};
 use nix::{
     errno::Errno,
     sys::{
@@ -14,16 +10,9 @@ use nix::{
     },
     unistd::{Pid, getpid, getuid},
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
-use tokio::{task::JoinHandle, time::Instant};
-use tokio_util::sync::CancellationToken;
+use std::{path::Path, time::Duration};
+use tokio::time::{Instant, timeout};
 
-const MAX_OWNED: usize = 1024;
 const ZOMBIE: u32 = 5;
 const STOPPED: u32 = 4;
 
@@ -55,82 +44,7 @@ fn process(pid: u32) -> Option<BSDInfo> {
         .filter(|info| info.pbi_uid == getuid().as_raw() && info.pbi_status != ZOMBIE)
 }
 
-struct Witness {
-    root: Identity,
-    members: BTreeMap<u32, Identity>,
-}
-
-impl Witness {
-    fn discover(&mut self) -> Result<Vec<Identity>, Error> {
-        let pids = pids_by_type(ProcFilter::ByUID {
-            uid: getuid().as_raw(),
-        })
-        .map_err(|_| Error::RetirementUnknown)?;
-        let mut snapshot: BTreeMap<_, _> = pids
-            .into_iter()
-            .filter_map(|pid| process(pid).map(|info| (pid, info)))
-            .collect();
-        for member in self.members.values() {
-            if let std::collections::btree_map::Entry::Vacant(entry) = snapshot.entry(member.pid)
-                && let Some(info) = member.live()
-            {
-                entry.insert(info);
-            }
-        }
-        let mut active: BTreeSet<_> = self
-            .members
-            .values()
-            .filter_map(|member| {
-                snapshot
-                    .get(&member.pid)
-                    .filter(|info| Identity::of(info) == *member)
-                    .map(|_| member.pid)
-            })
-            .collect();
-        let in_original_group = |pid: &u32| {
-            snapshot
-                .get(pid)
-                .is_some_and(|info| info.pbi_pgid == self.root.pid)
-        };
-        loop {
-            let original_group_is_owned = active.iter().any(in_original_group);
-            let old_len = active.len();
-            for (pid, info) in &snapshot {
-                if active.contains(&info.pbi_ppid)
-                    || (original_group_is_owned && in_original_group(pid))
-                {
-                    active.insert(*pid);
-                }
-            }
-            if active.len() == old_len {
-                break;
-            }
-        }
-        let live = active
-            .iter()
-            .filter_map(|pid| snapshot.get(pid).map(Identity::of))
-            .collect::<Vec<_>>();
-        // Without a retained live group member, a reused group number alone
-        // provides no authority to signal its processes.
-        if !active.iter().any(in_original_group) && snapshot.keys().any(in_original_group) {
-            return Err(Error::RetirementUnknown);
-        }
-        let added = live
-            .iter()
-            .filter(|member| !self.members.contains_key(&member.pid))
-            .count();
-        if self.members.len() + added > MAX_OWNED {
-            return Err(Error::RetirementUnknown);
-        }
-        for member in &live {
-            self.members.insert(member.pid, *member);
-        }
-        Ok(live)
-    }
-}
-
-/// Start a trusted trampoline in a fresh process group. It waits before
-/// executing any Codex code, so the kernel watch is already attached.
+/// Start a trusted trampoline that waits until the kernel is watching its exit.
 pub(super) fn command(storage: &NativeStorage, executable: &Path) -> tokio::process::Command {
     let mut command = storage.command(Path::new("/bin/sh"));
     command
@@ -141,20 +55,14 @@ pub(super) fn command(storage: &NativeStorage, executable: &Path) -> tokio::proc
 }
 
 pub(super) struct MacScope {
-    current: Option<Arc<Mutex<Witness>>>,
-    events: Option<Kqueue>,
-    stop: CancellationToken,
-    observer: Option<JoinHandle<()>>,
+    child: Option<(Identity, Kqueue)>,
     uncertain: bool,
 }
 
 impl MacScope {
     pub(super) fn new() -> Self {
         Self {
-            current: None,
-            events: None,
-            stop: CancellationToken::new(),
-            observer: None,
+            child: None,
             uncertain: false,
         }
     }
@@ -182,7 +90,7 @@ impl MacScope {
             usize::try_from(pid).map_err(|_| Error::Process)?,
             EventFilter::EVFILT_PROC,
             EvFlags::EV_ADD | EvFlags::EV_CLEAR,
-            FilterFlag::NOTE_FORK | FilterFlag::NOTE_EXIT,
+            FilterFlag::NOTE_EXIT,
             0,
             0,
         );
@@ -192,81 +100,66 @@ impl MacScope {
         if root.live().is_none_or(|info| info.pbi_status != STOPPED) {
             return Err(Error::Process);
         }
-        let witness = Arc::new(Mutex::new(Witness {
-            root,
-            members: BTreeMap::from([(pid, root)]),
-        }));
-        self.events = Some(events);
-        self.current = Some(witness.clone());
-        let stop = self.stop.clone();
-        self.observer = Some(tokio::spawn(async move {
-            let mut cadence = tokio::time::interval(Duration::from_millis(150));
-            cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    () = stop.cancelled() => return,
-                    _ = cadence.tick() => {
-                        let witness = witness.clone();
-                        if tokio::task::spawn_blocking(move || {
-                            if let Ok(mut witness) = witness.lock() {
-                                let _ = witness.discover();
-                            }
-                        }).await.is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-        }));
+        self.child = Some((root, events));
         signal(root, Signal::SIGCONT)?;
         self.uncertain = false;
         Ok(())
     }
 
     pub(super) async fn retire(&mut self) -> Result<(), Error> {
-        self.stop.cancel();
-        if let Some(task) = self.observer.take() {
-            task.await.map_err(|_| Error::RetirementUnknown)?;
+        let Some((identity, events)) = &self.child else {
+            return if self.uncertain {
+                Err(Error::RetirementUnknown)
+            } else {
+                Ok(())
+            };
+        };
+        // The native protocol has already interrupted the turn and closed its input.
+        // Allow the App Server to exit on its own before targeting its exact process.
+        if !wait_for_exit(events, Duration::from_secs(1)).await? {
+            signal(*identity, Signal::SIGTERM)?;
+            if !wait_for_exit(events, Duration::from_secs(1)).await? {
+                signal(*identity, Signal::SIGKILL)?;
+                if !wait_for_exit(events, Duration::from_secs(3)).await? {
+                    return Err(Error::RetirementUnknown);
+                }
+            }
         }
-        if let Some(current) = &self.current {
-            retire_observed(current).await?;
-        }
-        if let Some(events) = self.events.take() {
-            // Darwin reports that the root forked without identifying every
-            // child. Once a fork happened, a scan cannot rule out a detached
-            // descendant. Terminate observed processes and preserve uncertainty.
-            self.uncertain = self.uncertain || !root_exited_without_fork(&events);
-        }
-        if self.uncertain {
-            return Err(Error::RetirementUnknown);
-        }
+        self.child = None;
+        self.uncertain = false;
         Ok(())
     }
 }
 
-fn root_exited_without_fork(queue: &Kqueue) -> bool {
-    let mut events = [KEvent::new(
-        0,
-        EventFilter::EVFILT_PROC,
-        EvFlags::empty(),
-        FilterFlag::empty(),
-        0,
-        0,
-    ); 2];
-    let wait = TimeSpec::from(Duration::ZERO);
-    match queue.kevent(&[], &mut events, Some(*wait.as_ref())) {
-        Ok(count) => {
-            let events = &events[..count];
-            events
-                .iter()
-                .any(|value| value.fflags().contains(FilterFlag::NOTE_EXIT))
-                && events.iter().all(|value| {
-                    !value.fflags().contains(FilterFlag::NOTE_FORK)
-                        && !value.flags().contains(EvFlags::EV_ERROR)
-                })
+async fn wait_for_exit(events: &Kqueue, window: Duration) -> Result<bool, Error> {
+    timeout(window, async {
+        let mut event = [KEvent::new(
+            0,
+            EventFilter::EVFILT_PROC,
+            EvFlags::empty(),
+            FilterFlag::empty(),
+            0,
+            0,
+        )];
+        let poll = TimeSpec::from(Duration::ZERO);
+        loop {
+            let count = events
+                .kevent(&[], &mut event, Some(*poll.as_ref()))
+                .map_err(|_| Error::RetirementUnknown)?;
+            if count != 0 {
+                return if event[0].fflags().contains(FilterFlag::NOTE_EXIT)
+                    && !event[0].flags().contains(EvFlags::EV_ERROR)
+                {
+                    Ok(true)
+                } else {
+                    Err(Error::RetirementUnknown)
+                };
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        Err(_) => false,
-    }
+    })
+    .await
+    .unwrap_or(Ok(false))
 }
 
 fn signal(identity: Identity, signal: Signal) -> Result<(), Error> {
@@ -280,115 +173,58 @@ fn signal(identity: Identity, signal: Signal) -> Result<(), Error> {
     }
 }
 
-async fn retire_observed(witness: &Mutex<Witness>) -> Result<(), Error> {
-    let started = Instant::now();
-    let mut empty_once = false;
-    while started.elapsed() < Duration::from_secs(5) {
-        let live = witness
-            .lock()
-            .map_err(|_| Error::RetirementUnknown)?
-            .discover();
-        match live {
-            Ok(live) if live.is_empty() => {
-                if empty_once {
-                    return Ok(());
-                }
-                empty_once = true;
-            }
-            Ok(live) => {
-                empty_once = false;
-                let how = if started.elapsed() < Duration::from_secs(1) {
-                    Signal::SIGTERM
-                } else {
-                    Signal::SIGKILL
-                };
-                for identity in live.into_iter().rev() {
-                    signal(identity, how)?;
-                }
-            }
-            Err(Error::RetirementUnknown) => empty_once = false,
-            Err(error) => return Err(error),
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    Err(Error::RetirementUnknown)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::process::Stdio;
-    use tokio::process::Child;
 
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    async fn start(
-        scope: &mut MacScope,
-        storage: &NativeStorage,
-        forks: bool,
-    ) -> TestResult<Child> {
-        let mut command = command(
-            storage,
-            Path::new(if forks { "/bin/sh" } else { "/bin/sleep" }),
-        );
-        if forks {
-            command.args(["-c", "/bin/sleep 60 & wait"]);
-        } else {
-            command.arg("60");
+    struct TestProcess(Identity);
+
+    impl Drop for TestProcess {
+        fn drop(&mut self) {
+            let _ = signal(self.0, Signal::SIGKILL);
         }
-        let child = command
+    }
+
+    #[tokio::test]
+    async fn retires_the_exact_root_and_leaves_its_background_process_running() -> TestResult {
+        let root = tempfile::tempdir()?;
+        let root = root.path().canonicalize()?;
+        let storage = NativeStorage::open_local_agent(&root, "first")?;
+        let marker = storage.home().join("background-pid");
+        let mut scope = MacScope::new();
+        let mut child = command(&storage, Path::new("/bin/sh"))
+            .args([
+                "-c",
+                r#"/bin/sleep 10 & printf '%s\n' "$!" > "$1"; wait"#,
+                "fixture",
+            ])
+            .arg(&marker)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()?;
         scope.track(child.id().ok_or("Missing process")?).await?;
-        Ok(child)
-    }
-
-    #[tokio::test]
-    async fn retires_only_observed_processes_and_preserves_an_uncertain_scope() -> TestResult {
-        let root = tempfile::tempdir()?;
-        let root = root.path().canonicalize()?;
-        let first = NativeStorage::open_local_agent(&root, "first")?;
-        let second = NativeStorage::open_local_agent(&root, "second")?;
-        let mut first_scope = MacScope::new();
-        let mut second_scope = MacScope::new();
-        let mut first_child = start(&mut first_scope, &first, false).await?;
-        let mut second_child = start(&mut second_scope, &second, true).await?;
-        first_scope.retire().await?;
-        first_child.wait().await?;
-        assert!(second_child.try_wait()?.is_none());
-        let witness = second_scope
-            .current
-            .clone()
-            .ok_or("Missing process scope")?;
-        tokio::time::timeout(Duration::from_secs(3), async {
+        let background = timeout(Duration::from_secs(3), async {
             loop {
-                if witness.lock().is_ok_and(|live| live.members.len() >= 2) {
-                    break;
+                if let Some(info) = std::fs::read_to_string(&marker)
+                    .ok()
+                    .and_then(|value| value.trim().parse().ok())
+                    .and_then(process)
+                {
+                    break TestProcess(Identity::of(&info));
                 }
-                tokio::time::sleep(Duration::from_millis(30)).await;
+                tokio::time::sleep(Duration::from_millis(25)).await;
             }
         })
         .await?;
-        assert!(matches!(
-            second_scope.retire().await,
-            Err(Error::RetirementUnknown)
-        ));
-        second_child.wait().await?;
-        assert!(
-            witness
-                .lock()
-                .map_err(|_| "Scope failed")?
-                .members
-                .values()
-                .all(|process| process.live().is_none())
-        );
-        assert!(matches!(
-            second_scope.retire().await,
-            Err(Error::RetirementUnknown)
-        ));
+        scope.retire().await?;
+        child.wait().await?;
+        assert!(background.0.live().is_some());
+        scope.retire().await?;
         Ok(())
     }
 }
