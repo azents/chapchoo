@@ -1,5 +1,5 @@
 use super::{DesktopError, DesktopResult};
-use chapchoo_crypto::{BearerSecret, CredentialCipher, LocalIpcKey, RootKey};
+use chapchoo_crypto::{BearerSecret, CredentialCipher, RootKey};
 use chapchoo_domain::{DisplaySettings, InvalidDisplaySettings};
 use chapchoo_persistence::{Store, prepare_sqlite};
 use rustix::fs::{Mode, OFlags};
@@ -21,7 +21,6 @@ pub(super) struct Installation {
     pub cache: PathBuf,
     pub store: Store,
     pub lock: File,
-    pub ipc_key: LocalIpcKey,
 }
 
 impl Installation {
@@ -33,38 +32,34 @@ impl Installation {
         path: PathBuf,
         key: impl FnOnce(bool) -> DesktopResult<RootKey> + Send + 'static,
     ) -> DesktopResult<Self> {
-        let (root, cache, database, cipher, lock, ipc_key) =
-            tokio::task::spawn_blocking(move || {
-                let root = directory(&path)?;
-                let cache = directory(&root.join("runtime-cache"))?;
-                let lock = private_lock(&root.join("desktop.lock"))?;
-                let database = root.join("chapchoo.sqlite3");
-                let exists = match fs::symlink_metadata(&database) {
-                    Ok(metadata) if metadata.is_file() && metadata.nlink() == 1 => true,
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-                    _ => return Err(DesktopError::Storage),
-                };
-                let key = key(exists)?;
-                let ipc_key = key.local_ipc_key().map_err(|_| DesktopError::Keychain)?;
-                let cipher =
-                    Arc::new(CredentialCipher::new(key).map_err(|_| DesktopError::Storage)?);
-                prepare_sqlite(&database, &cipher, display()).map_err(|_| DesktopError::Storage)?;
-                Ok::<_, DesktopError>((root, cache, database, cipher, lock, ipc_key))
-            })
-            .await
-            .map_err(|_| DesktopError::Storage)??;
+        let (root, cache, database, cipher, lock) = tokio::task::spawn_blocking(move || {
+            let root = directory(&path)?;
+            let cache = directory(&root.join("runtime-cache"))?;
+            let lock = private_lock(&root.join("desktop.lock"))?;
+            let database = root.join("chapchoo.sqlite3");
+            let exists = match fs::symlink_metadata(&database) {
+                Ok(metadata) if metadata.is_file() && metadata.nlink() == 1 => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                _ => return Err(DesktopError::Storage),
+            };
+            let key = key(exists)?;
+            let cipher = Arc::new(CredentialCipher::new(key).map_err(|_| DesktopError::Storage)?);
+            prepare_sqlite(&database, &cipher, display()).map_err(|_| DesktopError::Storage)?;
+            Ok::<_, DesktopError>((root, cache, database, cipher, lock))
+        })
+        .await
+        .map_err(|_| DesktopError::Storage)??;
         let store = Store::connect_sqlite(database, cipher).await?;
         Ok(Self {
             root,
             cache,
             store,
             lock,
-            ipc_key,
         })
     }
 }
 
-pub(super) fn directory(path: &Path) -> DesktopResult<PathBuf> {
+fn directory(path: &Path) -> DesktopResult<PathBuf> {
     DirBuilder::new()
         .mode(0o700)
         .recursive(true)
@@ -80,7 +75,7 @@ pub(super) fn directory(path: &Path) -> DesktopResult<PathBuf> {
     fs::canonicalize(path).map_err(|_| DesktopError::Storage)
 }
 
-pub(super) fn private_lock(path: &Path) -> DesktopResult<File> {
+fn private_lock(path: &Path) -> DesktopResult<File> {
     let lock = File::from(
         rustix::fs::open(
             path,
@@ -104,7 +99,7 @@ pub(super) fn private_lock(path: &Path) -> DesktopResult<File> {
     Ok(lock)
 }
 
-pub(super) fn installation_key(database_exists: bool) -> DesktopResult<RootKey> {
+fn installation_key(database_exists: bool) -> DesktopResult<RootKey> {
     let bytes = match get_generic_password(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT) {
         Ok(bytes) => Zeroizing::new(bytes),
         Err(error) if !database_exists && error.code() == errSecItemNotFound => {

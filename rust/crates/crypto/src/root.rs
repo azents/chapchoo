@@ -27,10 +27,6 @@ const BINDING_CONTEXT: &[u8] = b"chapchoo/fixed-installation-root";
 pub struct RootKey(Zeroizing<[u8; 32]>);
 
 impl RootKey {
-    pub fn local_ipc_key(&self) -> Result<crate::LocalIpcKey, CryptoError> {
-        crate::LocalIpcKey::derive(&self.0)
-    }
-
     pub fn parse(encoded: String) -> Result<Self, CryptoError> {
         let encoded = Zeroizing::new(encoded);
         let decoded = Zeroizing::new(

@@ -166,16 +166,33 @@ function AppView({
   saveAgent,
 }: AppViewProps): ReactElement {
   const agents = startup.kind === "ready" ? startup.agents : null;
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   return (
     <>
       <FontFaces basePath="" />
       <AppMantineProvider defaultColorScheme="auto">
-        <div className={classes.shell}>
-          <div className={classes.windowHeader} aria-hidden="true">
-            <div className={classes.drag} data-tauri-drag-region />
+        <div className={classes.shell} data-sidebar-open={sidebarOpen}>
+          <div className={classes.windowHeader}>
+            <UnstyledButton
+              className={classes.sidebarToggle}
+              aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+              aria-controls="desktop-sidebar"
+              aria-expanded={sidebarOpen}
+              onClick={() => setSidebarOpen((open) => !open)}
+            >
+              <NavigationIcon name="sidebar" size="sm" />
+            </UnstyledButton>
+            <div
+              className={classes.drag}
+              data-tauri-drag-region
+              aria-hidden="true"
+            />
           </div>
-          <div className={classes.switcher} aria-hidden="true" />
-          <aside className={classes.sidebar}>
+          <aside
+            id="desktop-sidebar"
+            className={classes.sidebar}
+            hidden={!sidebarOpen}
+          >
             <Group gap={8} className={classes.workspace}>
               <NavigationIcon name="personal" />
               <Text fw={650}>This Mac</Text>

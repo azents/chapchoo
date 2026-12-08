@@ -57,20 +57,20 @@ managed, pinned Codex release. Managed preparation verifies the official
 archive digest, permitted paths and file types, archive limits, required
 executables and actual version before publishing the cache entry. Cache reads
 recheck the complete file receipt. All Agents sharing the same preparer share
-its serialized cache publication. The macOS background runtime selects this supply at
+its serialized cache publication. The macOS application selects this supply at
 physical start and keeps a separate runtime owner and Connector for each Agent.
 The macOS App Server path retains Codex's effective sandbox and approval
 settings when opening threads and sending turns.
 
 The Mac owner watches its child for fork and exit before releasing it to
 execute. It stops observed, identity-qualified processes during retirement.
-The app's user LaunchAgent owns the installation and each Agent's Connector.
-The interface reattaches over a private authenticated socket after Quit or a
-GUI crash. Pending approvals remain attached to the original execution. Stop
-admits the exact captured work and publishes a native interrupt through that
-Agent's current Connector.
+The Tauri application process owns the installation and each Agent's Connector.
+Closing the window keeps the application and running work available. Reopening
+shows the existing window. Quit withdraws admission and waits for active native
+executions to retire. Stop admits the exact captured work and publishes a native
+interrupt through that Agent's current Connector.
 
-An unresolved fork or a lost background runtime retains the preceding
+An unresolved fork or unexpected application process loss retains the preceding
 execution binding. An authenticated change of macOS boot allows retirement on
 reopening. Persisted process IDs alone never authorize a signal.
 

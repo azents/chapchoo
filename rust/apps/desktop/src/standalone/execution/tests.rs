@@ -219,6 +219,7 @@ async fn two_desktop_connectors_have_separate_routes_and_reopen_the_same_workspa
 #[tokio::test]
 #[ignore = "requires a compatible Codex and a disposable Responses fixture on loopback"]
 async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult {
+    use super::super::commands::{desktop_answer, desktop_conversation, desktop_stop};
     use chapchoo_domain::{ConversationTarget, ConversationText};
     use chapchoo_persistence::AcceptConversationInput;
     use chapchoo_service::AcceptanceTime;
@@ -318,6 +319,11 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
         drop(host);
         Host::open_installation(installation(&root).await?).await?
     };
+    let agents_to_retire = [&first, &second]
+        .into_iter()
+        .chain(stop_fixture.as_ref().map(|(agent, _)| agent))
+        .map(|agent| agent.id.clone())
+        .collect::<Vec<_>>();
     let result = async {
         if !approvals {
             use super::super::commands::resume_input;
@@ -409,21 +415,14 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
                     format!("Second Agent reply while approval was pending: {error}")
                 })?;
                 assert!(other.contains(&second.handle));
-                use super::super::{background::fixture_call, bridge::Request};
                 let execution = host
                     .store
                     .local_execution_id(&host.owner, &agent.id)
                     .await?;
                 for _ in 0..2 {
-                    let observed = fixture_call(
-                        &host,
-                        Request::Conversation {
-                            agent_id: agent.id.clone(),
-                            before: None,
-                            request_id: None,
-                        },
-                    )
-                    .await?;
+                    let observed = serde_json::to_value(
+                        desktop_conversation(&host, agent.id.clone(), None, None).await?,
+                    )?;
                     assert_eq!(
                         observed["id"].as_str(),
                         Some(receipt.conversation_id.as_str())
@@ -440,17 +439,14 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
                     );
                 }
                 let answer = serde_json::from_value(serde_json::json!({
-                    "operation": "answer",
-                    "draft": {
-                        "agentId": agent.id,
-                        "conversationId": receipt.conversation_id,
-                        "requestId": format!("approval-{}", agent.handle),
-                        "snapshot": target.snapshot.as_str(),
-                        "responderToken": responder,
-                        "optionId": "approve-once",
-                    },
+                    "agentId": agent.id,
+                    "conversationId": receipt.conversation_id,
+                    "requestId": format!("approval-{}", agent.handle),
+                    "snapshot": target.snapshot.as_str(),
+                    "responderToken": responder,
+                    "optionId": "approve-once",
                 }))?;
-                assert!(fixture_call(&host, answer).await?.is_string());
+                assert!(!desktop_answer(&host, answer).await?.is_empty());
             }
             let body = wait_reply(
                 &host,
@@ -495,22 +491,15 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
             ));
         }
         if let Some((agent, input)) = stop_fixture {
-            use super::super::{background::fixture_call, bridge::Request};
             let (snapshot, work) = tokio::time::timeout(Duration::from_secs(75), async {
                 loop {
-                    let view = fixture_call(
-                        &host,
-                        Request::Conversation {
-                            agent_id: agent.id.clone(),
-                            before: None,
-                            request_id: None,
-                        },
-                    )
-                    .await?;
+                    let view = serde_json::to_value(
+                        desktop_conversation(&host, agent.id.clone(), None, None).await?,
+                    )?;
                     if let (Some(snapshot), Some(work)) =
                         (view["snapshot"].as_str(), view["activeWorkId"].as_str())
                     {
-                        break Ok::<_, DesktopError>((snapshot.to_owned(), work.to_owned()));
+                        break Ok::<_, chapchoo::AppError>((snapshot.to_owned(), work.to_owned()));
                     }
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
@@ -518,14 +507,11 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
             .await??;
             let request = |work_id: &str, request_id: &str| {
                 serde_json::from_value(serde_json::json!({
-                    "operation": "stop",
-                    "draft": {
-                        "agentId": agent.id,
-                        "conversationId": input.conversation_id,
-                        "requestId": request_id,
-                        "snapshot": snapshot,
-                        "workId": work_id,
-                    }
+                    "agentId": agent.id,
+                    "conversationId": input.conversation_id,
+                    "requestId": request_id,
+                    "snapshot": snapshot,
+                    "workId": work_id,
                 }))
             };
             let execution = host
@@ -533,15 +519,11 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
                 .local_execution_id(&host.owner, &agent.id)
                 .await?;
             assert!(
-                fixture_call(&host, request("stale-work-fixture", "stale-stop-fixture")?)
+                desktop_stop(&host, request("stale-work-fixture", "stale-stop-fixture")?)
                     .await
                     .is_err()
             );
-            assert!(
-                fixture_call(&host, request(&work, "stop-native-fixture")?)
-                    .await?
-                    .is_null()
-            );
+            desktop_stop(&host, request(&work, "stop-native-fixture")?).await?;
             assert_eq!(
                 host.store
                     .local_execution_id(&host.owner, &agent.id)
@@ -554,5 +536,23 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
     }
     .await;
     host.shutdown().await;
-    result
+    result?;
+    assert_eq!(host.streams.active_streams(), 0);
+    for agent in agents_to_retire {
+        assert!(!host.has_execution(&agent).await);
+        if let Some(execution) = host.store.local_execution_id(&host.owner, &agent).await? {
+            assert!(matches!(
+                recover_execution(
+                    &host.store,
+                    &host.owner,
+                    &agent,
+                    &execution,
+                    host.boot.as_deref()
+                )
+                .await,
+                Err(DesktopError::Retirement)
+            ));
+        }
+    }
+    Ok(())
 }

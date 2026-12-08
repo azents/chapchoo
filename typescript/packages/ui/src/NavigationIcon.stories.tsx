@@ -20,6 +20,7 @@ export const Geometry: Story = {
       "back",
       "down",
       "add",
+      "sidebar",
       "connections",
       "cloud",
     ];

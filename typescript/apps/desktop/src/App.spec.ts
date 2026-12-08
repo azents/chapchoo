@@ -286,18 +286,38 @@ test("keeps the sidebar and content below the native window controls", async ({
     const dragRegion = page.locator("[data-tauri-drag-region]");
     const layout = await dragRegion.evaluate((element) => {
       const drag = element.getBoundingClientRect();
+      const sidebar = document.querySelector("aside")?.getBoundingClientRect();
       return {
         dragStart: drag.left,
         dragBottom: drag.bottom,
-        sidebarTop: document.querySelector("aside")?.getBoundingClientRect()
-          .top,
+        sidebarLeft: sidebar?.left,
+        sidebarTop: sidebar?.top,
         contentTop: document.querySelector("main")?.getBoundingClientRect().top,
       };
     });
     expect(layout.dragStart).toBeGreaterThanOrEqual(88);
     expect(layout.dragBottom).toBeGreaterThanOrEqual(48);
+    expect(layout.sidebarLeft).toBe(0);
     expect(layout.sidebarTop).toBe(layout.dragBottom);
     expect(layout.contentTop).toBe(layout.dragBottom);
+
+    await page.getByRole("button", { name: "Hide sidebar" }).click();
+    const showSidebar = page.getByRole("button", { name: "Show sidebar" });
+    await expect(showSidebar).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("aside")).toBeHidden();
+    expect(
+      await page
+        .locator("main")
+        .evaluate((main) => main.getBoundingClientRect().left),
+    ).toBe(0);
+
+    await showSidebar.click();
+    await expect(
+      page.getByRole("button", { name: "Hide sidebar" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await expect(
+      page.getByRole("navigation", { name: "Agents on this Mac" }),
+    ).toBeVisible();
   }
 });
 
