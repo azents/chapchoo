@@ -312,9 +312,9 @@ restores focus to the desktop toggle. Reduced motion removes sidebar transitions
 
 A normal idle header shows only the Agent name. Meaningful work, action-required,
 failure, stale and Computer states remain visible. Chat owns the viewport scroll
-boundary. A conversation shorter than that boundary still has internal travel
-above its resting latest position, and the viewport allows edge overscroll
-instead of containing it. The document itself does not scroll.
+boundary. A short conversation rests above the composer, with internal scroll
+travel above the latest position. The viewport allows edge overscroll, and the
+document itself does not scroll.
 The header and composer stay available while conversation content
 scrolls internally. Activating Send keeps focus in the composer, including pointer
 and touch activation, rather than transferring it to the button. An in-flight Send

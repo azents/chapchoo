@@ -546,6 +546,17 @@ test("keeps the sidebar and content below the native window controls", async ({
   await page.goto("/");
   const shell = page.locator("[data-sidebar-open]");
   await expect(shell).toHaveCSS("transition-property", "grid-template-columns");
+  const settingsIcon = page
+    .getByRole("button", { name: "Settings", exact: true })
+    .locator("svg");
+  const agentsIcon = page
+    .getByRole("button", { name: "All Agents", exact: true })
+    .locator("svg");
+  await expect(settingsIcon).toHaveAttribute("aria-hidden", "true");
+  await expect(settingsIcon).toHaveCSS(
+    "width",
+    await agentsIcon.evaluate((icon) => getComputedStyle(icon).width),
+  );
   for (const width of [1120, 640]) {
     await page.setViewportSize({ width, height: 736 });
     const dragRegion = page.locator("[data-tauri-drag-region]");
@@ -794,6 +805,41 @@ test("resumes the exact queued input from a reopened installation", async ({
   await expect(
     page.getByRole("button", { name: "Resume conversation" }),
   ).toHaveCount(0);
+});
+
+test("keeps a short conversation above the composer when the window grows", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1120, height: 736 });
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await page.getByRole("textbox", { name: "Message" }).fill("Say hello.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("radio", { name: /Allow once/ }).check();
+  await page.getByRole("button", { name: "Send answers" }).click();
+
+  const reply = page.getByRole("log").getByText("Hello from Codex.");
+  const composer = page.getByRole("main", { name: "Atlas" }).locator("footer");
+  await expect(reply).toBeVisible();
+  for (const height of [736, 1000]) {
+    await page.setViewportSize({ width: 1120, height });
+    await expect
+      .poll(async () => {
+        const [message, footer] = await Promise.all([
+          reply.boundingBox(),
+          composer.boundingBox(),
+        ]);
+        if (!message || !footer) return undefined;
+        const gap = footer.y - (message.y + message.height);
+        return gap >= 0 && gap <= 32;
+      })
+      .toBe(true);
+  }
 });
 
 test("uses the shared Activity, History and settings for the local Agent", async ({

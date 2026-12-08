@@ -295,10 +295,11 @@
 .scrollbar[data-orientation="vertical"] {
   bottom: var(--composer-space);
 }
-/* Mantine wraps transcript children in an auto-height content box, so a
-   percentage on the transcript itself does not resolve. Short transcripts
-   add travel above the resting position; the latest pin hides that travel. */
+/* Keep the short transcript at the bottom of the scroll content. The extra
+   travel stays above the resting position. */
 .timelineShell[data-short-scroll] .scrollContent {
+  display: flex;
+  flex-direction: column;
   min-height: calc(100% + var(--chat-scroll-travel));
 }
 .timelineShell[data-short-scroll] .scrollContent::before {
@@ -319,6 +320,10 @@
     );
   display: flex;
   flex-direction: column;
+}
+.timelineShell[data-short-scroll] .conversation {
+  width: 100%;
+  margin-block-end: 0;
 }
 .empty {
   display: flex;
