@@ -21,7 +21,12 @@ async function installFixture(
   page: Page,
   initialAgents: Agent[],
   mode:
-    "standard" | "lost_ack" | "queued" | "working" | "rejected" = "standard",
+    | "standard"
+    | "lost_ack"
+    | "queued"
+    | "working"
+    | "rejected"
+    | "prepared" = "standard",
 ): Promise<void> {
   await page.addInitScript(
     ({ initial, mode }) => {
@@ -201,6 +206,22 @@ async function installFixture(
               case "desktop_codex_source":
                 if (args.source)
                   sessionStorage.setItem("fixture-runtime", args.source);
+                return;
+              case "chat_prepare":
+                if (mode === "prepared" && !chat) {
+                  conversations.set(agentId, {
+                    receipt: {
+                      id: "unused",
+                      conversationId: `${agentId}-chat`,
+                      requestId: "unused",
+                    },
+                    text: "",
+                    foreground: "idle",
+                    messages: [],
+                    pending: false,
+                    answered: false,
+                  });
+                }
                 return;
               case "chat_current":
                 return {
@@ -735,6 +756,25 @@ test("keeps a rejected draft editable and allows a fresh explicit Send", async (
       .getByText("This draft is still mine.", { exact: true }),
   ).toHaveCount(1);
   await expect(editor).toHaveText("");
+});
+
+test("opens model choices before the first message", async ({ page }) => {
+  await installFixture(page, [first], "prepared");
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await page.getByRole("button", { name: "Activity: Atlas" }).click();
+  const activity = page.getByRole("dialog", { name: "Activity" });
+  await activity
+    .getByRole("button", { name: /Model.*Fixture Default/ })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Change model" })
+      .getByText("Fixture Next", { exact: true }),
+  ).toBeVisible();
 });
 
 test("resumes the exact queued input from a reopened installation", async ({

@@ -78,6 +78,12 @@ struct ExecutionSlot {
     current: Mutex<Option<Execution>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExecutionStart {
+    OpenConversation,
+    Input,
+}
+
 impl Host {
     pub async fn open(path: PathBuf) -> DesktopResult<Self> {
         Self::open_installation(Installation::open(path).await?).await
@@ -305,7 +311,16 @@ impl Host {
         false
     }
 
+    pub async fn prepare_open_conversation(&self, agent: &str) -> DesktopResult<()> {
+        self.start_execution(agent, ExecutionStart::OpenConversation)
+            .await
+    }
+
     pub async fn ensure_execution(&self, agent: &str) -> DesktopResult<()> {
+        self.start_execution(agent, ExecutionStart::Input).await
+    }
+
+    async fn start_execution(&self, agent: &str, start: ExecutionStart) -> DesktopResult<()> {
         self.store.local_agent(&self.owner, agent, now()?).await?;
         let slot = {
             let mut slots = self.executions.lock().await;
@@ -317,6 +332,14 @@ impl Host {
         if execution
             .as_ref()
             .is_some_and(|execution| !execution.task.is_finished())
+        {
+            return Ok(());
+        }
+        if start == ExecutionStart::OpenConversation
+            && self
+                .store
+                .has_local_pending_input(&self.owner, agent, now()?)
+                .await?
         {
             return Ok(());
         }

@@ -401,6 +401,12 @@ pub(super) struct ChatHeader {
     saved_authentication_id: Option<String>,
 }
 
+// Opening Chat is an explicit lifecycle action. The projection reads below
+// remain independent of starting a Connector or submitting input.
+pub(super) async fn chat_prepare(host: &Host, agent_id: String) -> DesktopResult<()> {
+    host.prepare_open_conversation(&agent_id).await
+}
+
 pub(super) async fn chat_conversation_id(
     host: &Host,
     agent_id: String,

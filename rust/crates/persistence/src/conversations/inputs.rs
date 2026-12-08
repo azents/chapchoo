@@ -160,6 +160,40 @@ impl InputRow {
 }
 
 impl Store {
+    /// Reports whether opening Chat must wait for explicit input admission.
+    pub async fn has_local_pending_input(
+        &self,
+        owner: &crate::LocalOwner,
+        agent_id: &str,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        #[derive(diesel::QueryableByName)]
+        struct Pending {
+            #[diesel(sql_type = diesel::sql_types::Bool)]
+            present: bool,
+        }
+        operation!(self, |connection, dialect| {
+            let _ = super::authority::product_owned_agent!(
+                self,
+                connection,
+                dialect,
+                owner.into(),
+                agent,
+                now
+            );
+            let pending = diesel::sql_query(dialect.query(
+                "SELECT EXISTS(SELECT 1 FROM conversation_inputs i
+                 JOIN agent_conversations a ON a.conversation_id=i.conversation_id
+                 WHERE a.agent_id=? AND i.queue_state='PENDING' AND i.deleted_at IS NULL) AS present",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .get_result::<Pending>(connection)
+            .await?;
+            Ok(pending.present)
+        })
+    }
+
     /// Recover the exact local input ID even after transient delivery rows are removed.
     pub async fn local_conversation_input_id(
         &self,
