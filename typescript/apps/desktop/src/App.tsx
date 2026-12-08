@@ -271,7 +271,7 @@ function AppView({
                 disabled={agents === null}
                 onClick={() => select({ kind: "settings" })}
               >
-                Settings
+                <NavigationIcon name="settings" /> Settings
               </UnstyledButton>
             </div>
           </aside>
