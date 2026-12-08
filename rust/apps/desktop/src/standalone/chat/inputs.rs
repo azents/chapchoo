@@ -261,19 +261,27 @@ pub(in crate::standalone) async fn chat_input_status(
     else {
         return Ok(None);
     };
-    let preparation = host
-        .conversation
-        .setup_facts(
-            &host.owner,
-            &ConversationInputPreparation {
-                agent_id: &scope.agent_id,
-                conversation_id: &scope.conversation_id,
-                operation_id: &status.acceptance.id,
-            },
-            now()?,
-        )
-        .await?
-        .map(|value| SetupPreparation::from(value.state));
+    let preparation = if matches!(
+        status.delivery,
+        Some(ConversationInputDelivery::Known(
+            ConversationInputOutcome::Inserted { .. } | ConversationInputOutcome::Steered
+        ))
+    ) {
+        None
+    } else {
+        host.conversation
+            .setup_facts(
+                &host.owner,
+                &ConversationInputPreparation {
+                    agent_id: &scope.agent_id,
+                    conversation_id: &scope.conversation_id,
+                    operation_id: &status.acceptance.id,
+                },
+                now()?,
+            )
+            .await?
+            .map(|value| SetupPreparation::from(value.state))
+    };
     let needs_execution = !status.failed
         && status.delivery.is_none()
         && !matches!(preparation, Some(SetupPreparation::Failed { .. }))

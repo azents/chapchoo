@@ -199,6 +199,9 @@ importers:
 
   typescript/apps/desktop:
     dependencies:
+      '@chapchoo/chat':
+        specifier: workspace:*
+        version: link:../../packages/chat
       '@chapchoo/ui':
         specifier: workspace:*
         version: link:../../packages/ui

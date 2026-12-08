@@ -508,12 +508,26 @@ impl wire::connector_authentication_server::ConnectorAuthentication
         if let Some(bound_agent) = &identity.local_agent_id {
             use wire::connector_command::Operation;
             let agent = match command.operation.as_ref() {
-                Some(Operation::Setup(setup)) => &setup.agent_id,
-                Some(Operation::Input(input)) => &input.agent_id,
-                Some(Operation::Answer(answer)) => &answer.agent_id,
-                Some(Operation::Stop(_)) => bound_agent,
-                _ => return Err(Status::permission_denied("Local command requires an Agent")),
-            };
+                Some(Operation::Setup(setup)) => Some(setup.agent_id.as_str()),
+                Some(Operation::Input(input)) => Some(input.agent_id.as_str()),
+                Some(Operation::Answer(answer)) => Some(answer.agent_id.as_str()),
+                Some(Operation::Stop(_)) => Some(bound_agent.as_str()),
+                Some(Operation::StageAttachments(stage)) => {
+                    stage.input.as_ref().map(|input| input.agent_id.as_str())
+                }
+                Some(Operation::ObserveStagedAttachments(observe)) => observe
+                    .stage
+                    .as_ref()
+                    .and_then(|stage| stage.input.as_ref())
+                    .map(|input| input.agent_id.as_str()),
+                Some(Operation::ForwardStagedAttachments(forward)) => forward
+                    .stage
+                    .as_ref()
+                    .and_then(|stage| stage.input.as_ref())
+                    .map(|input| input.agent_id.as_str()),
+                _ => None,
+            }
+            .ok_or_else(|| Status::permission_denied("Local command requires an Agent"))?;
             self.context
                 .service
                 .verify_local_connector_command(

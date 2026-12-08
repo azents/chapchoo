@@ -28,11 +28,14 @@ trap cleanup EXIT
 export TMPDIR="$scratch"
 
 for scenario in overlap approval; do
-  unset CHAPCHOO_TEST_APPROVALS
+  unset CHAPCHOO_TEST_APPROVALS CHAPCHOO_TEST_ATTACHMENTS
   args=()
   if [[ "$scenario" == approval ]]; then
     export CHAPCHOO_TEST_APPROVALS=1
     args=(--approval)
+  else
+    export CHAPCHOO_TEST_ATTACHMENTS=1
+    args=(--attachments)
   fi
   fixture_log="$scratch/$scenario-requests"
   node testenv/chapchoo/fixtures/standalone-model.cjs ${args[@]+"${args[@]}"} > "$fixture_log" &

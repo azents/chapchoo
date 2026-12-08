@@ -56,7 +56,11 @@ impl AcceptedConversationInput {
 }
 enum Submission {
     New(SecretDigest, AcceptConversationInput),
-    Local(chapchoo_persistence::LocalOwner, AcceptConversationInput),
+    Local(
+        chapchoo_persistence::LocalOwner,
+        AcceptConversationInput,
+        Vec<String>,
+    ),
     Attached(SecretDigest, AcceptConversationInput, Vec<String>),
     Retry(SecretDigest, RetryConversationInput),
     LocalRetry(chapchoo_persistence::LocalOwner, RetryConversationInput),
@@ -158,8 +162,18 @@ impl ConversationInputService {
         draft: AcceptConversationInput,
         clock: AcceptanceTime,
     ) -> Result<ConversationInputAcceptance, ServiceError> {
-        let bytes = draft.text.as_str().len();
-        self.enqueue(Submission::Local(owner, draft), bytes, clock)
+        self.accept_local_with_uploads(owner, draft, Vec::new(), clock)
+            .await
+    }
+    pub async fn accept_local_with_uploads(
+        &self,
+        owner: chapchoo_persistence::LocalOwner,
+        draft: AcceptConversationInput,
+        upload_ids: Vec<String>,
+        clock: AcceptanceTime,
+    ) -> Result<ConversationInputAcceptance, ServiceError> {
+        let bytes = submission_bytes(&draft, &upload_ids);
+        self.enqueue(Submission::Local(owner, draft, upload_ids), bytes, clock)
             .await
     }
     pub async fn accept_attached(
@@ -172,13 +186,7 @@ impl ConversationInputService {
         if upload_ids.is_empty() || draft.conversation_id.is_none() {
             return Err(ServiceError::domain(crate::DomainReason::InvalidInput));
         }
-        let bytes = upload_ids
-            .iter()
-            .fold(draft.text.as_str().len(), |total, id| {
-                total
-                    .saturating_add(id.len())
-                    .saturating_add(std::mem::size_of::<String>())
-            });
+        let bytes = submission_bytes(&draft, &upload_ids);
         self.enqueue(Submission::Attached(actor, draft, upload_ids), bytes, clock)
             .await
     }
@@ -225,9 +233,9 @@ impl ConversationInputService {
                                 .admit_conversation_input(actor, value, clock.now()?)
                                 .await?
                         }
-                        Submission::Local(owner, value) => {
+                        Submission::Local(owner, value, uploads) => {
                             store
-                                .admit_local_conversation_input(owner, value, clock.now()?)
+                                .admit_local_input_with_uploads(owner, value, uploads, clock.now()?)
                                 .await?
                         }
                         Submission::Attached(actor, value, uploads) => match live_blob.as_deref() {
@@ -257,7 +265,7 @@ impl ConversationInputService {
                             admit_retry(
                                 &store,
                                 attachment_retry.as_ref(),
-                                actor,
+                                actor.into(),
                                 value,
                                 clock,
                                 live_blob.as_deref(),
@@ -265,9 +273,15 @@ impl ConversationInputService {
                             .await?
                         }
                         Submission::LocalRetry(owner, value) => {
-                            store
-                                .retry_failed_conversation_input(owner, value, clock.now()?)
-                                .await?
+                            admit_retry(
+                                &store,
+                                attachment_retry.as_ref(),
+                                owner.into(),
+                                value,
+                                clock,
+                                None,
+                            )
+                            .await?
                         }
                     })
                 }
@@ -381,10 +395,20 @@ impl ConversationInputService {
     }
 }
 
+fn submission_bytes(draft: &AcceptConversationInput, upload_ids: &[String]) -> usize {
+    upload_ids
+        .iter()
+        .fold(draft.text.as_str().len(), |total, id| {
+            total
+                .saturating_add(id.len())
+                .saturating_add(std::mem::size_of::<String>())
+        })
+}
+
 async fn admit_retry(
     store: &Store,
     verifier: Option<&AttachmentRetryVerifier>,
-    actor: &SecretDigest,
+    actor: chapchoo_persistence::OwnerAdmission<'_>,
     draft: &RetryConversationInput,
     clock: AcceptanceTime,
     live_blob: Option<&BlobOverrides>,
@@ -402,13 +426,19 @@ async fn admit_retry(
             .retry_failed_conversation_input(actor, draft, clock.now()?)
             .await?),
         AttachmentRetryDisposition::Verify(plan) => {
-            if live_blob.is_some()
-                && !store
-                    .hosted_chat_attachment_target(actor, &draft.agent_id)
-                    .await?
-            {
-                return Err(ServiceError::domain(crate::DomainReason::InvalidTransition));
-            }
+            let hosted = match (actor, live_blob) {
+                (chapchoo_persistence::OwnerAdmission::Session(digest), Some(overrides)) => {
+                    if !store
+                        .hosted_chat_attachment_target(digest, &draft.agent_id)
+                        .await?
+                    {
+                        return Err(ServiceError::domain(crate::DomainReason::InvalidTransition));
+                    }
+                    Some((digest, overrides))
+                }
+                (_, None) => None,
+                _ => return Err(ServiceError::domain(crate::DomainReason::InvalidTransition)),
+            };
             let measured = match verifier.verify(&plan).await {
                 Ok(measured) => measured,
                 Err(error) => {
@@ -429,10 +459,10 @@ async fn admit_retry(
                     });
                 }
             };
-            Ok(match live_blob {
-                Some(overrides) => {
+            Ok(match hosted {
+                Some((digest, overrides)) => {
                     store
-                        .commit_live_hosted_attachment_retry(actor, &plan, &measured, overrides)
+                        .commit_live_hosted_attachment_retry(digest, &plan, &measured, overrides)
                         .await?
                 }
                 None => {

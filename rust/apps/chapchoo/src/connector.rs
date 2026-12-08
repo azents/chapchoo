@@ -4,6 +4,10 @@ mod authentication;
 mod authentication_sync;
 mod capture_sync;
 mod hosted_identity;
+#[cfg(target_os = "macos")]
+mod mac_identity;
+#[cfg(target_os = "macos")]
+pub use mac_identity::LocalAttachmentIdentity;
 mod models;
 mod operations;
 mod original_reads;
@@ -163,19 +167,37 @@ pub async fn run_standalone(
     session_id: String,
     initial_key: BearerSecret,
     stop: CancellationToken,
-    storage: NativeStorage,
-    native: NativeOwner,
+    runtime: StandaloneConnector,
 ) -> Result<Retirement, AppError> {
+    let original_source = runtime
+        .attachments
+        .as_ref()
+        .and_then(|identity| identity.connector_source(&runtime.storage).ok())
+        .map(std::sync::Arc::new);
     run_owned(
         ConnectorChannels { control, tools },
         session_id,
         initial_key,
         stop,
-        storage,
-        native,
-        (None, None),
+        runtime.storage,
+        runtime.native,
+        (original_source, None),
     )
     .await
+}
+
+#[cfg(target_os = "macos")]
+pub struct StandaloneConnector {
+    pub storage: NativeStorage,
+    pub native: NativeOwner,
+    pub attachments: Option<LocalAttachmentIdentity>,
+}
+
+#[cfg(target_os = "macos")]
+impl std::fmt::Debug for StandaloneConnector {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("StandaloneConnector([REDACTED])")
+    }
 }
 
 struct ConnectorChannels {

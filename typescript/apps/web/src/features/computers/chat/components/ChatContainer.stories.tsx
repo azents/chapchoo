@@ -1,3 +1,5 @@
+import { ChatFiles } from "@chapchoo/chat/components/ChatFiles";
+import { useMemo, useState } from "react";
 import { DisplayProvider } from "@/shared/preferences/DisplayProvider";
 import { RpcProvider } from "@/shared/rpc/provider";
 import { useChatContainer } from "../containers/useChatContainer";
@@ -13,6 +15,7 @@ import {
   unavailableAttachmentContainerInput,
 } from "./chatContainerFixture";
 import type { DeferredComputerState } from "./chatContainerFixture";
+import type { NativeAttachmentAccess } from "@chapchoo/chat/components/ChatFiles";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";
 
@@ -94,4 +97,50 @@ export const StoppedAttachmentPresentation: Story = {
 };
 export const UnavailableAttachments: Story = {
   args: { attachments: "unavailable" },
+};
+
+function NativeAttachmentFixture(): ReactElement {
+  const [saved, setSaved] = useState(false);
+  const native = useMemo<NativeAttachmentAccess>(() => {
+    let attempts = 0;
+    return {
+      preview: () => Promise.resolve(new Blob()),
+      probe: () => Promise.resolve({ result: "ready", bytes: 13 }),
+      open: () => Promise.resolve(),
+      save: () => {
+        attempts += 1;
+        if (attempts === 1) {
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Tauri supplies a serialized error code.
+          return Promise.reject("not_found");
+        }
+        setSaved(true);
+        return Promise.resolve();
+      },
+    };
+  }, []);
+  return (
+    <>
+      <ChatFiles
+        access={{
+          locale: "en",
+          conversationId: "conversation",
+          power: "running",
+          native,
+        }}
+        owner={{ messageId: "message" }}
+        files={[
+          {
+            id: "attachment",
+            displayName: "Fixture.txt",
+            hasSavedPreview: false,
+          },
+        ]}
+      />
+      {saved ? <output>Saved fixture</output> : null}
+    </>
+  );
+}
+
+export const NativeAttachmentActionRecovery: Story = {
+  render: () => <NativeAttachmentFixture />,
 };

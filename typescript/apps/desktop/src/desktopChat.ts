@@ -1,3 +1,4 @@
+import type { NativeAttachmentAccess } from "@chapchoo/chat/components/ChatFiles";
 import { invoke } from "@tauri-apps/api/core";
 import { readProjectedMessages } from "@chapchoo/web-core/conversation-message-projection";
 import {
@@ -367,6 +368,7 @@ interface SendDraft {
   snapshot?: string;
   requestId: string;
   text: string;
+  uploadIds?: string[];
 }
 
 interface RetryDraft {
@@ -557,4 +559,110 @@ export const desktopChat = {
         value.appliedAt === null ? undefined : displayInstant(value.appliedAt),
     };
   },
+};
+
+const filePieceBytes = 32 * 1024;
+
+export const desktopChatFiles = {
+  upload: async (
+    agentId: string,
+    conversationId: string | undefined,
+    file: File,
+  ): Promise<{ conversationId: string; uploadId: string }> => {
+    const reservation = await invoke<{
+      conversationId: string;
+      transferId: string;
+    }>("chat_begin_upload", {
+      draft: {
+        agentId,
+        conversationId,
+        displayName: file.name,
+        sizeBytes: file.size,
+      },
+    });
+    const { transferId } = reservation;
+    try {
+      for (let offset = 0; offset < file.size;) {
+        const bytes = await file
+          .slice(offset, offset + filePieceBytes)
+          .arrayBuffer();
+        const next = await invoke<number>("chat_upload_piece", {
+          transferId,
+          offset,
+          content: Array.from(new Uint8Array(bytes)),
+        });
+        if (next !== offset + bytes.byteLength) {
+          throw new Error("Upload offset changed");
+        }
+        offset = next;
+      }
+      return {
+        conversationId: reservation.conversationId,
+        uploadId: await invoke<string>("chat_finish_upload", { transferId }),
+      };
+    } catch (error) {
+      await invoke("chat_cancel_upload", { transferId }).catch(() => undefined);
+      throw error;
+    }
+  },
+  forAgent: (agentId: string): NativeAttachmentAccess => ({
+    preview: async (
+      conversationId: string,
+      owner: { messageId: string } | { inputId: string },
+      attachmentId: string,
+    ): Promise<Blob> => {
+      const bytes = await invoke<ArrayBuffer>("chat_preview_file", {
+        scope: {
+          conversation: { agentId, conversationId },
+          ...owner,
+          attachmentId,
+        },
+      });
+      return new Blob([bytes], { type: "image/png" });
+    },
+    probe: async (
+      conversationId: string,
+      messageId: string,
+      attachmentId: string,
+    ): ReturnType<NativeAttachmentAccess["probe"]> => {
+      const value = await invoke<{
+        state: "image" | "file" | "missing" | "unavailable";
+        bytes?: number;
+      }>("chat_probe_original", {
+        scope: {
+          conversation: { agentId, conversationId },
+          messageId,
+          attachmentId,
+        },
+      });
+      return {
+        result: value.state === "file" ? ("ready" as const) : value.state,
+        bytes: value.bytes,
+      };
+    },
+    open: (
+      conversationId: string,
+      messageId: string,
+      attachmentId: string,
+    ): Promise<void> =>
+      invoke("chat_open_original", {
+        scope: {
+          conversation: { agentId, conversationId },
+          messageId,
+          attachmentId,
+        },
+      }),
+    save: (
+      conversationId: string,
+      messageId: string,
+      attachmentId: string,
+    ): Promise<void> =>
+      invoke("chat_save_original", {
+        scope: {
+          conversation: { agentId, conversationId },
+          messageId,
+          attachmentId,
+        },
+      }),
+  }),
 };

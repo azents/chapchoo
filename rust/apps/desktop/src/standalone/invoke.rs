@@ -4,6 +4,9 @@ use super::{
     chat::{
         NativeTarget,
         actions::{self, AnswerDraft, AnswerReceipt, StopDraft as ChatStopDraft, StopReceipt},
+        files::{
+            self, FilePreviewScope, OriginalScope, OriginalStatus, UploadDraft, UploadSession,
+        },
         inputs::{self, InputAnchor, InputPage, InputReceipt, InputScope, InputState},
         records::{
             self, Field, FieldScope, LiveRequest, ReadField, Record, RecordAnchor, RetainedAnswer,
@@ -96,4 +99,25 @@ native_commands! {
     chat_save_model(draft: ModelDraft) -> ModelReceipt,
     chat_model_result(agent_id: String, request_id: String) -> Option<ModelReceipt>,
     chat_system_prompt(agent_id: String) -> Option<InstructionEvidence>,
+}
+
+native_commands! {
+    files;
+    chat_begin_upload(draft: UploadDraft) -> UploadSession,
+    chat_upload_piece(transfer_id: String, offset: u64, content: Vec<u8>) -> u64,
+    chat_finish_upload(transfer_id: String) -> String,
+    chat_cancel_upload(transfer_id: String) -> (),
+    chat_preview_file(scope: FilePreviewScope) -> tauri::ipc::Response,
+    chat_probe_original(scope: OriginalScope) -> OriginalStatus,
+    chat_open_original(scope: OriginalScope) -> (),
+}
+
+#[tauri::command]
+pub(super) async fn chat_save_original(
+    state: State<'_, DesktopState>,
+    app: tauri::AppHandle,
+    scope: OriginalScope,
+) -> DesktopResult<()> {
+    let host = state.host().await?;
+    files::chat_save_original(&host, app, scope).await
 }

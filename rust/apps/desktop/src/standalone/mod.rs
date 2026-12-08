@@ -37,6 +37,12 @@ enum DesktopError {
     LocalCodexMissing,
     #[error("Update local Codex to a supported version, or select Chapchoo-managed Codex.")]
     LocalCodexIncompatible,
+    #[error("The attachment exceeds the per-file limit.")]
+    AttachmentFileBytes,
+    #[error("The attachments exceed the per-message byte limit.")]
+    AttachmentMessageBytes,
+    #[error("The message exceeds the attachment count limit.")]
+    AttachmentCount,
     #[error("The supplied fields are invalid.")]
     InvalidInput,
     #[error("This item is no longer available.")]
@@ -51,11 +57,23 @@ enum DesktopError {
     StopUncertain,
 }
 
+impl From<chapchoo_domain::AttachmentLimitExceeded> for DesktopError {
+    fn from(limit: chapchoo_domain::AttachmentLimitExceeded) -> Self {
+        use chapchoo_domain::AttachmentLimitExceeded as Limit;
+        match limit {
+            Limit::FileBytes => Self::AttachmentFileBytes,
+            Limit::MessageBytes => Self::AttachmentMessageBytes,
+            Limit::Count => Self::AttachmentCount,
+        }
+    }
+}
+
 impl From<StoreError> for DesktopError {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::NotFound => Self::NotFound,
             StoreError::InvalidInput => Self::InvalidInput,
+            StoreError::AttachmentLimit(limit) => limit.into(),
             StoreError::Conflict | StoreError::HandleConflict => Self::Conflict,
             _ => Self::Unavailable,
         }
@@ -67,6 +85,7 @@ impl From<ServiceError> for DesktopError {
         match error.reason() {
             chapchoo_service::DomainReason::NotFound => Self::NotFound,
             chapchoo_service::DomainReason::InvalidInput => Self::InvalidInput,
+            chapchoo_service::DomainReason::AttachmentLimit(limit) => limit.into(),
             chapchoo_service::DomainReason::Conflict => Self::Conflict,
             _ => Self::Unavailable,
         }
@@ -181,6 +200,14 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::chat_save_model,
             invoke::chat_model_result,
             invoke::chat_system_prompt,
+            invoke::chat_begin_upload,
+            invoke::chat_upload_piece,
+            invoke::chat_finish_upload,
+            invoke::chat_cancel_upload,
+            invoke::chat_preview_file,
+            invoke::chat_probe_original,
+            invoke::chat_open_original,
+            invoke::chat_save_original,
         ])
         .build(tauri::generate_context!())?;
     app.run(|app, event| {

@@ -104,8 +104,9 @@ pub use conversations::{
     IssuedAgentS3Preview, IssuedUserS3Preview, OwnedChatOriginal, PendingAttachment,
     PendingS3Write, PendingS3WriteOwner, PickedUpOriginal, PreparedAgentAttachmentSend,
     QueuedAttachmentPreparation, ReservedAgentFilesystemPreview, ReservedAgentS3Preview,
-    ReservedPendingUpload, ReservedUserS3Preview, RetiredChatObject, SettledAgentS3Preview,
-    SettledUserS3Preview, StagedAttachment, VerifiedAttachmentPickup, VerifiedPendingBytes,
+    ReservedPendingUpload, ReservedUserFilesystemPreview, ReservedUserS3Preview, RetiredChatObject,
+    SettledAgentS3Preview, SettledUserS3Preview, StagedAttachment, VerifiedAttachmentPickup,
+    VerifiedPendingBytes,
 };
 pub use conversations::{
     ConversationModelChoice, ConversationModelObservation, ConversationModelProjection,

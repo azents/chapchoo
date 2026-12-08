@@ -681,6 +681,8 @@ pub(super) struct MessageDraft {
     request_id: String,
     snapshot: Option<String>,
     text: String,
+    #[serde(default)]
+    upload_ids: Vec<String>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -703,6 +705,10 @@ pub(super) async fn submit_text(
     host: &Host,
     draft: MessageDraft,
 ) -> DesktopResult<chapchoo_service::ConversationInputAcceptance> {
+    let upload_ids = draft.upload_ids;
+    if !upload_ids.is_empty() && host.attachments.is_none() {
+        return Err(DesktopError::Unavailable);
+    }
     let draft = AcceptConversationInput {
         agent_id: draft.agent_id,
         conversation_id: draft.conversation_id,
@@ -718,7 +724,12 @@ pub(super) async fn submit_text(
     host.ensure_execution(&draft.agent_id).await?;
     Ok(host
         .input
-        .accept_local(host.owner.clone(), draft, AcceptanceTime::System)
+        .accept_local_with_uploads(
+            host.owner.clone(),
+            draft,
+            upload_ids,
+            AcceptanceTime::System,
+        )
         .await?)
 }
 

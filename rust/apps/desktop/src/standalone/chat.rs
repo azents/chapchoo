@@ -1,5 +1,6 @@
 //! Standalone projections for the shared Chat workspace.
 pub(super) mod actions;
+pub(super) mod files;
 pub(super) mod inputs;
 pub(super) mod records;
 pub(super) mod settings;
@@ -395,6 +396,7 @@ struct ObservedNative {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ChatHeader {
+    attachment_upload_available: bool,
     capture: Option<Capture>,
     saved_authentication_id: Option<String>,
 }
@@ -420,6 +422,7 @@ pub(super) async fn chat_current(host: &Host, agent_id: String) -> DesktopResult
         .await?
     else {
         return Ok(ChatHeader {
+            attachment_upload_available: host.attachments.is_some(),
             capture: None,
             saved_authentication_id,
         });
@@ -458,6 +461,7 @@ pub(super) async fn chat_current(host: &Host, agent_id: String) -> DesktopResult
             native_session_id: session.as_str().to_owned(),
         });
     Ok(ChatHeader {
+        attachment_upload_available: host.attachments.is_some(),
         saved_authentication_id,
         capture: Some(Capture {
             conversation_id: current.id,

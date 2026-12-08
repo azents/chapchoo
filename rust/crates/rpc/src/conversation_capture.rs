@@ -22,6 +22,7 @@ use chapchoo_protocol::conversations::{
     connector_attachment_pickup_server::{
         ConnectorAttachmentPickup, ConnectorAttachmentPickupServer,
     },
+    connector_attachment_transfer_server::ConnectorAttachmentTransferServer,
     connector_capture_server::{ConnectorCapture, ConnectorCaptureServer},
 };
 use chapchoo_service::{
@@ -70,8 +71,12 @@ impl ConversationCaptureServices {
         ));
         self
     }
-    pub(crate) fn attachments(&self) -> Option<&ConnectorAttachmentServices> {
-        self.attachments.as_ref()
+    pub fn attachment_transfer_server(
+        &self,
+    ) -> Option<ConnectorAttachmentTransferServer<ConnectorAttachmentServices>> {
+        self.attachments
+            .as_ref()
+            .map(ConnectorAttachmentServices::server)
     }
     /// This does not enable device forwarding. Compose only with Connectors
     /// qualified to retain and report the originals of a proven native pickup.

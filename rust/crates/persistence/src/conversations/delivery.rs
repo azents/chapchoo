@@ -1059,10 +1059,41 @@ impl Store {
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
             }
-            let _ = input!(connection, dialect, id, operation_id);
-            delivery!(connection, dialect, operation_id)
-                .map(|row| row.delivery())
-                .transpose()
+            let pending: Result<_, StoreError> =
+                async { Ok(input!(connection, dialect, id, operation_id)) }.await;
+            match pending {
+                Ok(_) => {
+                    return delivery!(connection, dialect, operation_id)
+                        .map(|row| row.delivery())
+                        .transpose();
+                }
+                Err(StoreError::NotFound) => {}
+                Err(error) => return Err(error),
+            }
+            let retained = diesel::sql_query(dialect.query(
+                "SELECT r.message_id,r.pickup_key,r.native_message_id
+                 FROM chat_attachment_input_receipts r JOIN conversation_messages m ON m.id=r.message_id
+                 WHERE m.conversation_id=? AND m.source_input_id=? AND m.role='USER'",
+            ))
+            .bind::<IdentitySql, _>(id)
+            .bind::<IdentitySql, _>(operation_id)
+            .get_result::<RetainedPickup>(connection)
+            .await
+            .optional()?;
+            if let Some(retained) = retained {
+                return match retained.native_message_id {
+                    Some(native_message_id)
+                        if !native_message_id.is_empty() && native_message_id.len() <= 512 =>
+                    {
+                        Ok(Some(ConversationInputDelivery::Known(
+                            ConversationInputOutcome::Inserted { native_message_id },
+                        )))
+                    }
+                    Some(_) => Err(StoreError::Integrity),
+                    None => Ok(None),
+                };
+            }
+            Err(StoreError::NotFound)
         })
     }
 }

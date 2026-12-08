@@ -150,8 +150,8 @@ impl ServiceGroups {
                 .add_service(connections.connector_server())
                 .add_service(capture.server())
                 .add_service(tools.server());
-            if let Some(attachments) = capture.attachments() {
-                routes.add_service(attachments.server());
+            if let Some(attachments) = capture.attachment_transfer_server() {
+                routes.add_service(attachments);
             }
             if let Some(pickup) = capture.attachment_pickup_server() {
                 routes.add_service(pickup);

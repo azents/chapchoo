@@ -332,10 +332,11 @@ impl Store {
                 let attachments = diesel::sql_query(dialect.query(
                     "SELECT a.id,a.display_name, EXISTS(
                         SELECT 1 FROM chat_attachment_objects p WHERE p.attachment_id=a.id
-                        AND p.namespace='PREVIEW' AND p.completed_at IS NOT NULL AND p.write_context IS NOT NULL
+                        AND p.namespace='PREVIEW' AND p.completed_at IS NOT NULL AND (p.write_context IS NULL)=?
                     ) AS has_saved_preview FROM chat_attachments a
                     WHERE a.conversation_id=? AND a.input_id=? AND a.message_id IS NULL ORDER BY a.ordinal",
                 ))
+                .bind::<diesel::sql_types::Bool,_>(matches!(actor, crate::OwnerAdmission::Local(_)))
                 .bind::<IdentitySql,_>(conversation)
                 .bind::<IdentitySql,_>(value.id)
                 .load::<AttachmentName>(connection)

@@ -43,6 +43,13 @@ pub struct ConversationControlProcessor {
     require_live_hosted_mount: bool,
 }
 type StagingPeer = dyn Fn(&ResolvedRoute, &control::ComputerContext) -> bool + Send + Sync;
+
+#[derive(Clone, Copy)]
+struct AttachmentRoute<'a> {
+    route: &'a ResolvedRoute,
+    local_agent: Option<&'a str>,
+}
+
 impl std::fmt::Debug for ConversationControlProcessor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ConversationControlProcessor([REDACTED])")
@@ -366,15 +373,20 @@ impl ConversationControlProcessor {
                                     .as_ref()
                                     .is_some_and(|can_stage| can_stage(&route, &computer))
                                 {
+                                    let connector = AttachmentRoute {
+                                        route: &route,
+                                        local_agent: (agent.computer.kind == ComputerKind::Local)
+                                            .then_some(agent.id.as_str()),
+                                    };
                                     let prepared = self
-                                        .prepare_queued_attachment_observation(
-                                            &authority, &route, &computer, &operation, deadline,
+                                        .prepare_attachment_observation(
+                                            &authority, connector, &computer, &operation, deadline,
                                         )
                                         .await?;
                                     if let Some(prepared) = prepared {
                                         self.forward_verified_attachments(
-                                            &authority, &route, &computer, &operation, &prepared,
-                                            deadline,
+                                            &authority, connector, &computer, &operation,
+                                            &prepared, deadline,
                                         )
                                         .await?;
                                     }
@@ -515,15 +527,36 @@ impl ConversationControlProcessor {
         draft: &ConversationOperationForwarding<'_>,
         deadline: Instant,
     ) -> Result<Option<PreparedAttachmentObservation>, ServiceError> {
+        self.prepare_attachment_observation(
+            authority,
+            AttachmentRoute {
+                route,
+                local_agent: None,
+            },
+            computer,
+            draft,
+            deadline,
+        )
+        .await
+    }
+
+    async fn prepare_attachment_observation(
+        &self,
+        authority: &ConversationInputAuthority,
+        connector: AttachmentRoute<'_>,
+        computer: &control::ComputerContext,
+        draft: &ConversationOperationForwarding<'_>,
+        deadline: Instant,
+    ) -> Result<Option<PreparedAttachmentObservation>, ServiceError> {
         if authority.agent_id != draft.agent_id
             || authority.conversation_id != draft.conversation_id
             || authority.input_id != draft.operation_id
         {
             return Err(ServiceError::domain(DomainReason::InvalidInput));
         }
+        let route = connector.route;
         let stage = attachment_stage(authority, draft);
         let result = stage_then_observe(stage, deadline, &self.admission, |operation, call_id| {
-            let delivery = self.delivery.clone();
             let invocation = control::ConnectorInvocation {
                 computer_id: computer.computer_id.clone(),
                 owner: Some(control::ExpectedOwner {
@@ -551,7 +584,7 @@ impl ConversationControlProcessor {
                     operation: Some(operation),
                 }),
             };
-            async move { delivery.connector(invocation, deadline).await }
+            self.dispatch_attachment(authority, connector, invocation, deadline)
         })
         .await
         .map_err(ServiceError::infrastructure)?;
@@ -593,12 +626,13 @@ impl ConversationControlProcessor {
     async fn forward_verified_attachments(
         &self,
         authority: &ConversationInputAuthority,
-        route: &ResolvedRoute,
+        connector: AttachmentRoute<'_>,
         computer: &control::ComputerContext,
         draft: &ConversationOperationForwarding<'_>,
         prepared: &PreparedAttachmentObservation,
         deadline: Instant,
     ) -> Result<(), ServiceError> {
+        let route = connector.route;
         let peer_is_capable = || {
             self.forwarding_peer
                 .as_ref()
@@ -663,7 +697,9 @@ impl ConversationControlProcessor {
             peer_is_capable,
             acquire,
             |invocation| async move {
-                let sent = self.delivery.connector(invocation, deadline).await;
+                let sent = self
+                    .dispatch_attachment(authority, connector, invocation, deadline)
+                    .await;
                 observe_attachment_attempt(sent, &self.admission, || async {
                     if !self
                         .conversation
@@ -672,18 +708,48 @@ impl ConversationControlProcessor {
                     {
                         return Ok(false);
                     }
-                    Ok(self
-                        .computers
-                        .resolve_connector_route(&computer.computer_id)
-                        .await?
-                        .is_some_and(|current| {
-                            current.component.owner() == route.component.owner()
-                        }))
+                    let current = match connector.local_agent {
+                        Some(agent) => self.computers.resolve_local_connector_route(agent).await?,
+                        None => {
+                            self.computers
+                                .resolve_connector_route(&computer.computer_id)
+                                .await?
+                        }
+                    };
+                    Ok(current.is_some_and(|current| {
+                        current.component.owner() == route.component.owner()
+                    }))
                 })
                 .await
             },
         )
         .await
+    }
+
+    async fn dispatch_attachment(
+        &self,
+        authority: &ConversationInputAuthority,
+        connector: AttachmentRoute<'_>,
+        invocation: control::ConnectorInvocation,
+        deadline: Instant,
+    ) -> Result<control::ConnectorInvocationResult, tonic::Status> {
+        let Some(agent) = connector.local_agent else {
+            return self.delivery.connector(invocation, deadline).await;
+        };
+        let command = invocation
+            .command
+            .ok_or_else(|| tonic::Status::invalid_argument("Connector command is required"))?;
+        crate::peer::authorize_queued_command(
+            &self.computers,
+            authority,
+            &command,
+            Some(connector.route),
+            Some(connector.route),
+        )
+        .await?;
+        self.delivery
+            .local_connector(agent, connector.route, command, deadline)
+            .await
     }
 
     async fn invoke_queued(
@@ -909,6 +975,11 @@ where
     }
     let call = crate::delivery::new_call_id()?;
     let start = invoke(Operation::StageAttachments(stage.clone()), call.clone()).await?;
+    tracing::debug!(
+        status = start.outcome,
+        admitted = start.result.as_ref().and_then(|result| result.admitted),
+        "Connector staging admission"
+    );
     match ForwardingOutcome::try_from(start.outcome).ok() {
         Some(ForwardingOutcome::Uncertain) => {}
         Some(ForwardingOutcome::Completed)

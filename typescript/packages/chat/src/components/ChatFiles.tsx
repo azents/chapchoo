@@ -317,17 +317,119 @@ export function ComposerFiles({
 export type AttachmentOwner = { messageId: string } | { inputId: string };
 export type AttachmentKind = "original" | "preview";
 
-export interface AttachmentAccess {
+type PreviewReader = (
+  conversationId: string,
+  owner: AttachmentOwner,
+  attachmentId: string,
+) => Promise<Blob>;
+type OriginalSelector = (
+  conversationId: string,
+  messageId: string,
+  attachmentId: string,
+) => Promise<void>;
+type OriginalResult = "ready" | "image" | "missing" | "unavailable";
+
+export interface NativeAttachmentAccess {
+  preview: PreviewReader;
+  probe: (
+    conversationId: string,
+    messageId: string,
+    attachmentId: string,
+  ) => Promise<{ result: OriginalResult; bytes?: number }>;
+  open: OriginalSelector;
+  save: OriginalSelector;
+}
+
+export type AttachmentAccess = {
   locale: string;
   conversationId: string;
   power: "running" | "stopped" | "starting" | "unavailable";
-  address: (
-    conversationId: string,
-    owner: AttachmentOwner,
-    attachmentId: string,
-    kind: AttachmentKind,
-  ) => string;
   start?: () => void;
+} & (
+  | {
+      address: (
+        conversationId: string,
+        owner: AttachmentOwner,
+        attachmentId: string,
+        kind: AttachmentKind,
+      ) => string;
+      native?: never;
+    }
+  | {
+      address?: never;
+      native: NativeAttachmentAccess;
+    }
+);
+
+function useNativePreview(
+  access: AttachmentAccess,
+  owner: AttachmentOwner,
+  file: ConversationMessageAttachment,
+): { url?: string; error?: "missing" | "unavailable" } {
+  const read = access.native?.preview;
+  const conversationId = access.conversationId;
+  const { id, hasSavedPreview } = file;
+  const messageId = "messageId" in owner ? owner.messageId : undefined;
+  const inputId = "inputId" in owner ? owner.inputId : undefined;
+  const key = JSON.stringify([conversationId, messageId, inputId, id]);
+  const [cached, setCached] = useState<{
+    key: string;
+    url?: string;
+    error?: "missing" | "unavailable";
+  }>();
+  useEffect(() => {
+    if (!read || !hasSavedPreview || (!messageId && !inputId)) {
+      return;
+    }
+    let cancelled = false;
+    let url: string | undefined;
+    void read(
+      conversationId,
+      messageId ? { messageId } : { inputId: inputId ?? "" },
+      id,
+    )
+      .then((blob) => {
+        if (!cancelled) {
+          url = URL.createObjectURL(blob);
+          setCached({ key, url });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setCached({
+            key,
+            error: error === "not_found" ? "missing" : "unavailable",
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [read, conversationId, messageId, inputId, id, key, hasSavedPreview]);
+  return hasSavedPreview && cached?.key === key ? cached : {};
+}
+
+function MessageFileThumb({
+  access,
+  owner,
+  file,
+}: {
+  access: AttachmentAccess;
+  owner: AttachmentOwner;
+  file: ConversationMessageAttachment;
+}): ReactElement {
+  const native = useNativePreview(access, owner, file);
+  const src = file.hasSavedPreview
+    ? (native.url ??
+      access.address?.(access.conversationId, owner, file.id, "preview"))
+    : undefined;
+  return (
+    <FileThumb
+      src={src}
+      image={file.hasSavedPreview || imageName(file.displayName)}
+    />
+  );
 }
 
 export function ChatFiles({
@@ -348,10 +450,6 @@ export function ChatFiles({
   const index =
     view?.type === "file" ? files.findIndex((file) => file.id === view.id) : -1;
   const selected = files[index];
-  const url = (
-    file: ConversationMessageAttachment,
-    kind: AttachmentKind,
-  ): string => access.address(access.conversationId, owner, file.id, kind);
   const move = (delta: number): void => {
     const next = files[index + delta];
     if (next) {
@@ -367,10 +465,7 @@ export function ChatFiles({
           aria-label={file.displayName}
           onClick={() => setView({ type: "file", id: file.id })}
         >
-          <FileThumb
-            src={file.hasSavedPreview ? url(file, "preview") : void 0}
-            image={file.hasSavedPreview || imageName(file.displayName)}
-          />
+          <MessageFileThumb access={access} owner={owner} file={file} />
           <FileLabel name={file.displayName} locale={locale} />
           <FileIcon name="right" />
         </button>
@@ -423,10 +518,7 @@ export function ChatFiles({
             file={selected}
             position={index}
             count={files.length}
-            preview={
-              selected.hasSavedPreview ? url(selected, "preview") : void 0
-            }
-            original={"messageId" in owner ? url(selected, "original") : void 0}
+            owner={owner}
             access={access}
             locale={locale}
             move={move}
@@ -441,8 +533,7 @@ function FileDetail({
   file,
   position,
   count,
-  preview,
-  original,
+  owner,
   access,
   locale,
   move,
@@ -450,13 +541,30 @@ function FileDetail({
   file: ConversationMessageAttachment;
   position: number;
   count: number;
-  preview?: string;
-  original?: string;
+  owner: AttachmentOwner;
   access: AttachmentAccess;
   locale: string;
   move: (offset: number) => void;
 }): ReactElement {
   const ko = locale.startsWith("ko");
+  const nativePreview = useNativePreview(access, owner, file);
+  const { native, address, conversationId, power } = access;
+  const attachmentId = file.id;
+  const messageId = "messageId" in owner ? owner.messageId : undefined;
+  const nativeOriginal = Boolean(native && messageId);
+  const preview = file.hasSavedPreview
+    ? (nativePreview.url ??
+      address?.(conversationId, owner, attachmentId, "preview"))
+    : undefined;
+  const original = messageId
+    ? address?.(conversationId, owner, attachmentId, "original")
+    : undefined;
+  const scopeKey = JSON.stringify([
+    conversationId,
+    messageId,
+    attachmentId,
+    original,
+  ]);
   const swipe = useRef<{ x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
   const heading = useRef<HTMLDivElement>(null);
@@ -465,8 +573,13 @@ function FileDetail({
   }, []);
   const [probe, setProbe] = useState<{
     url: string;
-    result: "ready" | "image" | "missing" | "unavailable";
+    result: OriginalResult;
     bytes?: number;
+  }>();
+  const [actionPending, setActionPending] = useState(false);
+  const [actionError, setActionError] = useState<{
+    scope: string;
+    action: "open" | "save";
   }>();
   const [failedPreview, setFailedPreview] = useState<string>();
   const [previewFailure, setPreviewFailure] = useState<{
@@ -474,7 +587,7 @@ function FileDetail({
     kind: "missing" | "unavailable";
   }>();
   useEffect(() => {
-    if (!preview || failedPreview !== preview) {
+    if (native || !preview || failedPreview !== preview) {
       return;
     }
     const abort = new AbortController();
@@ -496,14 +609,26 @@ function FileDetail({
         }
       });
     return () => abort.abort();
-  }, [preview, failedPreview]);
+  }, [native, preview, failedPreview]);
   useEffect(() => {
-    if (!original || access.power !== "running") {
+    if ((!original && !nativeOriginal) || power !== "running") {
       return;
     }
     const abort = new AbortController();
     const check = async (): Promise<void> => {
       try {
+        if (native && messageId) {
+          const verified = await native.probe(
+            conversationId,
+            messageId,
+            attachmentId,
+          );
+          if (!abort.signal.aborted) {
+            setProbe({ url: scopeKey, ...verified });
+          }
+          return;
+        }
+        if (!original) return;
         const response = await fetch(original, {
           method: "HEAD",
           signal: abort.signal,
@@ -521,28 +646,35 @@ function FileDetail({
             : "unavailable";
         if (!abort.signal.aborted) {
           setProbe({
-            url: original,
+            url: scopeKey,
             result,
             bytes: response.ok && Number.isSafeInteger(bytes) ? bytes : void 0,
           });
         }
       } catch {
         if (!abort.signal.aborted) {
-          setProbe({ url: original, result: "unavailable" });
+          setProbe({ url: scopeKey, result: "unavailable" });
         }
       }
     };
     void check();
     return () => abort.abort();
-  }, [original, access.power]);
+  }, [
+    original,
+    native,
+    nativeOriginal,
+    power,
+    messageId,
+    conversationId,
+    attachmentId,
+    scopeKey,
+  ]);
   const observed =
-    original && access.power === "running" && probe?.url === original
-      ? probe
-      : void 0;
+    power === "running" && probe?.url === scopeKey ? probe : undefined;
   const result = observed?.result;
   const image =
     result === "image" ||
-    Boolean(preview) ||
+    file.hasSavedPreview ||
     (result !== "ready" && imageName(file.displayName));
   const openLabel = ko ? "원본 열기" : "Open original";
   const actionLabel =
@@ -560,33 +692,63 @@ function FileDetail({
         onError={() => setFailedPreview(preview)}
       />
     ) : null;
-  const inlineOriginal = original && result === "image" && thumbnail;
-  const notice = !original
-    ? null
-    : result === "missing"
-      ? ko
-        ? "원본 파일을 찾을 수 없어요"
-        : "The shared original could not be found."
-      : access.power === "stopped"
+  const inlineOriginal =
+    (original || nativeOriginal) && result === "image" && thumbnail;
+  const nativeAction = async (action: "open" | "save"): Promise<void> => {
+    if (!native || !messageId || actionPending) return;
+    setActionError(undefined);
+    setActionPending(true);
+    try {
+      await native[action](conversationId, messageId, attachmentId);
+    } catch {
+      const refreshed = await native
+        .probe(conversationId, messageId, attachmentId)
+        .catch(() => undefined);
+      if (refreshed) {
+        setProbe({ url: scopeKey, ...refreshed });
+      }
+      if (
+        refreshed?.result !== "missing" &&
+        refreshed?.result !== "unavailable"
+      ) {
+        setActionError({ scope: scopeKey, action });
+      }
+    } finally {
+      setActionPending(false);
+    }
+  };
+  const notice =
+    !original && !nativeOriginal
+      ? null
+      : result === "missing"
         ? ko
-          ? "컴퓨터가 꺼져 있어요"
-          : "The Computer is off."
-        : access.power === "starting"
+          ? "원본 파일을 찾을 수 없어요"
+          : "The shared original could not be found."
+        : access.power === "stopped"
           ? ko
-            ? "컴퓨터를 켜는 중이에요"
-            : "The Computer is starting."
-          : access.power === "unavailable" || result === "unavailable"
+            ? "컴퓨터가 꺼져 있어요"
+            : "The Computer is off."
+          : access.power === "starting"
             ? ko
-              ? "지금은 원본을 열 수 없어요"
-              : "The original is not available right now."
-            : null;
+              ? "컴퓨터를 켜는 중이에요"
+              : "The Computer is starting."
+            : access.power === "unavailable" || result === "unavailable"
+              ? ko
+                ? "지금은 원본을 열 수 없어요"
+                : "The original is not available right now."
+              : null;
   const placeholder = image
-    ? preview && failedPreview === preview && previewFailure?.url !== preview
+    ? !native &&
+      preview &&
+      failedPreview === preview &&
+      previewFailure?.url !== preview
       ? ko
         ? "미리보기를 확인하는 중이에요"
         : "Checking the saved preview"
-      : previewFailure?.url === preview &&
-          previewFailure?.kind === "unavailable"
+      : (previewFailure?.url === preview &&
+            previewFailure?.kind === "unavailable") ||
+          nativePreview.error === "unavailable" ||
+          (native && preview && failedPreview === preview)
         ? ko
           ? "미리보기를 불러올 수 없어요"
           : "Saved preview is unavailable."
@@ -635,7 +797,28 @@ function FileDetail({
             }
           }}
         >
-          {inlineOriginal ? (
+          {inlineOriginal && nativeOriginal ? (
+            <button
+              type="button"
+              className={styles.previewLink}
+              aria-label={openLabel}
+              disabled={actionPending}
+              onPointerDown={(event) => {
+                if (event.pointerType !== "touch")
+                  suppressClick.current = false;
+              }}
+              onClick={(event) => {
+                if (!suppressClick.current || event.detail === 0)
+                  void nativeAction("open");
+                suppressClick.current = false;
+              }}
+            >
+              {thumbnail}
+              <span className={styles.expand}>
+                <FileIcon name="external" />
+              </span>
+            </button>
+          ) : inlineOriginal ? (
             <a
               className={styles.previewLink}
               href={original}
@@ -716,9 +899,37 @@ function FileDetail({
           ) : null}
         </div>
       ) : null}
-      {original && !inlineOriginal && result !== "missing" ? (
+      {actionError?.scope === scopeKey && (
+        <div className={styles.feedback} role="alert">
+          <FileIcon name="warning" />
+          <strong>
+            {actionError.action === "open"
+              ? ko
+                ? "원본을 열 수 없습니다. 다시 시도하세요."
+                : "Could not open the original. Try again."
+              : ko
+                ? "파일을 저장할 수 없습니다. 다른 위치를 선택해 보세요."
+                : "Could not save the file. Try another location."}
+          </strong>
+        </div>
+      )}
+      {(original || nativeOriginal) &&
+      !inlineOriginal &&
+      result !== "missing" ? (
         <div className={styles.actions}>
-          {result === "image" || result === "ready" ? (
+          {nativeOriginal && (result === "image" || result === "ready") ? (
+            <Button
+              loading={actionPending}
+              onClick={() =>
+                void nativeAction(result === "image" ? "open" : "save")
+              }
+              leftSection={
+                <FileIcon name={result === "image" ? "external" : "download"} />
+              }
+            >
+              {actionLabel}
+            </Button>
+          ) : result === "image" || result === "ready" ? (
             <Button
               component="a"
               href={original}

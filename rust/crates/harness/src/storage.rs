@@ -61,11 +61,7 @@ impl fmt::Debug for NativeStorage {
 impl NativeStorage {
     /// Prepare a default workspace under the native host's application data.
     pub fn open_local_agent(application_data: &Path, agent_id: &str) -> Result<Self, Error> {
-        if agent_id.is_empty()
-            || !agent_id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        {
+        if !local_agent_name(agent_id) {
             return Err(Error::Storage);
         }
         let application = saved_directory(application_data)?;
@@ -75,6 +71,30 @@ impl NativeStorage {
         agents.sync_all().map_err(|_| Error::Storage)?;
         application.sync_all().map_err(|_| Error::Storage)?;
         Ok(storage)
+    }
+
+    /// Observe the prepared workspace without creating it or running a write probe.
+    pub fn existing_local_attachment_workspace(
+        application_data: &Path,
+        agent_id: &str,
+    ) -> Result<(PathBuf, crate::AttachmentDirectory), Error> {
+        if !local_agent_name(agent_id) {
+            return Err(Error::Storage);
+        }
+        let mut parent = saved_directory(application_data)?;
+        let mut path = application_data.to_path_buf();
+        for name in [
+            "agents",
+            agent_id,
+            ".chapchoo-native",
+            PrivateClass::Workspace.name(),
+        ] {
+            parent = existing_private_directory(&parent, name)?;
+            path.push(name);
+        }
+        let directory = crate::AttachmentDirectory::from_authorized_directory(parent)
+            .map_err(|_| Error::Storage)?;
+        Ok((path, directory))
     }
 
     /// Validate the supplied saved mount and prepare private product-owned classes.
@@ -147,6 +167,31 @@ impl NativeStorage {
         command
     }
 }
+
+fn local_agent_name(agent_id: &str) -> bool {
+    !agent_id.is_empty()
+        && agent_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn existing_private_directory(parent: &fs::File, name: &str) -> Result<fs::File, Error> {
+    let directory = fs::File::from(
+        openat(
+            parent,
+            name,
+            OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| Error::Storage)?,
+    );
+    let info = fstat(&directory).map_err(|_| Error::Storage)?;
+    if info.st_uid != getuid().as_raw() || info.st_mode & 0o077 != 0 {
+        return Err(Error::Storage);
+    }
+    Ok(directory)
+}
+
 fn saved_directory(path: &Path) -> Result<fs::File, Error> {
     if !path.is_absolute()
         || path == Path::new("/")

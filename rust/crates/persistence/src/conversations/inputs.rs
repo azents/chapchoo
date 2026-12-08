@@ -360,6 +360,17 @@ impl Store {
             .await
     }
 
+    pub async fn admit_local_input_with_uploads(
+        &self,
+        owner: &crate::LocalOwner,
+        draft: &AcceptConversationInput,
+        upload_ids: &[String],
+        now: i64,
+    ) -> Result<ConversationInputAdmission, StoreError> {
+        self.admit_configured_input(owner.into(), draft, upload_ids, now, None, None)
+            .await
+    }
+
     async fn admit_configured_input(
         &self,
         actor: crate::OwnerAdmission<'_>,
@@ -430,7 +441,6 @@ impl Store {
                 }
                 return Ok(ConversationInputAdmission::Existing(previous));
             }
-            fence_completed_local_input!(connection, dialect, actor, row.id, &draft.request_id);
             let retained = diesel::sql_query(dialect.query(
                 "SELECT m.source_input_id AS id,m.conversation_id,m.source_input_request_id AS request_id,r.target_snapshot,m.body AS submitted_text,m.original_accepted_at AS accepted_at FROM conversation_messages m JOIN chat_attachment_input_receipts r ON r.message_id=m.id WHERE m.conversation_id=? AND m.source_input_request_id=? AND m.role='USER'",
             ))
@@ -462,6 +472,7 @@ impl Store {
                 }
                 return Ok(ConversationInputAdmission::Existing(retained));
             }
+            fence_completed_local_input!(connection, dialect, actor, row.id, &draft.request_id);
             if !uploads.is_empty() {
                 match hosted_enabled {
                     Some(false) => return Err(StoreError::InvalidTransition),
@@ -536,26 +547,26 @@ impl Store {
             if expected.is_none() && draft.target != ConversationTarget::NotStarted {
                 return Err(StoreError::InvalidInput);
             }
-            let (actor, now) = match actor {
+            let now = if uploads.is_empty() {
+                now
+            } else {
+                super::attachments::validate_input_uploads!(
+                    self,
+                    connection,
+                    dialect,
+                    actor,
+                    row.id,
+                    &uploads,
+                    draft.text.as_str()
+                )
+            };
+            let actor = match actor {
                 crate::OwnerAdmission::Session(digest) => {
-                    let now = if uploads.is_empty() {
-                        now
-                    } else {
-                        super::attachments::validate_input_uploads!(
-                            connection,
-                            dialect,
-                            digest,
-                            row.id,
-                            &uploads,
-                            draft.text.as_str()
-                        )
-                    };
-                    (super::waiting::QueueSubmission::Session(digest), now)
+                    super::waiting::QueueSubmission::Session(digest)
                 }
-                crate::OwnerAdmission::Local(local) => (
-                    super::waiting::QueueSubmission::Local(self.local_owner_identity(local)?),
-                    now,
-                ),
+                crate::OwnerAdmission::Local(local) => {
+                    super::waiting::QueueSubmission::Local(self.local_owner_identity(local)?)
+                }
             };
             let id = EntityId::generate(now)?;
             super::waiting::insert_waiting_input!(
