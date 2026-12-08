@@ -276,6 +276,31 @@ async function installFixture(
 
 test.use({ colorScheme: "dark" });
 
+test("keeps the sidebar and content below the native window controls", async ({
+  page,
+}) => {
+  await installFixture(page, []);
+  await page.goto("/");
+  for (const width of [1120, 640]) {
+    await page.setViewportSize({ width, height: 736 });
+    const dragRegion = page.locator("[data-tauri-drag-region]");
+    const layout = await dragRegion.evaluate((element) => {
+      const drag = element.getBoundingClientRect();
+      return {
+        dragStart: drag.left,
+        dragBottom: drag.bottom,
+        sidebarTop: document.querySelector("aside")?.getBoundingClientRect()
+          .top,
+        contentTop: document.querySelector("main")?.getBoundingClientRect().top,
+      };
+    });
+    expect(layout.dragStart).toBeGreaterThanOrEqual(88);
+    expect(layout.dragBottom).toBeGreaterThanOrEqual(48);
+    expect(layout.sidebarTop).toBe(layout.dragBottom);
+    expect(layout.contentTop).toBe(layout.dragBottom);
+  }
+});
+
 test("opens This Mac and saves an Agent only after connecting Codex", async ({
   page,
 }) => {

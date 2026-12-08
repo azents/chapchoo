@@ -171,7 +171,9 @@ function AppView({
       <FontFaces basePath="" />
       <AppMantineProvider defaultColorScheme="auto">
         <div className={classes.shell}>
-          <div className={classes.drag} data-tauri-drag-region />
+          <div className={classes.windowHeader} aria-hidden="true">
+            <div className={classes.drag} data-tauri-drag-region />
+          </div>
           <div className={classes.switcher} aria-hidden="true" />
           <aside className={classes.sidebar}>
             <Group gap={8} className={classes.workspace}>

@@ -31,6 +31,7 @@ use zeroize::Zeroizing;
 const IDENTIFIER: &str = "io.chapchoo.desktop";
 const PLIST: &str = "io.chapchoo.desktop.runtime.plist";
 const WORKER_ARGUMENT: &str = "--standalone-worker";
+const SOCKET_DIRECTORY: &str = "io.chapchoo.runtime";
 const SOCKET: &str = "runtime-v1.sock";
 // Preserve the 16 MiB work payload under worst-case JSON escaping.
 const MAX_FRAME: usize = (6 * 16 * 1024 * 1024) + (64 * 1024);
@@ -137,19 +138,24 @@ fn start_background_service() -> DesktopResult<()> {
             .map_err(|_| DesktopError::BackgroundUnavailable)?;
         return Ok(());
     }
+    if !packaged {
+        return Err(DesktopError::BackgroundUnavailable);
+    }
     let service = AppService::new(ServiceType::Agent { plist_name: PLIST });
     match service.status() {
         ServiceStatus::Enabled => Ok(()),
         ServiceStatus::RequiresApproval => Err(DesktopError::BackgroundApproval),
-        ServiceStatus::NotRegistered => match service.register() {
-            Ok(()) => Ok(()),
-            Err(_) if service.status() == ServiceStatus::Enabled => Ok(()),
-            Err(_) if service.status() == ServiceStatus::RequiresApproval => {
-                Err(DesktopError::BackgroundApproval)
+        ServiceStatus::NotRegistered | ServiceStatus::NotFound => {
+            let registration = service.register();
+            match service.status() {
+                ServiceStatus::Enabled => Ok(()),
+                ServiceStatus::RequiresApproval => Err(DesktopError::BackgroundApproval),
+                status => registration.map_err(|error| {
+                    tracing::warn!(%status, %error, "Could not register the Chapchoo LaunchAgent");
+                    DesktopError::BackgroundUnavailable
+                }),
             }
-            Err(_) => Err(DesktopError::BackgroundUnavailable),
-        },
-        _ => Err(DesktopError::BackgroundUnavailable),
+        }
     }
 }
 
@@ -165,7 +171,8 @@ fn socket_path() -> DesktopResult<PathBuf> {
     if !output.status.success() || !path.is_absolute() {
         return Err(DesktopError::BackgroundUnavailable);
     }
-    Ok(path.join(IDENTIFIER).join(SOCKET))
+    // WebKit creates an independent temporary directory named after the bundle ID.
+    Ok(path.join(SOCKET_DIRECTORY).join(SOCKET))
 }
 
 pub(super) fn is_worker() -> bool {
