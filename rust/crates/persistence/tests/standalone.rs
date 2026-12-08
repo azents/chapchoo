@@ -312,60 +312,18 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
         initial_key: BearerSecret::generate()?,
     };
     let (first, second) = tokio::try_join!(
-        store.reserve_local_execution_for_boot(
-            &install.owner,
-            first_agent,
-            &start,
-            Some("previous-boot-fixture"),
-            now,
-        ),
+        store.reserve_local_execution(&install.owner, first_agent, &start, now),
         store.reserve_local_execution(&install.owner, second_agent, &other_start, now),
     )?;
     assert_ne!(first.id, second.id);
     assert_ne!(first.execution_id, second.execution_id);
     let mut database = SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
+    database.batch_execute(
+        "UPDATE local_agent_executions
+         SET boot_identity='previous-boot-fixture', boot_signature=zeroblob(32)",
+    )?;
     assert!(database.revert_last_migration(SQLITE_MIGRATIONS).is_err());
     drop(database);
-    assert!(
-        store
-            .previous_local_execution_boot(
-                &install.owner,
-                first_agent,
-                &first.execution_id,
-                "current-boot-fixture"
-            )
-            .await?
-    );
-    assert!(
-        !store
-            .previous_local_execution_boot(
-                &install.owner,
-                first_agent,
-                &first.execution_id,
-                "previous-boot-fixture"
-            )
-            .await?
-    );
-    assert!(
-        !store
-            .previous_local_execution_boot(
-                &install.owner,
-                second_agent,
-                &first.execution_id,
-                "current-boot-fixture"
-            )
-            .await?
-    );
-    assert!(
-        !store
-            .previous_local_execution_boot(
-                &install.owner,
-                second_agent,
-                &second.execution_id,
-                "current-boot-fixture"
-            )
-            .await?
-    );
     let control = store
         .register_control("http://127.0.0.1:1", DirectoryPolicy::default())
         .await?;
@@ -746,22 +704,12 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
     assert!(store.verify_connector_connection(&mixed).await.is_err());
     assert!(
         !store
-            .complete_local_execution_retirement(
-                &install.owner,
-                second_agent,
-                &first.execution_id,
-                now,
-            )
+            .release_local_execution(&install.owner, second_agent, &first.execution_id, now,)
             .await?
     );
     assert!(
         store
-            .complete_local_execution_retirement(
-                &install.owner,
-                first_agent,
-                &first.execution_id,
-                now,
-            )
+            .release_local_execution(&install.owner, first_agent, &first.execution_id, now,)
             .await?
     );
     let first_source = ConnectorSource {

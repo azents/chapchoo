@@ -3,7 +3,6 @@ use super::{
     chat::files::{self, LocalChatFiles},
     installation::Installation,
     now, prepare_workspace,
-    retirement::boot_identity,
 };
 use chapchoo_crypto::BearerSecret;
 use chapchoo_domain::{ExistingCodexPath, HarnessSupply};
@@ -52,7 +51,6 @@ pub(super) struct Host {
     codex_source: watch::Sender<StandaloneCodexSource>,
     source_update: Mutex<()>,
     _lock: File,
-    boot: Option<String>,
     executions: Mutex<HashMap<String, Arc<ExecutionSlot>>>,
     admission: Arc<AtomicBool>,
     stop: CancellationToken,
@@ -99,8 +97,7 @@ impl Host {
         let installation = store.bootstrap_standalone(now()?).await?;
         let owner = installation.owner;
         let (codex_source, _) = watch::channel(installation.codex_source);
-        let boot = boot_identity();
-        recover_owned_storage(&root, &store, &owner, boot.as_deref()).await?;
+        recover_owned_storage(&root, &store, &owner).await?;
         let preparer = Arc::new(MacCodexPreparer::new(&cache).map_err(|_| DesktopError::Runtime)?);
         let admission = Arc::new(AtomicBool::new(true));
         let computers = Arc::new(ComputersService::new(store.clone()));
@@ -265,7 +262,6 @@ impl Host {
             codex_source,
             source_update: Mutex::new(()),
             _lock: lock,
-            boot,
             executions: Mutex::new(HashMap::new()),
             admission,
             stop,
@@ -348,14 +344,9 @@ impl Host {
         if let Some(execution) = execution.take() {
             finish_execution(&self.store, &self.owner, agent, execution).await?;
         } else if let Some(prior) = self.store.local_execution_id(&self.owner, agent).await? {
-            recover_execution(
-                &self.store,
-                &self.owner,
-                agent,
-                &prior,
-                self.boot.as_deref(),
-            )
-            .await?;
+            self.store
+                .release_local_execution(&self.owner, agent, &prior, now()?)
+                .await?;
         }
         let source = self.codex_source.subscribe();
         let selected = *source.borrow();
@@ -369,14 +360,13 @@ impl Host {
         self.check()?;
         let session = self
             .store
-            .reserve_local_execution_for_boot(
+            .reserve_local_execution(
                 &self.owner,
                 agent,
                 &ConnectorSessionDraft {
                     request_id: request_id()?,
                     initial_key: BearerSecret::generate().map_err(|_| DesktopError::Runtime)?,
                 },
-                self.boot.as_deref(),
                 now()?,
             )
             .await?;
@@ -435,7 +425,7 @@ impl Host {
         }
         while let Some(outcome) = cleanup.join_next().await {
             if !matches!(outcome, Ok(Ok(()))) {
-                tracing::warn!("Preserved a desktop execution for retirement on reopening");
+                tracing::warn!("Could not release a desktop Connector binding during shutdown");
             }
         }
         self.stop.cancel();
@@ -480,41 +470,16 @@ async fn finish_execution(
     let Execution { id, stop, mut task } = execution;
     stop.cancel();
     match tokio::time::timeout(Duration::from_secs(25), &mut task).await {
-        Ok(Ok(Ok(_))) => complete_retirement(store, owner, agent, &id).await,
-        Ok(_) => Err(DesktopError::Retirement),
+        Ok(Ok(Ok(_))) => {}
+        Ok(_) => tracing::warn!("Desktop Connector shutdown did not finish cleanly"),
         Err(_) => {
             task.abort();
             let _ = task.await;
-            Err(DesktopError::Retirement)
+            tracing::warn!("Desktop Connector shutdown timed out");
         }
     }
-}
-
-async fn recover_execution(
-    store: &Store,
-    owner: &LocalOwner,
-    agent: &str,
-    execution: &str,
-    boot: Option<&str>,
-) -> DesktopResult<()> {
-    let boot = boot.ok_or(DesktopError::Retirement)?;
-    if !store
-        .previous_local_execution_boot(owner, agent, execution, boot)
-        .await?
-    {
-        return Err(DesktopError::Retirement);
-    }
-    complete_retirement(store, owner, agent, execution).await
-}
-
-async fn complete_retirement(
-    store: &Store,
-    owner: &LocalOwner,
-    agent: &str,
-    execution: &str,
-) -> DesktopResult<()> {
     store
-        .complete_local_execution_retirement(owner, agent, execution, now()?)
+        .release_local_execution(owner, agent, &id, now()?)
         .await?;
     Ok(())
 }
@@ -523,7 +488,6 @@ async fn recover_owned_storage(
     root: &Path,
     store: &Store,
     owner: &LocalOwner,
-    boot: Option<&str>,
 ) -> DesktopResult<()> {
     let mut cursor = None;
     loop {
@@ -555,9 +519,11 @@ async fn recover_owned_storage(
         }
         for agent in &agents {
             if let Some(execution) = store.local_execution_id(owner, &agent.id).await? {
-                let result = recover_execution(store, owner, &agent.id, &execution, boot).await;
+                let result = store
+                    .release_local_execution(owner, &agent.id, &execution, now()?)
+                    .await;
                 if result.is_err() {
-                    tracing::warn!("Preserved unconfirmed native retirement for an Agent");
+                    tracing::warn!("Could not release a previous desktop Connector binding");
                 }
             }
         }

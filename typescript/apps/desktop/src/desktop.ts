@@ -98,8 +98,6 @@ const errors: Record<string, string> = {
   already_open: "Chapchoo is already open.",
   storage: "Chapchoo could not open its local storage.",
   workspace: "The workspace could not be prepared. Try saving the Agent again.",
-  retirement:
-    "Chapchoo could not confirm the previous Codex execution stopped. Restart this Mac before running this Agent again.",
   runtime: "Codex could not start. Check the runtime in Settings.",
   local_codex_missing:
     "Install Codex 0.171.0 with npm install -g @openai/codex@0.171.0, or select Chapchoo-managed Codex in Settings.",

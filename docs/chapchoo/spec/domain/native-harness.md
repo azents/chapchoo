@@ -71,14 +71,15 @@ waits for the kernel exit event. An unresponsive App Server receives a signal to
 its qualified process identity. Codex governs background commands it starts.
 The Tauri application process owns the installation and each Agent's Connector.
 Closing the window keeps the application and running work available. Reopening
-shows the existing window. Quit withdraws admission and waits for active native
-executions to retire. Stop admits the exact captured work and publishes a native
-interrupt through that Agent's current Connector.
+shows the existing window. Quit withdraws admission and gives active native
+executions a bounded shutdown period. Stop admits the exact captured work and
+publishes a native interrupt through that Agent's current Connector.
 
-An unconfirmed App Server exit, including an unexpected application process
-loss, retains the preceding execution binding. An authenticated change of macOS
-boot allows retirement on reopening. Persisted process IDs alone never authorize
-a signal.
+After acquiring the installation lock, the app releases Connector bindings left
+by a previous app process and revokes their session authority. The next execution
+gets a new binding independently of the previous App Server's exit. A Connector
+that stops during the current app process also releases its binding before
+replacement. Persisted process IDs alone never authorize a signal.
 
 The hosted applied descriptor retains exact Node, adapter and Codex versions.
 The macOS descriptor has only the qualified Codex version. Existing mode records

@@ -331,7 +331,6 @@ export function DesktopChat({
       failure === "local_codex_missing" ||
       failure === "local_codex_incompatible" ||
       failure === "runtime" ||
-      failure === "retirement" ||
       failure === "keychain" ||
       failure === "already_open" ||
       failure === "storage" ||
