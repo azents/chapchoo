@@ -131,6 +131,13 @@ impl Store {
                 }
                 return Ok(ConversationInputAdmission::Existing(previous));
             }
+            super::inputs::fence_completed_local_input!(
+                connection,
+                dialect,
+                actor,
+                conversation,
+                &draft.request_id
+            );
             if owner.desired_state == "DELETING" {
                 return Err(StoreError::InvalidTransition);
             }
@@ -251,9 +258,9 @@ impl Store {
             .into_iter()
             .next())
     }
-    pub async fn conversation_inputs(
+    pub async fn conversation_inputs<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ConversationInputScope<'_>,
         before: Option<&ConversationInputAnchor>,
         limit: i64,
@@ -282,8 +289,11 @@ impl Store {
             #[diesel(sql_type=BigInt)]
             bytes: i64,
         }
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             matches(&row, scope, agent)?;
             let query = match dialect {

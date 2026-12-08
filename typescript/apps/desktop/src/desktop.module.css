@@ -1,0 +1,231 @@
+:global(html),
+:global(body),
+:global(#root) {
+  height: 100%;
+  margin: 0;
+}
+
+.shell {
+  position: relative;
+  display: grid;
+  grid-template-columns: 64px 224px minmax(0, 1fr);
+  height: 100%;
+  background: var(--chapchoo-color-canvas);
+}
+
+.drag {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  height: 34px;
+}
+
+.switcher {
+  background: var(--chapchoo-color-navigation);
+  border-inline-end: 1px solid var(--chapchoo-color-border);
+}
+
+.sidebar {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 26px 16px 16px;
+  border-inline-end: 1px solid var(--chapchoo-color-border);
+  background: var(--chapchoo-color-navigation);
+  overflow: auto;
+}
+
+.workspace {
+  min-height: 40px;
+  padding-inline: 8px;
+  margin-bottom: 8px;
+}
+
+.navigation {
+  display: grid;
+  align-content: start;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.navItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--mantine-radius-md);
+}
+
+.navItem:hover,
+.navItem[data-selected="true"],
+.profileChoice[data-selected="true"] {
+  background: var(--chapchoo-color-selected);
+}
+
+.thumbnail,
+.portrait,
+.cardArt,
+.profileArt {
+  flex: none;
+}
+
+.thumbnail { width: 28px; height: 28px; }
+.portrait { width: 48px; height: 48px; }
+.cardArt { width: 96px; height: 96px; }
+.profileArt { width: 48px; height: 48px; }
+
+.clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main {
+  min-width: 0;
+  min-height: 0;
+  padding: 26px 24px 24px;
+  overflow: auto;
+}
+
+.main h1 {
+  font-size: var(--mantine-h1-font-size);
+  line-height: 1.25;
+  margin: 0;
+}
+
+.main h2 {
+  font-size: var(--mantine-h2-font-size);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 130px;
+  text-align: start;
+  padding: 16px;
+  border: 1px solid var(--profile-border);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--profile-surface);
+  color: var(--profile-ink);
+}
+
+.card:hover {
+  border-color: var(--profile-ink);
+}
+
+.empty {
+  padding: 32px 0;
+  border-top: 1px solid var(--chapchoo-color-border);
+}
+
+.settings {
+  max-width: 580px;
+}
+
+.connectionPanel {
+  border: 1px solid var(--chapchoo-color-border);
+  border-radius: var(--mantine-radius-md);
+  padding: 16px;
+}
+
+.profileChoice {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border: 1px solid var(--chapchoo-color-border);
+  border-radius: var(--mantine-radius-md);
+}
+
+.palette {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+.palette[data-selected="true"] {
+  outline: 2px solid var(--chapchoo-color-focus);
+  outline-offset: 2px;
+}
+
+.conversation {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 760px);
+  height: 100%;
+  margin-inline: auto;
+}
+
+.conversationHeader {
+  padding: 0 0 16px;
+  border-bottom: 1px solid var(--chapchoo-color-border);
+}
+
+.thread {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  gap: 16px;
+  padding: 20px 0;
+}
+
+.message {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.message[data-role="user"] {
+  align-self: end;
+  width: fit-content;
+  max-width: 85%;
+  padding: 8px 12px;
+  background: var(--chapchoo-color-accentSoft);
+  border-radius: var(--mantine-radius-md);
+}
+
+.messageBody {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.approval {
+  align-self: stretch;
+}
+
+.composer {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0 0;
+  background: var(--chapchoo-color-canvas);
+}
+
+.composer button {
+  min-height: 40px;
+}
+
+@media (max-width: 900px) {
+  .shell { grid-template-columns: 224px minmax(0, 1fr); }
+  .switcher { display: none; }
+  .sidebar { padding-block-start: 44px; }
+}
+
+@media (max-width: 760px) {
+  .shell { grid-template-columns: 168px minmax(0, 1fr); }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .main { padding-inline: 16px; }
+  .sidebar { padding-inline: 12px; }
+}

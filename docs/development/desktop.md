@@ -1,6 +1,6 @@
 # Desktop (macOS)
 
-`@chapchoo/desktop` builds the React greeting using the [shared UI](../../typescript/packages/ui).
+`@chapchoo/desktop` builds the Standalone React app using the [shared UI](../../typescript/packages/ui).
 The [Tauri host](../../rust/apps/desktop) uses the pinned Rust toolchain and its own
 lockfile. On Apple Silicon macOS with the Xcode Command Line Tools, run from the
 repository root:
@@ -10,17 +10,29 @@ pnpm install --frozen-lockfile
 pnpm --filter @chapchoo/desktop run tauri dev
 ```
 
-The development command starts the loopback Vite server and opens the native
-window. The content extends beneath the native window controls. Drag the
-top of the canvas to move the window. The packaged app embeds its
-production frontend.
+Tauri builds the shared workspace packages through Turbo before running Vite
+for development or packaging. The development command starts the loopback Vite
+server and opens the native window. The content extends beneath the native
+window controls. Drag the top of the canvas to move the window. The packaged
+app embeds its production frontend.
+
+Open **New Agent** to select or connect Codex and save an Agent on this Mac.
+The app prepares an Agent workspace and downloads the managed Codex release
+on the first execution. **Settings** can switch future executions to a
+compatible local Codex CLI.
 
 ```sh
 pnpm exec turbo run format:check lint typecheck --filter=@chapchoo/desktop
 pnpm --filter @chapchoo/desktop exec playwright install chromium
 bash scripts/package-desktop-macos.sh /tmp/chapchoo-desktop
 pnpm --filter @chapchoo/desktop test
+bash scripts/check-standalone-macos.sh --managed
 ```
+
+The native check exercises two Agents and a real Codex binary against a
+disposable Responses fixture. Use `--local` with a compatible Codex on
+`PATH` to test the installed source. The production preview exercises the
+WebView presentation with a fixture for the Tauri command boundary.
 
 The packaging command writes `chapchoo-macos-arm64.zip` and its SHA-256 file.
 Extract the ZIP and open `Chapchoo.app` locally. The bundle declares macOS 14

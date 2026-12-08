@@ -129,8 +129,8 @@ pub(super) fn run() -> tauri::Result<()> {
             commands::desktop_conversation,
             commands::desktop_read_message,
             commands::desktop_send,
-            commands::desktop_input_status,
             commands::desktop_retry,
+            commands::desktop_resume,
             commands::desktop_answer,
         ])
         .build(tauri::generate_context!())?;

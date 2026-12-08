@@ -1,16 +1,16 @@
-use super::{DesktopError, DesktopResult, DesktopState, now, prepare_workspace};
+use super::{DesktopError, DesktopResult, DesktopState, Host, now, prepare_workspace};
 use chapchoo_crypto::ExternalSecret;
 use chapchoo_domain::{ConversationSource, ConversationTarget, ConversationText, SnapshotId};
 use chapchoo_persistence::{
     AcceptConversationInput, AgentProfileImage, AgentSummary, AuthenticationAcceptedResult,
     AuthenticationKind, AuthenticationScope, AuthenticationSummary, ConversationAnswer,
     ConversationDeliveryTarget, ConversationForeground, ConversationInputDelivery,
-    ConversationInputOutcome, ConversationInputPreparation, ConversationMessageRead,
-    ConversationMessageRole, ConversationMessageScope, ConversationMessageWindow,
-    ConversationPreparationFailure, ConversationPreparationOutcome, ConversationPreparationState,
-    ConversationRequestKind, CreateAgentProfile, CreateLocalAgent, DeviceAuthenticationState,
-    LocalAgentSave, RegisterApiKey, RetryConversationInput, StandaloneCodexSource,
-    StartDeviceAuthentication,
+    ConversationInputOutcome, ConversationInputPreparation, ConversationInputScope,
+    ConversationMessageRead, ConversationMessageRole, ConversationMessageScope,
+    ConversationMessageWindow, ConversationPreparationFailure, ConversationPreparationOutcome,
+    ConversationPreparationState, ConversationRequestKind, CreateAgentProfile, CreateLocalAgent,
+    DeviceAuthenticationState, LocalAgentSave, RegisterApiKey, RetryConversationInput,
+    StandaloneCodexSource, StartDeviceAuthentication,
 };
 use chapchoo_service::{AcceptanceTime, AuthenticationProgress, ConversationAnswerDraft};
 use serde::{Deserialize, Serialize};
@@ -380,7 +380,6 @@ pub(super) struct MessageReceipt {
     id: String,
     role: &'static str,
     order: i64,
-    bytes: i64,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -389,7 +388,8 @@ pub(super) struct DesktopConversation {
     source: &'static str,
     snapshot: Option<String>,
     messages: Vec<MessageReceipt>,
-    through: i64,
+    pending_input: Option<PendingInput>,
+    completed_input: bool,
     activity: Option<&'static str>,
     approvals: Vec<Approval>,
 }
@@ -409,11 +409,21 @@ struct ApprovalChoice {
     label: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingInput {
+    id: String,
+    conversation_id: String,
+    request_id: String,
+    status: InputStatus,
+}
+
 #[tauri::command]
 pub(super) async fn desktop_conversation(
     state: State<'_, DesktopState>,
     agent_id: String,
     before: Option<i64>,
+    request_id: Option<String>,
 ) -> DesktopResult<Option<DesktopConversation>> {
     let host = state.host().await?;
     let Some(conversation) = host
@@ -490,6 +500,66 @@ pub(super) async fn desktop_conversation(
             });
         }
     }
+    let mut pending_input = None;
+    if before.is_none() {
+        let input_target = conversation
+            .source
+            .snapshot()
+            .map_or(ConversationTarget::NotStarted, |snapshot| {
+                ConversationTarget::Snapshot(snapshot.clone())
+            });
+        let retained = host
+            .store
+            .conversation_inputs(
+                &host.owner,
+                &ConversationInputScope {
+                    agent_id: &agent_id,
+                    conversation_id: &conversation.id,
+                    target: &input_target,
+                },
+                None,
+                1,
+                now()?,
+            )
+            .await;
+        match retained {
+            Ok(retained) => {
+                if let Some(input) = retained.into_iter().next()
+                    && let Some(status) = input_status(
+                        &host,
+                        &agent_id,
+                        &conversation.id,
+                        &input.reference.request_id,
+                        &input.reference.id,
+                    )
+                    .await?
+                    && status.delivery != "delivered"
+                {
+                    pending_input = Some(PendingInput {
+                        id: input.reference.id,
+                        conversation_id: conversation.id.clone(),
+                        request_id: input.reference.request_id,
+                        status,
+                    });
+                }
+            }
+            Err(chapchoo_persistence::StoreError::Conflict) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let completed_input = if let Some(request_id) = request_id {
+        host.store
+            .local_conversation_input_completed(
+                &host.owner,
+                &agent_id,
+                &conversation.id,
+                &request_id,
+                now()?,
+            )
+            .await?
+    } else {
+        false
+    };
     Ok(Some(DesktopConversation {
         id: conversation.id,
         snapshot: conversation
@@ -511,10 +581,10 @@ pub(super) async fn desktop_conversation(
                     ConversationMessageRole::Agent => "agent",
                 },
                 order: record.receipt.receipt_order,
-                bytes: record.bytes,
             })
             .collect(),
-        through: messages.through,
+        pending_input,
+        completed_input,
         activity,
         approvals,
     }))
@@ -651,36 +721,39 @@ pub(super) async fn desktop_retry(
 pub(super) struct InputStatus {
     delivery: &'static str,
     preparation_failure: Option<&'static str>,
+    needs_execution: bool,
 }
 
-#[tauri::command]
-pub(super) async fn desktop_input_status(
-    state: State<'_, DesktopState>,
-    agent_id: String,
-    conversation_id: String,
-    request_id: String,
+async fn input_status(
+    host: &Host,
+    agent_id: &str,
+    conversation_id: &str,
+    request_id: &str,
+    input_id: &str,
 ) -> DesktopResult<Option<InputStatus>> {
-    let host = state.host().await?;
     let Some(status) = host
         .input
         .input(
             &host.owner,
-            &agent_id,
-            &conversation_id,
-            &request_id,
+            agent_id,
+            conversation_id,
+            request_id,
             AcceptanceTime::System,
         )
         .await?
     else {
         return Ok(None);
     };
+    if status.acceptance.id != input_id {
+        return Ok(None);
+    }
     let preparation = host
         .store
         .conversation_input_preparation(
             &host.owner,
             &ConversationInputPreparation {
-                agent_id: &agent_id,
-                conversation_id: &conversation_id,
+                agent_id,
+                conversation_id,
                 operation_id: &status.acceptance.id,
             },
             now()?,
@@ -710,7 +783,36 @@ pub(super) async fn desktop_input_status(
     Ok(Some(InputStatus {
         delivery,
         preparation_failure,
+        needs_execution: delivery == "queued" && !host.has_execution(agent_id).await,
     }))
+}
+
+#[tauri::command]
+pub(super) async fn desktop_resume(
+    state: State<'_, DesktopState>,
+    agent_id: String,
+    conversation_id: String,
+    request_id: String,
+    input_id: String,
+) -> DesktopResult<()> {
+    let host = state.host().await?;
+    resume_input(&host, &agent_id, &conversation_id, &request_id, &input_id).await
+}
+
+pub(super) async fn resume_input(
+    host: &Host,
+    agent_id: &str,
+    conversation_id: &str,
+    request_id: &str,
+    input_id: &str,
+) -> DesktopResult<()> {
+    let status = input_status(host, agent_id, conversation_id, request_id, input_id)
+        .await?
+        .ok_or(DesktopError::NotFound)?;
+    if status.delivery != "queued" {
+        return Err(DesktopError::Conflict);
+    }
+    host.ensure_execution(agent_id).await
 }
 
 #[derive(Deserialize)]
