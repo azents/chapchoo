@@ -81,7 +81,8 @@ Workflow configuration is not an executed success; actual exact-head CI results
 must be reported separately.
 
 Required macOS CI runs formatting, Clippy and Rustdoc alongside native Rust
-and Codex tests. The separate packaging workflow runs on manual dispatch or
+and Codex tests. The frontend owner runs the desktop Vite build and browser
+smoke tests on each PR. The separate packaging workflow runs on manual dispatch or
 when a repository writer requests `/package-macos` on an open PR. It builds an Apple
 Silicon application with bundled frontend assets and an ad hoc signature.
 It checks the ZIP checksum, extracted

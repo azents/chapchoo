@@ -51,6 +51,7 @@ class CiStructureTests(unittest.TestCase):
             "pnpm --filter @chapchoo/web-core test:browser",
             "pnpm --filter @chapchoo/web test:components",
             "pnpm --filter @chapchoo/admin-web test:components",
+            "pnpm --filter @chapchoo/desktop test",
         ]:
             self.assertIn(command, workflow)
         rust_job = workflow.split("  rust:", 1)[1].split("  repository-checks:", 1)[0]

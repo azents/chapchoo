@@ -249,6 +249,10 @@ jobs:
           pnpm --filter @chapchoo/web-core test:browser
           pnpm --filter @chapchoo/web test:components
           pnpm --filter @chapchoo/admin-web test:components
+      - name: Smoke-test the desktop production frontend
+        run: |
+          pnpm exec turbo run build --filter=@chapchoo/desktop
+          pnpm --filter @chapchoo/desktop test
   validate:
     # Keep the existing aggregate check fail-closed for every split validation job.
     if: always()
