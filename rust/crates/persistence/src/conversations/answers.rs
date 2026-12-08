@@ -395,8 +395,8 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             let values = diesel::sql_query(dialect.query(
-                "SELECT r.responder_token,r.ordinal,r.occurrence_id,r.request_kind,(SELECT a.request_id FROM conversation_answers a WHERE a.conversation_id=r.conversation_id AND a.responder_token=r.responder_token) AS answer_request_id FROM conversation_requests r JOIN computers c ON c.id=? AND c.current_execution_id=r.execution_id WHERE r.conversation_id=? AND r.source_snapshot=? AND r.native_session_id=? AND r.is_open=TRUE ORDER BY r.ordinal,r.responder_token LIMIT 33",
-            )).bind::<IdentitySql,_>(owner.computer_id).bind::<IdentitySql,_>(id)
+                "SELECT r.responder_token,r.ordinal,r.occurrence_id,r.request_kind,(SELECT a.request_id FROM conversation_answers a WHERE a.conversation_id=r.conversation_id AND a.responder_token=r.responder_token) AS answer_request_id FROM conversation_requests r JOIN current_connector_executions c ON c.computer_id=? AND (c.local_agent_id IS NULL OR c.local_agent_id=?) AND c.execution_id=r.execution_id WHERE r.conversation_id=? AND r.source_snapshot=? AND r.native_session_id=? AND r.is_open=TRUE ORDER BY r.ordinal,r.responder_token LIMIT 33",
+            )).bind::<IdentitySql,_>(owner.computer_id).bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(id)
                 .bind::<Text,_>(target.snapshot.as_str()).bind::<Text,_>(target.native_session.as_str())
                 .load::<Live>(connection).await?;
             if values.len() > 32 {
@@ -661,7 +661,7 @@ impl Store {
         let agent = EntityId::from_dto(EntityKind::Agent, draft.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, draft.conversation_id)?;
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = owned_agent!(connection, dialect, actor, agent, now);
             let row = conversation!(connection, dialect, id);
             super::delivery::current(&row, agent, draft.target)?;
             if let Some(previous) = answer!(connection, dialect, id, draft.request_id) {
@@ -684,14 +684,13 @@ impl Store {
             }
             // A responder from an old native execution cannot regain authority just
             // because its source and question are still visible in product history.
-            #[derive(diesel::QueryableByName)]
-            struct Execution {
-                #[diesel(sql_type=Nullable<IdentitySql>)]
-                current_execution_id: Option<EntityId>,
-            }
-            let execution=diesel::sql_query(dialect.query("SELECT c.current_execution_id FROM computers c JOIN agents a ON a.computer_id=c.id WHERE a.id=? AND c.desired_state<>'DELETING'"))
-                .bind::<IdentitySql,_>(agent).get_result::<Execution>(connection).await.optional()?.ok_or(StoreError::InvalidTransition)?;
-            if execution.current_execution_id != Some(request.execution_id) {
+            let execution = super::authority::current_agent_execution!(
+                connection,
+                dialect,
+                owner.computer_id,
+                agent
+            );
+            if execution != Some(request.execution_id) {
                 return Err(StoreError::InvalidTransition);
             }
             let operation = EntityId::generate(now)?;
@@ -715,8 +714,13 @@ impl Store {
         let (agent, id, operation) = super::delivery::ids(draft)?;
         operation!(self, |connection, dialect| {
             let owner = owned_agent!(connection, dialect, actor, agent, now);
-            let (route, session_id) =
-                super::delivery::dispatch_route!(connection, dialect, expected, owner.computer_id);
+            let (route, session_id) = super::delivery::dispatch_route!(
+                connection,
+                dialect,
+                expected,
+                owner.computer_id,
+                agent
+            );
             let row = conversation!(connection, dialect, id);
             super::delivery::current(&row, agent, draft.target)?;
             let answer = answer_operation!(connection, dialect, id, operation);

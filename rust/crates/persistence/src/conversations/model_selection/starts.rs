@@ -31,6 +31,12 @@ impl Store {
         let operation = EntityId::from_dto(EntityKind::ConversationOperation, &draft.operation_id)?;
         let connection_id = EntityId::from_dto(EntityKind::Connection, source.connection_id)?;
         operation!(self, |connection, dialect| {
+            let _ = crate::conversations::records::source_conversation!(
+                connection,
+                dialect,
+                source,
+                conversation
+            );
             let route = connector!(connection, dialect, source);
             let binding = applied_binding!(
                 connection,
@@ -134,6 +140,12 @@ impl Store {
             }
         };
         operation!(self, |connection, dialect| {
+            let _ = crate::conversations::records::source_conversation!(
+                connection,
+                dialect,
+                source,
+                conversation
+            );
             let route = connector!(connection, dialect, source);
             let _ = applied_binding!(
                 connection,

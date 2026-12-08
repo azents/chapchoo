@@ -20,6 +20,7 @@ pub(crate) enum Pools {
 pub struct Store {
     pub(crate) pools: Pools,
     pub(crate) cipher: Arc<CredentialCipher>,
+    pub(crate) admission: Arc<()>,
 }
 
 impl fmt::Debug for Store {
@@ -143,6 +144,7 @@ impl Store {
         Ok(Self {
             pools: Pools::Sqlite(pool),
             cipher,
+            admission: Arc::new(()),
         })
     }
 
@@ -162,6 +164,7 @@ impl Store {
         Ok(Self {
             pools: Pools::Postgres(pool),
             cipher,
+            admission: Arc::new(()),
         })
     }
 }
@@ -193,8 +196,10 @@ impl Dialect {
 
     pub(crate) fn user_lock(self) -> &'static str {
         match self {
-            Self::Postgres => "SELECT * FROM users WHERE id=? FOR NO KEY UPDATE",
-            Self::Sqlite => "SELECT * FROM users WHERE id=?",
+            Self::Postgres => {
+                "SELECT * FROM users WHERE id=? AND email_key IS NOT NULL FOR NO KEY UPDATE"
+            }
+            Self::Sqlite => "SELECT * FROM users WHERE id=? AND email_key IS NOT NULL",
         }
     }
 }

@@ -41,6 +41,13 @@ lock. Missing-row insertion is conditional too. A concurrent winner makes the
 other attempt conflict; there is no internal re-read/overwrite loop. A genuinely
 new reconnect is a new admission attempt.
 
+For Cloud, the current binding and route slot belong to the Computer. For
+Standalone, current bindings and route slots belong to each Local Agent on the
+shared Computer. The route binds the active execution's unique Connector session
+and the exact Control connection. Control's stream registry follows those same
+slots. Closing, renewing or replacing one Local route leaves the other Agents'
+slots available.
+
 ```mermaid
 sequenceDiagram
   participant C as Component-facing handler

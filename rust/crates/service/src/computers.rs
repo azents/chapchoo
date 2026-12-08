@@ -351,12 +351,19 @@ impl ComputersService {
     ) -> Result<Option<ResolvedRoute>, ServiceError> {
         Ok(self.store.resolve_connector_route(computer_id).await?)
     }
-    pub async fn running_computer_ids(
+
+    pub async fn resolve_local_connector_route(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<ResolvedRoute>, ServiceError> {
+        Ok(self.store.resolve_local_connector_route(agent_id).await?)
+    }
+    pub async fn connection_startup_targets(
         &self,
         after: Option<&str>,
         limit: u32,
-    ) -> Result<Vec<String>, ServiceError> {
-        Ok(self.store.running_computer_ids(after, limit).await?)
+    ) -> Result<Vec<crate::ConnectionStartupTarget>, ServiceError> {
+        Ok(self.store.connection_startup_targets(after, limit).await?)
     }
 
     pub async fn chat_original(
@@ -425,6 +432,20 @@ impl ComputersService {
         Ok(self
             .store
             .queued_connector_delivery_snapshot(authority, scope, execution, command)
+            .await?)
+    }
+
+    pub async fn verify_queued_local_connector_delivery(
+        &self,
+        authority: &chapchoo_persistence::ConversationInputAuthority,
+        scope: ComputerRequest<'_>,
+        execution: &str,
+        command: &chapchoo_persistence::QueuedConversationCommand<'_>,
+        route: &ResolvedRoute,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .verify_queued_local_connector_delivery(authority, scope, execution, command, route)
             .await?)
     }
 

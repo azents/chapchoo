@@ -1,10 +1,10 @@
 use crate::{
-    Store, StoreError,
+    LocalOwner, Store, StoreError,
     component_keys::{
         ComponentKeyDraft, ComponentKeyPolicy, ComponentKeyResult, KeyRequestRow,
         authenticate_provider, key_matches, recover_key,
     },
-    computer_executions::current_source,
+    computer_executions::{current_source, revoke_execution},
     computers::valid_id,
     directory::{
         ComponentRoute, ConnectionOwner, ConnectionPreparation, ControlRegistration,
@@ -69,6 +69,7 @@ pub struct ConnectorIdentity {
     pub session_id: String,
     pub execution_id: String,
     pub computer_id: String,
+    pub local_agent_id: Option<String>,
     pub expires_at: i64,
 }
 pub struct ConnectorSource<'a> {
@@ -111,6 +112,14 @@ struct ExecutionBinding {
     #[diesel(sql_type=Nullable<BigInt>)]
     retired_at: Option<i64>,
 }
+
+#[derive(diesel::QueryableByName)]
+struct LocalExecution {
+    #[diesel(sql_type=IdentitySql)]
+    computer_id: EntityId,
+    #[diesel(sql_type=Nullable<IdentitySql>)]
+    execution_id: Option<EntityId>,
+}
 #[derive(diesel::QueryableByName)]
 struct SessionRow {
     #[diesel(sql_type=IdentitySql)]
@@ -151,14 +160,27 @@ struct SessionRow {
     provider_id: Option<EntityId>,
     #[diesel(sql_type=Nullable<IdentitySql>)]
     current_execution_id: Option<EntityId>,
+    #[diesel(sql_type=Nullable<IdentitySql>)]
+    local_agent_id: Option<EntityId>,
     #[diesel(sql_type=Text)]
     desired_state: String,
     #[diesel(sql_type=Nullable<BigInt>)]
     retired_at: Option<i64>,
 }
-const SESSION_QUERY: &str = "SELECT s.*,c.id AS computer_id,c.provider_id,c.current_execution_id,c.desired_state,e.retired_at FROM connector_sessions s JOIN computer_executions e ON e.id=s.execution_id JOIN computers c ON c.id=e.computer_id";
+const SESSION_QUERY: &str = "SELECT s.*,c.provider_id,current.execution_id AS current_execution_id,current.local_agent_id,c.desired_state,e.retired_at
+    FROM connector_sessions s
+    JOIN computer_executions e ON e.id=s.execution_id AND e.computer_id=s.computer_id
+    JOIN computers c ON c.id=e.computer_id
+    LEFT JOIN current_connector_executions current ON current.execution_id=e.id AND current.computer_id=c.id";
 
 impl SessionRow {
+    fn route_scope(&self) -> ConnectorRouteScope {
+        match self.local_agent_id {
+            Some(agent) => ConnectorRouteScope::Local(agent),
+            None => ConnectorRouteScope::Cloud(self.computer_id),
+        }
+    }
+
     fn active(&self) -> bool {
         self.revoked_at.is_none()
             && self.retired_at.is_none()
@@ -216,12 +238,38 @@ impl KeyMutation {
     }
 }
 
-fn connector_route_query(dialect: Dialect) -> &'static str {
-    match dialect {
-        Dialect::Postgres => {
-            "SELECT * FROM connector_connections WHERE computer_id=? FOR NO KEY UPDATE"
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConnectorRouteScope {
+    Cloud(EntityId),
+    Local(EntityId),
+}
+
+impl ConnectorRouteScope {
+    fn route_key(self) -> EntityId {
+        match self {
+            Self::Cloud(id) | Self::Local(id) => id,
         }
-        Dialect::Sqlite => "SELECT * FROM connector_connections WHERE computer_id=?",
+    }
+
+    fn route_query(self, dialect: Dialect) -> String {
+        let filter = match self {
+            Self::Cloud(_) => "computer_id=? AND local_agent_id IS NULL",
+            Self::Local(_) => "local_agent_id=?",
+        };
+        let lock = match dialect {
+            Dialect::Postgres => " FOR NO KEY UPDATE",
+            Dialect::Sqlite => "",
+        };
+        dialect.query(&format!(
+            "SELECT * FROM connector_connections WHERE {filter}{lock}"
+        ))
+    }
+
+    fn conflict_key(self) -> &'static str {
+        match self {
+            Self::Cloud(_) => "(computer_id) WHERE local_agent_id IS NULL",
+            Self::Local(_) => "(local_agent_id)",
+        }
     }
 }
 #[derive(diesel::QueryableByName)]
@@ -246,6 +294,72 @@ impl ConnectorRouteRow {
             expires_at: self.expires_at,
         }
     }
+}
+
+macro_rules! issue_bound_session {
+    ($store:expr,$connection:expr,$dialect:expr,$computer:expr,$execution:expr,$draft:expr,$now:expr) => {{
+        let store = $store;
+        let connection = $connection;
+        let dialect = $dialect;
+        let computer_id = $computer;
+        let execution_identity = $execution;
+        let execution_id = execution_identity.to_dto(EntityKind::Execution);
+        let draft = $draft;
+        let now = $now;
+        let fingerprint = payload_fingerprint(
+            "connector-session",
+            &[
+                computer_id.to_dto(EntityKind::Computer).as_bytes(),
+                execution_id.as_bytes(),
+            ],
+        );
+        let q = format!("{SESSION_QUERY} WHERE s.execution_id=?");
+        if let Some(existing) = diesel::sql_query(dialect.query(&q))
+            .bind::<IdentitySql, _>(execution_identity)
+            .get_result::<SessionRow>(connection)
+            .await
+            .optional()?
+        {
+            if !existing.active() {
+                return Err(StoreError::InvalidTransition);
+            }
+            if existing.initial_payload_hash != fingerprint {
+                return Err(StoreError::Integrity);
+            }
+            let key = recover_key(
+                &store.cipher,
+                &format!(
+                    "computer-connector-bootstrap:{}",
+                    existing.id.to_dto(EntityKind::ConnectorSession)
+                ),
+                &existing.initial_hash,
+                existing.initial_nonce.as_deref(),
+                existing.initial_ciphertext.as_deref(),
+            )?;
+            return Ok(ConnectorSessionResult {
+                id: existing.id.to_dto(EntityKind::ConnectorSession),
+                execution_id: existing.execution_id.to_dto(EntityKind::Execution),
+                accepted_request_id: existing.initial_request_id,
+                initial_key: key,
+            });
+        }
+        let assigned = EntityId::generate(now)?;
+        let canonical = assigned.to_dto(EntityKind::ConnectorSession);
+        let protected = store.cipher.protect_latest(
+            &format!("computer-connector-bootstrap:{canonical}"),
+            &draft.initial_key,
+        )?;
+        let digest = draft.initial_key.digest();
+        diesel::sql_query(dialect.query("INSERT INTO connector_sessions(id,computer_id,execution_id,initial_request_id,initial_payload_hash,initial_hash,initial_nonce,initial_ciphertext,created_at) VALUES(?,?,?,?,?,?,?,?,?)"))
+            .bind::<IdentitySql,_>(assigned).bind::<IdentitySql,_>(computer_id).bind::<IdentitySql,_>(execution_identity).bind::<Text,_>(&draft.request_id).bind::<Binary,_>(fingerprint.as_slice()).bind::<Binary,_>(digest.as_bytes().as_slice())
+            .bind::<Binary,_>(protected.nonce().as_slice()).bind::<Binary,_>(protected.ciphertext()).bind::<BigInt,_>(now).execute(connection).await?;
+        Ok(ConnectorSessionResult {
+            id: canonical,
+            execution_id,
+            accepted_request_id: draft.request_id.clone(),
+            initial_key: BearerSecret::parse(draft.initial_key.expose().to_owned())?,
+        })
+    }};
 }
 
 impl Store {
@@ -291,8 +405,8 @@ impl Store {
         operation!(self, |connection, dialect| {
             let session = lock_session!(connection, dialect, source.session_id, None);
             session.operational(source.credential, database_now!(connection, dialect))?;
-            let row = diesel::sql_query(dialect.query(connector_route_query(dialect)))
-                .bind::<IdentitySql, _>(session.computer_id)
+            let row = diesel::sql_query(session.route_scope().route_query(dialect))
+                .bind::<IdentitySql, _>(session.route_scope().route_key())
                 .get_result::<ConnectorRouteRow>(connection)
                 .await
                 .optional()?
@@ -365,6 +479,9 @@ impl Store {
                 session_id: session.id.to_dto(EntityKind::ConnectorSession),
                 execution_id: session.execution_id.to_dto(EntityKind::Execution),
                 computer_id: session.computer_id.to_dto(EntityKind::Computer),
+                local_agent_id: session
+                    .local_agent_id
+                    .map(|id| id.to_dto(EntityKind::Agent)),
                 expires_at: session.expires_at.ok_or(StoreError::Integrity)?,
             })
         })
@@ -383,8 +500,8 @@ impl Store {
         operation!(self, |connection, dialect| {
             let session = lock_session!(connection, dialect, session_id, None);
             session.operational(key, database_now!(connection, dialect))?;
-            let route = diesel::sql_query(dialect.query(connector_route_query(dialect)))
-                .bind::<IdentitySql, _>(session.computer_id)
+            let route = diesel::sql_query(session.route_scope().route_query(dialect))
+                .bind::<IdentitySql, _>(session.route_scope().route_key())
                 .get_result::<crate::directory::ComponentRouteRow>(connection)
                 .await
                 .map(ComponentRoute::from)
@@ -422,8 +539,8 @@ impl Store {
         operation!(self, |connection, dialect| {
             let session = lock_session!(connection, dialect, session_id, None);
             session.operational(key, database_now!(connection, dialect))?;
-            let route = diesel::sql_query(dialect.query(connector_route_query(dialect)))
-                .bind::<IdentitySql, _>(session.computer_id)
+            let route = diesel::sql_query(session.route_scope().route_query(dialect))
+                .bind::<IdentitySql, _>(session.route_scope().route_key())
                 .get_result::<crate::directory::ComponentRouteRow>(connection)
                 .await
                 .map(ComponentRoute::from)
@@ -435,8 +552,30 @@ impl Store {
             let now = database_now!(connection, dialect);
             session.operational(key, now)?;
             let expiry = policy.expiry(now, true)?;
-            diesel::sql_query(dialect.query("INSERT INTO connector_connections(computer_id,session_id,control_id,connection_id,credential_hash,expires_at) VALUES(?,?,?,?,?,?) ON CONFLICT(computer_id) DO UPDATE SET session_id=excluded.session_id,control_id=excluded.control_id,connection_id=excluded.connection_id,credential_hash=excluded.credential_hash,expires_at=excluded.expires_at"))
-                .bind::<IdentitySql,_>(session.computer_id).bind::<IdentitySql,_>(session.id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::ControlInstance, &owner.control_id)?).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Connection, &owner.connection_id)?).bind::<Binary,_>(key.as_bytes().as_slice()).bind::<BigInt,_>(expiry).execute(connection).await?;
+            let conflict = session.route_scope().conflict_key();
+            let upsert = format!(
+                "INSERT INTO connector_connections(computer_id,session_id,control_id,connection_id,credential_hash,expires_at,local_agent_id)
+                 VALUES(?,?,?,?,?,?,?) ON CONFLICT {conflict} DO UPDATE SET
+                    session_id=excluded.session_id,control_id=excluded.control_id,
+                    connection_id=excluded.connection_id,credential_hash=excluded.credential_hash,
+                    expires_at=excluded.expires_at"
+            );
+            diesel::sql_query(dialect.query(&upsert))
+                .bind::<IdentitySql, _>(session.computer_id)
+                .bind::<IdentitySql, _>(session.id)
+                .bind::<IdentitySql, _>(EntityId::from_dto(
+                    EntityKind::ControlInstance,
+                    &owner.control_id,
+                )?)
+                .bind::<IdentitySql, _>(EntityId::from_dto(
+                    EntityKind::Connection,
+                    &owner.connection_id,
+                )?)
+                .bind::<Binary, _>(key.as_bytes().as_slice())
+                .bind::<BigInt, _>(expiry)
+                .bind::<Nullable<IdentitySql>, _>(session.local_agent_id)
+                .execute(connection)
+                .await?;
             Ok(ComponentRoute {
                 control_id: owner.control_id.clone(),
                 connection_id: owner.connection_id.clone(),
@@ -459,8 +598,8 @@ impl Store {
         operation!(self, |connection, dialect| {
             let session = lock_session!(connection, dialect, session_id, None);
             session.operational(key, database_now!(connection, dialect))?;
-            let row = diesel::sql_query(dialect.query(connector_route_query(dialect)))
-                .bind::<IdentitySql, _>(session.computer_id)
+            let row = diesel::sql_query(session.route_scope().route_query(dialect))
+                .bind::<IdentitySql, _>(session.route_scope().route_key())
                 .get_result::<ConnectorRouteRow>(connection)
                 .await
                 .optional()?
@@ -499,8 +638,8 @@ impl Store {
         operation!(self, |connection, dialect| {
             let session = lock_session!(connection, dialect, session_id, None);
             session.operational(key, database_now!(connection, dialect))?;
-            let row = diesel::sql_query(dialect.query(connector_route_query(dialect)))
-                .bind::<IdentitySql, _>(session.computer_id)
+            let row = diesel::sql_query(session.route_scope().route_query(dialect))
+                .bind::<IdentitySql, _>(session.route_scope().route_key())
                 .get_result::<ConnectorRouteRow>(connection)
                 .await
                 .optional()?;
@@ -524,24 +663,59 @@ impl Store {
         &self,
         computer_id: &str,
     ) -> Result<Option<ResolvedRoute>, StoreError> {
-        if !valid_id(computer_id) {
-            return Err(StoreError::InvalidInput);
-        }
+        self.resolve_connector_scope(ConnectorRouteScope::Cloud(EntityId::from_dto(
+            EntityKind::Computer,
+            computer_id,
+        )?))
+        .await
+    }
+
+    pub async fn resolve_local_connector_route(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<ResolvedRoute>, StoreError> {
+        self.resolve_connector_scope(ConnectorRouteScope::Local(EntityId::from_dto(
+            EntityKind::Agent,
+            agent_id,
+        )?))
+        .await
+    }
+
+    async fn resolve_connector_scope(
+        &self,
+        scope: ConnectorRouteScope,
+    ) -> Result<Option<ResolvedRoute>, StoreError> {
         operation!(self, |connection, dialect| {
+            let computer_id = match scope {
+                ConnectorRouteScope::Cloud(computer) => computer,
+                ConnectorRouteScope::Local(agent) => {
+                    let computer = diesel::sql_query(dialect.query(
+                        "SELECT computer_id AS id FROM local_agent_executions WHERE agent_id=?",
+                    ))
+                    .bind::<IdentitySql, _>(agent)
+                    .get_result::<IdRow>(connection)
+                    .await
+                    .optional()?;
+                    let Some(computer) = computer else {
+                        return Ok(None);
+                    };
+                    computer.id
+                }
+            };
             let lock = match dialect {
                 Dialect::Postgres => "SELECT id FROM computers WHERE id=? FOR NO KEY UPDATE",
                 Dialect::Sqlite => "SELECT id FROM computers WHERE id=?",
             };
             let computer = diesel::sql_query(dialect.query(lock))
-                .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::Computer, computer_id)?)
+                .bind::<IdentitySql, _>(computer_id)
                 .get_result::<IdRow>(connection)
                 .await
                 .optional()?;
             if computer.is_none() {
                 return Ok(None);
             }
-            let route = diesel::sql_query(dialect.query(connector_route_query(dialect)))
-                .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::Computer, computer_id)?)
+            let route = diesel::sql_query(scope.route_query(dialect))
+                .bind::<IdentitySql, _>(scope.route_key())
                 .get_result::<ConnectorRouteRow>(connection)
                 .await
                 .optional()?;
@@ -557,6 +731,9 @@ impl Store {
             let Some(session) = session else {
                 return Ok(None);
             };
+            if session.route_scope() != scope {
+                return Ok(None);
+            }
             let route = route.route();
             let control = diesel::sql_query(dialect.query(control_query(dialect, false)))
                 .bind::<IdentitySql, _>(EntityId::from_dto(
@@ -668,60 +845,119 @@ impl Store {
             if let SessionAuthority::Connection(source) = authority {
                 let _ = current_source!(connection, dialect, source);
             }
-            let fingerprint = payload_fingerprint(
-                "connector-session",
-                &[
-                    binding.computer_id.to_dto(EntityKind::Computer).as_bytes(),
-                    execution_id.as_bytes(),
-                ],
-            );
-            let q = format!("{SESSION_QUERY} WHERE s.execution_id=?");
-            if let Some(existing) = diesel::sql_query(dialect.query(&q))
-                .bind::<IdentitySql, _>(execution_identity)
-                .get_result::<SessionRow>(connection)
-                .await
-                .optional()?
-            {
-                if !existing.active() {
-                    return Err(StoreError::InvalidTransition);
-                }
-                if existing.initial_payload_hash != fingerprint {
-                    return Err(StoreError::Integrity);
-                }
-                let key = recover_key(
-                    &self.cipher,
-                    &format!(
-                        "computer-connector-bootstrap:{}",
-                        existing.id.to_dto(EntityKind::ConnectorSession)
-                    ),
-                    &existing.initial_hash,
-                    existing.initial_nonce.as_deref(),
-                    existing.initial_ciphertext.as_deref(),
-                )?;
-                return Ok(ConnectorSessionResult {
-                    id: existing.id.to_dto(EntityKind::ConnectorSession),
-                    execution_id: existing.execution_id.to_dto(EntityKind::Execution),
-                    accepted_request_id: existing.initial_request_id,
-                    initial_key: key,
-                });
-            }
-            let assigned = EntityId::generate(now)?;
-            let canonical = assigned.to_dto(EntityKind::ConnectorSession);
-            let protected = self.cipher.protect_latest(
-                &format!("computer-connector-bootstrap:{canonical}"),
-                &draft.initial_key,
-            )?;
-            let digest = draft.initial_key.digest();
-            diesel::sql_query(dialect.query("INSERT INTO connector_sessions(id,computer_id,execution_id,initial_request_id,initial_payload_hash,initial_hash,initial_nonce,initial_ciphertext,created_at) VALUES(?,?,?,?,?,?,?,?,?)"))
-                .bind::<IdentitySql,_>(assigned).bind::<IdentitySql,_>(binding.computer_id).bind::<IdentitySql,_>(execution_identity).bind::<Text,_>(&draft.request_id).bind::<Binary,_>(fingerprint.as_slice()).bind::<Binary,_>(digest.as_bytes().as_slice())
-                .bind::<Binary,_>(protected.nonce().as_slice()).bind::<Binary,_>(protected.ciphertext()).bind::<BigInt,_>(now).execute(connection).await?;
-            Ok(ConnectorSessionResult {
-                id: canonical,
-                execution_id: execution_id.into(),
-                accepted_request_id: draft.request_id.clone(),
-                initial_key: BearerSecret::parse(draft.initial_key.expose().to_owned())?,
-            })
+            issue_bound_session!(
+                self,
+                connection,
+                dialect,
+                binding.computer_id,
+                execution_identity,
+                draft,
+                now
+            )
         })
+    }
+
+    /// Reserve the current execution and issue its initial session atomically.
+    /// Standalone uses one durable Computer and a separate binding per Agent.
+    pub async fn reserve_local_execution(
+        &self,
+        owner: &LocalOwner,
+        agent_id: &str,
+        draft: &ConnectorSessionDraft,
+        now: i64,
+    ) -> Result<ConnectorSessionResult, StoreError> {
+        if !valid_id(&draft.request_id) {
+            return Err(StoreError::InvalidInput);
+        }
+        let owner_id = self.local_owner_identity(owner)?;
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let mut lease = self
+            .local_pool(owner)?
+            .get()
+            .await
+            .map_err(StoreError::pool)?;
+        lease.immediate_transaction::<_, StoreError, _>(async |connection| {
+            let target = diesel::sql_query(
+                "SELECT a.computer_id,l.execution_id FROM agents a
+                 JOIN standalone_installations installation
+                   ON installation.user_id=a.owner_user_id AND installation.computer_id=a.computer_id
+                 JOIN standalone_agent_workspaces w ON w.agent_id=a.id AND w.state='READY'
+                 JOIN agent_authentication_selections selection ON selection.agent_id=a.id
+                 JOIN external_authentications auth ON auth.id=selection.authentication_id AND auth.owner_user_id=a.owner_user_id
+                 LEFT JOIN local_agent_executions l ON l.agent_id=a.id
+                 WHERE a.id=? AND a.owner_user_id=? AND a.computer_kind='LOCAL'",
+            )
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(owner_id)
+            .get_result::<LocalExecution>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+            let execution = if let Some(existing) = target.execution_id {
+                existing
+            } else {
+                let execution = EntityId::generate(now)?;
+                diesel::sql_query(
+                    "INSERT INTO computer_executions(id,computer_id,initial_allocation,created_at)
+                     VALUES(?,?,FALSE,?)",
+                )
+                .bind::<IdentitySql, _>(execution)
+                .bind::<IdentitySql, _>(target.computer_id)
+                .bind::<BigInt, _>(now)
+                .execute(connection)
+                .await?;
+                diesel::sql_query(
+                    "INSERT INTO local_agent_executions(agent_id,computer_id,execution_id) VALUES(?,?,?)",
+                )
+                .bind::<IdentitySql, _>(agent)
+                .bind::<IdentitySql, _>(target.computer_id)
+                .bind::<IdentitySql, _>(execution)
+                .execute(connection)
+                .await?;
+                execution
+            };
+            issue_bound_session!(self, connection, Dialect::Sqlite, target.computer_id, execution, draft, now)
+        }).await
+    }
+
+    /// Called by the installation owner after the physical execution is proven retired.
+    pub async fn complete_local_execution_retirement(
+        &self,
+        owner: &LocalOwner,
+        agent_id: &str,
+        execution_id: &str,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let owner_id = self.local_owner_identity(owner)?;
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let execution = EntityId::from_dto(EntityKind::Execution, execution_id)?;
+        let mut lease = self
+            .local_pool(owner)?
+            .get()
+            .await
+            .map_err(StoreError::pool)?;
+        lease.immediate_transaction::<_, StoreError, _>(async |connection| {
+            let removed = diesel::sql_query(
+                "DELETE FROM local_agent_executions WHERE agent_id=? AND execution_id=? AND EXISTS (
+                   SELECT 1 FROM agents a JOIN standalone_installations installation
+                     ON installation.user_id=a.owner_user_id AND installation.computer_id=a.computer_id
+                   WHERE a.id=local_agent_executions.agent_id AND a.owner_user_id=?
+                 )",
+            )
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(execution)
+            .bind::<IdentitySql, _>(owner_id)
+            .execute(connection)
+            .await?;
+            if removed == 0 { return Ok(false); }
+            diesel::sql_query("UPDATE computer_executions SET retired_at=? WHERE id=?")
+                .bind::<BigInt, _>(now)
+                .bind::<IdentitySql, _>(execution)
+                .execute(connection)
+                .await?;
+            revoke_execution!(connection, Dialect::Sqlite, execution_id, now);
+            Ok(true)
+        }).await
     }
 
     pub async fn exchange_connector_key(
@@ -885,6 +1121,9 @@ impl Store {
                 session_id: current.id.to_dto(EntityKind::ConnectorSession),
                 execution_id: current.execution_id.to_dto(EntityKind::Execution),
                 computer_id: current.computer_id.to_dto(EntityKind::Computer),
+                local_agent_id: current
+                    .local_agent_id
+                    .map(|id| id.to_dto(EntityKind::Agent)),
                 expires_at: current.expires_at.ok_or(StoreError::Integrity)?,
             })
         })

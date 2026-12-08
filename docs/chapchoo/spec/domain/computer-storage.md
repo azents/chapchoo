@@ -104,7 +104,7 @@ erDiagram
   Reconnection/key change does not
   allocate a different identity. There is no web enablement flag.
 - `computers`: owning User FK, kind/provider, durable desired state and only the
-  current lifecycle Request ID/fingerprint/action/phase. Current execution points
+  current lifecycle Request ID/fingerprint/action/phase. The Cloud current execution points
   to an execution belonging to that same Computer through a deferred composite FK.
   Dispatch time, old execution identity, current power/storage evidence and
   terminal cleanup timestamps are separate facts, not a stored UI state machine.
@@ -113,6 +113,12 @@ erDiagram
   residual Computer's current deletion Request ID.
   Power/storage evidence keeps its source connection and applicable execution
   identity without a live-directory FK: historical evidence is not authority.
+- `local_agent_executions`: one current execution per Standalone Agent, with
+  composite matching Agent, Local Computer and execution references. The shared
+  current execution view supplies the exact binding for both Computer kinds.
+- `standalone_agent_workspaces`: the workspace intent is accepted in the same
+  transaction as the Agent, initial authentication selection and creation receipt.
+  Ready workspace state admits the Agent to the local list and execution path.
 - `agents`: owner and Computer-kind composite FK must match the Computer. A stored
   generated cloud-only Computer key is unique: cloud dedication is 1:1; LOCAL
   associations do not acquire that uniqueness restriction. Every Agent also has
@@ -165,7 +171,8 @@ erDiagram
   `provider_connections` and `connector_connections` hold current Control and
   opaque connection identity, credential digest and expiry. Logical component
   FKs cascade on removal; Control FK prevents deleting a referenced registration.
-  Connector route has a unique session and composite session/Computer FK, so the
+  Each Cloud Computer and each Local Agent has a distinct current route slot.
+  A Connector route has a unique session and composite session/Computer FK, so the
   route cannot belong to a different Computer or share one session across
   Computers. Session deletion cascades that route.
 

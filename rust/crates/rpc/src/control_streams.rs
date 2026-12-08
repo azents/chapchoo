@@ -60,7 +60,17 @@ fn url_policy(value: &str) -> bool {
 #[derive(Debug)]
 enum Target {
     Provider(String),
-    Connector { computer: String, execution: String },
+    Connector {
+        scope: ConnectorScope,
+        execution: String,
+        computer: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ConnectorScope {
+    Cloud(String),
+    Local(String),
 }
 struct Connection {
     target: Target,
@@ -100,7 +110,7 @@ impl Drop for AbortWorker {
 #[derive(Default)]
 struct Entries {
     providers: HashMap<String, Arc<Connection>>,
-    connectors: HashMap<String, Arc<Connection>>,
+    connectors: HashMap<ConnectorScope, Arc<Connection>>,
 }
 struct Inner {
     service: Arc<ComputersService>,
@@ -168,8 +178,8 @@ impl Inner {
             .map_err(|_| Status::unavailable("Control registry is unavailable"))?;
         let replaced = match &entry.target {
             Target::Provider(id) => entries.providers.insert(id.clone(), entry.clone()),
-            Target::Connector { computer, .. } => {
-                entries.connectors.insert(computer.clone(), entry.clone())
+            Target::Connector { scope, .. } => {
+                entries.connectors.insert(scope.clone(), entry.clone())
             }
         };
         if let Some(old) = replaced {
@@ -181,19 +191,15 @@ impl Inner {
         let Ok(mut entries) = self.entries.lock() else {
             return;
         };
-        let map = match &entry.target {
-            Target::Provider(_) => &mut entries.providers,
-            Target::Connector { .. } => &mut entries.connectors,
-        };
-        let id = match &entry.target {
-            Target::Provider(id) => id,
-            Target::Connector { computer, .. } => computer,
-        };
-        if map
-            .get(id)
-            .is_some_and(|current| current.prepared.owner() == entry.prepared.owner())
-        {
-            map.remove(id);
+        let owns = |current: &Arc<Connection>| current.prepared.owner() == entry.prepared.owner();
+        match &entry.target {
+            Target::Provider(id) if entries.providers.get(id).is_some_and(owns) => {
+                entries.providers.remove(id);
+            }
+            Target::Connector { scope, .. } if entries.connectors.get(scope).is_some_and(owns) => {
+                entries.connectors.remove(scope);
+            }
+            _ => {}
         }
     }
     fn spawn(
@@ -651,6 +657,38 @@ impl ComponentConnectionServices {
         command: wire::ConnectorCommand,
         deadline: Instant,
     ) -> Result<wire::ConnectorInvocationResult, Status> {
+        self.invoke_scoped_connector(
+            ConnectorScope::Cloud(computer_id.to_owned()),
+            owner,
+            command,
+            deadline,
+        )
+        .await
+    }
+
+    pub async fn invoke_local_connector(
+        &self,
+        agent_id: &str,
+        owner: &wire::ExpectedOwner,
+        command: wire::ConnectorCommand,
+        deadline: Instant,
+    ) -> Result<wire::ConnectorInvocationResult, Status> {
+        self.invoke_scoped_connector(
+            ConnectorScope::Local(agent_id.to_owned()),
+            owner,
+            command,
+            deadline,
+        )
+        .await
+    }
+
+    async fn invoke_scoped_connector(
+        &self,
+        scope: ConnectorScope,
+        owner: &wire::ExpectedOwner,
+        command: wire::ConnectorCommand,
+        deadline: Instant,
+    ) -> Result<wire::ConnectorInvocationResult, Status> {
         let deadline = deadline.min(Instant::now() + RESPONSE_BUDGET);
         if self.inner.admit().is_err() {
             return Ok(wire::ConnectorInvocationResult {
@@ -658,10 +696,19 @@ impl ComponentConnectionServices {
                 result: None,
             });
         }
-        let route = match tokio::time::timeout_at(
-            deadline,
-            self.inner.service.resolve_connector_route(computer_id),
-        )
+        let route = match tokio::time::timeout_at(deadline, async {
+            match &scope {
+                ConnectorScope::Cloud(computer) => {
+                    self.inner.service.resolve_connector_route(computer).await
+                }
+                ConnectorScope::Local(agent) => {
+                    self.inner
+                        .service
+                        .resolve_local_connector_route(agent)
+                        .await
+                }
+            }
+        })
         .await
         {
             Ok(Ok(Some(route))) => route,
@@ -687,7 +734,7 @@ impl ComponentConnectionServices {
             .lock()
             .map_err(|_| Status::unavailable("Control registry is unavailable"))?
             .connectors
-            .get(computer_id)
+            .get(&scope)
             .cloned();
         let Some(entry) = entry.filter(|entry| {
             entry.prepared.owner().connection_id == owner.connection_id && !entry.calls.is_closed()
@@ -697,6 +744,19 @@ impl ComponentConnectionServices {
                 result: None,
             });
         };
+        if let Target::Connector {
+            scope: ConnectorScope::Local(_),
+            execution,
+            computer,
+        } = &entry.target
+            && !command.computer.as_ref().is_some_and(|context| {
+                context.execution_id == *execution && context.computer_id == *computer
+            })
+        {
+            return Err(Status::permission_denied(
+                "Local Connector execution does not match",
+            ));
+        }
         if !matches!(
             tokio::time::timeout_at(deadline, self.inner.verify(&entry)).await,
             Ok(Ok(()))
@@ -936,8 +996,12 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
         .map_err(call_status)?;
         let entry = Arc::new(Connection {
             target: Target::Connector {
-                computer: identity.computer_id,
+                scope: match identity.local_agent_id {
+                    Some(agent) => ConnectorScope::Local(agent),
+                    None => ConnectorScope::Cloud(identity.computer_id.clone()),
+                },
                 execution: identity.execution_id,
+                computer: identity.computer_id,
             },
             mount_sample_recorded: AtomicBool::new(false),
             policy: None,

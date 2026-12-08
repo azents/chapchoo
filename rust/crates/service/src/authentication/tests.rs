@@ -540,7 +540,7 @@ async fn retained_exchange_without_process_owner_reports_uncertainty_and_never_r
         assert!(matches!(
             state(
                 service
-                    .current(&fixture.actor, stale, AcceptanceTime::Fixed(2001))
+                    .current((&fixture.actor).into(), stale, AcceptanceTime::Fixed(2001))
                     .await?
             )
             .state,

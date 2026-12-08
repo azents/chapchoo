@@ -17,6 +17,11 @@ allocate another session or invalidate operational keys. Revoked bindings cannot
 be silently replaced. Bootstrap and operational recovery use distinct domain-
 qualified encryption contexts, separate from Provider/account sessions.
 
+Standalone uses the same session exchange and refresh. The native installation
+authority reserves the execution on an owned Agent with a ready workspace and
+issues the initial session in the same transaction. The current execution is
+selected by that Agent. Qualified retirement withdraws its session and route.
+
 Bootstrap exchange authenticates the reusable initial key and current execution.
 A genuinely new exchange clears all previous operational-key authority and its
 route immediately. Exact still-current request retry only recovers its original

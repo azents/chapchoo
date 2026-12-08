@@ -3,7 +3,8 @@ use crate::PeerDelivery;
 use chapchoo_domain::HarnessSupply;
 use chapchoo_protocol::{control, conversations as wire};
 use chapchoo_service::{
-    ComputersService, ConnectionStartupAdmission, ConnectionStartupContext, ConversationService,
+    ComputersService, ConnectionStartupAdmission, ConnectionStartupContext,
+    ConnectionStartupTarget, ConversationService,
 };
 use std::{
     collections::HashMap,
@@ -51,7 +52,7 @@ pub async fn reconcile_connection_startups(
                 if !admission.load(Ordering::Acquire) || stopped(&stop) || inflight.len() >= PAGE {
                     continue;
                 }
-                let page = match computers.running_computer_ids(after.as_deref(), PAGE_LIMIT).await {
+                let page = match computers.connection_startup_targets(after.as_deref(), PAGE_LIMIT).await {
                     Ok(page) => page,
                     Err(error) => {
                         tracing::warn!(error = ?error, "Connection startup page failed");
@@ -59,15 +60,15 @@ pub async fn reconcile_connection_startups(
                     }
                 };
                 let wrapped = page.len() < PAGE;
-                after = if wrapped { None } else { page.last().cloned() };
+                after = if wrapped { None } else { page.last().map(|target| target.execution_id.clone()) };
                 let now = Instant::now();
                 next_attempt.retain(|_, until| *until > now);
-                for computer_id in page {
+                for target in page {
                     if stopped(&stop) || inflight.len() >= PAGE {
                         break;
                     }
-                    if next_attempt.get(&computer_id).is_some_and(|until| *until > now)
-                        || inflight.values().any(|existing| existing == &computer_id)
+                    if next_attempt.get(&target.execution_id).is_some_and(|until| *until > now)
+                        || inflight.values().any(|existing| existing == &target.execution_id)
                     {
                         continue;
                     }
@@ -75,11 +76,11 @@ pub async fn reconcile_connection_startups(
                     let conversation = conversation.clone();
                     let delivery = delivery.clone();
                     let task_stop = stop.clone();
-                    let id = computer_id.clone();
+                    let execution = target.execution_id.clone();
                     let handle = tasks.spawn(async move {
-                        dispatch_computer(&computers, &conversation, &delivery, &task_stop, &id).await
+                        dispatch_target(&computers, &conversation, &delivery, &task_stop, &target).await
                     });
-                    inflight.insert(handle.id(), computer_id);
+                    inflight.insert(handle.id(), execution);
                 }
             }
             finished = tasks.join_next_with_id(), if !tasks.is_empty() => {
@@ -106,10 +107,10 @@ fn record_finish(
     };
     match finished {
         Ok((id, pace)) => {
-            if let Some(computer_id) = inflight.remove(&id)
+            if let Some(execution) = inflight.remove(&id)
                 && pace == Pace::Later
             {
-                next_attempt.insert(computer_id, Instant::now() + DISPATCH_BACKOFF);
+                next_attempt.insert(execution, Instant::now() + DISPATCH_BACKOFF);
             }
         }
         Err(error) => {
@@ -147,17 +148,22 @@ fn setup_pace(
     }
 }
 
-async fn dispatch_computer(
+async fn dispatch_target(
     computers: &ComputersService,
     conversation: &ConversationService,
     delivery: &PeerDelivery,
     stop: &watch::Receiver<bool>,
-    computer_id: &str,
+    target: &ConnectionStartupTarget,
 ) -> Pace {
     if stopped(stop) {
         return Pace::Soon;
     }
-    let route = match computers.resolve_connector_route(computer_id).await {
+    let computer_id = &target.computer_id;
+    let resolved = match &target.local_agent_id {
+        Some(agent) => computers.resolve_local_connector_route(agent).await,
+        None => computers.resolve_connector_route(computer_id).await,
+    };
+    let route = match resolved {
         Ok(Some(route)) => route,
         Ok(None) => return Pace::Soon,
         Err(error) => {
@@ -169,7 +175,7 @@ async fn dispatch_computer(
         return Pace::Soon;
     }
     let admissions = match conversation
-        .admit_connection_startup(computer_id, &route)
+        .admit_connection_startup(computer_id, &route, &target.execution_id)
         .await
     {
         Ok(admissions) => admissions,
@@ -308,44 +314,53 @@ async fn dispatch_computer(
             request_id: computer_request_id.clone(),
             execution_id,
         };
-        let invocation = control::ConnectorInvocation {
-            computer_id: computer_id.to_owned(),
-            owner: None,
-            authority: Some(control::PeerAuthority {
-                context: Some(control::peer_authority::Context::Reconciliation(
-                    control::ReconciliationAuthority {
-                        computer: Some(computer.clone()),
-                        owner: Some(control::ExpectedOwner {
-                            instance_id: route.component.control_id.clone(),
-                            connection_id: route.component.connection_id.clone(),
-                        }),
-                    },
-                )),
+        let command = control::ConnectorCommand {
+            identity: Some(control::CallIdentity {
+                request_id: computer_request_id,
+                call_id,
+                connection_id: String::new(),
             }),
-            command: Some(control::ConnectorCommand {
-                identity: Some(control::CallIdentity {
-                    request_id: computer_request_id,
-                    call_id,
-                    connection_id: String::new(),
-                }),
-                computer: Some(computer),
-                remaining_ms: 10_000,
-                operation: Some(control::connector_command::Operation::Setup(
-                    wire::SetupCommand {
-                        agent_id,
-                        conversation_id,
-                        operation_id,
-                        supply: Some(wire_supply(requested_supply)),
-                        context: Some(setup_context),
-                    },
-                )),
-            }),
+            computer: Some(computer.clone()),
+            remaining_ms: 10_000,
+            operation: Some(control::connector_command::Operation::Setup(
+                wire::SetupCommand {
+                    agent_id,
+                    conversation_id,
+                    operation_id,
+                    supply: Some(wire_supply(requested_supply)),
+                    context: Some(setup_context),
+                },
+            )),
         };
-        // Delivery owns this call until the peer attempt settles. Stopping the
-        // reconciler must not drop it and reconstruct permission from silence.
-        let result = delivery
-            .connector(invocation, Instant::now() + Duration::from_secs(10))
-            .await;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // Delivery owns this call until it settles, including on scheduler shutdown.
+        let result = if let Some(agent) = &target.local_agent_id {
+            delivery
+                .local_connector(agent, &route, command, deadline)
+                .await
+        } else {
+            delivery
+                .connector(
+                    control::ConnectorInvocation {
+                        computer_id: computer_id.to_owned(),
+                        owner: None,
+                        authority: Some(control::PeerAuthority {
+                            context: Some(control::peer_authority::Context::Reconciliation(
+                                control::ReconciliationAuthority {
+                                    computer: Some(computer.clone()),
+                                    owner: Some(control::ExpectedOwner {
+                                        instance_id: route.component.control_id.clone(),
+                                        connection_id: route.component.connection_id.clone(),
+                                    }),
+                                },
+                            )),
+                        }),
+                        command: Some(command),
+                    },
+                    deadline,
+                )
+                .await
+        };
         if setup_pace(already_sealed, &result) == Pace::Later {
             pace = Pace::Later;
         }

@@ -1,0 +1,584 @@
+use base64::{Engine, engine::general_purpose::URL_SAFE};
+use chapchoo_crypto::{BearerSecret, CredentialCipher, ExternalSecret, RootKey, SecretDigest};
+use chapchoo_domain::{ConversationTarget, ConversationText, DisplaySettings, HarnessSupply};
+use chapchoo_persistence::{
+    AcceptConversationInput, AuthenticationAcceptedResult, AuthenticationScope, ComponentKeyDraft,
+    ComponentKeyPolicy, ComputerRequest, ConnectionOwner, ConnectionStartupAdmission,
+    ConnectorSessionDraft, ConnectorSessionResult, ConnectorSource, ConversationInputAuthority,
+    ConversationInputPreparation, ConversationInputQueueState, CreateAgentProfile,
+    CreateLocalAgent, DirectoryPolicy, LocalAgentSave, QueuedConversationCommand,
+    QueuedSetupContext, RegisterApiKey, SQLITE_MIGRATIONS, StandaloneCodexSource, Store,
+    StoreError, WorkspacePreparation, prepare_sqlite,
+};
+use diesel::{
+    Connection, RunQueryDsl, SqliteConnection,
+    connection::SimpleConnection,
+    sql_types::{BigInt, Binary},
+};
+use diesel_migrations::MigrationHarness;
+use std::{error::Error, sync::Arc, time::SystemTime};
+
+type TestError = Box<dyn Error + Send + Sync>;
+
+#[derive(diesel::QueryableByName)]
+struct Count {
+    #[diesel(sql_type = BigInt)]
+    total: i64,
+}
+
+#[tokio::test]
+async fn standalone_reopens_the_same_private_installation() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("standalone.sqlite");
+    let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
+        URL_SAFE.encode([23; 32]),
+    )?)?);
+    prepare_sqlite(&path, &cipher, DisplaySettings::parse("en", "UTC", "en-US"))?;
+    let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
+    let (first, repeated) = tokio::try_join!(
+        store.bootstrap_standalone(1_000),
+        store.bootstrap_standalone(1_001)
+    )?;
+    assert_eq!(first.computer_id, repeated.computer_id);
+    assert_eq!(first.personal_space_id, repeated.personal_space_id);
+    assert_eq!(first.codex_source, StandaloneCodexSource::Managed);
+    store
+        .set_standalone_codex_source(&first.owner, StandaloneCodexSource::Local)
+        .await?;
+    drop(store);
+
+    let store = Store::connect_sqlite(path.clone(), cipher).await?;
+    let reopened = store.bootstrap_standalone(1_002).await?;
+    assert_eq!(first.computer_id, reopened.computer_id);
+    assert_eq!(first.personal_space_id, reopened.personal_space_id);
+    assert_eq!(reopened.codex_source, StandaloneCodexSource::Local);
+    assert!(matches!(
+        store
+            .set_standalone_codex_source(&first.owner, StandaloneCodexSource::Managed)
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
+
+    let mut database = SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
+    database.batch_execute("PRAGMA foreign_keys=ON")?;
+    let count = diesel::sql_query(
+        "SELECT count(*) AS total
+         FROM users u JOIN computers c ON c.owner_user_id=u.id
+         JOIN standalone_installations l ON l.computer_id=c.id
+         WHERE u.email_key IS NULL AND u.delivery_email IS NULL
+           AND u.password_hash IS NULL AND NOT u.is_admin AND c.kind='LOCAL'",
+    )
+    .get_result::<Count>(&mut database)?;
+    assert_eq!(count.total, 1);
+    let auth_count = diesel::sql_query("SELECT count(*) AS total FROM auth_sessions")
+        .get_result::<Count>(&mut database)?;
+    assert_eq!(auth_count.total, 0);
+    assert!(database.revert_last_migration(SQLITE_MIGRATIONS).is_err());
+
+    let synthetic_session = BearerSecret::generate()?.digest();
+    diesel::sql_query(
+        "INSERT INTO auth_sessions(id,user_id,current_hash,recovery_nonce,recovery_ciphertext,
+          created_at,rotated_at,expires_at)
+         SELECT X'01900000000070008000000000000042',user_id,?,zeroblob(24),zeroblob(59),0,0,2000
+         FROM standalone_installations",
+    )
+    .bind::<Binary, _>(synthetic_session.as_bytes().as_slice())
+    .execute(&mut database)?;
+    assert!(matches!(
+        store.current_identity(&synthetic_session, 1_003).await,
+        Err(StoreError::Unauthenticated)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn standalone_replays_agent_save_after_interrupted_workspace_preparation()
+-> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("standalone.sqlite");
+    let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
+        URL_SAFE.encode([24; 32]),
+    )?)?);
+    prepare_sqlite(&path, &cipher, DisplaySettings::parse("en", "UTC", "en-US"))?;
+    let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
+    let owner = store.bootstrap_standalone(1_000).await?.owner;
+    let AuthenticationAcceptedResult::Record { authentication_id } = store
+        .register_external_api_key(
+            &owner,
+            &RegisterApiKey {
+                scope: AuthenticationScope::Personal,
+                request_id: "fixture-authentication".to_owned(),
+                name: "Fixture connection".to_owned(),
+                key: ExternalSecret::new(b"fixture-key".to_vec())?,
+            },
+            1_001,
+        )
+        .await?
+    else {
+        return Err("Missing saved model connection".into());
+    };
+    let images = store.agent_profile_images(&owner, None, 1, 1_001).await?;
+    let [image] = images.as_slice() else {
+        return Err("Missing Agent profile image".into());
+    };
+    let mut draft = CreateLocalAgent {
+        request_id: "fixture-agent".to_owned(),
+        name: "First Agent".to_owned(),
+        profile: CreateAgentProfile {
+            handle: "first-agent".to_owned(),
+            image_id: image.id.clone(),
+            palette_key: "butter".to_owned(),
+        },
+        authentication_id,
+    };
+    let LocalAgentSave::Prepare(original) =
+        store.reserve_local_agent(&owner, &draft, 1_002).await?
+    else {
+        return Err("Missing workspace intent".into());
+    };
+    assert!(
+        store
+            .local_agents(&owner, None, 20, 1_003)
+            .await?
+            .is_empty()
+    );
+    store
+        .finish_local_workspace(&owner, &original, WorkspacePreparation::Failed)
+        .await?;
+    drop(store);
+
+    let store = Store::connect_sqlite(path.clone(), cipher).await?;
+    let install = store.bootstrap_standalone(1_004).await?;
+    let recovered = store
+        .pending_local_workspaces(&install.owner, None, 20)
+        .await?;
+    let [intent] = recovered.as_slice() else {
+        return Err("Missing recovered workspace intent".into());
+    };
+    assert_eq!(intent.agent_id(), original.agent_id());
+    store
+        .finish_local_workspace(&install.owner, intent, WorkspacePreparation::Ready)
+        .await?;
+    store
+        .finish_local_workspace(&install.owner, intent, WorkspacePreparation::Failed)
+        .await?;
+    let LocalAgentSave::Ready(agent) = store
+        .reserve_local_agent(&install.owner, &draft, 1_005)
+        .await?
+    else {
+        return Err("Saved request did not return its ready Agent".into());
+    };
+    assert_eq!(agent.id, original.agent_id());
+    assert_eq!(agent.computer.id, install.computer_id);
+    assert_eq!(
+        agent
+            .authentication
+            .as_ref()
+            .map(|entry| entry.authentication_id.as_str()),
+        Some(draft.authentication_id.as_str())
+    );
+    let agents = store.local_agents(&install.owner, None, 20, 1_006).await?;
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].id, agent.id);
+    draft.name.push_str(" changed");
+    assert!(matches!(
+        store
+            .reserve_local_agent(&install.owner, &draft, 1_007)
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    Ok(())
+}
+
+async fn connect(
+    store: &Store,
+    session: &ConnectorSessionResult,
+    control_id: &str,
+    now: i64,
+) -> Result<(ConnectionOwner, SecretDigest), TestError> {
+    let key = store
+        .exchange_connector_key(
+            &session.id,
+            &session.initial_key.digest(),
+            &ComponentKeyDraft {
+                request_id: "fixture-connector-key".to_owned(),
+                token: BearerSecret::generate()?,
+            },
+            ComponentKeyPolicy::default(),
+            now,
+        )
+        .await?
+        .token
+        .digest();
+    let prepared = store
+        .prepare_connector_connection(&session.id, &key, control_id)
+        .await?;
+    store
+        .admit_connector_connection(
+            &session.id,
+            &key,
+            prepared.expected.as_ref(),
+            &prepared.owner,
+            DirectoryPolicy::default(),
+        )
+        .await?;
+    Ok((prepared.owner, key))
+}
+
+#[tokio::test]
+async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("standalone.sqlite");
+    let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
+        URL_SAFE.encode([25; 32]),
+    )?)?);
+    prepare_sqlite(&path, &cipher, DisplaySettings::parse("en", "UTC", "en-US"))?;
+    let store = Store::connect_sqlite(path.clone(), cipher).await?;
+    let now: i64 = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?;
+    let install = store.bootstrap_standalone(now).await?;
+    let AuthenticationAcceptedResult::Record { authentication_id } = store
+        .register_external_api_key(
+            &install.owner,
+            &RegisterApiKey {
+                scope: AuthenticationScope::Personal,
+                request_id: "fixture-authentication".to_owned(),
+                name: "Fixture connection".to_owned(),
+                key: ExternalSecret::new(b"fixture-key".to_vec())?,
+            },
+            now,
+        )
+        .await?
+    else {
+        return Err("Missing saved model connection".into());
+    };
+    let images = store
+        .agent_profile_images(&install.owner, None, 1, now)
+        .await?;
+    let [image] = images.as_slice() else {
+        return Err("Missing Agent profile image".into());
+    };
+    let mut agents = Vec::new();
+    for handle in ["agent-one", "agent-two"] {
+        let LocalAgentSave::Prepare(workspace) = store
+            .reserve_local_agent(
+                &install.owner,
+                &CreateLocalAgent {
+                    request_id: handle.to_owned(),
+                    name: handle.to_owned(),
+                    profile: CreateAgentProfile {
+                        handle: handle.to_owned(),
+                        image_id: image.id.clone(),
+                        palette_key: "butter".to_owned(),
+                    },
+                    authentication_id: authentication_id.clone(),
+                },
+                now,
+            )
+            .await?
+        else {
+            return Err("Missing workspace intent".into());
+        };
+        store
+            .finish_local_workspace(&install.owner, &workspace, WorkspacePreparation::Ready)
+            .await?;
+        agents.push(workspace.agent_id());
+    }
+    let [first_agent, second_agent] = agents.as_slice() else {
+        return Err("Missing Agent pair".into());
+    };
+    let start = ConnectorSessionDraft {
+        request_id: "fixture-execution".to_owned(),
+        initial_key: BearerSecret::generate()?,
+    };
+    let other_start = ConnectorSessionDraft {
+        request_id: "fixture-execution".to_owned(),
+        initial_key: BearerSecret::generate()?,
+    };
+    let (first, second) = tokio::try_join!(
+        store.reserve_local_execution(&install.owner, first_agent, &start, now),
+        store.reserve_local_execution(&install.owner, second_agent, &other_start, now),
+    )?;
+    assert_ne!(first.id, second.id);
+    assert_ne!(first.execution_id, second.execution_id);
+    let control = store
+        .register_control("http://127.0.0.1:1", DirectoryPolicy::default())
+        .await?;
+    let ((first_owner, first_key), (second_owner, second_key)) = tokio::try_join!(
+        connect(&store, &first, &control.id, now),
+        connect(&store, &second, &control.id, now),
+    )?;
+    let first_route = store
+        .resolve_local_connector_route(first_agent)
+        .await?
+        .ok_or("Missing route A")?;
+    let second_route = store
+        .resolve_local_connector_route(second_agent)
+        .await?
+        .ok_or("Missing route B")?;
+    assert_eq!(
+        first_route.component.connection_id,
+        first_owner.connection_id
+    );
+    assert_eq!(
+        second_route.component.connection_id,
+        second_owner.connection_id
+    );
+    let startup_targets = store.connection_startup_targets(None, 10).await?;
+    assert_eq!(startup_targets.len(), 2);
+    assert!(startup_targets.iter().any(|target| {
+        target.execution_id == first.execution_id
+            && target.local_agent_id.as_ref() == Some(first_agent)
+    }));
+    assert!(
+        store
+            .admit_scoped_connection_startup(
+                &install.computer_id,
+                &second_route,
+                Some(&first.execution_id)
+            )
+            .await?
+            .is_empty()
+    );
+    let input = store
+        .admit_local_conversation_input(
+            &install.owner,
+            &AcceptConversationInput {
+                agent_id: second_agent.clone(),
+                conversation_id: None,
+                request_id: "initial-local-input".to_owned(),
+                target: ConversationTarget::NotStarted,
+                text: ConversationText::parse("Hello".to_owned())?,
+            },
+            now,
+        )
+        .await?
+        .into_receipt();
+    let source_a = ConnectorSource {
+        session_id: &first.id,
+        control_id: &first_owner.control_id,
+        connection_id: &first_owner.connection_id,
+        credential: &first_key,
+    };
+    let source_b = ConnectorSource {
+        session_id: &second.id,
+        control_id: &second_owner.control_id,
+        connection_id: &second_owner.connection_id,
+        credential: &second_key,
+    };
+    assert!(
+        store
+            .connector_current_conversation(&source_a)
+            .await?
+            .is_none()
+    );
+    assert!(
+        store
+            .connector_conversation(&source_a, &input.conversation_id)
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .connector_current_conversation(&source_b)
+            .await?
+            .is_some()
+    );
+    let starts = store
+        .admit_scoped_connection_startup(
+            &install.computer_id,
+            &second_route,
+            Some(&second.execution_id),
+        )
+        .await?;
+    let [
+        ConnectionStartupAdmission::Dispatch {
+            agent_id,
+            operation_id,
+            ..
+        },
+    ] = starts.as_slice()
+    else {
+        return Err("Missing Agent B startup dispatch".into());
+    };
+    assert_eq!(agent_id, second_agent);
+    assert!(
+        store
+            .connection_startup_may_dispatch(&install.computer_id, &second_route, operation_id)
+            .await?
+    );
+    assert!(
+        store
+            .connector_current_conversation(&source_a)
+            .await?
+            .is_none()
+    );
+    let setup = ConversationInputPreparation {
+        agent_id: second_agent,
+        conversation_id: &input.conversation_id,
+        operation_id,
+    };
+    let applied = store
+        .begin_execution_authentication(&source_b, &setup, None, None)
+        .await?;
+    assert_eq!(applied.execution_id, second.execution_id);
+    assert_eq!(
+        store
+            .execution_authentication_material(&source_b, &setup, None)
+            .await?
+            .secret
+            .expose(),
+        b"fixture-key"
+    );
+    assert!(matches!(
+        store
+            .execution_authentication_material(&source_a, &setup, None)
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
+    let candidates = store.waiting_conversation_inputs(None, &input.id).await?;
+    let [candidate] = candidates.as_slice() else {
+        return Err("Missing queued local input".into());
+    };
+    let claimed = store
+        .claim_conversation_input(candidate, DirectoryPolicy::default())
+        .await?
+        .ok_or("Local input was not admitted to its ready execution")?;
+    assert_eq!(claimed.agent_id, *second_agent);
+    assert_eq!(claimed.receipt.id, input.id);
+    let mut authority = ConversationInputAuthority {
+        agent_id: second_agent.clone(),
+        conversation_id: input.conversation_id.clone(),
+        input_id: input.id.clone(),
+        claim_id: claimed.claim_id,
+    };
+    let queued_agent = store.queued_conversation_agent(&authority).await?;
+    assert_eq!(queued_agent.id, *second_agent);
+    let dispatched = QueuedConversationCommand::Setup {
+        draft: ConversationInputPreparation {
+            agent_id: second_agent,
+            conversation_id: &input.conversation_id,
+            operation_id: &input.id,
+        },
+        supply: &HarnessSupply::Managed,
+        context: QueuedSetupContext::Initial {
+            allow_fresh: true,
+            require_retained_source: false,
+        },
+    };
+    assert!(matches!(
+        store
+            .verify_queued_local_connector_delivery(
+                &authority,
+                ComputerRequest {
+                    computer_id: &install.computer_id,
+                    request_id: &queued_agent.computer.current_request_id
+                },
+                &second.execution_id,
+                &dispatched,
+                &second_route,
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let mut database = SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
+    database.batch_execute("UPDATE conversation_inputs SET consumer_expires_at=1")?;
+    store.expire_conversation_input_consumers().await?;
+    let reclaimed = store
+        .claim_conversation_input(candidate, DirectoryPolicy::default())
+        .await?
+        .ok_or("Expired pre-dispatch local work was not queued again")?;
+    assert_ne!(reclaimed.claim_id, authority.claim_id);
+    authority.claim_id = reclaimed.claim_id;
+    assert_eq!(
+        store.queued_conversation_agent(&authority).await?.id,
+        *second_agent
+    );
+    database.batch_execute(
+        "INSERT INTO conversation_input_preparation(operation_id,execution_id,supply_kind,preparation_state,fresh_native_allowed)
+         SELECT i.id,b.execution_id,'MANAGED','POSSIBLE',TRUE FROM conversation_inputs i
+         JOIN conversations c ON c.id=i.conversation_id JOIN local_agent_executions b ON b.agent_id=c.agent_id;
+         UPDATE conversation_inputs SET consumer_expires_at=1;",
+    )?;
+    store.expire_conversation_input_consumers().await?;
+    assert_eq!(
+        store
+            .conversation_input_queue_state(&input.conversation_id, &input.id)
+            .await?,
+        ConversationInputQueueState::Error
+    );
+    assert!(
+        store
+            .resolve_connector_route(&install.computer_id)
+            .await?
+            .is_none()
+    );
+    let mixed = ConnectorSource {
+        session_id: &first.id,
+        control_id: &second_owner.control_id,
+        connection_id: &second_owner.connection_id,
+        credential: &first_key,
+    };
+    assert!(store.verify_connector_connection(&mixed).await.is_err());
+    assert!(
+        !store
+            .complete_local_execution_retirement(
+                &install.owner,
+                second_agent,
+                &first.execution_id,
+                now,
+            )
+            .await?
+    );
+    assert!(
+        store
+            .complete_local_execution_retirement(
+                &install.owner,
+                first_agent,
+                &first.execution_id,
+                now,
+            )
+            .await?
+    );
+    let first_source = ConnectorSource {
+        session_id: &first.id,
+        control_id: &first_owner.control_id,
+        connection_id: &first_owner.connection_id,
+        credential: &first_key,
+    };
+    assert!(
+        store
+            .verify_connector_connection(&first_source)
+            .await
+            .is_err()
+    );
+    let second_source = ConnectorSource {
+        session_id: &second.id,
+        control_id: &second_owner.control_id,
+        connection_id: &second_owner.connection_id,
+        credential: &second_key,
+    };
+    assert_eq!(
+        store
+            .verify_connector_connection(&second_source)
+            .await?
+            .local_agent_id
+            .as_deref(),
+        Some(second_agent.as_str()),
+    );
+    let replacement = store
+        .reserve_local_execution(
+            &install.owner,
+            first_agent,
+            &ConnectorSessionDraft {
+                request_id: "fixture-replacement".to_owned(),
+                initial_key: BearerSecret::generate()?,
+            },
+            now,
+        )
+        .await?;
+    assert_ne!(replacement.execution_id, first.execution_id);
+    Ok(())
+}

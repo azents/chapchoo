@@ -36,6 +36,17 @@ redacted!(
     ConversationInputWake
 );
 
+pub(super) enum QueueSubmission<'a> {
+    Session(&'a SecretDigest),
+    Local(EntityId),
+}
+
+impl<'a> From<&'a SecretDigest> for QueueSubmission<'a> {
+    fn from(digest: &'a SecretDigest) -> Self {
+        Self::Session(digest)
+    }
+}
+
 macro_rules! insert_waiting_input {
     ($connection:expr,$dialect:expr,$id:expr,$conversation:expr,$actor:expr,$computer:expr,$request:expr,$target:expr,$text:expr,$now:expr,$replaces:expr) => {{
         #[derive(diesel::QueryableByName)]
@@ -45,19 +56,26 @@ macro_rules! insert_waiting_input {
             #[diesel(sql_type=Text)] desired_state: String,
             #[diesel(sql_type=Text)] current_request_id: String,
         }
-        let context=diesel::sql_query($dialect.query("SELECT s.id AS session_id,c.kind,c.desired_state,c.current_request_id FROM auth_sessions s CROSS JOIN computers c WHERE c.id=? AND s.revoked_at IS NULL AND s.expires_at>? AND (s.current_hash=? OR (s.previous_hash=? AND s.previous_valid_until>?))"))
-            .bind::<IdentitySql,_>($computer).bind::<BigInt,_>($now)
-            .bind::<Binary,_>($actor.as_bytes().as_slice()).bind::<Binary,_>($actor.as_bytes().as_slice()).bind::<BigInt,_>($now)
-            .get_result::<Context>($connection).await?;
+        let (session, local_owner, wake) = match $crate::conversations::waiting::QueueSubmission::from($actor) {
+            $crate::conversations::waiting::QueueSubmission::Session(actor) => {
+                let context=diesel::sql_query($dialect.query("SELECT s.id AS session_id,c.kind,c.desired_state,c.current_request_id FROM auth_sessions s CROSS JOIN computers c WHERE c.id=? AND s.revoked_at IS NULL AND s.expires_at>? AND (s.current_hash=? OR (s.previous_hash=? AND s.previous_valid_until>?))"))
+                    .bind::<IdentitySql,_>($computer).bind::<BigInt,_>($now)
+                    .bind::<Binary,_>(actor.as_bytes().as_slice()).bind::<Binary,_>(actor.as_bytes().as_slice()).bind::<BigInt,_>($now)
+                    .get_result::<Context>($connection).await?;
+                let wake=(context.kind=="CLOUD" && context.desired_state=="STOPPED").then_some(context.current_request_id);
+                (Some(context.session_id),None,wake)
+            }
+            $crate::conversations::waiting::QueueSubmission::Local(owner) => (None,Some(owner),None),
+        };
         #[derive(diesel::QueryableByName)]
         struct Order { #[diesel(sql_type=BigInt)] next_order:i64 }
         let order=diesel::sql_query($dialect.query("SELECT CAST(COALESCE(MAX(input_order),0)+1 AS BIGINT) AS next_order FROM conversation_inputs WHERE conversation_id=?"))
             .bind::<IdentitySql,_>($conversation).get_result::<Order>($connection).await?;
-        let wake=(context.kind=="CLOUD" && context.desired_state=="STOPPED").then_some(context.current_request_id);
-        diesel::sql_query($dialect.query("INSERT INTO conversation_inputs(id,conversation_id,request_id,target_snapshot,submitted_text,accepted_at,replaces_input_id,queue_state,consumer_expires_at,readiness_waiting,submitting_session_id,input_order,wake_predecessor) VALUES(?,?,?,?,?,?,?,'PENDING',0,TRUE,?,?,?)"))
+        diesel::sql_query($dialect.query("INSERT INTO conversation_inputs(id,conversation_id,request_id,target_snapshot,submitted_text,accepted_at,replaces_input_id,queue_state,consumer_expires_at,readiness_waiting,submitting_session_id,submitting_local_user_id,input_order,wake_predecessor) VALUES(?,?,?,?,?,?,?,'PENDING',0,TRUE,?,?,?,?)"))
             .bind::<IdentitySql,_>($id).bind::<IdentitySql,_>($conversation).bind::<Text,_>($request)
             .bind::<Nullable<Text>,_>($target).bind::<Text,_>($text).bind::<BigInt,_>($now)
-            .bind::<Nullable<IdentitySql>,_>($replaces).bind::<IdentitySql,_>(context.session_id)
+            .bind::<Nullable<IdentitySql>,_>($replaces).bind::<Nullable<IdentitySql>,_>(session)
+            .bind::<Nullable<IdentitySql>,_>(local_owner)
             .bind::<BigInt,_>(order.next_order).bind::<Nullable<Text>,_>(wake.as_deref()).execute($connection).await?;
     }};
 }
@@ -97,8 +115,28 @@ struct WaitingRow {
     #[diesel(sql_type=Nullable<Text>)]
     wake_predecessor: Option<String>,
 }
+
+pub(super) enum QueuedOwner {
+    Session(SecretDigest),
+    Local(EntityId),
+}
+
+pub(super) const LOCAL_QUEUE_OWNER: &str = "SELECT l.user_id FROM conversation_inputs i
+     JOIN standalone_installations l ON l.user_id=i.submitting_local_user_id
+     JOIN users u ON u.id=l.user_id AND u.identity_kind='LOCAL'
+     JOIN conversations c ON c.id=i.conversation_id
+     JOIN agents a ON a.id=c.agent_id AND a.owner_user_id=l.user_id AND a.computer_id=l.computer_id
+     JOIN standalone_agent_workspaces w ON w.agent_id=a.id AND w.state='READY'
+     WHERE i.id=?";
+
 macro_rules! queued_actor {
     ($connection:expr,$dialect:expr,$input:expr) => {{
+        let local = diesel::sql_query($dialect.query($crate::conversations::waiting::LOCAL_QUEUE_OWNER))
+        .bind::<IdentitySql,_>($input)
+        .get_result::<crate::models::UserId>($connection).await.optional()?;
+        if let Some(local) = local {
+            Some($crate::conversations::waiting::QueuedOwner::Local(local.user_id))
+        } else {
         let bound = diesel::sql_query($dialect.query("SELECT s.user_id FROM conversation_inputs i JOIN auth_sessions s ON s.id=i.submitting_session_id WHERE i.id=?"))
             .bind::<IdentitySql,_>($input).get_result::<crate::models::UserId>($connection).await.optional()?;
         if let Some(bound) = bound {
@@ -111,12 +149,38 @@ macro_rules! queued_actor {
                 let row = diesel::sql_query($dialect.query("SELECT s.current_hash FROM conversation_inputs i JOIN auth_sessions s ON s.id=i.submitting_session_id WHERE i.id=? AND s.user_id=? AND s.revoked_at IS NULL AND s.expires_at>?"))
                     .bind::<IdentitySql,_>($input).bind::<IdentitySql,_>(bound.user_id).bind::<BigInt,_>(now)
                     .get_result::<$crate::conversations::waiting::ActorRow>($connection).await.optional()?;
-                row.map(|r| r.current_hash.as_slice().try_into().map(SecretDigest::from_bytes).map_err(|_|StoreError::Integrity)).transpose()?
+                row.map(|r| r.current_hash.as_slice().try_into().map(SecretDigest::from_bytes).map($crate::conversations::waiting::QueuedOwner::Session).map_err(|_|StoreError::Integrity)).transpose()?
             } else { None }
         } else { None }
+        }
     }};
 }
 pub(super) use queued_actor;
+
+macro_rules! admit_queued_owner {
+    ($connection:expr,$dialect:expr,$actor:expr,$agent:expr,$now:expr) => {{
+        match $actor {
+            $crate::conversations::waiting::QueuedOwner::Session(digest) => {
+                $crate::conversations::authority::owned_agent!(
+                    $connection,
+                    $dialect,
+                    digest,
+                    $agent,
+                    $now
+                )
+            }
+            $crate::conversations::waiting::QueuedOwner::Local(owner) => {
+                $crate::conversations::authority::owned_agent_user!(
+                    $connection,
+                    $dialect,
+                    *owner,
+                    $agent
+                )
+            }
+        }
+    }};
+}
+pub(super) use admit_queued_owner;
 
 /// Qualify only this issued claim inside the caller's completed operation.
 /// The resolved digest never leaves persistence or survives these authority locks.
@@ -145,7 +209,7 @@ macro_rules! queued_owned_agent {
             };
             let now = crate::directory::database_now!($connection, $dialect);
             let owned: Result<_, StoreError> = async {
-                Ok($crate::conversations::authority::owned_agent!($connection, $dialect, &actor, agent, now))
+                Ok($crate::conversations::waiting::admit_queued_owner!($connection, $dialect, &actor, agent, now))
             }.await;
             let retained = diesel::sql_query($dialect.query(read)).bind::<IdentitySql,_>(input)
                 .get_result::<$crate::conversations::waiting::PendingBinding>($connection).await.optional()?;
@@ -170,7 +234,7 @@ pub(super) use queued_owned_agent;
 macro_rules! waiting_owner {
     ($connection:expr,$dialect:expr,$input:expr,$actor:expr,$agent:expr,$now:expr) => {{
         let owner: Result<_, StoreError> = async {
-            Ok(owned_agent!($connection, $dialect, $actor, $agent, $now))
+            Ok(admit_queued_owner!($connection, $dialect, $actor, $agent, $now))
         }.await;
         match owner {
             Ok(owner) => owner,
@@ -337,7 +401,8 @@ impl Store {
                 return Ok(None);
             };
             let owner = waiting_owner!(connection, dialect, id, &actor, agent, now);
-            if !super::authority::input_ready!(connection, dialect, owner.computer_id) {
+            if !super::authority::input_ready!(connection, dialect, owner.computer_id, Some(agent))
+            {
                 return Ok(None);
             };
             let current = conversation!(connection, dialect, conversation);
@@ -384,7 +449,8 @@ impl Store {
                 return Ok(None);
             };
             let owner = waiting_owner!(connection, dialect, id, &actor, agent, now);
-            if !super::authority::input_ready!(connection, dialect, owner.computer_id) {
+            if !super::authority::input_ready!(connection, dialect, owner.computer_id, Some(agent))
+            {
                 return Ok(None);
             }
             let claim = EntityId::generate(now)?;
@@ -422,6 +488,7 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let execution = EntityId::from_dto(EntityKind::Execution, execution)?;
         let input = EntityId::from_dto(EntityKind::ConversationOperation, &authority.input_id)?;
+        let agent = EntityId::from_dto(EntityKind::Agent, &authority.agent_id)?;
         operation!(self, |connection, dialect| {
             let Some((owner, _)) = queued_owned_agent!(connection, dialect, authority) else {
                 return Ok(false);
@@ -433,10 +500,12 @@ impl Store {
             }
             let row = diesel::sql_query(dialect.query(
                 "SELECT EXISTS(SELECT 1 FROM computers c
-                 JOIN computer_executions e ON e.id=c.current_execution_id AND e.retired_at IS NULL
+                 JOIN current_connector_executions b ON b.computer_id=c.id AND (b.local_agent_id IS NULL OR b.local_agent_id=?)
+                 JOIN computer_executions e ON e.id=b.execution_id AND e.retired_at IS NULL
                  JOIN conversation_input_delivery d ON d.execution_id=e.id AND d.delivery_state='POSSIBLE'
-                 WHERE c.id=? AND e.id=? AND d.operation_id=? AND c.desired_state='RUNNING') AS pending",
+                 WHERE c.id=? AND e.id=? AND d.operation_id=? AND (b.local_agent_id IS NOT NULL OR c.desired_state='RUNNING')) AS pending",
             ))
+            .bind::<IdentitySql,_>(agent)
             .bind::<IdentitySql,_>(owner.computer_id).bind::<IdentitySql,_>(execution)
             .bind::<IdentitySql,_>(input).get_result::<PendingOnExecution>(connection).await?;
             Ok(row.pending)

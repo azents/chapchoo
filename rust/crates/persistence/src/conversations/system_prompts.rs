@@ -174,7 +174,7 @@ impl Store {
                 .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(conversation)
                 .get_result::<ProjectOwner>(connection).await.optional()?.ok_or(StoreError::NotFound)?;
             let (route, _) =
-                delivery::dispatch_route!(connection, dialect, expected, owner.computer_id);
+                delivery::dispatch_route!(connection, dialect, expected, owner.computer_id, agent);
             let selected = selected_preparation!(connection, dialect, conversation)
                 .ok_or(StoreError::InvalidTransition)?;
             if selected.operation_id != operation
@@ -303,7 +303,8 @@ impl Store {
             let owner = diesel::sql_query(dialect.query("SELECT a.computer_id FROM agents a JOIN conversations c ON c.agent_id=a.id JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id WHERE a.id=? AND c.id=?"))
                 .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(conversation)
                 .get_result::<ProjectOwner>(connection).await.optional()?.ok_or(StoreError::NotFound)?;
-            let _ = delivery::dispatch_route!(connection, dialect, expected, owner.computer_id);
+            let _ =
+                delivery::dispatch_route!(connection, dialect, expected, owner.computer_id, agent);
             let content = diesel::sql_query(
                 dialect.query("SELECT content FROM agent_system_prompts WHERE agent_id=?"),
             )
@@ -387,7 +388,7 @@ impl Store {
             )
             .ok_or(StoreError::InvalidTransition)?;
             let (route, _) =
-                delivery::dispatch_route!(connection, dialect, expected, owner.computer_id);
+                delivery::dispatch_route!(connection, dialect, expected, owner.computer_id, agent);
             let row = conversation!(connection, dialect, conversation);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
@@ -489,7 +490,7 @@ impl Store {
                 .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(conversation)
                 .get_result::<ProjectOwner>(connection).await.optional()?.ok_or(StoreError::NotFound)?;
             let (route, _) =
-                delivery::dispatch_route!(connection, dialect, expected, owner.computer_id);
+                delivery::dispatch_route!(connection, dialect, expected, owner.computer_id, agent);
             let row = conversation!(connection, dialect, conversation);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

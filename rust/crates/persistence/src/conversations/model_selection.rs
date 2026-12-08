@@ -440,7 +440,8 @@ macro_rules! applied_binding {
                 FROM conversations v JOIN agent_conversations av ON av.conversation_id=v.id AND av.agent_id=v.agent_id \
                 JOIN agents g ON g.id=v.agent_id JOIN memberships m ON m.team_id=g.team_id AND m.user_id=g.owner_user_id \
                 JOIN computers c ON c.id=g.computer_id \
-                JOIN execution_authentication_applications x ON x.execution_id=c.current_execution_id \
+                JOIN current_connector_executions b ON b.computer_id=c.id AND (b.local_agent_id IS NULL OR b.local_agent_id=g.id) \
+                JOIN execution_authentication_applications x ON x.execution_id=b.execution_id \
                     AND x.agent_id=g.id AND x.conversation_id=v.id AND x.is_current=TRUE \
                 JOIN external_authentications a ON a.id=x.authentication_id \
                 WHERE v.id=? AND c.id=? AND x.operation_id=? AND v.source_snapshot=? AND v.native_session_id=? \
@@ -700,6 +701,7 @@ impl Store {
             .map(|value| value.as_slice());
         let (conversation, launch) = observation.target.ids()?;
         operation!(self, |connection, dialect| {
+            let _ = super::records::source_conversation!(connection, dialect, source, conversation);
             let ctx = connector!(connection, dialect, source);
             let binding = applied_binding!(
                 connection,

@@ -28,6 +28,7 @@ mod profile_initialization;
 mod profile_preparation;
 mod session_settings;
 mod sessions;
+mod standalone;
 mod store;
 mod teams;
 
@@ -65,35 +66,36 @@ pub use conversations::{
     AcceptConversationAnswer, AcceptConversationInput, AcceptConversationStop, CapturedEventPair,
     ChatPreviewScope, ChatProgress, ClaimedConversationInput, CodexLaunchFailure,
     ConnectionStartupAdmission, ConnectionStartupContext, ConnectionStartupObservation,
-    ConversationAnswer, ConversationAnswerAdmission, ConversationAnswerChunk,
-    ConversationAnswerDelivery, ConversationAnswerForwardingAdmission, ConversationAnswerQuestion,
-    ConversationAnswerReceipt, ConversationAnswerReference, ConversationAnswerResult,
-    ConversationAnswerValue, ConversationContinuationDecision, ConversationDeliveryTarget,
-    ConversationFieldChange, ConversationFieldChunkRead, ConversationFieldMetadata,
-    ConversationFieldRead, ConversationFieldUpdate, ConversationForeground, ConversationFormAnswer,
-    ConversationForwardingAdmission, ConversationForwardingGrant, ConversationGoalChange,
-    ConversationInputAdmission, ConversationInputAnchor, ConversationInputAuthority,
-    ConversationInputCandidate, ConversationInputChunk, ConversationInputDelivery,
-    ConversationInputOutcome, ConversationInputPreparation, ConversationInputQueueState,
-    ConversationInputReceipt, ConversationInputReference, ConversationInputReportAcknowledgement,
-    ConversationInputScope, ConversationInputWake, ConversationLiveRequestReference,
-    ConversationMessageAttachment, ConversationMessageChunk, ConversationMessageMetadata,
-    ConversationMessageRead, ConversationMessageReceipt, ConversationMessageRegion,
-    ConversationMessageRole, ConversationMessageScope, ConversationMessageWindow,
-    ConversationNativeObservation, ConversationNativePreparation, ConversationNormalEnding,
-    ConversationOperationForwarding, ConversationPreparationAdmission,
-    ConversationPreparationFacts, ConversationPreparationFailure, ConversationPreparationFreshness,
-    ConversationPreparationOutcome, ConversationPreparationState, ConversationRecordAnchor,
-    ConversationRecordField, ConversationRecordKind, ConversationRecordMetadata,
-    ConversationRecordUpdate, ConversationRegionRead, ConversationRequestKind,
-    ConversationStopAdmission, ConversationStopReceipt, ConversationStopState, ConversationSummary,
-    ConversationWorkSummary, ConversationWorkTarget, EventChunkRead, EventMetadataRead,
-    EventPairMetadata, EventPayloadChunk, EventPayloadKind, HarnessSupplyReceipt,
-    HarnessSupplySelection, LiveConversationRequest, MAX_SYSTEM_PROMPT_BYTES, McpAppliedScope,
-    McpExecutionScope, McpPreparationScope, McpRetainedSelection, NativeActivitySample,
-    ProjectInstructionEvidence, PublishConversationMessage, QueuedConversationCommand,
-    QueuedSetupContext, RetainedConversationInput, RetryConversationInput, SaveHarnessSupply,
-    SavedMcpConnection, SavedMcpPage, SourceBinding, StoredChatPreview,
+    ConnectionStartupTarget, ConversationAnswer, ConversationAnswerAdmission,
+    ConversationAnswerChunk, ConversationAnswerDelivery, ConversationAnswerForwardingAdmission,
+    ConversationAnswerQuestion, ConversationAnswerReceipt, ConversationAnswerReference,
+    ConversationAnswerResult, ConversationAnswerValue, ConversationContinuationDecision,
+    ConversationDeliveryTarget, ConversationFieldChange, ConversationFieldChunkRead,
+    ConversationFieldMetadata, ConversationFieldRead, ConversationFieldUpdate,
+    ConversationForeground, ConversationFormAnswer, ConversationForwardingAdmission,
+    ConversationForwardingGrant, ConversationGoalChange, ConversationInputAdmission,
+    ConversationInputAnchor, ConversationInputAuthority, ConversationInputCandidate,
+    ConversationInputChunk, ConversationInputDelivery, ConversationInputOutcome,
+    ConversationInputPreparation, ConversationInputQueueState, ConversationInputReceipt,
+    ConversationInputReference, ConversationInputReportAcknowledgement, ConversationInputScope,
+    ConversationInputWake, ConversationLiveRequestReference, ConversationMessageAttachment,
+    ConversationMessageChunk, ConversationMessageMetadata, ConversationMessageRead,
+    ConversationMessageReceipt, ConversationMessageRegion, ConversationMessageRole,
+    ConversationMessageScope, ConversationMessageWindow, ConversationNativeObservation,
+    ConversationNativePreparation, ConversationNormalEnding, ConversationOperationForwarding,
+    ConversationPreparationAdmission, ConversationPreparationFacts, ConversationPreparationFailure,
+    ConversationPreparationFreshness, ConversationPreparationOutcome, ConversationPreparationState,
+    ConversationRecordAnchor, ConversationRecordField, ConversationRecordKind,
+    ConversationRecordMetadata, ConversationRecordUpdate, ConversationRegionRead,
+    ConversationRequestKind, ConversationStopAdmission, ConversationStopReceipt,
+    ConversationStopState, ConversationSummary, ConversationWorkSummary, ConversationWorkTarget,
+    EventChunkRead, EventMetadataRead, EventPairMetadata, EventPayloadChunk, EventPayloadKind,
+    HarnessSupplyReceipt, HarnessSupplySelection, LiveConversationRequest, MAX_SYSTEM_PROMPT_BYTES,
+    McpAppliedScope, McpExecutionScope, McpPreparationScope, McpRetainedSelection,
+    NativeActivitySample, ProjectInstructionEvidence, PublishConversationMessage,
+    QueuedConversationCommand, QueuedSetupContext, RetainedConversationInput,
+    RetryConversationInput, SaveHarnessSupply, SavedMcpConnection, SavedMcpPage, SourceBinding,
+    StoredChatPreview,
 };
 pub use conversations::{
     AgentAttachmentFile, AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion,
@@ -129,7 +131,7 @@ pub use external_auth::{
     RegisterApiKey, RenameAuthentication, ReplaceApiKey, SelectAgentAuthentication,
     StartDeviceAdmission, StartDeviceAuthentication,
 };
-pub use models::{CredentialSnapshot, UserSummary, VerifiedCredential};
+pub use models::{CredentialSnapshot, OwnerAdmission, UserSummary, VerifiedCredential};
 pub use native_resources::{ManagedResource, ResourceEvidence, ResourceReport};
 pub use preparation::{
     POSTGRES_MIGRATIONS, PreparationError, SQLITE_MIGRATIONS, postgres_ready, prepare_postgres,
@@ -141,6 +143,10 @@ pub use session_settings::{
     SessionPolicyEdits, SessionPolicyOverrides, SessionPolicyView,
 };
 pub use sessions::{NewSession, SessionPolicy, SessionResult};
+pub use standalone::{
+    CreateLocalAgent, LocalAgentSave, LocalOwner, LocalWorkspaceIntent, StandaloneCodexSource,
+    StandaloneInstallation, WorkspacePreparation,
+};
 pub use store::{Store, StoreError};
 pub use teams::{
     CreateTeam, InvitationResult, InvitationStatus, InvitationSummary, InviteMember, MemberSummary,

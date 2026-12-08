@@ -59,33 +59,38 @@ impl fmt::Debug for NativeStorage {
     }
 }
 impl NativeStorage {
-    /// Validate the supplied saved mount and prepare private product-owned classes.
-    pub fn open(saved: &Path) -> Result<Self, Error> {
-        if !saved.is_absolute()
-            || saved == Path::new("/")
-            || saved
-                .components()
-                .any(|c| !matches!(c, Component::RootDir | Component::Normal(_)))
-            || fs::canonicalize(saved).map_err(|_| Error::Storage)? != saved
+    /// Prepare a default workspace under the native host's application data.
+    pub fn open_local_agent(application_data: &Path, agent_id: &str) -> Result<Self, Error> {
+        if agent_id.is_empty()
+            || !agent_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         {
             return Err(Error::Storage);
         }
-        let saved_handle = Arc::new(
-            nix::fcntl::open(
-                saved,
-                OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
-                Mode::empty(),
-            )
-            .map(fs::File::from)
-            .map_err(|_| Error::Storage)?,
-        );
+        let application = saved_directory(application_data)?;
+        let agents = private_directory(&application, "agents")?;
+        let agent = private_directory(&agents, agent_id)?;
+        let storage = Self::open_saved(application_data.join("agents").join(agent_id), agent)?;
+        agents.sync_all().map_err(|_| Error::Storage)?;
+        application.sync_all().map_err(|_| Error::Storage)?;
+        Ok(storage)
+    }
+
+    /// Validate the supplied saved mount and prepare private product-owned classes.
+    pub fn open(saved: &Path) -> Result<Self, Error> {
+        Self::open_saved(saved.to_path_buf(), saved_directory(saved)?)
+    }
+
+    fn open_saved(saved: PathBuf, saved_directory: fs::File) -> Result<Self, Error> {
+        let saved_handle = Arc::new(saved_directory);
         let root_handle = private_directory(saved_handle.as_ref(), ".chapchoo-native")?;
         for class in PrivateClass::ALL {
             private_directory(&root_handle, class.name())?;
         }
         let storage = Self {
-            saved: saved.into(),
             root: saved.join(".chapchoo-native"),
+            saved,
             saved_handle,
         };
         // An actual write is stronger than intended mount configuration.
@@ -142,6 +147,25 @@ impl NativeStorage {
         command
     }
 }
+fn saved_directory(path: &Path) -> Result<fs::File, Error> {
+    if !path.is_absolute()
+        || path == Path::new("/")
+        || path
+            .components()
+            .any(|c| !matches!(c, Component::RootDir | Component::Normal(_)))
+        || fs::canonicalize(path).map_err(|_| Error::Storage)? != path
+    {
+        return Err(Error::Storage);
+    }
+    nix::fcntl::open(
+        path,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )
+    .map(fs::File::from)
+    .map_err(|_| Error::Storage)
+}
+
 fn private_directory(parent: &fs::File, name: &str) -> Result<fs::File, Error> {
     match mkdirat(parent, name, Mode::from_bits_truncate(0o700)) {
         Ok(()) => parent.sync_all().map_err(|_| Error::Storage)?,
@@ -188,6 +212,24 @@ fn private_directory(parent: &fs::File, name: &str) -> Result<fs::File, Error> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    #[test]
+    fn local_agent_workspaces_reopen_without_overwriting_existing_files()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let data = root.path().canonicalize()?;
+        let first = NativeStorage::open_local_agent(&data, "A-first")?;
+        let second = NativeStorage::open_local_agent(&data, "A-second")?;
+        let name = "notes.txt";
+        fs::write(first.workspace().join(name), b"retained")?;
+        let reopened = NativeStorage::open_local_agent(&data, "A-first")?;
+        assert_eq!(fs::read(reopened.workspace().join(name))?, b"retained");
+        assert!(!second.workspace().join(name).exists());
+        std::os::unix::fs::symlink(first.saved_root(), data.join("agents/A-alias"))?;
+        assert!(NativeStorage::open_local_agent(&data, "A-alias").is_err());
+        assert!(NativeStorage::open_local_agent(&data, "../outside").is_err());
+        Ok(())
+    }
     #[test]
     fn explicit_storage_rejects_aliases_and_keeps_classes_separate()
     -> Result<(), Box<dyn std::error::Error>> {

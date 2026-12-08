@@ -33,7 +33,7 @@ DTO projections. Handles and credential material are separate contracts.
 | Table                    | Identity and constraints                                                                                                                 | References and deletion behavior                                                                                                                                           |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | installation_key_binding | Singleton 1; 32-byte derived key check                                                                                                   | No root key stored; persistent across restart/migration                                                                                                                    |
-| users                    | Repository-owned compact ID; unique canonical email key; protected password hash; boolean server-admin assignment; complete language/time-zone/region | Retained account identity; no deletion capability implemented                                                                                                              |
+| users                    | Repository-owned compact ID and an Account or Local identity; Account rows require a unique canonical email key and protected password hash; Local rows have absent sign-in credentials and no Admin assignment; complete language/time-zone/region | Retained identity; no deletion capability implemented |
 | display_defaults         | Singleton 1; complete language/time-zone/region                                                                                          | Installation fallback and account-creation defaults, distinct from personal settings                                                                                       |
 | teams                    | Stable ID; unique live-Team handle; one owner; unique personal Team per owner; nullable collaborative-only deletion request time         | Owner references users; composite same-Team owner membership is deferred NO ACTION; Agent references block physical deletion until cleanup                                 |
 | memberships              | Composite Team/User primary key; Manager/Member only                                                                                     | Team deletion cascades memberships; User deletion is constrained                                                                                                           |
@@ -52,6 +52,13 @@ of any arbitrary manual SQL statement.
 Only collaborative Teams have public handles; personal handles are nullable.
 Collaborative handles are immutable, and Team settings update name only. See
 [handles and profiles](agent-profile.md) for the exact grammar and namespaces.
+
+The Standalone SQLite bootstrap establishes one local User, personal context
+and Local Computer in a transaction. Its installation row retains the Mac
+association and saved Codex source. Reopening issues a new process-local
+admission capability for the same durable identity. Product operations qualify
+that capability against the installation and use the shared ownership
+relationships. Account sessions admit only Account identities.
 
 ## Preparation, Binding and Readiness
 

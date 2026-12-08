@@ -105,11 +105,13 @@ original submitted targets. First binding preserves those inputs; an unrelated
 source replacement keeps its existing terminal boundary. Input absence never
 grants a fresh native context or substitutes another snapshot.
 
-New inputs retain readiness-waiting state, conversation-local FIFO order, a
-nonsecret submitting-session reference and any qualified Cloud wake predecessor
-on the existing outgoing row. A bounded service dispatcher rediscovers them
-without a browser request, including after restart. Claim admission requires the
-current session/private owner/Team and desired-running Computer. Every earlier
+New inputs retain readiness-waiting state, conversation-local FIFO order and
+their submitting authority on the existing outgoing row. Cloud inputs retain a
+nonsecret session reference and any qualified wake predecessor. Standalone
+inputs retain their local User reference. A bounded service dispatcher
+rediscovers them after restart. Cloud claims require the current session,
+private ownership and a desired-running Computer. Local claims require the same
+installation, owned ready workspace and current Agent execution. Every earlier
 PENDING input blocks a later claim, including historical NULL-order inputs;
 Error rows do not block later eligible messages. Session expiry/revocation or
 observed owner/Team withdrawal ends waiting as Error. Restoration of authority
@@ -129,8 +131,9 @@ private-scope withdrawal remain terminal. Pending observation first recognizes
 consumed/absent input, so successful consumption does not become an
 authentication error when its temporary binding disappears.
 
-The same references qualify only existing input-owned Setup/Input at the
-[internal Peer boundary](peer-delivery.md#queued-input-authority). They grant no
+The same references qualify existing input-owned Setup/Input at the
+[internal Peer boundary](peer-delivery.md#queued-input-authority) or on the
+exact Standalone Connector route. They grant no
 independent startup, project refresh or replay. The runtime's connection-startup
 reconciler owns refresh admission and dispatch; the queued processor observes
 its selected evidence while the final forwarding transaction remains the gate.
@@ -350,9 +353,10 @@ backend cleanup lifetime.
 ## Connection-time preparation
 
 The Client composition owns a background reconciler independently of Connector
-stream admission. It reads desired-running Computers in keyset pages of 20, keeps
-at most 20 Computer tasks, and revalidates each current authenticated Connector
-route before admission. The completed transaction locks the affected Teams and
+stream admission. It reads current executions in keyset pages of 20, keeps
+at most 20 execution tasks, and revalidates each current authenticated Connector
+route before admission. Candidates come from desired-running Cloud Computers and
+the current execution of each Standalone Agent. The completed transaction locks the affected Teams and
 Computer, rechecks owner membership and creates the selected empty conversation
 when absent. It inserts no input or prompt. Without a saved authentication
 selection it retains only the empty conversation and does not grant native setup.
@@ -369,8 +373,8 @@ source-local operation state. Retained intent cannot follow a moved source.
 Delivery uses reconciliation authority with proof of the current Connector owner;
 Setup is the only command. Queue admission is not native readiness. The worker
 waits for an already-started peer attempt when closing, stops adding subsequent
-work and drains its owned tasks. A panic releases only that task's Computer slot.
-An attempted Computer is reconsidered after 15 seconds. Current unresolved
+work and drains its owned tasks. A panic releases only that task's execution slot.
+An attempted execution is reconsidered after 15 seconds. Current unresolved
 operations retain their identity; Connector's invocation lease and native setup
 registry recover identical operation results rather than admitting another native
 launch. A missing route or stopped Computer withholds dispatch without proving

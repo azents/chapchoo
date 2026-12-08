@@ -68,13 +68,14 @@ async fn exercise(
         .ok_or("Missing route")?;
     assert!(
         store
-            .running_computer_ids(None, 1)
+            .connection_startup_targets(None, 1)
             .await?
-            .contains(computer)
+            .iter()
+            .any(|target| target.computer_id == *computer && target.execution_id == f.execution)
     );
     assert!(
         store
-            .running_computer_ids(Some(computer), 1)
+            .connection_startup_targets(Some(&f.execution), 1)
             .await?
             .is_empty()
     );

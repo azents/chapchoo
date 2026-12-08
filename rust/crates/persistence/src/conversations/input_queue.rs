@@ -55,7 +55,12 @@ macro_rules! require_consumer {
         struct SessionCount { #[diesel(sql_type=BigInt)] n: i64 }
         let session = diesel::sql_query($dialect.query("SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_inputs i JOIN auth_sessions s ON s.id=i.submitting_session_id WHERE i.id=? AND s.revoked_at IS NULL AND s.expires_at>?"))
             .bind::<IdentitySql,_>($input).bind::<BigInt,_>(now).get_result::<SessionCount>($connection).await?;
-        if session.n != 1 { return Err(StoreError::Unauthenticated); }
+        if session.n != 1 {
+            diesel::sql_query($dialect.query($crate::conversations::waiting::LOCAL_QUEUE_OWNER))
+                .bind::<IdentitySql,_>($input)
+                .get_result::<$crate::models::UserId>($connection)
+                .await.optional()?.ok_or(StoreError::Unauthenticated)?;
+        }
     }};
 }
 pub(super) use require_consumer;
@@ -205,7 +210,19 @@ impl Store {
             for row in expired {
                 let now = crate::directory::database_now!(connection, dialect);
                 diesel::sql_query(dialect.query(
-                "UPDATE conversation_inputs SET readiness_waiting=CASE WHEN submitting_session_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM conversation_input_preparation p WHERE p.operation_id=conversation_inputs.id) AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id) THEN TRUE ELSE FALSE END,queue_state=CASE WHEN submitting_session_id IS NULL OR EXISTS(SELECT 1 FROM conversation_input_preparation p WHERE p.operation_id=conversation_inputs.id) OR EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id) THEN 'ERROR' ELSE 'PENDING' END,consumer_claim_id=NULL,consumer_expires_at=0 WHERE id=? AND queue_state='PENDING' AND readiness_waiting=FALSE AND consumer_expires_at<=?",
+                "UPDATE conversation_inputs SET
+                    readiness_waiting=CASE
+                      WHEN (submitting_session_id IS NOT NULL OR submitting_local_user_id IS NOT NULL)
+                       AND NOT EXISTS(SELECT 1 FROM conversation_input_preparation p WHERE p.operation_id=conversation_inputs.id)
+                       AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id)
+                      THEN TRUE ELSE FALSE END,
+                    queue_state=CASE
+                      WHEN (submitting_session_id IS NULL AND submitting_local_user_id IS NULL)
+                       OR EXISTS(SELECT 1 FROM conversation_input_preparation p WHERE p.operation_id=conversation_inputs.id)
+                       OR EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id)
+                      THEN 'ERROR' ELSE 'PENDING' END,
+                    consumer_claim_id=NULL,consumer_expires_at=0
+                 WHERE id=? AND queue_state='PENDING' AND readiness_waiting=FALSE AND consumer_expires_at<=?",
             )).bind::<IdentitySql,_>(row.id).bind::<BigInt, _>(now).execute(connection).await?;
             }
             Ok(())

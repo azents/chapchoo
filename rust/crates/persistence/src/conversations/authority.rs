@@ -10,14 +10,41 @@ pub(crate) struct InputReadiness {
 /// Called with the Computer lock already owned. A Running target during Stop
 /// belongs to its successor, never the still-routable retiring execution.
 macro_rules! input_ready {
-    ($connection:expr,$dialect:expr,$computer:expr) => {{
-        diesel::sql_query($dialect.query("SELECT desired_state='RUNNING' AND (kind<>'CLOUD' OR current_action<>'STOP' OR current_execution_id IS NULL OR expected_old_execution_id IS NULL OR current_execution_id<>expected_old_execution_id) AS ready FROM computers WHERE id=?"))
+    ($connection:expr,$dialect:expr,$computer:expr,$agent:expr) => {{
+        diesel::sql_query($dialect.query(
+            "SELECT CASE WHEN c.kind='LOCAL' THEN EXISTS (
+                SELECT 1 FROM local_agent_executions l JOIN computer_executions e ON e.id=l.execution_id
+                WHERE l.agent_id=? AND l.computer_id=c.id AND e.retired_at IS NULL
+             ) ELSE c.desired_state='RUNNING' AND (
+                c.current_action<>'STOP' OR c.current_execution_id IS NULL
+                OR c.expected_old_execution_id IS NULL OR c.current_execution_id<>c.expected_old_execution_id
+             ) END AS ready FROM computers c WHERE c.id=?",
+        ))
+            .bind::<Nullable<IdentitySql>,_>($agent)
             .bind::<IdentitySql,_>($computer)
             .get_result::<$crate::conversations::authority::InputReadiness>($connection)
             .await?.ready
     }};
 }
 pub(super) use input_ready;
+
+macro_rules! current_agent_execution {
+    ($connection:expr,$dialect:expr,$computer:expr,$agent:expr) => {{
+        diesel::sql_query($dialect.query(
+            "SELECT b.execution_id AS id FROM current_connector_executions b
+             JOIN computers c ON c.id=b.computer_id AND c.desired_state<>'DELETING'
+             JOIN computer_executions e ON e.id=b.execution_id AND e.retired_at IS NULL
+             WHERE b.computer_id=? AND (b.local_agent_id IS NULL OR b.local_agent_id=?)",
+        ))
+        .bind::<IdentitySql, _>($computer)
+        .bind::<IdentitySql, _>($agent)
+        .get_result::<$crate::conversations::authority::LockedTeam>($connection)
+        .await
+        .optional()?
+        .map(|row| row._id)
+    }};
+}
+pub(super) use current_agent_execution;
 
 #[derive(diesel::QueryableByName)]
 pub(crate) struct AgentContext {
@@ -36,9 +63,17 @@ pub(crate) struct LockedTeam {
 pub(crate) const AGENT_QUERY: &str = "SELECT a.team_id,a.computer_id,c.desired_state FROM agents a JOIN computers c ON c.id=a.computer_id JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id WHERE a.id=? AND a.owner_user_id=?";
 macro_rules! owned_agent {
     ($connection:expr,$dialect:expr,$actor:expr,$agent:expr,$now:expr) => {{
-        use $crate::conversations::authority::{AgentContext,LockedTeam,AGENT_QUERY};
         let user = $crate::models::authenticate!($connection, $dialect, $actor, $now);
         let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
+        $crate::conversations::authority::owned_agent_user!($connection, $dialect, user_id, $agent)
+    }};
+}
+pub(super) use owned_agent;
+
+macro_rules! owned_agent_user {
+    ($connection:expr,$dialect:expr,$user:expr,$agent:expr) => {{
+        use $crate::conversations::authority::{AgentContext,LockedTeam,AGENT_QUERY};
+        let user_id = $user;
         let initial = diesel::sql_query($dialect.query(AGENT_QUERY))
             .bind::<IdentitySql,_>($agent).bind::<IdentitySql,_>(user_id)
             .get_result::<AgentContext>($connection).await.optional()?.ok_or(StoreError::NotFound)?;
@@ -62,7 +97,25 @@ macro_rules! owned_agent {
         current
     }};
 }
-pub(super) use owned_agent;
+pub(super) use owned_agent_user;
+
+macro_rules! product_owned_agent {
+    ($store:expr,$connection:expr,$dialect:expr,$actor:expr,$agent:expr,$now:expr) => {{
+        let actor = $actor;
+        let user = $crate::models::admit_owner!($store,$connection,$dialect,actor,$now);
+        if matches!(actor, $crate::OwnerAdmission::Local(_)) {
+            diesel::sql_query($dialect.query(
+                "SELECT agent_id AS id FROM standalone_agent_workspaces WHERE agent_id=? AND state='READY'",
+            ))
+            .bind::<IdentitySql,_>($agent)
+            .get_result::<$crate::conversations::authority::LockedTeam>($connection)
+            .await.optional()?.ok_or(StoreError::NotFound)?;
+        }
+        let user_id = EntityId::from_dto(EntityKind::User, &user)?;
+        $crate::conversations::authority::owned_agent_user!($connection,$dialect,user_id,$agent)
+    }};
+}
+pub(super) use product_owned_agent;
 
 /// Only private shared Store implementations accept this sum type. Public owner
 /// entrypoints keep credential admission; queued entrypoints use an issued claim.
@@ -108,6 +161,8 @@ pub(super) use owned_authority;
 pub(crate) struct ConnectorContext {
     #[diesel(sql_type=IdentitySql)]
     pub(crate) computer_id: EntityId,
+    #[diesel(sql_type=Nullable<IdentitySql>)]
+    pub(crate) local_agent_id: Option<EntityId>,
     #[diesel(sql_type=IdentitySql,column_name=execution_id)]
     pub(crate) _execution_id: EntityId,
     #[diesel(sql_type=Nullable<Binary>)]
@@ -127,7 +182,17 @@ pub(crate) struct ConnectorContext {
     #[diesel(sql_type=BigInt)]
     pub(crate) control_expires_at: i64,
 }
-pub(crate) const CONNECTOR_QUERY: &str = "SELECT c.id AS computer_id,e.id AS execution_id,s.current_hash,s.previous_hash,s.previous_valid_until,r.credential_hash AS route_hash,s.issued_at,s.expires_at,r.expires_at AS route_expires_at,ct.expires_at AS control_expires_at FROM connector_sessions s JOIN computer_executions e ON e.id=s.execution_id JOIN computers c ON c.id=e.computer_id AND c.current_execution_id=e.id JOIN connector_connections r ON r.computer_id=c.id AND r.session_id=s.id JOIN control_instances ct ON ct.id=r.control_id WHERE s.id=? AND r.control_id=? AND r.connection_id=? AND s.revoked_at IS NULL AND e.retired_at IS NULL AND c.desired_state<>'DELETING' AND ct.draining=FALSE";
+pub(crate) const CONNECTOR_QUERY: &str = "SELECT c.id AS computer_id,e.id AS execution_id,b.local_agent_id,
+    s.current_hash,s.previous_hash,s.previous_valid_until,r.credential_hash AS route_hash,
+    s.issued_at,s.expires_at,r.expires_at AS route_expires_at,ct.expires_at AS control_expires_at
+    FROM connector_sessions s JOIN computer_executions e ON e.id=s.execution_id AND e.computer_id=s.computer_id
+    JOIN computers c ON c.id=e.computer_id
+    JOIN current_connector_executions b ON b.execution_id=e.id AND b.computer_id=c.id
+    JOIN connector_connections r ON r.computer_id=c.id AND r.session_id=s.id
+      AND (r.local_agent_id=b.local_agent_id OR (r.local_agent_id IS NULL AND b.local_agent_id IS NULL))
+    JOIN control_instances ct ON ct.id=r.control_id
+    WHERE s.id=? AND r.control_id=? AND r.connection_id=? AND s.revoked_at IS NULL
+      AND e.retired_at IS NULL AND c.desired_state<>'DELETING' AND ct.draining=FALSE";
 /// Reject a non-current source before acquiring owner locks. This read does
 /// not order a completed operation against withdrawal; use `connector!` for that.
 macro_rules! observed_connector {
@@ -159,6 +224,10 @@ macro_rules! observed_connector {
 pub(crate) use observed_connector;
 
 impl ConnectorContext {
+    pub(crate) fn matches_agent(&self, agent: EntityId, computer: EntityId) -> bool {
+        self.computer_id == computer && self.local_agent_id.is_none_or(|local| local == agent)
+    }
+
     pub(crate) fn authenticate(
         &self,
         credential: &SecretDigest,

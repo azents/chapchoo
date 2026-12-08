@@ -3,14 +3,14 @@ use crate::ServiceError;
 use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
     AuthenticationAcceptedResult, AuthenticationRequestResult, AuthenticationScope,
-    AuthenticationSummary, DeleteAuthentication, DeleteAuthenticationOutcome, RegisterApiKey,
-    RenameAuthentication, ReplaceApiKey, SelectAgentAuthentication,
+    AuthenticationSummary, DeleteAuthentication, DeleteAuthenticationOutcome, OwnerAdmission,
+    RegisterApiKey, RenameAuthentication, ReplaceApiKey, SelectAgentAuthentication,
 };
 
 impl AuthenticationService {
-    pub async fn list(
+    pub async fn list<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         scope: &AuthenticationScope,
         after: Option<&str>,
         limit: u32,
@@ -21,9 +21,9 @@ impl AuthenticationService {
             .external_authentications(actor, scope, after, limit, now)
             .await?)
     }
-    pub async fn get(
+    pub async fn get<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         scope: &AuthenticationScope,
         id: &str,
         now: i64,
@@ -33,9 +33,9 @@ impl AuthenticationService {
             .external_authentication(actor, scope, id, now)
             .await?)
     }
-    pub async fn request_result(
+    pub async fn request_result<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         request: &str,
         now: i64,
     ) -> Result<Option<AuthenticationRequestResult>, ServiceError> {
@@ -44,9 +44,9 @@ impl AuthenticationService {
             .external_authentication_request_result(actor, request, now)
             .await?)
     }
-    pub async fn register_key(
+    pub async fn register_key<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         draft: &RegisterApiKey,
         now: i64,
     ) -> Result<AuthenticationAcceptedResult, ServiceError> {
@@ -55,9 +55,9 @@ impl AuthenticationService {
             .register_external_api_key(actor, draft, now)
             .await?)
     }
-    pub async fn replace_key(
+    pub async fn replace_key<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         draft: &ReplaceApiKey,
         now: i64,
     ) -> Result<AuthenticationAcceptedResult, ServiceError> {
@@ -66,9 +66,9 @@ impl AuthenticationService {
             .replace_external_api_key(actor, draft, now)
             .await?)
     }
-    pub async fn rename(
+    pub async fn rename<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         draft: &RenameAuthentication,
         now: i64,
     ) -> Result<AuthenticationAcceptedResult, ServiceError> {
@@ -77,9 +77,9 @@ impl AuthenticationService {
             .rename_external_authentication(actor, draft, now)
             .await?)
     }
-    pub async fn delete(
+    pub async fn delete<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         draft: &DeleteAuthentication,
         now: i64,
     ) -> Result<DeleteAuthenticationOutcome, ServiceError> {

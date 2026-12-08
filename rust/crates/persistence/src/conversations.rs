@@ -123,6 +123,7 @@ pub use records::{
 };
 pub use startup::{
     ConnectionStartupAdmission, ConnectionStartupContext, ConnectionStartupObservation,
+    ConnectionStartupTarget,
 };
 pub use stops::{
     AcceptConversationStop, ConversationStopAdmission, ConversationStopReceipt,

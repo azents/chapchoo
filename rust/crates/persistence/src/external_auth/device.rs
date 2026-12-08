@@ -1,7 +1,7 @@
 //! Single-step database admission around externally owned device authorization.
 
 use super::*;
-use crate::{Store, models::authenticate, store::operation};
+use crate::{OwnerAdmission, Store, models::admit_owner, store::operation};
 use chapchoo_crypto::{ExternalSecret, ExternalSecretEnvelope};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
@@ -401,12 +401,13 @@ macro_rules! acceptance_fence {
 }
 
 impl Store {
-    pub async fn start_external_device_authentication(
+    pub async fn start_external_device_authentication<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         draft: &StartDeviceAuthentication,
         now: i64,
     ) -> Result<StartDeviceAdmission, StoreError> {
+        let actor = actor.into();
         request_id(&draft.request_id)?;
         name(&draft.name)?;
         if let Some(target) = &draft.target {
@@ -445,9 +446,9 @@ impl Store {
             .checked_add(ATTEMPT_LIFETIME_MS)
             .ok_or(StoreError::InvalidInput)?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, &draft.scope, &user.id, true);
-            if let Some(receipt) = receipt!(connection, dialect, &user.id, &draft.request_id) {
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, &draft.scope, &user, true);
+            if let Some(receipt) = receipt!(connection, dialect, &user, &draft.request_id) {
                 let AuthenticationAcceptedResult::Device { attempt_id } =
                     receipt.replay(owner, operation, &fingerprint)?
                 else {
@@ -460,11 +461,11 @@ impl Store {
                     false
                 );
                 if row.owner() != owner
-                    || row.initiated_by != EntityId::from_dto(EntityKind::User, &user.id)?
+                    || row.initiated_by != EntityId::from_dto(EntityKind::User, &user)?
                 {
                     return Err(StoreError::Integrity);
                 }
-                expire_observation!(connection, dialect, row, &user.id, now);
+                expire_observation!(connection, dialect, row, &user, now);
                 return Ok(StartDeviceAdmission::Current(row.status(self, now)?));
             }
             if let Some(target_id) = target_id {
@@ -478,7 +479,7 @@ impl Store {
                     .bind::<BigInt,_>(now).bind::<IdentitySql,_>(target_id).execute(connection).await?;
             }
             diesel::sql_query(dialect.query("INSERT INTO external_auth_attempts(id,initiated_by,owner_user_id,owner_team_id,request_id,target_id,expected_target_request_id,phase,step_id,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'STARTING',?,?,?,?)"))
-                .bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::User,&user.id)?)
+                .bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::User,&user)?)
                 .bind::<Nullable<IdentitySql>,_>(owner.user).bind::<Nullable<IdentitySql>,_>(owner.team)
                 .bind::<Text,_>(&draft.request_id).bind::<Nullable<IdentitySql>,_>(target_id).bind::<Nullable<Text>,_>(expected)
                 .bind::<Text,_>(&step_id).bind::<BigInt,_>(expires).bind::<BigInt,_>(now).bind::<BigInt,_>(now).execute(connection).await?;
@@ -496,7 +497,7 @@ impl Store {
             save_receipt!(
                 connection,
                 dialect,
-                &user.id,
+                &user,
                 owner,
                 &draft.request_id,
                 operation,
@@ -508,7 +509,7 @@ impl Store {
             );
             Ok(StartDeviceAdmission::Issue(DeviceAuthenticationStep {
                 attempt: id,
-                initiated_by: EntityId::from_dto(EntityKind::User, &user.id)?,
+                initiated_by: EntityId::from_dto(EntityKind::User, &user)?,
                 owner,
                 step_id: step_id.clone(),
                 phase: StepPhase::Starting,
@@ -518,37 +519,39 @@ impl Store {
     }
 
     /// Observing state never dispatches I/O; expiry also clears temporary material.
-    pub async fn external_device_authentication_status(
+    pub async fn external_device_authentication_status<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         attempt: &str,
         now: i64,
     ) -> Result<DeviceAuthenticationStatus, StoreError> {
+        let actor = actor.into();
         let id = EntityId::from_dto(EntityKind::AuthenticationAttempt, attempt)?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
+            let user = admit_owner!(self, connection, dialect, actor, now);
             let row = attempt_row!(connection, dialect, id, false);
-            if row.initiated_by != EntityId::from_dto(EntityKind::User, &user.id)? {
+            if row.initiated_by != EntityId::from_dto(EntityKind::User, &user)? {
                 return Err(StoreError::NotFound);
             }
-            let owner = admit_scope!(connection, dialect, &row.owner().scope()?, &user.id, true);
+            let owner = admit_scope!(connection, dialect, &row.owner().scope()?, &user, true);
             if owner != row.owner() {
                 return Err(StoreError::NotFound);
             }
             // Re-read after the Team lock, which may have waited for cancellation.
             let mut current = attempt_row!(connection, dialect, id, false);
-            expire_observation!(connection, dialect, current, &user.id, now);
+            expire_observation!(connection, dialect, current, &user, now);
             current.status(self, now)
         })
     }
 
-    pub async fn accept_external_device_authorization(
+    pub async fn accept_external_device_authorization<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         step: &DeviceAuthenticationStep,
         issued: &DeviceAuthorizationDraft,
         now: i64,
     ) -> Result<DeviceAuthenticationStatus, StoreError> {
+        let actor = actor.into();
         if step.phase != StepPhase::Starting
             || !(1000..=900000).contains(&issued.interval_ms)
             || issued.expires_at < 0
@@ -584,8 +587,8 @@ impl Store {
             &secret,
         )?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let (mut row, target) = admitted_attempt!(connection, dialect, step.attempt, &user.id);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let (mut row, target) = admitted_attempt!(connection, dialect, step.attempt, &user);
             acceptance_fence!(connection, dialect, row, target, now);
             if !row.matches(step) {
                 return row.status(self, now);
@@ -613,17 +616,18 @@ impl Store {
         })
     }
 
-    pub async fn check_external_device_authentication(
+    pub async fn check_external_device_authentication<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         attempt: &str,
         now: i64,
     ) -> Result<CheckDeviceAdmission, StoreError> {
+        let actor = actor.into();
         let id = EntityId::from_dto(EntityKind::AuthenticationAttempt, attempt)?;
         let step_id = EntityId::generate(now)?.to_dto(EntityKind::AuthenticationAttempt);
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let (mut row, target) = admitted_attempt!(connection, dialect, id, &user.id);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let (mut row, target) = admitted_attempt!(connection, dialect, id, &user);
             acceptance_fence!(connection, dialect, row, target, now);
             if row.phase != "PENDING" || row.next_check_at.ok_or(StoreError::Integrity)? > now {
                 return Ok(CheckDeviceAdmission::Current(row.status(self, now)?));
@@ -647,13 +651,14 @@ impl Store {
         })
     }
 
-    pub async fn accept_external_device_pending(
+    pub async fn accept_external_device_pending<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         step: &DeviceAuthenticationStep,
         interval_ms: i64,
         now: i64,
     ) -> Result<DeviceAuthenticationStatus, StoreError> {
+        let actor = actor.into();
         if step.phase != StepPhase::Checking || !(1000..=900000).contains(&interval_ms) {
             return Err(StoreError::InvalidInput);
         }
@@ -661,8 +666,8 @@ impl Store {
             .checked_add(interval_ms)
             .ok_or(StoreError::InvalidInput)?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let (mut row, target) = admitted_attempt!(connection, dialect, step.attempt, &user.id);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let (mut row, target) = admitted_attempt!(connection, dialect, step.attempt, &user);
             acceptance_fence!(connection, dialect, row, target, now);
             if !row.matches(step) {
                 return row.status(self, now);
@@ -677,19 +682,20 @@ impl Store {
         })
     }
 
-    pub async fn exchange_external_device_authentication(
+    pub async fn exchange_external_device_authentication<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         step: &DeviceAuthenticationStep,
         now: i64,
     ) -> Result<ExchangeDeviceAdmission, StoreError> {
+        let actor = actor.into();
         if step.phase != StepPhase::Checking {
             return Err(StoreError::InvalidInput);
         }
         let next = EntityId::generate(now)?.to_dto(EntityKind::AuthenticationAttempt);
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let (mut row, target) = admitted_attempt!(connection, dialect, step.attempt, &user.id);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let (mut row, target) = admitted_attempt!(connection, dialect, step.attempt, &user);
             acceptance_fence!(connection, dialect, row, target, now);
             if !row.matches(step) {
                 return Ok(ExchangeDeviceAdmission::Current(row.status(self, now)?));
@@ -709,13 +715,14 @@ impl Store {
         })
     }
 
-    pub async fn complete_external_device_authentication(
+    pub async fn complete_external_device_authentication<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         step: &DeviceAuthenticationStep,
         tokens: &DeviceAuthenticationTokens,
         now: i64,
     ) -> Result<DeviceAuthenticationStatus, StoreError> {
+        let actor = actor.into();
         if step.phase != StepPhase::Exchanging {
             return Err(StoreError::InvalidInput);
         }
@@ -736,8 +743,8 @@ impl Store {
         // Discover a same-record target before preparing encryption, without
         // holding a transaction during cryptographic preparation.
         let target = operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let (row, _) = admitted_attempt!(connection, dialect, step.attempt, &user.id);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let (row, _) = admitted_attempt!(connection, dialect, step.attempt, &user);
             Ok(row.target_id)
         })?;
         let result_id = target.map_or_else(|| EntityId::generate(now), Ok)?;
@@ -748,8 +755,8 @@ impl Store {
             &tokens.secret,
         )?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let (mut row, target) = admitted_attempt!(connection, dialect, step.attempt, &user.id);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let (mut row, target) = admitted_attempt!(connection, dialect, step.attempt, &user);
             acceptance_fence!(connection, dialect, row, target, now);
             if !row.matches(step) {
                 return row.status(self, now);
@@ -787,19 +794,20 @@ impl Store {
         })
     }
 
-    pub async fn cancel_external_device_authentication(
+    pub async fn cancel_external_device_authentication<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         attempt: &str,
         request: &str,
         now: i64,
     ) -> Result<DeviceAuthenticationStatus, StoreError> {
+        let actor = actor.into();
         request_id(request)?;
         let id = EntityId::from_dto(EntityKind::AuthenticationAttempt, attempt)?;
         let (user, expected_owner) = operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let (row, _) = admitted_attempt!(connection, dialect, id, &user.id);
-            Ok((user.id, row.owner()))
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let (row, _) = admitted_attempt!(connection, dialect, id, &user);
+            Ok((user, row.owner()))
         })?;
         let owner_key = expected_owner.key()?;
         let operation = AuthenticationOperation::CancelDevice;
@@ -809,13 +817,13 @@ impl Store {
             &[request.as_bytes(), attempt.as_bytes()],
         )?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let (mut row, target) = admitted_attempt!(connection, dialect, id, &user.id);
+            let user = admit_owner!(self, connection, dialect, actor, now);
+            let (mut row, target) = admitted_attempt!(connection, dialect, id, &user);
             let owner = row.owner();
             if owner != expected_owner {
                 return Err(StoreError::Integrity);
             }
-            if let Some(receipt) = receipt!(connection, dialect, &user.id, request) {
+            if let Some(receipt) = receipt!(connection, dialect, &user, request) {
                 receipt.replay(owner, operation, &fingerprint)?;
                 return row.status(self, now);
             }
@@ -829,7 +837,7 @@ impl Store {
             save_receipt!(
                 connection,
                 dialect,
-                &user.id,
+                &user,
                 owner,
                 request,
                 operation,

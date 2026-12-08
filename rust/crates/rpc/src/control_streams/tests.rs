@@ -85,6 +85,7 @@ pub(super) async fn entry(
                 .prepare_connector_connection(session, &credential, &inner.instance_id)
                 .await?,
             Target::Connector {
+                scope: ConnectorScope::Cloud(computer.into()),
                 computer: computer.into(),
                 execution: execution.into(),
             },

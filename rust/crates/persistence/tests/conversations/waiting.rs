@@ -29,9 +29,13 @@ macro_rules! verify_migration {
         let before = diesel::sql_query(&originals).load::<Original>(connection)?;
         let native_facts = "SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_input_preparation";
         let facts = diesel::sql_query(native_facts).get_result::<Count>(connection)?.n;
+        assert!(connection.revert_last_migration($migrations).is_err(),
+            "The current Local execution must prevent downgrade");
+        // Release the synthetic local binding before crossing the historical boundary.
+        connection.batch_execute("DELETE FROM local_agent_executions WHERE agent_id=execution_id")?;
         // Remove implicit fixture Work to isolate the older queue migration.
         connection.batch_execute("DELETE FROM conversation_goals WHERE EXISTS (SELECT 1 FROM conversation_work_items w WHERE w.conversation_id=conversation_goals.conversation_id AND w.goal_key=conversation_goals.goal_key AND w.title='')")?;
-        for expected in ["00000000000046", "00000000000045", "00000000000044", "00000000000043", "00000000000042", "00000000000041", "00000000000040", "00000000000039", "00000000000038", "00000000000037", "00000000000036", "00000000000035", "00000000000034", "00000000000033", "00000000000032", "00000000000031", "00000000000030", "00000000000029", "00000000000028"] {
+        for expected in ["00000000000047", "00000000000046", "00000000000045", "00000000000044", "00000000000043", "00000000000042", "00000000000041", "00000000000040", "00000000000039", "00000000000038", "00000000000037", "00000000000036", "00000000000035", "00000000000034", "00000000000033", "00000000000032", "00000000000031", "00000000000030", "00000000000029", "00000000000028"] {
             assert_eq!(connection.revert_last_migration($migrations)?.to_string(), expected);
         }
         assert!(connection.revert_last_migration($migrations).is_err(),
@@ -454,6 +458,18 @@ async fn exercise(
             .is_none()
     );
     sql("UPDATE computers SET desired_state='RUNNING'")?;
+    assert!(
+        store
+            .claim_conversation_input(&two, DirectoryPolicy::default())
+            .await?
+            .is_none()
+    );
+    sql(
+        "INSERT INTO computer_executions(id,computer_id,initial_allocation,created_at)
+         SELECT a.id,a.computer_id,FALSE,a.created_at FROM agents a WHERE a.computer_kind='LOCAL';
+         INSERT INTO local_agent_executions(agent_id,computer_id,execution_id)
+         SELECT a.id,a.computer_id,a.id FROM agents a WHERE a.computer_kind='LOCAL';",
+    )?;
     let mut later = std::collections::HashSet::new();
     let scan_time = now()?;
     for index in 0..40 {
@@ -489,7 +505,7 @@ async fn exercise(
     let before_revoke = store
         .claim_conversation_input(&two, DirectoryPolicy::default())
         .await?
-        .ok_or("Manual readiness can resume Local waiting")?;
+        .ok_or("An Agent execution can resume Local waiting")?;
     sql("UPDATE auth_sessions SET revoked_at=1")?;
     let withdrawn = chapchoo_persistence::ConversationInputAuthority {
         agent_id: f.agent.id.clone(),

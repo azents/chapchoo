@@ -1,9 +1,9 @@
 //! Private catalogue rows and explicit preparation/readiness invariants.
 
 use crate::{
-    Store, StoreError,
+    OwnerAdmission, Store, StoreError,
     entity_id::{EntityId, EntityKind, IdentitySql},
-    models::authenticate,
+    models::admit_owner,
     store::operation,
 };
 use chapchoo_domain::{AgentPalette, Handle};
@@ -19,9 +19,9 @@ pub struct AgentProfileImage {
 }
 
 impl Store {
-    pub async fn agent_profile_images(
+    pub async fn agent_profile_images<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<OwnerAdmission<'a>>,
         after: Option<&str>,
         limit: i64,
         now: i64,
@@ -29,8 +29,9 @@ impl Store {
         if !(1..=100).contains(&limit) {
             return Err(StoreError::InvalidInput);
         }
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _caller = authenticate!(connection, dialect, actor, now);
+            let _caller = admit_owner!(self, connection, dialect, actor, now);
             let after = after
                 .map(|id| EntityId::from_dto(EntityKind::ProfileImage, id))
                 .transpose()?;

@@ -87,9 +87,16 @@ macro_rules! context {
             .await
             .optional()?
             .ok_or(StoreError::NotFound)?;
-        let execution = diesel::sql_query($dialect.query("SELECT e.id AS execution_id FROM connector_sessions s JOIN computer_executions e ON e.id=s.execution_id JOIN computers c ON c.id=e.computer_id AND c.current_execution_id=e.id WHERE s.id=? AND c.id=? AND e.retired_at IS NULL"))
+        let execution = diesel::sql_query($dialect.query(
+            "SELECT e.id AS execution_id FROM connector_sessions s
+             JOIN computer_executions e ON e.id=s.execution_id AND e.computer_id=s.computer_id
+             JOIN current_connector_executions b ON b.execution_id=e.id AND b.computer_id=e.computer_id
+             WHERE s.id=? AND b.computer_id=? AND (b.local_agent_id IS NULL OR b.local_agent_id=?)
+               AND e.retired_at IS NULL",
+        ))
             .bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::ConnectorSession,$source.session_id)?)
-            .bind::<IdentitySql,_>(initial.computer_id).get_result::<Execution>($connection)
+            .bind::<IdentitySql,_>(initial.computer_id)
+            .bind::<IdentitySql,_>(agent).get_result::<Execution>($connection)
             .await.optional()?.ok_or(StoreError::Unauthenticated)?;
         Context {
             owner_user_id: initial.owner_user_id,
@@ -112,7 +119,7 @@ macro_rules! authorize {
             .ok_or(StoreError::NotFound)?;
         if current.team_id != $context.team_id
             || current.owner_user_id != $context.owner_user_id
-            || current.computer_id != route.computer_id
+            || !route.matches_agent(agent, current.computer_id)
             || current.computer_id != $context.computer_id
             || route._execution_id != $context.execution_id
         {
