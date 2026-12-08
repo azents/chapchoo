@@ -73,7 +73,7 @@ fn cache_recovers_a_completed_publication_and_rejects_tampering() -> TestResult 
 }
 
 #[tokio::test]
-async fn explicit_local_supply_uses_the_selected_file_and_validates_its_version() -> TestResult {
+async fn explicit_local_supply_rejects_missing_versions_and_unrecognized_launchers() -> TestResult {
     let (_directory, root) = cache()?;
     let saved = root.join("saved");
     fs::create_dir(&saved)?;
@@ -93,27 +93,52 @@ async fn explicit_local_supply_uses_the_selected_file_and_validates_its_version(
         preparer.prepare(&storage, &supply).await,
         Err(Error::CodexExecutableMissing)
     ));
-    fs::write(
-        &executable,
-        b"#!/usr/bin/env node\nprintf 'codex-cli 0.171.0\\n'\n",
-    )?;
+    fs::write(&executable, b"#!/bin/sh\nprintf 'codex-cli 0.171.0\\n'\n")?;
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
-    let interpreter = launchers.join("node");
-    fs::write(&interpreter, b"#!/bin/sh\nexec /bin/sh \"$1\"\n")?;
-    fs::set_permissions(&interpreter, fs::Permissions::from_mode(0o700))?;
     std::os::unix::fs::symlink(&executable, &selected)?;
-    assert_eq!(
-        preparer.prepare(&storage, &supply).await?.executable(),
-        executable
-    );
-    fs::write(
-        &executable,
-        b"#!/usr/bin/env node\nprintf 'codex-cli 0.170.0\\n'\n",
-    )?;
     assert!(matches!(
         preparer.prepare(&storage, &supply).await,
         Err(Error::Incompatible)
     ));
+    fs::copy("/usr/bin/true", &executable)?;
+    assert_eq!(local_executable(&selected)?, executable);
+    assert!(matches!(
+        preparer.prepare(&storage, &supply).await,
+        Err(Error::Incompatible)
+    ));
+    Ok(())
+}
+
+#[test]
+fn npm_supply_resolves_its_platform_executable_and_never_runs_the_launcher() -> TestResult {
+    let (_directory, root) = cache()?;
+    let modules = root.join("lib/node_modules/@openai");
+    let launcher = modules.join("codex/bin/codex.js");
+    fs::create_dir_all(launcher.parent().ok_or("Missing launcher parent")?)?;
+    fs::write(&launcher, b"#!/usr/bin/env node\n")?;
+    let selected = root.join("codex");
+    std::os::unix::fs::symlink(&launcher, &selected)?;
+    assert!(matches!(
+        local_executable(&selected),
+        Err(Error::Incompatible)
+    ));
+
+    let (name, target) = if cfg!(target_arch = "aarch64") {
+        ("codex-darwin-arm64", "aarch64-apple-darwin")
+    } else {
+        ("codex-darwin-x64", "x86_64-apple-darwin")
+    };
+    let platform = modules.join(name);
+    let executable = platform.join("vendor").join(target).join(BIN);
+    fs::create_dir_all(executable.parent().ok_or("Missing executable parent")?)?;
+    fs::write(platform.join("package.json"), b"{}")?;
+    fs::write(&executable, b"#!/bin/sh\n")?;
+    assert!(matches!(
+        local_executable(&selected),
+        Err(Error::Incompatible)
+    ));
+    fs::copy("/usr/bin/true", &executable)?;
+    assert_eq!(local_executable(&selected)?, executable);
     Ok(())
 }
 

@@ -10,6 +10,7 @@ use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
     fmt, fs, io,
+    io::Read,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     sync::Arc,
@@ -121,8 +122,7 @@ impl MacCodexPreparer {
         match supply {
             HarnessSupply::Existing(path) => {
                 let path = Path::new(path.as_str());
-                check_existing_codex(path)?;
-                let executable = fs::canonicalize(path).map_err(|_| Error::Incompatible)?;
+                let executable = local_executable(path)?;
                 let installation = MacCodexInstallation::new(executable, path)?;
                 qualify(storage, &installation).await?;
                 Ok(installation)
@@ -173,6 +173,59 @@ impl MacCodexPreparer {
         .map_err(|_| Error::Process)??;
         MacCodexInstallation::new(executable.clone(), &executable)
     }
+}
+
+fn local_executable(selected: &Path) -> Result<PathBuf, Error> {
+    check_existing_codex(selected)?;
+    let entrypoint = fs::canonicalize(selected).map_err(|_| Error::Incompatible)?;
+    if is_mach_o(&entrypoint) {
+        return Ok(entrypoint);
+    }
+
+    // The npm entry point can run Codex as a child. Own the platform binary directly.
+    let package = entrypoint
+        .parent()
+        .and_then(Path::parent)
+        .filter(|root| root.ends_with("@openai/codex") && entrypoint.ends_with("bin/codex.js"))
+        .ok_or(Error::Incompatible)?;
+    let (platform, target) = match std::env::consts::ARCH {
+        "aarch64" => ("@openai/codex-darwin-arm64", "aarch64-apple-darwin"),
+        "x86_64" => ("@openai/codex-darwin-x64", "x86_64-apple-darwin"),
+        _ => return Err(Error::Incompatible),
+    };
+    let vendor = package
+        .ancestors()
+        .map(|directory| {
+            if directory.ends_with("node_modules") {
+                directory.join(platform)
+            } else {
+                directory.join("node_modules").join(platform)
+            }
+        })
+        .find(|platform_package| platform_package.join("package.json").is_file())
+        .map_or_else(|| package.join("vendor"), |root| root.join("vendor"));
+    let executable =
+        fs::canonicalize(vendor.join(target).join(BIN)).map_err(|_| Error::Incompatible)?;
+    if is_mach_o(&executable) {
+        Ok(executable)
+    } else {
+        Err(Error::Incompatible)
+    }
+}
+
+fn is_mach_o(path: &Path) -> bool {
+    let mut magic = [0; 4];
+    if !path.is_file()
+        || fs::File::open(path)
+            .and_then(|mut file| file.read_exact(&mut magic))
+            .is_err()
+    {
+        return false;
+    }
+    matches!(
+        u32::from_be_bytes(magic),
+        0xfeed_facf | 0xcffa_edfe | 0xcafe_babe | 0xbeba_feca | 0xcafe_babf | 0xbfba_feca
+    )
 }
 
 async fn qualify(

@@ -40,6 +40,8 @@ interrupt, closes the protocol and gives Codex time to exit. If needed, it
 signals the qualified App Server PID. It clears execution bindings after the
 kernel confirms that process exited and retains evidence for conservative
 recovery otherwise. Tool-launched background jobs remain under Codex's policy.
+Local Codex preparation resolves the npm package to its native executable when
+necessary so the watched process is the App Server throughout retirement.
 
 ## Removal and Replacement
 

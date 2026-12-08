@@ -53,8 +53,11 @@ native context, credentials, captures and workspace are outside deletion.
 
 On Apple Silicon macOS, the harness exports a separate native Codex supply
 component. It qualifies the explicitly supplied installed executable or the
-managed, pinned Codex release. Managed preparation verifies the official
-archive digest, permitted paths and file types, archive limits, required
+managed, pinned Codex release. For a local npm installation the Mac owner
+resolves its platform executable and launches that binary directly. Local
+launchers that cannot be resolved to a native binary are incompatible. Managed
+preparation verifies the official archive digest, permitted paths and file
+types, archive limits, required
 executables and actual version before publishing the cache entry. Cache reads
 recheck the complete file receipt. All Agents sharing the same preparer share
 its serialized cache publication. The macOS application selects this supply at
