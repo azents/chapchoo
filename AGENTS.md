@@ -73,6 +73,11 @@ Product discovery is not permission to implement features or provision services.
 - Never copy credentials, browser state, `.env` files, runtime data, or audit state.
 - Validate project-specific skill commands against this checkout before execution.
 - Work on a focused branch and open a PR; do not push directly to main.
+- Check submitted reviews and unresolved review threads before handing off a PR,
+  including after pushing review fixes. Evaluate each finding against the
+  current diff, requirements, and repository rules. Fix and verify valid
+  findings, record the rationale for declining or deferring others, and resolve
+  a thread once the concern has been addressed. Surface any remaining blockers.
 - Merge and deployment require explicit approval.
 - Perform work directly by default. Delegate only when explicitly requested or
   applicable instructions authorize a bounded task.
