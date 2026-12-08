@@ -193,6 +193,7 @@ class CiStructureTests(unittest.TestCase):
             ".github/workflows/linux-package.yaml",
             ".github/workflows/build-web.yaml",
             ".github/workflows/build-binary.yaml",
+            ".github/workflows/build-desktop.yaml",
             ".github/workflows/snapshot.yaml",
             ".github/actions/verify-native-images/action.yaml",
         ]:
@@ -251,6 +252,10 @@ class CiStructureTests(unittest.TestCase):
             self.assertIn(required, native)
         self.assertIn("pnpm --filter @chapchoo/e2e test:e2e", browser)
         self.assertIn("pnpm --filter @chapchoo/e2e test:conversation", browser)
+        self.assertIn("suite: [accounts, conversation-1, conversation-2]", browser)
+        self.assertIn('--shard="${SUITE#conversation-}/2"', browser)
+        conversation = ROOT / "typescript/apps/e2e/playwright.docker.config.ts"
+        self.assertIn("fullyParallel: true", conversation.read_text())
         self.assertIn("CHAPCHOO_INTEGRATION_DOCKER_AUTHORIZED: disposable", browser)
         self.assertIn("binary-artifacts=$CHAPCHOO_E2E_PACKAGE_ROOT", browser)
         self.assertLess(
@@ -259,6 +264,8 @@ class CiStructureTests(unittest.TestCase):
         )
         self.assertNotIn("docker buildx build", native)
         self.assertNotIn("playwright", native)
+        self.assertIn('wait "$docker_check" || status=$?', native)
+        self.assertIn('wait "$cluster_check" || status=$?', native)
         image = (ROOT / "images/chapchoo/Dockerfile").read_text()
         self.assertIn("mkdir -p /opt/chapchoo /workspace", image)
         self.assertIn("chown 10001:10001 /opt/chapchoo /workspace", image)
@@ -322,6 +329,29 @@ class CiStructureTests(unittest.TestCase):
             ),
             jobs["frontend-tests"].index("pnpm --filter @chapchoo/testenv test"),
         )
+
+    def test_desktop_checks_compile_and_package_independently(self) -> None:
+        workflows = ROOT / ".github/workflows"
+        desktop = (workflows / "build-desktop.yaml").read_text()
+        self.assertIn("task: [quality, native-tests, package]", desktop)
+        self.assertIn("fail-fast: false", desktop)
+        self.assertNotIn("needs:", desktop)
+        for task, command in [
+            ("quality", "cargo clippy --locked --all-targets -- -D warnings"),
+            ("native-tests", "bash scripts/check-standalone-macos.sh --managed"),
+            ("package", "bash scripts/package-desktop-macos.sh"),
+        ]:
+            with self.subTest(task=task):
+                self.assertRegex(
+                    desktop,
+                    rf"(?s)if: matrix\.task == '{task}'(?:(?!\n      - ).)*"
+                    rf"{re.escape(command)}",
+                )
+        for reusable in ["build-binary.yaml", "build-desktop.yaml"]:
+            workflow = (workflows / reusable).read_text()
+            self.assertIn("default: false", workflow)
+            self.assertIn("inputs.validation-build && '1' || '3'", workflow)
+        self.assertNotIn("validation-build", (workflows / "snapshot.yaml").read_text())
 
     def test_aggregate_gate_rejects_every_non_success_result(self) -> None:
         ci = (ROOT / ".github/workflows/ci.yaml").read_text()

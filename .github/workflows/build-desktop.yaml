@@ -2,6 +2,11 @@ name: Build macOS desktop artifact
 
 on:
   workflow_call:
+    inputs:
+      validation-build:
+        description: Use the faster CI code-generation profile.
+        default: false
+        type: boolean
   workflow_dispatch:
 
 permissions:
@@ -10,10 +15,15 @@ permissions:
 jobs:
   macos-arm64:
     runs-on: macos-26
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [quality, native-tests, package]
+    timeout-minutes: 25
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ inputs.validation-build && '1' || '3' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
@@ -23,34 +33,46 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust/apps/desktop
-          shared-key: desktop-macos-arm64
+          shared-key: desktop-macos-arm64-${{ matrix.task }}
+          cache-workspace-crates: true
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        if: matrix.task != 'quality'
         with:
           package_json_file: package.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.task != 'quality'
         with:
           node-version: "24"
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - name: Check the desktop Rust crate
+      - if: matrix.task == 'package'
+        run: pnpm install --frozen-lockfile
+      - name: Check desktop formatting, Clippy and Rustdoc
+        if: matrix.task == 'quality'
         working-directory: rust/apps/desktop
         env:
           RUSTDOCFLAGS: -D warnings
         run: |
           cargo fmt --all -- --check
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
           cargo doc --locked --no-deps --document-private-items
+      - name: Test the desktop Rust crate
+        if: matrix.task == 'native-tests'
+        working-directory: rust/apps/desktop
+        run: cargo test --locked
       - name: Verify independent Agent replies and native approval
+        if: matrix.task == 'native-tests'
         run: bash scripts/check-standalone-macos.sh --managed
       - name: Build, archive, and verify the ARM64 app
+        if: matrix.task == 'package'
         run: bash scripts/package-desktop-macos.sh "$RUNNER_TEMP/desktop-artifact"
       - name: Smoke-test the production frontend
+        if: matrix.task == 'package'
         run: |
           pnpm --filter @chapchoo/desktop exec playwright install chromium
           pnpm --filter @chapchoo/desktop test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.task == 'package'
         with:
           name: chapchoo-macos-arm64
           path: ${{ runner.temp }}/desktop-artifact/

@@ -15,6 +15,8 @@ concurrency:
 jobs:
   desktop-macos:
     uses: ./.github/workflows/build-desktop.yaml
+    with:
+      validation-build: true
   web-x86:
     uses: ./.github/workflows/build-web.yaml
     with:
@@ -30,11 +32,13 @@ jobs:
     with:
       runner: ubuntu-24.04
       architecture: x86_64
+      validation-build: true
   binary-arm:
     uses: ./.github/workflows/build-binary.yaml
     with:
       runner: ubuntu-24.04-arm
       architecture: aarch64
+      validation-build: true
   native-build:
     needs: [web-x86, binary-x86]
     uses: ./.github/workflows/linux-package.yaml
@@ -267,6 +271,10 @@ jobs:
           PY
   browser-e2e:
     needs: native-build
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [accounts, conversation-1, conversation-2]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -300,10 +308,13 @@ jobs:
           echo "CHAPCHOO_E2E_PACKAGE_ROOT=$RUNNER_TEMP/installed/chapchoo-linux-x86_64" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @chapchoo/e2e exec playwright install chromium
-      - run: pnpm --filter @chapchoo/e2e test:e2e
+      - if: matrix.suite == 'accounts'
+        run: pnpm --filter @chapchoo/e2e test:e2e
       - name: Verify released native project instruction replacement and clear
+        if: matrix.suite == 'accounts'
         run: python3 typescript/apps/integration/native_project_instructions.py --program-root typescript/apps/integration
       - name: Build the model-free conversation fixture from the same package
+        if: matrix.suite != 'accounts'
         run: |
           test -S /var/run/docker.sock
           pnpm --filter @chapchoo/testenv build:fixtures
@@ -314,11 +325,13 @@ jobs:
             --build-context "fixture-artifacts=$PWD/testenv/chapchoo/dist/fixtures" \
             -f testenv/chapchoo/fixtures/Dockerfile -t chapchoo-conversation-acceptance:ci .
       - name: Run packaged Docker conversation browser journeys
+        if: matrix.suite != 'accounts'
         env:
+          SUITE: ${{ matrix.suite }}
           CHAPCHOO_INTEGRATION_DOCKER_AUTHORIZED: disposable
           CHAPCHOO_INTEGRATION_DOCKER_SOCKET: /var/run/docker.sock
           CHAPCHOO_INTEGRATION_DOCKER_IMAGE: chapchoo-conversation-acceptance:ci
-        run: pnpm --filter @chapchoo/e2e test:conversation
+        run: pnpm --filter @chapchoo/e2e test:conversation --shard="${SUITE#conversation-}/2"
   docker-integration:
     needs: [web-x86, binary-x86]
     runs-on: ubuntu-24.04
@@ -367,7 +380,6 @@ jobs:
           echo "CHAPCHOO_INTEGRATION_DOCKER_SOCKET=/var/run/docker.sock" >> "$GITHUB_ENV"
           echo "CHAPCHOO_INTEGRATION_DOCKER_IMAGE=chapchoo-package-backend:ci" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @chapchoo/integration test:integration
       - uses: Azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
         with:
           version: v4.2.4
@@ -375,5 +387,13 @@ jobs:
         with:
           version: v0.33.0
           install_only: true
-      - name: Verify actual SA authentication and Computer lifecycle in an owned cluster
-        run: python3 scripts/check-provider-auth-cluster.py --image chapchoo-package-backend:ci
+      - name: Verify Docker lifecycle and actual Kubernetes service account authentication
+        run: |
+          pnpm --filter @chapchoo/integration test:integration &
+          docker_check=$!
+          python3 scripts/check-provider-auth-cluster.py --image chapchoo-package-backend:ci &
+          cluster_check=$!
+          status=0
+          wait "$docker_check" || status=$?
+          wait "$cluster_check" || status=$?
+          exit "$status"

@@ -67,9 +67,9 @@ architecture-matched outputs. The independent-image smoke checks cover
 root/prefixed startup, runtime isolation, static assets, private RPC and
 shutdown. On x86-64, image checks run in `docker-integration`, in parallel
 with archive preparation; on ARM64, they remain with archive preparation.
-`browser-e2e` waits only for the x86-64 archive and verifies its checksum,
-not the image checks. Both the four core browser
-journeys and the Docker conversation browser journeys use its bundled
+`browser-e2e` waits for the x86-64 archive and verifies its checksum.
+Its matrix runs the four core browser journeys and the two Docker conversation
+journeys concurrently. Each uses the bundled
 executable, Node and web outputs. The Docker journeys keep independent
 assemblies and a container-reachable Control listener; neither browser suite
 rebuilds the product. The reporter publishes wall times and named Docker
@@ -80,8 +80,10 @@ product-test lane. Snapshot checks the exact images it publishes as well.
 Workflow configuration is not an executed success; actual exact-head CI results
 must be reported separately.
 
-The macOS desktop job builds an Apple Silicon application with bundled
-frontend assets and an ad hoc signature. It checks the ZIP checksum, extracted
+The macOS workflow runs formatting, Clippy and Rustdoc, native Rust and Codex
+tests, and app packaging on independent runners. Packaging builds an Apple
+Silicon application with bundled frontend assets and an ad hoc signature.
+It checks the ZIP checksum, extracted
 bundle identity and icon, ARM64 architecture, and signature before uploading.
 The production frontend smoke test checks its heading, system appearance, and
 bundled font loading via Vite preview. Native window rendering is a separate
@@ -89,8 +91,8 @@ macOS check. See [Desktop development](../../../../DEVELOPMENT.md#desktop-macos)
 
 The `docker-integration` job uses the x86-64 web and binary artifacts
 to build and smoke-test the native images, independently of archive preparation.
-The tested backend image is reused for both the browser-free real Docker
-lifecycle and the owned Kubernetes cluster test; it is not rebuilt.
+The browser-free real Docker lifecycle and the owned Kubernetes cluster test
+run concurrently from the same smoke-tested backend image.
 The lifecycle test itself starts no web servers or Chromium.
 `typescript/apps/integration` calls generated public
 account/Computer RPC and asserts connected Create, Stop/Start with original data,
@@ -113,7 +115,9 @@ a passed test; raw guest/bootstrap output remains private.
 Separate reusable web and binary build jobs produce architecture-matched
 artifacts. The web job builds Next on a native Linux runner and exports validated
 standalone/static/public inputs; the binary job uses the pinned Bookworm Rust
-build environment. Same-run artifact transfer preserves hidden Next files and
+build environment. CI produces native Linux and macOS validation artifacts with
+code-generation optimization level 1. Snapshot and manual macOS artifact builds
+use production release optimization. Same-run artifact transfer preserves hidden Next files and
 symlinks inside tar files. Image and archive jobs both consume those outputs.
 `images/chapchoo/Dockerfile` is packaging-only: named `binary-artifacts` and
 `web-artifacts` contexts are required and it never runs Cargo, Next or pnpm.
@@ -144,7 +148,7 @@ verification and actual tests remain required on every full CI execution.
 The hosted Rust quality job installs its pinned toolchain into a job-private
 Rustup home. Its Cargo cache includes the selected toolchain and runner OS
 family, not unrelated toolchains preinstalled on the runner. A cache miss
-still runs the same checks, and release builders are unchanged.
+still runs the same checks.
 
 No live Helm/Argo deployment, external TLS/HTTP2 or live product acceptance is
 established yet. Those gates require explicit cluster/namespace, exposure/TLS,
