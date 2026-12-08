@@ -40,10 +40,12 @@ interface AppViewProps {
   source: CodexSource;
   selection: Selection;
   selected: Agent | undefined;
+  sidebarOpen: boolean;
   savingSource: boolean;
   creating: boolean;
   error: string | null;
   inputAttempts: Map<string, InputAttempt>;
+  toggleSidebar: () => void;
   select: (selection: Selection) => void;
   changeSource: (source: string) => void;
   retryStart: () => void;
@@ -56,6 +58,7 @@ function useAppContainer(): AppViewProps {
   const [startup, setStartup] = useState<Startup>({ kind: "opening" });
   const [source, setSource] = useState<CodexSource>("managed");
   const [selection, setSelection] = useState<Selection>({ kind: "agents" });
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [savingSource, setSavingSource] = useState(false);
   const [creating, setCreating] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -87,6 +90,10 @@ function useAppContainer(): AppViewProps {
       current = false;
     };
   }, [attempt]);
+
+  function toggleSidebar(): void {
+    setSidebarOpen((open) => !open);
+  }
 
   function select(next: Selection): void {
     setError(null);
@@ -136,10 +143,12 @@ function useAppContainer(): AppViewProps {
     source,
     selection,
     selected,
+    sidebarOpen,
     savingSource,
     creating,
     error,
     inputAttempts,
+    toggleSidebar,
     select,
     changeSource,
     retryStart,
@@ -154,10 +163,12 @@ function AppView({
   source,
   selection,
   selected,
+  sidebarOpen,
   savingSource,
   creating,
   error,
   inputAttempts,
+  toggleSidebar,
   select,
   changeSource,
   retryStart,
@@ -166,7 +177,6 @@ function AppView({
   saveAgent,
 }: AppViewProps): ReactElement {
   const agents = startup.kind === "ready" ? startup.agents : null;
-  const [sidebarOpen, setSidebarOpen] = useState(true);
   return (
     <>
       <FontFaces basePath="" />
@@ -178,7 +188,7 @@ function AppView({
               aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
               aria-controls="desktop-sidebar"
               aria-expanded={sidebarOpen}
-              onClick={() => setSidebarOpen((open) => !open)}
+              onClick={toggleSidebar}
             >
               <NavigationIcon name="sidebar" size="sm" />
             </UnstyledButton>
