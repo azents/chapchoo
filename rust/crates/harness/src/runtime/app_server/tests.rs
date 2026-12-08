@@ -599,8 +599,14 @@ async fn start_and_resume_replace_optional_supply_but_keep_required_send() -> Te
             assert_eq!(params["cwd"], "/fixture");
             assert_eq!(params["threadId"].as_str(), existing.then_some("same"));
             assert_eq!(params["excludeTurns"].as_bool(), existing.then_some(true));
-            assert_eq!(params["approvalPolicy"], "on-request");
-            assert_eq!(params["approvalsReviewer"], "user");
+            assert_eq!(
+                params["approvalPolicy"].as_str(),
+                (!existing).then_some("on-request")
+            );
+            assert_eq!(
+                params["approvalsReviewer"].as_str(),
+                (!existing).then_some("user")
+            );
             let server = &params["config"]["mcp_servers"]["chapchoo"];
             assert_eq!(server["url"], "http://127.0.0.1:12345/mcp");
             assert_eq!(server["required"], true);
@@ -655,6 +661,7 @@ async fn start_and_resume_replace_optional_supply_but_keep_required_send() -> Te
             Path::new("/fixture"),
             None,
             &[&declaration, &external],
+            true,
         )
         .await?;
         let resumed = Thread::open(
@@ -662,6 +669,7 @@ async fn start_and_resume_replace_optional_supply_but_keep_required_send() -> Te
             Path::new("/fixture"),
             Some(&original.id),
             &[&declaration],
+            false,
         )
         .await?;
         assert_eq!(resumed.id, original.id);

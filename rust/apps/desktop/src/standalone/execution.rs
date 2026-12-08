@@ -1,0 +1,503 @@
+use super::{
+    DesktopError, DesktopResult, installation::Installation, now, prepare_workspace,
+    retirement::boot_identity,
+};
+use chapchoo_crypto::BearerSecret;
+use chapchoo_domain::{ExistingCodexPath, HarnessSupply};
+use chapchoo_harness::{MacCodexPreparer, NativeOwner, NativeStorage, Retirement};
+use chapchoo_persistence::{ConnectorSessionDraft, LocalOwner, StandaloneCodexSource, Store};
+use chapchoo_rpc::{
+    ComponentAuthenticationServices, ComponentConnectionServices, ConversationCaptureServices,
+    ConversationControlProcessor, PeerDelivery, ServerToolServices, memory_transport_pair,
+    reconcile_connection_startups,
+};
+use chapchoo_service::{
+    AuthenticationService, ComputersService, ConversationAnswerService, ConversationInputService,
+    ConversationService, ConversationToolBackend, ExecutionAuthenticationService, ServerTools,
+};
+use std::{
+    collections::HashMap,
+    fs::File,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::{Mutex, watch},
+    task::JoinHandle,
+};
+use tokio_util::sync::CancellationToken;
+use tonic::transport::{Channel, Server};
+
+pub(super) struct Host {
+    pub store: Store,
+    pub owner: LocalOwner,
+    pub root: PathBuf,
+    pub device: AuthenticationService,
+    pub input: ConversationInputService,
+    pub answers: ConversationAnswerService,
+    pub conversation: Arc<ConversationService>,
+    preparer: Arc<MacCodexPreparer>,
+    codex_source: watch::Sender<StandaloneCodexSource>,
+    source_update: Mutex<()>,
+    _lock: File,
+    boot: Option<String>,
+    executions: Mutex<HashMap<String, Arc<ExecutionSlot>>>,
+    admission: Arc<AtomicBool>,
+    stop: CancellationToken,
+    startup_stop: watch::Sender<bool>,
+    control: Channel,
+    tools: Channel,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+    computers: Arc<ComputersService>,
+    control_id: String,
+    streams: ComponentConnectionServices,
+    credentials: Arc<ExecutionAuthenticationService>,
+    server_tools: ServerToolServices,
+}
+
+struct Execution {
+    id: String,
+    stop: CancellationToken,
+    task: JoinHandle<Result<Retirement, chapchoo::AppError>>,
+}
+
+#[derive(Default)]
+struct ExecutionSlot {
+    current: Mutex<Option<Execution>>,
+}
+
+impl Host {
+    pub async fn open(path: PathBuf) -> DesktopResult<Self> {
+        Self::open_installation(Installation::open(path).await?).await
+    }
+
+    async fn open_installation(installation: Installation) -> DesktopResult<Self> {
+        let Installation {
+            root,
+            cache,
+            store,
+            lock,
+        } = installation;
+        let installation = store.bootstrap_standalone(now()?).await?;
+        let owner = installation.owner;
+        let (codex_source, _) = watch::channel(installation.codex_source);
+        let boot = boot_identity();
+        recover_owned_storage(&root, &store, &owner, boot.as_deref()).await?;
+        let preparer = Arc::new(MacCodexPreparer::new(&cache).map_err(|_| DesktopError::Runtime)?);
+        let admission = Arc::new(AtomicBool::new(true));
+        let computers = Arc::new(ComputersService::new(store.clone()));
+        let conversation = Arc::new(ConversationService::new(store.clone()));
+        let registration = computers.register_control("http://chapchoo.memory").await?;
+        let streams = ComponentConnectionServices::new(
+            computers.clone(),
+            registration.id.clone(),
+            admission.clone(),
+        );
+        let auth = ComponentAuthenticationServices::new(
+            computers.clone(),
+            registration.id.clone(),
+            streams.clone(),
+        )
+        .with_admission(admission.clone());
+        let delivery = PeerDelivery::new(computers.clone()).with_local_connectors(streams.clone());
+        let client = Arc::new(
+            chapchoo_openai_auth::OpenAiDeviceClient::new()
+                .map_err(|_| DesktopError::Unavailable)?,
+        );
+        let device = AuthenticationService::new(store.clone(), client.clone(), 16)?;
+        let credentials = Arc::new(ExecutionAuthenticationService::new(
+            store.clone(),
+            client.clone(),
+            client,
+            16,
+        )?);
+        let capture = ConversationCaptureServices::new(
+            conversation.clone(),
+            admission.clone(),
+            credentials.clone(),
+        );
+        let server_tools = ServerToolServices::new(
+            ServerTools::new(Arc::new(ConversationToolBackend::new(conversation.clone()))),
+            admission.clone(),
+        );
+        let processor = Arc::new(ConversationControlProcessor::new(
+            computers.clone(),
+            conversation.clone(),
+            delivery.clone(),
+            admission.clone(),
+        ));
+        let input = ConversationInputService::new(store.clone(), processor.clone(), 32)?;
+        let answers = ConversationAnswerService::new(conversation.clone(), processor)?;
+        let (control, tools, incoming) = memory_transport_pair();
+        let stop = CancellationToken::new();
+        let (startup_stop, startup_rx) = watch::channel(false);
+        let mut workers = Vec::new();
+
+        let server_stop = stop.clone();
+        let serving = admission.clone();
+        let connector = streams.connector_server();
+        let tool_server = server_tools.server();
+        workers.push(tokio::spawn(async move {
+            let result = Server::builder()
+                .add_service(auth.connector_server())
+                .add_service(connector)
+                .add_service(capture.server())
+                .add_service(tool_server)
+                .serve_with_incoming_shutdown(incoming, server_stop.cancelled_owned())
+                .await;
+            serving.store(false, Ordering::Release);
+            if result.is_err() {
+                tracing::error!("Private desktop Connector transport stopped");
+            }
+        }));
+        workers.push(tokio::spawn(reconcile_connection_startups(
+            computers.clone(),
+            conversation.clone(),
+            delivery.clone(),
+            admission.clone(),
+            startup_rx,
+        )));
+        let monitor_stop = stop.clone();
+        let monitored = computers.clone();
+        let control_id = registration.id.clone();
+        let monitor_admission = admission.clone();
+        let monitor_streams = streams.clone();
+        workers.push(tokio::spawn(async move {
+            let interval = Duration::from_millis(u64::from(monitored.policy().heartbeat_ms));
+            let mut heartbeat =
+                tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
+            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    () = monitor_stop.cancelled() => break,
+                    _ = heartbeat.tick() => {
+                        if monitored.renew_control(&control_id).await.is_err()
+                            || monitor_streams.ensure_healthy().is_err()
+                        {
+                            monitor_admission.store(false, Ordering::Release);
+                            break;
+                        }
+                    }
+                }
+            }
+        }));
+        Ok(Self {
+            store,
+            owner,
+            root,
+            device,
+            input,
+            answers,
+            conversation,
+            preparer,
+            codex_source,
+            source_update: Mutex::new(()),
+            _lock: lock,
+            boot,
+            executions: Mutex::new(HashMap::new()),
+            admission,
+            stop,
+            startup_stop,
+            control,
+            tools,
+            workers: Mutex::new(workers),
+            computers,
+            control_id: registration.id,
+            streams,
+            credentials,
+            server_tools,
+        })
+    }
+
+    pub fn check(&self) -> DesktopResult<()> {
+        if !self.admission.load(Ordering::Acquire) {
+            return Err(DesktopError::Unavailable);
+        }
+        Ok(())
+    }
+
+    pub async fn set_codex_source(&self, source: StandaloneCodexSource) -> DesktopResult<()> {
+        let _update = self.source_update.lock().await;
+        self.check()?;
+        self.store
+            .set_standalone_codex_source(&self.owner, source)
+            .await?;
+        self.codex_source.send_replace(source);
+        Ok(())
+    }
+
+    pub async fn ensure_execution(&self, agent: &str) -> DesktopResult<()> {
+        self.store.local_agent(&self.owner, agent, now()?).await?;
+        let slot = {
+            let mut slots = self.executions.lock().await;
+            self.check()?;
+            slots.entry(agent.to_owned()).or_default().clone()
+        };
+        let mut execution = slot.current.lock().await;
+        self.check()?;
+        if execution
+            .as_ref()
+            .is_some_and(|execution| !execution.task.is_finished())
+        {
+            return Ok(());
+        }
+        let storage = NativeStorage::open_local_agent(&self.root, agent)
+            .map_err(|_| DesktopError::Workspace)?;
+        if let Some(execution) = execution.take() {
+            finish_execution(&self.store, &self.owner, agent, execution).await?;
+        } else if let Some(prior) = self.store.local_execution_id(&self.owner, agent).await? {
+            recover_execution(
+                &self.store,
+                &self.owner,
+                agent,
+                &prior,
+                self.boot.as_deref(),
+            )
+            .await?;
+        }
+        let source = self.codex_source.subscribe();
+        let selected = *source.borrow();
+        if selected == StandaloneCodexSource::Local {
+            let selection = native_supply(selected).map_err(local_codex_error)?;
+            self.preparer
+                .prepare(&storage, &selection)
+                .await
+                .map_err(local_codex_error)?;
+        }
+        self.check()?;
+        let session = self
+            .store
+            .reserve_local_execution_for_boot(
+                &self.owner,
+                agent,
+                &ConnectorSessionDraft {
+                    request_id: request_id()?,
+                    initial_key: BearerSecret::generate().map_err(|_| DesktopError::Runtime)?,
+                },
+                self.boot.as_deref(),
+                now()?,
+            )
+            .await?;
+        let native =
+            NativeOwner::new_standalone(storage.clone(), self.preparer.clone(), move || {
+                native_supply(*source.borrow())
+            })
+            .map_err(|_| DesktopError::Runtime)?;
+        let stop = CancellationToken::new();
+        let task = tokio::spawn(chapchoo::connector::run_standalone(
+            self.control.clone(),
+            self.tools.clone(),
+            session.id,
+            session.initial_key,
+            stop.clone(),
+            storage,
+            native,
+        ));
+        *execution = Some(Execution {
+            id: session.execution_id,
+            stop,
+            task,
+        });
+        Ok(())
+    }
+
+    pub async fn shutdown(&self) {
+        self.admission.store(false, Ordering::Release);
+        let _ = self.startup_stop.send(true);
+        self.input.close();
+        self.answers.close();
+        self.device.close();
+        self.credentials.close();
+        let executions = std::mem::take(&mut *self.executions.lock().await);
+        let mut cleanup = tokio::task::JoinSet::new();
+        for (agent, slot) in executions {
+            let store = self.store.clone();
+            let owner = self.owner.clone();
+            cleanup.spawn(async move {
+                let Some(execution) = slot.current.lock().await.take() else {
+                    return Ok(());
+                };
+                execution.stop.cancel();
+                finish_execution(&store, &owner, &agent, execution).await
+            });
+        }
+        while let Some(outcome) = cleanup.join_next().await {
+            if !matches!(outcome, Ok(Ok(()))) {
+                tracing::warn!("Preserved a desktop execution for retirement on reopening");
+            }
+        }
+        self.stop.cancel();
+        let directory = self.computers.drain_control(&self.control_id).await;
+        let streams = self.streams.drain().await;
+        let cleanup = self
+            .computers
+            .withdraw_drained_control_connections(&self.control_id)
+            .await;
+        if directory.is_err() || streams.is_err() || cleanup.is_err() {
+            tracing::warn!("Desktop Control drain was incomplete");
+        }
+        let outcomes = tokio::join!(
+            self.input.finish(),
+            self.answers.finish(),
+            self.device.finish(),
+            self.credentials.finish(),
+            self.server_tools.finish(),
+        );
+        if outcomes.0.is_err()
+            || outcomes.1.is_err()
+            || outcomes.2.is_err()
+            || outcomes.3.is_err()
+            || outcomes.4.is_err()
+        {
+            tracing::warn!("Desktop work drain was incomplete");
+        }
+        for worker in std::mem::take(&mut *self.workers.lock().await) {
+            let _ = worker.await;
+        }
+    }
+}
+
+async fn finish_execution(
+    store: &Store,
+    owner: &LocalOwner,
+    agent: &str,
+    execution: Execution,
+) -> DesktopResult<()> {
+    let Execution { id, stop, mut task } = execution;
+    stop.cancel();
+    match tokio::time::timeout(Duration::from_secs(25), &mut task).await {
+        Ok(Ok(Ok(_))) => complete_retirement(store, owner, agent, &id).await,
+        Ok(_) => Err(DesktopError::Retirement),
+        Err(_) => {
+            task.abort();
+            let _ = task.await;
+            Err(DesktopError::Retirement)
+        }
+    }
+}
+
+async fn recover_execution(
+    store: &Store,
+    owner: &LocalOwner,
+    agent: &str,
+    execution: &str,
+    boot: Option<&str>,
+) -> DesktopResult<()> {
+    let boot = boot.ok_or(DesktopError::Retirement)?;
+    if !store
+        .previous_local_execution_boot(owner, agent, execution, boot)
+        .await?
+    {
+        return Err(DesktopError::Retirement);
+    }
+    complete_retirement(store, owner, agent, execution).await
+}
+
+async fn complete_retirement(
+    store: &Store,
+    owner: &LocalOwner,
+    agent: &str,
+    execution: &str,
+) -> DesktopResult<()> {
+    store
+        .complete_local_execution_retirement(owner, agent, execution, now()?)
+        .await?;
+    Ok(())
+}
+
+async fn recover_owned_storage(
+    root: &Path,
+    store: &Store,
+    owner: &LocalOwner,
+    boot: Option<&str>,
+) -> DesktopResult<()> {
+    let mut cursor = None;
+    loop {
+        let pending = store
+            .pending_local_workspaces(owner, cursor.as_deref(), 100)
+            .await?;
+        if pending.is_empty() {
+            break;
+        }
+        for intent in &pending {
+            if prepare_workspace(root.to_owned(), store, owner, intent)
+                .await
+                .is_err()
+            {
+                tracing::warn!("Preserved an interrupted Agent workspace save");
+            }
+        }
+        cursor = pending
+            .last()
+            .map(chapchoo_persistence::LocalWorkspaceIntent::agent_id);
+    }
+    let mut cursor = None;
+    loop {
+        let agents = store
+            .local_agents(owner, cursor.as_deref(), 100, now()?)
+            .await?;
+        if agents.is_empty() {
+            break;
+        }
+        for agent in &agents {
+            if let Some(execution) = store.local_execution_id(owner, &agent.id).await? {
+                let result = recover_execution(store, owner, &agent.id, &execution, boot).await;
+                if result.is_err() {
+                    tracing::warn!("Preserved unconfirmed native retirement for an Agent");
+                }
+            }
+        }
+        cursor = agents.last().map(|agent| agent.id.clone());
+    }
+    Ok(())
+}
+
+fn native_supply(source: StandaloneCodexSource) -> Result<HarnessSupply, chapchoo_harness::Error> {
+    match source {
+        StandaloneCodexSource::Managed => Ok(HarnessSupply::Managed),
+        StandaloneCodexSource::Local => existing_codex().map(HarnessSupply::Existing),
+    }
+}
+
+fn local_codex_error(error: chapchoo_harness::Error) -> DesktopError {
+    match error {
+        chapchoo_harness::Error::CodexExecutableMissing => DesktopError::LocalCodexMissing,
+        _ => DesktopError::LocalCodexIncompatible,
+    }
+}
+
+fn existing_codex() -> Result<ExistingCodexPath, chapchoo_harness::Error> {
+    let mut search: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    search.extend(["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map(PathBuf::from));
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        search.extend([home.join(".local/bin"), home.join(".npm-global/bin")]);
+    }
+    for directory in search {
+        let candidate = directory.join("codex");
+        if candidate.is_absolute()
+            && candidate.is_file()
+            && let Some(path) = candidate.to_str()
+        {
+            return ExistingCodexPath::parse(path.to_owned())
+                .map_err(|_| chapchoo_harness::Error::Incompatible);
+        }
+    }
+    Err(chapchoo_harness::Error::CodexExecutableMissing)
+}
+
+fn request_id() -> DesktopResult<String> {
+    Ok(BearerSecret::generate()
+        .map_err(|_| DesktopError::Runtime)?
+        .expose()
+        .to_owned())
+}
+
+#[cfg(test)]
+mod tests;

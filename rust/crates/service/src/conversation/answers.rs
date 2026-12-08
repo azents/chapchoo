@@ -1,11 +1,11 @@
 //! Original question validation is separate from atomic live-answer admission.
 use super::*;
 use agent_client_protocol::v2::schema;
-use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
     AcceptConversationAnswer, ConversationAnswer as Answer, ConversationAnswerAdmission,
     ConversationAnswerQuestion, ConversationAnswerValue as Value, ConversationDeliveryTarget,
-    ConversationFormAnswer as FormAnswer, ConversationRequestKind,
+    ConversationFormAnswer as FormAnswer, ConversationMessageScope, ConversationRequestKind,
+    OwnerAdmission,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -236,9 +236,32 @@ fn integer_maximum(value: i64, bound: f64) -> bool {
         .map_or(bound.is_sign_positive(), |max| value <= max)
 }
 impl ConversationService {
+    pub async fn permission_question(
+        &self,
+        actor: OwnerAdmission<'_>,
+        scope: &ConversationMessageScope<'_>,
+        target: &ConversationDeliveryTarget,
+        responder_token: &str,
+        now: i64,
+    ) -> Result<schema::RequestPermissionRequest, ServiceError> {
+        let question = self
+            .store
+            .conversation_question(actor, scope, target, responder_token, now)
+            .await?;
+        if question.kind != ConversationRequestKind::Permission {
+            return Err(ServiceError::domain(DomainReason::InvalidInput));
+        }
+        let request: schema::RequestPermissionRequest =
+            serde_json::from_slice(&question.content).map_err(ServiceError::infrastructure)?;
+        if request.session_id.to_string() != target.native_session.as_str() {
+            return Err(ServiceError::domain(DomainReason::InvalidInput));
+        }
+        Ok(request)
+    }
+
     pub async fn accept_answer(
         &self,
-        actor: &SecretDigest,
+        actor: OwnerAdmission<'_>,
         draft: &AcceptConversationAnswer<'_>,
         now: i64,
     ) -> Result<ConversationAnswerAdmission, ServiceError> {

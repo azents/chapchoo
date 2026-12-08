@@ -35,6 +35,8 @@ use answers::AnswerRegistry;
 pub use answers::{NativeAnswerObservation, NativeAnswerOperation};
 mod activity;
 mod app_server;
+#[cfg(target_os = "macos")]
+mod macos_scope;
 pub use app_server::check_codex_attachment_prompt_budget;
 mod chat_items;
 mod continuation_route;
@@ -317,7 +319,26 @@ impl fmt::Debug for NativeOwner {
 }
 impl NativeOwner {
     pub fn new(storage: NativeStorage) -> Result<Self, Error> {
-        let preparer = Preparer::new(storage.clone())?;
+        let preparer = RuntimePreparation::Hosted(Preparer::new(storage.clone())?);
+        Self::spawn(storage, preparer)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn new_standalone(
+        storage: NativeStorage,
+        preparer: Arc<crate::MacCodexPreparer>,
+        source: impl Fn() -> Result<HarnessSupply, Error> + Send + Sync + 'static,
+    ) -> Result<Self, Error> {
+        Self::spawn(
+            storage,
+            RuntimePreparation::Mac {
+                preparer,
+                source: Box::new(source),
+            },
+        )
+    }
+
+    fn spawn(storage: NativeStorage, preparer: RuntimePreparation) -> Result<Self, Error> {
         let (sender, mut receiver) = mpsc::channel(32);
         let shutdown = CancellationToken::new();
         let stopping = shutdown.clone();
@@ -414,8 +435,8 @@ impl NativeOwner {
                                 .live
                                 .as_ref()
                                 .map(|live| crate::NativePreparationObservation {
-                                    freshness: live._supply.freshness,
-                                    versions: live._supply.versions.clone(),
+                                    freshness: live.preparation.freshness,
+                                    versions: live.preparation.versions.clone(),
                                 });
                         let _ = result.send(observation);
                     }
@@ -844,9 +865,9 @@ impl NativeHandle {
 }
 struct State {
     storage: NativeStorage,
-    preparer: Preparer,
+    preparer: RuntimePreparation,
     live: Option<Live>,
-    scope: Option<ScopeEvidence>,
+    scope: Option<PhysicalRuntime>,
     blocked: bool,
     inputs: InputRegistry,
     retained_capture: Option<crate::CaptureLog>,
@@ -857,6 +878,71 @@ struct State {
     project_write: Option<JoinHandle<Result<(), Error>>>,
     pending_tools: Option<crate::NativeToolProvision>,
     cleanup_errors: Vec<Error>,
+}
+
+enum RuntimePreparation {
+    Hosted(Preparer),
+    #[cfg(target_os = "macos")]
+    Mac {
+        preparer: Arc<crate::MacCodexPreparer>,
+        source: Box<dyn Fn() -> Result<HarnessSupply, Error> + Send + Sync>,
+    },
+}
+
+enum PhysicalRuntime {
+    Hosted,
+    #[cfg(target_os = "macos")]
+    Mac(macos_scope::MacScope),
+}
+
+enum RuntimeInstallation {
+    Hosted(AppliedSupply),
+    #[cfg(target_os = "macos")]
+    Mac(crate::MacCodexInstallation),
+}
+
+impl RuntimeInstallation {
+    fn executable(&self) -> &std::path::Path {
+        match self {
+            Self::Hosted(applied) => &applied.codex,
+            #[cfg(target_os = "macos")]
+            Self::Mac(applied) => applied.executable(),
+        }
+    }
+
+    fn hosted(&self) -> Result<&AppliedSupply, Error> {
+        match self {
+            Self::Hosted(applied) => Ok(applied),
+            #[cfg(target_os = "macos")]
+            Self::Mac(_) => Err(Error::UnsupportedRuntime),
+        }
+    }
+
+    fn observation(&self) -> crate::NativePreparationObservation {
+        match self {
+            Self::Hosted(applied) => crate::NativePreparationObservation {
+                freshness: applied.freshness,
+                versions: applied.versions.clone(),
+            },
+            #[cfg(target_os = "macos")]
+            Self::Mac(applied) => crate::NativePreparationObservation {
+                freshness: crate::Freshness::Current,
+                versions: crate::NativeComponentVersions {
+                    node: String::new(),
+                    adapter: String::new(),
+                    codex: applied.version().to_owned(),
+                },
+            },
+        }
+    }
+
+    fn search_path(&self) -> Result<std::ffi::OsString, Error> {
+        match self {
+            Self::Hosted(applied) => explicit_path(&applied.node),
+            #[cfg(target_os = "macos")]
+            Self::Mac(applied) => Ok(applied.search_path().to_owned()),
+        }
+    }
 }
 struct DeferredSetup {
     operation: NativeSetupOperation,
@@ -953,8 +1039,10 @@ struct Live {
     restore: Option<goal_restore::Listener>,
     session: Option<Session>,
     requests: Requests,
-    _supply: AppliedSupply,
+    _installation: RuntimeInstallation,
+    preparation: crate::NativePreparationObservation,
     requested_supply: HarnessSupply,
+    applied_supply: HarnessSupply,
     _launch: tempfile::TempDir,
     capture: crate::CaptureLog,
     observations: Arc<Observations>,
@@ -1077,12 +1165,9 @@ impl State {
             return Err(Error::Protocol);
         }
         let mut observed = live.observations.current()?;
-        observed.preparation = Some(crate::NativePreparationObservation {
-            freshness: live._supply.freshness,
-            versions: live._supply.versions.clone(),
-        });
+        observed.preparation = Some(live.preparation.clone());
         observed.authentication_id = Some(live._authentication.authentication_id.clone());
-        observed.applied_supply = Some(live.requested_supply.clone());
+        observed.applied_supply = Some(live.applied_supply.clone());
         observed.model = Some(model_selection::observe(live)?);
         Ok(observed)
     }
@@ -1165,7 +1250,14 @@ impl State {
             }
             return Ok(native_session);
         }
-        self.scope = Some(ScopeEvidence::verify(&self.storage)?);
+        self.scope = Some(match &self.preparer {
+            RuntimePreparation::Hosted(_) => {
+                ScopeEvidence::verify(&self.storage)?;
+                PhysicalRuntime::Hosted
+            }
+            #[cfg(target_os = "macos")]
+            RuntimePreparation::Mac { .. } => PhysicalRuntime::Mac(macos_scope::MacScope::new()),
+        });
         // Any partially started preparation is owned by this actor. Failure must
         // retire the namespace scope before another start can be attempted.
         self.blocked = true;
@@ -1197,8 +1289,23 @@ impl State {
         tools: Arc<dyn crate::NativeToolsProvider>,
         config: StartConfiguration<'_>,
     ) -> Result<NativeConversationId, Error> {
-        let applied = self.preparer.prepare(&supply).await?;
-        let transport = Transport::for_supply(&supply);
+        let (applied, effective_supply, transport) = match &mut self.preparer {
+            RuntimePreparation::Hosted(preparer) => (
+                RuntimeInstallation::Hosted(preparer.prepare(&supply).await?),
+                supply.clone(),
+                Transport::for_supply(&supply),
+            ),
+            #[cfg(target_os = "macos")]
+            RuntimePreparation::Mac { preparer, source } => {
+                let selected = source()?;
+                (
+                    RuntimeInstallation::Mac(preparer.prepare(&self.storage, &selected).await?),
+                    selected,
+                    Transport::CodexAppServer,
+                )
+            }
+        };
+        let preparation = applied.observation();
         let admitted = authentication
             .acquire(chapchoo_domain::LaunchCapture {
                 snapshot: source.snapshot()?,
@@ -1252,10 +1359,11 @@ impl State {
         if let NativeContext::Resume { session, .. } = &context {
             observations.bind(source.snapshot()?, session.clone(), config.empty_scope)?;
         }
-        let restore = if let Some(read) = self
-            .pending_tools
-            .as_ref()
-            .and_then(crate::NativeToolProvision::goal_restore)
+        let restore = if let Ok(hosted) = applied.hosted()
+            && let Some(read) = self
+                .pending_tools
+                .as_ref()
+                .and_then(crate::NativeToolProvision::goal_restore)
         {
             let script = launch.path().join("goal-restore.cjs");
             // Restore is optional for an otherwise valid native turn.
@@ -1263,17 +1371,23 @@ impl State {
                 .and_then(|()| {
                     goal_restore::Listener::start(launch.path(), observations.clone(), read)
                 })
+                .map(|listener| (listener, &hosted.node))
                 .ok()
         } else {
             None
         };
         let mut command = match transport {
             Transport::CodexAppServer => {
-                let mut command = self.storage.command(&applied.codex);
+                let mut command = self.storage.command(applied.executable());
+                #[cfg(target_os = "macos")]
+                if matches!(self.scope, Some(PhysicalRuntime::Mac(_))) {
+                    command = macos_scope::command(&self.storage, applied.executable());
+                }
                 command.args(["-c", "cli_auth_credentials_store=\"file\"", "app-server"]);
                 command
             }
             Transport::Acp => {
+                let applied = applied.hosted()?;
                 let executable =
                     serde_json::to_string(&applied.codex).map_err(|_| Error::Integrity)?;
                 let marker = serde_json::to_string(&launch.path().join("native-launch-claimed"))
@@ -1302,9 +1416,9 @@ impl State {
                 command
             }
         };
-        if restore.is_some() {
+        let restore = if let Some((listener, node)) = restore {
             command
-                .env("CHAPCHOO_GOAL_RESTORE_NODE", &applied.node)
+                .env("CHAPCHOO_GOAL_RESTORE_NODE", node)
                 .env(
                     "CHAPCHOO_GOAL_RESTORE_SCRIPT",
                     launch.path().join("goal-restore.cjs"),
@@ -1313,9 +1427,12 @@ impl State {
                     "CHAPCHOO_GOAL_RESTORE_SOCKET",
                     launch.path().join(goal_restore::SOCKET),
                 );
-        }
+            Some(listener)
+        } else {
+            None
+        };
         command
-            .env("PATH", explicit_path(&applied.node)?)
+            .env("PATH", applied.search_path()?)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1324,6 +1441,10 @@ impl State {
             Transport::CodexAppServer => Error::CodexSpawnFailed,
             Transport::Acp => Error::Process,
         })?;
+        #[cfg(target_os = "macos")]
+        if let Some(PhysicalRuntime::Mac(scope)) = &mut self.scope {
+            scope.track(child.id().ok_or(Error::Process)?).await?;
+        }
         let stdin = child.stdin.take().ok_or(Error::Process)?;
         let stdout = child.stdout.take().ok_or(Error::Process)?;
         let mut stderr = child.stderr.take().ok_or(Error::Process)?;
@@ -1347,6 +1468,12 @@ impl State {
                     source.clone(),
                     observations.clone(),
                 );
+                #[cfg(target_os = "macos")]
+                let connection = if matches!(self.scope, Some(PhysicalRuntime::Mac(_))) {
+                    connection.using_native_permissions()
+                } else {
+                    connection
+                };
                 (
                     PendingSession::AppServer(connection, credentials),
                     tokio::spawn(async move {
@@ -1404,8 +1531,10 @@ impl State {
             restore,
             session: None,
             requests,
-            _supply: applied,
+            _installation: applied,
+            preparation,
             requested_supply: supply,
+            applied_supply: effective_supply,
             _launch: launch,
             capture: source,
             observations,
@@ -1529,10 +1658,11 @@ impl State {
             }
             live.done.cancel();
         }
-        let outcome = if had_scope {
-            retire_scope().await
-        } else {
-            Ok(())
+        let outcome = match &mut self.scope {
+            Some(PhysicalRuntime::Hosted) => retire_scope().await,
+            #[cfg(target_os = "macos")]
+            Some(PhysicalRuntime::Mac(scope)) => scope.retire().await,
+            None => Ok(()),
         };
         let quiescent = outcome.is_ok();
         if let Err(error) = outcome {

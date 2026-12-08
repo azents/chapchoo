@@ -53,7 +53,7 @@ jobs:
       verify-images: true
   rust:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       # CI needs assertions and diagnostics, not full debugger symbol tables.
       # Keep local dev/test profiles and production release builds unchanged.

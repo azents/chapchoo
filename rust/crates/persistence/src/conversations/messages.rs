@@ -326,9 +326,9 @@ impl Store {
         })
     }
 
-    pub async fn conversation_messages(
+    pub async fn conversation_messages<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         scope: &ConversationMessageScope<'_>,
         window: ConversationMessageWindow,
         limit: i64,
@@ -339,8 +339,11 @@ impl Store {
         }
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
@@ -429,9 +432,9 @@ impl Store {
         })
     }
 
-    pub async fn conversation_message_chunk(
+    pub async fn conversation_message_chunk<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         read: &ConversationMessageRead<'_>,
         now: i64,
     ) -> Result<ConversationMessageChunk, StoreError> {
@@ -445,8 +448,11 @@ impl Store {
         let conversation =
             EntityId::from_dto(EntityKind::Conversation, read.scope.conversation_id)?;
         let message = EntityId::from_dto(EntityKind::ConversationMessage, read.message_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, conversation);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

@@ -398,7 +398,10 @@ impl Store {
         claim_id: &str,
     ) -> Result<ConversationPreparationAdmission, StoreError> {
         self.begin_conversation_input_preparation_for(
-            super::authority::OwnerAuthority::Credential { actor, now },
+            super::authority::OwnerAuthority::Product {
+                actor: actor.into(),
+                now,
+            },
             expected,
             draft,
             claim_id,
@@ -432,6 +435,7 @@ impl Store {
         let (agent, id, operation) = ids(draft)?;
         operation!(self, |connection, dialect| {
             let Some((owner, _now)) = super::authority::owned_authority!(
+                self,
                 connection,
                 dialect,
                 &authority,
@@ -1015,14 +1019,17 @@ impl Store {
     }
 
     /// Missing preparation facts do not authorize setup; this is a private read.
-    pub async fn conversation_input_preparation(
+    pub async fn conversation_input_preparation<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         draft: &ConversationInputPreparation<'_>,
         now: i64,
     ) -> Result<Option<ConversationPreparationFacts>, StoreError> {
         self.conversation_input_preparation_for(
-            super::authority::OwnerAuthority::Credential { actor, now },
+            super::authority::OwnerAuthority::Product {
+                actor: actor.into(),
+                now,
+            },
             draft,
         )
         .await
@@ -1049,6 +1056,7 @@ impl Store {
         let (agent, id, operation) = ids(draft)?;
         operation!(self, |connection, dialect| {
             let Some((_owner, _now)) = super::authority::owned_authority!(
+                self,
                 connection,
                 dialect,
                 &authority,

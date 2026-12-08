@@ -325,6 +325,19 @@ impl ComputersService {
     ) -> Result<ConnectorIdentity, ServiceError> {
         Ok(self.store.verify_connector_connection(source).await?)
     }
+
+    pub async fn verify_local_connector_command(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: ComputerRequest<'_>,
+        execution_id: &str,
+        agent_id: &str,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .verify_local_connector_command(source, scope, execution_id, agent_id)
+            .await?)
+    }
     pub async fn record_connector_mount_sample(
         &self,
         route: &PreparedComponentConnection,
@@ -357,6 +370,18 @@ impl ComputersService {
         agent_id: &str,
     ) -> Result<Option<ResolvedRoute>, ServiceError> {
         Ok(self.store.resolve_local_connector_route(agent_id).await?)
+    }
+
+    pub async fn local_agent(
+        &self,
+        owner: &chapchoo_persistence::LocalOwner,
+        agent_id: &str,
+        clock: AcceptanceTime,
+    ) -> Result<AgentSummary, ServiceError> {
+        Ok(self
+            .store
+            .local_agent(owner, agent_id, clock.now()?)
+            .await?)
     }
     pub async fn connection_startup_targets(
         &self,

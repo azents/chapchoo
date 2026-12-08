@@ -84,7 +84,7 @@ class CiStructureTests(unittest.TestCase):
         self.assertNotIn("continue-on-error:", repository_job)
         self.assertIn("timeout-minutes: 15", repository_job)
         rust_job = workflow.split("  rust:", 1)[1].split("  repository-checks:", 1)[0]
-        self.assertIn("timeout-minutes: 15", rust_job)
+        self.assertIn("timeout-minutes: 25", rust_job)
 
     def test_native_build_exports_outputs_to_one_downstream_browser_gate(self) -> None:
         workflow = (ROOT / ".github/workflows/linux-package.yaml").read_text()

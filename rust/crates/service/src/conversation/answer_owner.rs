@@ -3,7 +3,8 @@ use super::{input_work::InputWork, *};
 use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
     AcceptConversationAnswer, ConversationAnswer, ConversationAnswerAdmission,
-    ConversationAnswerDelivery, ConversationAnswerReceipt, ConversationDeliveryTarget,
+    ConversationAnswerDelivery, ConversationAnswerReceipt, ConversationDeliveryTarget, LocalOwner,
+    OwnerAdmission,
 };
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -52,10 +53,27 @@ impl From<chapchoo_persistence::ConversationAnswerReference> for ConversationAns
     }
 }
 pub struct AcceptedConversationAnswer {
-    pub actor: SecretDigest,
+    actor: AnswerActor,
     pub agent_id: String,
     pub target: ConversationDeliveryTarget,
     pub receipt: ConversationAnswerReceipt,
+}
+impl AcceptedConversationAnswer {
+    pub fn admission(&self) -> OwnerAdmission<'_> {
+        self.actor.admission()
+    }
+}
+enum AnswerActor {
+    Session(SecretDigest),
+    Local(LocalOwner),
+}
+impl AnswerActor {
+    fn admission(&self) -> OwnerAdmission<'_> {
+        match self {
+            Self::Session(actor) => actor.into(),
+            Self::Local(owner) => owner.into(),
+        }
+    }
 }
 pub type ConversationAnswerFuture =
     Pin<Box<dyn Future<Output = Result<(), ServiceError>> + Send + 'static>>;
@@ -94,6 +112,24 @@ impl ConversationAnswerService {
         draft: ConversationAnswerDraft,
         clock: crate::AcceptanceTime,
     ) -> Result<ConversationAnswerAcceptance, ServiceError> {
+        self.accept_for(AnswerActor::Session(actor), draft, clock)
+            .await
+    }
+    pub async fn accept_local(
+        &self,
+        owner: LocalOwner,
+        draft: ConversationAnswerDraft,
+        clock: crate::AcceptanceTime,
+    ) -> Result<ConversationAnswerAcceptance, ServiceError> {
+        self.accept_for(AnswerActor::Local(owner), draft, clock)
+            .await
+    }
+    async fn accept_for(
+        &self,
+        actor: AnswerActor,
+        draft: ConversationAnswerDraft,
+        clock: crate::AcceptanceTime,
+    ) -> Result<ConversationAnswerAcceptance, ServiceError> {
         let bytes = serde_json::to_vec(&draft.answer)
             .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?;
         let size = bytes.len();
@@ -105,7 +141,7 @@ impl ConversationAnswerService {
                 let admission = owner.admission();
                 let accepted = service
                     .accept_answer(
-                        &actor,
+                        actor.admission(),
                         &AcceptConversationAnswer {
                             agent_id: &draft.agent_id,
                             conversation_id: &draft.conversation_id,

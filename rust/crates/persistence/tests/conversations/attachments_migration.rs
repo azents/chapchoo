@@ -31,6 +31,7 @@ macro_rules! assert_ownership {
             $digest,
             ",1,20) FROM computers c JOIN agents a ON a.computer_id=c.id WHERE a.handle='chat-fixture'"
         ))?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000048");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000047");
         // Recreate the preceding release's migration set (46 applied, 45
         // absent) without discarding its retained mount evidence.
@@ -44,12 +45,18 @@ macro_rules! assert_ownership {
             .into_iter()
             .find(|migration| migration.name().version().to_string() == "00000000000047")
             .ok_or("Missing Standalone migration")?;
+        let boot_proof = $migrations
+            .migrations()?
+            .into_iter()
+            .find(|migration| migration.name().version().to_string() == "00000000000048")
+            .ok_or("Missing Standalone boot proof migration")?;
         connection.revert_migration(display.as_ref())?;
         assert_eq!(
             connection.run_pending_migrations($migrations)?,
-            vec![display.name().version().as_owned(), standalone.name().version().as_owned()],
+            vec![display.name().version().as_owned(), standalone.name().version().as_owned(), boot_proof.name().version().as_owned()],
             "An already-applied mount migration must not hide a pending start-delay migration"
         );
+        connection.revert_migration(boot_proof.as_ref())?;
         connection.revert_migration(standalone.as_ref())?;
         for quarantined in [false, true] {
             if quarantined {
@@ -75,6 +82,7 @@ macro_rules! assert_ownership {
              VALUES ('SESSION_POLICY',1,7,'{\"validity\":90}','{\"validity\":123}')"
         )?;
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000048");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000047");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000046");
         assert_eq!(diesel::sql_query(session_row).get_result::<Count>(connection)?.n, 1);
@@ -131,6 +139,7 @@ macro_rules! assert_ownership {
         ).get_result::<Count>(connection)?;
         assert_eq!(text_rows.n, 1);
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000048");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000047");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000046");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000045");
@@ -156,6 +165,7 @@ macro_rules! assert_ownership {
              SELECT ", $fresh, ",id,id,0,'duplicate-slot.txt' FROM agents WHERE handle='chat-fixture'"
         )).is_err());
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000048");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000047");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000046");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000045");

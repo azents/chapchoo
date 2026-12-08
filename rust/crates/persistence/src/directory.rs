@@ -142,7 +142,9 @@ macro_rules! database_now {
                 "SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS now"
             }
             $crate::store::Dialect::Sqlite => {
-                "SELECT CAST((julianday('now')-2440587.5)*86400000 AS BIGINT) AS now"
+                // SQLite's clock has millisecond precision. Round the Julian
+                // day conversion back to that precision before casting.
+                "SELECT CAST(round((julianday('now')-2440587.5)*86400000) AS BIGINT) AS now"
             }
         };
         diesel::sql_query(query)

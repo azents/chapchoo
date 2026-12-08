@@ -279,6 +279,39 @@ impl Store {
             .await
     }
 
+    pub async fn local_agent(
+        &self,
+        owner: &LocalOwner,
+        agent_id: &str,
+        now: i64,
+    ) -> Result<AgentSummary, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let mut lease = self
+            .local_pool(owner)?
+            .get()
+            .await
+            .map_err(StoreError::pool)?;
+        lease
+            .transaction::<_, StoreError, _>(async |connection| {
+                let install = owner_installation(connection, owner).await?;
+                let sql = format!(
+                    "{} JOIN standalone_agent_workspaces w ON w.agent_id=a.id AND w.state='READY'
+                 WHERE a.owner_user_id=? AND a.computer_id=? AND a.id=?",
+                    agent_query(),
+                );
+                diesel::sql_query(sql)
+                    .bind::<IdentitySql, _>(install.user_id)
+                    .bind::<IdentitySql, _>(install.computer_id)
+                    .bind::<IdentitySql, _>(agent)
+                    .get_result::<AgentComputerRow>(connection)
+                    .await
+                    .optional()?
+                    .ok_or(StoreError::NotFound)?
+                    .summary(now)
+            })
+            .await
+    }
+
     pub async fn pending_local_workspaces(
         &self,
         owner: &LocalOwner,

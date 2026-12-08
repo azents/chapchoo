@@ -493,6 +493,38 @@ impl wire::connector_authentication_server::ConnectorAuthentication
         {
             return Err(Status::permission_denied("Command source does not match"));
         }
+        let connector = ConnectorSource {
+            session_id: &source.session_id,
+            control_id: &source.instance_id,
+            connection_id: &source.connection_id,
+            credential: &credential,
+        };
+        let identity = self
+            .context
+            .service
+            .verify_connector_source(&connector)
+            .await
+            .map_err(status)?;
+        if identity.local_agent_id.is_some() {
+            use wire::connector_command::Operation;
+            let agent = match command.operation.as_ref() {
+                Some(Operation::Setup(setup)) => &setup.agent_id,
+                Some(Operation::Input(input)) => &input.agent_id,
+                Some(Operation::Answer(answer)) => &answer.agent_id,
+                _ => return Err(Status::permission_denied("Local command requires an Agent")),
+            };
+            self.context
+                .service
+                .verify_local_connector_command(
+                    &connector,
+                    crate::peer::scope(context),
+                    &context.execution_id,
+                    agent,
+                )
+                .await
+                .map_err(status)?;
+            return Ok(Response::new(()));
+        }
         let snapshot = self
             .context
             .service
@@ -501,17 +533,6 @@ impl wire::connector_authentication_server::ConnectorAuthentication
                 crate::peer::scope(context),
                 Some(&context.execution_id),
             )
-            .await
-            .map_err(status)?;
-        let identity = self
-            .context
-            .service
-            .verify_connector_source(&ConnectorSource {
-                session_id: &source.session_id,
-                control_id: &source.instance_id,
-                connection_id: &source.connection_id,
-                credential: &credential,
-            })
             .await
             .map_err(status)?;
         if identity.computer_id != context.computer_id

@@ -12,6 +12,20 @@ pub type MemoryIncoming = ReceiverStream<Result<DuplexStream, io::Error>>;
 /// socket, direct handler shortcut, or detached server lifecycle is introduced.
 pub fn memory_transport() -> (Channel, MemoryIncoming) {
     let (sender, receiver) = mpsc::channel(4);
+    (memory_channel(sender), ReceiverStream::new(receiver))
+}
+
+/// Dedicated Control and tools channels into the same private listener.
+pub fn memory_transport_pair() -> (Channel, Channel, MemoryIncoming) {
+    let (sender, receiver) = mpsc::channel(4);
+    (
+        memory_channel(sender.clone()),
+        memory_channel(sender),
+        ReceiverStream::new(receiver),
+    )
+}
+
+fn memory_channel(sender: mpsc::Sender<Result<DuplexStream, io::Error>>) -> Channel {
     let connector = service_fn(move |_| {
         let sender = sender.clone();
         async move {
@@ -25,10 +39,9 @@ pub fn memory_transport() -> (Channel, MemoryIncoming) {
             Ok::<_, io::Error>(TokioIo::new(client))
         }
     });
-    let channel = Endpoint::from_static("http://chapchoo.memory")
+    Endpoint::from_static("http://chapchoo.memory")
         .buffer_size(32)
         .concurrency_limit(32)
         .timeout(Duration::from_secs(10))
-        .connect_with_connector_lazy(connector);
-    (channel, ReceiverStream::new(receiver))
+        .connect_with_connector_lazy(connector)
 }

@@ -376,7 +376,13 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
         result??;
     }
     let all = store
-        .conversation_messages(&actor, &scope, ConversationMessageWindow::Latest, 25, f.now)
+        .conversation_messages(
+            actor.as_ref(),
+            &scope,
+            ConversationMessageWindow::Latest,
+            25,
+            f.now,
+        )
         .await?;
     assert_eq!(all.messages.len(), 10);
     assert_eq!(
@@ -388,7 +394,7 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
     );
     let older = store
         .conversation_messages(
-            &actor,
+            actor.as_ref(),
             &scope,
             ConversationMessageWindow::Before(5),
             2,
@@ -405,7 +411,7 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
     );
     let bounded = store
         .conversation_messages(
-            &actor,
+            actor.as_ref(),
             &scope,
             ConversationMessageWindow::After {
                 order: 0,
@@ -420,7 +426,7 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
     assert!(
         store
             .conversation_messages(
-                &actor,
+                actor.as_ref(),
                 &scope,
                 ConversationMessageWindow::After {
                     order: 3,
@@ -436,7 +442,7 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
     assert!(
         store
             .conversation_messages(
-                &actor,
+                actor.as_ref(),
                 &scope,
                 ConversationMessageWindow::After {
                     order: 0,
@@ -470,12 +476,24 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
         .await?;
     assert!(
         store
-            .conversation_input_reference(&actor, &f.agent.id, &conversation, "chat-first", f.now)
+            .conversation_input_reference(
+                actor.as_ref(),
+                &f.agent.id,
+                &conversation,
+                "chat-first",
+                f.now
+            )
             .await?
             .is_none()
     );
     let retained = store
-        .conversation_messages(&actor, &scope, ConversationMessageWindow::Latest, 25, f.now)
+        .conversation_messages(
+            actor.as_ref(),
+            &scope,
+            ConversationMessageWindow::Latest,
+            25,
+            f.now,
+        )
         .await?;
     assert_eq!(
         retained
@@ -503,7 +521,13 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
     assert_ne!(fresh.id, input.id);
     assert_eq!(
         store
-            .conversation_messages(&actor, &scope, ConversationMessageWindow::Latest, 25, f.now,)
+            .conversation_messages(
+                actor.as_ref(),
+                &scope,
+                ConversationMessageWindow::Latest,
+                25,
+                f.now,
+            )
             .await?
             .messages
             .len(),
@@ -511,7 +535,13 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
     );
     pickup(store, f, &fresh, &snapshot_b, &native).await?;
     let after = store
-        .conversation_messages(&actor, &scope, ConversationMessageWindow::Latest, 25, f.now)
+        .conversation_messages(
+            actor.as_ref(),
+            &scope,
+            ConversationMessageWindow::Latest,
+            25,
+            f.now,
+        )
         .await?;
     assert_eq!(after.messages.len(), 11);
     assert_eq!(
@@ -765,9 +795,16 @@ async fn verify_rollback(
     assert_eq!(before.through, after.through);
     assert_eq!(before.messages.len(), after.messages.len());
     assert_eq!(
-        store.conversation_input_reference(
-            &actor, &f.agent.id, conversation, "rollback-chat", f.now,
-        ).await?.is_some(),
+        store
+            .conversation_input_reference(
+                &actor,
+                &f.agent.id,
+                conversation,
+                "rollback-chat",
+                f.now,
+            )
+            .await?
+            .is_some(),
         expected == "Injected chat failure",
     );
     Ok(())

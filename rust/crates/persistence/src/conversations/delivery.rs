@@ -433,7 +433,10 @@ impl Store {
         claim_id: &str,
     ) -> Result<ConversationForwardingAdmission, StoreError> {
         self.begin_conversation_input_forwarding_for(
-            super::authority::OwnerAuthority::Credential { actor, now },
+            super::authority::OwnerAuthority::Product {
+                actor: actor.into(),
+                now,
+            },
             expected,
             draft,
             claim_id,
@@ -491,6 +494,7 @@ impl Store {
         let (agent, id, operation_id) = ids(draft)?;
         operation!(self, |connection, dialect| {
             let Some((owner, _now)) = super::authority::owned_authority!(
+                self,
                 connection,
                 dialect,
                 &authority,
@@ -1035,9 +1039,9 @@ impl Store {
         })
     }
     /// None is missing evidence, never proof of non-delivery or authority to resend.
-    pub async fn conversation_input_delivery(
+    pub async fn conversation_input_delivery<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         conversation_id: &str,
         operation_id: &str,
@@ -1046,8 +1050,11 @@ impl Store {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
         let operation_id = EntityId::from_dto(EntityKind::ConversationOperation, operation_id)?;
+        let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

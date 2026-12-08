@@ -234,14 +234,17 @@ use conversation;
 
 impl Store {
     /// Reading does not create a conversation or start a Computer/harness.
-    pub async fn current_conversation(
+    pub async fn current_conversation<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         now: i64,
     ) -> Result<Option<ConversationSummary>, StoreError> {
         self.current_conversation_for(
-            authority::OwnerAuthority::Credential { actor, now },
+            authority::OwnerAuthority::Product {
+                actor: actor.into(),
+                now,
+            },
             agent_id,
         )
         .await
@@ -264,7 +267,7 @@ impl Store {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         operation!(self, |connection, dialect| {
             let Some((_owner, _now)) =
-                authority::owned_authority!(connection, dialect, &authority, agent, None)
+                authority::owned_authority!(self, connection, dialect, &authority, agent, None)
             else {
                 return Ok(None);
             };

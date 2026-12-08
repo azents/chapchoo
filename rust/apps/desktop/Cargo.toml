@@ -16,6 +16,32 @@ tauri-build = { version = "2.8.0", features = [] }
 [dependencies]
 tauri = { version = "2.13.0", features = [] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+chapchoo = { path = "../chapchoo", default-features = false }
+chapchoo-crypto = { path = "../../crates/crypto" }
+chapchoo-domain = { path = "../../crates/domain" }
+chapchoo-harness = { path = "../../crates/harness" }
+chapchoo-openai-auth = { path = "../../crates/openai-auth" }
+chapchoo-persistence = { path = "../../crates/persistence" }
+chapchoo-rpc = { path = "../../crates/rpc" }
+chapchoo-service = { path = "../../crates/service" }
+jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+security-framework = "3.7.0"
+security-framework-sys = "2.17.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.18"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tonic = "0.14.8"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+zeroize = "1.9.0"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tempfile = "3.27.0"
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "deny"

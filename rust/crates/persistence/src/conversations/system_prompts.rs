@@ -230,7 +230,10 @@ impl Store {
         now: i64,
     ) -> Result<String, StoreError> {
         self.system_prompt_for(
-            super::authority::OwnerAuthority::Credential { actor, now },
+            super::authority::OwnerAuthority::Product {
+                actor: actor.into(),
+                now,
+            },
             agent_id,
         )
         .await?
@@ -253,9 +256,9 @@ impl Store {
     ) -> Result<Option<String>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         operation!(self, |connection, dialect| {
-            let Some((_owner, _now)) =
-                super::authority::owned_authority!(connection, dialect, &authority, agent, None)
-            else {
+            let Some((_owner, _now)) = super::authority::owned_authority!(
+                self, connection, dialect, &authority, agent, None
+            ) else {
                 return Ok(None);
             };
             Ok(Some(
@@ -331,7 +334,10 @@ impl Store {
         now: i64,
     ) -> Result<ProjectInstructionEvidence, StoreError> {
         self.seal_project_instructions_authorized(
-            &authority::OwnerAuthority::Credential { actor, now },
+            &authority::OwnerAuthority::Product {
+                actor: actor.into(),
+                now,
+            },
             expected,
             draft,
             instructions,
@@ -380,6 +386,7 @@ impl Store {
         let owner_content = owner_content(instructions);
         operation!(self, |connection, dialect| {
             let (owner, now) = authority::owned_authority!(
+                self,
                 connection,
                 dialect,
                 authority,
@@ -394,7 +401,7 @@ impl Store {
                 return Err(StoreError::NotFound);
             }
             let now = match authority {
-                authority::OwnerAuthority::Credential { .. } => now,
+                authority::OwnerAuthority::Product { .. } => now,
                 authority::OwnerAuthority::Queued(bound) => {
                     super::input_queue::require_consumer!(
                         connection,
@@ -548,7 +555,10 @@ impl Store {
         now: i64,
     ) -> Result<Option<ProjectInstructionEvidence>, StoreError> {
         self.latest_system_prompt_authorized(
-            &authority::OwnerAuthority::Credential { actor, now },
+            &authority::OwnerAuthority::Product {
+                actor: actor.into(),
+                now,
+            },
             agent_id,
         )
         .await
@@ -570,7 +580,7 @@ impl Store {
     ) -> Result<Option<ProjectInstructionEvidence>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         operation!(self, |connection, dialect| {
-            let _ = authority::owned_authority!(connection, dialect, authority, agent, None)
+            let _ = authority::owned_authority!(self, connection, dialect, authority, agent, None)
                 .ok_or(StoreError::InvalidTransition)?;
             diesel::sql_query(dialect.query("SELECT e.agent_id,e.conversation_id,e.operation_id,e.execution_id,e.sources_json,e.rendered_document,e.created_at,e.tool_catalog,e.applied_snapshot,e.applied_native_session,e.applied_at FROM agent_conversations a JOIN conversations c ON c.id=a.conversation_id AND c.agent_id=a.agent_id JOIN project_instruction_evidence e ON e.agent_id=a.agent_id AND e.conversation_id=c.id AND e.operation_id=c.current_preparation_operation_id WHERE a.agent_id=?"))
                 .bind::<IdentitySql,_>(agent).get_result::<EvidenceRow>(connection).await.optional()?
