@@ -36,7 +36,7 @@ WebView presentation with a fixture for the Tauri command boundary.
 
 The packaging command writes `chapchoo-macos-arm64.zip` and its SHA-256 file.
 Extract the ZIP and open `Chapchoo.app` locally. The bundle declares macOS 14
-or newer and the [CI job](../../.github/workflows/build-desktop.yaml) validates and
+or newer. The [on-demand workflow](../../.github/workflows/build-desktop.yaml) validates and
 uploads the Apple Silicon archive on macOS 26. CI uses ad hoc signing. Public
 distribution will require Developer ID signing and notarization.
 
@@ -45,3 +45,9 @@ The desktop icons are Tauri exports from the shared
 When updating the source, run `tauri icon` through the desktop package with the
 source PNG and a temporary output directory, then copy `icon.icns` and
 `32x32.png` into the host's icon directory as `icon.icns` and `icon.png`.
+
+A repository collaborator with write access can comment `/package-macos` on an
+open PR. The workflow builds the exact PR head selected when it checks the
+requester's permission. Find the ZIP and checksum in that workflow run. To
+package a branch directly, select the branch and use **Run workflow** in
+**Build macOS desktop artifact**. Normal PR CI runs the native macOS tests.

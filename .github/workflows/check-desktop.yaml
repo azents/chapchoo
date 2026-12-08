@@ -1,0 +1,51 @@
+name: Check macOS desktop
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [quality, native-tests]
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
+        with:
+          toolchain: 1.99.1
+          components: clippy,rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust/apps/desktop
+          shared-key: desktop-macos-arm64-${{ matrix.task }}
+          cache-workspace-crates: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.task == 'native-tests'
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Check desktop formatting, Clippy and Rustdoc
+        if: matrix.task == 'quality'
+        working-directory: rust/apps/desktop
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo doc --locked --no-deps --document-private-items
+      - name: Test the desktop Rust crate
+        if: matrix.task == 'native-tests'
+        working-directory: rust/apps/desktop
+        run: cargo test --locked
+      - name: Verify independent Agent replies and native approval
+        if: matrix.task == 'native-tests'
+        run: bash scripts/check-standalone-macos.sh --managed

@@ -51,6 +51,7 @@ class CiStructureTests(unittest.TestCase):
             "pnpm --filter @chapchoo/web-core test:browser",
             "pnpm --filter @chapchoo/web test:components",
             "pnpm --filter @chapchoo/admin-web test:components",
+            "pnpm --filter @chapchoo/desktop test",
         ]:
             self.assertIn(command, workflow)
         rust_job = workflow.split("  rust:", 1)[1].split("  repository-checks:", 1)[0]
@@ -193,6 +194,8 @@ class CiStructureTests(unittest.TestCase):
             ".github/workflows/linux-package.yaml",
             ".github/workflows/build-web.yaml",
             ".github/workflows/build-binary.yaml",
+            ".github/workflows/build-desktop.yaml",
+            ".github/workflows/check-desktop.yaml",
             ".github/workflows/snapshot.yaml",
             ".github/actions/verify-native-images/action.yaml",
         ]:
@@ -251,6 +254,10 @@ class CiStructureTests(unittest.TestCase):
             self.assertIn(required, native)
         self.assertIn("pnpm --filter @chapchoo/e2e test:e2e", browser)
         self.assertIn("pnpm --filter @chapchoo/e2e test:conversation", browser)
+        self.assertIn("suite: [accounts, conversation-1, conversation-2]", browser)
+        self.assertIn('--shard="${SUITE#conversation-}/2"', browser)
+        conversation = ROOT / "typescript/apps/e2e/playwright.docker.config.ts"
+        self.assertIn("fullyParallel: true", conversation.read_text())
         self.assertIn("CHAPCHOO_INTEGRATION_DOCKER_AUTHORIZED: disposable", browser)
         self.assertIn("binary-artifacts=$CHAPCHOO_E2E_PACKAGE_ROOT", browser)
         self.assertLess(
@@ -259,6 +266,8 @@ class CiStructureTests(unittest.TestCase):
         )
         self.assertNotIn("docker buildx build", native)
         self.assertNotIn("playwright", native)
+        self.assertIn('wait "$docker_check" || status=$?', native)
+        self.assertIn('wait "$cluster_check" || status=$?', native)
         image = (ROOT / "images/chapchoo/Dockerfile").read_text()
         self.assertIn("mkdir -p /opt/chapchoo /workspace", image)
         self.assertIn("chown 10001:10001 /opt/chapchoo /workspace", image)
@@ -284,7 +293,7 @@ class CiStructureTests(unittest.TestCase):
         ]:
             self.assertNotIn("needs:", jobs[owner])
         self.assertIn(
-            "uses: ./.github/workflows/build-desktop.yaml", jobs["desktop-macos"]
+            "uses: ./.github/workflows/check-desktop.yaml", jobs["desktop-macos"]
         )
         for architecture, runner, machine, node in [
             ("x86", "ubuntu-24.04", "x86_64", "x64"),
@@ -321,6 +330,168 @@ class CiStructureTests(unittest.TestCase):
                 "turbo run build --filter=@chapchoo/rpc-client"
             ),
             jobs["frontend-tests"].index("pnpm --filter @chapchoo/testenv test"),
+        )
+
+    def test_desktop_validation_is_independent_of_optional_packaging(self) -> None:
+        workflows = ROOT / ".github/workflows"
+        checks = (workflows / "check-desktop.yaml").read_text()
+        self.assertIn("task: [quality, native-tests]", checks)
+        self.assertIn("fail-fast: false", checks)
+        self.assertNotIn("needs:", checks)
+        self.assertNotIn("package-desktop-macos.sh", checks)
+        self.assertIn("cargo clippy --locked --all-targets -- -D warnings", checks)
+        self.assertIn("bash scripts/check-standalone-macos.sh --managed", checks)
+
+        desktop = (workflows / "build-desktop.yaml").read_text()
+        self.assertIn("workflow_dispatch:", desktop)
+        self.assertIn("issue_comment:", desktop)
+        self.assertIn(
+            "workflow_run:\n    workflows: [CI]\n    types: [requested]", desktop
+        )
+        self.assertIn("github.event.workflow_run.event == 'pull_request'", desktop)
+        self.assertIn("cache-mode: none", desktop)
+        self.assertNotIn("workflow_call:", desktop)
+        access, package = desktop.split("  macos-arm64:", 1)
+        self.assertNotIn("checkout@", access)
+        self.assertIn("getCollaboratorPermissionLevel", access)
+        self.assertIn("username: comment.user.login", access)
+        self.assertIn("contents: read", package)
+        self.assertNotIn(": write", package)
+        self.assertIn("persist-credentials: false", package)
+        self.assertIn("needs.authorize-comment.outputs.sha", package)
+        self.assertIn("bash scripts/package-desktop-macos.sh", package)
+        self.assertNotIn("CARGO_PROFILE_RELEASE_OPT_LEVEL", package)
+
+        binary = (workflows / "build-binary.yaml").read_text()
+        self.assertIn("default: false", binary)
+        self.assertIn("inputs.validation-build && '1' || '3'", binary)
+        self.assertNotIn("validation-build", (workflows / "snapshot.yaml").read_text())
+
+    def test_desktop_package_notice_resolves_fork_pr_and_posts_once(self) -> None:
+        workflow = (ROOT / ".github/workflows/build-desktop.yaml").read_text()
+        notice = (
+            workflow.split("  explain-on-pr:", 1)[1]
+            .split("  authorize-comment:", 1)[0]
+            .split("          script: |\n", 1)[1]
+        )
+        script = "\n".join(line[12:] for line in notice.splitlines())
+        harness = """
+          const assert = (await import('node:assert/strict')).default;
+          const notify = new (Object.getPrototypeOf(async function() {}).constructor)(
+            'context', 'github', process.env.NOTICE
+          );
+          const sha = 'e'.repeat(40);
+          const branch = 'packaging-test';
+          const run = {
+            path: '.github/workflows/ci.yaml@refs/pull/123/merge',
+            head_repository: { id: 42, owner: { login: 'contributor' } },
+            head_branch: branch, head_sha: sha, pull_requests: [],
+          };
+          const context = {
+            repo: { owner: 'azents', repo: 'chapchoo' },
+            serverUrl: 'https://github.com', payload: { workflow_run: run },
+          };
+          const posts = [];
+          const pullHead = { repo: { id: 42 }, ref: branch, sha };
+          const rest = { pulls: { list() {} }, issues: { listComments() {},
+            async createComment(post) {
+              posts.push({ ...post, user: { login: 'github-actions[bot]' } });
+            },
+          } };
+          const github = { rest, async paginate(endpoint, args) {
+            assert.equal(args.owner, 'azents');
+            assert.equal(args.repo, 'chapchoo');
+            if (endpoint === rest.pulls.list) {
+              assert.equal(args.state, 'open');
+              assert.equal(args.head, 'contributor:packaging-test');
+              return [
+                { number: 123, head: pullHead },
+                { number: 456, head: { ...pullHead, sha: 'f'.repeat(40) } },
+                { number: 789, head: { ...pullHead, repo: { id: 14 } } },
+              ];
+            }
+            assert.equal(endpoint, rest.issues.listComments);
+            assert.equal(args.issue_number, 123);
+            return [{ user: { login: 'other' }, body: '<!-- chapchoo-macos-package-help -->' },
+                    ...posts];
+          } };
+          await notify(context, github);
+          await notify(context, github);
+          assert.equal(posts.length, 1);
+          assert.match(posts[0].body, /`\\/package-macos`/);
+          assert.match(posts[0].body, /build-desktop\\.yaml/);
+          run.path = '.github/workflows/another.yaml@refs/pull/123/merge';
+          await notify(context, { get rest() { assert.fail('wrong workflow'); } });
+        """
+        subprocess.run(
+            ["node", "--input-type=module", "-e", harness],
+            env={**os.environ, "NOTICE": script},
+            check=True,
+        )
+
+    def test_desktop_package_comment_requires_live_write_permission(self) -> None:
+        workflow = (ROOT / ".github/workflows/build-desktop.yaml").read_text()
+        authorization = (
+            workflow.split("  authorize-comment:", 1)[1]
+            .split("  macos-arm64:", 1)[0]
+            .split("          script: |\n", 1)[1]
+        )
+        script = "\n".join(line[12:] for line in authorization.splitlines())
+        harness = """
+          const authorize = new (Object.getPrototypeOf(async function() {}).constructor)(
+            'context', 'github', 'core', process.env.AUTHORIZE
+          );
+          const cases = [
+            { permission: 'write', selected: true },
+            { permission: 'maintain', selected: true },
+            { permission: 'admin', selected: true },
+            { permission: 'read' },
+            { permission: 'none' },
+            { permission: 'write', command: '/package-macos branch' },
+            { permission: 'write', state: 'closed' },
+            { permission: 'write', userType: 'Bot' },
+            { permission: 'write', missingRepository: true },
+            { status: 404 },
+            { status: 503, failed: true },
+          ];
+          const sha = 'e'.repeat(40);
+          for (const row of cases) {
+            const outputs = {};
+            const core = { setOutput(name, value) { outputs[name] = value; } };
+            const context = {
+              repo: { owner: 'azents', repo: 'chapchoo' },
+              issue: { number: 123 },
+              payload: { comment: {
+                body: row.command ?? '/package-macos',
+                user: { login: 'reviewer', type: row.userType ?? 'User' },
+              } },
+            };
+            const github = { rest: {
+              repos: { async getCollaboratorPermissionLevel({ username }) {
+                if (username !== 'reviewer') throw new Error('wrong actor');
+                if (row.status) throw Object.assign(new Error('lookup failed'), { status: row.status });
+                return { data: { permission: row.permission } };
+              } },
+              pulls: { async get() {
+                return { data: {
+                  state: row.state ?? 'open',
+                  head: { sha, repo: row.missingRepository ? null : { full_name: 'author/fork' } },
+                } };
+              } },
+            } };
+            let failed = false;
+            try { await authorize(context, github, core); } catch { failed = true; }
+            if (Boolean(row.failed) !== failed ||
+                (row.selected ? outputs.sha !== sha || outputs.repository !== 'author/fork'
+                              : Object.keys(outputs).length !== 0)) {
+              throw new Error(JSON.stringify({ row, outputs, failed }));
+            }
+          }
+        """
+        subprocess.run(
+            ["node", "--input-type=module", "-e", harness],
+            env={**os.environ, "AUTHORIZE": script},
+            check=True,
         )
 
     def test_aggregate_gate_rejects_every_non_success_result(self) -> None:
