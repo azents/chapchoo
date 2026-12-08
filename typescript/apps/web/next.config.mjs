@@ -8,7 +8,7 @@ import {
 export default async function nextConfig(phase) {
   const shared = {
     reactStrictMode: true,
-    transpilePackages: ["@chapchoo/ui", "@chapchoo/web-core"],
+    transpilePackages: ["@chapchoo/chat", "@chapchoo/ui", "@chapchoo/web-core"],
     serverExternalPackages: ["@grpc/grpc-js"],
     allowedDevOrigins: ["127.0.0.1"],
   };

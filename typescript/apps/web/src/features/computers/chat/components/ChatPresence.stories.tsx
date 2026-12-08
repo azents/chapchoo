@@ -1,7 +1,7 @@
+import { ChatPresence } from "@chapchoo/chat/ChatPresence";
+import { ThinkingIndicator } from "@chapchoo/chat/components/ThinkingIndicator";
 import { Button, Group, Stack, Text } from "@mantine/core";
 import { useState } from "react";
-import { ChatPresence } from "../ChatPresence";
-import { ThinkingIndicator } from "./ThinkingIndicator";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";
 

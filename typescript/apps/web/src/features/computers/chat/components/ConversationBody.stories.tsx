@@ -1,11 +1,11 @@
+import { ConversationBody } from "@chapchoo/chat/components/ConversationBody";
+import { chatCopy } from "@chapchoo/chat/copy";
 import {
   initialQuestionDraft,
   reviewQuestionAnswer,
 } from "@chapchoo/web-core/conversation-form";
 import { Box } from "@mantine/core";
 import { useState } from "react";
-import { chatCopy } from "../copy";
-import { ConversationBody } from "./ConversationBody";
 import { conversationReviewRecords } from "./conversationReviewFixture";
 import type { ConversationControls } from "../types";
 import type { QuestionDraft } from "@chapchoo/web-core/conversation-form";

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  activityStatus,
+  chatCopy,
+  chatProgressStatus,
+} from "@chapchoo/chat/copy";
 import { computerCopy } from "@chapchoo/web-core/computer-messages";
 import { chatStatus } from "./chatStatus.ts";
-import { activityStatus, chatCopy, chatProgressStatus } from "./copy.ts";
 import type { ComputerView } from "@chapchoo/web-core/computer";
 
 const computer: ComputerView = {

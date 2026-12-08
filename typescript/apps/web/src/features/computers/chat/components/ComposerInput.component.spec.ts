@@ -189,8 +189,6 @@ test("paste inserts only original plain text at the selection", async ({
   );
   const input = page.getByRole("textbox", { name: "메시지", exact: true });
   await input.fill("앞뒤");
-  await input.press("Home");
-  await input.press("ArrowRight");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.evaluate(async () => {
     await navigator.clipboard.write([
@@ -202,6 +200,14 @@ test("paste inserts only original plain text at the selection", async ({
         ),
       }),
     ]);
+  });
+  await input.evaluate((editor) => {
+    const text = editor.firstChild;
+    const selection = editor.ownerDocument.getSelection();
+    if (!(text instanceof Text) || !selection) {
+      throw new Error("Expected an editable text node and selection");
+    }
+    selection.collapse(text, 1);
   });
   await input.press("ControlOrMeta+v");
   expect(await input.innerText()).toBe("앞<b>원문</b>\n🙂뒤");

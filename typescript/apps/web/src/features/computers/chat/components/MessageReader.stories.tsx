@@ -1,3 +1,5 @@
+import { ConversationBody } from "@chapchoo/chat/components/ConversationBody";
+import { chatCopy } from "@chapchoo/chat/copy";
 import { Box, Button, Group } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpLink } from "@trpc/client";
@@ -5,8 +7,6 @@ import { useState } from "react";
 import superjson from "superjson";
 import { trpc } from "@/shared/rpc/client";
 import { useMessageReader } from "../containers/useMessageReader";
-import { chatCopy } from "../copy";
-import { ConversationBody } from "./ConversationBody";
 import type { ConversationControls } from "../types";
 import type { ConversationMessageRegion } from "@chapchoo/web-core/conversation-message-types";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";

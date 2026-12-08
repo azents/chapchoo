@@ -1,4 +1,5 @@
 "use client";
+import { chatCopy, requestErrorLabel } from "@chapchoo/chat/copy";
 import { formatDisplayDate } from "@chapchoo/ui/displayFormatting";
 import {
   randomAgentPalette,
@@ -17,7 +18,6 @@ import { useAppearanceControl } from "@/shared/appearance/useAppearanceControl";
 import { AgentAuthenticationPage } from "@/shared/authentications/AgentAuthenticationPage";
 import { trpc } from "@/shared/rpc/client";
 import { requestError } from "@/shared/rpc/request-error";
-import { chatCopy, requestErrorLabel } from "../chat/copy";
 import { creationCopy } from "../creationCopy";
 import { computerDetailCopy } from "../detailCopy";
 import { McpServersPage } from "../McpServersPage";

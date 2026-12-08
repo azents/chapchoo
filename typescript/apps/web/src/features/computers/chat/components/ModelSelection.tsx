@@ -1,15 +1,13 @@
 "use client";
 
-import { SingleChoiceRows } from "@chapchoo/ui/SingleChoiceRows";
-import { Alert, Button, Group, Stack, Text } from "@mantine/core";
+import { chatCopy, requestErrorLabel } from "@chapchoo/chat/copy";
+import { modelSelectionCopy } from "@chapchoo/chat/modelSelectionCopy";
 import { useLocale } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/shared/rpc/client";
 import { requestError } from "@/shared/rpc/request-error";
-import { chatCopy, requestErrorLabel } from "../copy";
-import { modelSelectionCopy } from "../modelSelectionCopy";
 import type { RequestError } from "@/shared/rpc/request-error";
-import type { ReactElement, Ref } from "react";
+import type { ModelSelectionControls } from "@chapchoo/chat/components/ModelSelection";
 
 type Saving =
   | { state: "idle" | "saving" }
@@ -66,7 +64,7 @@ export function useModelSelection(
   agentId: string,
   conversationId: string | null,
   unavailable: boolean,
-) {
+): ModelSelectionControls {
   const [edit, setEdit] = useState<Edit | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [tuning, setTuning] = useState<Tuning>({});
@@ -341,142 +339,4 @@ export function useModelSelection(
   };
 }
 
-export type ModelSelectionControls = ReturnType<typeof useModelSelection>;
-
-export function ModelSelectionEntry({
-  controls,
-  buttonRef,
-  kind = "model",
-}: {
-  controls: ModelSelectionControls;
-  buttonRef?: Ref<HTMLButtonElement>;
-  kind?: "model" | "permission";
-}): ReactElement {
-  const { copy } = controls;
-  const permission = kind === "permission";
-  const value = permission ? controls.permissionLabel : controls.current?.label;
-  return (
-    <>
-      <Button
-        variant="default"
-        fullWidth
-        ref={buttonRef}
-        onClick={permission ? controls.editPermission : controls.edit}
-        disabled={permission ? !controls.canEditPermission : !controls.canEdit}
-        justify="space-between"
-        rightSection={
-          value ? (
-            <Text size="sm" c="dimmed">
-              {value}
-            </Text>
-          ) : (
-            void 0
-          )
-        }
-      >
-        {permission ? copy.permission : copy.model}
-      </Button>
-      {controls.readFailed ? (
-        <Group gap="xs" role="alert">
-          <Text size="sm" c="red">
-            {permission ? copy.permissionReadError : copy.unavailable}
-          </Text>
-          {!permission ? (
-            <Button size="xs" variant="subtle" onClick={controls.refresh}>
-              {copy.refresh}
-            </Button>
-          ) : null}
-        </Group>
-      ) : null}
-    </>
-  );
-}
-
-export function ModelSelectionPage({
-  controls,
-  actionRef,
-}: {
-  controls: ModelSelectionControls;
-  actionRef?: Ref<HTMLButtonElement>;
-}): ReactElement {
-  const { copy } = controls;
-  const permission = controls.editKind === "permission";
-  return (
-    <Stack gap="sm">
-      <Text size="sm" c="dimmed">
-        {copy.apply}
-      </Text>
-      {controls.loading ? (
-        <Text aria-busy="true" size="sm">
-          …
-        </Text>
-      ) : controls.error || !controls.choices ? (
-        <Group justify="space-between">
-          <Text size="sm" role="alert">
-            {permission ? copy.permissionReadError : copy.unavailable}
-          </Text>
-          <Button size="xs" variant="subtle" onClick={controls.refresh}>
-            {copy.refresh}
-          </Button>
-        </Group>
-      ) : permission ? (
-        <SingleChoiceRows
-          label={copy.permission}
-          choices={controls.permissionChoices}
-          value={controls.permissionValue?.toString() ?? null}
-          disabled={controls.locked}
-          onChange={controls.choosePermission}
-        />
-      ) : controls.choices.length === 0 ? (
-        <Text size="sm">{copy.empty}</Text>
-      ) : (
-        <SingleChoiceRows
-          label={copy.change}
-          choices={controls.choices}
-          value={controls.draft}
-          disabled={controls.locked}
-          onChange={controls.choose}
-        />
-      )}
-      {!permission && controls.effortChoices.length > 0 ? (
-        <SingleChoiceRows
-          label={copy.effort}
-          choices={controls.effortChoices}
-          value={controls.tuning.effort ?? ""}
-          disabled={controls.locked}
-          onChange={controls.chooseEffort}
-        />
-      ) : null}
-      {!permission && controls.speedChoices.length > 0 ? (
-        <SingleChoiceRows
-          label={copy.speed}
-          choices={controls.speedChoices}
-          value={controls.tuning.speed?.toString() ?? ""}
-          disabled={controls.locked}
-          onChange={controls.chooseSpeed}
-        />
-      ) : null}
-      {controls.saveError ? (
-        <Alert color="red">{controls.saveError}</Alert>
-      ) : null}
-      <Group justify="flex-end">
-        <Button
-          variant="default"
-          ref={controls.locked ? null : actionRef}
-          data-autofocus={!controls.locked || void 0}
-          onClick={controls.leave}
-          disabled={controls.locked}
-        >
-          {copy.cancel}
-        </Button>
-        <Button
-          loading={controls.busy}
-          onClick={controls.save}
-          disabled={!controls.canSave}
-        >
-          {copy.save}
-        </Button>
-      </Group>
-    </Stack>
-  );
-}
+export type { ModelSelectionControls } from "@chapchoo/chat/components/ModelSelection";

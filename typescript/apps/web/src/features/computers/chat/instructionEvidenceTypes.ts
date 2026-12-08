@@ -1,4 +1,4 @@
-import type { InstructionEvidenceCopy } from "./instructionEvidenceCopy";
+import type { InstructionEvidenceCopy } from "@chapchoo/chat/instructionEvidenceCopy";
 import type { ColorModeMenuProps } from "@chapchoo/ui/ColorModeMenu";
 import type { InstructionEvidenceView } from "@chapchoo/web-core/instruction-evidence";
 

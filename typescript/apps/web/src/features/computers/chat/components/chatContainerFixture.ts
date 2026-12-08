@@ -1,13 +1,13 @@
 import type { ChatInput } from "../types";
 import type { User } from "@chapchoo/web-core/browser";
 
-export const containerUser: User = {
+export const containerUser = {
   id: "fixture-user",
   email: "owner@example.invalid",
   isAdmin: false,
   createdAt: { seconds: 0n, nanos: 0 },
   display: { language: "en", region: "en-US", timeZone: "UTC" },
-};
+} satisfies User;
 export const containerInput: ChatInput = {
   basePath: "",
   initial: {

@@ -1,6 +1,6 @@
 "use client";
+import { ConversationHistory } from "@chapchoo/chat/components/ConversationHistory";
 import { createReactContainer } from "@chapchoo/ui/createReactContainer";
-import { ConversationHistory } from "./components/ConversationHistory";
 import { useConversationHistory } from "./containers/useConversationHistory";
 
 export const ConversationHistoryPage = createReactContainer(

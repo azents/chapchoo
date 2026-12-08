@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import {
   initialQuestionDraft,
@@ -14,6 +15,31 @@ import {
   RecordKind,
   RecordField,
 } from "@chapchoo/rpc-client/conversations";
+
+test("known Chat formats keep working when the desktop forbids evaluating code strings", () => {
+  const formats = new URL("../dist/conversation-formats.js", import.meta.url);
+  const form = new URL("../dist/conversation-form.js", import.meta.url);
+  execFileSync(process.execPath, [
+    "--disallow-code-generation-from-strings",
+    "--input-type=module",
+    "--eval",
+    `
+      import assert from "node:assert/strict";
+      import { validConversationFormat as valid } from ${JSON.stringify(formats.href)};
+      await import(${JSON.stringify(form.href)});
+      for (const [format, correct, incorrect] of [
+        ["email", "owner@example.com", "owner"],
+        ["uri", "https://example.com/file", "relative/file"],
+        ["date", "2024-02-29", "2025-02-29"],
+        ["date-time", "2026-12-08T00:00:00Z", "2026-12-08T00:00:00"],
+      ]) {
+        assert.equal(valid(format, correct), true);
+        assert.equal(valid(format, incorrect), false);
+      }
+      assert.equal(valid("custom", "annotation"), true);
+    `,
+  ]);
+});
 
 test("native pattern evaluation stays at the bounded server while ordinary browser constraints remain active", () => {
   const question = {

@@ -1,7 +1,7 @@
+import { chatCopy } from "@chapchoo/chat/copy";
+import { ReturnToLatest } from "@chapchoo/chat/ReturnToLatest";
 import { Button, Group } from "@mantine/core";
 import { useState } from "react";
-import { chatCopy } from "../copy";
-import { ReturnToLatest } from "../ReturnToLatest";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";
 

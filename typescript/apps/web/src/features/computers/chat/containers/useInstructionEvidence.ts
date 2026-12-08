@@ -1,8 +1,8 @@
 "use client";
+import { instructionEvidenceCopy } from "@chapchoo/chat/instructionEvidenceCopy";
 import { computerCopy } from "@chapchoo/web-core/computer-messages";
 import { useLocale } from "next-intl";
 import { useAppearanceControl } from "@/shared/appearance/useAppearanceControl";
-import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
 import type {
   InstructionEvidenceInput,
   InstructionEvidenceProps,

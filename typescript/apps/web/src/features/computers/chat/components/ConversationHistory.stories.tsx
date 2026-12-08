@@ -1,8 +1,8 @@
+import { ConversationHistory } from "@chapchoo/chat/components/ConversationHistory";
+import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
+import { chatCopy } from "@chapchoo/chat/copy";
 import { Box, Button } from "@mantine/core";
 import { useState } from "react";
-import { useHistoryScroll } from "../containers/useHistoryScroll";
-import { chatCopy } from "../copy";
-import { ConversationHistory } from "./ConversationHistory";
 import type { ConversationControls } from "../types";
 import type {
   ConversationRecord,

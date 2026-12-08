@@ -1,9 +1,9 @@
 "use client";
+import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
 import { useEffect, useRef } from "react";
 import { useConversationReader } from "./useConversationReader";
-import { useHistoryScroll } from "./useHistoryScroll";
-import type { ConversationHistoryProps } from "../components/ConversationHistory";
-import type { ChatCopy } from "../copy";
+import type { ConversationHistoryProps } from "@chapchoo/chat/components/ConversationHistory";
+import type { ChatCopy } from "@chapchoo/chat/copy";
 import type { ConversationRegion } from "@chapchoo/web-core/conversation-types";
 
 export interface ConversationHistoryInput {

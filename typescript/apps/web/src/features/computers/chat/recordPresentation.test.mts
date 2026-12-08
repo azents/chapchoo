@@ -7,7 +7,7 @@ import {
   recordPreview,
   recordPublication,
   toolKind,
-} from "./recordPresentation.ts";
+} from "@chapchoo/chat/recordPresentation";
 import type { ConversationRecord } from "@chapchoo/web-core/conversation-types";
 function record(): ConversationRecord {
   return {

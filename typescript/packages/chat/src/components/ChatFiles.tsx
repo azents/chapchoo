@@ -12,7 +12,6 @@ import {
   Text,
   Tooltip,
 } from "@mantine/core";
-import { useLocale } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import classes from "./Chat.module.css";
 import styles from "./ChatFiles.module.css";
@@ -129,10 +128,12 @@ type ComposerFileState = ChatProps["files"];
 
 export function ComposerFilePicker({
   files,
+  locale,
 }: {
   files: Pick<ComposerFileState, "add" | "openPicker" | "selecting">;
+  locale: string;
 }): ReactElement {
-  const label = useLocale().startsWith("ko") ? "파일 첨부" : "Attach files";
+  const label = locale.startsWith("ko") ? "파일 첨부" : "Attach files";
   const resetPicker = useRef<() => void>(null);
   return (
     <FileButton
@@ -185,11 +186,12 @@ export function ComposerFilePicker({
 export function ComposerFiles({
   files,
   focusComposer,
+  locale,
 }: {
   files: ComposerFileState;
   focusComposer: () => void;
+  locale: string;
 }): ReactElement | null {
-  const locale = useLocale();
   const ko = locale.startsWith("ko");
   const [showAll, setShowAll] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -312,11 +314,19 @@ export function ComposerFiles({
   );
 }
 
+export type AttachmentOwner = { messageId: string } | { inputId: string };
+export type AttachmentKind = "original" | "preview";
+
 export interface AttachmentAccess {
-  basePath: string;
-  agentId: string;
+  locale: string;
   conversationId: string;
   power: "running" | "stopped" | "starting" | "unavailable";
+  address: (
+    conversationId: string,
+    owner: AttachmentOwner,
+    attachmentId: string,
+    kind: AttachmentKind,
+  ) => string;
   start?: () => void;
 }
 
@@ -326,13 +336,13 @@ export function ChatFiles({
   files,
 }: {
   access: AttachmentAccess;
-  owner: { messageId: string } | { inputId: string };
+  owner: AttachmentOwner;
   files: ConversationMessageAttachment[];
 }): ReactElement {
   const [view, setView] = useState<
     { type: "list" } | { type: "file"; id: string } | null
   >(null);
-  const locale = useLocale();
+  const locale = access.locale;
   const ko = locale.startsWith("ko");
   const label = ko ? "첨부 파일" : "Attachments";
   const index =
@@ -340,16 +350,8 @@ export function ChatFiles({
   const selected = files[index];
   const url = (
     file: ConversationMessageAttachment,
-    kind: "original" | "preview",
-  ): string => {
-    const query = new URLSearchParams({
-      agentId: access.agentId,
-      conversationId: access.conversationId,
-      ...owner,
-      attachmentId: file.id,
-    });
-    return `${access.basePath}/api/chat-attachments/${kind}?${query}`;
-  };
+    kind: AttachmentKind,
+  ): string => access.address(access.conversationId, owner, file.id, kind);
   const move = (delta: number): void => {
     const next = files[index + delta];
     if (next) {

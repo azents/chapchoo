@@ -1,4 +1,4 @@
-import { instructionEvidenceCopy } from "../instructionEvidenceCopy";
+import { instructionEvidenceCopy } from "@chapchoo/chat/instructionEvidenceCopy";
 import { InstructionEvidence } from "./InstructionEvidence";
 import type { InstructionEvidenceView } from "@chapchoo/web-core/instruction-evidence";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";

@@ -1,7 +1,7 @@
+import { ThinkingIndicator } from "@chapchoo/chat/components/ThinkingIndicator";
+import { chatCopy } from "@chapchoo/chat/copy";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { Box } from "@mantine/core";
-import { chatCopy } from "../copy";
-import { ThinkingIndicator } from "./ThinkingIndicator";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";
 

@@ -1,6 +1,6 @@
 import { recordCopy } from "./recordCopy.ts";
 import type { RecordCopy } from "./recordCopy";
-import type { RequestError } from "@/shared/rpc/request-error";
+import type { RequestError } from "./types";
 import type { ConversationActivity } from "@chapchoo/web-core/conversation-activity";
 import type {
   InputPreparation,

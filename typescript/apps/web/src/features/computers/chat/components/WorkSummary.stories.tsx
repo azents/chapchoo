@@ -1,7 +1,7 @@
+import { WorkSummary } from "@chapchoo/chat/components/WorkSummary";
+import { chatCopy } from "@chapchoo/chat/copy";
 import { Button, Group, Stack, TextInput } from "@mantine/core";
 import { useState } from "react";
-import { chatCopy } from "../copy";
-import { WorkSummary } from "./WorkSummary";
 import type { ConversationWorkSummary } from "@chapchoo/web-core/conversation-types";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";

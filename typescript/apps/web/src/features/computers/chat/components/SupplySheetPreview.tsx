@@ -1,8 +1,8 @@
+import { SupplyContent } from "@chapchoo/chat/components/Supply";
+import { supplyCopy } from "@chapchoo/chat/supplyCopy";
 import { sameHarnessSupply } from "@chapchoo/web-core/conversation-supply";
 import { harnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
 import { useState } from "react";
-import { supplyCopy } from "../supplyCopy";
-import { SupplyContent } from "./Supply";
 import type { HarnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
 import type { ReactElement } from "react";
 
