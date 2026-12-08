@@ -16,6 +16,12 @@ static-control and viewport limits are recorded in the collection index.
 [Chat modal glass](chat-modal-glass/README.md) retains the confirmed
 2026-11-28 KST Work Status and settings direction as offline component renders.
 
+## Confirmed desktop server connections
+
+[Desktop server connections](desktop-client-connections/README.md) retains the
+confirmed 2026-12-09 KST validation, login, management, and connected workspace
+screens with the final expanded and collapsed toolbar treatments.
+
 ## Confirmed harness setup
 
 [Harness setup](harness-setup/README.md) is the requester-confirmed integrated
