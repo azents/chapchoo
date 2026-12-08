@@ -11,13 +11,15 @@ export default defineConfig({
     browserName: "chromium",
     viewport: { width: 1280, height: 900 },
     locale: "en-US",
+    timezoneId: "UTC",
     colorScheme: "light",
     trace: "off",
     video: "off",
     screenshot: "off",
   },
   webServer: {
-    command: "python3 -m http.server 6016 --bind 127.0.0.1 --directory storybook-static",
+    command:
+      "python3 ../../../scripts/serve-storybook.py 6016 storybook-static",
     url: "http://127.0.0.1:6016",
     reuseExistingServer: false,
   },
