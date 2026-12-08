@@ -222,6 +222,24 @@ async fn exercise(
     let mut auth_general = AuthenticationClient::new(general.clone());
     let mut auth_admin = AuthenticationClient::new(admin.clone());
     assert_reason(
+        &teams
+            .list_teams(())
+            .await
+            .err()
+            .ok_or("Anonymous Client workspace read")?,
+        Code::Unauthenticated,
+        "DOMAIN_REASON_INVALID_SESSION",
+    );
+    assert_eq!(
+        TeamManagementClient::new(admin.clone())
+            .list_teams(())
+            .await
+            .err()
+            .ok_or("Client workspace service exposed on Admin")?
+            .code(),
+        Code::Unimplemented
+    );
+    assert_reason(
         &workspaces
             .list_teams(())
             .await
@@ -327,7 +345,9 @@ async fn exercise(
     );
     assert!(!installation.setup_status(()).await?.into_inner().available);
     assert!(auth_general.methods(()).await?.into_inner().password);
-    assert!(!auth_admin.methods(()).await?.into_inner().email_code);
+    let admin_methods = auth_admin.methods(()).await?.into_inner();
+    assert!(admin_methods.password);
+    assert!(!admin_methods.email_code);
     let mut general_preferences = PersonalPreferencesClient::new(general.clone());
     let mut admin_preferences = PersonalPreferencesClient::new(admin.clone());
     let mut defaults = DisplayDefaultsClient::new(admin.clone());

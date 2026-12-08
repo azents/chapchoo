@@ -152,6 +152,7 @@ pub(super) fn run() -> tauri::Result<()> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            crate::client::desktop_validate_connection,
             invoke::desktop_start,
             invoke::desktop_agents,
             invoke::desktop_connections,

@@ -15,7 +15,7 @@ read_existing() {
 
 validate_existing() {
   # Empty/missing fields in an existing Secret are invalid, never overwritten.
-  base64 --decode "$work/encoded" > "$work/existing" 2>/dev/null || return 1
+  base64 -d < "$work/encoded" > "$work/existing" 2>/dev/null || return 1
   [ "$(wc -c < "$work/existing")" -eq 43 ] || return 1
   LC_ALL=C grep -Eq '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$' "$work/existing"
 }
@@ -34,7 +34,8 @@ if [ -s "$work/name" ]; then
 fi
 head -c 32 /dev/urandom > "$work/random"
 [ "$(wc -c < "$work/random")" -eq 32 ]
-base64 "$work/random" | tr '+/' '-_' | tr -d '=\n' > "$work/value"
+base64 < "$work/random" > "$work/encoded"
+tr '+/' '-_' < "$work/encoded" | tr -d '=\n' > "$work/value"
 if kubectl --namespace "$POD_NAMESPACE" create secret generic "$SETUP_SECRET_NAME" \
   --from-file="$SETUP_SECRET_KEY=$work/value" >/dev/null 2>"$work/create-error"; then
   echo 'Initial setup proof created'
