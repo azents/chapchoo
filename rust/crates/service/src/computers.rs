@@ -5,10 +5,10 @@ use chapchoo_persistence::{
     AgentRemoval, AgentSummary, ComponentKeyDraft, ComponentKeyPolicy, ComponentKeyResult,
     ComponentRoute, ComputerDisplayOverrides, ComputerRequest, ConnectionOwner, ConnectorIdentity,
     ConnectorSessionDraft, ConnectorSessionResult, ConnectorSource, ControlRegistration,
-    CreateCloudAgent, CreationOutcome, DirectoryPolicy, ExecutionDraft, ExecutionReservation,
-    ExecutionResources, LifecycleRequest, ManagedComputer, ManagedResource, ProviderCapabilities,
-    ProviderChoice, ProviderCredentialResult, ProviderIdentity, ProviderMountReport, ProviderOwner,
-    ProviderSource, ResolvedRoute, ResourceReport, Store,
+    ConversationWorkTarget, CreateCloudAgent, CreationOutcome, DirectoryPolicy, ExecutionDraft,
+    ExecutionReservation, ExecutionResources, LifecycleRequest, ManagedComputer, ManagedResource,
+    ProviderCapabilities, ProviderChoice, ProviderCredentialResult, ProviderIdentity,
+    ProviderMountReport, ProviderOwner, ProviderSource, ResolvedRoute, ResourceReport, Store,
 };
 use std::fmt;
 use url::Url;
@@ -336,6 +336,18 @@ impl ComputersService {
         Ok(self
             .store
             .verify_local_connector_command(source, scope, execution_id, agent_id)
+            .await?)
+    }
+    pub async fn verify_connector_stop(
+        &self,
+        source: &ConnectorSource<'_>,
+        conversation_id: &str,
+        operation_id: &str,
+        target: &ConversationWorkTarget,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .check_conversation_stop(source, conversation_id, operation_id, target)
             .await?)
     }
     pub async fn record_connector_mount_sample(

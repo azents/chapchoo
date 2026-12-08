@@ -35,6 +35,7 @@ async function installFixture(
           source: "not_started",
           snapshot: null,
           activity: null,
+          activeWorkId: null,
           completedInput: false,
           messages: [],
           pendingInput: {
@@ -70,6 +71,9 @@ async function installFixture(
                 requestId?: string;
                 responderToken?: string;
                 optionId?: string;
+                conversationId?: string;
+                snapshot?: string;
+                workId?: string;
               };
             } = {},
           ): unknown {
@@ -153,6 +157,7 @@ async function installFixture(
                   source: "ready",
                   snapshot: `${agentId}-snapshot`,
                   activity: "requires_action",
+                  activeWorkId: `${agentId}-work`,
                   pendingInput: null,
                   completedInput: false,
                   messages:
@@ -209,6 +214,25 @@ async function installFixture(
                 });
                 return;
               }
+              case "desktop_stop": {
+                const agentId = args.draft?.agentId ?? "";
+                const conversation = conversations.get(agentId);
+                if (
+                  !conversation ||
+                  args.draft?.conversationId !== conversation.id ||
+                  args.draft.snapshot !== conversation.snapshot ||
+                  args.draft.workId !== conversation.activeWorkId
+                ) {
+                  throw new Error("Fixture requires the exact displayed work");
+                }
+                conversations.set(agentId, {
+                  ...conversation,
+                  activity: "idle",
+                  activeWorkId: null,
+                  approvals: [],
+                });
+                return;
+              }
               case "desktop_answer": {
                 const agentId = args.draft?.agentId ?? "";
                 const conversation = conversations.get(agentId);
@@ -226,6 +250,7 @@ async function installFixture(
                 conversations.set(agentId, {
                   ...conversation,
                   activity: "idle",
+                  activeWorkId: null,
                   approvals: [],
                   messages: [
                     ...conversation.messages,
@@ -312,6 +337,34 @@ test("switches Agents, answers a native approval and preserves the selected runt
   await page.reload();
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("radio", { name: "Local Codex" })).toBeChecked();
+});
+
+test("stops only the work displayed for the selected Agent", async ({
+  page,
+}) => {
+  await installFixture(page, [first, second]);
+  await page.goto("/");
+  const navigation = page.getByRole("navigation", {
+    name: "Agents on this Mac",
+  });
+  for (const name of ["Atlas", "Nova"]) {
+    await navigation.getByRole("button", { name }).click();
+    await page
+      .getByRole("textbox", { name: "Message" })
+      .fill(`Work for ${name}`);
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(
+      page.getByRole("button", { name: "Stop", exact: true }),
+    ).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toHaveCount(0);
+  await navigation.getByRole("button", { name: "Atlas" }).click();
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
 });
 
 test("recovers the accepted Send after a lost acknowledgement and an Agent switch", async ({

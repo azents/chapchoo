@@ -95,18 +95,21 @@ macro_rules! stop {
     }};
 }
 impl Store {
-    pub async fn accept_conversation_stop(
+    pub async fn accept_conversation_stop<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         draft: &AcceptConversationStop<'_>,
         now: i64,
     ) -> Result<ConversationStopAdmission, StoreError> {
         request_id(draft.request_id)?;
+        let actor = actor.into();
         request_id(&draft.target.work_id)?;
         let agent = EntityId::from_dto(EntityKind::Agent, draft.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, draft.conversation_id)?;
         operation!(self, |connection, dialect| {
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             super::delivery::current(&row, agent, &draft.target.source)?;
             let previous = diesel::sql_query(dialect.query(
@@ -218,19 +221,22 @@ impl Store {
             Ok(())
         })
     }
-    pub async fn conversation_stop(
+    pub async fn conversation_stop<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent: &str,
         conversation: &str,
         request: &str,
         now: i64,
     ) -> Result<Option<ConversationStopReceipt>, StoreError> {
         request_id(request)?;
+        let actor = actor.into();
         let agent = EntityId::from_dto(EntityKind::Agent, agent)?;
         let id = EntityId::from_dto(EntityKind::Conversation, conversation)?;
         operation!(self, |connection, dialect| {
-            let _ = owned_agent!(connection, dialect, actor, agent, now);
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
             let row = conversation!(connection, dialect, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

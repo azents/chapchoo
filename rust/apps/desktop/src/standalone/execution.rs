@@ -2,7 +2,7 @@ use super::{
     DesktopError, DesktopResult, installation::Installation, now, prepare_workspace,
     retirement::boot_identity,
 };
-use chapchoo_crypto::BearerSecret;
+use chapchoo_crypto::{BearerSecret, LocalIpcKey};
 use chapchoo_domain::{ExistingCodexPath, HarnessSupply};
 use chapchoo_harness::{MacCodexPreparer, NativeOwner, NativeStorage, Retirement};
 use chapchoo_persistence::{ConnectorSessionDraft, LocalOwner, StandaloneCodexSource, Store};
@@ -13,7 +13,8 @@ use chapchoo_rpc::{
 };
 use chapchoo_service::{
     AuthenticationService, ComputersService, ConversationAnswerService, ConversationInputService,
-    ConversationService, ConversationToolBackend, ExecutionAuthenticationService, ServerTools,
+    ConversationService, ConversationStopService, ConversationToolBackend,
+    ExecutionAuthenticationService, ServerTools,
 };
 use std::{
     collections::HashMap,
@@ -39,7 +40,9 @@ pub(super) struct Host {
     pub device: AuthenticationService,
     pub input: ConversationInputService,
     pub answers: ConversationAnswerService,
+    pub stops: ConversationStopService,
     pub conversation: Arc<ConversationService>,
+    pub ipc_key: LocalIpcKey,
     preparer: Arc<MacCodexPreparer>,
     codex_source: watch::Sender<StandaloneCodexSource>,
     source_update: Mutex<()>,
@@ -81,6 +84,7 @@ impl Host {
             cache,
             store,
             lock,
+            ipc_key,
         } = installation;
         let installation = store.bootstrap_standalone(now()?).await?;
         let owner = installation.owner;
@@ -131,7 +135,8 @@ impl Host {
             admission.clone(),
         ));
         let input = ConversationInputService::new(store.clone(), processor.clone(), 32)?;
-        let answers = ConversationAnswerService::new(conversation.clone(), processor)?;
+        let answers = ConversationAnswerService::new(conversation.clone(), processor.clone())?;
+        let stops = ConversationStopService::new(store.clone(), processor)?;
         let (control, tools, incoming) = memory_transport_pair();
         let stop = CancellationToken::new();
         let (startup_stop, startup_rx) = watch::channel(false);
@@ -192,7 +197,9 @@ impl Host {
             device,
             input,
             answers,
+            stops,
             conversation,
+            ipc_key,
             preparer,
             codex_source,
             source_update: Mutex::new(()),
@@ -323,6 +330,7 @@ impl Host {
         let _ = self.startup_stop.send(true);
         self.input.close();
         self.answers.close();
+        self.stops.close();
         self.device.close();
         self.credentials.close();
         let executions = std::mem::take(&mut *self.executions.lock().await);
@@ -356,6 +364,7 @@ impl Host {
         let outcomes = tokio::join!(
             self.input.finish(),
             self.answers.finish(),
+            self.stops.finish(),
             self.device.finish(),
             self.credentials.finish(),
             self.server_tools.finish(),
@@ -365,6 +374,7 @@ impl Host {
             || outcomes.2.is_err()
             || outcomes.3.is_err()
             || outcomes.4.is_err()
+            || outcomes.5.is_err()
         {
             tracing::warn!("Desktop work drain was incomplete");
         }

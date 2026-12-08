@@ -188,7 +188,7 @@ fn startup_preparation(facts: ConversationPreparationFacts) -> wire::InputPrepar
         }),
     }
 }
-fn work(value: Option<wire::WorkTarget>) -> Result<ConversationWorkTarget, Status> {
+pub(crate) fn work(value: Option<wire::WorkTarget>) -> Result<ConversationWorkTarget, Status> {
     let value = value.ok_or_else(|| Status::invalid_argument("Exact work target is required"))?;
     let source = value
         .source

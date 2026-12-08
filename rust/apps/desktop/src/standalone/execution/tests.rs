@@ -220,8 +220,8 @@ async fn two_desktop_connectors_have_separate_routes_and_reopen_the_same_workspa
 #[ignore = "requires a compatible Codex and a disposable Responses fixture on loopback"]
 async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult {
     use chapchoo_domain::{ConversationTarget, ConversationText};
-    use chapchoo_persistence::{AcceptConversationInput, ConversationAnswer};
-    use chapchoo_service::{AcceptanceTime, ConversationAnswerDraft};
+    use chapchoo_persistence::AcceptConversationInput;
+    use chapchoo_service::AcceptanceTime;
 
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
@@ -239,6 +239,11 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
     let prepared = async {
         let first = agent(&host, "first-fixture").await?;
         let second = agent(&host, "second-fixture").await?;
+        let stop_agent = if approvals {
+            Some(agent(&host, "stop-fixture").await?)
+        } else {
+            None
+        };
         let config = format!(
             "model = \"gpt-5.4\"\nmodel_provider = \"fixture\"\napproval_policy = \"on-request\"\n[model_providers.fixture]\nname = \"Desktop fixture\"\nbase_url = \"http://{address}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = true\n"
         );
@@ -248,7 +253,7 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
             StandaloneCodexSource::Local
         };
         host.set_codex_source(source).await?;
-        for agent in [&first, &second] {
+        for agent in [&first, &second].into_iter().chain(stop_agent.iter()) {
             let storage = NativeStorage::open_local_agent(&host.root, &agent.id)?;
             std::fs::write(storage.state().join("config.toml"), &config)?;
         }
@@ -282,10 +287,24 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
                 Ok::<_, chapchoo::AppError>((&accepted).into())
             }
         };
-        let (first_acceptance, second_acceptance) = tokio::try_join!(send(&first), send(&second))?;
-        Ok::<_, chapchoo::AppError>((first, second, first_acceptance, second_acceptance))
+        let stop = async {
+            let Some(agent) = stop_agent.as_ref() else {
+                return Ok(None);
+            };
+            host.ensure_execution(&agent.id).await?;
+            Ok::<_, chapchoo::AppError>(Some(send(agent).await?))
+        };
+        let (first_acceptance, second_acceptance, stop_input) =
+            tokio::try_join!(send(&first), send(&second), stop)?;
+        Ok::<_, chapchoo::AppError>((
+            first,
+            second,
+            first_acceptance,
+            second_acceptance,
+            stop_agent.zip(stop_input),
+        ))
     }.await;
-    let (first, second, first_acceptance, second_acceptance) = match prepared {
+    let (first, second, first_acceptance, second_acceptance, stop_fixture) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
             host.shutdown().await;
@@ -390,22 +409,48 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
                     format!("Second Agent reply while approval was pending: {error}")
                 })?;
                 assert!(other.contains(&second.handle));
-                host.answers
-                    .accept_local(
-                        host.owner.clone(),
-                        ConversationAnswerDraft {
+                use super::super::{background::fixture_call, bridge::Request};
+                let execution = host
+                    .store
+                    .local_execution_id(&host.owner, &agent.id)
+                    .await?;
+                for _ in 0..2 {
+                    let observed = fixture_call(
+                        &host,
+                        Request::Conversation {
                             agent_id: agent.id.clone(),
-                            conversation_id: receipt.conversation_id.clone(),
-                            request_id: format!("approval-{}", agent.handle),
-                            target,
-                            responder_token: responder,
-                            answer: ConversationAnswer::PermissionSelected {
-                                option_id: "approve-once".into(),
-                            },
+                            before: None,
+                            request_id: None,
                         },
-                        AcceptanceTime::System,
                     )
                     .await?;
+                    assert_eq!(
+                        observed["id"].as_str(),
+                        Some(receipt.conversation_id.as_str())
+                    );
+                    assert_eq!(
+                        observed["approvals"][0]["responderToken"].as_str(),
+                        Some(responder.as_str())
+                    );
+                    assert_eq!(
+                        host.store
+                            .local_execution_id(&host.owner, &agent.id)
+                            .await?,
+                        execution
+                    );
+                }
+                let answer = serde_json::from_value(serde_json::json!({
+                    "operation": "answer",
+                    "draft": {
+                        "agentId": agent.id,
+                        "conversationId": receipt.conversation_id,
+                        "requestId": format!("approval-{}", agent.handle),
+                        "snapshot": target.snapshot.as_str(),
+                        "responderToken": responder,
+                        "optionId": "approve-once",
+                    },
+                }))?;
+                assert!(fixture_call(&host, answer).await?.is_string());
             }
             let body = wait_reply(
                 &host,
@@ -449,7 +494,62 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
                 Err(chapchoo_persistence::StoreError::Conflict)
             ));
         }
-        assert_eq!(host.streams.active_streams(), 2);
+        if let Some((agent, input)) = stop_fixture {
+            use super::super::{background::fixture_call, bridge::Request};
+            let (snapshot, work) = tokio::time::timeout(Duration::from_secs(75), async {
+                loop {
+                    let view = fixture_call(
+                        &host,
+                        Request::Conversation {
+                            agent_id: agent.id.clone(),
+                            before: None,
+                            request_id: None,
+                        },
+                    )
+                    .await?;
+                    if let (Some(snapshot), Some(work)) =
+                        (view["snapshot"].as_str(), view["activeWorkId"].as_str())
+                    {
+                        break Ok::<_, DesktopError>((snapshot.to_owned(), work.to_owned()));
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await??;
+            let request = |work_id: &str, request_id: &str| {
+                serde_json::from_value(serde_json::json!({
+                    "operation": "stop",
+                    "draft": {
+                        "agentId": agent.id,
+                        "conversationId": input.conversation_id,
+                        "requestId": request_id,
+                        "snapshot": snapshot,
+                        "workId": work_id,
+                    }
+                }))
+            };
+            let execution = host
+                .store
+                .local_execution_id(&host.owner, &agent.id)
+                .await?;
+            assert!(
+                fixture_call(&host, request("stale-work-fixture", "stale-stop-fixture")?)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                fixture_call(&host, request(&work, "stop-native-fixture")?)
+                    .await?
+                    .is_null()
+            );
+            assert_eq!(
+                host.store
+                    .local_execution_id(&host.owner, &agent.id)
+                    .await?,
+                execution
+            );
+        }
+        assert_eq!(host.streams.active_streams(), 2 + usize::from(approvals));
         Ok::<_, chapchoo::AppError>(())
     }
     .await;

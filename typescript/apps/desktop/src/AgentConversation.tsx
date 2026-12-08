@@ -38,6 +38,8 @@ interface AgentConversationViewProps {
   delivery: InputStatus | null;
   sending: boolean;
   answering: string | null;
+  stopping: boolean;
+  stoppedWork: string | null;
   error: string | null;
   readError: string | null;
   hasOlder: boolean;
@@ -47,6 +49,7 @@ interface AgentConversationViewProps {
   send: (event: FormEvent) => void;
   retry: () => void;
   resume: () => void;
+  stop: () => void;
   answer: (approval: Approval, optionId: string) => void;
   loadOlder: () => void;
 }
@@ -71,6 +74,8 @@ function useAgentConversationContainer({
   const [delivery, setDelivery] = useState<InputStatus | null>(null);
   const [sending, setSending] = useState(false);
   const [answering, setAnswering] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [stoppedWork, setStoppedWork] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [hasOlder, setHasOlder] = useState(false);
@@ -78,6 +83,9 @@ function useAgentConversationContainer({
   const end = useRef<HTMLDivElement>(null);
   const cache = useRef(new Map<string, Message>());
   const pendingRef = useRef<Pending | null>(null);
+  const stopRequest = useRef<{ workId: string; requestId: string } | null>(
+    null,
+  );
   const active = useRef(true);
   const lastMessageId = messages.at(-1)?.id;
 
@@ -300,6 +308,44 @@ function useAgentConversationContainer({
       .finally(() => setAnswering(null));
   }
 
+  function stop(): void {
+    const workId = conversation?.activeWorkId;
+    const snapshot = conversation?.snapshot;
+    if (
+      !conversation ||
+      !workId ||
+      !snapshot ||
+      stopping ||
+      stoppedWork === workId
+    )
+      return;
+    const requestId =
+      stopRequest.current?.workId === workId
+        ? stopRequest.current.requestId
+        : crypto.randomUUID();
+    stopRequest.current = { workId, requestId };
+    setStopping(true);
+    setError(null);
+    void desktop
+      .stop({
+        agentId: agent.id,
+        conversationId: conversation.id,
+        snapshot,
+        workId,
+        requestId,
+      })
+      .then(() => {
+        if (active.current) setStoppedWork(workId);
+      })
+      .catch((failure: unknown) => {
+        if (failure === "stop_rejected") stopRequest.current = null;
+        if (active.current) setError(desktopError(failure));
+      })
+      .finally(() => {
+        if (active.current) setStopping(false);
+      });
+  }
+
   function loadOlder(): void {
     const first = messages[0];
     if (!first || olderBusy) return;
@@ -338,6 +384,8 @@ function useAgentConversationContainer({
     delivery,
     sending,
     answering,
+    stopping,
+    stoppedWork,
     error,
     readError,
     hasOlder,
@@ -347,6 +395,7 @@ function useAgentConversationContainer({
     send,
     retry,
     resume,
+    stop,
     answer,
     loadOlder,
   };
@@ -363,6 +412,8 @@ function AgentConversationView({
   delivery,
   sending,
   answering,
+  stopping,
+  stoppedWork,
   error,
   readError,
   hasOlder,
@@ -372,6 +423,7 @@ function AgentConversationView({
   send,
   retry,
   resume,
+  stop,
   answer,
   loadOlder,
 }: AgentConversationViewProps): ReactElement {
@@ -445,6 +497,20 @@ function AgentConversationView({
           <div ref={end} />
         </section>
         <form onSubmit={send} className={classes.composer}>
+          {conversation?.activeWorkId && (
+            <Group justify="flex-end">
+              <Button
+                type="button"
+                size="sm"
+                variant="light"
+                loading={stopping}
+                disabled={stoppedWork === conversation.activeWorkId}
+                onClick={stop}
+              >
+                Stop
+              </Button>
+            </Group>
+          )}
           {(pending || conversation?.activity === "running") &&
             delivery?.delivery !== "failed" &&
             !delivery?.needsExecution && (

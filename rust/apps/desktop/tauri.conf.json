@@ -33,7 +33,10 @@
     ],
     "macOS": {
       "minimumSystemVersion": "14.0",
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "files": {
+        "Library/LaunchAgents/io.chapchoo.desktop.runtime.plist": "LaunchAgent.plist"
+      }
     }
   }
 }

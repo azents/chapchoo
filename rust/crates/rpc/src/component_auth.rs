@@ -505,12 +505,13 @@ impl wire::connector_authentication_server::ConnectorAuthentication
             .verify_connector_source(&connector)
             .await
             .map_err(status)?;
-        if identity.local_agent_id.is_some() {
+        if let Some(bound_agent) = &identity.local_agent_id {
             use wire::connector_command::Operation;
             let agent = match command.operation.as_ref() {
                 Some(Operation::Setup(setup)) => &setup.agent_id,
                 Some(Operation::Input(input)) => &input.agent_id,
                 Some(Operation::Answer(answer)) => &answer.agent_id,
+                Some(Operation::Stop(_)) => bound_agent,
                 _ => return Err(Status::permission_denied("Local command requires an Agent")),
             };
             self.context
@@ -523,6 +524,18 @@ impl wire::connector_authentication_server::ConnectorAuthentication
                 )
                 .await
                 .map_err(status)?;
+            if let Some(Operation::Stop(stop)) = command.operation {
+                self.context
+                    .service
+                    .verify_connector_stop(
+                        &connector,
+                        &stop.conversation_id,
+                        &stop.operation_id,
+                        &crate::conversations::work(stop.target)?,
+                    )
+                    .await
+                    .map_err(status)?;
+            }
             return Ok(Response::new(()));
         }
         let snapshot = self

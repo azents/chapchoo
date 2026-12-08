@@ -2,13 +2,30 @@ use super::{input_work::InputWork, *};
 use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
     AcceptConversationStop, ConversationStopAdmission, ConversationStopReceipt,
-    ConversationWorkTarget,
+    ConversationWorkTarget, LocalOwner, OwnerAdmission,
 };
 use std::{future::Future, pin::Pin, sync::Arc};
 pub struct AcceptedConversationStop {
-    pub actor: SecretDigest,
+    actor: StopActor,
     pub agent_id: String,
     pub receipt: ConversationStopReceipt,
+}
+impl AcceptedConversationStop {
+    pub fn admission(&self) -> OwnerAdmission<'_> {
+        self.actor.admission()
+    }
+}
+enum StopActor {
+    Session(SecretDigest),
+    Local(LocalOwner),
+}
+impl StopActor {
+    fn admission(&self) -> OwnerAdmission<'_> {
+        match self {
+            Self::Session(actor) => actor.into(),
+            Self::Local(owner) => owner.into(),
+        }
+    }
 }
 pub type ConversationStopFuture =
     Pin<Box<dyn Future<Output = Result<(), ServiceError>> + Send + 'static>>;
@@ -51,6 +68,44 @@ impl ConversationStopService {
         target: ConversationWorkTarget,
         clock: crate::AcceptanceTime,
     ) -> Result<ConversationStopReceipt, ServiceError> {
+        self.accept_for(
+            StopActor::Session(actor),
+            agent_id,
+            conversation_id,
+            request_id,
+            target,
+            clock,
+        )
+        .await
+    }
+    pub async fn accept_local(
+        &self,
+        owner: LocalOwner,
+        agent_id: String,
+        conversation_id: String,
+        request_id: String,
+        target: ConversationWorkTarget,
+        clock: crate::AcceptanceTime,
+    ) -> Result<ConversationStopReceipt, ServiceError> {
+        self.accept_for(
+            StopActor::Local(owner),
+            agent_id,
+            conversation_id,
+            request_id,
+            target,
+            clock,
+        )
+        .await
+    }
+    async fn accept_for(
+        &self,
+        actor: StopActor,
+        agent_id: String,
+        conversation_id: String,
+        request_id: String,
+        target: ConversationWorkTarget,
+        clock: crate::AcceptanceTime,
+    ) -> Result<ConversationStopReceipt, ServiceError> {
         let store = self.store.clone();
         let processor = self.processor.clone();
         self.work
@@ -58,7 +113,7 @@ impl ConversationStopService {
                 let result: Result<ConversationStopAdmission, ServiceError> = async {
                     Ok(store
                         .accept_conversation_stop(
-                            &actor,
+                            actor.admission(),
                             &AcceptConversationStop {
                                 agent_id: &agent_id,
                                 conversation_id: &conversation_id,
