@@ -309,7 +309,13 @@ test("keeps the sidebar and content below the native window controls", async ({
     expect(layout.navigationTop).toBeGreaterThanOrEqual(layout.dragBottom);
     expect(layout.contentTop).toBe(layout.dragBottom);
 
-    await page.getByRole("button", { name: "Hide sidebar" }).click();
+    const hideSidebar = page.getByRole("button", { name: "Hide sidebar" });
+    const toggleCenter = await hideSidebar.evaluate((button) => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.top + bounds.height / 2;
+    });
+    expect(toggleCenter).toBe(16);
+    await hideSidebar.click();
     const showSidebar = page.getByRole("button", { name: "Show sidebar" });
     await expect(showSidebar).toHaveAttribute("aria-expanded", "false");
     await expect
