@@ -540,19 +540,10 @@ async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult 
     assert_eq!(host.streams.active_streams(), 0);
     for agent in agents_to_retire {
         assert!(!host.has_execution(&agent).await);
-        if let Some(execution) = host.store.local_execution_id(&host.owner, &agent).await? {
-            assert!(matches!(
-                recover_execution(
-                    &host.store,
-                    &host.owner,
-                    &agent,
-                    &execution,
-                    host.boot.as_deref()
-                )
-                .await,
-                Err(DesktopError::Retirement)
-            ));
-        }
+        assert_eq!(
+            host.store.local_execution_id(&host.owner, &agent).await?,
+            None
+        );
     }
     Ok(())
 }

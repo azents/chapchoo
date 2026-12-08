@@ -281,35 +281,47 @@ test("keeps the sidebar and content below the native window controls", async ({
 }) => {
   await installFixture(page, []);
   await page.goto("/");
+  const shell = page.locator("[data-sidebar-open]");
+  await expect(shell).toHaveCSS("transition-property", "grid-template-columns");
   for (const width of [1120, 640]) {
     await page.setViewportSize({ width, height: 736 });
     const dragRegion = page.locator("[data-tauri-drag-region]");
     const layout = await dragRegion.evaluate((element) => {
       const drag = element.getBoundingClientRect();
-      const sidebar = document.querySelector("aside")?.getBoundingClientRect();
+      const sidebar = document.querySelector("aside");
+      const sidebarBounds = sidebar?.getBoundingClientRect();
       return {
         dragStart: drag.left,
         dragBottom: drag.bottom,
-        sidebarLeft: sidebar?.left,
-        sidebarTop: sidebar?.top,
+        sidebarLeft: sidebarBounds?.left,
+        sidebarTop: sidebarBounds?.top,
+        dividerTop: sidebar && getComputedStyle(sidebar, "::after").top,
+        navigationTop: sidebar?.querySelector("nav")?.getBoundingClientRect()
+          .top,
         contentTop: document.querySelector("main")?.getBoundingClientRect().top,
       };
     });
     expect(layout.dragStart).toBeGreaterThanOrEqual(88);
     expect(layout.dragBottom).toBeGreaterThanOrEqual(48);
     expect(layout.sidebarLeft).toBe(0);
-    expect(layout.sidebarTop).toBe(layout.dragBottom);
+    expect(layout.sidebarTop).toBe(0);
+    expect(layout.dividerTop).toBe("0px");
+    expect(layout.navigationTop).toBeGreaterThanOrEqual(layout.dragBottom);
     expect(layout.contentTop).toBe(layout.dragBottom);
 
     await page.getByRole("button", { name: "Hide sidebar" }).click();
     const showSidebar = page.getByRole("button", { name: "Show sidebar" });
     await expect(showSidebar).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("aside")).toBeHidden();
-    expect(
-      await page
-        .locator("main")
-        .evaluate((main) => main.getBoundingClientRect().left),
-    ).toBe(0);
+    await expect
+      .poll(() =>
+        page
+          .locator("main")
+          .evaluate((main) => main.getBoundingClientRect().left),
+      )
+      .toBe(0);
+    await expect(
+      page.getByRole("navigation", { name: "Agents on this Mac" }),
+    ).toHaveCount(0);
 
     await showSidebar.click();
     await expect(
@@ -319,6 +331,8 @@ test("keeps the sidebar and content below the native window controls", async ({
       page.getByRole("navigation", { name: "Agents on this Mac" }),
     ).toBeVisible();
   }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(shell).toHaveCSS("transition-property", "none");
 });
 
 test("opens This Mac and saves an Agent only after connecting Codex", async ({

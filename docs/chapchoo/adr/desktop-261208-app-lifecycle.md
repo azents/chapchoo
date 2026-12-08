@@ -29,3 +29,13 @@ the app exits. The [exact work Stop decision](standalone-261208-background-runti
 continues to govern the per-Agent Stop action.
 
 Authority: REQ-1, REQ-2.
+
+## ADR-D3. Confirm the exit of Codex App Server
+
+The macOS execution owner watches its exact App Server process before releasing
+it to run. Give Codex time to handle its native interruption and closed input,
+then signal that identified process if it remains active. Use the kernel exit
+event to confirm retirement. Codex keeps its own policy for commands and any
+background work they start.
+
+Authority: REQ-2.

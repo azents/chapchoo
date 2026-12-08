@@ -2,6 +2,7 @@
 title: "Standalone Application Lifecycle Requirements"
 created: 2026-12-08
 updated: 2026-12-08
+implemented: 2026-12-08
 tags: [standalone, macos, lifecycle]
 document_role: primary
 document_type: requirements
@@ -29,7 +30,9 @@ available on the next launch.
 
 ### REQ-2. Stop native work on application exit
 
-- Quit stops accepting new work and retires the app's active Codex executions.
+- Quit stops accepting new work and closes the active Codex App Server processes.
+- A tool may leave background work, such as a development server, running under
+  the harness's own rules. Its lifetime does not prevent restarting the Agent.
 - The next launch shows saved conversations. If execution retirement cannot be
   confirmed, the existing recovery rule applies.
 
@@ -41,4 +44,5 @@ available on the next launch.
 ## Confirmation
 
 The requester confirmed the distinction between window close and app Quit,
-and removed the requirement for LaunchAgent ownership on 2026-12-08.
+removed the requirement for LaunchAgent ownership, and confirmed that Quit
+targets Codex App Server on 2026-12-08.

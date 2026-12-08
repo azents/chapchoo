@@ -191,46 +191,58 @@ function AppView({
           <aside
             id="desktop-sidebar"
             className={classes.sidebar}
-            hidden={!sidebarOpen}
+            inert={!sidebarOpen}
+            aria-hidden={!sidebarOpen}
           >
-            <Group gap={8} className={classes.workspace}>
-              <NavigationIcon name="personal" />
-              <Text fw={650}>This Mac</Text>
-            </Group>
-            <nav aria-label="Agents on this Mac" className={classes.navigation}>
+            <div className={classes.sidebarContents}>
+              <Group gap={8} className={classes.workspace}>
+                <NavigationIcon name="personal" />
+                <Text fw={650}>This Mac</Text>
+              </Group>
+              <nav
+                aria-label="Agents on this Mac"
+                className={classes.navigation}
+              >
+                <UnstyledButton
+                  className={classes.navItem}
+                  data-selected={selection.kind === "agents"}
+                  aria-current={
+                    selection.kind === "agents" ? "page" : undefined
+                  }
+                  onClick={() => select({ kind: "agents" })}
+                >
+                  <NavigationIcon name="agents" /> All Agents
+                </UnstyledButton>
+                {agents?.map((agent) => (
+                  <UnstyledButton
+                    key={agent.id}
+                    className={classes.navItem}
+                    data-selected={selected?.id === agent.id}
+                    aria-current={
+                      selected?.id === agent.id ? "page" : undefined
+                    }
+                    onClick={() => select({ kind: "agent", id: agent.id })}
+                  >
+                    <CharacterArtwork
+                      assetKey={agent.imageAssetKey}
+                      className={classes.thumbnail}
+                    />
+                    <span className={classes.clip}>{agent.name}</span>
+                  </UnstyledButton>
+                ))}
+              </nav>
               <UnstyledButton
                 className={classes.navItem}
-                data-selected={selection.kind === "agents"}
-                aria-current={selection.kind === "agents" ? "page" : undefined}
-                onClick={() => select({ kind: "agents" })}
+                data-selected={selection.kind === "settings"}
+                aria-current={
+                  selection.kind === "settings" ? "page" : undefined
+                }
+                disabled={agents === null}
+                onClick={() => select({ kind: "settings" })}
               >
-                <NavigationIcon name="agents" /> All Agents
+                Settings
               </UnstyledButton>
-              {agents?.map((agent) => (
-                <UnstyledButton
-                  key={agent.id}
-                  className={classes.navItem}
-                  data-selected={selected?.id === agent.id}
-                  aria-current={selected?.id === agent.id ? "page" : undefined}
-                  onClick={() => select({ kind: "agent", id: agent.id })}
-                >
-                  <CharacterArtwork
-                    assetKey={agent.imageAssetKey}
-                    className={classes.thumbnail}
-                  />
-                  <span className={classes.clip}>{agent.name}</span>
-                </UnstyledButton>
-              ))}
-            </nav>
-            <UnstyledButton
-              className={classes.navItem}
-              data-selected={selection.kind === "settings"}
-              aria-current={selection.kind === "settings" ? "page" : undefined}
-              disabled={agents === null}
-              onClick={() => select({ kind: "settings" })}
-            >
-              Settings
-            </UnstyledButton>
+            </div>
           </aside>
           <main className={classes.main}>
             {agents === null ? (
