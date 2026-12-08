@@ -14,10 +14,7 @@ use crate::{
     entity_id::{EntityId, EntityKind, IdentitySql},
     store::{Dialect, operation},
 };
-use chapchoo_crypto::{
-    BearerSecret, ExternalSecretContext, ExternalSecretKind, ExternalSecretOwner, SecretDigest,
-    payload_fingerprint,
-};
+use chapchoo_crypto::{BearerSecret, SecretDigest, payload_fingerprint};
 use diesel::{
     OptionalExtension,
     sql_types::{BigInt, Binary, Bool, Nullable, Text},
@@ -122,14 +119,6 @@ struct LocalExecution {
     computer_id: EntityId,
     #[diesel(sql_type=Nullable<IdentitySql>)]
     execution_id: Option<EntityId>,
-}
-
-#[derive(diesel::QueryableByName)]
-struct LocalBootProof {
-    #[diesel(sql_type = Nullable<Text>)]
-    boot_identity: Option<String>,
-    #[diesel(sql_type = Nullable<Binary>)]
-    boot_signature: Option<Vec<u8>>,
 }
 
 enum ConnectorCheck<'a> {
@@ -935,18 +924,6 @@ impl Store {
         draft: &ConnectorSessionDraft,
         now: i64,
     ) -> Result<ConnectorSessionResult, StoreError> {
-        self.reserve_local_execution_for_boot(owner, agent_id, draft, None, now)
-            .await
-    }
-
-    pub async fn reserve_local_execution_for_boot(
-        &self,
-        owner: &LocalOwner,
-        agent_id: &str,
-        draft: &ConnectorSessionDraft,
-        boot: Option<&str>,
-        now: i64,
-    ) -> Result<ConnectorSessionResult, StoreError> {
         if !valid_id(&draft.request_id) {
             return Err(StoreError::InvalidInput);
         }
@@ -987,16 +964,12 @@ impl Store {
                 .bind::<BigInt, _>(now)
                 .execute(connection)
                 .await?;
-                let execution_id = execution.to_dto(EntityKind::Execution);
-                let signature = boot.map(|boot| self.local_execution_boot_signature(agent_id, &execution_id, boot)).transpose()?;
                 diesel::sql_query(
-                    "INSERT INTO local_agent_executions(agent_id,computer_id,execution_id,boot_identity,boot_signature) VALUES(?,?,?,?,?)",
+                    "INSERT INTO local_agent_executions(agent_id,computer_id,execution_id) VALUES(?,?,?)",
                 )
                 .bind::<IdentitySql, _>(agent)
                 .bind::<IdentitySql, _>(target.computer_id)
                 .bind::<IdentitySql, _>(execution)
-                .bind::<Nullable<Text>, _>(boot)
-                .bind::<Nullable<Binary>, _>(signature.as_ref().map(|value| value.as_bytes().as_slice()))
                 .execute(connection)
                 .await?;
                 execution
@@ -1005,72 +978,7 @@ impl Store {
         }).await
     }
 
-    pub async fn previous_local_execution_boot(
-        &self,
-        owner: &LocalOwner,
-        agent_id: &str,
-        execution_id: &str,
-        boot: &str,
-    ) -> Result<bool, StoreError> {
-        let owner_id = self.local_owner_identity(owner)?;
-        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
-        let execution = EntityId::from_dto(EntityKind::Execution, execution_id)?;
-        let mut lease = self
-            .local_pool(owner)?
-            .get()
-            .await
-            .map_err(StoreError::pool)?;
-        let record = diesel::sql_query(
-            "SELECT l.boot_identity,l.boot_signature FROM local_agent_executions l
-             JOIN agents a ON a.id=l.agent_id AND a.computer_id=l.computer_id
-             JOIN standalone_installations i ON i.user_id=a.owner_user_id AND i.computer_id=a.computer_id
-             WHERE l.agent_id=? AND l.execution_id=? AND i.user_id=?",
-        )
-        .bind::<IdentitySql, _>(agent)
-        .bind::<IdentitySql, _>(execution)
-        .bind::<IdentitySql, _>(owner_id)
-        .get_result::<LocalBootProof>(&mut *lease)
-        .await
-        .optional()?;
-        let Some(LocalBootProof {
-            boot_identity: Some(previous),
-            boot_signature: Some(signature),
-        }) = record
-        else {
-            return Ok(false);
-        };
-        let signature = SecretDigest::from_bytes(
-            signature
-                .as_slice()
-                .try_into()
-                .map_err(|_| StoreError::Integrity)?,
-        );
-        Ok(previous != boot
-            && self
-                .local_execution_boot_signature(agent_id, execution_id, &previous)?
-                .matches_digest(&signature))
-    }
-
-    fn local_execution_boot_signature(
-        &self,
-        agent: &str,
-        execution: &str,
-        boot: &str,
-    ) -> Result<SecretDigest, StoreError> {
-        let binding = format!("desktop-execution-{execution}");
-        let context = ExternalSecretContext::new(
-            ExternalSecretOwner::Installation,
-            &binding,
-            ExternalSecretKind::InstallationSettings,
-        )?;
-        Ok(self.cipher.external_request_fingerprint(
-            &context,
-            "desktop-process-scope-boot",
-            &[agent.as_bytes(), boot.as_bytes()],
-        )?)
-    }
-
-    /// Get the exact binding for the app's native retirement pass.
+    /// Get the current Connector binding for the local Agent.
     pub async fn local_execution_id(
         &self,
         owner: &LocalOwner,
@@ -1097,8 +1005,8 @@ impl Store {
         .map(|row| row.id.to_dto(EntityKind::Execution)))
     }
 
-    /// Called by the installation owner after the physical execution is proven retired.
-    pub async fn complete_local_execution_retirement(
+    /// Release the exact binding and revoke its Connector authority.
+    pub async fn release_local_execution(
         &self,
         owner: &LocalOwner,
         agent_id: &str,

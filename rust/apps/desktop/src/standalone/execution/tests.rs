@@ -234,6 +234,50 @@ async fn two_desktop_connectors_have_separate_routes_and_reopen_the_same_workspa
 }
 
 #[tokio::test]
+async fn reopening_releases_an_unfinished_connector_binding() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("app-data");
+    let host = Host::open_installation(installation(&root).await?).await?;
+    let agent = agent(&host, "reopen-fixture").await?;
+    let previous = host
+        .store
+        .reserve_local_execution(
+            &host.owner,
+            &agent.id,
+            &ConnectorSessionDraft {
+                request_id: request_id()?,
+                initial_key: BearerSecret::generate()?,
+            },
+            now()?,
+        )
+        .await?;
+    host.shutdown().await;
+    drop(host);
+
+    let reopened = Host::open_installation(installation(&root).await?).await?;
+    let outcome = async {
+        assert_eq!(
+            reopened
+                .store
+                .local_execution_id(&reopened.owner, &agent.id)
+                .await?,
+            None
+        );
+        reopened.prepare_open_conversation(&agent.id).await?;
+        let current = reopened
+            .store
+            .local_execution_id(&reopened.owner, &agent.id)
+            .await?
+            .ok_or("Missing replacement Connector binding")?;
+        assert_ne!(current, previous.execution_id);
+        Ok::<_, chapchoo::AppError>(())
+    }
+    .await;
+    reopened.shutdown().await;
+    outcome
+}
+
+#[tokio::test]
 #[ignore = "requires a compatible Codex and a disposable Responses fixture on loopback"]
 async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult {
     use super::super::chat::{self, actions, inputs, records, settings};

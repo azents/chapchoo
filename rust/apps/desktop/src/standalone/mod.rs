@@ -3,7 +3,6 @@ mod commands;
 mod execution;
 mod installation;
 mod invoke;
-mod retirement;
 
 use chapchoo_persistence::{LocalOwner, Store, StoreError};
 use chapchoo_service::{AcceptanceTime, ServiceError};
@@ -29,8 +28,6 @@ enum DesktopError {
     Storage,
     #[error("The Agent workspace could not be prepared. Retry the same save.")]
     Workspace,
-    #[error("The previous Codex process could not be confirmed stopped.")]
-    Retirement,
     #[error("Codex could not start. Check the selected runtime in Settings.")]
     Runtime,
     #[error("Install Codex, then retry or select Chapchoo-managed Codex.")]

@@ -13,7 +13,6 @@ export function chatRequestError(failure: unknown): RequestError {
     case "attachment_count":
       return "rejected";
     case "runtime":
-    case "retirement":
     case "keychain":
       return "server";
     default:
