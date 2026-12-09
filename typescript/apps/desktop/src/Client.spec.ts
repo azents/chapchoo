@@ -156,7 +156,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
             Uint8Array.from(payload),
           );
           expect(request.scope?.agentId).toBe(agentId);
-          const reset = request.scope?.conversationId !== conversationId;
+          const reset = request.expectedConversationId !== conversationId;
           const order =
             message?.requestId === "previous" || account === "first" ? 1n : 2n;
           const region = Chat.MessageRegion.create({

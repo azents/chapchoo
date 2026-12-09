@@ -79,7 +79,8 @@ export async function readConversationMessages(
 ): Promise<ConversationMessageRegion> {
   const { agentId, expectedConversationId, window } = input;
   const { page, texts } = await completeMessagePage(api, {
-    scope: { agentId, conversationId: expectedConversationId ?? "" },
+    scope: { agentId, conversationId: "" },
+    expectedConversationId: expectedConversationId ?? undefined,
     limit: 25,
     before: window.type === "before" ? window.order : undefined,
     after:

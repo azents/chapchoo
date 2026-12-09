@@ -139,6 +139,7 @@ async function installFixture(
               scope?: {
                 agentId?: string;
                 conversationId?: string;
+                expectedConversationId?: string;
                 source?: { agentId: string };
               };
               conversationId?: string;
@@ -306,7 +307,7 @@ async function installFixture(
                     conversationId: conversationId ?? null,
                     reset: Boolean(
                       conversationId &&
-                      args.scope?.conversationId !== conversationId,
+                      args.scope?.expectedConversationId !== conversationId,
                     ),
                     through:
                       args.window?.through ??

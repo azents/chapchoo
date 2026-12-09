@@ -105,6 +105,8 @@ A message-page request authenticates the owner and scopes the Team, Agent,
 current product conversation and receipt window on the server. It sends
 the authorized region before complete message bodies. A stale conversation
 or a receipt frontier beyond the current head resets to the latest window.
+An explicit conversation scope must match the current conversation of the
+authorized Agent. Only a previous-observation hint can cause a reset.
 Desktop Client can restore an encrypted recent message page during this read
 only after the server confirms the stored conversation and head receipt.
 Account, installation and workspace boundaries bind retained data. Session

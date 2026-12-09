@@ -136,13 +136,16 @@ pub(crate) async fn desktop_client_message_page(
     let ticket = cache.ticket();
     request.cached_head = None;
     let result = async {
-        let owner = request.scope.as_mut().ok_or(Error::InvalidInput)?;
+        let owner = request.scope.as_ref().ok_or(Error::InvalidInput)?;
         let (channel, credential) = state
             .channel_for(&scope.account, &scope.client_api_url)
             .await?;
         request.team_id = Some(scope.workspace_id);
         let expires_at = credential.expires_at.saturating_mul(1000);
-        let restore = if owner.conversation_id.is_empty() && request.window.is_none() {
+        let restore = if owner.conversation_id.is_empty()
+            && request.expected_conversation_id.is_none()
+            && request.window.is_none()
+        {
             let cache = cache.clone();
             let key = key.clone();
             let stored = tokio::task::spawn_blocking(move || cache.lookup(ticket, &key))
@@ -152,7 +155,7 @@ pub(crate) async fn desktop_client_message_page(
             if let Some(region) = stored.as_ref().and_then(CachedPage::region)
                 && let (Some(id), Some(head)) = (&region.conversation_id, region.messages.last())
             {
-                owner.conversation_id.clone_from(id);
+                request.expected_conversation_id = Some(id.clone());
                 request.cached_head = Some(chat::MessageCacheHead {
                     order: head.receipt_order,
                     receipt_id: head.id.clone(),

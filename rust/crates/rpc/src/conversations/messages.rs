@@ -79,8 +79,14 @@ pub(super) async fn page(
             CurrentMessagePageRequest {
                 agent_id: &input.agent_id,
                 team_id: request.team_id.as_deref(),
-                expected_conversation_id: (!input.conversation_id.is_empty())
+                exact_conversation_id: (!input.conversation_id.is_empty())
                     .then_some(input.conversation_id.as_str()),
+                expected_conversation_id: request.expected_conversation_id.as_deref().or_else(
+                    || {
+                        (!input.conversation_id.is_empty())
+                            .then_some(input.conversation_id.as_str())
+                    },
+                ),
                 cached_head: request
                     .cached_head
                     .as_ref()

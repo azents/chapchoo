@@ -312,13 +312,17 @@ export interface MessageCacheHead {
 }
 
 export interface OwnerMessagesRequest {
-  /** conversation_id is the last observed product conversation. Empty is unknown. */
+  /** A non-empty conversation_id requires the exact current conversation of this Agent. */
   scope: MessageScope | undefined;
   before?: bigint | undefined;
   after?: MessageAfter | undefined;
   limit: number;
   teamId?: string | undefined;
-  cachedHead: MessageCacheHead | undefined;
+  cachedHead:
+    | MessageCacheHead
+    | undefined;
+  /** A previous observation can become stale. The server may reset its window. */
+  expectedConversationId?: string | undefined;
 }
 
 export interface MessageMetadata {
@@ -2885,7 +2889,15 @@ export const MessageCacheHead: MessageFns<MessageCacheHead> = {
 };
 
 function createBaseOwnerMessagesRequest(): OwnerMessagesRequest {
-  return { scope: undefined, before: undefined, after: undefined, limit: 0, teamId: undefined, cachedHead: undefined };
+  return {
+    scope: undefined,
+    before: undefined,
+    after: undefined,
+    limit: 0,
+    teamId: undefined,
+    cachedHead: undefined,
+    expectedConversationId: undefined,
+  };
 }
 
 export const OwnerMessagesRequest: MessageFns<OwnerMessagesRequest> = {
@@ -2910,6 +2922,9 @@ export const OwnerMessagesRequest: MessageFns<OwnerMessagesRequest> = {
     }
     if (message.cachedHead !== undefined) {
       MessageCacheHead.encode(message.cachedHead, writer.uint32(50).fork()).join();
+    }
+    if (message.expectedConversationId !== undefined) {
+      writer.uint32(58).string(message.expectedConversationId);
     }
     return writer;
   },
@@ -2975,6 +2990,14 @@ export const OwnerMessagesRequest: MessageFns<OwnerMessagesRequest> = {
             message.cachedHead = MessageCacheHead.decode(reader, reader.uint32());
             continue;
           }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.expectedConversationId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3004,6 +3027,7 @@ export const OwnerMessagesRequest: MessageFns<OwnerMessagesRequest> = {
     message.cachedHead = (object.cachedHead !== undefined && object.cachedHead !== null)
       ? MessageCacheHead.fromPartial(object.cachedHead)
       : undefined;
+    message.expectedConversationId = object.expectedConversationId ?? undefined;
     return message;
   },
 };

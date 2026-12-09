@@ -84,6 +84,14 @@ impl MessageScope {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct MessagePageScope {
+    agent_id: String,
+    conversation_id: String,
+    expected_conversation_id: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Attachment {
@@ -205,7 +213,7 @@ pub(super) enum MessagePageEvent {
 
 pub(super) async fn chat_messages(
     host: &Host,
-    scope: MessageScope,
+    scope: MessagePageScope,
     window: MessageWindow,
     events: tauri::ipc::Channel<MessagePageEvent>,
 ) -> DesktopResult<()> {
@@ -218,8 +226,11 @@ pub(super) async fn chat_messages(
             CurrentMessagePageRequest {
                 agent_id: &scope.agent_id,
                 team_id: None,
-                expected_conversation_id: (!scope.conversation_id.is_empty())
+                exact_conversation_id: (!scope.conversation_id.is_empty())
                     .then_some(scope.conversation_id.as_str()),
+                expected_conversation_id: scope.expected_conversation_id.as_deref().or_else(|| {
+                    (!scope.conversation_id.is_empty()).then_some(scope.conversation_id.as_str())
+                }),
                 cached_head: None,
                 window: window.into(),
                 limit: 25,

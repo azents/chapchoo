@@ -195,7 +195,11 @@ async function readNativeMessages(
       );
     };
     void invoke("chat_messages", {
-      scope: { agentId, conversationId: expectedConversationId ?? "" },
+      scope: {
+        agentId,
+        conversationId: "",
+        expectedConversationId: expectedConversationId ?? undefined,
+      },
       window: messageWindow(range),
       events,
     }).then(() => {

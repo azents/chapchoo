@@ -30,7 +30,7 @@ function fixture(items, through, text = new Map()) {
           messages: items,
           through,
           conversationId,
-          reset: conversationId !== input.scope.conversationId,
+          reset: conversationId !== input.expectedConversationId,
         },
       });
       for (const { id } of items) {
@@ -157,7 +157,8 @@ test("a selected conversation change resets the requested window, not the messag
   });
   assert.equal(result.window.type, "latest");
   assert.equal(reads[0].before, 100n);
-  assert.equal(reads[0].scope.conversationId, "old");
+  assert.equal(reads[0].scope.conversationId, "");
+  assert.equal(reads[0].expectedConversationId, "old");
   assert.equal(result.messages[0].id, "new");
 });
 

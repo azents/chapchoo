@@ -78,6 +78,7 @@ pub struct CurrentMessagePageRequest<'a> {
     pub agent_id: &'a str,
     pub team_id: Option<&'a str>,
     pub expected_conversation_id: Option<&'a str>,
+    pub exact_conversation_id: Option<&'a str>,
     pub cached_head: Option<(i64, &'a str)>,
     pub window: ConversationMessageWindow,
     pub limit: i64,
@@ -434,6 +435,7 @@ impl Store {
                     agent_id: scope.agent_id,
                     team_id: None,
                     expected_conversation_id: Some(scope.conversation_id),
+                    exact_conversation_id: None,
                     cached_head: None,
                     window,
                     limit,
@@ -497,6 +499,11 @@ impl Store {
                 }
                 Some(conversation)
             };
+            if let Some(exact) = request.exact_conversation_id
+                && Some(EntityId::from_dto(EntityKind::Conversation, exact)?) != conversation
+            {
+                return Err(StoreError::NotFound);
+            }
             let Some(conversation) = conversation else {
                 return Ok(CurrentMessagePage {
                     conversation_id: None,

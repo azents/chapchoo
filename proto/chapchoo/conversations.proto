@@ -106,13 +106,15 @@ message MessageScope { string agent_id = 1; string conversation_id = 2; }
 message MessageAfter { int64 order = 1; optional int64 through = 2; }
 message MessageCacheHead { int64 order = 1; string receipt_id = 2; }
 message OwnerMessagesRequest {
-  // conversation_id is the last observed product conversation. Empty is unknown.
+  // A non-empty conversation_id requires the exact current conversation of this Agent.
   MessageScope scope = 1;
   // Absent window selects the latest page. `after` freezes its first head for catch-up.
   oneof window { int64 before = 2; MessageAfter after = 3; }
   uint32 limit = 4;
   optional string team_id = 5;
   MessageCacheHead cached_head = 6;
+  // A previous observation can become stale. The server may reset its window.
+  optional string expected_conversation_id = 7;
 }
 enum MessageRole {
   MESSAGE_ROLE_UNSPECIFIED = 0;
