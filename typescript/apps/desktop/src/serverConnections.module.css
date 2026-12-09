@@ -18,12 +18,9 @@
 }
 
 .railItem {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  place-items: center;
   flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: var(--mantine-spacing-xs);
   min-height: calc(2.75rem * var(--mantine-scale));
   padding-block: var(--mantine-spacing-xs);
   color: var(--chapchoo-color-secondary);
@@ -59,16 +56,6 @@
   border-radius: 50%;
   background: var(--chapchoo-color-warning);
   content: "";
-}
-
-.railLabel {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--mantine-font-size-xs);
-  font-weight: 500;
-  line-height: 1.5;
 }
 
 .railDivider {

@@ -12,7 +12,7 @@
   --desktop-control-center: 22px;
   --desktop-toggle-size: 28px;
   --desktop-content-inset: var(--mantine-spacing-xl);
-  --desktop-server-rail-width: calc(4.75rem * var(--mantine-scale));
+  --desktop-server-rail-width: calc(3.75rem * var(--mantine-scale));
   --desktop-sidebar-transition: 180ms ease-in-out;
   display: grid;
   grid-template-columns: var(--desktop-server-rail-width) var(--desktop-sidebar-width) minmax(0, 1fr);

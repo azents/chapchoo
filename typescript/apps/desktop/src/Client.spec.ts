@@ -282,9 +282,20 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       name: "Fixture Server · second@example.invalid",
     });
     await expect(secondAccount.getByText("FS", { exact: true })).toBeVisible();
-    await expect(
-      secondAccount.getByText("second", { exact: true }),
-    ).toBeVisible();
+    await secondAccount.hover();
+    await expect(page.getByRole("tooltip")).toHaveText(
+      "Fixture Server · second@example.invalid",
+    );
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole("tooltip")).toBeHidden();
+    await rail
+      .getByRole("button", { name: "Fixture Server · first@example.invalid" })
+      .focus();
+    await page.keyboard.press("Tab");
+    await expect(secondAccount).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveText(
+      "Fixture Server · second@example.invalid",
+    );
     await secondAccount.click();
     await expect(secondAccount).toHaveAttribute("aria-current", "true");
     await page.getByRole("button", { name: "Show sidebar" }).click();
