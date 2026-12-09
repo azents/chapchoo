@@ -9,6 +9,7 @@ import type { CanaryState, CanaryVolumeState } from "./canaryCleanup.js";
 import type { DockerFixtureConfig } from "./config/index.js";
 import {
   cleanupContainerInspection,
+  confirmNativeExecExit,
   nativeReadinessStatus,
   publicationStageEvidence,
   runningSuccessor,
@@ -354,14 +355,12 @@ export class DockerFixture {
       clearTimeout(timer);
       stream.destroy();
     }
-    const result = await native(() => execution.inspect());
-    if (
-      result.Running ||
-      result.ExitCode !== 0 ||
-      result.ContainerID !== target.container
-    ) {
-      throw new Error("Non-root saved marker operation failed");
-    }
+    const signal = AbortSignal.timeout(10_000);
+    await confirmNativeExecExit(
+      target.container,
+      () => native(() => execution.inspect({ abortSignal: signal })),
+      signal,
+    );
     return output.trim();
   }
   /** Hold only the deterministic conversation fixture, not a production effect. */

@@ -2,11 +2,56 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   cleanupContainerInspection,
+  confirmNativeExecExit,
   nativeReadinessStatus,
   publicationStageEvidence,
   runningSuccessor,
 } from "./dockerObservation.ts";
 import type { NativeComputer, NativeObservation } from "./dockerObservation.ts";
+
+void test("marker completion waits for the daemon to report that the exec exited", async () => {
+  const states = [
+    { ContainerID: "fixture", Running: true, ExitCode: null },
+    { ContainerID: "fixture", Running: false, ExitCode: 0 },
+  ];
+  await confirmNativeExecExit(
+    "fixture",
+    () => {
+      const state = states.shift();
+      assert.ok(state, "reads only until the exit is observed");
+      return Promise.resolve(state);
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(states, []);
+});
+
+void test("marker completion rejects a different container or a nonzero exit immediately", async () => {
+  for (const { observation, error } of [
+    {
+      observation: { ContainerID: "foreign", Running: true, ExitCode: null },
+      error: /different container/,
+    },
+    {
+      observation: { ContainerID: "fixture", Running: false, ExitCode: 1 },
+      error: /exit=1/,
+    },
+  ]) {
+    let reads = 0;
+    await assert.rejects(
+      confirmNativeExecExit(
+        "fixture",
+        () => {
+          reads++;
+          return Promise.resolve(observation);
+        },
+        new AbortController().signal,
+      ),
+      error,
+    );
+    assert.equal(reads, 1);
+  }
+});
 
 void test("publication diagnostics expose only independent fixture stages and reject private native output", () => {
   assert.equal(
