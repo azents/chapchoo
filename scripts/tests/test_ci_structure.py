@@ -392,6 +392,7 @@ class CiStructureTests(unittest.TestCase):
         step = workflow.split("id: binary-inputs\n", 1)[1].split(
             "- name: Restore the exact Linux binary archive", 1
         )[0]
+        self.assertIn("shell: bash", step)
         script = textwrap.dedent(step.split("run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

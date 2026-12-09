@@ -33,6 +33,7 @@ jobs:
         run: test "$(uname -m)" = "$EXPECTED_ARCH"
       - name: Identify Linux binary build inputs
         id: binary-inputs
+        shell: bash
         env:
           ARCHITECTURE: ${{ inputs.architecture }}
         run: |
