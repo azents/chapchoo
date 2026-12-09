@@ -2,6 +2,7 @@ import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import {
   Alert,
   Button,
+  Divider,
   Group,
   Menu,
   Modal,
@@ -27,6 +28,7 @@ import type {
   ServerConnection,
   ValidationTicket,
 } from "./clientConnections";
+import type { TooltipProps } from "@mantine/core";
 import type { ActiveConnection, ConnectionStatus } from "./useClientContext";
 import type { FormEvent, ReactElement } from "react";
 
@@ -47,6 +49,7 @@ interface ServerConnectionsProps {
   connections: ServerConnection[];
   error: string | null;
   statuses: ReadonlyMap<string, ConnectionStatus>;
+  onAdd: () => void;
   onRefresh: () => Promise<void>;
   onLogin: (key: AccountKey) => Promise<void>;
   onOpen: (key: AccountKey) => void;
@@ -56,7 +59,7 @@ interface ServerConnectionsProps {
   ) => Promise<void>;
 }
 
-function LoginDialog({
+export function LoginDialog({
   target,
   onClose,
   onLogin,
@@ -324,6 +327,7 @@ export function ServerConnections({
   connections,
   statuses,
   error,
+  onAdd,
   onRefresh,
   onLogin,
   onOpen,
@@ -336,10 +340,7 @@ export function ServerConnections({
     <Stack gap="md">
       <Group justify="space-between">
         <Title order={2}>Server connections</Title>
-        <Button
-          variant="light"
-          onClick={() => setLogin({ address: "", account: null })}
-        >
+        <Button variant="light" onClick={onAdd}>
           Add server
         </Button>
       </Group>
@@ -554,49 +555,95 @@ export function ConnectionRecovery({
   );
 }
 
+const railTooltipProps = {
+  position: "right",
+  offset: 8,
+  events: { hover: true, focus: true, touch: false },
+  classNames: { tooltip: classes.railTooltip },
+} satisfies Pick<TooltipProps, "position" | "offset" | "events" | "classNames">;
+
 export function ServerRail({
   connections,
   active,
+  statuses,
   onSelect,
+  onAdd,
 }: {
   connections: ServerConnection[];
   active: AccountKey | null;
+  statuses: ReadonlyMap<string, ConnectionStatus>;
   onSelect: (key: AccountKey | null) => void;
-}): ReactElement | null {
-  if (connections.length === 0) return null;
+  onAdd?: () => void;
+}): ReactElement {
   return (
-    <nav className={classes.rail} aria-label="Server accounts">
-      <Tooltip label="This Mac" position="right">
-        <UnstyledButton
-          className={classes.railItem}
-          aria-label="This Mac"
-          aria-current={active === null}
-          onClick={() => onSelect(null)}
-        >
-          <NavigationIcon name="personal" />
-        </UnstyledButton>
-      </Tooltip>
-      {connections.flatMap((server) =>
-        server.accounts.map((account) => {
-          const key = {
-            installationAddress: server.installationAddress,
-            accountId: account.accountId,
-          };
-          const label = `${server.name} · ${account.email}`;
-          return (
-            <Tooltip key={JSON.stringify(key)} label={label} position="right">
-              <UnstyledButton
-                className={classes.railItem}
-                aria-label={label}
-                aria-current={Boolean(active && sameAccount(active, key))}
-                onClick={() => onSelect(key)}
+    <Tooltip.Group>
+      <nav className={classes.rail} aria-label="Server accounts">
+        <Tooltip label="This Mac" {...railTooltipProps}>
+          <UnstyledButton
+            className={classes.railItem}
+            aria-label="This Mac"
+            aria-current={active === null}
+            onClick={() => onSelect(null)}
+          >
+            <span className={classes.railIcon} aria-hidden="true">
+              <NavigationIcon name="monitor" />
+            </span>
+          </UnstyledButton>
+        </Tooltip>
+        {connections.length > 0 && <Divider className={classes.railDivider} />}
+        {connections.flatMap((server) =>
+          server.accounts.map((account) => {
+            const key = {
+              installationAddress: server.installationAddress,
+              accountId: account.accountId,
+            };
+            const label = `${server.name} · ${account.email}`;
+            const [accountName] = account.email.split("@", 1);
+            const initials =
+              (Array.from(server.name)[0] ?? "") +
+              (Array.from(accountName ?? "")[0] ?? "");
+            const expired =
+              statuses.get(accountIdentity(key)) === "sign_in_required";
+            return (
+              <Tooltip
+                key={accountIdentity(key)}
+                label={expired ? `${label} · Sign-in required` : label}
+                {...railTooltipProps}
               >
-                {Array.from(server.name)[0]?.toUpperCase()}
-              </UnstyledButton>
-            </Tooltip>
-          );
-        }),
-      )}
-    </nav>
+                <UnstyledButton
+                  className={classes.railItem}
+                  aria-label={label}
+                  aria-description={expired ? "Sign-in required" : undefined}
+                  aria-current={Boolean(active && sameAccount(active, key))}
+                  onClick={() => onSelect(key)}
+                >
+                  <span
+                    className={classes.railAvatar}
+                    aria-hidden="true"
+                    data-expired={expired}
+                  >
+                    {initials.toUpperCase()}
+                  </span>
+                </UnstyledButton>
+              </Tooltip>
+            );
+          }),
+        )}
+        {onAdd && (
+          <Tooltip label="Add server" {...railTooltipProps}>
+            <UnstyledButton
+              className={classes.railItem}
+              aria-label="Add server"
+              aria-haspopup="dialog"
+              onClick={onAdd}
+            >
+              <span className={classes.railIcon}>
+                <NavigationIcon name="add" />
+              </span>
+            </UnstyledButton>
+          </Tooltip>
+        )}
+      </nav>
+    </Tooltip.Group>
   );
 }

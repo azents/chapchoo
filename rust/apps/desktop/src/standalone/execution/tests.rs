@@ -277,7 +277,7 @@ async fn reopening_releases_an_unfinished_connector_binding() -> TestResult {
     outcome
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a compatible Codex and a disposable Responses fixture on loopback"]
 async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult {
     use super::super::chat::{self, actions, inputs, records, settings};

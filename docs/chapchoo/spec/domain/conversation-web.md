@@ -27,6 +27,24 @@ surrounding window and navigation. Standalone fills the native content area,
 uses the Mac's locale and system appearance, and presents the local Agent
 instead of account, Team or externally managed Computer settings.
 
+The macOS window left-aligns the current screen title with its main content
+inset. When the sidebar is hidden, the title starts next to the sidebar toggle.
+The sidebar and main area meet at their background color boundary.
+The server switcher always shows **This Mac** and any saved server accounts.
+Account icons show initials and mark accounts that need to sign in again.
+Tooltips to the right of the switcher identify the server and account on hover
+or keyboard focus. Client mode offers **Add server** from the switcher and
+Settings using the same validation dialog. When the Agent sidebar closes,
+its upper background fades away and the switcher fades to the main canvas
+while its controls remain available.
+The screen titles are **Agents**, the opened Agent's name, **Settings**, and
+**Workspace** when the connected view needs a workspace. The window keeps
+the title and the sidebar toggle above the scrolling content. The content
+fades into the canvas as it reaches the top of the window. With reduced
+transparency, the content begins below the top area. Dialogs use their own
+titles, and their backdrop extends across the full app surface, including
+the top area. The system owns the window controls.
+
 Standalone reads its SQLite installation through Tauri under the local owner.
 The visible document schedules local receipt, Activity and History reads
 without requiring network reachability. Opening an Agent starts its local

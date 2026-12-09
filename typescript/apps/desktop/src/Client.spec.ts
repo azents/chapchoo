@@ -234,6 +234,27 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
 
   try {
     await page.goto("/");
+    const title = page.locator("#desktop-window-title");
+    await expect(title).toHaveText("Agents");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(title).toHaveText("Settings");
+    const sidebarToggle = page.getByRole("button", { name: "Hide sidebar" });
+    const toggle = await sidebarToggle.boundingBox();
+    if (!toggle) throw new Error("The sidebar toggle is missing");
+    await page
+      .getByRole("main", { name: "Settings" })
+      .getByRole("button", { name: "Add server", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Add server" });
+    await expect(dialog).toBeVisible();
+    // A click on the title bar belongs to the backdrop while the dialog is open.
+    await page.mouse.click(
+      toggle.x + toggle.width / 2,
+      toggle.y + toggle.height / 2,
+    );
+    await expect(dialog).toBeHidden();
+    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(title).toHaveText("Settings");
     const rail = page.getByRole("navigation", { name: "Server accounts" });
     await rail
       .getByRole("button", { name: "Fixture Server · first@example.invalid" })
@@ -242,6 +263,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       .getByRole("navigation", { name: "Agents on Fixture Server" })
       .getByRole("button", { name: "Remote first" })
       .click();
+    await expect(title).toHaveText("Remote first");
     const editor = page.getByRole("textbox", { name: "Message" });
     await editor.fill("First account only");
     await editor.press("Enter");
@@ -249,9 +271,34 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       .poll(() => delivered.get("first")?.text)
       .toBe("First account only");
 
+    await sidebarToggle.click();
+    await rail.getByRole("button", { name: "Add server", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      page.getByRole("button", { name: "Show sidebar" }),
+    ).toBeVisible();
+    const secondAccount = rail.getByRole("button", {
+      name: "Fixture Server · second@example.invalid",
+    });
+    await expect(secondAccount.getByText("FS", { exact: true })).toBeVisible();
+    await secondAccount.hover();
+    await expect(page.getByRole("tooltip")).toHaveText(
+      "Fixture Server · second@example.invalid",
+    );
+    await page.mouse.move(0, 0);
+    await expect(page.getByRole("tooltip")).toBeHidden();
     await rail
-      .getByRole("button", { name: "Fixture Server · second@example.invalid" })
-      .click();
+      .getByRole("button", { name: "Fixture Server · first@example.invalid" })
+      .focus();
+    await page.keyboard.press("Tab");
+    await expect(secondAccount).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveText(
+      "Fixture Server · second@example.invalid",
+    );
+    await secondAccount.click();
+    await expect(secondAccount).toHaveAttribute("aria-current", "true");
+    await page.getByRole("button", { name: "Show sidebar" }).click();
     await page
       .getByRole("navigation", { name: "Agents on Fixture Server" })
       .getByRole("button", { name: "Remote second" })
@@ -270,8 +317,11 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await expect(
       page.getByRole("button", { name: "Sign in again" }),
     ).toBeVisible();
+    await expect(secondAccount).toHaveAccessibleDescription("Sign-in required");
     await expect(page.getByText("Second account only")).toHaveCount(0);
+    await expect(title).toHaveText("Workspace");
     await rail.getByRole("button", { name: "This Mac" }).click();
+    await expect(title).toHaveText("Agents");
     await expect(
       page.getByRole("heading", { name: "Create your first Agent" }),
     ).toBeVisible();

@@ -542,7 +542,7 @@ test.use({ colorScheme: "dark" });
 test("keeps the sidebar and content below the native window controls", async ({
   page,
 }) => {
-  await installFixture(page, []);
+  await installFixture(page, [first]);
   await page.goto("/");
   const shell = page.locator("[data-sidebar-open]");
   await expect(shell).toHaveCSS("transition-property", "grid-template-columns");
@@ -557,6 +557,31 @@ test("keeps the sidebar and content below the native window controls", async ({
     "width",
     await agentsIcon.evaluate((icon) => getComputedStyle(icon).width),
   );
+  const navigation = page.getByRole("navigation", {
+    name: "Agents on this Mac",
+  });
+  const serverRail = page.getByRole("navigation", { name: "Server accounts" });
+  const railEdge = await serverRail.evaluate(
+    (element) => element.getBoundingClientRect().right,
+  );
+  const thisMac = serverRail.getByRole("button", { name: "This Mac" });
+  await expect(thisMac).toHaveAttribute("aria-current", "true");
+  const allAgents = navigation.getByRole("button", { name: "All Agents" });
+  const firstAgent = navigation.getByRole("button", { name: first.name });
+  await firstAgent.hover();
+  await expect(allAgents).toHaveAttribute("aria-current", "page");
+  await expect(firstAgent).not.toHaveCSS(
+    "background-color",
+    await allAgents.evaluate((item) => getComputedStyle(item).backgroundColor),
+  );
+  const allAgentsBounds = await allAgents.boundingBox();
+  const firstAgentBounds = await firstAgent.boundingBox();
+  if (!allAgentsBounds || !firstAgentBounds) {
+    throw new Error("Expected both sidebar rows to be visible");
+  }
+  expect(
+    firstAgentBounds.y - allAgentsBounds.y - allAgentsBounds.height,
+  ).toBeGreaterThanOrEqual(4);
   for (const width of [1120, 640]) {
     await page.setViewportSize({ width, height: 736 });
     const dragRegion = page.locator("[data-tauri-drag-region]");
@@ -569,19 +594,38 @@ test("keeps the sidebar and content below the native window controls", async ({
         dragBottom: drag.bottom,
         sidebarLeft: sidebarBounds?.left,
         sidebarTop: sidebarBounds?.top,
-        dividerTop: sidebar && getComputedStyle(sidebar, "::after").top,
         navigationTop: sidebar?.querySelector("nav")?.getBoundingClientRect()
           .top,
         contentTop: document.querySelector("main")?.getBoundingClientRect().top,
+        contentActionTop: document
+          .querySelector("main button")
+          ?.getBoundingClientRect().top,
+        titleBounds: document
+          .querySelector("#desktop-window-title")
+          ?.getBoundingClientRect(),
       };
     });
     expect(layout.dragStart).toBeGreaterThanOrEqual(88);
     expect(layout.dragBottom).toBeGreaterThanOrEqual(40);
-    expect(layout.sidebarLeft).toBe(0);
+    expect(layout.sidebarLeft).toBe(railEdge);
     expect(layout.sidebarTop).toBe(0);
-    expect(layout.dividerTop).toBe(`${layout.dragBottom}px`);
     expect(layout.navigationTop).toBeGreaterThanOrEqual(layout.dragBottom);
-    expect(layout.contentTop).toBe(layout.dragBottom);
+    expect(layout.contentTop).toBe(0);
+    expect(layout.contentActionTop).toBeGreaterThanOrEqual(layout.dragBottom);
+    expect(layout.titleBounds?.top).toBeLessThan(layout.dragBottom);
+    const title = page.getByRole("heading", { name: "Agents", level: 1 });
+    await expect(title).toBeVisible();
+    await expect
+      .poll(() =>
+        title.evaluate((heading) => {
+          const content = document.querySelector("main")?.firstElementChild;
+          return (
+            heading.getBoundingClientRect().left ===
+            content?.getBoundingClientRect().left
+          );
+        }),
+      )
+      .toBe(true);
 
     const hideSidebar = page.getByRole("button", { name: "Hide sidebar" });
     const iconCenter = await hideSidebar.locator("svg").evaluate((icon) => {
@@ -605,7 +649,19 @@ test("keeps the sidebar and content below the native window controls", async ({
           .locator("main")
           .evaluate((main) => main.getBoundingClientRect().left),
       )
-      .toBe(0);
+      .toBe(railEdge);
+    await expect(thisMac).toBeVisible();
+    await expect
+      .poll(() =>
+        showSidebar.evaluate((toggle) => {
+          const heading = document.querySelector("#desktop-window-title");
+          return (
+            (heading?.getBoundingClientRect().left ?? 0) -
+            toggle.getBoundingClientRect().right
+          );
+        }),
+      )
+      .toBe(8);
     await expect(
       page.getByRole("navigation", { name: "Agents on this Mac" }),
     ).toHaveCount(0);

@@ -27,6 +27,7 @@ import {
 import { DesktopWindowToolbar } from "./DesktopWindowToolbar";
 import {
   ConnectionRecovery,
+  LoginDialog,
   ServerConnections,
   ServerRail,
 } from "./ServerConnections";
@@ -343,10 +344,15 @@ function AppView({
   saveAgent,
 }: AppViewProps): ReactElement {
   const agents = startup.kind === "ready" ? startup.agents : null;
+  const [addingServer, setAddingServer] = useState(false);
   const active = client.active;
-  const hasServerRail = client.connections.length > 0;
   const chatOpen = selected !== undefined;
   const Content = chatOpen ? "div" : "main";
+  const choosingWorkspace = Boolean(active && !active.workspaceId);
+  const title =
+    selection.kind === "settings"
+      ? "Settings"
+      : (selected?.name ?? (choosingWorkspace ? "Workspace" : "Agents"));
 
   function selectConnection(key: AccountKey | null): void {
     client.select(key);
@@ -358,29 +364,27 @@ function AppView({
     select({ kind: "agents" });
   }
 
+  const addServer = (): void => setAddingServer(true);
+
   return (
     <>
       <FontFaces basePath="" />
       <AppMantineProvider defaultColorScheme="auto">
-        <div
-          className={classes.shell}
-          data-sidebar-open={sidebarOpen}
-          data-server-rail={hasServerRail}
-        >
+        <div className={classes.shell} data-sidebar-open={sidebarOpen}>
           <DesktopWindowToolbar
             sidebarOpen={sidebarOpen}
-            hasServerRail={hasServerRail}
+            title={title}
             toggleSidebar={toggleSidebar}
           />
-          {hasServerRail && (
-            <div className={classes.serverRail}>
-              <ServerRail
-                connections={client.connections}
-                active={active?.key ?? null}
-                onSelect={selectConnection}
-              />
-            </div>
-          )}
+          <div className={classes.serverRail}>
+            <ServerRail
+              connections={client.connections}
+              active={active?.key ?? null}
+              statuses={client.statuses}
+              onSelect={selectConnection}
+              onAdd={clientModeAvailable ? addServer : undefined}
+            />
+          </div>
           <aside
             id="desktop-sidebar"
             className={classes.sidebar}
@@ -450,15 +454,19 @@ function AppView({
               </UnstyledButton>
             </div>
           </aside>
-          <Content className={classes.main} data-chat={chatOpen}>
+          <Content
+            aria-labelledby={chatOpen ? undefined : "desktop-window-title"}
+            className={classes.main}
+            data-chat={chatOpen}
+          >
             {selection.kind === "settings" ? (
               <Stack className={classes.settings}>
-                <Title order={1}>Settings</Title>
                 {clientModeAvailable && (
                   <ServerConnections
                     connections={client.connections}
                     error={client.connectionsError}
                     statuses={client.statuses}
+                    onAdd={addServer}
                     onRefresh={client.refreshConnections}
                     onLogin={openConnection}
                     onOpen={selectConnection}
@@ -495,7 +503,6 @@ function AppView({
               </Stack>
             ) : active && !active.workspaceId ? (
               <Stack align="start" gap="sm">
-                <Title order={1}>Workspace</Title>
                 {active.state.kind === "ready" &&
                   active.state.workspaces.length > 0 && (
                     <Select
@@ -535,7 +542,6 @@ function AppView({
               </Stack>
             ) : agents === null ? (
               <Stack align="start" gap="sm">
-                <Title order={1}>Agents</Title>
                 {startup.kind === "unavailable" ? (
                   <>
                     <Alert color="red" role="alert">
@@ -563,9 +569,6 @@ function AppView({
               </Suspense>
             ) : (
               <Stack gap="lg">
-                <Text size="sm" c="dimmed">
-                  {active?.serverName ?? "This Mac"}
-                </Text>
                 {active?.state.kind === "ready" &&
                   active.state.workspaces.length > 1 && (
                     <Select
@@ -583,8 +586,7 @@ function AppView({
                       }}
                     />
                   )}
-                <Group justify="space-between" wrap="wrap">
-                  <Title order={1}>Agents</Title>
+                <Group justify="end">
                   <Button
                     leftSection={<NavigationIcon name="add" size="sm" />}
                     onClick={openCreation}
@@ -636,6 +638,13 @@ function AppView({
             )}
           </Content>
         </div>
+        {addingServer && (
+          <LoginDialog
+            target={{ address: "", account: null }}
+            onClose={() => setAddingServer(false)}
+            onLogin={openConnection}
+          />
+        )}
         {creating && (
           <Suspense fallback={null}>
             <AgentCreation
