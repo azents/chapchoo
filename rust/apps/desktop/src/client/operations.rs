@@ -68,8 +68,6 @@ pub(crate) enum Operation {
     ReadInput,
     DeleteInput,
     RetryInput,
-    Messages,
-    ReadMessage,
     SubmitAnswer,
     AnswerResult,
     RequestAnswer,
@@ -119,15 +117,11 @@ pub(crate) async fn desktop_client_message_page(
     }
     let (channel, credential) = scope.connect(&state).await?;
     tokio::time::timeout(Duration::from_secs(15), async {
-        let response = ConversationsClient::new(channel)
+        let mut stream = ConversationsClient::new(channel)
             .read_message_page(authorized(&credential, request)?)
-            .await;
-        let mut stream = match response {
-            Err(status) if status.code() == tonic::Code::Unimplemented => {
-                return Ok(Response::new(Vec::<u8>::new()));
-            }
-            result => result.map_err(rpc_error)?.into_inner(),
-        };
+            .await
+            .map_err(rpc_error)?
+            .into_inner();
         let mut page = Vec::new();
         while let Some(frame) = stream.message().await.map_err(rpc_error)? {
             let size = u32::try_from(frame.encoded_len()).map_err(|_| Error::UnexpectedResponse)?;
@@ -353,8 +347,6 @@ pub(crate) async fn desktop_client_call(
         Operation::ReadInput => scoped!(read_input, chat::OwnerInputRead, scope),
         Operation::DeleteInput => scoped!(delete_input, chat::OwnerDeleteInput, scope),
         Operation::RetryInput => scoped!(retry_input, chat::OwnerRetryInput, scope),
-        Operation::Messages => scoped!(messages, chat::OwnerMessagesRequest, scope),
-        Operation::ReadMessage => scoped!(read_message, chat::OwnerMessageRead, scope),
         Operation::SubmitAnswer => direct!(submit_answer, chat::OwnerAnswerPiece),
         Operation::AnswerResult => direct!(answer_result, chat::OwnerAnswerResultRequest),
         Operation::RequestAnswer => scoped!(request_answer, chat::OwnerRequestAnswer, source),

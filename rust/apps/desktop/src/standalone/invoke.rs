@@ -1,6 +1,6 @@
 use super::{
     DesktopResult, DesktopState,
-    chat::{self, ChatHeader, Chunk, MessagePage, MessageScope, MessageWindow},
+    chat::{self, ChatHeader, Chunk, MessagePageEvent, MessageScope, MessageWindow},
     chat::{
         NativeTarget,
         actions::{self, AnswerDraft, AnswerReceipt, StopDraft as ChatStopDraft, StopReceipt},
@@ -54,8 +54,7 @@ native_commands! {
     chat_prepare(agent_id: String) -> (),
     chat_current(agent_id: String) -> ChatHeader,
     chat_conversation_id(agent_id: String) -> Option<String>,
-    chat_messages(scope: MessageScope, window: MessageWindow) -> MessagePage,
-    chat_read_message(scope: MessageScope, message_id: String, offset: u32) -> Chunk,
+    chat_messages(scope: MessageScope, window: MessageWindow, events: tauri::ipc::Channel<MessagePageEvent>) -> (),
 }
 
 native_commands! {

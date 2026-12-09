@@ -171,13 +171,9 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
     store
         .begin_conversation_input_forwarding(&owner, &route, &draft, f.now, &claim)
         .await?;
-    assert!(matches!(
-        store.connector_input_chunk(&source, &draft, 0).await,
-        Err(StoreError::InvalidTransition)
-    ));
     assert!(
         !store
-            .connector_input_chunk_guarded(&source, &draft, 0, true)
+            .connector_input_chunk(&source, &draft, 0)
             .await?
             .bytes
             .is_empty()
@@ -188,7 +184,7 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
         capable: true,
         permission_mode_capable: true,
     };
-    let old_connector = ConversationModelStart {
+    let without_permission_support = ConversationModelStart {
         target: target.clone(),
         operation_id: initial.id.clone(),
         capable: true,
@@ -196,7 +192,7 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
     };
     assert!(matches!(
         store
-            .reserve_conversation_model_start(&source, &old_connector)
+            .reserve_conversation_model_start(&source, &without_permission_support)
             .await,
         Err(StoreError::InvalidTransition)
     ));
@@ -372,6 +368,7 @@ fn sqlite_model_selection_serializes_with_start_and_keeps_exact_receipts() -> Re
     runtime.block_on(exercise(&store, &f))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     for expected in [
+        "00000000000049",
         "00000000000048",
         "00000000000047",
         "00000000000046",
@@ -428,6 +425,7 @@ fn postgres_model_selection_serializes_with_start_and_keeps_exact_receipts() -> 
         runtime.block_on(exercise(&store, &f))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         for expected in [
+            "00000000000049",
             "00000000000048",
             "00000000000047",
             "00000000000046",

@@ -155,7 +155,7 @@ class ChartContractsTest(unittest.TestCase):
             )
 
         admin = role_environment("backend-admin")
-        self.assertEqual(admin[declaration]["value"], ",".join(private_settings) + "?")
+        self.assertEqual(admin[declaration]["value"], ",".join(private_settings[:-1]))
         for name in private_settings:
             self.assertNotIn(name, admin)
         for role in ["backend-client", "backend-control"]:
@@ -163,8 +163,9 @@ class ChartContractsTest(unittest.TestCase):
             self.assertNotIn(declaration, consumer)
             for name in public_settings:
                 self.assertEqual(consumer[name], admin[name])
-            for name in private_settings:
+            for name in private_settings[:-1]:
                 self.assertIn("secretKeyRef", consumer[name]["valueFrom"])
+            self.assertNotIn(private_settings[-1], consumer)
         token = private_settings[-1]
         for source in ["admin", "secret"]:
             with self.subTest(source=source):
@@ -191,9 +192,12 @@ class ChartContractsTest(unittest.TestCase):
                 for role in ["backend-client", "backend-control"]:
                     consumer = role_environment(role, rendered)
                     if source == "secret":
-                        self.assertIs(
-                            consumer[token]["valueFrom"]["secretKeyRef"]["optional"],
-                            False,
+                        self.assertEqual(
+                            consumer[token]["valueFrom"]["secretKeyRef"]["key"],
+                            "session-token",
+                        )
+                        self.assertNotIn(
+                            "optional", consumer[token]["valueFrom"]["secretKeyRef"]
                         )
                     else:
                         self.assertNotIn(token, consumer)

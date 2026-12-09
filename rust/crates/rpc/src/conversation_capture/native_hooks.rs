@@ -63,6 +63,11 @@ pub(super) async fn begin(
     service.admit()?;
     let credential = actor(&request)?;
     let value = request.into_inner();
+    if !value.guards_model_start {
+        return Err(Status::failed_precondition(
+            "Connector must reserve native model starts",
+        ));
+    }
     let origin = value
         .source
         .as_ref()
@@ -80,7 +85,6 @@ pub(super) async fn begin(
             &value.conversation_id,
             &value.operation_id,
             &ending,
-            value.guards_model_start,
         )
         .await
         .map_err(status)?

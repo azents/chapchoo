@@ -395,9 +395,7 @@ fn app_server_approval_projects_only_occurrence_scoped_one_time_choices() -> Res
         ("cx0", false),
         ("cx07", false),
         ("cx10000000000", false),
-        ("chapchoo_ext_fixture-id_12", true),
-        ("chapchoo_ext_", false),
-        ("chapchoo_ext_invalid.name", false),
+        ("chapchoo_ext_fixture-id_12", false),
         ("external-unmanaged", false),
     ] {
         let mut external = original.clone();

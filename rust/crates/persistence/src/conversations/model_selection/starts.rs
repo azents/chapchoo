@@ -1,25 +1,5 @@
 use super::*;
 
-macro_rules! require_model_handoff {
-    ($connection:expr, $dialect:expr, $conversation:expr, $guarded:expr) => {
-        if !$guarded {
-            let governed = diesel::sql_query($dialect.query(
-                "SELECT (EXISTS(SELECT 1 FROM conversation_model_scopes WHERE conversation_id=? AND saved_request_id IS NOT NULL)
-                   OR EXISTS(SELECT 1 FROM conversation_model_starts WHERE conversation_id=? AND settlement IS NULL)) AS present",
-            ))
-            .bind::<IdentitySql, _>($conversation)
-            .bind::<IdentitySql, _>($conversation)
-            .get_result::<$crate::conversations::model_selection::Present>($connection)
-            .await?
-            .present;
-            if governed {
-                return Err(StoreError::InvalidTransition);
-            }
-        }
-    };
-}
-pub(in crate::conversations) use require_model_handoff;
-
 impl Store {
     /// This reservation is subordinate to an existing exact forwarding grant.
     pub async fn reserve_conversation_model_start(

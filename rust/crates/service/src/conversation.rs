@@ -251,17 +251,10 @@ impl ConversationService {
         conversation: &str,
         operation: &str,
         ending: &chapchoo_persistence::ConversationNormalEnding,
-        guards_model_start: bool,
     ) -> Result<Option<Vec<u8>>, ServiceError> {
         Ok(self
             .store
-            .begin_conversation_continuation_guarded(
-                source,
-                conversation,
-                operation,
-                ending,
-                guards_model_start,
-            )
+            .begin_conversation_continuation(source, conversation, operation, ending)
             .await?)
     }
     pub async fn close_continuation(
@@ -372,11 +365,10 @@ impl ConversationService {
         source: &ConnectorSource<'_>,
         draft: &chapchoo_persistence::ConversationOperationForwarding<'_>,
         offset: u32,
-        guards_model_start: bool,
     ) -> Result<chapchoo_persistence::ConversationInputChunk, ServiceError> {
         Ok(self
             .store
-            .connector_input_chunk_guarded(source, draft, offset, guards_model_start)
+            .connector_input_chunk(source, draft, offset)
             .await?)
     }
     pub async fn staged_input_chunk(

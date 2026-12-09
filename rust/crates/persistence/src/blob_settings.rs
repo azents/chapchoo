@@ -115,7 +115,6 @@ impl fmt::Debug for BlobOverrides {
 pub struct BlobAdminPolicy {
     overrides: Arc<BlobOverrides>,
     private: Option<BTreeSet<BlobField>>,
-    optional_token: bool,
 }
 
 impl BlobAdminPolicy {
@@ -123,43 +122,30 @@ impl BlobAdminPolicy {
         Self {
             overrides,
             private: Some(BTreeSet::new()),
-            optional_token: false,
         }
     }
 
     pub fn split(overrides: Arc<BlobOverrides>, declaration: Option<&str>) -> Self {
         let parse = || {
             let mut fields = BTreeSet::new();
-            let mut optional_token = false;
             let declaration = declaration?;
             if overrides.0.keys().any(|field| field.is_secret()) {
                 return None;
             }
             if !declaration.is_empty() {
                 for name in declaration.split(',') {
-                    let (name, optional) = name
-                        .strip_suffix('?')
-                        .map_or((name, false), |name| (name, true));
                     let field = BlobField::ALL
                         .into_iter()
                         .find(|field| field.is_secret() && field.environment() == name)?;
-                    if !fields.insert(field) || (optional && field != BlobField::SessionToken) {
+                    if !fields.insert(field) {
                         return None;
                     }
-                    optional_token |= optional;
                 }
             }
-            Some((fields, optional_token))
+            Some(fields)
         };
-        let (private, optional_token) = parse()
-            .map_or((None, false), |(fields, optional_token)| {
-                (Some(fields), optional_token)
-            });
-        Self {
-            overrides,
-            private,
-            optional_token,
-        }
+        let private = parse();
+        Self { overrides, private }
     }
 }
 
@@ -170,7 +156,6 @@ pub struct BlobAdminScope<'a> {
     // no secret is externally held from this settings boundary.
     private: Option<&'a BTreeSet<BlobField>>,
     known: bool,
-    optional_token: bool,
 }
 
 impl<'a> From<&'a BlobOverrides> for BlobAdminScope<'a> {
@@ -179,7 +164,6 @@ impl<'a> From<&'a BlobOverrides> for BlobAdminScope<'a> {
             overrides,
             private: None,
             known: true,
-            optional_token: false,
         }
     }
 }
@@ -190,22 +174,17 @@ impl<'a> From<&'a BlobAdminPolicy> for BlobAdminScope<'a> {
             overrides: &policy.overrides,
             private: policy.private.as_ref(),
             known: policy.private.is_some(),
-            optional_token: policy.optional_token,
         }
     }
 }
 
 impl BlobAdminScope<'_> {
-    fn known(self, field: BlobField) -> bool {
-        self.known && !(self.optional_token && field == BlobField::SessionToken)
-    }
-
     fn external_secret(self, field: BlobField) -> bool {
         self.private.is_some_and(|fields| fields.contains(&field))
     }
 
     fn writable(self, base: &BlobBase, field: BlobField) -> bool {
-        self.known(field)
+        self.known
             && !self.external_secret(field)
             && base.select(self.overrides, field).admin_writable()
     }
@@ -480,7 +459,7 @@ impl BlobBase {
             .into_iter()
             .map(|field| {
                 let effective = self.select(policy.overrides, field);
-                let source = policy.known(field).then(|| {
+                let source = policy.known.then(|| {
                     if policy.external_secret(field) {
                         SettingSource::Environment(field.environment())
                     } else {
@@ -490,7 +469,7 @@ impl BlobBase {
                 let writable = policy.writable(self, field);
                 let saved_at = effective.saved_at();
                 let configured = source.is_some_and(|source| source != SettingSource::Unset);
-                let value = if field.is_secret() || !policy.known(field) {
+                let value = if field.is_secret() || !policy.known {
                     None
                 } else {
                     effective
@@ -530,9 +509,6 @@ impl BlobBase {
         let mut missing = None;
         let mut admitted = false;
         for field in F::ALL {
-            if field == F::SessionToken && policy.optional_token {
-                continue;
-            }
             if policy.external_secret(field) {
                 any_connection = true;
                 continue;

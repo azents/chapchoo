@@ -34,7 +34,7 @@ message ExternalReuseObservation { bool confirmed = 1; }
 message ExternalCatalogChunk {
   bytes json = 1;
   bool final_chunk = 2;
-  // Stable within the Agent. Zero is absent on older Control versions.
+  // Required positive model slot reserved within the Agent.
   uint64 model_slot = 3;
 }
 enum ExternalCatalogFailure {

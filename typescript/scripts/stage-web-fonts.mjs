@@ -28,18 +28,18 @@ for (const asset of await readdir(join(shared, "illustrations"))) {
     );
   }
 }
-if (name !== "desktop") {
-  const icons = join(illustrations, "icons");
-  await mkdir(icons, { recursive: true });
-  for (const entry of await readdir(join(shared, "icons"), {
-    withFileTypes: true,
-  })) {
-    if (entry.isDirectory()) {
-      await cp(join(shared, "icons", entry.name), join(icons, entry.name), {
-        recursive: true,
-      });
-    }
+const icons = join(illustrations, "icons");
+await mkdir(icons, { recursive: true });
+for (const entry of await readdir(join(shared, "icons"), {
+  withFileTypes: true,
+})) {
+  if (entry.isDirectory() && (name !== "desktop" || entry.name === "codex")) {
+    await cp(join(shared, "icons", entry.name), join(icons, entry.name), {
+      recursive: true,
+    });
   }
+}
+if (name !== "desktop") {
   await copyFile(
     join(shared, "icons", mascotAssets[defaultMascot].asset, "favicon.ico"),
     join(app, "public/favicon.ico"),

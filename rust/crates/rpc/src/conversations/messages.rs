@@ -18,17 +18,6 @@ fn scope(value: Option<&wire::MessageScope>) -> Result<ConversationMessageScope<
     })
 }
 
-pub(super) async fn list(
-    service: &ConversationServices,
-    request: Request<wire::OwnerMessagesRequest>,
-) -> Result<Response<wire::MessageRegion>, Status> {
-    service.admit()?;
-    let actor = actor(&request)?;
-    Ok(Response::new(wire_region(
-        region(service, &actor, &request.into_inner()).await?,
-    )))
-}
-
 async fn region(
     service: &ConversationServices,
     actor: &chapchoo_service::SecretDigest,
@@ -202,32 +191,4 @@ pub(super) async fn page(
     Ok(Response::new(Box::pin(
         tokio_stream::once(first).chain(bodies),
     )))
-}
-
-pub(super) async fn read(
-    service: &ConversationServices,
-    request: Request<wire::OwnerMessageRead>,
-) -> Result<Response<wire::FieldChunk>, Status> {
-    service.admit()?;
-    let actor = actor(&request)?;
-    let query = request.into_inner();
-    let chunk = service
-        .conversation
-        .message_chunk(
-            &actor,
-            &ConversationMessageRead {
-                scope: scope(query.scope.as_ref())?,
-                message_id: &query.message_id,
-                offset: query.offset,
-                length: query.length,
-            },
-            now()?,
-        )
-        .await
-        .map_err(status)?;
-    Ok(Response::new(wire::FieldChunk {
-        content: chunk.bytes,
-        offset: chunk.offset,
-        total_bytes: chunk.total_bytes,
-    }))
 }

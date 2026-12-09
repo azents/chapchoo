@@ -89,7 +89,7 @@ export interface ExternalReuseObservation {
 export interface ExternalCatalogChunk {
   json: Buffer;
   finalChunk: boolean;
-  /** Stable within the Agent. Zero is absent on older Control versions. */
+  /** Required positive model slot reserved within the Agent. */
   modelSlot: bigint;
 }
 

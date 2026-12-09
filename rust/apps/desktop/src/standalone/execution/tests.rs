@@ -382,19 +382,45 @@ requires_openai_auth = true
                 chat::chat_prepare(&host, first.id.clone()),
                 chat::chat_prepare(&host, second.id.clone())
             )?;
-            for agent in [&first, &second] {
-                tokio::time::timeout(Duration::from_secs(60), async {
+            if let Some(agent) = &stop_agent {
+                chat::chat_prepare(&host, agent.id.clone()).await?;
+            }
+            for agent in [&first, &second].into_iter().chain(stop_agent.iter()) {
+                let model = tokio::time::timeout(Duration::from_secs(60), async {
                     loop {
-                        if settings::chat_model(&host, agent.id.clone())
+                        if let Some(model) = host
+                            .conversation
+                            .model(&host.owner, &agent.id, now()?)
                             .await?
-                            .is_some()
+                            && model.permission_modes.contains(
+                                &chapchoo_domain::ConversationPermissionMode::AskForApproval,
+                            )
                         {
-                            break Ok::<_, DesktopError>(());
+                            break Ok::<_, DesktopError>(model);
                         }
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
                 })
                 .await??;
+                host.conversation
+                    .save_model(
+                        &host.owner,
+                        &agent.id,
+                        &chapchoo_persistence::ConversationModelSave {
+                            target: model.target,
+                            request_id: format!("approval-mode-{}", agent.handle),
+                            expected_request_id: model.saved_request_id,
+                            model_id: None,
+                            tuning: chapchoo_domain::ConversationModelTuning {
+                                permission_mode: Some(
+                                    chapchoo_domain::ConversationPermissionMode::AskForApproval,
+                                ),
+                                ..Default::default()
+                            },
+                        },
+                        now()?,
+                    )
+                    .await?;
             }
         }
         let send = |agent: &AgentSummary| {
@@ -646,12 +672,26 @@ requires_openai_auth = true
                 &host, agent.id.clone(), Some(recorded.id.clone()), receipt.request_id.clone(),
             ).await?.ok_or("Missing input receipt after dispatch")?;
             assert_eq!(serde_json::to_value(recovered)?["id"], receipt.id);
-            let messages = chat::chat_messages(&host, serde_json::from_value(serde_json::json!({
+            let (send, mut frames) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+            let events = tauri::ipc::Channel::new(move |event| {
+                let _ = send.send(event.deserialize()?);
+                Ok(())
+            });
+            chat::chat_messages(&host, serde_json::from_value(serde_json::json!({
                 "agentId": agent.id,
                 "conversationId": recorded.id,
-            }))?, serde_json::from_value(serde_json::json!({ "type": "latest" }))?).await?;
-            let page = serde_json::to_value(messages)?;
-            assert!(page["through"].is_string());
+            }))?, serde_json::from_value(serde_json::json!({ "type": "latest" }))?, events.clone()).await?;
+            let mut messages = Vec::new();
+            loop {
+                let frame = frames.try_recv()?;
+                if frame["type"] == "complete" {
+                    assert!(frame["through"].is_string());
+                    break;
+                }
+                assert_eq!(frame["type"], "message");
+                messages.push(frame["message"].clone());
+            }
+            assert!(frames.try_recv().is_err());
             if attachments && agent.id == first.id {
                 let status = inputs::chat_input_status(
                     &host,
@@ -659,14 +699,15 @@ requires_openai_auth = true
                     receipt.request_id.clone(),
                 ).await?;
                 assert_eq!(serde_json::to_value(status)?["observation"], "inserted");
-                fixture_file_scopes(&host, &page, &agent.id, &second.id, &recorded.id).await?;
+                fixture_file_scopes(&host, &messages, &agent.id, &second.id, &recorded.id).await?;
             }
-            assert!(page["messages"].as_array().is_some_and(|items| items.iter().any(|value| value["role"] == "agent" && value["order"].is_string())));
+            assert!(messages.iter().any(|value| value["role"] == "agent" && value["order"].is_string() && value["text"] == body));
             let crossed = chat::chat_messages(&host, serde_json::from_value(serde_json::json!({
                 "agentId": if agent.id == first.id { &second.id } else { &first.id },
                 "conversationId": recorded.id,
-            }))?, serde_json::from_value(serde_json::json!({ "type": "latest" }))?).await;
+            }))?, serde_json::from_value(serde_json::json!({ "type": "latest" }))?, events).await;
             assert!(matches!(crossed, Err(DesktopError::NotFound)));
+            assert!(frames.try_recv().is_err());
             assert!(
                 host.store
                     .local_conversation_input_completed(
@@ -891,7 +932,7 @@ async fn accept_fixture_upload(
 
 async fn fixture_file_scopes(
     host: &Host,
-    page: &serde_json::Value,
+    messages: &[serde_json::Value],
     agent: &str,
     other: &str,
     conversation: &str,
@@ -899,9 +940,6 @@ async fn fixture_file_scopes(
     use super::super::chat::files;
     use serde_json::{Value, from_value, json, to_value};
     use tauri::ipc::{InvokeResponseBody, IpcResponse};
-    let messages = page["messages"]
-        .as_array()
-        .ok_or("Missing conversation messages")?;
     let user = messages
         .iter()
         .find(|message| message["role"] == "user")

@@ -156,11 +156,7 @@ impl NativeMcpDeclaration {
         if !local_mcp::valid_integration_id(id) {
             return Err(invalid_declaration());
         }
-        let name = if slot == 0 {
-            format!("{}{id}", local_mcp::LEGACY_EXTERNAL_PREFIX)
-        } else {
-            local_mcp::short_external_name(slot).ok_or_else(invalid_declaration)?
-        };
+        let name = local_mcp::short_external_name(slot).ok_or_else(invalid_declaration)?;
         let mut declaration = Self::local(name, &format!("/mcp/{id}"), url, key)?;
         declaration.prompted_tools = Some(tools);
         declaration.integration_id = Some(id.to_owned());

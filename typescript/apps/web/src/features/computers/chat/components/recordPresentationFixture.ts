@@ -112,14 +112,16 @@ export const conversationReviewRecords: ConversationRecord[] = [
   {
     ...record("tool", "draft-publication", "", 10n),
     toolKind: "execute",
-    title: "mcp.chapchoo.send_message",
+    title: "mcp.chapchoo.send",
     status: "completed",
     toolInput: {
       json: JSON.stringify({
         server: "chapchoo",
-        tool: "send_message",
+        tool: "send",
         arguments: {
-          text: "테마의 **색상 변수**를 정리했습니다.\n\n루트에서 `pnpm test`를 실행하실 수 있습니다.",
+          action: "finish",
+          message:
+            "테마의 **색상 변수**를 정리했습니다.\n\n루트에서 `pnpm test`를 실행하실 수 있습니다.",
         },
       }),
     },

@@ -11,6 +11,7 @@ import {
 } from "@chapchoo/rpc-client/conversations";
 import type {
   HarnessSupply,
+  MessagePageFrame,
   OwnerConversation,
   CurrentSystemPrompt,
 } from "@chapchoo/rpc-client/conversations";
@@ -121,17 +122,20 @@ export async function nativeConversation(
   let provider: Awaited<ReturnType<Assembly["startDockerProvider"]>> | null =
     null;
   let stage = "initialize";
+  const authentication = () => {
+    const metadata = new Metadata();
+    if (token) metadata.set("authorization", `Bearer ${token}`);
+    return metadata;
+  };
   const call = <I, O>(
     method: Unary<I, O>,
     input: I,
     budgetMs = 15_000,
   ): Promise<O> =>
     new Promise((resolve, reject) => {
-      const metadata = new Metadata();
-      if (token) metadata.set("authorization", `Bearer ${token}`);
       method(
         input,
-        metadata,
+        authentication(),
         { deadline: Date.now() + budgetMs },
         (error, result) => {
           if (error || result === undefined)
@@ -317,17 +321,23 @@ export async function nativeConversation(
         const native = await docker.current();
         result.push(await docker.conversationPublicationStages(native));
         if (capture?.conversationId) {
-          const receipts = await call(
-            conversations.messages.bind(conversations),
-            {
-              scope: {
-                agentId: agent.id,
-                conversationId: capture.conversationId,
+          const frames: AsyncIterable<MessagePageFrame> =
+            conversations.readMessagePage(
+              {
+                scope: {
+                  agentId: agent.id,
+                  conversationId: capture.conversationId,
+                },
+                limit: 25,
               },
-              limit: 25,
-            },
-            2_000,
-          );
+              authentication(),
+              { deadline: Date.now() + 2_000 },
+            );
+          let receipts: MessagePageFrame["region"];
+          for await (const frame of frames) {
+            if (frame.region) receipts = frame.region;
+          }
+          if (!receipts) throw new Error("Missing message receipt region");
           result.push(
             `userReceipts=${receipts.messages.filter((message) => message.role === MessageRole.MESSAGE_ROLE_USER).length}`,
             `agentReceipts=${receipts.messages.filter((message) => message.role === MessageRole.MESSAGE_ROLE_AGENT).length}`,

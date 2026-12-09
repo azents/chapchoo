@@ -239,23 +239,11 @@ impl Conversations for ConversationServices {
             prompt: evidence.map(crate::project_instructions::evidence),
         }))
     }
-    async fn messages(
-        &self,
-        request: Request<wire::OwnerMessagesRequest>,
-    ) -> Result<Response<wire::MessageRegion>, Status> {
-        messages::list(self, request).await
-    }
     async fn read_message_page(
         &self,
         request: Request<wire::OwnerMessagesRequest>,
     ) -> Result<Response<Self::ReadMessagePageStream>, Status> {
         messages::page(self, request).await
-    }
-    async fn read_message(
-        &self,
-        request: Request<wire::OwnerMessageRead>,
-    ) -> Result<Response<wire::FieldChunk>, Status> {
-        messages::read(self, request).await
     }
     async fn inputs(
         &self,

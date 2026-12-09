@@ -148,7 +148,7 @@ impl From<MessageWindow> for ConversationMessageWindow {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Message {
+pub(super) struct Message {
     id: String,
     role: &'static str,
     order: Decimal,
@@ -157,12 +157,12 @@ struct Message {
     source_input_request_id: Option<String>,
     original_accepted_at: Option<Decimal>,
     total_bytes: Decimal,
-    text: Option<String>,
+    text: String,
     attachments: Vec<Attachment>,
 }
 
-impl From<ConversationMessageMetadata> for Message {
-    fn from(value: ConversationMessageMetadata) -> Self {
+impl Message {
+    fn new(value: ConversationMessageMetadata, text: String) -> Self {
         let receipt = value.receipt;
         Self {
             id: receipt.id,
@@ -176,7 +176,7 @@ impl From<ConversationMessageMetadata> for Message {
             source_input_request_id: receipt.source_input_request_id,
             original_accepted_at: receipt.original_accepted_at.map(Decimal),
             total_bytes: Decimal(value.bytes),
-            text: None,
+            text,
             attachments: value
                 .attachments
                 .into_iter()
@@ -187,16 +187,19 @@ impl From<ConversationMessageMetadata> for Message {
 }
 
 #[derive(Serialize)]
-pub(super) struct MessagePage {
-    messages: Vec<Message>,
-    through: Decimal,
+#[serde(tag = "type", rename_all = "camelCase")]
+pub(super) enum MessagePageEvent {
+    Message { message: Message },
+    Complete { through: Decimal },
 }
 
 pub(super) async fn chat_messages(
     host: &Host,
     scope: MessageScope,
     window: MessageWindow,
-) -> DesktopResult<MessagePage> {
+    events: tauri::ipc::Channel<MessagePageEvent>,
+) -> DesktopResult<()> {
+    const CHUNK_BYTES: u32 = 32 * 1024;
     let time = now()?;
     let scope = scope.read();
     let page = host
@@ -207,42 +210,52 @@ pub(super) async fn chat_messages(
         .conversation
         .message_page_bodies(&host.owner, &scope, &page, time)
         .await?;
-    let mut messages: Vec<_> = page.messages.into_iter().map(Message::from).collect();
+    let send_message = |metadata, text| {
+        events
+            .send(MessagePageEvent::Message {
+                message: Message::new(metadata, text),
+            })
+            .map_err(|_| DesktopError::Unavailable)
+    };
     if let Some(bodies) = bodies {
-        for (message, text) in messages.iter_mut().zip(bodies) {
-            message.text = Some(text);
+        for (metadata, text) in page.messages.into_iter().zip(bodies) {
+            send_message(metadata, text)?;
+        }
+    } else {
+        for message in page.messages {
+            let length = u32::try_from(message.bytes).map_err(|_| DesktopError::Storage)?;
+            let mut body = Vec::new();
+            for offset in (0..length).step_by(CHUNK_BYTES as usize) {
+                let chunk = host
+                    .conversation
+                    .message_chunk(
+                        &host.owner,
+                        &ConversationMessageRead {
+                            scope: ConversationMessageScope { ..scope },
+                            message_id: &message.receipt.id,
+                            offset,
+                            length: CHUNK_BYTES,
+                        },
+                        time,
+                    )
+                    .await?;
+                if chunk.offset != offset
+                    || chunk.total_bytes != i64::from(length)
+                    || chunk.bytes.len() != (length - offset).min(CHUNK_BYTES) as usize
+                {
+                    return Err(DesktopError::Storage);
+                }
+                body.extend(chunk.bytes);
+            }
+            let text = String::from_utf8(body).map_err(|_| DesktopError::Storage)?;
+            send_message(message, text)?;
         }
     }
-    Ok(MessagePage {
-        messages,
-        through: Decimal(page.through),
-    })
-}
-
-pub(super) async fn chat_read_message(
-    host: &Host,
-    scope: MessageScope,
-    message_id: String,
-    offset: u32,
-) -> DesktopResult<Chunk> {
-    let value = host
-        .conversation
-        .message_chunk(
-            &host.owner,
-            &ConversationMessageRead {
-                scope: scope.read(),
-                message_id: &message_id,
-                offset,
-                length: 32 * 1024,
-            },
-            now()?,
-        )
-        .await?;
-    Ok(Chunk {
-        offset: value.offset,
-        total_bytes: Decimal(value.total_bytes),
-        content: value.bytes,
-    })
+    events
+        .send(MessagePageEvent::Complete {
+            through: Decimal(page.through),
+        })
+        .map_err(|_| DesktopError::Unavailable)
 }
 
 #[derive(Serialize)]

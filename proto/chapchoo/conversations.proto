@@ -21,9 +21,7 @@ service Conversations {
   rpc ReadInput(OwnerInputRead) returns (FieldChunk);
   rpc DeleteInput(OwnerDeleteInput) returns (google.protobuf.Empty);
   rpc RetryInput(OwnerRetryInput) returns (InputAcceptance);
-  rpc Messages(OwnerMessagesRequest) returns (MessageRegion);
   rpc ReadMessagePage(OwnerMessagesRequest) returns (stream MessagePageFrame);
-  rpc ReadMessage(OwnerMessageRead) returns (FieldChunk);
   rpc SubmitAnswer(OwnerAnswerPiece) returns (OwnerAnswerProgress);
   rpc AnswerResult(OwnerAnswerResultRequest) returns (OwnerAnswerStatus);
   rpc RequestAnswer(OwnerRequestAnswer) returns (OwnerAnswerStatus);
@@ -139,9 +137,6 @@ message MessageRegion {
 message MessagePageFrame {
   // The receipt region comes first, followed by all bodies in receipt order.
   oneof part { MessageRegion region = 1; FieldChunk body = 2; }
-}
-message OwnerMessageRead {
-  MessageScope scope = 1; string message_id = 2; uint32 offset = 3; uint32 length = 4;
 }
 message OwnerConversation {
   CaptureState conversation = 1; ObservedNative observed_native = 2;
@@ -604,6 +599,7 @@ message ContinuationHandoff {
   NativeTarget target = 3;
   NativeNormalEnding ending = 4;
   string operation_id = 5;
+  // Required. The Connector must reserve any native model start.
   bool guards_model_start = 6;
 }
 message ContinuationGrant {
@@ -659,6 +655,7 @@ message InputCommand {
 }
 message InputChunkRequest {
   CaptureSource source = 1; InputCommand command = 2; uint32 offset = 3;
+  // Required. The Connector must reserve any native model start.
   bool guards_model_start = 4;
 }
 message StagedInputChunkRequest {

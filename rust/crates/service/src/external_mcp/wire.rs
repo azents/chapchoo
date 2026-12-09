@@ -10,8 +10,8 @@ use reqwest::{
 use rmcp::{
     RoleClient,
     model::{
-        ClientJsonRpcMessage, ClientNotification, ClientRequest, ErrorCode, ErrorData,
-        ProtocolVersion, RequestId, ResultType, ServerJsonRpcMessage, ServerResult,
+        ClientJsonRpcMessage, ClientRequest, ErrorCode, ErrorData, RequestId, ResultType,
+        ServerJsonRpcMessage, ServerResult,
     },
     transport::{
         Transport,
@@ -27,7 +27,7 @@ use std::{
     io,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicU8, Ordering},
     },
 };
 use tokio::sync::OwnedSemaphorePermit;
@@ -35,38 +35,7 @@ use tokio::sync::OwnedSemaphorePermit;
 type HttpError = StreamableHttpError<reqwest::Error>;
 type SseBody = BoxStream<'static, Result<Sse, SseError>>;
 
-const SESSION_HEADER: &str = "mcp-session-id";
 const VERSION_HEADER: &str = "mcp-protocol-version";
-// The SDK logs its session identifier; only this adapter handles the real one.
-const LOCAL_SESSION: &str = "external-mcp-session";
-const MAX_SESSION_BYTES: usize = 1024;
-
-#[derive(Default)]
-pub(super) struct Probe(AtomicBool);
-
-impl Probe {
-    pub(super) fn fallback_allowed(&self) -> bool {
-        self.0.load(Ordering::Acquire)
-    }
-
-    fn inspect(&self, status: StatusCode, id: &RequestId, message: Option<&ServerJsonRpcMessage>) {
-        let fallback = match message {
-            Some(ServerJsonRpcMessage::Error(error)) => {
-                let correlated = error.id.as_ref() == Some(id);
-                !modern_rejection(error.error.code)
-                    && (status == StatusCode::BAD_REQUEST && (correlated || error.id.is_none())
-                        || status == StatusCode::OK
-                            && correlated
-                            && error.error.code == ErrorCode::METHOD_NOT_FOUND)
-            }
-            None => status == StatusCode::BAD_REQUEST,
-            Some(_) => false,
-        };
-        if fallback {
-            self.0.store(true, Ordering::Release);
-        }
-    }
-}
 
 fn modern_rejection(code: ErrorCode) -> bool {
     matches!(
@@ -77,24 +46,9 @@ fn modern_rejection(code: ErrorCode) -> bool {
     )
 }
 
-#[derive(Default)]
-pub(super) struct Earlier {
-    version: Option<HeaderValue>,
-    session: Option<HeaderValue>,
-    pub(super) unsupported_version: bool,
-}
-
-#[derive(Clone)]
-pub(super) enum Negotiation {
-    Modern(Arc<Probe>),
-    Earlier(Arc<Mutex<Earlier>>),
-}
-
 #[derive(PartialEq, Eq)]
 enum Method {
     Discover,
-    Initialize,
-    Initialized,
     List,
     Call,
 }
@@ -134,7 +88,6 @@ pub(super) struct ProfileHttp {
     slot: Arc<OwnedSemaphorePermit>,
     lists: ListWitness,
     dispatch: Option<Arc<SingleDispatch>>,
-    negotiation: Negotiation,
 }
 
 #[derive(Default)]
@@ -174,138 +127,49 @@ impl ProfileHttp {
         slot: Arc<OwnedSemaphorePermit>,
         lists: ListWitness,
         dispatch: Option<Arc<SingleDispatch>>,
-        negotiation: Negotiation,
     ) -> Self {
         Self {
             client,
             slot,
             lists,
             dispatch,
-            negotiation,
         }
     }
 
-    fn method(
-        &self,
-        message: &ClientJsonRpcMessage,
-    ) -> Result<(Method, Option<RequestId>), HttpError> {
-        let earlier = matches!(self.negotiation, Negotiation::Earlier(_));
-        match message {
-            ClientJsonRpcMessage::Request(request) => {
-                let method = match &request.request {
-                    ClientRequest::DiscoverRequest(_) if !earlier => Method::Discover,
-                    ClientRequest::InitializeRequest(_) if earlier => Method::Initialize,
-                    ClientRequest::ListToolsRequest(_) => Method::List,
-                    ClientRequest::CallToolRequest(_) if self.dispatch.is_some() => Method::Call,
-                    _ => return Err(outside_profile()),
-                };
-                Ok((method, Some(request.id.clone())))
-            }
-            ClientJsonRpcMessage::Notification(notification)
-                if earlier
-                    && matches!(
-                        &notification.notification,
-                        ClientNotification::InitializedNotification(_)
-                    ) =>
-            {
-                Ok((Method::Initialized, None))
-            }
-            _ => Err(outside_profile()),
-        }
-    }
-
-    fn earlier_headers(&self, session: Option<&str>) -> Result<HeaderMap, HttpError> {
-        let Negotiation::Earlier(state) = &self.negotiation else {
+    fn method(&self, message: &ClientJsonRpcMessage) -> Result<(Method, RequestId), HttpError> {
+        let ClientJsonRpcMessage::Request(request) = message else {
             return Err(outside_profile());
         };
-        let state = state.lock();
-        let version = state.version.as_ref().ok_or_else(outside_profile)?;
-        if session != state.session.as_ref().map(|_| LOCAL_SESSION) {
-            return Err(outside_profile());
-        }
-        let mut headers = HeaderMap::new();
-        headers.insert(VERSION_HEADER, version.clone());
-        if let Some(value) = &state.session {
-            headers.insert(SESSION_HEADER, value.clone());
-        }
-        Ok(headers)
-    }
-
-    fn initialize(
-        &self,
-        message: &ServerJsonRpcMessage,
-        id: &RequestId,
-        session: Option<HeaderValue>,
-    ) -> Result<Option<String>, HttpError> {
-        let Negotiation::Earlier(state) = &self.negotiation else {
-            return Err(outside_profile());
+        let method = match &request.request {
+            ClientRequest::DiscoverRequest(_) => Method::Discover,
+            ClientRequest::ListToolsRequest(_) => Method::List,
+            ClientRequest::CallToolRequest(_) if self.dispatch.is_some() => Method::Call,
+            _ => return Err(outside_profile()),
         };
-        if matches!(message, ServerJsonRpcMessage::Error(error) if error.id.as_ref() == Some(id)) {
-            return Ok(None);
-        }
-        let ServerJsonRpcMessage::Response(response) = message else {
-            return Err(outside_profile());
-        };
-        let ServerResult::InitializeResult(result) = &response.result else {
-            return Err(outside_profile());
-        };
-        if &response.id != id {
-            return Err(outside_profile());
-        }
-        let mut state = state.lock();
-        if ![
-            ProtocolVersion::V_2025_11_25,
-            ProtocolVersion::V_2025_06_18,
-            ProtocolVersion::V_2025_03_26,
-        ]
-        .contains(&result.protocol_version)
-        {
-            state.unsupported_version = true;
-            return Err(outside_profile());
-        }
-        if state.version.is_some() {
-            return Err(outside_profile());
-        }
-        state.version = Some(
-            HeaderValue::from_str(result.protocol_version.as_str())
-                .map_err(|_| outside_profile())?,
-        );
-        state.session = session;
-        Ok(state.session.as_ref().map(|_| LOCAL_SESSION.to_owned()))
+        Ok((method, request.id.clone()))
     }
 
     fn typed_reply(
         &self,
         method: Method,
         id: &RequestId,
-        status: StatusCode,
         message: ServerJsonRpcMessage,
-        session: Option<HeaderValue>,
     ) -> Result<StreamableHttpPostResponse, HttpError> {
-        let marker = match method {
-            Method::Discover => {
-                if let Negotiation::Modern(probe) = &self.negotiation {
-                    probe.inspect(status, id, Some(&message));
-                }
-                if matches!(
-                    &message,
-                    ServerJsonRpcMessage::Error(error) if modern_rejection(error.error.code)
-                        && error.id.as_ref() != Some(id)
-                ) {
-                    return Err(HttpError::UnexpectedServerResponse(
-                        "uncorrelated MCP negotiation response".into(),
-                    ));
-                }
-                None
-            }
-            Method::Initialize => self.initialize(&message, id, session)?,
-            Method::List => {
-                self.lists.remember(&message, id);
-                None
-            }
-            _ => None,
-        };
-        Ok(StreamableHttpPostResponse::Json(message, marker))
+        if method == Method::Discover
+            && matches!(
+                &message,
+                ServerJsonRpcMessage::Error(error) if modern_rejection(error.error.code)
+                    && error.id.as_ref() != Some(id)
+            )
+        {
+            return Err(HttpError::UnexpectedServerResponse(
+                "uncorrelated MCP negotiation response".into(),
+            ));
+        }
+        if method == Method::List {
+            self.lists.remember(&message, id);
+        }
+        Ok(StreamableHttpPostResponse::Json(message, None))
     }
 }
 
@@ -321,25 +185,17 @@ impl StreamableHttpClient for ProfileHttp {
         custom_headers: HashMap<HeaderName, HeaderValue>,
     ) -> Result<StreamableHttpPostResponse, HttpError> {
         let (method, id) = self.method(&message)?;
-        let modern = matches!(self.negotiation, Negotiation::Modern(_));
-        if auth_header.is_some() || session_id.is_some() && (modern || method == Method::Initialize)
-        {
+        if auth_header.is_some() || session_id.is_some() {
             return Err(outside_profile());
         }
-        let mut headers = if !modern && method != Method::Initialize {
-            self.earlier_headers(session_id.as_deref())?
-        } else {
-            HeaderMap::new()
-        };
+        let mut headers = HeaderMap::new();
         for (name, value) in custom_headers {
             match name.as_str() {
-                VERSION_HEADER if !modern => {}
-                "mcp-method" | VERSION_HEADER if modern => {
+                "mcp-method" | VERSION_HEADER => {
                     headers.insert(name, value);
                 }
                 name_text
-                    if modern
-                        && method == Method::Call
+                    if method == Method::Call
                         && (name_text == "mcp-name" || name_text.starts_with("mcp-param-")) =>
                 {
                     headers.insert(name, value);
@@ -372,21 +228,12 @@ impl StreamableHttpClient for ProfileHttp {
             .map_err(HttpError::Client)?;
         let status = response.status();
         let failure = || HttpError::HttpStatus(HttpStatusError::new(status.as_u16(), None));
-        if method == Method::Initialized && status == StatusCode::ACCEPTED {
-            return Ok(StreamableHttpPostResponse::Accepted);
-        }
         if status.is_success() && status != StatusCode::OK {
             return Err(failure());
         }
         if status.is_redirection() || matches!(status.as_u16(), 401 | 403 | 429) {
             return Err(failure());
         }
-        let id = id.as_ref().ok_or_else(failure)?;
-        let session = if method == Method::Initialize && status.is_success() {
-            session_header(response.headers())?
-        } else {
-            None
-        };
         let media = media_type(response.headers());
         if media == Some(Media::Sse) && status.is_success() {
             let slot = self.slot.clone();
@@ -414,19 +261,11 @@ impl StreamableHttpClient for ProfileHttp {
                 StreamableHttpPostResponse::Sse(SseStream::from_bytes_stream(chunks).boxed(), None);
             if method != Method::Call {
                 let (message, _) = reply.expect_initialized::<reqwest::Error>().await?;
-                return self.typed_reply(method, id, status, message, session);
+                return self.typed_reply(method, &id, message);
             }
             return Ok(reply);
         }
         if media != Some(Media::Json) {
-            if method == Method::Discover
-                && status == StatusCode::BAD_REQUEST
-                && let Negotiation::Modern(probe) = &self.negotiation
-            {
-                let body = read_body(&mut response).await?;
-                let parsed = serde_json::from_slice(&body).ok();
-                probe.inspect(status, id, parsed.as_ref());
-            }
             return Err(if status.is_success() {
                 HttpError::UnexpectedContentType(None)
             } else {
@@ -439,46 +278,20 @@ impl StreamableHttpClient for ProfileHttp {
         } else {
             match serde_json::from_slice(&body) {
                 Ok(error @ ServerJsonRpcMessage::Error(_)) => error,
-                other => {
-                    if method == Method::Discover
-                        && let Negotiation::Modern(probe) = &self.negotiation
-                    {
-                        probe.inspect(status, id, other.as_ref().ok());
-                    }
-                    return Err(failure());
-                }
+                _ => return Err(failure()),
             }
         };
-        self.typed_reply(method, id, status, parsed, session)
+        self.typed_reply(method, &id, parsed)
     }
 
     async fn delete_session(
         &self,
-        uri: Arc<str>,
-        session: Arc<str>,
-        auth: Option<String>,
+        _: Arc<str>,
+        _: Arc<str>,
+        _: Option<String>,
         _: HashMap<HeaderName, HeaderValue>,
     ) -> Result<(), HttpError> {
-        if auth.is_some() {
-            return Err(outside_profile());
-        }
-        let response = self
-            .client
-            .delete(uri.as_ref())
-            .headers(self.earlier_headers(Some(session.as_ref()))?)
-            .send()
-            .await
-            .map_err(HttpError::Client)?;
-        match response.status() {
-            status if status.is_success() => Ok(()),
-            StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_FOUND => {
-                Err(HttpError::ServerDoesNotSupportDeleteSession)
-            }
-            status => Err(HttpError::HttpStatus(HttpStatusError::new(
-                status.as_u16(),
-                None,
-            ))),
-        }
+        Err(HttpError::ServerDoesNotSupportDeleteSession)
     }
 
     async fn get_stream(
@@ -505,24 +318,6 @@ async fn read_body(response: &mut reqwest::Response) -> Result<Vec<u8>, HttpErro
         body.extend_from_slice(&chunk);
     }
     Ok(body)
-}
-
-fn session_header(headers: &HeaderMap) -> Result<Option<HeaderValue>, HttpError> {
-    let mut entries = headers.get_all(SESSION_HEADER).iter();
-    let Some(value) = entries.next() else {
-        return Ok(None);
-    };
-    let bytes = value.as_bytes();
-    if entries.next().is_some()
-        || bytes.is_empty()
-        || bytes.len() > MAX_SESSION_BYTES
-        || !bytes.iter().all(u8::is_ascii_graphic)
-    {
-        return Err(outside_profile());
-    }
-    let mut value = value.clone();
-    value.set_sensitive(true);
-    Ok(Some(value))
 }
 
 #[derive(PartialEq)]

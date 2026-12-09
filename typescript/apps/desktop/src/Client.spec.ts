@@ -141,6 +141,14 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
               }),
             ).finish(),
           );
+        case "input_target":
+          return bytes(
+            Chat.CurrentCaptureState.encode(
+              Chat.CurrentCaptureState.create({
+                conversation: Chat.CaptureState.create({ conversationId }),
+              }),
+            ).finish(),
+          );
         case "inputs":
           return bytes(
             Chat.RetainedInputs.encode(Chat.RetainedInputs.create()).finish(),

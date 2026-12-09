@@ -20,83 +20,80 @@ function record(): ConversationRecord {
     locations: [],
   };
 }
-for (const tool of ["send", "send_message", "publish_text"]) {
-  void test(`publication preserves ${tool} structured identity and normalized body`, () => {
-    const body = "  **확인한 방법**입니다.\n\n`pnpm test`를 실행하세요. ";
-    const original = JSON.stringify({
-      server: "chapchoo",
-      tool,
-      arguments:
-        tool === "send" ? { action: "finish", message: body } : { text: body },
-    });
-    const publication: ConversationRecord = {
-      ...record(),
-      kind: "tool",
-      toolKind: "execute",
-      title: "Not the body",
-      content: [{ type: "text", text: "Unrelated native progress" }],
-      toolInput: { json: original },
-      toolOutput: {
-        json: JSON.stringify({
-          result: {
-            content: [{ type: "text", text: "Message accepted." }],
-            structuredContent: { message_id: "message" },
-          },
-          error: null,
-        }),
-      },
-    };
-    assert.equal(recordPreview(publication), plainPreview(body));
-    assert.equal(
-      recordPreview({
-        ...record(),
-        kind: "user",
-        content: [{ type: "text", text: body }],
-      }),
-      recordPreview(publication),
-    );
-    assert.deepEqual(recordPublication(publication), {
-      text: body,
-      resultText: "Message accepted.",
-    });
-    assert.equal(publication.toolInput?.json, original);
-    assert.equal(
-      recordPublication({ ...publication, toolOutput: void 0 })?.text,
-      body,
-    );
-    assert.equal(
-      recordPublication({ ...publication, toolOutput: { json: "{" } })?.text,
-      body,
-    );
-    for (const candidate of [
-      { ...publication, kind: "assistant" as const },
-      {
-        ...publication,
-        toolKind: "other",
-        toolInput: { json: '{"text":"looks like a message"}' },
-      },
-      {
-        ...publication,
-        title: "mcp.chapchoo.send_message",
-        toolInput: { json: "{}" },
-      },
-      {
-        ...publication,
-        toolInput: {
-          json: '{"server":"another","tool":"send_message","arguments":{"text":"same"}}',
-        },
-      },
-      {
-        ...publication,
-        toolInput: {
-          json: '{"server":"chapchoo","tool":"other","arguments":{"text":"same"}}',
-        },
-      },
-    ]) {
-      assert.equal(recordPublication(candidate), null);
-    }
+void test("publication preserves the send identity and normalized body", () => {
+  const body = "  **확인한 방법**입니다.\n\n`pnpm test`를 실행하세요. ";
+  const original = JSON.stringify({
+    server: "chapchoo",
+    tool: "send",
+    arguments: { action: "finish", message: body },
   });
-}
+  const publication: ConversationRecord = {
+    ...record(),
+    kind: "tool",
+    toolKind: "execute",
+    title: "Not the body",
+    content: [{ type: "text", text: "Unrelated native progress" }],
+    toolInput: { json: original },
+    toolOutput: {
+      json: JSON.stringify({
+        result: {
+          content: [{ type: "text", text: "Message accepted." }],
+          structuredContent: { message_id: "message" },
+        },
+        error: null,
+      }),
+    },
+  };
+  assert.equal(recordPreview(publication), plainPreview(body));
+  assert.equal(
+    recordPreview({
+      ...record(),
+      kind: "user",
+      content: [{ type: "text", text: body }],
+    }),
+    recordPreview(publication),
+  );
+  assert.deepEqual(recordPublication(publication), {
+    text: body,
+    resultText: "Message accepted.",
+  });
+  assert.equal(publication.toolInput?.json, original);
+  assert.equal(
+    recordPublication({ ...publication, toolOutput: void 0 })?.text,
+    body,
+  );
+  assert.equal(
+    recordPublication({ ...publication, toolOutput: { json: "{" } })?.text,
+    body,
+  );
+  for (const candidate of [
+    { ...publication, kind: "assistant" as const },
+    {
+      ...publication,
+      toolKind: "other",
+      toolInput: { json: '{"text":"looks like a message"}' },
+    },
+    {
+      ...publication,
+      title: "mcp.chapchoo.send",
+      toolInput: { json: "{}" },
+    },
+    {
+      ...publication,
+      toolInput: {
+        json: '{"server":"another","tool":"send","arguments":{"action":"finish","message":"same"}}',
+      },
+    },
+    {
+      ...publication,
+      toolInput: {
+        json: '{"server":"chapchoo","tool":"other","arguments":{"text":"same"}}',
+      },
+    },
+  ]) {
+    assert.equal(recordPublication(candidate), null);
+  }
+});
 
 void test("a silent send remains a tool record with its original arguments and result", () => {
   const update: ConversationRecord = {

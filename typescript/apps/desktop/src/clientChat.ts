@@ -104,7 +104,7 @@ async function readMessagePage(
   scope: ClientScope,
   request: Wire.OwnerMessagesRequest,
   receive: (frame: Wire.MessagePageFrame) => void,
-): Promise<boolean> {
+): Promise<void> {
   const payload = Array.from(
     Wire.OwnerMessagesRequest.encode(request).finish(),
   );
@@ -127,7 +127,6 @@ async function readMessagePage(
     receive(Wire.MessagePageFrame.decode(bytes.subarray(cursor, end)));
     cursor = end;
   }
-  return bytes.length > 0;
 }
 
 export function remoteChat(scope: ClientScope): ChatOperations {
@@ -181,8 +180,11 @@ export function remoteChat(scope: ClientScope): ChatOperations {
       Wire.OwnerInputResultRequest,
       Wire.OwnerInputStatus,
     ),
-    messages: rpc("messages", Wire.OwnerMessagesRequest, Wire.MessageRegion),
-    readMessage: rpc("read_message", Wire.OwnerMessageRead, Wire.FieldChunk),
+    inputTarget: rpc(
+      "input_target",
+      Wire.OwnerConversationRequest,
+      Wire.CurrentCaptureState,
+    ),
     readMessagePage: (request, receive) =>
       readMessagePage(scope, request, receive),
     submitAnswer: rpc(

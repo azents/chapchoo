@@ -3,7 +3,7 @@ import type {
   SavedHarnessSupply,
 } from "@chapchoo/web-core/conversation-types";
 import type { NativeAttachmentAccess } from "@chapchoo/chat/components/ChatFiles";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { readProjectedMessages } from "@chapchoo/web-core/conversation-message-projection";
 import {
   readProjectionBytes,
@@ -45,6 +45,12 @@ import type {
   InputReceipt,
   InputHistoryAnchor,
 } from "@chapchoo/web-core/conversation-types";
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__: { unregisterCallback(id: number): void };
+  }
+}
 
 type Native = NonNullable<ConversationHeader["native"]>;
 type Observed = Pick<
@@ -143,27 +149,63 @@ function messageWindow(
 
 type NativeMessage = Omit<
   MessageProjection,
-  "order" | "receivedAt" | "originalAcceptedAt" | "totalBytes" | "text"
+  "order" | "receivedAt" | "originalAcceptedAt" | "totalBytes"
 > & {
   order: string;
   receivedAt: string;
   originalAcceptedAt: string | null;
   totalBytes: string;
-  text?: string | null;
 };
+
+type NativeMessagePageEvent =
+  | { type: "message"; message: NativeMessage }
+  | { type: "complete"; through: string };
 
 const messageReader: MessageProjectionReader = {
   current: async (agentId) =>
     (await invoke<string | null>("chat_conversation_id", { agentId })) ??
     undefined,
-  messages: async (scope, window) => {
-    const page = await invoke<{ messages: NativeMessage[]; through: string }>(
-      "chat_messages",
-      { scope, window: messageWindow(window) },
-    );
+  messages: async (scope, range) => {
+    const messages: NativeMessage[] = [];
+    const through = await new Promise<string>((resolve, reject) => {
+      let completed = false;
+      let timeout: number | undefined;
+      const events = new Channel<NativeMessagePageEvent>((event) => {
+        if (event.type === "message") {
+          messages.push(event.message);
+        } else {
+          completed = true;
+          window.clearTimeout(timeout);
+          resolve(event.through);
+        }
+      });
+      const failed = (error: unknown): void => {
+        events.onmessage = (): undefined => undefined;
+        window.__TAURI_INTERNALS__.unregisterCallback(events.id);
+        reject(
+          error instanceof Error
+            ? error
+            : new Error("Conversation message page could not be loaded", {
+                cause: error,
+              }),
+        );
+      };
+      void invoke("chat_messages", {
+        scope,
+        window: messageWindow(range),
+        events,
+      }).then(() => {
+        if (!completed) {
+          timeout = window.setTimeout(
+            () => failed(new Error("Conversation message page is incomplete")),
+            15_000,
+          );
+        }
+      }, failed);
+    });
     return {
-      through: conversationReadInteger.parse(page.through),
-      messages: page.messages.map((message) => ({
+      through: conversationReadInteger.parse(through),
+      messages: messages.map((message) => ({
         ...message,
         order: conversationReadInteger.parse(message.order),
         receivedAt: conversationReadInteger.parse(message.receivedAt),
@@ -174,12 +216,9 @@ const messageReader: MessageProjectionReader = {
             ? undefined
             : conversationReadInteger.parse(message.originalAcceptedAt),
         totalBytes: conversationReadInteger.parse(message.totalBytes),
-        text: message.text ?? undefined,
       })),
     };
   },
-  message: (scope, messageId, offset) =>
-    chunk("chat_read_message", { scope, messageId, offset }),
 };
 
 type NativeRecord = Omit<ProjectionRecord, "anchor" | "updatedOrdinal"> & {

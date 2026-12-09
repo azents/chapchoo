@@ -80,16 +80,13 @@ impl PreparedExternal {
             &route,
         )?;
         request.set_timeout(PREPARATION_TIMEOUT);
-        let result = match tokio::time::timeout(
+        let result = tokio::time::timeout(
             PREPARATION_TIMEOUT,
             rpc::client(&route).confirm_external_reuse(request),
         )
-        .await?
-        {
-            Ok(result) => result.into_inner().confirmed,
-            Err(status) if status.code() == tonic::Code::Unimplemented => false,
-            Err(status) => return Err(status.into()),
-        };
+        .await??
+        .into_inner()
+        .confirmed;
         if !matches_route(&selection, &current.snapshot()?.source) {
             return Err("External MCP preparation route changed".into());
         }
@@ -101,10 +98,14 @@ impl PreparedExternal {
         source: CaptureSource,
         entries: BTreeMap<String, ListToolsResult>,
     ) -> Result<Self, AppError> {
+        let model_slots = (1..)
+            .zip(entries.keys().cloned())
+            .map(|(slot, id)| (id, slot))
+            .collect();
         Ok(Self {
             supply: effective_supply(entries.iter())?,
             entries,
-            model_slots: BTreeMap::new(),
+            model_slots,
             selection: Some(selection(source, "execution".into(), "setup".into())),
             diagnostics: SelectionDiagnostics::default(),
         })
@@ -362,14 +363,12 @@ impl Assembly {
                     {
                         return Err("External MCP catalogue is incomplete".into());
                     }
-                    if *slot != 0 {
-                        if chapchoo_domain::local_mcp::short_external_name(*slot).is_none()
-                            || self.model_slots.values().any(|other| other == slot)
-                        {
-                            return Err("Invalid external MCP model slot".into());
-                        }
-                        self.model_slots.insert(id.clone(), *slot);
+                    if chapchoo_domain::local_mcp::short_external_name(*slot).is_none()
+                        || self.model_slots.values().any(|other| other == slot)
+                    {
+                        return Err("Invalid external MCP model slot".into());
                     }
+                    self.model_slots.insert(id.clone(), *slot);
                     self.entries
                         .insert(id, chapchoo_service::native_mcp_list(list));
                     self.partial = None;
@@ -515,13 +514,13 @@ mod tests {
         Ok(())
     }
 
-    fn chunk(id: &str, json: &[u8], final_chunk: bool) -> wire::ExternalCatalogFrame {
+    fn chunk(id: &str, slot: u64, json: &[u8], final_chunk: bool) -> wire::ExternalCatalogFrame {
         wire::ExternalCatalogFrame {
             integration_id: id.into(),
             payload: Some(Payload::Catalogue(wire::ExternalCatalogChunk {
                 json: json.to_vec(),
                 final_chunk,
-                model_slot: 0,
+                model_slot: slot,
             })),
         }
     }
@@ -554,13 +553,16 @@ mod tests {
         let parts = json.chunks(32 * 1024);
         let count = parts.len();
         for (index, bytes) in parts.enumerate() {
-            assembly.push(chunk("first", bytes, index + 1 == count))?;
+            assembly.push(chunk("first", 1, bytes, index + 1 == count))?;
         }
         assembly.push(unavailable("second"))?;
-        assembly.push(chunk("third", br#"{"tools":[]}"#, true))?;
+        assembly.push(chunk("third", 3, br#"{"tools":[]}"#, true))?;
         assembly.push(end())?;
         let (entries, slots, diagnostics) = assembly.finish()?;
-        assert!(slots.is_empty());
+        assert_eq!(
+            slots,
+            BTreeMap::from([("first".into(), 1), ("third".into(), 3)])
+        );
         assert_eq!(entries.len(), 2);
         assert_eq!(
             entries["first"].tools[0].description.as_deref(),
@@ -579,11 +581,11 @@ mod tests {
     #[test]
     fn refuses_unterminated_interleaved_or_post_terminal_frames() -> Result<(), AppError> {
         let mut assembly = Assembly::default();
-        assembly.push(chunk("first", br#"{"tools":[]}"#, true))?;
+        assembly.push(chunk("first", 1, br#"{"tools":[]}"#, true))?;
         assert!(assembly.finish().is_err());
-        for invalid in [end(), chunk("second", b"}", true), unavailable("second")] {
+        for invalid in [end(), chunk("second", 2, b"}", true), unavailable("second")] {
             let mut assembly = Assembly::default();
-            assembly.push(chunk("first", br#"{"tools":[]"#, false))?;
+            assembly.push(chunk("first", 1, br#"{"tools":[]"#, false))?;
             assert!(assembly.push(invalid).is_err());
         }
         let mut assembly = Assembly::default();
@@ -601,7 +603,7 @@ mod tests {
         ] {
             assert!(
                 Assembly::default()
-                    .push(chunk("first", json.as_bytes(), true))
+                    .push(chunk("first", 1, json.as_bytes(), true))
                     .is_err()
             );
         }
@@ -609,23 +611,23 @@ mod tests {
         assembly.push(unavailable("first"))?;
         assert!(
             assembly
-                .push(chunk("first", br#"{"tools":[]}"#, true))
+                .push(chunk("first", 1, br#"{"tools":[]}"#, true))
                 .is_err()
         );
         let mut assembly = Assembly::default();
         assert!(
             assembly
-                .push(chunk("first", &vec![b' '; CATALOGUE_BYTES + 1], false))
+                .push(chunk("first", 1, &vec![b' '; CATALOGUE_BYTES + 1], false))
                 .is_err()
         );
         let mut json = br#"{"tools":[]}"#.to_vec();
         json.resize(CATALOGUE_BYTES, b' ');
         let mut assembly = Assembly::default();
-        assembly.push(chunk("first", &json, true))?;
-        assembly.push(chunk("second", &json, true))?;
+        assembly.push(chunk("first", 1, &json, true))?;
+        assembly.push(chunk("second", 2, &json, true))?;
         assert!(
             assembly
-                .push(chunk("third", br#"{"tools":[]}"#, true))
+                .push(chunk("third", 3, br#"{"tools":[]}"#, true))
                 .is_err()
         );
         Ok(())

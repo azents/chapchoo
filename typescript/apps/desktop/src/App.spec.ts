@@ -119,8 +119,18 @@ async function installFixture(
         });
       }
 
+      const callbacks = new Map<number, (value: unknown) => void>();
+      let nextCallback = 0;
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
+          transformCallback(callback: (value: unknown) => void) {
+            const id = ++nextCallback;
+            callbacks.set(id, callback);
+            return id;
+          },
+          unregisterCallback(id: number) {
+            callbacks.delete(id);
+          },
           invoke(
             command: string,
             args: {
@@ -133,6 +143,7 @@ async function installFixture(
               };
               conversationId?: string;
               inputId?: string;
+              events?: { id: number };
               messageId?: string;
               requestId?: string;
               source?: string;
@@ -266,35 +277,42 @@ async function installFixture(
                 };
               case "chat_conversation_id":
                 return conversationId ?? null;
-              case "chat_messages":
+              case "chat_messages": {
                 if (mode === "working" && agentId === "second" && chat)
                   throw new Error("Fixture transcript unavailable");
-                return {
-                  through:
-                    args.window?.through ?? String(chat?.messages.length ?? 0),
-                  messages: (chat?.messages ?? [])
-                    .map((message, i) => ({
-                      id: message.id,
-                      role: message.role,
-                      order: String(i + 1),
-                      receivedAt: "1760000000000",
-                      originalAcceptedAt: null,
-                      totalBytes: String(encoder.encode(message.text).length),
-                      sourceInputId: message.requestId ? message.id : null,
-                      sourceInputRequestId: message.requestId ?? null,
-                    }))
-                    .filter(
-                      (message) =>
-                        args.window?.type !== "after" ||
-                        BigInt(message.order) > BigInt(args.window.order ?? 0),
-                    ),
-                };
-              case "chat_read_message":
-                return chunk(
-                  chat?.messages.find(({ id }) => id === args.messageId)
-                    ?.text ?? "",
-                  args.offset,
+                const emit = callbacks.get(args.events?.id ?? 0);
+                const messages = (chat?.messages ?? [])
+                  .map((message, i) => ({
+                    id: message.id,
+                    role: message.role,
+                    order: String(i + 1),
+                    receivedAt: "1760000000000",
+                    originalAcceptedAt: null,
+                    totalBytes: String(encoder.encode(message.text).length),
+                    text: message.text,
+                    sourceInputId: message.requestId ? message.id : null,
+                    sourceInputRequestId: message.requestId ?? null,
+                  }))
+                  .filter(
+                    (message) =>
+                      args.window?.type !== "after" ||
+                      BigInt(message.order) > BigInt(args.window.order ?? 0),
+                  );
+                messages.forEach((message, index) =>
+                  emit?.({ index, message: { type: "message", message } }),
                 );
+                emit?.({
+                  index: messages.length,
+                  message: {
+                    type: "complete",
+                    through:
+                      args.window?.through ??
+                      String(chat?.messages.length ?? 0),
+                  },
+                });
+                emit?.({ index: messages.length + 1, end: true });
+                return null;
+              }
               case "chat_inputs": {
                 const reference = chat?.pending
                   ? { receipt: chat.receipt, acceptedAt: "1760000000000" }
@@ -732,6 +750,17 @@ test("opens This Mac and saves an Agent only after connecting Codex", async ({
   await wizard.getByText("API key", { exact: true }).click();
   await wizard.getByLabel("OpenAI API key").fill("fixture-only");
   await wizard.getByRole("button", { name: "Connect Codex" }).click();
+  const connection = wizard.getByRole("group", { name: "Codex connection" });
+  await expect(
+    connection.getByText("Unverified", { exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      connection
+        .locator("img")
+        .evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBeGreaterThan(0);
   await wizard.getByRole("button", { name: "Continue" }).click();
   await wizard
     .getByRole("textbox", { name: "Name", exact: true })

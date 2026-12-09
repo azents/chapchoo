@@ -1,5 +1,3 @@
-import { readProjectionBytes } from "./conversation-projection.js";
-import type { ConversationChunk } from "./conversation-projection.js";
 import type {
   ConversationMessage,
   ConversationMessageRegion,
@@ -10,10 +8,7 @@ export interface MessageScope {
   agentId: string;
   conversationId: string;
 }
-export type MessageProjection = Omit<ConversationMessage, "text"> & {
-  totalBytes: bigint;
-  text?: string;
-};
+export type MessageProjection = ConversationMessage & { totalBytes: bigint };
 export interface MessageProjectionReader {
   current(agentId: string): Promise<string | undefined>;
   messages(
@@ -23,14 +18,7 @@ export interface MessageProjectionReader {
     messages: MessageProjection[];
     through: bigint;
   }>;
-  message(
-    scope: MessageScope,
-    messageId: string,
-    offset: number,
-  ): Promise<ConversationChunk>;
 }
-
-const messageReadConcurrency = 5;
 
 export async function readProjectedMessages(
   api: MessageProjectionReader,
@@ -80,40 +68,19 @@ export async function readProjectedMessages(
     ids.add(metadata.id);
     previous = metadata.order;
   }
-  const messages: ConversationMessage[] = [];
-  async function read(
-    metadata: MessageProjection,
-  ): Promise<ConversationMessage> {
-    const text =
-      metadata.text ??
-      new TextDecoder("utf-8", { fatal: true }).decode(
-        await readProjectionBytes(
-          (offset) => api.message(scope, metadata.id, offset),
-          metadata.totalBytes,
-        ),
-      );
-    return {
-      id: metadata.id,
-      role: metadata.role,
-      order: metadata.order,
-      receivedAt: metadata.receivedAt,
-      text,
-      sourceInputId: metadata.sourceInputId,
-      sourceInputRequestId: metadata.sourceInputRequestId,
-      originalAcceptedAt: metadata.originalAcceptedAt,
-      ...(metadata.attachments?.length
-        ? { attachments: metadata.attachments }
-        : {}),
-    };
-  }
-  for (
-    let index = 0;
-    index < page.messages.length;
-    index += messageReadConcurrency
-  ) {
-    const batch = page.messages.slice(index, index + messageReadConcurrency);
-    messages.push(...(await Promise.all(batch.map(read))));
-  }
+  const messages: ConversationMessage[] = page.messages.map((message) => ({
+    id: message.id,
+    role: message.role,
+    order: message.order,
+    receivedAt: message.receivedAt,
+    text: message.text,
+    sourceInputId: message.sourceInputId,
+    sourceInputRequestId: message.sourceInputRequestId,
+    originalAcceptedAt: message.originalAcceptedAt,
+    ...(message.attachments?.length
+      ? { attachments: message.attachments }
+      : {}),
+  }));
   const finalConversation = await api.current(input.agentId);
   if (finalConversation !== conversationId)
     throw new Error("Conversation selection changed during message read");
