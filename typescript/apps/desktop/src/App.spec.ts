@@ -542,7 +542,7 @@ test.use({ colorScheme: "dark" });
 test("keeps the sidebar and content below the native window controls", async ({
   page,
 }) => {
-  await installFixture(page, []);
+  await installFixture(page, [first]);
   await page.goto("/");
   const shell = page.locator("[data-sidebar-open]");
   await expect(shell).toHaveCSS("transition-property", "grid-template-columns");
@@ -557,6 +557,25 @@ test("keeps the sidebar and content below the native window controls", async ({
     "width",
     await agentsIcon.evaluate((icon) => getComputedStyle(icon).width),
   );
+  const navigation = page.getByRole("navigation", {
+    name: "Agents on this Mac",
+  });
+  const allAgents = navigation.getByRole("button", { name: "All Agents" });
+  const firstAgent = navigation.getByRole("button", { name: first.name });
+  await firstAgent.hover();
+  await expect(allAgents).toHaveAttribute("aria-current", "page");
+  await expect(firstAgent).not.toHaveCSS(
+    "background-color",
+    await allAgents.evaluate((item) => getComputedStyle(item).backgroundColor),
+  );
+  const allAgentsBounds = await allAgents.boundingBox();
+  const firstAgentBounds = await firstAgent.boundingBox();
+  if (!allAgentsBounds || !firstAgentBounds) {
+    throw new Error("Expected both sidebar rows to be visible");
+  }
+  expect(
+    firstAgentBounds.y - allAgentsBounds.y - allAgentsBounds.height,
+  ).toBeGreaterThanOrEqual(4);
   for (const width of [1120, 640]) {
     await page.setViewportSize({ width, height: 736 });
     const dragRegion = page.locator("[data-tauri-drag-region]");
@@ -569,19 +588,31 @@ test("keeps the sidebar and content below the native window controls", async ({
         dragBottom: drag.bottom,
         sidebarLeft: sidebarBounds?.left,
         sidebarTop: sidebarBounds?.top,
-        dividerTop: sidebar && getComputedStyle(sidebar, "::after").top,
         navigationTop: sidebar?.querySelector("nav")?.getBoundingClientRect()
           .top,
         contentTop: document.querySelector("main")?.getBoundingClientRect().top,
+        contentLeft: document
+          .querySelector("main")
+          ?.firstElementChild?.getBoundingClientRect().left,
+        contentActionTop: document
+          .querySelector("main button")
+          ?.getBoundingClientRect().top,
+        titleBounds: document
+          .querySelector("#desktop-window-title")
+          ?.getBoundingClientRect(),
       };
     });
     expect(layout.dragStart).toBeGreaterThanOrEqual(88);
     expect(layout.dragBottom).toBeGreaterThanOrEqual(40);
     expect(layout.sidebarLeft).toBe(0);
     expect(layout.sidebarTop).toBe(0);
-    expect(layout.dividerTop).toBe(`${layout.dragBottom}px`);
     expect(layout.navigationTop).toBeGreaterThanOrEqual(layout.dragBottom);
-    expect(layout.contentTop).toBe(layout.dragBottom);
+    expect(layout.contentTop).toBe(0);
+    expect(layout.contentActionTop).toBeGreaterThanOrEqual(layout.dragBottom);
+    expect(layout.titleBounds?.top).toBeLessThan(layout.dragBottom);
+    const title = page.getByRole("heading", { name: "Agents", level: 1 });
+    await expect(title).toBeVisible();
+    expect(layout.titleBounds?.left).toBe(layout.contentLeft);
 
     const hideSidebar = page.getByRole("button", { name: "Hide sidebar" });
     const iconCenter = await hideSidebar.locator("svg").evaluate((icon) => {
@@ -606,6 +637,12 @@ test("keeps the sidebar and content below the native window controls", async ({
           .evaluate((main) => main.getBoundingClientRect().left),
       )
       .toBe(0);
+    const toggleBounds = await showSidebar.boundingBox();
+    const closedTitleBounds = await title.boundingBox();
+    if (!closedTitleBounds || !toggleBounds) {
+      throw new Error("Expected the title and sidebar toggle to be visible");
+    }
+    expect(closedTitleBounds.x - toggleBounds.x - toggleBounds.width).toBe(8);
     await expect(
       page.getByRole("navigation", { name: "Agents on this Mac" }),
     ).toHaveCount(0);

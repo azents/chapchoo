@@ -234,6 +234,24 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
 
   try {
     await page.goto("/");
+    const title = page.locator("#desktop-window-title");
+    await expect(title).toHaveText("Agents");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(title).toHaveText("Settings");
+    const sidebarToggle = page.getByRole("button", { name: "Hide sidebar" });
+    const toggle = await sidebarToggle.boundingBox();
+    if (!toggle) throw new Error("The sidebar toggle is missing");
+    await page.getByRole("button", { name: "Add server", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Add server" });
+    await expect(dialog).toBeVisible();
+    // A click on the title bar belongs to the backdrop while the dialog is open.
+    await page.mouse.click(
+      toggle.x + toggle.width / 2,
+      toggle.y + toggle.height / 2,
+    );
+    await expect(dialog).toBeHidden();
+    await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(title).toHaveText("Settings");
     const rail = page.getByRole("navigation", { name: "Server accounts" });
     await rail
       .getByRole("button", { name: "Fixture Server · first@example.invalid" })
@@ -242,6 +260,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       .getByRole("navigation", { name: "Agents on Fixture Server" })
       .getByRole("button", { name: "Remote first" })
       .click();
+    await expect(title).toHaveText("Remote first");
     const editor = page.getByRole("textbox", { name: "Message" });
     await editor.fill("First account only");
     await editor.press("Enter");
@@ -271,7 +290,9 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       page.getByRole("button", { name: "Sign in again" }),
     ).toBeVisible();
     await expect(page.getByText("Second account only")).toHaveCount(0);
+    await expect(title).toHaveText("Workspace");
     await rail.getByRole("button", { name: "This Mac" }).click();
+    await expect(title).toHaveText("Agents");
     await expect(
       page.getByRole("heading", { name: "Create your first Agent" }),
     ).toBeVisible();

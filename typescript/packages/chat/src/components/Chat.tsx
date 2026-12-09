@@ -303,6 +303,7 @@ export function Chat(props: ChatProps): ReactElement {
           </header>
           {failedToOpen ? (
             <Alert
+              className={classes.windowNotice}
               color="red"
               role="alert"
               title={activityStatus(c, "sourceUnavailable")}
@@ -311,7 +312,11 @@ export function Chat(props: ChatProps): ReactElement {
             </Alert>
           ) : null}
           {props.modelSelection?.recovery ? (
-            <Alert color="yellow" role="status">
+            <Alert
+              className={classes.windowNotice}
+              color="yellow"
+              role="status"
+            >
               <Group justify="space-between">
                 <Text size="sm">
                   {props.modelSelection.copy.beforeStart.replace(

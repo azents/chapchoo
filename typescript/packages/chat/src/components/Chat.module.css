@@ -51,7 +51,7 @@
 }
 .presenceHeader {
   position: absolute;
-  inset: 0 0 auto;
+  inset: var(--chat-window-top-inset, 0px) 0 auto;
   height: 0;
   pointer-events: none;
   overflow: visible;
@@ -255,9 +255,22 @@
   opacity: 0.5;
   cursor: default;
 }
+.windowNotice {
+  margin-block-start: var(--chat-window-top-inset, 0px);
+}
+
+.windowNotice + .windowNotice {
+  margin-block-start: 0;
+}
+
+.windowNotice ~ .timelineShell {
+  --chat-window-top-inset: 0px;
+  --chat-top-fade-start: initial;
+}
+
 .timelineShell {
   --composer-space: 8rem;
-  --profile-space: 9rem;
+  --profile-space: calc(9rem + var(--chat-window-top-inset, 0px));
   --chat-scroll-travel: calc(var(--mantine-spacing-4xl) * 3);
   position: relative;
   flex: 1;
@@ -282,7 +295,7 @@
   mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    transparent calc(var(--profile-space) * 0.35),
+    transparent var(--chat-top-fade-start, calc(var(--profile-space) * 0.35)),
     black calc(var(--profile-space) + var(--mantine-spacing-lg)),
     black calc(100% - var(--composer-space)),
     transparent calc(100% - var(--mantine-spacing-xl)),
@@ -293,6 +306,7 @@
   display: none;
 }
 .scrollbar[data-orientation="vertical"] {
+  top: var(--chat-window-top-inset, 0px);
   bottom: var(--composer-space);
 }
 /* Keep the short transcript at the bottom of the scroll content. The extra
@@ -313,7 +327,8 @@
   padding: calc(
       var(--profile-space) +
         var(--chapchoo-density-section, var(--mantine-spacing-2xl))
-    ) var(--mantine-spacing-2xl)
+    )
+    var(--mantine-spacing-2xl)
     calc(
       var(--composer-space) +
         var(--chapchoo-density-related, var(--mantine-spacing-lg))
