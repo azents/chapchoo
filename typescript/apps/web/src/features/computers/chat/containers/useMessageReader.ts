@@ -13,6 +13,7 @@ export type { MessageReader } from "@chapchoo/chat/containers/useMessageReader";
 
 export function useMessageReader(
   initial: ConversationMessageRegion,
+  teamId: string,
   enabled: boolean,
   initialError = false,
 ): MessageReader {
@@ -20,11 +21,14 @@ export function useMessageReader(
   const readMessages = useCallback(
     ({
       window,
-      ...input
+      agentId,
+      expectedConversationId,
     }: MessageReadRequest): Promise<ConversationMessageRegion> => {
       return utils.conversations.messages.fetch(
         {
-          ...input,
+          agentId,
+          teamId,
+          expectedConversationId,
           window:
             window.type === "latest"
               ? window
@@ -39,7 +43,7 @@ export function useMessageReader(
         { staleTime: 0, retry: false },
       );
     },
-    [utils],
+    [teamId, utils],
   );
   return useSharedMessageReader(readMessages, initial, enabled, initialError);
 }

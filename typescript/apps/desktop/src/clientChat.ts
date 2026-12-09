@@ -8,6 +8,7 @@ import {
   submitConversationAnswer,
   submitConversationInput,
 } from "@chapchoo/web-core/conversation";
+import { Channel } from "@tauri-apps/api/core";
 import { readConversationMessages } from "@chapchoo/web-core/conversation-messages";
 import {
   decodeSavedSupply,
@@ -27,7 +28,6 @@ import type {
 } from "./desktopChat";
 import type { InputReceipt } from "@chapchoo/web-core/conversation-types";
 import type { ConversationApi } from "@chapchoo/web-core/conversation";
-import type { ConversationMessageApi } from "@chapchoo/web-core/conversation-messages";
 
 const speeds = {
   standard: Wire.ModelSpeed.MODEL_SPEED_STANDARD,
@@ -104,36 +104,70 @@ async function readMessagePage(
   scope: ClientScope,
   request: Wire.OwnerMessagesRequest,
   receive: (frame: Wire.MessagePageFrame) => void,
-): Promise<void> {
+  restore: (bytes: ArrayBuffer) => void,
+): Promise<number> {
   const payload = Array.from(
     Wire.OwnerMessagesRequest.encode(request).finish(),
   );
-  const response = await invokeClient<ArrayBuffer>(
-    scope,
-    "desktop_client_message_page",
-    { payload },
-  );
-  const bytes = new Uint8Array(response);
-  const lengths = new DataView(response);
-  let cursor = 0;
-  while (cursor < bytes.length) {
-    if (cursor + 4 > bytes.length)
-      throw new Error("Conversation message page is incomplete");
-    const length = lengths.getUint32(cursor, true);
-    cursor += 4;
-    const end = cursor + length;
-    if (!length || end > bytes.length)
-      throw new Error("Conversation message frame is incomplete");
-    receive(Wire.MessagePageFrame.decode(bytes.subarray(cursor, end)));
-    cursor = end;
-  }
+  return new Promise<number>((resolve, reject) => {
+    let expected: { frames: number; expiresAt: number } | undefined;
+    let received = 0;
+    const timer = window.setTimeout(
+      () => fail(new Error("Conversation message page is incomplete")),
+      16_000,
+    );
+    const events = new Channel<ArrayBuffer>((bytes) => {
+      try {
+        receive(Wire.MessagePageFrame.decode(new Uint8Array(bytes)));
+        received += 1;
+        complete();
+      } catch (error) {
+        fail(error);
+      }
+    });
+    const cached = new Channel<ArrayBuffer>(restore);
+    function cleanup(): void {
+      window.clearTimeout(timer);
+      cached.onmessage = (): void => {};
+      events.onmessage = (): void => {};
+    }
+    function fail(error: unknown): void {
+      cleanup();
+      reject(
+        error instanceof Error
+          ? error
+          : Object.assign(
+              new Error("Conversation message page failed", { cause: error }),
+              { validation: typeof error === "string" ? error : undefined },
+            ),
+      );
+    }
+    function complete(): void {
+      if (expected?.frames === received) {
+        cleanup();
+        resolve(expected.expiresAt);
+      }
+    }
+    void invokeClient<{ frames: number; expiresAt: number }>(
+      scope,
+      "desktop_client_message_page",
+      {
+        payload,
+        events,
+        cached,
+      },
+    ).then((delivery) => {
+      expected = delivery;
+      complete();
+    }, fail);
+  });
 }
 
 export function remoteChat(scope: ClientScope): ChatOperations {
   const agentId = scope.agentId;
   if (!agentId) throw new Error("An Agent must be selected.");
   const rpc = bindClient(scope);
-  const api: ConversationApi & ConversationMessageApi = {
+  const api: ConversationApi = {
     current: rpc(
       "current",
       Wire.OwnerConversationRequest,
@@ -180,13 +214,6 @@ export function remoteChat(scope: ClientScope): ChatOperations {
       Wire.OwnerInputResultRequest,
       Wire.OwnerInputStatus,
     ),
-    inputTarget: rpc(
-      "input_target",
-      Wire.OwnerConversationRequest,
-      Wire.CurrentCaptureState,
-    ),
-    readMessagePage: (request, receive) =>
-      readMessagePage(scope, request, receive),
     submitAnswer: rpc(
       "submit_answer",
       Wire.OwnerAnswerPiece,
@@ -208,7 +235,54 @@ export function remoteChat(scope: ClientScope): ChatOperations {
     current: async (agentId) =>
       conversationHeader(agentId, await api.current({ agentId })),
     openExternal: desktopChat.openExternal,
-    messages: (input) => readConversationMessages(api, input),
+    messages: async (input): ReturnType<ChatOperations["messages"]> => {
+      let accessUntil: number | undefined;
+      const page = await readConversationMessages(
+        {
+          readMessagePage: async (request, receive): Promise<void> => {
+            accessUntil = await readMessagePage(
+              scope,
+              request,
+              receive,
+              (buffer) => {
+                if (!input.restore || buffer.byteLength < 8) return;
+                const restore = input.restore;
+                const bytes = new Uint8Array(buffer);
+                const lengths = new DataView(buffer);
+                const expiresAt = Number(lengths.getBigInt64(0, true));
+                if (expiresAt <= Date.now()) return;
+                void readConversationMessages(
+                  {
+                    readMessagePage: (_request, accept): Promise<void> => {
+                      let cursor = 8;
+                      while (cursor < bytes.length) {
+                        const length = lengths.getUint32(cursor, true);
+                        cursor += 4;
+                        if (length === 0 || cursor + length > bytes.length)
+                          throw new Error("Invalid cached message page");
+                        accept(
+                          Wire.MessagePageFrame.decode(
+                            bytes.subarray(cursor, cursor + length),
+                          ),
+                        );
+                        cursor += length;
+                      }
+                      return Promise.resolve();
+                    },
+                  },
+                  { agentId, window: { type: "latest" } },
+                ).then(
+                  (page) => restore({ ...page, accessUntil: expiresAt }),
+                  () => {},
+                );
+              },
+            );
+          },
+        },
+        input,
+      );
+      return { ...page, accessUntil };
+    },
     activity: (input) => readConversationActivity(api, input),
     history: (input) => readConversationRegion(api, input),
     send: async ({

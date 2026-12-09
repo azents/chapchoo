@@ -1,7 +1,7 @@
 use super::*;
 use chapchoo_service::{
     ConversationMessageRead, ConversationMessageRegion, ConversationMessageRole,
-    ConversationMessageScope, ConversationMessageWindow,
+    ConversationMessageScope, ConversationMessageWindow, CurrentMessagePageRequest,
 };
 use std::pin::Pin;
 use tokio_stream::{Stream, StreamExt};
@@ -10,20 +10,8 @@ const BODY_CHUNK_BYTES: u32 = 32 * 1024;
 pub(crate) type MessagePageStream =
     Pin<Box<dyn Stream<Item = Result<wire::MessagePageFrame, Status>> + Send>>;
 
-fn scope(value: Option<&wire::MessageScope>) -> Result<ConversationMessageScope<'_>, Status> {
-    let scope = value.ok_or_else(|| Status::invalid_argument("Message scope is required"))?;
-    Ok(ConversationMessageScope {
-        agent_id: &scope.agent_id,
-        conversation_id: &scope.conversation_id,
-    })
-}
-
-async fn region(
-    service: &ConversationServices,
-    actor: &chapchoo_service::SecretDigest,
-    query: &wire::OwnerMessagesRequest,
-) -> Result<ConversationMessageRegion, Status> {
-    let window = match &query.window {
+fn request_window(query: &wire::OwnerMessagesRequest) -> ConversationMessageWindow {
+    match &query.window {
         None => ConversationMessageWindow::Latest,
         Some(wire::owner_messages_request::Window::Before(order)) => {
             ConversationMessageWindow::Before(*order)
@@ -34,26 +22,15 @@ async fn region(
                 through: after.through,
             }
         }
-    };
-    service
-        .conversation
-        .messages(
-            actor,
-            &scope(query.scope.as_ref())?,
-            window,
-            i64::from(query.limit),
-            now()?,
-        )
-        .await
-        .map_err(status)
+    }
 }
 
-fn wire_region(region: ConversationMessageRegion) -> wire::MessageRegion {
+fn wire_region_headers(region: &ConversationMessageRegion) -> wire::MessageRegion {
     let messages = region
         .messages
-        .into_iter()
+        .iter()
         .map(|message| wire::MessageMetadata {
-            id: message.receipt.id,
+            id: message.receipt.id.clone(),
             role: match message.receipt.role {
                 ConversationMessageRole::User => wire::MessageRole::User,
                 ConversationMessageRole::Agent => wire::MessageRole::Agent,
@@ -61,15 +38,15 @@ fn wire_region(region: ConversationMessageRegion) -> wire::MessageRegion {
             receipt_order: message.receipt.receipt_order,
             received_at: message.receipt.received_at,
             total_bytes: message.bytes,
-            source_input_id: message.receipt.source_input_id,
-            source_input_request_id: message.receipt.source_input_request_id,
+            source_input_id: message.receipt.source_input_id.clone(),
+            source_input_request_id: message.receipt.source_input_request_id.clone(),
             original_accepted_at: message.receipt.original_accepted_at,
             attachments: message
                 .attachments
-                .into_iter()
+                .iter()
                 .map(|attachment| wire::MessageAttachment {
-                    id: attachment.id,
-                    display_name: attachment.display_name,
+                    id: attachment.id.clone(),
+                    display_name: attachment.display_name.clone(),
                     has_saved_preview: attachment.has_saved_preview,
                 })
                 .collect(),
@@ -78,6 +55,7 @@ fn wire_region(region: ConversationMessageRegion) -> wire::MessageRegion {
     wire::MessageRegion {
         messages,
         through: region.through,
+        ..Default::default()
     }
 }
 
@@ -89,17 +67,97 @@ pub(super) async fn page(
 
     service.admit()?;
     let actor = actor(&request)?;
-    let mut request = request.into_inner();
-    let region = region(service, &actor, &request).await?;
-    let buffered = service
+    let request = request.into_inner();
+    let input = request
+        .scope
+        .as_ref()
+        .ok_or_else(|| Status::invalid_argument("Message scope is required"))?;
+    let page = service
         .conversation
-        .message_page_bodies(&actor, &scope(request.scope.as_ref())?, &region, now()?)
+        .current_message_page(
+            &actor,
+            CurrentMessagePageRequest {
+                agent_id: &input.agent_id,
+                team_id: request.team_id.as_deref(),
+                expected_conversation_id: (!input.conversation_id.is_empty())
+                    .then_some(input.conversation_id.as_str()),
+                cached_head: request
+                    .cached_head
+                    .as_ref()
+                    .map(|head| (head.order, head.receipt_id.as_str())),
+                window: request_window(&request),
+                limit: i64::from(request.limit),
+            },
+            now()?,
+        )
         .await
         .map_err(status)?;
-    let region = wire_region(region);
+    let service = service.clone();
+    let header = wire::MessageRegion {
+        conversation_id: page.conversation_id.clone(),
+        reset: page.reset,
+        cache_verified: page.cache_verified,
+        ..wire_region_headers(&page.region)
+    };
     let first = Ok(wire::MessagePageFrame {
-        part: Some(Part::Region(region.clone())),
+        part: Some(Part::Region(header)),
     });
+    let Some(conversation_id) = page.conversation_id else {
+        return Ok(Response::new(Box::pin(tokio_stream::once(first))));
+    };
+    let scope = Arc::new(wire::MessageScope {
+        agent_id: input.agent_id.clone(),
+        conversation_id,
+    });
+    let (sender, receiver) = tokio::sync::mpsc::channel(2);
+    let body = tokio_stream::wrappers::ReceiverStream::new(receiver);
+    std::mem::drop(tokio::spawn(async move {
+        let mut stream = match tokio::select! {
+            () = sender.closed() => return,
+            result = body_stream(service, actor, scope, &page.region) => result,
+        } {
+            Ok(stream) => stream,
+            Err(error) => {
+                let _ = sender.send(Err(error)).await;
+                return;
+            }
+        };
+        loop {
+            let frame = tokio::select! {
+                () = sender.closed() => return,
+                frame = stream.next() => frame,
+            };
+            let Some(frame) = frame else { return };
+            if sender.send(frame).await.is_err() {
+                return;
+            }
+        }
+    }));
+    Ok(Response::new(Box::pin(
+        tokio_stream::once(first).chain(body),
+    )))
+}
+
+async fn body_stream(
+    service: ConversationServices,
+    actor: chapchoo_service::SecretDigest,
+    scope: Arc<wire::MessageScope>,
+    page: &ConversationMessageRegion,
+) -> Result<MessagePageStream, Status> {
+    use wire::message_page_frame::Part;
+    let buffered = service
+        .conversation
+        .message_page_bodies(
+            &actor,
+            &ConversationMessageScope {
+                agent_id: &scope.agent_id,
+                conversation_id: &scope.conversation_id,
+            },
+            page,
+            now()?,
+        )
+        .await
+        .map_err(status)?;
     if let Some(bodies) = buffered {
         let lengths = bodies
             .iter()
@@ -123,23 +181,15 @@ pub(super) async fn page(
                 })
                 .collect::<Vec<_>>()
         });
-        return Ok(Response::new(Box::pin(
-            tokio_stream::once(first).chain(tokio_stream::iter(bodies)),
-        )));
+        return Ok(Box::pin(tokio_stream::iter(bodies)));
     }
-    let scope = Arc::new(
-        request
-            .scope
-            .take()
-            .ok_or_else(|| Status::invalid_argument("Message scope is required"))?,
-    );
-    let offsets = region
+    let offsets = page
         .messages
         .iter()
         .map(|message| {
-            let length = u32::try_from(message.total_bytes)
+            let length = u32::try_from(message.bytes)
                 .map_err(|_| Status::out_of_range("Message body exceeds the read range"))?;
-            Ok((Arc::<str>::from(message.id.as_str()), length))
+            Ok((Arc::<str>::from(message.receipt.id.as_str()), length))
         })
         .collect::<Result<Vec<_>, Status>>()?
         .into_iter()
@@ -188,7 +238,5 @@ pub(super) async fn page(
             })
         }
     });
-    Ok(Response::new(Box::pin(
-        tokio_stream::once(first).chain(bodies),
-    )))
+    Ok(Box::pin(bodies))
 }

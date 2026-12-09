@@ -239,11 +239,18 @@ export interface TeamAgentRequest {
   handle: string;
 }
 
+export interface ExpectedAgentProfile {
+  name: string;
+  profileImageId: string;
+  paletteKey: string;
+}
+
 export interface UpdateAgentProfileRequest {
   agentId: string;
   name: string;
   profileImageId: string;
   paletteKey: string;
+  expected: ExpectedAgentProfile | undefined;
 }
 
 export interface CreationResultRequest {
@@ -2059,8 +2066,87 @@ export const TeamAgentRequest: MessageFns<TeamAgentRequest> = {
   },
 };
 
+function createBaseExpectedAgentProfile(): ExpectedAgentProfile {
+  return { name: "", profileImageId: "", paletteKey: "" };
+}
+
+export const ExpectedAgentProfile: MessageFns<ExpectedAgentProfile> = {
+  encode(message: ExpectedAgentProfile, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.profileImageId !== "") {
+      writer.uint32(18).string(message.profileImageId);
+    }
+    if (message.paletteKey !== "") {
+      writer.uint32(26).string(message.paletteKey);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ExpectedAgentProfile {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseExpectedAgentProfile();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.profileImageId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.paletteKey = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ExpectedAgentProfile>, I>>(base?: I): ExpectedAgentProfile {
+    return ExpectedAgentProfile.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ExpectedAgentProfile>, I>>(object: I): ExpectedAgentProfile {
+    const message = createBaseExpectedAgentProfile();
+    message.name = object.name ?? "";
+    message.profileImageId = object.profileImageId ?? "";
+    message.paletteKey = object.paletteKey ?? "";
+    return message;
+  },
+};
+
 function createBaseUpdateAgentProfileRequest(): UpdateAgentProfileRequest {
-  return { agentId: "", name: "", profileImageId: "", paletteKey: "" };
+  return { agentId: "", name: "", profileImageId: "", paletteKey: "", expected: undefined };
 }
 
 export const UpdateAgentProfileRequest: MessageFns<UpdateAgentProfileRequest> = {
@@ -2076,6 +2162,9 @@ export const UpdateAgentProfileRequest: MessageFns<UpdateAgentProfileRequest> = 
     }
     if (message.paletteKey !== "") {
       writer.uint32(34).string(message.paletteKey);
+    }
+    if (message.expected !== undefined) {
+      ExpectedAgentProfile.encode(message.expected, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -2125,6 +2214,14 @@ export const UpdateAgentProfileRequest: MessageFns<UpdateAgentProfileRequest> = 
             message.paletteKey = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.expected = ExpectedAgentProfile.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2146,6 +2243,9 @@ export const UpdateAgentProfileRequest: MessageFns<UpdateAgentProfileRequest> = 
     message.name = object.name ?? "";
     message.profileImageId = object.profileImageId ?? "";
     message.paletteKey = object.paletteKey ?? "";
+    message.expected = (object.expected !== undefined && object.expected !== null)
+      ? ExpectedAgentProfile.fromPartial(object.expected)
+      : undefined;
     return message;
   },
 };

@@ -34,6 +34,7 @@ export interface ConversationMessageAttachment {
   hasSavedPreview: boolean;
 }
 export interface ConversationMessageRegion {
+  accessUntil?: number;
   agentId: string;
   conversationId?: string;
   messages: ConversationMessage[];

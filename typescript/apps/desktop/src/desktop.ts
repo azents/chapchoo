@@ -85,7 +85,15 @@ export const desktop = {
   connections: (): Promise<Connection[]> => catalogue("desktop_connections"),
   profiles: (): Promise<Profile[]> => catalogue("desktop_profiles"),
   updateProfile: (agent: Agent, draft: ProfileDraft): Promise<Agent> =>
-    invoke("desktop_update_agent_profile", { agentId: agent.id, draft }),
+    invoke("desktop_update_agent_profile", {
+      agentId: agent.id,
+      draft,
+      expected: {
+        name: agent.name,
+        imageId: agent.imageId,
+        paletteKey: agent.paletteKey,
+      },
+    }),
   checkHandle: (candidate: string): Promise<boolean> =>
     invoke("desktop_check_agent_handle", { candidate }),
   registerKey: (

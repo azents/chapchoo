@@ -416,6 +416,11 @@ async fn exercise(store: Store) -> Result<(), TestError> {
         1
     );
 
+    let expected = UpdateAgentProfile {
+        name: first.name.clone(),
+        image_id: first.image_id.clone(),
+        palette_key: first.palette_key.clone(),
+    };
     let update = UpdateAgentProfile {
         name: "Saved profile".into(),
         image_id: images[1].id.clone(),
@@ -423,15 +428,21 @@ async fn exercise(store: Store) -> Result<(), TestError> {
     };
     assert!(matches!(
         store
-            .update_agent_profile(&other_actor, &first.id, &update, now)
+            .update_agent_profile(&other_actor, &first.id, &update, &expected, now)
             .await,
         Err(StoreError::NotFound)
     ));
     let saved = store
-        .update_agent_profile(&actor, &first.id, &update, now)
+        .update_agent_profile(&actor, &first.id, &update, &expected, now)
         .await?;
+    assert!(matches!(
+        store
+            .update_agent_profile(&actor, &first.id, &update, &expected, now)
+            .await,
+        Err(StoreError::Conflict)
+    ));
     let identical = store
-        .update_agent_profile(&actor, &first.id, &update, now)
+        .update_agent_profile(&actor, &first.id, &update, &update, now)
         .await?;
     assert_eq!(saved.handle, first.handle);
     assert_eq!(saved.id, identical.id);

@@ -73,6 +73,23 @@ pub enum ConversationMessageWindow {
     Before(i64),
     After { order: i64, through: Option<i64> },
 }
+#[derive(Debug)]
+pub struct CurrentMessagePageRequest<'a> {
+    pub agent_id: &'a str,
+    pub team_id: Option<&'a str>,
+    pub expected_conversation_id: Option<&'a str>,
+    pub cached_head: Option<(i64, &'a str)>,
+    pub window: ConversationMessageWindow,
+    pub limit: i64,
+}
+#[derive(Debug)]
+pub struct CurrentMessagePage {
+    pub conversation_id: Option<String>,
+    pub region: ConversationMessageRegion,
+    pub reset: bool,
+    pub cache_verified: bool,
+}
+
 pub struct ConversationMessageRegion {
     pub messages: Vec<ConversationMessageMetadata>,
     pub through: i64,
@@ -410,20 +427,87 @@ impl Store {
         limit: i64,
         now: i64,
     ) -> Result<ConversationMessageRegion, StoreError> {
-        if !(1..=25).contains(&limit) {
+        Ok(self
+            .message_region(
+                actor.into(),
+                CurrentMessagePageRequest {
+                    agent_id: scope.agent_id,
+                    team_id: None,
+                    expected_conversation_id: Some(scope.conversation_id),
+                    cached_head: None,
+                    window,
+                    limit,
+                },
+                false,
+                now,
+            )
+            .await?
+            .region)
+    }
+
+    pub async fn current_message_page<'a>(
+        &self,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
+        request: CurrentMessagePageRequest<'_>,
+        now: i64,
+    ) -> Result<CurrentMessagePage, StoreError> {
+        self.message_region(actor.into(), request, true, now).await
+    }
+
+    async fn message_region(
+        &self,
+        actor: crate::OwnerAdmission<'_>,
+        request: CurrentMessagePageRequest<'_>,
+        current: bool,
+        now: i64,
+    ) -> Result<CurrentMessagePage, StoreError> {
+        if !(1..=25).contains(&request.limit) {
             return Err(StoreError::InvalidInput);
         }
-        let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
-        let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
-        let actor = actor.into();
+        let agent = EntityId::from_dto(EntityKind::Agent, request.agent_id)?;
+        let expected = request
+            .expected_conversation_id
+            .map(|id| EntityId::from_dto(EntityKind::Conversation, id))
+            .transpose()?;
         operation!(self, |connection, dialect| {
-            let _ = super::authority::product_owned_agent!(
+            let owner = super::authority::product_owned_agent!(
                 self, connection, dialect, actor, agent, now
             );
-            let row = conversation!(connection, dialect, conversation);
-            if row.agent_id != agent {
+            if let Some(team) = request.team_id
+                && owner.team_id != EntityId::from_dto(EntityKind::Team, team)?
+            {
                 return Err(StoreError::NotFound);
             }
+            let conversation = if current {
+                diesel::sql_query(dialect.query(
+                    "SELECT a.conversation_id AS id FROM agent_conversations a
+                     JOIN conversations c ON c.id=a.conversation_id AND c.agent_id=a.agent_id
+                     WHERE a.agent_id=?",
+                ))
+                .bind::<IdentitySql, _>(agent)
+                .get_result::<super::authority::LockedTeam>(connection)
+                .await
+                .optional()?
+                .map(|row| row._id)
+            } else {
+                let conversation = expected.ok_or(StoreError::InvalidInput)?;
+                let row = conversation!(connection, dialect, conversation);
+                if row.agent_id != agent {
+                    return Err(StoreError::NotFound);
+                }
+                Some(conversation)
+            };
+            let Some(conversation) = conversation else {
+                return Ok(CurrentMessagePage {
+                    conversation_id: None,
+                    region: ConversationMessageRegion {
+                        messages: Vec::new(),
+                        through: 0,
+                    },
+                    reset: expected.is_some(),
+                    cache_verified: false,
+                });
+            };
             let head = diesel::sql_query(dialect.query(
                 "SELECT last_order FROM conversation_message_heads WHERE conversation_id=?",
             ))
@@ -432,6 +516,44 @@ impl Store {
             .await
             .optional()?
             .map_or(0, |row| row.last_order);
+            let cache_verified = if let Some((order, receipt_id)) = request.cached_head
+                && expected == Some(conversation)
+                && order > 0
+                && order <= head
+            {
+                let receipt = EntityId::from_dto(EntityKind::ConversationMessage, receipt_id)?;
+                diesel::sql_query(dialect.query(
+                    "SELECT id FROM conversation_messages
+                     WHERE conversation_id=? AND receipt_order=? AND id=?",
+                ))
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<BigInt, _>(order)
+                .bind::<IdentitySql, _>(receipt)
+                .get_result::<super::authority::LockedTeam>(connection)
+                .await
+                .optional()?
+                .is_some()
+            } else {
+                false
+            };
+            let head_retreated = match request.window {
+                ConversationMessageWindow::After { order, through } => {
+                    if order < 0 || through.is_some_and(|end| end < order) {
+                        return Err(StoreError::InvalidInput);
+                    }
+                    order > head || through.is_some_and(|end| end > head)
+                }
+                _ => false,
+            };
+            let reset = current
+                && (expected != Some(conversation)
+                    || head_retreated
+                    || request.cached_head.is_some() && !cache_verified);
+            let window = if reset {
+                ConversationMessageWindow::Latest
+            } else {
+                request.window
+            };
             let (after, before, through, newer) = match window {
                 ConversationMessageWindow::Latest => (0, None, head, false),
                 ConversationMessageWindow::Before(order) if order > 0 => {
@@ -460,7 +582,7 @@ impl Store {
                 .bind::<BigInt, _>(through)
                 .bind::<Nullable<BigInt>, _>(before)
                 .bind::<Nullable<BigInt>, _>(before)
-                .bind::<BigInt, _>(limit)
+                .bind::<BigInt, _>(request.limit)
                 .load::<MetadataRow>(connection)
                 .await?;
             let mut messages = rows
@@ -504,7 +626,12 @@ impl Store {
             if !newer {
                 messages.reverse();
             }
-            Ok(ConversationMessageRegion { messages, through })
+            Ok(CurrentMessagePage {
+                conversation_id: Some(conversation.to_dto(EntityKind::Conversation)),
+                region: ConversationMessageRegion { messages, through },
+                reset,
+                cache_verified,
+            })
         })
     }
 

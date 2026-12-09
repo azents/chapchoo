@@ -9,41 +9,15 @@ export interface MessageScope {
   conversationId: string;
 }
 export type MessageProjection = ConversationMessage & { totalBytes: bigint };
-export interface MessageProjectionReader {
-  current(agentId: string): Promise<string | undefined>;
-  messages(
-    scope: MessageScope,
-    window: ConversationMessageWindow,
-  ): Promise<{
-    messages: MessageProjection[];
-    through: bigint;
-  }>;
-}
-
-export async function readProjectedMessages(
-  api: MessageProjectionReader,
-  input: {
-    agentId: string;
-    expectedConversationId?: string | null;
-    window: ConversationMessageWindow;
-  },
-): Promise<ConversationMessageRegion> {
-  const conversationId = await api.current(input.agentId);
-  const window =
-    input.expectedConversationId !== undefined &&
-    input.expectedConversationId !== conversationId
-      ? { type: "latest" as const }
-      : input.window;
-  if (!conversationId)
-    return {
-      agentId: input.agentId,
-      messages: [],
-      window,
-      through: 0n,
-      renderedAt: Date.now(),
-    };
-  const scope = { agentId: input.agentId, conversationId };
-  const page = await api.messages(scope, window);
+export function projectMessagePage(
+  agentId: string,
+  conversationId: string | undefined,
+  window: ConversationMessageWindow,
+  page: { messages: MessageProjection[]; through: bigint },
+): ConversationMessageRegion {
+  if (!conversationId && (page.messages.length !== 0 || page.through !== 0n)) {
+    throw new Error("Conversation is missing from its message page");
+  }
   if (
     page.messages.length > 25 ||
     page.through < 0n ||
@@ -81,13 +55,10 @@ export async function readProjectedMessages(
       ? { attachments: message.attachments }
       : {}),
   }));
-  const finalConversation = await api.current(input.agentId);
-  if (finalConversation !== conversationId)
-    throw new Error("Conversation selection changed during message read");
   const first = messages[0]?.order;
   const last = messages.at(-1)?.order;
   return {
-    agentId: input.agentId,
+    agentId,
     conversationId,
     messages,
     window,

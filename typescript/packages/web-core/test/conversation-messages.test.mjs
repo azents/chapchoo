@@ -22,10 +22,17 @@ function fixture(items, through, text = new Map()) {
     conversation: { conversationId: "conversation", status: 1 },
   };
   const api = {
-    inputTarget: async () => current,
     readMessagePage: async (input, receive) => {
       reads.push(input);
-      receive({ region: { messages: items, through } });
+      const conversationId = current.conversation?.conversationId;
+      receive({
+        region: {
+          messages: items,
+          through,
+          conversationId,
+          reset: conversationId !== input.scope.conversationId,
+        },
+      });
       for (const { id } of items) {
         const body = Buffer.from(text.get(id) ?? id);
         for (let offset = 0; offset < body.length; offset += 32768) {
@@ -82,7 +89,7 @@ test("message reads preserve exact UTF-8 across byte chunks and source replaceme
   api.readMessagePage = (input, receive) => {
     assert.deepEqual(input.scope, {
       agentId: "agent",
-      conversationId: "conversation",
+      conversationId: "",
     });
     return read(input, (frame) => {
       // Native readiness and identity have no authority over this message.
@@ -99,13 +106,13 @@ test("message reads preserve exact UTF-8 across byte chunks and source replaceme
 });
 
 test("absent conversation is a read-only empty region with no creation or native read", async () => {
-  const { api, reads } = fixture([], 0n);
-  api.inputTarget = async () => ({ conversation: undefined });
+  const { api, reads, current } = fixture([], 0n);
+  current.conversation = undefined;
   const result = await readConversationMessages(api, latest);
   assert.equal(result.conversationId, undefined);
   assert.deepEqual(result.messages, []);
   assert.equal(result.through, 0n);
-  assert.equal(reads.length, 0);
+  assert.equal(reads.length, 1);
 });
 
 test("after catch-up freezes its finite head and preserves int64 order precision", async () => {
@@ -124,10 +131,17 @@ test("after catch-up freezes its finite head and preserves int64 order precision
   assert.deepEqual(result.next, { order: start + 25n, through: start + 40n });
   assert.equal(result.older, undefined);
   api.readMessagePage = async (_input, receive) =>
-    receive({ region: { messages: [], through: start + 41n } });
+    receive({
+      region: {
+        messages: [],
+        through: start + 41n,
+        conversationId: "conversation",
+      },
+    });
   await assert.rejects(
     readConversationMessages(api, {
       agentId: "agent",
+      expectedConversationId: "conversation",
       window: { type: "after", order: start, through: start + 40n },
     }),
     /boundary changed/u,
@@ -142,8 +156,8 @@ test("a selected conversation change resets the requested window, not the messag
     window: { type: "before", order: 100n },
   });
   assert.equal(result.window.type, "latest");
-  assert.equal(reads[0].before, undefined);
-  assert.equal(reads[0].scope.conversationId, "conversation");
+  assert.equal(reads[0].before, 100n);
+  assert.equal(reads[0].scope.conversationId, "old");
   assert.equal(result.messages[0].id, "new");
 });
 
@@ -173,12 +187,11 @@ test("missing or changed bodies and changed product scope are explicit failures"
     /page is incomplete/u,
   );
   const selected = fixture([metadata("message", 1n)], 1n);
-  let calls = 0;
-  selected.api.inputTarget = async () => ({
-    conversation: {
-      conversationId: ++calls === 1 ? "conversation" : "another",
-    },
-  });
+  selected.api.readMessagePage = async (_input, receive) => {
+    receive({
+      region: { messages: [], through: 0n, conversationId: "another" },
+    });
+  };
   await assert.rejects(
     readConversationMessages(selected.api, latest),
     /selection changed/u,
@@ -290,7 +303,7 @@ test("creation after an explicitly absent selection starts from the latest windo
     window: { type: "after", order: 0n },
   });
   assert.equal(result.window.type, "latest");
-  assert.equal(reads[0].after, undefined);
+  assert.deepEqual(reads[0].after, { order: 0n, through: undefined });
 });
 
 test("browser windows validate canonical int64 strings without floating-point coercion", () => {

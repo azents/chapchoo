@@ -371,6 +371,11 @@ export function remoteAgents(
           name: draft.name,
           profileImageId: draft.imageId,
           paletteKey: draft.paletteKey,
+          expected: {
+            name: current.name,
+            profileImageId: current.imageId,
+            paletteKey: current.paletteKey,
+          },
         },
       );
       if (saved.id !== current.id)

@@ -214,6 +214,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
       : null;
   const messageReader = useMessageReader(
     props.initialMessages,
+    props.initial.teamId,
     product.access === "authorized",
     props.initialReadErrors?.messages,
   );

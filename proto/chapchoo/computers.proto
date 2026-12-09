@@ -111,8 +111,10 @@ message TestMcpConnectionResult {
 message SystemPrompt { string content = 1; }
 message SaveSystemPromptRequest { string agent_id = 1; string content = 2; }
 message TeamAgentRequest { string team_id = 1; string handle = 2; }
+message ExpectedAgentProfile { string name = 1; string profile_image_id = 2; string palette_key = 3; }
 message UpdateAgentProfileRequest {
   string agent_id = 1; string name = 2; string profile_image_id = 3; string palette_key = 4;
+  ExpectedAgentProfile expected = 5;
 }
 message CreationResultRequest { string request_id = 1; }
 // Read-only history. An absent outcome does not prove an uncertain Create stopped.

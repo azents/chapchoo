@@ -24,8 +24,10 @@ import {
   reviewQuestionAnswer,
 } from "@chapchoo/web-core/conversation-form";
 import { Alert, Button } from "@mantine/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { desktopError } from "./desktop";
+import { connectionErrorKind } from "./clientConnections";
+import type { RetainedChat } from "./readCache";
 import { remoteChat } from "./clientChat";
 import { remoteFiles } from "./clientFiles";
 import type { ClientScope } from "./clientProtocol";
@@ -80,6 +82,8 @@ interface DesktopChatProps {
   updateSend: UpdateChatSend;
   onDetails: () => void;
   scope?: ClientScope;
+  retained: RetainedChat;
+  onDenied: () => void;
 }
 
 function regionReader(operations: ChatOperations): ReadConversationRegion {
@@ -190,6 +194,8 @@ export function DesktopChat({
   updateSend,
   onDetails,
   scope,
+  retained,
+  onDenied,
 }: DesktopChatProps): ReactElement {
   const operations = useMemo<ChatOperations>(
     () => (scope ? remoteChat(scope) : desktopChat),
@@ -219,7 +225,37 @@ export function DesktopChat({
   const [history, setHistory] = useState<HistoryState>();
   const activeDraft =
     pending?.state !== "accepted" ? pending?.request : undefined;
-  const [input, setInput] = useState(activeDraft?.text ?? "");
+  const [input, setInput] = useState(activeDraft?.text ?? retained.draft);
+  useEffect(() => {
+    retained.draft = input;
+  }, [input, retained]);
+  const readingPosition = useMemo(
+    () => ({
+      read: (): RetainedChat["position"] => retained.position,
+      save: (position: RetainedChat["position"]): void => {
+        retained.position = position;
+      },
+    }),
+    [retained],
+  );
+  const deny = useCallback(
+    (failure: unknown): boolean => {
+      const kind = connectionErrorKind(failure);
+      if (
+        !scope ||
+        ![
+          "access_denied",
+          "sign_in_required",
+          "account_removed",
+          "session_changed",
+        ].includes(kind)
+      )
+        return false;
+      onDenied();
+      return true;
+    },
+    [onDenied, scope],
+  );
   const [selected, setSelected] = useState<File[]>(activeDraft?.files ?? []);
   const unsettled =
     pending?.state === "sending" || pending?.state === "unknown";
@@ -262,6 +298,8 @@ export function DesktopChat({
     true,
     false,
     true,
+    retained.messages,
+    scope ? deny : undefined,
   );
   const recent = useConversationReader(
     readRegion,
@@ -281,7 +319,9 @@ export function DesktopChat({
   const snapshot = header.source?.snapshotId;
   const transcript = messages.region.conversationId;
   const writable =
-    reader.read === "ready" && (!transcript || conversationId === transcript);
+    reader.read === "ready" &&
+    messages.read === "ready" &&
+    (!transcript || conversationId === transcript);
   const effectReady =
     reader.currentActivity &&
     reader.read === "ready" &&
@@ -315,6 +355,7 @@ export function DesktopChat({
       source: JSON.stringify([conversationId, snapshot]),
       tail: region.records.at(-1)?.anchor ?? null,
     },
+    readingPosition,
   );
   const refreshChat = useRef(() => {});
   refreshChat.current = (): void => {

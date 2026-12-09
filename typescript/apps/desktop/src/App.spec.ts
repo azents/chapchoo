@@ -275,8 +275,6 @@ async function installFixture(
                       }
                     : null,
                 };
-              case "chat_conversation_id":
-                return conversationId ?? null;
               case "chat_messages": {
                 if (mode === "working" && agentId === "second" && chat)
                   throw new Error("Fixture transcript unavailable");
@@ -305,6 +303,11 @@ async function installFixture(
                   index: messages.length,
                   message: {
                     type: "complete",
+                    conversationId: conversationId ?? null,
+                    reset: Boolean(
+                      conversationId &&
+                      args.scope?.conversationId !== conversationId,
+                    ),
                     through:
                       args.window?.through ??
                       String(chat?.messages.length ?? 0),

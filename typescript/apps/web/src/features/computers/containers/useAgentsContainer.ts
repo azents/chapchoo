@@ -17,7 +17,7 @@ import { createElement, useEffect, useRef, useState } from "react";
 import { useAppearanceControl } from "@/shared/appearance/useAppearanceControl";
 import { AgentAuthenticationPage } from "@/shared/authentications/AgentAuthenticationPage";
 import { trpc } from "@/shared/rpc/client";
-import { requestError } from "@/shared/rpc/request-error";
+import { requestCode, requestError } from "@/shared/rpc/request-error";
 import { creationCopy } from "../creationCopy";
 import { computerDetailCopy } from "../detailCopy";
 import { McpServersPage } from "../McpServersPage";
@@ -56,6 +56,7 @@ export function useAgentsContainer({
   const [editor, setEditor] = useState<ProfileEditor>({ type: "closed" });
   const [imageAfter, setImageAfter] = useState<string | null>(null);
   const saving = useRef(false);
+  const editBase = useRef<AgentView | null>(null);
   const images = trpc.computers.images.useQuery(
     imageAfter ? { after: imageAfter } : {},
     {
@@ -132,6 +133,10 @@ export function useAgentsContainer({
     ) {
       return;
     }
+    const expected = editBase.current;
+    if (!expected) {
+      return;
+    }
     saving.current = true;
     const draft = editor.draft;
     setEditor({ type: "saving", draft });
@@ -141,12 +146,42 @@ export function useAgentsContainer({
         name: draft.name.trim(),
         profileImageId: draft.image.id,
         paletteKey: draft.paletteKey,
+        expected: {
+          name: expected.name,
+          profileImageId: expected.profileImage.id,
+          paletteKey: expected.paletteKey,
+        },
       });
       utils.computers.get.setData({ agentId }, saved);
       setEditor({ type: "closed" });
       void utils.computers.invalidate();
-    } catch {
-      setEditor({ type: "editing", draft, error: profileCopy.saveFailed });
+    } catch (failure) {
+      const updated =
+        requestCode(failure) === "CONFLICT"
+          ? await utils.computers.get
+              .fetch({ agentId }, { staleTime: 0 })
+              .catch(() => null)
+          : null;
+      if (updated) {
+        editBase.current = updated;
+      }
+      setEditor({
+        type: "editing",
+        draft: updated
+          ? {
+              name: draft.name === expected.name ? updated.name : draft.name,
+              image:
+                draft.image.id === expected.profileImage.id
+                  ? updated.profileImage
+                  : draft.image,
+              paletteKey:
+                draft.paletteKey === expected.paletteKey
+                  ? updated.paletteKey
+                  : draft.paletteKey,
+            }
+          : draft,
+        error: updated ? profileCopy.profileChanged : profileCopy.saveFailed,
+      });
     } finally {
       saving.current = false;
     }
@@ -255,6 +290,7 @@ export function useAgentsContainer({
     imagesUnavailable: images.isError || !images.data,
     onEditProfile: () => {
       if (data.type === "detail" && !saving.current) {
+        editBase.current = data.agent;
         setEditor({
           type: "editing",
           draft: {

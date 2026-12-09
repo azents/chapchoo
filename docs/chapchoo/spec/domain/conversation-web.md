@@ -94,12 +94,22 @@ power and Connector status and a separate receipt-scoped read. The image modal
 shows the original from that read. Preview and upload availability are independent
 of the original read.
 
-Desktop starts the first transcript read immediately. The loading state stays
-visible until its message bodies are ready. Connected Desktop and the web use a
-shared reader for the complete-page stream. Local Desktop reads ordinary pages
-and their full bodies together. Both verify the conversation and receipt order
-before displaying the messages. The web renders the primary transcript and
-input target before the client refreshes Activity.
+Desktop starts the first transcript read immediately and retains confirmed
+messages and the reading position in app memory across route changes. Loading
+ends when the initial complete page is visible. The first batch does not use
+live-arrival motion. Web server-renders the primary transcript and hydrates
+the same result before the live reader resumes. A changed native execution
+source keeps the same product-transcript presentation keys.
+
+A message-page request authenticates the owner and scopes the Team, Agent,
+current product conversation and receipt window on the server. It sends
+the authorized region before complete message bodies. A stale conversation
+or a receipt frontier beyond the current head resets to the latest window.
+Desktop Client can restore an encrypted recent message page during this read
+only after the server confirms the stored conversation and head receipt.
+Account, installation and workspace boundaries bind retained data. Session
+loss, access denial and explicit disconnection invalidate the affected scope.
+Connection failure does not delete the saved server connection.
 
 ## Conversation Work summary
 

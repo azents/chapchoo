@@ -34,9 +34,16 @@ import {
 } from "./ServerConnections";
 import { remoteAgents } from "./clientAgents";
 import type { ModelAttempt } from "./clientAgents";
-import { connectionError } from "./clientConnections";
+import { connectionError, connectionErrorKind } from "./clientConnections";
 import { desktop, desktopError } from "./desktop";
 import classes from "./desktop.module.css";
+import {
+  DesktopReadCache,
+  desktopContextKey,
+  refreshAfter,
+  retainOnFailure,
+} from "./readCache";
+import type { RetainedChat } from "./readCache";
 import { useClientContext } from "./useClientContext";
 import type { PendingChatSend, UpdateChatSend } from "./AgentChat";
 import type { ClientScope } from "./clientProtocol";
@@ -63,7 +70,7 @@ const allAgents: Selection = { kind: "agents" };
 type Startup =
   | { kind: "opening" }
   | { kind: "unavailable"; message: string }
-  | { kind: "ready"; agents: Agent[] };
+  | { kind: "ready"; agents: Agent[]; refreshError?: string };
 
 interface AppViewProps {
   startup: Startup;
@@ -80,6 +87,8 @@ interface AppViewProps {
   error: string | null;
   pendingSend: PendingChatSend | undefined;
   updateSend: UpdateChatSend;
+  retained: RetainedChat | undefined;
+  onDenied: () => void;
   toggleSidebar: () => void;
   select: (selection: Selection) => void;
   changeSource: (source: string) => void;
@@ -92,12 +101,40 @@ interface AppViewProps {
 }
 
 function useAppContainer(): AppViewProps {
-  const client = useClientContext(clientModeAvailable);
-  const [localStartup, setLocalStartup] = useState<Startup>({
-    kind: "opening",
-  });
+  const [cache] = useState(() => new DesktopReadCache());
+  const [, updateCache] = useState(0);
+  const [pendingSends, setPendingSends] = useState(
+    () => new Map<string, { context: string; send: PendingChatSend }>(),
+  );
+  const rejectedLists = useRef(new Map<string, string>());
+  const invalidate = useCallback(
+    (installation: string, accountId?: string): void => {
+      const prefix = desktopContextKey(installation, accountId);
+      cache.clear(prefix);
+      for (const key of rejectedLists.current.keys()) {
+        if (key === prefix || key.startsWith(prefix.slice(0, -1) + ",")) {
+          rejectedLists.current.delete(key);
+        }
+      }
+      setPendingSends(
+        (pending) =>
+          new Map(
+            [...pending].filter(
+              ([, entry]) =>
+                entry.context !== prefix &&
+                !entry.context.startsWith(prefix.slice(0, -1) + ","),
+            ),
+          ),
+      );
+      updateCache((value) => value + 1);
+    },
+    [cache],
+  );
+  const client = useClientContext(clientModeAvailable, invalidate);
   const [source, setSource] = useState<CodexSource>("managed");
-  const [location, setLocation] = useState<{ key: string; value: Selection }>();
+  const [locations, setLocations] = useState(
+    () => new Map<string, Selection>(),
+  );
   const active = client.active;
   const local = active === null;
   const installationAddress = active?.key.installationAddress;
@@ -105,17 +142,18 @@ function useAppContainer(): AppViewProps {
   const clientApiUrl = active?.account.clientApiUrl;
   const workspaceId =
     active?.state.kind === "ready" ? active.workspaceId : null;
-  const contextKey = active
-    ? JSON.stringify([
+  const contextKey = installationAddress
+    ? desktopContextKey(
         installationAddress,
         accountId,
         clientApiUrl,
-        workspaceId,
-      ])
+        workspaceId ?? undefined,
+      )
     : "local";
   const currentScope = useRef<ClientScope | undefined>(undefined);
   const modelAttempts = useRef(new Map<string, ModelAttempt>());
   const requireSignIn = client.requireSignIn;
+  const scopeGeneration = cache.generation(contextKey);
   const scope = useMemo(() => {
     if (!installationAddress || !accountId || !clientApiUrl || !workspaceId)
       return undefined;
@@ -125,7 +163,8 @@ function useAppContainer(): AppViewProps {
       clientApiUrl,
       workspaceId,
       requireSignIn: (): void => {
-        if (currentScope.current === bound) requireSignIn(account);
+        if (cache.generation(contextKey) === scopeGeneration)
+          requireSignIn(account);
       },
     };
     return bound;
@@ -135,46 +174,53 @@ function useAppContainer(): AppViewProps {
     clientApiUrl,
     workspaceId,
     requireSignIn,
+    cache,
+    contextKey,
+    scopeGeneration,
   ]);
   currentScope.current = scope;
-  const selection = location?.key === contextKey ? location.value : allAgents;
-  const agentOperations = useMemo(
-    () =>
-      scope ? remoteAgents(scope, contextKey, modelAttempts.current) : desktop,
-    [contextKey, scope],
+  const selection = locations.get(contextKey) ?? allAgents;
+  const agentOperations = useMemo((): AgentOperations => {
+    const operations = scope
+      ? remoteAgents(scope, contextKey, modelAttempts.current)
+      : desktop;
+    return {
+      ...operations,
+      profiles: () => cache.readProfiles(contextKey, operations.profiles),
+    };
+  }, [cache, contextKey, scope]);
+  const [listFailures, setListFailures] = useState(
+    () => new Map<string, string>(),
   );
-  const [remoteStartup, setRemoteStartup] = useState<{
-    key: string;
-    value: Startup;
-  }>();
-  const startup = active
-    ? remoteStartup?.key === contextKey
-      ? remoteStartup.value
-      : ({ kind: "opening" } as const)
-    : localStartup;
+  const listFailure = listFailures.get(contextKey);
+  const storedAgents = cache.agents.get(contextKey);
+  const stale =
+    !local &&
+    (listFailure !== undefined || !navigator.onLine) &&
+    storedAgents &&
+    Date.now() - storedAgents.checkedAt >= retainOnFailure;
+  const cachedAgents = stale ? undefined : storedAgents;
+  const startup: Startup = cachedAgents
+    ? {
+        kind: "ready",
+        agents: cachedAgents.value,
+        refreshError: listFailure,
+      }
+    : listFailure !== undefined
+      ? { kind: "unavailable", message: listFailure }
+      : rejectedLists.current.has(contextKey)
+        ? {
+            kind: "unavailable",
+            message:
+              rejectedLists.current.get(contextKey) ??
+              connectionError("access_denied"),
+          }
+        : { kind: "opening" };
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [savingSource, setSavingSource] = useState(false);
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [pendingSends, setPendingSends] = useState(
-    () => new Map<string, PendingChatSend>(),
-  );
-  const updateSend: UpdateChatSend = useCallback(
-    (agentId, update): void => {
-      const key = JSON.stringify([contextKey, agentId]);
-      setPendingSends((previous) => {
-        const active = previous.get(key);
-        const next = update(active);
-        if (active === next) return previous;
-        const pending = new Map(previous);
-        if (next) pending.set(key, next);
-        else pending.delete(key);
-        return pending;
-      });
-    },
-    [contextKey],
-  );
   const selected =
     selection.kind === "agent" || selection.kind === "details"
       ? startup.kind === "ready"
@@ -183,6 +229,31 @@ function useAppContainer(): AppViewProps {
       : undefined;
 
   const selectedId = selected?.id;
+  const actualAgent = useRef<string | undefined>(undefined);
+  actualAgent.current = selectedId;
+  const chatGeneration = selectedId
+    ? cache.chatGeneration(contextKey, selectedId)
+    : 0;
+  const updateSend: UpdateChatSend = useCallback(
+    (agentId, update): void => {
+      const key = JSON.stringify([contextKey, agentId]);
+      setPendingSends((previous) => {
+        if (
+          agentId !== selectedId ||
+          chatGeneration !== cache.chatGeneration(contextKey, agentId)
+        )
+          return previous;
+        const active = previous.get(key)?.send;
+        const next = update(active);
+        if (active === next) return previous;
+        const pending = new Map(previous);
+        if (next) pending.set(key, { context: contextKey, send: next });
+        else pending.delete(key);
+        return pending;
+      });
+    },
+    [cache, contextKey, chatGeneration, selectedId],
+  );
   const selectedHandle = selected?.handle;
   const selectedScope = useMemo(() => {
     if (!scope || !selectedId || !selectedHandle) return undefined;
@@ -193,51 +264,131 @@ function useAppContainer(): AppViewProps {
     };
   }, [scope, selectedId, selectedHandle]);
 
+  const listReads = useRef(new Map<string, Promise<Agent[]>>());
+  const retryRequested = useRef<string | undefined>(undefined);
+
   useEffect(() => {
-    if (!scope) return;
+    if (!scope && !local) return;
     let current = true;
-    void agentOperations.agents().then(
-      (agents) => {
-        if (current)
-          setRemoteStartup({
-            key: contextKey,
-            value: { kind: "ready", agents },
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    const load = (): void => {
+      clearTimeout(expiry);
+      if (rejectedLists.current.has(contextKey)) return;
+      const prior = cache.agents.get(contextKey);
+      const generation = cache.generation(contextKey);
+      const forced = retryRequested.current === contextKey;
+      if (!forced && prior && Date.now() - prior.checkedAt < refreshAfter)
+        return;
+      retryRequested.current = undefined;
+      let pending = listReads.current.get(contextKey);
+      if (!pending) {
+        const request = agentOperations.agents().finally(() => {
+          if (listReads.current.get(contextKey) === request)
+            listReads.current.delete(contextKey);
+        });
+        listReads.current.set(contextKey, request);
+        pending = request;
+      }
+      void pending
+        .then((agents) => {
+          if (!current || generation !== cache.generation(contextKey)) return;
+          // A save may have completed after this read started.
+          if (cache.agents.get(contextKey) === prior)
+            cache.agents.set(contextKey, {
+              value: agents,
+              checkedAt: Date.now(),
+            });
+          setListFailures((failures) => {
+            if (!failures.has(contextKey)) return failures;
+            const next = new Map(failures);
+            next.delete(contextKey);
+            return next;
           });
-      },
-      (failure: unknown) => {
-        if (current)
-          setRemoteStartup({
-            key: contextKey,
-            value: { kind: "unavailable", message: connectionError(failure) },
-          });
-      },
-    );
+          updateCache((value) => value + 1);
+        })
+        .catch((failure: unknown) => {
+          if (!current || generation !== cache.generation(contextKey)) return;
+          const kind = connectionErrorKind(failure);
+          const stale = cache.agents.get(contextKey);
+          const remaining = stale
+            ? stale.checkedAt + retainOnFailure - Date.now()
+            : 0;
+          setListFailures((failures) =>
+            new Map(failures).set(
+              contextKey,
+              scope ? connectionError(failure) : desktopError(failure),
+            ),
+          );
+          if (
+            scope &&
+            [
+              "access_denied",
+              "sign_in_required",
+              "account_removed",
+              "session_changed",
+            ].includes(kind)
+          ) {
+            rejectedLists.current.set(contextKey, connectionError(failure));
+            cache.clear(contextKey);
+            updateCache((value) => value + 1);
+          } else if (remaining > 0) {
+            expiry = setTimeout(() => {
+              if (cache.agents.get(contextKey) === stale)
+                cache.agents.delete(contextKey);
+              updateCache((value) => value + 1);
+            }, remaining);
+          } else {
+            cache.agents.delete(contextKey);
+            updateCache((value) => value + 1);
+          }
+        });
+    };
+    load();
+    window.addEventListener("focus", load);
+    window.addEventListener("online", load);
+    const reads = listReads.current;
     return (): void => {
       current = false;
+      reads.delete(contextKey);
+      clearTimeout(expiry);
+      window.removeEventListener("focus", load);
+      window.removeEventListener("online", load);
     };
-  }, [agentOperations, attempt, contextKey, scope]);
+  }, [agentOperations, attempt, cache, contextKey, local, scope]);
 
   useEffect(() => {
     if (!local) return;
     let current = true;
-    void Promise.all([desktop.start(), desktop.agents()])
-      .then(([startup, list]) => {
-        if (current) {
-          setSource(startup.codexSource);
-          setLocalStartup({ kind: "ready", agents: list });
-        }
+    void desktop
+      .start()
+      .then(({ codexSource }) => {
+        if (current) setSource(codexSource);
       })
-      .catch((failure: unknown) => {
-        if (current)
-          setLocalStartup({
-            kind: "unavailable",
-            message: desktopError(failure),
-          });
-      });
+      .catch(() => {});
     return (): void => {
       current = false;
     };
   }, [attempt, local]);
+
+  const chatId = selection.kind === "agent" ? selectedId : undefined;
+  const retained = useMemo(
+    () => (chatId ? cache.chat(contextKey, chatId) : undefined),
+    [cache, chatId, contextKey],
+  );
+  const onDenied = useCallback((): void => {
+    if (scopeGeneration !== cache.generation(contextKey) || !selectedId) return;
+    cache.clear(contextKey, selectedId);
+    setPendingSends((previous) => {
+      const pending = new Map(previous);
+      pending.delete(JSON.stringify([contextKey, selectedId]));
+      return pending;
+    });
+    if (currentScope.current === scope && actualAgent.current === selectedId) {
+      setLocations((known) => new Map(known).set(contextKey, allAgents));
+      retryRequested.current = contextKey;
+      setAttempt((value) => value + 1);
+    }
+  }, [cache, contextKey, scope, scopeGeneration, selectedId]);
 
   function toggleSidebar(): void {
     setSidebarOpen((open) => !open);
@@ -246,7 +397,7 @@ function useAppContainer(): AppViewProps {
   function select(next: Selection): void {
     setCreatingIn(null);
     setError(null);
-    setLocation({ key: contextKey, value: next });
+    setLocations((known) => new Map(known).set(contextKey, next));
   }
 
   function changeSource(next: string): void {
@@ -263,8 +414,13 @@ function useAppContainer(): AppViewProps {
   }
 
   function retryStart(): void {
-    if (active) setRemoteStartup(undefined);
-    else setLocalStartup({ kind: "opening" });
+    rejectedLists.current.delete(contextKey);
+    retryRequested.current = contextKey;
+    setListFailures((failures) => {
+      const next = new Map(failures);
+      next.delete(contextKey);
+      return next;
+    });
     setAttempt((value) => value + 1);
   }
   function openCreation(): void {
@@ -274,24 +430,16 @@ function useAppContainer(): AppViewProps {
     setCreatingIn(null);
   }
   function saveProfile(agent: Agent): void {
-    const withAgent = (current: Startup): Startup =>
-      current.kind === "ready"
-        ? {
-            kind: "ready",
-            agents: current.agents.some((value) => value.id === agent.id)
-              ? current.agents.map((value) =>
-                  value.id === agent.id ? agent : value,
-                )
-              : [...current.agents, agent],
-          }
-        : current;
-    if (active) {
-      setRemoteStartup((current) =>
-        current?.key === contextKey
-          ? { ...current, value: withAgent(current.value) }
-          : current,
-      );
-    } else setLocalStartup(withAgent);
+    const current = cache.agents.get(contextKey);
+    if (!current) return;
+    const found = current.value.some((item) => item.id === agent.id);
+    cache.agents.set(contextKey, {
+      value: found
+        ? current.value.map((item) => (item.id === agent.id ? agent : item))
+        : [...current.value, agent],
+      checkedAt: current.checkedAt,
+    });
+    updateCache((value) => value + 1);
   }
   function saveAgent(agent: Agent): void {
     saveProfile(agent);
@@ -311,9 +459,11 @@ function useAppContainer(): AppViewProps {
     agentOperations,
     selectedScope,
     pendingSend: selected
-      ? pendingSends.get(JSON.stringify([contextKey, selected.id]))
+      ? pendingSends.get(JSON.stringify([contextKey, selected.id]))?.send
       : undefined,
     updateSend,
+    retained,
+    onDenied,
     toggleSidebar,
     select,
     changeSource,
@@ -341,6 +491,8 @@ function AppView({
   error,
   pendingSend,
   updateSend,
+  retained,
+  onDenied,
   toggleSidebar,
   select,
   changeSource,
@@ -585,7 +737,7 @@ function AppView({
                 onOpenChat={() => select({ kind: "agent", id: selected.id })}
                 onSaved={saveProfile}
               />
-            ) : selected ? (
+            ) : selected && retained ? (
               <Suspense fallback={<Text role="status">Opening Agent…</Text>}>
                 <DesktopChat
                   key={JSON.stringify([contextKey, selected.id])}
@@ -595,11 +747,23 @@ function AppView({
                   onSource={observeSource}
                   pending={pendingSend}
                   updateSend={updateSend}
+                  retained={retained}
+                  onDenied={onDenied}
                   onDetails={() => select({ kind: "details", id: selected.id })}
                 />
               </Suspense>
             ) : (
               <Stack gap="lg">
+                {startup.kind === "ready" && startup.refreshError ? (
+                  <Group gap="xs">
+                    <Text size="sm" c="dimmed" role="status">
+                      {startup.refreshError}
+                    </Text>
+                    <Button size="xs" variant="subtle" onClick={retryStart}>
+                      Try again
+                    </Button>
+                  </Group>
+                ) : null}
                 {active?.state.kind === "ready" &&
                   active.state.workspaces.length > 1 && (
                     <Select

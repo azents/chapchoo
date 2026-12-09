@@ -12,13 +12,17 @@ use chapchoo_protocol::{
     },
 };
 use prost::Message;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use tauri::{State, ipc::Response};
+use tauri::{
+    State,
+    ipc::{Channel, Response},
+};
 use zeroize::Zeroizing;
 
 use super::{
     connections::{ClientState, Error, authorized, grpc, rpc_error},
+    message_cache::{CacheScope, CachedPage},
     registry::{AccountKey, Credential},
 };
 
@@ -53,7 +57,6 @@ pub(crate) enum Operation {
     CancelDevice,
     AuthenticationResult,
     Current,
-    InputTarget,
     SystemPrompt,
     GetSupply,
     SaveSupply,
@@ -97,48 +100,158 @@ impl Scope {
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MessagePageRead {
+    frames: u32,
+    expires_at: i64,
+}
+
 #[tauri::command]
 pub(crate) async fn desktop_client_message_page(
     state: State<'_, ClientState>,
     scope: Scope,
     payload: Vec<u8>,
-) -> Result<Response, Error> {
-    if payload.len() > 64 * 1024 {
+    events: Channel<Response>,
+    cached: Channel<Response>,
+) -> Result<MessagePageRead, Error> {
+    use chat::{message_page_frame::Part, owner_messages_request::Window};
+
+    if payload.len() > 64 * 1024 || scope.workspace_id.is_empty() {
         return Err(Error::InvalidInput);
     }
-    let request =
+    let mut request =
         chat::OwnerMessagesRequest::decode(payload.as_slice()).map_err(|_| Error::InvalidInput)?;
-    if !request
-        .scope
-        .as_ref()
-        .is_some_and(|owner| scope.agent(&owner.agent_id))
-    {
+    let owner = request.scope.as_ref().ok_or(Error::InvalidInput)?;
+    if !scope.agent(&owner.agent_id) {
         return Err(Error::AccessDenied);
     }
-    let (channel, credential) = scope.connect(&state).await?;
-    tokio::time::timeout(Duration::from_secs(15), async {
+    let cache = state.message_cache.clone();
+    let key = CacheScope::new(
+        &scope.account,
+        &scope.client_api_url,
+        &scope.workspace_id,
+        &owner.agent_id,
+    );
+    let ticket = cache.ticket();
+    request.cached_head = None;
+    let result = async {
+        let owner = request.scope.as_mut().ok_or(Error::InvalidInput)?;
+        let (channel, credential) = state
+            .channel_for(&scope.account, &scope.client_api_url)
+            .await?;
+        request.team_id = Some(scope.workspace_id);
+        let expires_at = credential.expires_at.saturating_mul(1000);
+        let restore = if owner.conversation_id.is_empty() && request.window.is_none() {
+            let cache = cache.clone();
+            let key = key.clone();
+            let stored = tokio::task::spawn_blocking(move || cache.lookup(ticket, &key))
+                .await
+                .ok()
+                .flatten();
+            if let Some(region) = stored.as_ref().and_then(CachedPage::region)
+                && let (Some(id), Some(head)) = (&region.conversation_id, region.messages.last())
+            {
+                owner.conversation_id.clone_from(id);
+                request.cached_head = Some(chat::MessageCacheHead {
+                    order: head.receipt_order,
+                    receipt_id: head.id.clone(),
+                });
+                stored
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let keep = !matches!(request.window, Some(Window::Before(_)));
+        let after = match &request.window {
+            Some(Window::After(value)) => Some(value.order),
+            _ => None,
+        };
         let mut stream = ConversationsClient::new(channel)
             .read_message_page(authorized(&credential, request)?)
             .await
             .map_err(rpc_error)?
             .into_inner();
-        let mut page = Vec::new();
-        while let Some(frame) = stream.message().await.map_err(rpc_error)? {
-            let size = u32::try_from(frame.encoded_len()).map_err(|_| Error::UnexpectedResponse)?;
-            page.try_reserve(4 + size as usize)
+        let mut frames = 0_u32;
+        let mut stored = Vec::new();
+        let mut size = 0_usize;
+        while let Some(mut frame) = stream.message().await.map_err(rpc_error)? {
+            if let Some(Part::Region(region)) = &mut frame.part
+                && let Some(page) = &restore
+            {
+                if region.cache_verified
+                    && cache.ticket() == ticket
+                    && page
+                        .region()
+                        .is_some_and(|old| old.conversation_id == region.conversation_id)
+                {
+                    let mut bytes = expires_at.to_le_bytes().to_vec();
+                    for previous in &page.frames {
+                        let length = u32::try_from(previous.encoded_len())
+                            .map_err(|_| Error::UnexpectedResponse)?;
+                        bytes.extend_from_slice(&length.to_le_bytes());
+                        previous
+                            .encode(&mut bytes)
+                            .map_err(|_| Error::UnexpectedResponse)?;
+                    }
+                    cached
+                        .send(Response::new(bytes))
+                        .map_err(|_| Error::Transport)?;
+                }
+                // The initial caller requested latest without a known conversation.
+                region.reset = true;
+            }
+            if keep {
+                size = size.saturating_add(frame.encoded_len());
+                if size <= 2 * 1024 * 1024 {
+                    stored.push(frame.clone());
+                }
+            }
+            events
+                .send(Response::new(frame.encode_to_vec()))
                 .map_err(|_| Error::Transport)?;
-            page.extend_from_slice(&size.to_le_bytes());
-            frame
-                .encode(&mut page)
-                .map_err(|_| Error::UnexpectedResponse)?;
+            frames = frames.checked_add(1).ok_or(Error::UnexpectedResponse)?;
         }
-        if page.is_empty() {
+        if frames == 0 {
             return Err(Error::UnexpectedResponse);
         }
-        Ok(Response::new(page))
-    })
-    .await
-    .map_err(|_| Error::Transport)?
+        if keep && size <= 2 * 1024 * 1024 {
+            let page = CachedPage { frames: stored };
+            if page
+                .region()
+                .is_some_and(|region| !region.messages.is_empty())
+            {
+                std::mem::drop(tokio::task::spawn_blocking({
+                    let cache = cache.clone();
+                    let key = key.clone();
+                    move || cache.save(ticket, &key, page, after)
+                }));
+            }
+        }
+        Ok(MessagePageRead { frames, expires_at })
+    };
+    let result = tokio::time::timeout(Duration::from_secs(15), result)
+        .await
+        .map_err(|_| Error::Transport)?;
+    match &result {
+        Err(Error::SignInRequired | Error::AccountRemoved | Error::SessionChanged) => {
+            cache.invalidate();
+            std::mem::drop(tokio::task::spawn_blocking(move || {
+                cache.purge(
+                    &scope.account.installation_address,
+                    Some(&scope.account.account_id),
+                )
+            }));
+        }
+        Err(Error::AccessDenied) => {
+            cache.invalidate();
+            std::mem::drop(tokio::task::spawn_blocking(move || cache.purge_item(&key)));
+        }
+        _ => {}
+    }
+    result
 }
 
 impl Scope {
@@ -324,7 +437,6 @@ pub(crate) async fn desktop_client_call(
             auth::RequestResultRequest
         ),
         Operation::Current => direct!(current, chat::OwnerConversationRequest),
-        Operation::InputTarget => direct!(input_target, chat::OwnerConversationRequest),
         Operation::SystemPrompt => direct!(system_prompt, chat::OwnerConversationRequest),
         Operation::GetSupply => direct!(get_supply, chat::OwnerConversationRequest),
         Operation::SaveSupply => direct!(save_supply, chat::SaveSupplyRequest),

@@ -5,6 +5,12 @@ import { hasMessageArrival, hasRecordArrival } from "../recordArrival";
 import type { RecordArrival } from "../recordArrival";
 import type { RefObject } from "react";
 
+export interface ChatReadingPosition {
+  conversationId: string;
+  messageId: string;
+  top: number;
+}
+
 export interface FloatingChat {
   inputId: string;
   shellRef: RefObject<HTMLDivElement | null>;
@@ -24,6 +30,10 @@ export function useFloatingChat(
   active = true,
   updates: readonly { order: bigint }[] = [],
   requestHead?: RecordArrival,
+  retained?: {
+    read: () => ChatReadingPosition | undefined;
+    save: (position: ChatReadingPosition | undefined) => void;
+  },
 ): FloatingChat {
   const inputId = useId();
   const shellRef = useRef<HTMLDivElement>(null);
@@ -227,7 +237,46 @@ export function useFloatingChat(
       viewport.removeEventListener("keydown", onIntent);
     };
   }, [schedulePin, active]);
-  useLayoutEffect(() => followLatest(), [conversationKey, followLatest]);
+  useLayoutEffect(() => {
+    const position = retained?.read();
+    const viewport = viewportRef.current;
+    const message =
+      viewport && position?.conversationId === conversationKey
+        ? Array.from(
+            viewport.querySelectorAll<HTMLElement>("[data-message-id]"),
+          ).find((element) => element.dataset.messageId === position.messageId)
+        : undefined;
+    if (viewport && position && message) {
+      following.current = false;
+      historyAnchor.current = { element: message, top: position.top };
+      viewport.scrollTop +=
+        message.getBoundingClientRect().top -
+        viewport.getBoundingClientRect().top -
+        position.top;
+      setDetached(true);
+    } else {
+      followLatest();
+    }
+    return (): void => {
+      if (!retained || !viewport || !conversationKey) return;
+      const top = viewport.getBoundingClientRect().top;
+      const anchor = following.current
+        ? undefined
+        : Array.from(
+            viewport.querySelectorAll<HTMLElement>("[data-message-id]"),
+          ).find((element) => element.getBoundingClientRect().bottom > top);
+      const messageId = anchor?.dataset.messageId;
+      retained.save(
+        anchor && messageId
+          ? {
+              conversationId: conversationKey,
+              messageId,
+              top: anchor.getBoundingClientRect().top - top,
+            }
+          : undefined,
+      );
+    };
+  }, [conversationKey, followLatest, retained]);
   return {
     inputId,
     shellRef,

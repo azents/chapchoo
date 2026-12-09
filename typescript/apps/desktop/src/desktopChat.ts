@@ -4,7 +4,7 @@ import type {
 } from "@chapchoo/web-core/conversation-types";
 import type { NativeAttachmentAccess } from "@chapchoo/chat/components/ChatFiles";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { readProjectedMessages } from "@chapchoo/web-core/conversation-message-projection";
+import { projectMessagePage } from "@chapchoo/web-core/conversation-message-projection";
 import {
   readProjectionBytes,
   readProjectionRecord,
@@ -17,7 +17,6 @@ import {
 import type { InstructionEvidenceView } from "@chapchoo/web-core/instruction-evidence";
 import type {
   MessageProjection,
-  MessageProjectionReader,
   MessageScope,
 } from "@chapchoo/web-core/conversation-message-projection";
 import type {
@@ -159,52 +158,60 @@ type NativeMessage = Omit<
 
 type NativeMessagePageEvent =
   | { type: "message"; message: NativeMessage }
-  | { type: "complete"; through: string };
+  | {
+      type: "complete";
+      through: string;
+      conversationId: string | null;
+      reset: boolean;
+    };
 
-const messageReader: MessageProjectionReader = {
-  current: async (agentId) =>
-    (await invoke<string | null>("chat_conversation_id", { agentId })) ??
-    undefined,
-  messages: async (scope, range) => {
-    const messages: NativeMessage[] = [];
-    const through = await new Promise<string>((resolve, reject) => {
-      let completed = false;
-      let timeout: number | undefined;
-      const events = new Channel<NativeMessagePageEvent>((event) => {
-        if (event.type === "message") {
-          messages.push(event.message);
-        } else {
-          completed = true;
-          window.clearTimeout(timeout);
-          resolve(event.through);
-        }
-      });
-      const failed = (error: unknown): void => {
-        events.onmessage = (): undefined => undefined;
-        window.__TAURI_INTERNALS__.unregisterCallback(events.id);
-        reject(
-          error instanceof Error
-            ? error
-            : new Error("Conversation message page could not be loaded", {
-                cause: error,
-              }),
-        );
-      };
-      void invoke("chat_messages", {
-        scope,
-        window: messageWindow(range),
-        events,
-      }).then(() => {
-        if (!completed) {
-          timeout = window.setTimeout(
-            () => failed(new Error("Conversation message page is incomplete")),
-            15_000,
-          );
-        }
-      }, failed);
+async function readNativeMessages(
+  agentId: string,
+  expectedConversationId: string | null | undefined,
+  range: ConversationMessageWindow,
+): Promise<ConversationMessageRegion> {
+  const messages: NativeMessage[] = [];
+  const page = await new Promise<
+    Extract<NativeMessagePageEvent, { type: "complete" }>
+  >((resolve, reject) => {
+    let completed = false;
+    let timeout: number | undefined;
+    const events = new Channel<NativeMessagePageEvent>((event) => {
+      if (event.type === "message") {
+        messages.push(event.message);
+      } else {
+        completed = true;
+        window.clearTimeout(timeout);
+        resolve(event);
+      }
     });
-    return {
-      through: conversationReadInteger.parse(through),
+    const failed = (error: unknown): void => {
+      events.onmessage = (): void => {};
+      window.__TAURI_INTERNALS__.unregisterCallback(events.id);
+      reject(
+        error instanceof Error
+          ? error
+          : new Error("Conversation message page failed", { cause: error }),
+      );
+    };
+    void invoke("chat_messages", {
+      scope: { agentId, conversationId: expectedConversationId ?? "" },
+      window: messageWindow(range),
+      events,
+    }).then(() => {
+      if (!completed)
+        timeout = window.setTimeout(
+          () => failed(new Error("Conversation message page is incomplete")),
+          15_000,
+        );
+    }, failed);
+  });
+  return projectMessagePage(
+    agentId,
+    page.conversationId ?? undefined,
+    page.reset ? { type: "latest" } : range,
+    {
+      through: conversationReadInteger.parse(page.through),
       messages: messages.map((message) => ({
         ...message,
         order: conversationReadInteger.parse(message.order),
@@ -217,9 +224,9 @@ const messageReader: MessageProjectionReader = {
             : conversationReadInteger.parse(message.originalAcceptedAt),
         totalBytes: conversationReadInteger.parse(message.totalBytes),
       })),
-    };
-  },
-};
+    },
+  );
+}
 
 type NativeRecord = Omit<ProjectionRecord, "anchor" | "updatedOrdinal"> & {
   anchor: { ordinal: string; index: string };
@@ -505,8 +512,13 @@ export const desktopChat = {
     agentId: string;
     expectedConversationId?: string | null;
     window: ConversationMessageWindow;
+    restore?: (region: ConversationMessageRegion) => void;
   }): Promise<ConversationMessageRegion> =>
-    readProjectedMessages(messageReader, input),
+    readNativeMessages(
+      input.agentId,
+      input.expectedConversationId,
+      input.window,
+    ),
   activity: (
     input: Omit<ConversationReadInput, "before" | "known">,
   ): Promise<ConversationRegion> =>

@@ -27,6 +27,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
+import { connectionErrorKind } from "./clientConnections";
 import { useRemoteComputer } from "./useRemoteComputer";
 import type { ClientScope } from "./clientProtocol";
 import type { Agent, AgentOperations, Profile, ProfileDraft } from "./desktop";
@@ -50,6 +51,7 @@ export function AgentDetails({
   onSaved,
 }: AgentDetailsProps): ReactElement {
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
+  const editBase = useRef(agent);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -62,6 +64,7 @@ export function AgentDetails({
       mounted.current = false;
     };
   }, []);
+  const isMounted = (): boolean => mounted.current;
   const remote = useRemoteComputer(scope);
   const computer = remote.computer;
   const confirmation = remote.actions.confirmation;
@@ -69,6 +72,7 @@ export function AgentDetails({
   const powerCopy = computerCopy(locale);
 
   function edit(): void {
+    editBase.current = agent;
     setDraft({
       name: agent.name,
       imageId: agent.imageId,
@@ -95,14 +99,44 @@ export function AgentDetails({
     setSaving(true);
     setError(undefined);
     void operations
-      .updateProfile(agent, { ...draft, name: draft.name.trim() })
+      .updateProfile(editBase.current, { ...draft, name: draft.name.trim() })
       .then((updated) => {
         if (!mounted.current) return;
         onSaved(updated);
         setDraft(null);
       })
-      .catch((failure: unknown) => {
-        if (mounted.current) setError(formatError(failure));
+      .catch(async (failure: unknown) => {
+        if (!mounted.current) return;
+        setError(formatError(failure));
+        if (connectionErrorKind(failure) === "conflict") {
+          const latest = await operations.agents().catch(() => []);
+          const refreshed = latest.find((current) => current.id === agent.id);
+          if (isMounted() && refreshed) {
+            const previous = editBase.current;
+            editBase.current = refreshed;
+            setDraft(
+              (current) =>
+                current && {
+                  name:
+                    current.name === previous.name
+                      ? refreshed.name
+                      : current.name,
+                  imageId:
+                    current.imageId === previous.imageId
+                      ? refreshed.imageId
+                      : current.imageId,
+                  paletteKey:
+                    current.paletteKey === previous.paletteKey
+                      ? refreshed.paletteKey
+                      : current.paletteKey,
+                },
+            );
+            onSaved(refreshed);
+            setError(
+              "The profile changed. Review your draft before saving again.",
+            );
+          }
+        }
       })
       .finally(() => {
         if (mounted.current) setSaving(false);

@@ -346,6 +346,11 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
             name: "Saved profile".into(),
             profile_image_id: created.profile_image_id.clone(),
             palette_key: "rose".into(),
+            expected: Some(wire::ExpectedAgentProfile {
+                name: created.name.clone(),
+                profile_image_id: created.profile_image_id.clone(),
+                palette_key: created.palette_key.clone(),
+            }),
         };
         assert_eq!(
             agents

@@ -81,6 +81,11 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
   }
   let resumeFirst = (): void => {};
   let expireSecond = false;
+  let holdFirstRevisit = false;
+  let releaseFirstRevisit = (): void => {};
+  const firstRevisit = new Promise<void>((resolve) => {
+    releaseFirstRevisit = resolve;
+  });
   const deferred = new Promise<void>((resolve) => {
     resumeFirst = resolve;
   });
@@ -141,27 +146,23 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
               }),
             ).finish(),
           );
-        case "input_target":
-          return bytes(
-            Chat.CurrentCaptureState.encode(
-              Chat.CurrentCaptureState.create({
-                conversation: Chat.CaptureState.create({ conversationId }),
-              }),
-            ).finish(),
-          );
         case "inputs":
           return bytes(
             Chat.RetainedInputs.encode(Chat.RetainedInputs.create()).finish(),
           );
         case "message_page": {
+          if (account === "first" && holdFirstRevisit) await firstRevisit;
           const request = Chat.OwnerMessagesRequest.decode(
             Uint8Array.from(payload),
           );
-          expect(request.scope).toEqual({ agentId, conversationId });
+          expect(request.scope?.agentId).toBe(agentId);
+          const reset = request.scope?.conversationId !== conversationId;
           const order =
             message?.requestId === "previous" || account === "first" ? 1n : 2n;
           const region = Chat.MessageRegion.create({
             through: request.after?.through ?? (message ? order : 0n),
+            conversationId,
+            reset,
             messages:
               message && order > (request.after?.order ?? 0n)
                 ? [
@@ -272,11 +273,20 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
 
   await page.addInitScript(
     ({ server, workspaceId }) => {
+      let nextCallback = 0;
+      const callbacks = new Map<number, (event: unknown) => void>();
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
+          transformCallback(callback: (event: unknown) => void): number {
+            callbacks.set(++nextCallback, callback);
+            return nextCallback;
+          },
+          unregisterCallback(id: number): void {
+            callbacks.delete(id);
+          },
           invoke(
             command: string,
-            args: Call & { action?: string },
+            args: Call & { action?: string; events?: { id: number } },
           ): Promise<unknown> {
             switch (command) {
               case "desktop_start":
@@ -306,7 +316,22 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
                   .callClientFixture({ ...args, operation: "message_page" })
                   .then((reply) => {
                     if (typeof reply === "string") throw new Error(reply);
-                    return Uint8Array.from(reply).buffer;
+                    const bytes = Uint8Array.from(reply);
+                    const lengths = new DataView(bytes.buffer);
+                    let cursor = 0;
+                    let index = 0;
+                    const emit = callbacks.get(args.events?.id ?? 0);
+                    while (cursor < bytes.length) {
+                      const length = lengths.getUint32(cursor, true);
+                      cursor += 4;
+                      emit?.({
+                        index: index++,
+                        message: bytes.slice(cursor, cursor + length).buffer,
+                      });
+                      cursor += length;
+                    }
+                    emit?.({ index, end: true });
+                    return { frames: index, expiresAt: Date.now() + 3600_000 };
                   });
               case "desktop_client_original":
                 if (args.action === "open") {
@@ -370,6 +395,21 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await expect
       .poll(() => delivered.get("first")?.text)
       .toBe("First account only");
+    const firstAgentNav = page.getByRole("navigation", {
+      name: "Agents on Fixture Server",
+    });
+    const log = page.getByRole("log");
+    await expect(
+      log.getByText("First account only", { exact: true }),
+    ).toBeVisible();
+    holdFirstRevisit = true;
+    await firstAgentNav.getByRole("button", { name: "All Agents" }).click();
+    await firstAgentNav.getByRole("button", { name: "Remote first" }).click();
+    await expect(
+      log.getByText("First account only", { exact: true }),
+    ).toBeVisible();
+    await expect(log.getByText("Loading conversation…")).toHaveCount(0);
+    releaseFirstRevisit();
 
     await sidebarToggle.click();
     await rail.getByRole("button", { name: "Add server", exact: true }).click();
@@ -492,6 +532,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     ).toBeVisible();
     await expect(page.getByText("Second account only")).toHaveCount(0);
   } finally {
+    releaseFirstRevisit();
     releasePreviousMessage();
     resumeFirst();
   }

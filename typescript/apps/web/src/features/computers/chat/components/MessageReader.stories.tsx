@@ -70,7 +70,7 @@ const activity: ConversationControls = {
 };
 function Reader(): ReactElement {
   const [enabled, setEnabled] = useState(true);
-  const reader = useMessageReader(initial, enabled);
+  const reader = useMessageReader(initial, "fixture-team", enabled);
   return (
     <Box p="lg">
       <Group>
