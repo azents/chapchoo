@@ -557,8 +557,10 @@ export function ConnectionRecovery({
 
 const railTooltipProps = {
   position: "right",
+  offset: 8,
   events: { hover: true, focus: true, touch: false },
-} satisfies Pick<TooltipProps, "position" | "events">;
+  classNames: { tooltip: classes.railTooltip },
+} satisfies Pick<TooltipProps, "position" | "offset" | "events" | "classNames">;
 
 export function ServerRail({
   connections,

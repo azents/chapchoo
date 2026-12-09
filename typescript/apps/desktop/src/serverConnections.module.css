@@ -62,6 +62,16 @@
   margin: 3px 4px;
 }
 
+.railTooltip {
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  border: 1px solid var(--chapchoo-color-border);
+  border-radius: var(--mantine-radius-sm);
+  background: var(--chapchoo-color-surface);
+  box-shadow: var(--mantine-shadow-sm);
+  color: var(--chapchoo-color-ink);
+  font-size: var(--mantine-font-size-xs);
+}
+
 .railItem:hover,
 .railItem[aria-current="true"] {
   color: var(--chapchoo-color-ink);
