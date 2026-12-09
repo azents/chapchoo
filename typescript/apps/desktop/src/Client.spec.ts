@@ -262,7 +262,10 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     ({ server, workspaceId }) => {
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
-          invoke(command: string, args: Call): Promise<unknown> {
+          invoke(
+            command: string,
+            args: Call & { action?: string },
+          ): Promise<unknown> {
             switch (command) {
               case "desktop_start":
                 return Promise.resolve({ codexSource: "managed" });
@@ -287,6 +290,16 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
                     : reply,
                 );
               case "desktop_client_original":
+                if (args.action === "open") {
+                  return Promise.resolve(
+                    Uint8Array.from(
+                      atob(
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+W1gAAAABJRU5ErkJggg==",
+                      ),
+                      (char) => char.charCodeAt(0),
+                    ).buffer,
+                  );
+                }
                 return Promise.resolve({ result: "image", bytes: 123 });
               default:
                 return Promise.reject(
@@ -349,21 +362,21 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     const secondAccount = rail.getByRole("button", {
       name: "Fixture Server · second@example.invalid",
     });
+    const secondAccountTooltip = page.getByRole("tooltip", {
+      name: "Fixture Server · second@example.invalid",
+      exact: true,
+    });
     await expect(secondAccount.getByText("FS", { exact: true })).toBeVisible();
     await secondAccount.hover();
-    await expect(page.getByRole("tooltip")).toHaveText(
-      "Fixture Server · second@example.invalid",
-    );
+    await expect(secondAccountTooltip).toBeVisible();
     await page.mouse.move(0, 0);
-    await expect(page.getByRole("tooltip")).toBeHidden();
+    await expect(secondAccountTooltip).toBeHidden();
     await rail
       .getByRole("button", { name: "Fixture Server · first@example.invalid" })
       .focus();
     await page.keyboard.press("Tab");
     await expect(secondAccount).toBeFocused();
-    await expect(page.getByRole("tooltip")).toHaveText(
-      "Fixture Server · second@example.invalid",
-    );
+    await expect(secondAccountTooltip).toBeVisible();
     delivered.set("second", {
       text: "Previous conversation",
       requestId: "previous",
@@ -390,6 +403,34 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await expect(
       attachment.getByRole("button", { name: "Open original" }),
     ).toBeEnabled();
+    await attachment.getByRole("button", { name: "Open original" }).click();
+    const imageDialog = page.getByRole("dialog", { name: "original.png" });
+    await expect(
+      imageDialog.getByRole("img", { name: "original.png" }),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        imageDialog
+          .getByRole("img", { name: "original.png" })
+          .evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    await imageDialog.getByRole("button", { name: "Zoom in" }).click();
+    await expect(imageDialog.getByText("150%")).toBeVisible();
+    await expect
+      .poll(() =>
+        imageDialog
+          .getByRole("region")
+          .evaluate(
+            (element) =>
+              element.scrollWidth > element.clientWidth &&
+              element.scrollHeight > element.clientHeight,
+          ),
+      )
+      .toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(imageDialog).toBeHidden();
+    await expect(attachment).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(attachment).toBeHidden();
     resumeFirst();

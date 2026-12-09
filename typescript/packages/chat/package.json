@@ -35,6 +35,7 @@
     "./containers/useModelSelection": "./src/containers/useModelSelection.ts",
     "./computerDetailCopy": "./src/computerDetailCopy.ts",
     "./copy": "./src/copy.ts",
+    "./hostedChatStatus": "./src/hostedChatStatus.ts",
     "./instructionEvidenceCopy": "./src/instructionEvidenceCopy.ts",
     "./modelSelectionCopy": "./src/modelSelectionCopy.ts",
     "./recordArrival": "./src/recordArrival.ts",

@@ -5,9 +5,13 @@
   margin: 0;
 }
 
+:global(html) {
+  --desktop-header-height: 48px;
+  --chapchoo-sheet-top-inset: var(--desktop-header-height);
+}
+
 .shell {
   --desktop-sidebar-width: 224px;
-  --desktop-header-height: 48px;
   --desktop-control-leading: 88px;
   --desktop-control-center: 24px;
   --desktop-toggle-size: 28px;

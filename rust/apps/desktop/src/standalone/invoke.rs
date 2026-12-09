@@ -102,7 +102,7 @@ native_commands! {
     chat_cancel_upload(transfer_id: String) -> (),
     chat_preview_file(scope: FilePreviewScope) -> tauri::ipc::Response,
     chat_probe_original(scope: OriginalScope) -> OriginalStatus,
-    chat_open_original(scope: OriginalScope) -> (),
+    chat_open_original(scope: OriginalScope) -> tauri::ipc::Response,
 }
 
 #[tauri::command]

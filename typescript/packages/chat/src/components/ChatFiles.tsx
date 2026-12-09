@@ -4,6 +4,7 @@ import {
   ActionIcon,
   Button,
   FileButton,
+  Group,
   Image,
   Loader,
   Modal,
@@ -322,11 +323,11 @@ type PreviewReader = (
   owner: AttachmentOwner,
   attachmentId: string,
 ) => Promise<Blob>;
-type OriginalSelector = (
+type OriginalSelector<Result> = (
   conversationId: string,
   messageId: string,
   attachmentId: string,
-) => Promise<void>;
+) => Promise<Result>;
 type OriginalResult = "ready" | "image" | "missing" | "unavailable";
 
 export interface NativeAttachmentAccess {
@@ -336,8 +337,8 @@ export interface NativeAttachmentAccess {
     messageId: string,
     attachmentId: string,
   ) => Promise<{ result: OriginalResult; bytes?: number }>;
-  open: OriginalSelector;
-  save: OriginalSelector;
+  open: OriginalSelector<Blob>;
+  save: OriginalSelector<void>;
 }
 
 export type AttachmentAccess = {
@@ -444,12 +445,17 @@ export function ChatFiles({
   const [view, setView] = useState<
     { type: "list" } | { type: "file"; id: string } | null
   >(null);
+  const [originalImage, setOriginalImage] = useState<{
+    id: string;
+    image: Blob;
+  }>();
   const locale = access.locale;
   const ko = locale.startsWith("ko");
   const label = ko ? "첨부 파일" : "Attachments";
   const index =
     view?.type === "file" ? files.findIndex((file) => file.id === view.id) : -1;
   const selected = files[index];
+  const zoomed = selected?.id === originalImage?.id ? originalImage : undefined;
   const move = (delta: number): void => {
     const next = files[index + delta];
     if (next) {
@@ -491,6 +497,9 @@ export function ChatFiles({
       <Modal
         opened={view?.type === "list" || Boolean(selected)}
         onClose={() => setView(null)}
+        closeOnEscape={!zoomed}
+        closeOnClickOutside={!zoomed}
+        trapFocus={!zoomed}
         title={label}
         centered
         size="35rem"
@@ -522,10 +531,122 @@ export function ChatFiles({
             access={access}
             locale={locale}
             move={move}
+            onOpenImage={(image) =>
+              setOriginalImage({ id: selected.id, image })
+            }
           />
         ) : null}
       </Modal>
+      {zoomed && selected ? (
+        <OriginalImageModal
+          image={zoomed.image}
+          title={selected.displayName}
+          korean={ko}
+          onClose={() => setOriginalImage(undefined)}
+        />
+      ) : null}
     </>
+  );
+}
+
+function OriginalImageModal({
+  image,
+  title,
+  korean,
+  onClose,
+}: {
+  image: Blob;
+  title: string;
+  korean: boolean;
+  onClose: () => void;
+}): ReactElement {
+  const [zoom, setZoom] = useState(100);
+  const [failed, setFailed] = useState(false);
+  return (
+    <Modal
+      opened
+      centered
+      size="min(88vw, 72rem)"
+      title={title}
+      onClose={onClose}
+      overlayProps={{ backgroundOpacity: 0.58, blur: 3 }}
+      closeButtonProps={{
+        "aria-label": korean ? "원본 닫기" : "Close original",
+      }}
+    >
+      <Stack gap="sm">
+        <Group justify="end" gap="xs">
+          <Button
+            variant="subtle"
+            size="compact-sm"
+            disabled={zoom === 100}
+            onClick={() => setZoom(zoom - 50)}
+          >
+            {korean ? "축소" : "Zoom out"}
+          </Button>
+          <Text size="sm" aria-live="polite">
+            {zoom}%
+          </Text>
+          <Button
+            variant="subtle"
+            size="compact-sm"
+            disabled={zoom === 400}
+            onClick={() => setZoom(zoom + 50)}
+          >
+            {korean ? "확대" : "Zoom in"}
+          </Button>
+        </Group>
+        {failed ? (
+          <Text role="alert">
+            {korean
+              ? "원본 이미지를 표시할 수 없습니다."
+              : "Could not display the original image."}
+          </Text>
+        ) : (
+          <div
+            className={styles.originalViewport}
+            role="region"
+            aria-label={title}
+            tabIndex={0}
+          >
+            <OriginalImage
+              image={image}
+              title={title}
+              zoom={zoom}
+              onError={() => setFailed(true)}
+            />
+          </div>
+        )}
+      </Stack>
+    </Modal>
+  );
+}
+
+function OriginalImage({
+  image,
+  title,
+  zoom,
+  onError,
+}: {
+  image: Blob;
+  title: string;
+  zoom: number;
+  onError: () => void;
+}): ReactElement {
+  const element = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const url = URL.createObjectURL(image);
+    if (element.current) element.current.src = url;
+    return (): void => URL.revokeObjectURL(url);
+  }, [image]);
+  return (
+    <img
+      ref={element}
+      className={styles.originalImage}
+      alt={title}
+      style={{ width: `${zoom}%` }}
+      onError={onError}
+    />
   );
 }
 
@@ -537,6 +658,7 @@ function FileDetail({
   access,
   locale,
   move,
+  onOpenImage,
 }: {
   file: ConversationMessageAttachment;
   position: number;
@@ -545,6 +667,7 @@ function FileDetail({
   access: AttachmentAccess;
   locale: string;
   move: (offset: number) => void;
+  onOpenImage: (image: Blob) => void;
 }): ReactElement {
   const ko = locale.startsWith("ko");
   const nativePreview = useNativePreview(access, owner, file);
@@ -699,7 +822,11 @@ function FileDetail({
     setActionError(undefined);
     setActionPending(true);
     try {
-      await native[action](conversationId, messageId, attachmentId);
+      if (action === "open") {
+        onOpenImage(await native.open(conversationId, messageId, attachmentId));
+      } else {
+        await native.save(conversationId, messageId, attachmentId);
+      }
     } catch {
       const refreshed = await native
         .probe(conversationId, messageId, attachmentId)

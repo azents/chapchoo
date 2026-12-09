@@ -106,7 +106,7 @@ function NativeAttachmentFixture(): ReactElement {
     return {
       preview: () => Promise.resolve(new Blob()),
       probe: () => Promise.resolve({ result: "ready", bytes: 13 }),
-      open: () => Promise.resolve(),
+      open: () => Promise.resolve(new Blob()),
       save: () => {
         attempts += 1;
         if (attempts === 1) {

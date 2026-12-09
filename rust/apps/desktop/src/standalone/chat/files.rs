@@ -32,7 +32,6 @@ pub(in crate::standalone) struct LocalChatFiles {
     storage: FilesystemChatUploads,
     uploads: Mutex<HashMap<String, Arc<Mutex<Upload>>>>,
     readers: Arc<Semaphore>,
-    opened: Mutex<Vec<(Instant, tempfile::TempDir)>>,
 }
 
 impl LocalChatFiles {
@@ -53,7 +52,6 @@ impl LocalChatFiles {
             storage,
             uploads: Mutex::new(HashMap::new()),
             readers: Arc::new(Semaphore::new(CAPACITY.get())),
-            opened: Mutex::new(Vec::new()),
         })
     }
 
@@ -323,10 +321,12 @@ pub(in crate::standalone) async fn chat_probe_original(
         let _permit = permit;
         match identity.open_original(&root, &agent, &original) {
             Ok(file) => match file.raster_format() {
-                Ok(Some(_)) => OriginalStatus::Image {
-                    bytes: file.size_bytes(),
-                },
-                Ok(None) => OriginalStatus::File {
+                Ok(Some(_)) if file.size_bytes() <= MAX_ORIGINAL_IMAGE_BYTES => {
+                    OriginalStatus::Image {
+                        bytes: file.size_bytes(),
+                    }
+                }
+                Ok(_) => OriginalStatus::File {
                     bytes: file.size_bytes(),
                 },
                 Err(_) => OriginalStatus::Unavailable,
@@ -350,67 +350,29 @@ async fn authorized_original(
     }
 }
 
-const OPEN_LIFETIME: Duration = Duration::from_secs(10 * 60);
-const MAX_OPENED: usize = 32;
+const MAX_ORIGINAL_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 const PIECE: usize = 32 * 1024;
 
 pub(in crate::standalone) async fn chat_open_original(
     host: &Host,
     scope: OriginalScope,
-) -> DesktopResult<()> {
-    let files = files(host)?;
-    let (file, display_name, permit) = original_reader(host, scope).await?;
-    let (directory, path) = tokio::task::spawn_blocking(move || {
+) -> DesktopResult<tauri::ipc::Response> {
+    let (file, permit) = original_reader(host, scope).await?;
+    let image = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let extension = match file.raster_format().map_err(original_error)? {
-            Some(chapchoo_harness::AttachmentRasterFormat::Png) => "png",
-            Some(chapchoo_harness::AttachmentRasterFormat::Jpeg) => "jpg",
-            Some(chapchoo_harness::AttachmentRasterFormat::Gif) => "gif",
-            Some(chapchoo_harness::AttachmentRasterFormat::WebP) => "webp",
-            None => return Err(DesktopError::Unavailable),
-        };
-        let directory = tempfile::Builder::new()
-            .prefix("chapchoo-preview-")
-            .tempdir()
-            .map_err(original_error)?;
-        let name = safe_filename(&display_name);
-        let base = Path::new(&name)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Attachment");
-        let path = directory.path().join(format!("{base}.{extension}"));
-        let output = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(original_error)?;
-        copy_original(&file, output).map_err(original_error)?;
-        Ok((directory, path))
+        if file.size_bytes() > MAX_ORIGINAL_IMAGE_BYTES
+            || file.raster_format().map_err(original_error)?.is_none()
+        {
+            return Err(DesktopError::Unavailable);
+        }
+        let mut image = Vec::new();
+        copy_original(&file, &mut image).map_err(original_error)?;
+        Ok(image)
     })
     .await
     .map_err(|_| DesktopError::Unavailable)??;
-
     host.check()?;
-    let mut opened = files.opened.lock().await;
-    opened.retain(|(until, _)| *until > Instant::now());
-    if opened.len() >= MAX_OPENED {
-        return Err(DesktopError::Unavailable);
-    }
-    let status = tokio::time::timeout(
-        Duration::from_secs(5),
-        tokio::process::Command::new("/usr/bin/open")
-            .kill_on_drop(true)
-            .arg(path)
-            .status(),
-    )
-    .await
-    .map_err(|_| DesktopError::Unavailable)?
-    .map_err(original_error)?;
-    if !status.success() {
-        return Err(DesktopError::Unavailable);
-    }
-    opened.push((Instant::now() + OPEN_LIFETIME, directory));
-    Ok(())
+    Ok(tauri::ipc::Response::new(image))
 }
 
 pub(in crate::standalone) async fn chat_save_original(
@@ -426,7 +388,7 @@ pub(in crate::standalone) async fn chat_save_original(
         return Ok(());
     };
     host.check()?;
-    let (file, _, permit) = original_reader(host, scope).await?;
+    let (file, permit) = original_reader(host, scope).await?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let parent = destination.parent().ok_or(DesktopError::InvalidInput)?;
@@ -451,7 +413,6 @@ async fn original_reader(
     scope: OriginalScope,
 ) -> DesktopResult<(
     chapchoo_harness::OpenAttachmentFile,
-    String,
     tokio::sync::OwnedSemaphorePermit,
 )> {
     let files = files(host)?;
@@ -470,7 +431,7 @@ async fn original_reader(
         let file = identity
             .open_original(&root, &agent, &original)
             .map_err(original_error)?;
-        Ok((file, original.display_name, permit))
+        Ok((file, permit))
     })
     .await
     .map_err(|_| DesktopError::Unavailable)?

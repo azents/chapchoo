@@ -1,4 +1,5 @@
 import { conversationStatus } from "@chapchoo/chat/chatStatus";
+import { chatStatus, chatThinking } from "@chapchoo/chat/hostedChatStatus";
 import { Chat } from "@chapchoo/chat/components/Chat";
 import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
 import { ConversationHistory } from "@chapchoo/chat/components/ConversationHistory";
@@ -212,6 +213,7 @@ export function DesktopChat({
   const [details, setDetails] = useState(false);
   const [computerDetails, setComputerDetails] = useState(false);
   const remote = useRemoteComputer(scope);
+  const computer = remote.computer;
   const powerCopy = computerCopy(locale);
   const confirmation = remote.actions.confirmation;
   const [history, setHistory] = useState<HistoryState>();
@@ -820,29 +822,56 @@ export function DesktopChat({
   const stopInProgress = stopState !== "idle" && stopState !== "rejected";
   const waiting =
     reader.currentActivity && (header.waitingForInput || activeQuestion);
-  const thinking =
+  const localThinking =
     reader.currentActivity &&
     header.foreground === "working" &&
     !waiting &&
     !stopInProgress;
-  const status = conversationStatus({
+  const activityEvidence = {
     activity,
     foreground: header.foreground,
     refreshing: reader.read !== "ready" || !reader.currentActivity,
     showIssue: reader.read === "ready" && reader.currentActivity,
-    activityLabel: (value) => activityStatus(copy, value),
+    activityLabel: (value: Parameters<typeof activityStatus>[1]): string =>
+      activityStatus(copy, value),
     codexLaunchFailure: header.codexLaunchFailure,
     progress: reader.currentActivity ? header.progress : undefined,
-    progressLabel: (value) => chatProgressStatus(copy, value),
+    progressLabel: (value: Parameters<typeof chatProgressStatus>[1]): string =>
+      chatProgressStatus(copy, value),
     waitingForInput: waiting,
     withdrawing: stopInProgress,
-  });
+  };
+  const status = scope
+    ? computer
+      ? chatStatus({
+          ...activityEvidence,
+          computer,
+          computerCopy: powerCopy,
+          read: reader.read,
+          stale: remote.stale || remote.pending || !reader.currentActivity,
+        })
+      : { label: "", refreshing: true }
+    : conversationStatus(activityEvidence);
+  const thinking = scope
+    ? Boolean(
+        computer &&
+        !waiting &&
+        chatThinking({
+          computer,
+          header,
+          records: region.records,
+          read: reader.read,
+          stale: remote.stale || remote.pending || !reader.currentActivity,
+          authorized: true,
+          stop: stopState,
+        }),
+      )
+    : localThinking;
   const prepareIssue =
     prepareError && (!native || header.foreground === "unavailable")
       ? prepareError
       : undefined;
   const attachmentConversation = transcript ?? conversationId;
-  const computer = remote.computer;
   const attachmentPower = scope
     ? computerAttachmentPower(computer, remote.stale)
     : uploadAvailable

@@ -77,20 +77,22 @@ executable on the Mac.
 The shared attachment composer uses the macOS file chooser and transfers
 bounded pieces into an exact local upload reservation before Send. Saved
 previews remain private to the Agent and retained input or message. Opening
-or saving an original uses the native file action and requires a receipt-owned
-attachment and a qualified workspace file. The exact original can remain
+or saving an original requires a receipt-owned attachment and a qualified
+workspace file. Supported original images open in an app modal with zoom and
+scrolling. Saving uses the macOS save panel. The exact original can remain
 available after an in-place edit; a different file at the same path cannot
 inherit its authorization. A confirmed missing file and an unavailable
 identity or read have different states.
 
 ## Connected desktop Chat
 
-Client mode reads the selected Agent's Computer status from the server and uses
-the web Chat's Activity controls for start, stop, restart, and an eligible
-preparation retry. The server authorizes each lifecycle request against the
+Client mode reads the selected Agent's Computer status from the server. It shares
+the web Chat's Activity Indicator and controls for start, stop, restart, and an
+eligible preparation retry. The server authorizes each lifecycle request against the
 observed request ID. Opening a remote attachment original uses the observed
-power and Connector status and a separate receipt-scoped read. Preview and
-upload availability are independent of that original read.
+power and Connector status and a separate receipt-scoped read. The image modal
+shows the original from that read. Preview and upload availability are independent
+of the original read.
 
 Desktop starts the first transcript read immediately. The loading state stays
 visible until its message bodies are ready. A conversation read validates the
@@ -251,8 +253,8 @@ viewport. Chrome stays outside scrolling content; body padding is inside that
 viewport rather than creating a second clipping inset below the header. The
 mounted Sheet's CSS scope locks document overflow without a JavaScript wheel/touch
 boundary canceler. Closing it removes that scope; focus trapping and nested
-control dialogs retain their existing ownership. Activity and full history keep
-the complete viewport readable up to the header.
+control dialogs retain their existing ownership. On macOS the Sheet content stops
+below the window toolbar, and its backdrop covers the whole window.
 The sheet previews five recent records in chronological order, with a transparent
 top fade when older records exist. Preview and full history reuse the same compact
 row design. Selection enters a separate full-height history view at that record and keeps
