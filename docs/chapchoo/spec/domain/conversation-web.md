@@ -31,7 +31,11 @@ The macOS window left-aligns the current screen title with its main content
 inset. When the sidebar is hidden, the title starts next to the sidebar toggle.
 The sidebar and main area meet at their background color boundary.
 The server switcher always shows **This Mac** and any saved server accounts.
-It stays visible when the Agent sidebar is hidden.
+Account items show initials and account names and mark accounts that need to
+sign in again. Client mode offers **Add server** from the switcher and Settings
+using the same validation dialog. When the Agent sidebar closes, its upper
+background fades away and the switcher fades to the main canvas while its
+controls remain available.
 The screen titles are **Agents**, the opened Agent's name, **Settings**, and
 **Workspace** when the connected view needs a workspace. The window keeps
 the title and the sidebar toggle above the scrolling content. The content

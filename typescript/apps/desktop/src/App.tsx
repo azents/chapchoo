@@ -27,6 +27,7 @@ import {
 import { DesktopWindowToolbar } from "./DesktopWindowToolbar";
 import {
   ConnectionRecovery,
+  LoginDialog,
   ServerConnections,
   ServerRail,
 } from "./ServerConnections";
@@ -343,6 +344,7 @@ function AppView({
   saveAgent,
 }: AppViewProps): ReactElement {
   const agents = startup.kind === "ready" ? startup.agents : null;
+  const [addingServer, setAddingServer] = useState(false);
   const active = client.active;
   const chatOpen = selected !== undefined;
   const Content = chatOpen ? "div" : "main";
@@ -362,6 +364,8 @@ function AppView({
     select({ kind: "agents" });
   }
 
+  const addServer = (): void => setAddingServer(true);
+
   return (
     <>
       <FontFaces basePath="" />
@@ -376,7 +380,9 @@ function AppView({
             <ServerRail
               connections={client.connections}
               active={active?.key ?? null}
+              statuses={client.statuses}
               onSelect={selectConnection}
+              onAdd={clientModeAvailable ? addServer : undefined}
             />
           </div>
           <aside
@@ -460,6 +466,7 @@ function AppView({
                     connections={client.connections}
                     error={client.connectionsError}
                     statuses={client.statuses}
+                    onAdd={addServer}
                     onRefresh={client.refreshConnections}
                     onLogin={openConnection}
                     onOpen={selectConnection}
@@ -631,6 +638,13 @@ function AppView({
             )}
           </Content>
         </div>
+        {addingServer && (
+          <LoginDialog
+            target={{ address: "", account: null }}
+            onClose={() => setAddingServer(false)}
+            onLogin={openConnection}
+          />
+        )}
         {creating && (
           <Suspense fallback={null}>
             <AgentCreation

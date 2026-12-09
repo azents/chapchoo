@@ -2,6 +2,7 @@ import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import {
   Alert,
   Button,
+  Divider,
   Group,
   Menu,
   Modal,
@@ -47,6 +48,7 @@ interface ServerConnectionsProps {
   connections: ServerConnection[];
   error: string | null;
   statuses: ReadonlyMap<string, ConnectionStatus>;
+  onAdd: () => void;
   onRefresh: () => Promise<void>;
   onLogin: (key: AccountKey) => Promise<void>;
   onOpen: (key: AccountKey) => void;
@@ -56,7 +58,7 @@ interface ServerConnectionsProps {
   ) => Promise<void>;
 }
 
-function LoginDialog({
+export function LoginDialog({
   target,
   onClose,
   onLogin,
@@ -324,6 +326,7 @@ export function ServerConnections({
   connections,
   statuses,
   error,
+  onAdd,
   onRefresh,
   onLogin,
   onOpen,
@@ -336,10 +339,7 @@ export function ServerConnections({
     <Stack gap="md">
       <Group justify="space-between">
         <Title order={2}>Server connections</Title>
-        <Button
-          variant="light"
-          onClick={() => setLogin({ address: "", account: null })}
-        >
+        <Button variant="light" onClick={onAdd}>
           Add server
         </Button>
       </Group>
@@ -557,11 +557,15 @@ export function ConnectionRecovery({
 export function ServerRail({
   connections,
   active,
+  statuses,
   onSelect,
+  onAdd,
 }: {
   connections: ServerConnection[];
   active: AccountKey | null;
+  statuses: ReadonlyMap<string, ConnectionStatus>;
   onSelect: (key: AccountKey | null) => void;
+  onAdd?: () => void;
 }): ReactElement {
   return (
     <nav className={classes.rail} aria-label="Server accounts">
@@ -572,9 +576,13 @@ export function ServerRail({
           aria-current={active === null}
           onClick={() => onSelect(null)}
         >
-          <NavigationIcon name="personal" />
+          <span className={classes.railIcon} aria-hidden="true">
+            <NavigationIcon name="personal" size="sm" />
+          </span>
+          <span className={classes.railLabel}>This Mac</span>
         </UnstyledButton>
       </Tooltip>
+      {connections.length > 0 && <Divider className={classes.railDivider} />}
       {connections.flatMap((server) =>
         server.accounts.map((account) => {
           const key = {
@@ -582,19 +590,51 @@ export function ServerRail({
             accountId: account.accountId,
           };
           const label = `${server.name} · ${account.email}`;
+          const [accountName] = account.email.split("@", 1);
+          const initials =
+            (Array.from(server.name)[0] ?? "") +
+            (Array.from(accountName ?? "")[0] ?? "");
+          const expired =
+            statuses.get(accountIdentity(key)) === "sign_in_required";
           return (
-            <Tooltip key={JSON.stringify(key)} label={label} position="right">
+            <Tooltip
+              key={accountIdentity(key)}
+              label={expired ? `${label} · Sign-in required` : label}
+              position="right"
+            >
               <UnstyledButton
                 className={classes.railItem}
                 aria-label={label}
+                aria-description={expired ? "Sign-in required" : undefined}
                 aria-current={Boolean(active && sameAccount(active, key))}
                 onClick={() => onSelect(key)}
               >
-                {Array.from(server.name)[0]?.toUpperCase()}
+                <span
+                  className={classes.railIcon}
+                  aria-hidden="true"
+                  data-expired={expired}
+                >
+                  {initials.toUpperCase()}
+                </span>
+                <span className={classes.railLabel}>{accountName}</span>
               </UnstyledButton>
             </Tooltip>
           );
         }),
+      )}
+      {onAdd && (
+        <Tooltip label="Add server" position="right">
+          <UnstyledButton
+            className={classes.railItem}
+            aria-label="Add server"
+            aria-haspopup="dialog"
+            onClick={onAdd}
+          >
+            <span className={classes.railIcon} data-add aria-hidden="true">
+              <NavigationIcon name="add" size="sm" />
+            </span>
+          </UnstyledButton>
+        </Tooltip>
       )}
     </nav>
   );

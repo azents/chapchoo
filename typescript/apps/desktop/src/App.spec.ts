@@ -594,9 +594,6 @@ test("keeps the sidebar and content below the native window controls", async ({
         navigationTop: sidebar?.querySelector("nav")?.getBoundingClientRect()
           .top,
         contentTop: document.querySelector("main")?.getBoundingClientRect().top,
-        contentLeft: document
-          .querySelector("main")
-          ?.firstElementChild?.getBoundingClientRect().left,
         contentActionTop: document
           .querySelector("main button")
           ?.getBoundingClientRect().top,
@@ -607,7 +604,7 @@ test("keeps the sidebar and content below the native window controls", async ({
     });
     expect(layout.dragStart).toBeGreaterThanOrEqual(88);
     expect(layout.dragBottom).toBeGreaterThanOrEqual(40);
-    expect(layout.sidebarLeft).toBe(56);
+    expect(layout.sidebarLeft).toBe(60);
     expect(layout.sidebarTop).toBe(0);
     expect(layout.navigationTop).toBeGreaterThanOrEqual(layout.dragBottom);
     expect(layout.contentTop).toBe(0);
@@ -615,7 +612,17 @@ test("keeps the sidebar and content below the native window controls", async ({
     expect(layout.titleBounds?.top).toBeLessThan(layout.dragBottom);
     const title = page.getByRole("heading", { name: "Agents", level: 1 });
     await expect(title).toBeVisible();
-    expect(layout.titleBounds?.left).toBe(layout.contentLeft);
+    await expect
+      .poll(() =>
+        title.evaluate((heading) => {
+          const content = document.querySelector("main")?.firstElementChild;
+          return (
+            heading.getBoundingClientRect().left ===
+            content?.getBoundingClientRect().left
+          );
+        }),
+      )
+      .toBe(true);
 
     const hideSidebar = page.getByRole("button", { name: "Hide sidebar" });
     const iconCenter = await hideSidebar.locator("svg").evaluate((icon) => {
@@ -639,14 +646,19 @@ test("keeps the sidebar and content below the native window controls", async ({
           .locator("main")
           .evaluate((main) => main.getBoundingClientRect().left),
       )
-      .toBe(56);
+      .toBe(60);
     await expect(thisMac).toBeVisible();
-    const toggleBounds = await showSidebar.boundingBox();
-    const closedTitleBounds = await title.boundingBox();
-    if (!closedTitleBounds || !toggleBounds) {
-      throw new Error("Expected the title and sidebar toggle to be visible");
-    }
-    expect(closedTitleBounds.x - toggleBounds.x - toggleBounds.width).toBe(8);
+    await expect
+      .poll(() =>
+        showSidebar.evaluate((toggle) => {
+          const heading = document.querySelector("#desktop-window-title");
+          return (
+            (heading?.getBoundingClientRect().left ?? 0) -
+            toggle.getBoundingClientRect().right
+          );
+        }),
+      )
+      .toBe(8);
     await expect(
       page.getByRole("navigation", { name: "Agents on this Mac" }),
     ).toHaveCount(0);

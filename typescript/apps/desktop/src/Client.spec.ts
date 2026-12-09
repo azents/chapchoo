@@ -241,7 +241,10 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     const sidebarToggle = page.getByRole("button", { name: "Hide sidebar" });
     const toggle = await sidebarToggle.boundingBox();
     if (!toggle) throw new Error("The sidebar toggle is missing");
-    await page.getByRole("button", { name: "Add server", exact: true }).click();
+    await page
+      .getByRole("main", { name: "Settings" })
+      .getByRole("button", { name: "Add server", exact: true })
+      .click();
     const dialog = page.getByRole("dialog", { name: "Add server" });
     await expect(dialog).toBeVisible();
     // A click on the title bar belongs to the backdrop while the dialog is open.
@@ -269,9 +272,19 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       .toBe("First account only");
 
     await sidebarToggle.click();
+    await rail.getByRole("button", { name: "Add server", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      page.getByRole("button", { name: "Show sidebar" }),
+    ).toBeVisible();
     const secondAccount = rail.getByRole("button", {
       name: "Fixture Server · second@example.invalid",
     });
+    await expect(secondAccount.getByText("FS", { exact: true })).toBeVisible();
+    await expect(
+      secondAccount.getByText("second", { exact: true }),
+    ).toBeVisible();
     await secondAccount.click();
     await expect(secondAccount).toHaveAttribute("aria-current", "true");
     await page.getByRole("button", { name: "Show sidebar" }).click();
@@ -293,6 +306,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await expect(
       page.getByRole("button", { name: "Sign in again" }),
     ).toBeVisible();
+    await expect(secondAccount).toHaveAccessibleDescription("Sign-in required");
     await expect(page.getByText("Second account only")).toHaveCount(0);
     await expect(title).toHaveText("Workspace");
     await rail.getByRole("button", { name: "This Mac" }).click();

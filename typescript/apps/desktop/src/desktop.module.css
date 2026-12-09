@@ -12,13 +12,14 @@
   --desktop-control-center: 22px;
   --desktop-toggle-size: 28px;
   --desktop-content-inset: var(--mantine-spacing-xl);
-  --desktop-server-rail-width: 56px;
+  --desktop-server-rail-width: 60px;
+  --desktop-sidebar-transition: 180ms ease-in-out;
   display: grid;
   grid-template-columns: var(--desktop-server-rail-width) var(--desktop-sidebar-width) minmax(0, 1fr);
   grid-template-rows: var(--desktop-header-height) minmax(0, 1fr);
   height: 100%;
   background: var(--chapchoo-color-canvas);
-  transition: grid-template-columns 180ms ease-in-out;
+  transition: grid-template-columns var(--desktop-sidebar-transition);
 }
 
 .shell[data-sidebar-open="false"] {
@@ -31,7 +32,7 @@
   min-height: 0;
   overflow: auto;
   background: var(--chapchoo-color-navigation);
-  transition: background-color 180ms ease-in-out;
+  transition: background-color var(--desktop-sidebar-transition);
 }
 
 .shell[data-sidebar-open="false"] .serverRail {
@@ -57,7 +58,7 @@
   background: var(--chapchoo-color-navigation);
   content: "";
   pointer-events: none;
-  transition: opacity 180ms ease-in-out;
+  transition: opacity var(--desktop-sidebar-transition);
 }
 
 .shell[data-sidebar-open="false"] .windowHeader::before {
@@ -79,6 +80,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
+  transition: margin-inline-start var(--desktop-sidebar-transition);
 }
 
 .shell[data-sidebar-open="false"] .windowTitle {
@@ -277,6 +279,7 @@
 @media (prefers-reduced-motion: reduce) {
   .shell,
   .serverRail,
+  .windowTitle,
   .windowHeader::before { transition: none; }
 }
 
