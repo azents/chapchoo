@@ -1,6 +1,8 @@
 import "server-only";
+import { conversationHeader } from "@chapchoo/web-core/conversation";
 import { readConversationMessages } from "@chapchoo/web-core/conversation-messages";
 import {
+  conversationApi,
   conversationMessageApi,
   readConversationInputTarget,
 } from "@chapchoo/web-core/conversation-rpc";
@@ -23,9 +25,28 @@ export async function loadChat(
   const backend = getBackend(getConfig());
   const agentId = initial.agent.id;
   const [region, messages] = await Promise.all([
-    scope.read((token) =>
-      readConversationInputTarget(backend.conversations, token, agentId),
-    ),
+    scope
+      .read(async (token) => {
+        const current = await conversationApi(
+          backend.conversations,
+          token,
+        ).current({
+          agentId,
+        });
+        return {
+          header: conversationHeader(agentId, current),
+          records: [],
+          renderedAt: Date.now(),
+        };
+      })
+      .catch((error: unknown) => {
+        if (!isRecoverablePageReadFailure(error)) {
+          throw error;
+        }
+        return scope.read((token) =>
+          readConversationInputTarget(backend.conversations, token, agentId),
+        );
+      }),
     scope
       .read((token) =>
         readConversationMessages(
