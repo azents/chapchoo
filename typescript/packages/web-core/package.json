@@ -56,6 +56,10 @@
       "types": "./dist/conversation.d.ts",
       "default": "./dist/conversation.js"
     },
+    "./conversation-rpc": {
+      "types": "./dist/conversation-rpc.d.ts",
+      "default": "./dist/conversation-rpc.js"
+    },
     "./conversation-types": {
       "types": "./dist/conversation-types.d.ts",
       "default": "./dist/conversation-types.js"

@@ -1,6 +1,8 @@
 //! Credential-free discovery of the installation's published Client endpoint.
 
 pub(crate) mod connections;
+pub(crate) mod files;
+pub(crate) mod operations;
 mod registry;
 
 use std::{sync::Arc, time::Duration};
@@ -209,8 +211,7 @@ async fn discover(installation: &Url, allow_loopback: bool) -> Result<Url, Valid
 async fn client_channel(api: &Url) -> Result<Channel, ValidationError> {
     let mut endpoint = Endpoint::from_shared(api.origin().ascii_serialization())
         .map_err(|_| ValidationError::ClientUnavailable)?
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT);
+        .connect_timeout(CONNECT_TIMEOUT);
     if api.scheme() == "https" {
         endpoint = endpoint
             .tls_config(ClientTlsConfig::new().with_native_roots())

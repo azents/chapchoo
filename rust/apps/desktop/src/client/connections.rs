@@ -58,6 +58,14 @@ pub(crate) enum Error {
     InvalidInput,
     #[error("The server returned an unexpected result.")]
     UnexpectedResponse,
+    #[error("The attachment exceeds the file limit.")]
+    AttachmentFileBytes,
+    #[error("The attachments exceed the message limit.")]
+    AttachmentMessageBytes,
+    #[error("The message exceeds the attachment count limit.")]
+    AttachmentCount,
+    #[error("The record changed before the request completed.")]
+    Conflict,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +115,7 @@ pub(crate) struct ClientState {
     attempt: Arc<Mutex<Option<Attempt>>>,
     leases: Mutex<BTreeMap<AccountKey, Weak<AccountLease>>>,
     cleaning: Arc<Mutex<BTreeSet<RetiredCredential>>>,
+    channels: Mutex<BTreeMap<String, Arc<tokio::sync::OnceCell<Channel>>>>,
 }
 
 impl std::fmt::Debug for ClientState {
@@ -124,6 +133,7 @@ impl ClientState {
             attempt: Arc::new(Mutex::new(None)),
             leases: Mutex::new(BTreeMap::new()),
             cleaning: Arc::new(Mutex::new(BTreeSet::new())),
+            channels: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -158,6 +168,29 @@ impl ClientState {
         let lease = self.account_lease(key)?;
         let _held = lease.lock().await;
         self.session_under_lease(key).await
+    }
+
+    pub(super) async fn channel_for(
+        &self,
+        key: &AccountKey,
+        expected_api: &str,
+    ) -> Result<(Channel, Credential), Error> {
+        let credential = self.session(key).await?;
+        if credential.binding.client_api_url != expected_api {
+            return Err(Error::SessionChanged);
+        }
+        let transport = self
+            .channels
+            .lock()
+            .map_err(|_| Error::Storage)?
+            .entry(credential.binding.client_api_url.clone())
+            .or_insert_with(|| Arc::new(tokio::sync::OnceCell::new()))
+            .clone();
+        let channel = transport
+            .get_or_try_init(|| credential_channel(&credential))
+            .await?
+            .clone();
+        Ok((channel, credential))
     }
 
     async fn session_under_lease(&self, key: &AccountKey) -> Result<Credential, Error> {
@@ -569,7 +602,7 @@ async fn credential_channel(credential: &Credential) -> Result<Channel, Error> {
     pinned_channel(&credential.binding.client_api_url).await
 }
 
-fn authorized<T>(credential: &Credential, body: T) -> Result<Request<T>, Error> {
+pub(super) fn authorized<T>(credential: &Credential, body: T) -> Result<Request<T>, Error> {
     let mut request = Request::new(body);
     let value = Zeroizing::new(format!("Bearer {}", credential.token));
     let mut headers: tonic::metadata::MetadataValue<_> =
@@ -579,29 +612,36 @@ fn authorized<T>(credential: &Credential, body: T) -> Result<Request<T>, Error> 
     Ok(request)
 }
 
-async fn grpc<T>(
+pub(super) async fn grpc<T>(
     call: impl std::future::Future<Output = Result<tonic::Response<T>, Status>>,
 ) -> Result<tonic::Response<T>, Error> {
     tokio::time::timeout(REQUEST_TIMEOUT, call)
         .await
         .map_err(|_| Error::Transport)?
-        .map_err(|status| {
-            let reason = status.metadata().get(chapchoo_rpc::DOMAIN_REASON_METADATA);
-            if reason.is_some_and(|value| value == DomainReason::InvalidCredentials.as_str_name()) {
-                return Error::InvalidCredentials;
-            }
-            if reason.is_some_and(|value| value == DomainReason::InvalidSession.as_str_name()) {
-                return Error::SignInRequired;
-            }
-            match status.code() {
-                Code::PermissionDenied | Code::NotFound => Error::AccessDenied,
-                Code::InvalidArgument => Error::InvalidInput,
-                Code::Unavailable | Code::DeadlineExceeded | Code::ResourceExhausted => {
-                    Error::Transport
-                }
-                _ => Error::UnexpectedResponse,
-            }
-        })
+        .map_err(rpc_error)
+}
+
+pub(super) fn rpc_error(status: Status) -> Error {
+    let reason = status
+        .metadata()
+        .get(chapchoo_rpc::DOMAIN_REASON_METADATA)
+        .and_then(|value| value.to_str().ok())
+        .and_then(DomainReason::from_str_name);
+    match reason {
+        Some(DomainReason::InvalidCredentials) => return Error::InvalidCredentials,
+        Some(DomainReason::InvalidSession) => return Error::SignInRequired,
+        Some(DomainReason::AttachmentFileBytes) => return Error::AttachmentFileBytes,
+        Some(DomainReason::AttachmentMessageBytes) => return Error::AttachmentMessageBytes,
+        Some(DomainReason::AttachmentCount) => return Error::AttachmentCount,
+        _ => {}
+    }
+    match status.code() {
+        Code::PermissionDenied | Code::NotFound => Error::AccessDenied,
+        Code::InvalidArgument => Error::InvalidInput,
+        Code::Aborted | Code::AlreadyExists | Code::FailedPrecondition => Error::Conflict,
+        Code::Unavailable | Code::DeadlineExceeded | Code::ResourceExhausted => Error::Transport,
+        _ => Error::UnexpectedResponse,
+    }
 }
 
 #[cfg(test)]

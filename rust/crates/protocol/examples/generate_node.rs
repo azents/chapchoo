@@ -1,5 +1,25 @@
 //! Run the locked Node generator with the same vendored protoc as Rust builds.
-use std::{error::Error, ffi::OsString, io, path::PathBuf, process::Command};
+use std::{
+    error::Error,
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const NODE_FILES: &[&str] = &[
+    "accounts.proto",
+    "control.proto",
+    "computers.proto",
+    "authentication.proto",
+    "conversations.proto",
+    "server_tools.proto",
+];
+const DESKTOP_FILES: &[&str] = &[
+    "computers.proto",
+    "authentication.proto",
+    "conversations.proto",
+];
 
 fn main() -> Result<(), Box<dyn Error>> {
     let output = std::env::args_os().nth(1).ok_or_else(|| {
@@ -9,6 +29,29 @@ fn main() -> Result<(), Box<dyn Error>> {
         )
     })?;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let output = PathBuf::from(output);
+    generate(
+        &root,
+        &output,
+        NODE_FILES,
+        "outputServices=grpc-js,env=node",
+    )?;
+    let desktop = output.join("wire");
+    std::fs::create_dir_all(&desktop)?;
+    generate(
+        &root,
+        &desktop,
+        DESKTOP_FILES,
+        "outputServices=false,env=browser",
+    )
+}
+
+fn generate(
+    root: &Path,
+    output: &Path,
+    files: &[&str],
+    flavor: &str,
+) -> Result<(), Box<dyn Error>> {
     let plugin = root.join("typescript/packages/rpc-client/node_modules/.bin/protoc-gen-ts_proto");
     let mut plugin_argument = OsString::from("--plugin=protoc-gen-ts_proto=");
     plugin_argument.push(plugin);
@@ -17,20 +60,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let status = Command::new(protoc_bin_vendored::protoc_bin_path()?)
         .arg(plugin_argument)
         .arg(output_argument)
-        .arg("--ts_proto_opt=outputServices=grpc-js,env=node,esModuleInterop=true,importSuffix=.js,forceLong=bigint,useDate=false,outputJsonMethods=false")
+        .arg(format!("--ts_proto_opt={flavor},esModuleInterop=true,importSuffix=.js,forceLong=bigint,useDate=false,outputJsonMethods=false"))
         .arg("-I")
         .arg(root.join("proto/chapchoo"))
         .arg("-I")
         .arg(protoc_bin_vendored::include_path()?)
-        .arg(root.join("proto/chapchoo/accounts.proto"))
-        .arg(root.join("proto/chapchoo/control.proto"))
-        .arg(root.join("proto/chapchoo/computers.proto"))
-        .arg(root.join("proto/chapchoo/authentication.proto"))
-        .arg(root.join("proto/chapchoo/conversations.proto"))
-        .arg(root.join("proto/chapchoo/server_tools.proto"))
+        .args(files.iter().map(|file| root.join("proto/chapchoo").join(file)))
         .status()?;
     if !status.success() {
-        return Err(io::Error::other("Node protocol generation failed").into());
+        return Err(io::Error::other("TypeScript protocol generation failed").into());
     }
     Ok(())
 }

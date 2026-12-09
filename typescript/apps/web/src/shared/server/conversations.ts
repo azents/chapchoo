@@ -2,7 +2,6 @@ import "server-only";
 import { attempt } from "@chapchoo/web-core/boundary";
 import {
   answerDelivery,
-  conversationApi,
   readConversationActivity,
   readConversationRegion,
   stopObservation,
@@ -10,10 +9,11 @@ import {
   submitConversationInput,
 } from "@chapchoo/web-core/conversation";
 import { conversationMessageWindow } from "@chapchoo/web-core/conversation-message-types";
+import { readConversationMessages } from "@chapchoo/web-core/conversation-messages";
 import {
+  conversationApi,
   conversationMessageApi,
-  readConversationMessages,
-} from "@chapchoo/web-core/conversation-messages";
+} from "@chapchoo/web-core/conversation-rpc";
 import {
   harnessSupplySaveResult,
   readHarnessSupply,
@@ -28,6 +28,7 @@ import {
   harnessSupplyChoice,
   nativeTarget,
 } from "@chapchoo/web-core/conversation-types";
+import { invalidResponse } from "@chapchoo/web-core/errors";
 import { instructionEvidence } from "@chapchoo/web-core/instruction-evidence";
 import { call } from "@chapchoo/web-core/rpc";
 import { z } from "zod";
@@ -63,7 +64,11 @@ export const conversationsRouter = router({
             token,
           );
           const evidence = prompt
-            ? instructionEvidence(prompt, { agentId: input.agentId })
+            ? instructionEvidence(
+                prompt,
+                { agentId: input.agentId },
+                invalidResponse,
+              )
             : null;
           return evidence?.conversationId === input.conversationId
             ? evidence

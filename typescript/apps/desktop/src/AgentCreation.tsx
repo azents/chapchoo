@@ -21,10 +21,19 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { desktop, desktopError } from "./desktop";
 import classes from "./desktop.module.css";
-import type { Agent, Connection, DeviceProgress, Profile } from "./desktop";
+import type {
+  Agent,
+  AgentOperations,
+  Connection,
+  DeviceProgress,
+  Environment,
+  Profile,
+} from "./desktop";
 import type { FormEvent, ReactElement } from "react";
 
 interface AgentCreationProps {
+  operations?: AgentOperations;
+  formatError?: (failure: unknown) => string;
   onClose: () => void;
   onSaved: (agent: Agent) => void;
 }
@@ -34,6 +43,9 @@ interface AgentCreationViewProps {
   profile: string | null;
   palette: AgentPaletteKey;
   profiles: Profile[];
+  environments: Environment[] | null;
+  environment: string | null;
+  setEnvironment: (value: string | null) => void;
   connections: Connection[];
   connection: string | null;
   adding: boolean;
@@ -62,9 +74,14 @@ interface AgentCreationViewProps {
 }
 
 function useAgentCreationContainer({
+  operations = desktop,
+  formatError = desktopError,
   onClose,
   onSaved,
 }: AgentCreationProps): AgentCreationViewProps {
+  const [environments, setEnvironments] = useState<Environment[] | null>(null);
+  const [environment, setEnvironment] = useState<string | null>(null);
+  const mounted = useRef(true);
   const [name, setName] = useState("");
   const [handle, setHandle] = useState("");
   const [profile, setProfile] = useState<string | null>(null);
@@ -81,24 +98,41 @@ function useAgentCreationContainer({
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const record = useRef({ value: "", requestId: "" });
+  const modelRequest = useRef<
+    { method: string; name: string; key: string; id: string } | undefined
+  >(undefined);
+  const modelBusy = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return (): void => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let current = true;
-    void Promise.all([desktop.connections(), desktop.profiles()])
-      .then(([available, images]) => {
+    void Promise.all([
+      operations.connections(),
+      operations.profiles(),
+      operations.environments?.() ?? null,
+    ])
+      .then(([available, images, choices]) => {
         if (!current) return;
         setConnections(available);
         setConnection(available[0]?.id ?? null);
         setProfiles(images);
         setProfile(images[0]?.id ?? null);
+        setEnvironments(choices);
+        setEnvironment(choices?.[0]?.id ?? null);
       })
       .catch((failure: unknown) => {
-        if (current) setError(desktopError(failure));
+        if (current) setError(formatError(failure));
       });
     return (): void => {
       current = false;
     };
-  }, []);
+  }, [operations, formatError]);
 
   useEffect(() => {
     if (!device) return;
@@ -106,7 +140,7 @@ function useAgentCreationContainer({
     if (status === "registered") {
       const selected = device.state.authenticationId;
       let current = true;
-      void desktop
+      void operations
         .connections()
         .then((available) => {
           if (current) {
@@ -117,7 +151,7 @@ function useAgentCreationContainer({
           }
         })
         .catch((failure: unknown) => {
-          if (current) setError(desktopError(failure));
+          if (current) setError(formatError(failure));
         });
       return (): void => {
         current = false;
@@ -137,62 +171,84 @@ function useAgentCreationContainer({
         ? Math.max(250, device.state.nextCheckAt - Date.now())
         : 1000;
     const timer = window.setTimeout(() => {
-      void desktop
+      void operations
         .pollDevice(device.attemptId)
         .then((next) => {
           if (current) setDevice(next);
         })
         .catch((failure: unknown) => {
-          if (current) setError(desktopError(failure));
+          if (current) setError(formatError(failure));
         });
     }, delay);
     return (): void => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [device]);
+  }, [device, operations, formatError]);
 
   const valid =
     name.trim().length > 0 &&
     validHandle(handle) &&
     profile !== null &&
-    connection !== null;
+    connection !== null &&
+    (!operations.environments || environment !== null);
 
   function connect(): void {
-    if (connecting || saving || (method === "openai_api_key" && !key.trim()))
+    const secret = method === "openai_api_key" ? key.trim() : "";
+    if (
+      modelBusy.current ||
+      connecting ||
+      saving ||
+      (method === "openai_api_key" && !secret)
+    )
       return;
+    modelBusy.current = true;
     setError(null);
     setConnecting(true);
-    const requestId = crypto.randomUUID();
-    const connectionName =
+    const name =
       label.trim() || (method === "chat_gpt" ? "ChatGPT" : "OpenAI API key");
-    if (method === "chat_gpt") {
-      void desktop
-        .startDevice(requestId, connectionName)
-        .then(setDevice)
-        .catch((failure: unknown) => {
-          setError(desktopError(failure));
-        })
-        .finally(() => setConnecting(false));
-    } else {
-      void desktop
-        .registerKey(requestId, connectionName, key.trim())
-        .then((saved) => {
-          setConnections((previous) => [...previous, saved]);
-          setConnection(saved.id);
-          setAdding(false);
-          setKey("");
-        })
-        .catch((failure: unknown) => {
-          setError(desktopError(failure));
-        })
-        .finally(() => setConnecting(false));
-    }
+    const previous = modelRequest.current;
+    const id =
+      previous?.method === method &&
+      previous.name === name &&
+      previous.key === secret
+        ? previous.id
+        : crypto.randomUUID();
+    modelRequest.current = { method, name, key: secret, id };
+    const request =
+      method === "chat_gpt"
+        ? operations.startDevice(id, name).then((value) => {
+            if (mounted.current) setDevice(value);
+          })
+        : operations.registerKey(id, name, secret).then((saved) => {
+            if (!mounted.current) return;
+            setConnections((previous) => [
+              ...previous.filter((value) => value.id !== saved.id),
+              saved,
+            ]);
+            setConnection(saved.id);
+            setAdding(false);
+            setKey("");
+          });
+    void request
+      .then(
+        () => {
+          modelRequest.current = undefined;
+        },
+        (failure: unknown) => {
+          if (mounted.current) setError(formatError(failure));
+        },
+      )
+      .finally(() => {
+        modelBusy.current = false;
+        if (mounted.current) setConnecting(false);
+      });
   }
 
   function cancelConnection(): void {
+    modelRequest.current = undefined;
     if (device && device.state.status !== "registered") {
-      void desktop
+      void operations
         .cancelDevice(device.attemptId, crypto.randomUUID())
         .catch(() => undefined);
     }
@@ -212,10 +268,11 @@ function useAgentCreationContainer({
       profile,
       palette,
       connection,
+      environment,
     ]);
     if (record.current.value !== value)
       record.current = { value, requestId: crypto.randomUUID() };
-    void desktop
+    void operations
       .createAgent({
         requestId: record.current.requestId,
         name: name.trim(),
@@ -223,10 +280,15 @@ function useAgentCreationContainer({
         imageId: profile,
         paletteKey: palette,
         authenticationId: connection,
+        ...(environment ? { environmentId: environment } : {}),
+        imageAssetKey: profiles.find((choice) => choice.id === profile)
+          ?.assetKey,
       })
-      .then(onSaved)
+      .then((saved) => {
+        if (mounted.current) onSaved(saved);
+      })
       .catch((failure: unknown) => {
-        setError(desktopError(failure));
+        setError(formatError(failure));
       })
       .finally(() => setSaving(false));
   }
@@ -238,9 +300,9 @@ function useAgentCreationContainer({
   }
 
   function openDevice(): void {
-    void desktop
+    void operations
       .openDevice()
-      .catch((failure: unknown) => setError(desktopError(failure)));
+      .catch((failure: unknown) => setError(formatError(failure)));
   }
   return {
     name,
@@ -248,6 +310,9 @@ function useAgentCreationContainer({
     profile,
     palette,
     profiles,
+    environments,
+    environment,
+    setEnvironment,
     connections,
     connection,
     adding,
@@ -282,6 +347,9 @@ function AgentCreationView({
   profile,
   palette,
   profiles,
+  environments,
+  environment,
+  setEnvironment,
   connections,
   connection,
   adding,
@@ -319,6 +387,23 @@ function AgentCreationView({
     >
       <form onSubmit={save}>
         <Stack gap="md">
+          {environments && (
+            <Select
+              label="Execution environment"
+              value={environment}
+              onChange={setEnvironment}
+              data={environments.map((item) => ({
+                value: item.id,
+                label: item.name,
+              }))}
+              disabled={environments.length === 0 || saving}
+              error={
+                environments.length === 0
+                  ? "This workspace has no eligible execution environment."
+                  : undefined
+              }
+            />
+          )}
           <Group grow align="start">
             <TextInput
               label="Name"

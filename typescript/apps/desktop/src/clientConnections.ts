@@ -80,10 +80,15 @@ const errors: Record<string, string> = {
   transport: "Chapchoo could not reach the server. Try again.",
   access_denied: "This workspace is unavailable to your account.",
   invalid_input: "Check the value and try again.",
+  model_attempt_pending:
+    "Retry the previous model connection details to confirm its result.",
 };
 
 export function connectionErrorKind(error: unknown): string {
   if (typeof error === "string") return error;
+  if (error instanceof Error && error.cause === "model_attempt_pending") {
+    return error.cause;
+  }
   if (error && typeof error === "object" && "validation" in error) {
     return typeof error.validation === "string" ? error.validation : "";
   }

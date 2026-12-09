@@ -193,10 +193,7 @@ pub(in crate::standalone) async fn chat_system_prompt(
         .map(InstructionEvidence::from))
 }
 
-pub(in crate::standalone) async fn chat_open_external(
-    _host: &Host,
-    url: String,
-) -> DesktopResult<()> {
+pub(in crate::standalone) async fn chat_open_external(url: String) -> DesktopResult<()> {
     let url = tauri::Url::parse(&url).map_err(|_| super::DesktopError::InvalidInput)?;
     if !matches!(url.scheme(), "http" | "https" | "mailto") {
         return Err(super::DesktopError::InvalidInput);

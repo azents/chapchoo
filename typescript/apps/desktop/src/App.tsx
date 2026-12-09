@@ -15,19 +15,31 @@ import {
   Title,
   UnstyledButton,
 } from "@mantine/core";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { DesktopWindowToolbar } from "./DesktopWindowToolbar";
 import {
   ConnectionRecovery,
   ServerConnections,
   ServerRail,
 } from "./ServerConnections";
+import { remoteAgents } from "./clientAgents";
+import type { ModelAttempt } from "./clientAgents";
+import { connectionError } from "./clientConnections";
 import { desktop, desktopError } from "./desktop";
 import classes from "./desktop.module.css";
 import { useClientContext } from "./useClientContext";
 import type { PendingChatSend, UpdateChatSend } from "./AgentChat";
+import type { ClientScope } from "./clientProtocol";
 import type { AccountKey } from "./clientConnections";
-import type { Agent, CodexSource } from "./desktop";
+import type { Agent, AgentOperations, CodexSource } from "./desktop";
 import type { ReactElement } from "react";
 
 const AgentCreation = lazy(async () => ({
@@ -42,6 +54,8 @@ const clientModeAvailable = import.meta.env.DEV;
 type Selection =
   { kind: "agents" } | { kind: "agent"; id: string } | { kind: "settings" };
 
+const allAgents: Selection = { kind: "agents" };
+
 type Startup =
   | { kind: "opening" }
   | { kind: "unavailable"; message: string }
@@ -52,6 +66,9 @@ interface AppViewProps {
   source: CodexSource;
   selection: Selection;
   selected: Agent | undefined;
+  contextKey: string;
+  agentOperations: AgentOperations;
+  selectedScope: ClientScope | undefined;
   client: ReturnType<typeof useClientContext>;
   sidebarOpen: boolean;
   savingSource: boolean;
@@ -71,28 +88,88 @@ interface AppViewProps {
 
 function useAppContainer(): AppViewProps {
   const client = useClientContext(clientModeAvailable);
-  const [startup, setStartup] = useState<Startup>({ kind: "opening" });
+  const [localStartup, setLocalStartup] = useState<Startup>({
+    kind: "opening",
+  });
   const [source, setSource] = useState<CodexSource>("managed");
-  const [selection, setSelection] = useState<Selection>({ kind: "agents" });
+  const [location, setLocation] = useState<{ key: string; value: Selection }>();
+  const active = client.active;
+  const local = active === null;
+  const installationAddress = active?.key.installationAddress;
+  const accountId = active?.key.accountId;
+  const clientApiUrl = active?.account.clientApiUrl;
+  const workspaceId =
+    active?.state.kind === "ready" ? active.workspaceId : null;
+  const contextKey = active
+    ? JSON.stringify([
+        installationAddress,
+        accountId,
+        clientApiUrl,
+        workspaceId,
+      ])
+    : "local";
+  const currentScope = useRef<ClientScope | undefined>(undefined);
+  const modelAttempts = useRef(new Map<string, ModelAttempt>());
+  const requireSignIn = client.requireSignIn;
+  const scope = useMemo(() => {
+    if (!installationAddress || !accountId || !clientApiUrl || !workspaceId)
+      return undefined;
+    const account = { installationAddress, accountId };
+    const bound: ClientScope = {
+      account,
+      clientApiUrl,
+      workspaceId,
+      requireSignIn: (): void => {
+        if (currentScope.current === bound) requireSignIn(account);
+      },
+    };
+    return bound;
+  }, [
+    installationAddress,
+    accountId,
+    clientApiUrl,
+    workspaceId,
+    requireSignIn,
+  ]);
+  currentScope.current = scope;
+  const selection = location?.key === contextKey ? location.value : allAgents;
+  const agentOperations = useMemo(
+    () =>
+      scope ? remoteAgents(scope, contextKey, modelAttempts.current) : desktop,
+    [contextKey, scope],
+  );
+  const [remoteStartup, setRemoteStartup] = useState<{
+    key: string;
+    value: Startup;
+  }>();
+  const startup = active
+    ? remoteStartup?.key === contextKey
+      ? remoteStartup.value
+      : ({ kind: "opening" } as const)
+    : localStartup;
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [savingSource, setSavingSource] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [creatingIn, setCreatingIn] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [pendingSends, setPendingSends] = useState(
     () => new Map<string, PendingChatSend>(),
   );
-  const updateSend: UpdateChatSend = useCallback((agentId, update): void => {
-    setPendingSends((previous) => {
-      const active = previous.get(agentId);
-      const next = update(active);
-      if (active === next) return previous;
-      const pending = new Map(previous);
-      if (next) pending.set(agentId, next);
-      else pending.delete(agentId);
-      return pending;
-    });
-  }, []);
+  const updateSend: UpdateChatSend = useCallback(
+    (agentId, update): void => {
+      const key = JSON.stringify([contextKey, agentId]);
+      setPendingSends((previous) => {
+        const active = previous.get(key);
+        const next = update(active);
+        if (active === next) return previous;
+        const pending = new Map(previous);
+        if (next) pending.set(key, next);
+        else pending.delete(key);
+        return pending;
+      });
+    },
+    [contextKey],
+  );
   const selected =
     selection.kind === "agent"
       ? startup.kind === "ready"
@@ -100,7 +177,43 @@ function useAppContainer(): AppViewProps {
         : undefined
       : undefined;
 
+  const selectedId = selected?.id;
+  const selectedHandle = selected?.handle;
+  const selectedScope = useMemo(() => {
+    if (!scope || !selectedId || !selectedHandle) return undefined;
+    return {
+      ...scope,
+      agentId: selectedId,
+      agentHandle: selectedHandle,
+    };
+  }, [scope, selectedId, selectedHandle]);
+
   useEffect(() => {
+    if (!scope) return;
+    let current = true;
+    void agentOperations.agents().then(
+      (agents) => {
+        if (current)
+          setRemoteStartup({
+            key: contextKey,
+            value: { kind: "ready", agents },
+          });
+      },
+      (failure: unknown) => {
+        if (current)
+          setRemoteStartup({
+            key: contextKey,
+            value: { kind: "unavailable", message: connectionError(failure) },
+          });
+      },
+    );
+    return (): void => {
+      current = false;
+    };
+  }, [agentOperations, attempt, contextKey, scope]);
+
+  useEffect(() => {
+    if (!local) return;
     let current = true;
     void desktop
       .start()
@@ -108,17 +221,20 @@ function useAppContainer(): AppViewProps {
         const list = await desktop.agents();
         if (current) {
           setSource(startup.codexSource);
-          setStartup({ kind: "ready", agents: list });
+          setLocalStartup({ kind: "ready", agents: list });
         }
       })
       .catch((failure: unknown) => {
         if (current)
-          setStartup({ kind: "unavailable", message: desktopError(failure) });
+          setLocalStartup({
+            kind: "unavailable",
+            message: desktopError(failure),
+          });
       });
     return (): void => {
       current = false;
     };
-  }, [attempt]);
+  }, [attempt, local]);
 
   function toggleSidebar(): void {
     setSidebarOpen((open) => !open);
@@ -126,7 +242,7 @@ function useAppContainer(): AppViewProps {
 
   function select(next: Selection): void {
     setError(null);
-    setSelection(next);
+    setLocation({ key: contextKey, value: next });
   }
 
   function changeSource(next: string): void {
@@ -143,17 +259,18 @@ function useAppContainer(): AppViewProps {
   }
 
   function retryStart(): void {
-    setStartup({ kind: "opening" });
+    if (active) setRemoteStartup(undefined);
+    else setLocalStartup({ kind: "opening" });
     setAttempt((value) => value + 1);
   }
   function openCreation(): void {
-    setCreating(true);
+    setCreatingIn(contextKey);
   }
   function closeCreation(): void {
-    setCreating(false);
+    setCreatingIn(null);
   }
   function saveAgent(agent: Agent): void {
-    setStartup((current) =>
+    const withAgent = (current: Startup): Startup =>
       current.kind === "ready"
         ? {
             kind: "ready",
@@ -162,8 +279,14 @@ function useAppContainer(): AppViewProps {
               agent,
             ],
           }
-        : current,
-    );
+        : current;
+    if (active) {
+      setRemoteStartup((current) =>
+        current?.key === contextKey
+          ? { ...current, value: withAgent(current.value) }
+          : current,
+      );
+    } else setLocalStartup(withAgent);
     closeCreation();
     select({ kind: "agent", id: agent.id });
   }
@@ -175,9 +298,14 @@ function useAppContainer(): AppViewProps {
     client,
     sidebarOpen,
     savingSource,
-    creating,
+    creating: creatingIn === contextKey,
     error,
-    pendingSend: selected ? pendingSends.get(selected.id) : undefined,
+    contextKey,
+    agentOperations,
+    selectedScope,
+    pendingSend: selected
+      ? pendingSends.get(JSON.stringify([contextKey, selected.id]))
+      : undefined,
     updateSend,
     toggleSidebar,
     select,
@@ -195,6 +323,9 @@ function AppView({
   source,
   selection,
   selected,
+  contextKey,
+  agentOperations,
+  selectedScope,
   client,
   sidebarOpen,
   savingSource,
@@ -214,8 +345,8 @@ function AppView({
   const agents = startup.kind === "ready" ? startup.agents : null;
   const active = client.active;
   const hasServerRail = client.connections.length > 0;
-  const localChat = Boolean(selected && !active);
-  const Content = localChat ? "div" : "main";
+  const chatOpen = selected !== undefined;
+  const Content = chatOpen ? "div" : "main";
 
   function selectConnection(key: AccountKey | null): void {
     client.select(key);
@@ -288,24 +419,23 @@ function AppView({
                 >
                   <NavigationIcon name="agents" /> All Agents
                 </UnstyledButton>
-                {!active &&
-                  agents?.map((agent) => (
-                    <UnstyledButton
-                      key={agent.id}
-                      className={classes.navItem}
-                      data-selected={selected?.id === agent.id}
-                      aria-current={
-                        selected?.id === agent.id ? "page" : undefined
-                      }
-                      onClick={() => select({ kind: "agent", id: agent.id })}
-                    >
-                      <CharacterArtwork
-                        assetKey={agent.imageAssetKey}
-                        className={classes.thumbnail}
-                      />
-                      <span className={classes.clip}>{agent.name}</span>
-                    </UnstyledButton>
-                  ))}
+                {agents?.map((agent) => (
+                  <UnstyledButton
+                    key={agent.id}
+                    className={classes.navItem}
+                    data-selected={selected?.id === agent.id}
+                    aria-current={
+                      selected?.id === agent.id ? "page" : undefined
+                    }
+                    onClick={() => select({ kind: "agent", id: agent.id })}
+                  >
+                    <CharacterArtwork
+                      assetKey={agent.imageAssetKey}
+                      className={classes.thumbnail}
+                    />
+                    <span className={classes.clip}>{agent.name}</span>
+                  </UnstyledButton>
+                ))}
               </nav>
               <UnstyledButton
                 className={classes.navItem}
@@ -320,7 +450,7 @@ function AppView({
               </UnstyledButton>
             </div>
           </aside>
-          <Content className={classes.main} data-chat={localChat}>
+          <Content className={classes.main} data-chat={chatOpen}>
             {selection.kind === "settings" ? (
               <Stack className={classes.settings}>
                 <Title order={1}>Settings</Title>
@@ -363,7 +493,7 @@ function AppView({
                   </Alert>
                 )}
               </Stack>
-            ) : active ? (
+            ) : active && !active.workspaceId ? (
               <Stack align="start" gap="sm">
                 <Title order={1}>Workspace</Title>
                 {active.state.kind === "ready" &&
@@ -415,15 +545,16 @@ function AppView({
                   </>
                 ) : (
                   <Text role="status" c="dimmed">
-                    Opening this Mac…
+                    {active ? "Opening Agents…" : "Opening this Mac…"}
                   </Text>
                 )}
               </Stack>
             ) : selected ? (
               <Suspense fallback={<Text role="status">Opening Agent…</Text>}>
                 <DesktopChat
-                  key={selected.id}
+                  key={JSON.stringify([contextKey, selected.id])}
                   agent={selected}
+                  scope={selectedScope}
                   source={source}
                   onSource={observeSource}
                   pending={pendingSend}
@@ -433,8 +564,25 @@ function AppView({
             ) : (
               <Stack gap="lg">
                 <Text size="sm" c="dimmed">
-                  This Mac
+                  {active?.serverName ?? "This Mac"}
                 </Text>
+                {active?.state.kind === "ready" &&
+                  active.state.workspaces.length > 1 && (
+                    <Select
+                      label="Workspace"
+                      data={active.state.workspaces.map(({ id, name }) => ({
+                        value: id,
+                        label: name,
+                      }))}
+                      value={active.workspaceId}
+                      allowDeselect={false}
+                      disabled={client.savingWorkspace}
+                      onChange={(workspaceId) => {
+                        if (workspaceId)
+                          void client.chooseWorkspace(active.key, workspaceId);
+                      }}
+                    />
+                  )}
                 <Group justify="space-between" wrap="wrap">
                   <Title order={1}>Agents</Title>
                   <Button
@@ -448,8 +596,9 @@ function AppView({
                   <Stack align="start" className={classes.empty} gap="xs">
                     <Title order={2}>Create your first Agent</Title>
                     <Text c="dimmed">
-                      Connect Codex and give your Agent its own workspace on
-                      this Mac.
+                      {active
+                        ? "Connect Codex and choose an available workspace computer."
+                        : "Connect Codex and give your Agent its own workspace on this Mac."}
                     </Text>
                   </Stack>
                 ) : (
@@ -489,7 +638,13 @@ function AppView({
         </div>
         {creating && (
           <Suspense fallback={null}>
-            <AgentCreation onClose={closeCreation} onSaved={saveAgent} />
+            <AgentCreation
+              key={contextKey}
+              onClose={closeCreation}
+              onSaved={saveAgent}
+              operations={agentOperations}
+              formatError={active ? connectionError : desktopError}
+            />
           </Suspense>
         )}
       </AppMantineProvider>

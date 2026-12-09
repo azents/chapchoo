@@ -21,7 +21,11 @@ import {
 import { Box, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { desktopError } from "./desktop";
+import { remoteChat } from "./clientChat";
+import { remoteFiles } from "./clientFiles";
+import type { ClientScope } from "./clientProtocol";
 import { desktopChat, desktopChatFiles } from "./desktopChat";
+import type { ChatOperations } from "./desktopChat";
 import { chatRequestError as errorKind } from "./chatRequestError";
 import { useDesktopChatSettings } from "./useDesktopChatSettings";
 import type { ReadConversationRegion } from "@chapchoo/chat/containers/useConversationReader";
@@ -68,12 +72,15 @@ interface DesktopChatProps {
   onSource: (source: CodexSource) => void;
   pending: PendingChatSend | undefined;
   updateSend: UpdateChatSend;
+  scope?: ClientScope;
 }
 
-const readRegion: ReadConversationRegion = (input, surface) =>
-  surface === "activity"
-    ? desktopChat.activity(input)
-    : desktopChat.history(input);
+function regionReader(operations: ChatOperations): ReadConversationRegion {
+  return (input, surface) =>
+    surface === "activity"
+      ? operations.activity(input)
+      : operations.history(input);
+}
 
 function emptyRegion(agentId: string): ConversationRegion {
   return {
@@ -108,7 +115,9 @@ function DesktopHistory({
   focus,
   agentName,
   copy,
+  readRegion,
 }: {
+  readRegion: ReadConversationRegion;
   initial: ConversationRegion;
   focus: string | null;
   agentName: string;
@@ -172,7 +181,17 @@ export function DesktopChat({
   onSource,
   pending,
   updateSend,
+  scope,
 }: DesktopChatProps): ReactElement {
+  const operations = useMemo<ChatOperations>(
+    () => (scope ? remoteChat(scope) : desktopChat),
+    [scope],
+  );
+  const files = useMemo(
+    () => (scope ? remoteFiles(scope) : desktopChatFiles),
+    [scope],
+  );
+  const readRegion = useMemo(() => regionReader(operations), [operations]);
   const locale = navigator.language || "en";
   const copy = chatCopy(locale);
   const [initial] = useState(() => emptyRegion(agent.id));
@@ -226,7 +245,7 @@ export function DesktopChat({
     false,
   );
   const messages = useMessageReader(
-    desktopChat.messages,
+    operations.messages,
     initialMessages,
     true,
     false,
@@ -262,11 +281,13 @@ export function DesktopChat({
     messages.read === "ready" &&
     conversationId === transcript;
   const attachmentAccess = useMemo(
-    () => desktopChatFiles.forAgent(agent.id),
-    [agent.id],
+    () => files.forAgent(agent.id),
+    [agent.id, files],
   );
   const uploadAvailable = header.attachmentUploadAvailable === true;
   const { settingsPages, modelSelection } = useDesktopChatSettings(
+    operations,
+    Boolean(scope),
     agent.id,
     header,
     source,
@@ -293,8 +314,9 @@ export function DesktopChat({
   const [prepareAttempt, setPrepareAttempt] = useState(0);
   const [prepareError, setPrepareError] = useState<string>();
   useEffect(() => {
+    if (!operations.prepare) return;
     let active = true;
-    void desktopChat.prepare(agent.id).then(
+    void operations.prepare(agent.id).then(
       () => {
         if (active) refreshChat.current();
       },
@@ -305,7 +327,7 @@ export function DesktopChat({
     return (): void => {
       active = false;
     };
-  }, [agent.id, prepareAttempt]);
+  }, [agent.id, operations, prepareAttempt]);
 
   useEffect(() => {
     if (!pending || pending.state === "sending") return;
@@ -349,7 +371,7 @@ export function DesktopChat({
     let timer: number | undefined;
     async function read(): Promise<void> {
       try {
-        const receipt = await desktopChat.acceptance(request);
+        const receipt = await operations.acceptance(request);
         if (!active) return;
         if (
           receipt?.requestId === request.requestId &&
@@ -369,7 +391,7 @@ export function DesktopChat({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [pending, updateSend]);
+  }, [operations, pending, updateSend]);
 
   async function send(): Promise<void> {
     if (!writable || inputBusy.current || unsettled || !input.trim()) return;
@@ -401,7 +423,7 @@ export function DesktopChat({
         setUploadProgress({ completed: 0, total: selected.length });
         try {
           for (const file of selected) {
-            const result = await desktopChatFiles.upload(
+            const result = await files.upload(
               agent.id,
               request.conversationId,
               file,
@@ -428,7 +450,7 @@ export function DesktopChat({
           return;
         }
       }
-      const result = await desktopChat.send({
+      const result = await operations.send({
         agentId: agent.id,
         conversationId: request.conversationId,
         requestId: request.requestId,
@@ -539,7 +561,7 @@ export function DesktopChat({
     }));
     const scope = { agentId: agent.id, conversationId };
     const responderToken = record.responder.token;
-    type Receipt = Awaited<ReturnType<typeof desktopChat.answer>>;
+    type Receipt = Awaited<ReturnType<typeof operations.answer>>;
     const settle = (receipt: Receipt): boolean => {
       if (
         receipt.requestId !== requestId ||
@@ -560,7 +582,7 @@ export function DesktopChat({
       return true;
     };
     try {
-      const receipt = await desktopChat.answer({
+      const receipt = await operations.answer({
         scope,
         target: native,
         responderToken,
@@ -571,7 +593,7 @@ export function DesktopChat({
     } catch (failure) {
       const kind = errorKind(failure);
       if (kind !== "rejected") {
-        const receipt = await desktopChat
+        const receipt = await operations
           .answerResult(scope, requestId)
           .catch(() => null);
         if (receipt && settle(receipt)) return;
@@ -616,7 +638,7 @@ export function DesktopChat({
     try {
       if (operation === "retry") {
         const requestId = crypto.randomUUID();
-        const receipt = await desktopChat.retry({
+        const receipt = await operations.retry({
           agentId: agent.id,
           conversationId,
           snapshot,
@@ -631,7 +653,7 @@ export function DesktopChat({
           throw new Error("Unexpected retry receipt");
         floating.followLatest();
       } else {
-        await desktopChat.delete(
+        await operations.delete(
           { agentId: agent.id, conversationId, snapshotId: snapshot },
           current.requestId,
           current.id,
@@ -685,7 +707,7 @@ export function DesktopChat({
     stopAttempts.current.add(stopKey);
     setStop({ ...reference, state: "submitting" });
     try {
-      const receipt = await desktopChat.stop({
+      const receipt = await operations.stop({
         scope: { agentId: agent.id, conversationId },
         target: native,
         workId,
@@ -712,10 +734,16 @@ export function DesktopChat({
     (entry) => entry.needsExecution && entry.conversationId === conversationId,
   );
   async function resume(): Promise<void> {
-    if (!interrupted || resuming || reader.read !== "ready") return;
+    if (
+      !operations.resume ||
+      !interrupted ||
+      resuming ||
+      reader.read !== "ready"
+    )
+      return;
     setResuming(true);
     try {
-      await desktopChat.resume(agent.id, interrupted);
+      await operations.resume(agent.id, interrupted);
     } catch (failure) {
       setError(errorKind(failure));
     } finally {
@@ -816,7 +844,7 @@ export function DesktopChat({
     event.preventDefault();
     const href = link.getAttribute("href");
     if (href && /^(https?:|mailto:)/i.test(href)) {
-      void desktopChat.openExternal(href).catch(() => setError("server"));
+      void operations.openExternal(href).catch(() => setError("server"));
     }
   }
   return (
@@ -895,7 +923,7 @@ export function DesktopChat({
           nativeError ?? (error ? requestErrorLabel(copy, error) : undefined)
         }
         statusAction={
-          interrupted ? (
+          interrupted && operations.resume ? (
             <Button
               variant="subtle"
               size="compact-sm"
@@ -956,6 +984,7 @@ export function DesktopChat({
               focus={history.key}
               agentName={agent.name}
               copy={copy}
+              readRegion={readRegion}
             />
           ) : null
         }

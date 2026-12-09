@@ -1,8 +1,7 @@
-import { MessageRole } from "@chapchoo/rpc-client/conversations";
+import { MessageRole } from "@chapchoo/rpc-client/wire/conversations";
 import { readProjectedMessages } from "./conversation-message-projection.js";
 import { conversationPieceBytes } from "./conversation-projection.js";
-import { call } from "./rpc.js";
-import type * as Wire from "@chapchoo/rpc-client/conversations";
+import type * as Wire from "@chapchoo/rpc-client/wire/conversations";
 import type {
   ConversationMessageRegion,
   ConversationMessageWindow,
@@ -16,17 +15,6 @@ export interface ConversationMessageApi {
   messages(value: Wire.OwnerMessagesRequest): Promise<Wire.MessageRegion>;
   readMessage(value: Wire.OwnerMessageRead): Promise<Wire.FieldChunk>;
 }
-export function conversationMessageApi(
-  client: Wire.ConversationsClient,
-  token: string | null,
-): ConversationMessageApi {
-  return {
-    current: (value) => call(client.current.bind(client), value, token),
-    messages: (value) => call(client.messages.bind(client), value, token),
-    readMessage: (value) => call(client.readMessage.bind(client), value, token),
-  };
-}
-
 export function readConversationMessages(
   api: ConversationMessageApi,
   input: {

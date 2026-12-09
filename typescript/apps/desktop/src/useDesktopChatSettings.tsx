@@ -9,18 +9,33 @@ import { instructionEvidenceCopy } from "@chapchoo/chat/instructionEvidenceCopy"
 import { supplyCopy } from "@chapchoo/chat/supplyCopy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { desktop, desktopError } from "./desktop";
-import { desktopChat } from "./desktopChat";
 import { chatRequestError } from "./chatRequestError";
 import type { ModelSelectionControls } from "@chapchoo/chat/components/ModelSelection";
 import type {
   ModelRead,
   ModelSaveReceipt,
 } from "@chapchoo/chat/containers/useModelSelection";
-import type { SupplyChoice, SupplyState } from "@chapchoo/chat/supplyTypes";
+import type {
+  SupplyChoice,
+  SupplyState,
+  SupplyProps,
+} from "@chapchoo/chat/supplyTypes";
 import type { ChatSettingsPage, ChatSettingsPages } from "@chapchoo/chat/types";
-import type { ConversationHeader } from "@chapchoo/web-core/conversation-types";
+import type {
+  ConversationHeader,
+  HarnessSupplyChoice,
+  SavedHarnessSupply,
+} from "@chapchoo/web-core/conversation-types";
 import type { CodexSource } from "./desktop";
-import type { NativeModel } from "./desktopChat";
+import { sameHarnessSupply } from "@chapchoo/web-core/conversation-supply";
+import { harnessSupplyChoice } from "@chapchoo/web-core/conversation-types";
+import { requestErrorLabel } from "@chapchoo/chat/copy";
+import type {
+  ChatOperations,
+  ModelReceipt as NativeReceipt,
+  NativeModel,
+  RemoteSupplyOperations,
+} from "./desktopChat";
 
 type Read<T> =
   { state: "loading" | "error"; value?: T } | { state: "ready"; value: T };
@@ -87,7 +102,6 @@ const permissionValues = {
   2: "full_access",
   3: "ask_for_approval",
 } as const;
-type NativeReceipt = Awaited<ReturnType<typeof desktopChat.modelSave>>;
 
 function modelChoice(
   choice: NonNullable<NativeModel["model"]>,
@@ -124,6 +138,7 @@ function modelReceipt(receipt: NativeReceipt): ModelSaveReceipt {
 }
 
 function useNativeModel(
+  operations: ChatOperations,
   agentId: string,
   header: ConversationHeader,
   locale: string,
@@ -133,7 +148,7 @@ function useNativeModel(
     ? JSON.stringify([agentId, conversationId, native])
     : null;
   const read = useCallback(async (): Promise<ModelRead> => {
-    const model = await desktopChat.model(agentId);
+    const model = await operations.model(agentId);
     if (
       !model ||
       model.target.conversationId !== conversationId ||
@@ -158,14 +173,20 @@ function useNativeModel(
       recovery:
         model.recoveryOperationId && current ? { model: current } : undefined,
     };
-  }, [agentId, conversationId, native?.nativeSessionId, native?.snapshotId]);
+  }, [
+    agentId,
+    conversationId,
+    native?.nativeSessionId,
+    native?.snapshotId,
+    operations,
+  ]);
   const model = useScopedRead(key, read, 5000);
 
   function useReceipt(requestId: string | null): string | null {
     const read = useCallback(
       () =>
         requestId
-          ? desktopChat.modelResult(agentId, requestId)
+          ? operations.modelResult(agentId, requestId)
           : Promise.resolve(null),
       [requestId],
     );
@@ -182,7 +203,7 @@ function useNativeModel(
       update: model.update,
       save: async ({ tuning, ...request }) =>
         modelReceipt(
-          await desktopChat.modelSave({
+          await operations.modelSave({
             ...request,
             agentId,
             tuning: {
@@ -285,7 +306,141 @@ function useNativeSupply(
   };
 }
 
+function useRemoteSupply(
+  operations: RemoteSupplyOperations | undefined,
+  active: boolean,
+  header: ConversationHeader,
+  locale: string,
+): Pick<SupplyProps, "state" | "onMode" | "onPath" | "onSave" | "onRead"> {
+  const [draft, setDraft] = useState<HarnessSupplyChoice>();
+  const [confirmed, setConfirmed] = useState<SavedHarnessSupply>();
+  const [pending, setPending] = useState<string>();
+  const [submission, setSubmission] = useState<"ready" | "saving" | "saved">(
+    "ready",
+  );
+  const [saveError, setSaveError] = useState<string>();
+  const busy = useRef(false);
+  const read = useCallback(
+    () => operations?.read() ?? Promise.resolve(undefined),
+    [operations],
+  );
+  const { result: saved, refresh: refreshSaved } = useScopedRead(
+    active ? header.agentId : null,
+    read,
+  );
+  const readReceipt = useCallback(
+    () =>
+      pending && operations
+        ? operations.result(pending)
+        : Promise.resolve(null),
+    [operations, pending],
+  );
+  const receipt = useScopedRead(
+    active ? (pending ?? null) : null,
+    readReceipt,
+    5000,
+  );
+  const accepted =
+    pending && receipt.result.value?.requestId === pending
+      ? receipt.result.value
+      : undefined;
+  useEffect(() => {
+    if (!accepted) return;
+    setConfirmed(accepted);
+    setDraft(undefined);
+    setPending(undefined);
+    setSaveError(undefined);
+    setSubmission("saved");
+    void refreshSaved();
+  }, [accepted, refreshSaved]);
+
+  const persisted = confirmed ?? saved.value;
+  const choice = draft ?? persisted?.choice ?? { type: "managed" };
+  const editable = !busy.current && !pending && saved.state === "ready";
+  const saveable = Boolean(
+    persisted &&
+    editable &&
+    harnessSupplyChoice.safeParse(choice).success &&
+    !sameHarnessSupply(choice, persisted.choice),
+  );
+
+  async function save(): Promise<void> {
+    if (!operations || !persisted || !saveable || busy.current) return;
+    const requestId = crypto.randomUUID();
+    busy.current = true;
+    setSaveError(undefined);
+    setSubmission("saving");
+    try {
+      const result = await operations.save({
+        choice,
+        requestId,
+        expectedRequestId: persisted.requestId,
+      });
+      if (
+        result.requestId !== requestId ||
+        !sameHarnessSupply(result.choice, choice)
+      ) {
+        throw new Error("Invalid runtime setup receipt");
+      }
+      setConfirmed(result);
+      setDraft(undefined);
+      setSubmission("saved");
+    } catch (failure) {
+      const kind = chatRequestError(failure);
+      if (kind !== "rejected") setPending(requestId);
+      setSubmission("ready");
+      setSaveError(requestErrorLabel(chatCopy(locale), kind));
+    } finally {
+      busy.current = false;
+      void refreshSaved();
+    }
+  }
+
+  function edit(value: HarnessSupplyChoice): void {
+    if (!editable) return;
+    setDraft(value);
+    setSaveError(undefined);
+    setSubmission("ready");
+  }
+
+  const state: SupplyState = persisted
+    ? {
+        type: "ready",
+        saved: persisted,
+        applied: header.appliedSupply,
+        draft: choice,
+        submission,
+        saveError,
+        stale: saved.state === "error",
+        writable: editable,
+        saveable,
+      }
+    : { type: saved.state === "error" ? "error" : "loading" };
+
+  return {
+    state,
+    onMode: (mode: "managed" | "existing"): void =>
+      edit(
+        mode === "managed"
+          ? { type: "managed" }
+          : {
+              type: "existing",
+              path: choice.type === "existing" ? choice.path : "",
+            },
+      ),
+    onPath: (path: string): void => edit({ type: "existing", path }),
+    onSave: (): void => void save(),
+    onRead: (): void => {
+      setConfirmed(undefined);
+      void refreshSaved();
+      if (pending) void receipt.refresh();
+    },
+  };
+}
+
 export function useDesktopChatSettings(
+  operations: ChatOperations,
+  remote: boolean,
   agentId: string,
   header: ConversationHeader,
   source: CodexSource,
@@ -298,13 +453,13 @@ export function useDesktopChatSettings(
 } {
   const [page, onPageChange] = useState<ChatSettingsPage | null>(null);
   const conversationId = header.conversationId;
-  const modelSelection = useNativeModel(agentId, header, locale);
+  const modelSelection = useNativeModel(operations, agentId, header, locale);
   const readPrompt = useCallback(
     () =>
       conversationId
-        ? desktopChat.systemPrompt(agentId, conversationId)
+        ? operations.systemPrompt(agentId, conversationId)
         : Promise.resolve(null),
-    [agentId, conversationId],
+    [agentId, conversationId, operations],
   );
   const prompt = useScopedRead(
     opened && page === "prompt" ? (conversationId ?? null) : null,
@@ -314,8 +469,14 @@ export function useDesktopChatSettings(
   const supply = useNativeSupply(
     source,
     header.appliedSupply,
-    opened && page === "supply",
+    !remote && opened && page === "supply",
     onSource,
+  );
+  const remoteSupply = useRemoteSupply(
+    operations.supply,
+    remote && opened && page === "supply",
+    header,
+    locale,
   );
   const supplyLabels = supplyCopy(locale);
   return {
@@ -326,7 +487,13 @@ export function useDesktopChatSettings(
       backLabel: modelSelection.copy.back,
       supply: {
         title: supplyLabels.title,
-        content: (
+        content: remote ? (
+          <SupplyContent
+            observation={header}
+            copy={supplyLabels}
+            {...remoteSupply}
+          />
+        ) : (
           <SupplyContent
             observation={header}
             copy={supplyLabels}

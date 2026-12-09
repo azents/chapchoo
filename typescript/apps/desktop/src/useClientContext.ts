@@ -37,6 +37,7 @@ interface ClientContext {
   savingWorkspace: boolean;
   select: (key: AccountKey | null) => void;
   retryWorkspaceRead: () => void;
+  requireSignIn: (key: AccountKey) => void;
   chooseWorkspace: (key: AccountKey, workspaceId: string) => Promise<void>;
   refreshConnections: () => Promise<void>;
   completeLogin: (key: AccountKey) => Promise<void>;
@@ -142,6 +143,23 @@ export function useClientContext(enabled: boolean): ClientContext {
     setRead(null);
     setSelection(key);
   }
+
+  const requireSignIn = useCallback((key: AccountKey): void => {
+    if (!selectedKey.current || !sameAccount(key, selectedKey.current)) return;
+    ++generations.current.read;
+    setSavingWorkspace(false);
+    setRead({
+      key,
+      state: {
+        kind: "unavailable",
+        reason: "sign_in_required",
+        message: connectionError("sign_in_required"),
+      },
+    });
+    setStatuses((current) =>
+      new Map(current).set(accountIdentity(key), "sign_in_required"),
+    );
+  }, []);
 
   function retryWorkspaceRead(): void {
     ++generations.current.read;
@@ -250,6 +268,7 @@ export function useClientContext(enabled: boolean): ClientContext {
     savingWorkspace,
     select,
     retryWorkspaceRead,
+    requireSignIn,
     chooseWorkspace,
     refreshConnections,
     completeLogin,
