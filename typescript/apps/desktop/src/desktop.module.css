@@ -31,12 +31,32 @@
 }
 
 .serverRail {
+  --desktop-server-rail-inset: var(--mantine-spacing-sm);
   grid-column: 1;
   grid-row: 2;
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
-  overflow: auto;
   background: var(--chapchoo-color-navigation);
   transition: background-color var(--desktop-sidebar-transition);
+}
+
+.serverRail::after {
+  position: absolute;
+  inset-block: var(--desktop-server-rail-inset);
+  inset-inline-end: 0;
+  inline-size: 1px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--chapchoo-color-border) var(--mantine-spacing-lg),
+    var(--chapchoo-color-border) calc(100% - var(--mantine-spacing-lg)),
+    transparent
+  );
+  opacity: 0.55;
+  content: "";
+  pointer-events: none;
 }
 
 .shell[data-sidebar-open="false"] .serverRail {
