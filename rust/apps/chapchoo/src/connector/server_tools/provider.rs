@@ -179,7 +179,7 @@ impl NativeToolLifetime for Lifetime {
             let declarations = relay
                 .optional_credentials()
                 .filter_map(|(id, url, bearer)| {
-                    let slot = selected.model_slots.get(id).copied().unwrap_or_default();
+                    let slot = *selected.model_slots.get(id)?;
                     let tools = relay.optional[id]
                         .state
                         .catalog

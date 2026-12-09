@@ -44,25 +44,18 @@ export async function readMessagePage(
   request: OwnerMessagesRequest,
   token: string | null,
   receive: (frame: MessagePageFrame) => void,
-): Promise<boolean> {
+): Promise<void> {
   const metadata = new Metadata();
   if (token) metadata.set("authorization", `Bearer ${token}`);
   const upstream = client.readMessagePage(request, metadata, {
     deadline: Date.now() + 15_000,
   });
   const frames: AsyncIterable<MessagePageFrame, void, unknown> = upstream;
-  let received = false;
   try {
-    for await (const frame of frames) {
-      received = true;
-      receive(frame);
-    }
-    return true;
+    for await (const frame of frames) receive(frame);
   } catch (error) {
     upstream.cancel();
-    const failure = rpcFailure(error);
-    if (!received && failure.code === status.UNIMPLEMENTED) return false;
-    throw failure;
+    throw rpcFailure(error);
   }
 }
 

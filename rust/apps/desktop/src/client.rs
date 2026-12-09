@@ -11,6 +11,9 @@ use chapchoo_protocol::accounts::{
     DomainReason, authentication_client::AuthenticationClient,
     team_management_client::TeamManagementClient,
 };
+use chapchoo_protocol::conversations::{
+    OwnerMessagesRequest, conversations_client::ConversationsClient,
+};
 use chapchoo_rpc::DOMAIN_REASON_METADATA;
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde::{Deserialize, Serialize};
@@ -233,10 +236,18 @@ fn is_client_rejection(status: &Status) -> bool {
 
 async fn verify_client(channel: Channel) -> Result<(), ValidationError> {
     let mut authentication = AuthenticationClient::new(channel.clone());
-    let mut teams = TeamManagementClient::new(channel);
-    let (methods, workspace) = tokio::join!(authentication.methods(()), teams.list_teams(()));
+    let mut teams = TeamManagementClient::new(channel.clone());
+    let mut conversations = ConversationsClient::new(channel);
+    let (methods, workspace, messages) = tokio::join!(
+        authentication.methods(()),
+        teams.list_teams(()),
+        conversations.read_message_page(OwnerMessagesRequest::default()),
+    );
     let methods = methods.map_err(|_| ValidationError::ClientUnavailable)?;
-    if !methods.into_inner().password || !workspace.as_ref().is_err_and(is_client_rejection) {
+    if !methods.into_inner().password
+        || !workspace.as_ref().is_err_and(is_client_rejection)
+        || !messages.as_ref().is_err_and(is_client_rejection)
+    {
         return Err(ValidationError::ClientUnavailable);
     }
     Ok(())

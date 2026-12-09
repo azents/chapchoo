@@ -84,6 +84,12 @@ async fn standalone_reopens_the_same_private_installation() -> Result<(), TestEr
         database
             .revert_last_migration(SQLITE_MIGRATIONS)?
             .to_string(),
+        "00000000000049"
+    );
+    assert_eq!(
+        database
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
         "00000000000048"
     );
     assert!(database.revert_last_migration(SQLITE_MIGRATIONS).is_err());
@@ -322,7 +328,14 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
         "UPDATE local_agent_executions
          SET boot_identity='previous-boot-fixture', boot_signature=zeroblob(32)",
     )?;
+    assert_eq!(
+        database
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
+        "00000000000049"
+    );
     assert!(database.revert_last_migration(SQLITE_MIGRATIONS).is_err());
+    database.run_pending_migrations(SQLITE_MIGRATIONS)?;
     drop(database);
     let control = store
         .register_control("http://127.0.0.1:1", DirectoryPolicy::default())

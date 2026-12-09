@@ -279,21 +279,10 @@ impl Store {
         draft: &ConversationOperationForwarding<'_>,
         offset: u32,
     ) -> Result<ConversationInputChunk, StoreError> {
-        self.connector_input_chunk_guarded(source, draft, offset, false)
-            .await
-    }
-    pub async fn connector_input_chunk_guarded(
-        &self,
-        source: &crate::ConnectorSource<'_>,
-        draft: &ConversationOperationForwarding<'_>,
-        offset: u32,
-        guards_model_start: bool,
-    ) -> Result<ConversationInputChunk, StoreError> {
-        self.connector_input_body(source, draft, offset, guards_model_start, None)
-            .await
+        self.connector_input_body(source, draft, offset, None).await
     }
     /// Read the unchanged body of a sealed attachment input. Unlike a text
-    /// pull, a file input always requires the live claim and guards model start.
+    /// pull, a file input also requires the live claim.
     pub async fn connector_staged_input_chunk(
         &self,
         source: &crate::ConnectorSource<'_>,
@@ -305,7 +294,6 @@ impl Store {
             source,
             pickup.operation,
             offset,
-            true,
             Some((pickup.claim_id, stage_call_id)),
         )
         .await
@@ -315,7 +303,6 @@ impl Store {
         source: &crate::ConnectorSource<'_>,
         draft: &ConversationOperationForwarding<'_>,
         offset: u32,
-        guards_model_start: bool,
         staged: Option<(&str, &str)>,
     ) -> Result<ConversationInputChunk, StoreError> {
         let (agent, id, operation) = ids(draft)?;
@@ -359,12 +346,6 @@ impl Store {
                 (row, route)
             };
             current(&row, agent, draft.target)?;
-            super::model_selection::starts::require_model_handoff!(
-                connection,
-                dialect,
-                id,
-                guards_model_start
-            );
             let previous =
                 delivery!(connection, dialect, operation).ok_or(StoreError::InvalidTransition)?;
             if let Some((claim_id, stage_call_id)) = staged {

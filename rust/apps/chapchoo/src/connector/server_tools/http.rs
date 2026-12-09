@@ -27,6 +27,7 @@ pub(super) struct Endpoint {
 impl Endpoint {
     pub(super) fn new(address: SocketAddr, state: Arc<State>) -> Self {
         let mut config = StreamableHttpServerConfig::default();
+        // The pinned Codex runtime uses stateful MCP 2025-06-18 on this endpoint.
         config.legacy_session_mode = true;
         config.allowed_hosts = vec![address.to_string()];
         config.allowed_origins = vec![format!("http://{address}")];

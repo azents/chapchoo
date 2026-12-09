@@ -8,16 +8,25 @@ use tokio::{io::AsyncReadExt, net::UnixStream};
 
 #[tokio::test]
 async fn new_session_steers_and_stops_only_its_exact_live_turn() -> TestResult {
-    exercise_permission_turn(None).await
+    exercise_permission_turn(false, None).await
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mac_session_applies_the_first_eligible_default_permission_mode() -> TestResult {
+    exercise_permission_turn(true, None).await
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn mac_session_applies_an_explicit_codex_permission_mode() -> TestResult {
-    exercise_permission_turn(Some(ConversationPermissionMode::AskForApproval)).await
+    exercise_permission_turn(true, Some(ConversationPermissionMode::AskForApproval)).await
 }
 
-async fn exercise_permission_turn(mode: Option<ConversationPermissionMode>) -> TestResult {
+async fn exercise_permission_turn(
+    native: bool,
+    mode: Option<ConversationPermissionMode>,
+) -> TestResult {
     tokio::time::timeout(Duration::from_secs(10), async {
         let saved = tempfile::tempdir()?;
         let storage = crate::NativeStorage::open(saved.path())?;
@@ -29,7 +38,9 @@ async fn exercise_permission_turn(mode: Option<ConversationPermissionMode>) -> T
         let (connection, driver) =
             Connection::connect(read, write, done.clone(), capture.clone(), observed.clone());
         #[cfg(target_os = "macos")]
-        let connection = if mode.is_some() { connection.using_native_permissions() } else { connection };
+        let connection = if native { connection.using_native_permissions() } else { connection };
+        #[cfg(not(target_os = "macos"))]
+        assert!(!native);
         let driver = tokio::spawn(driver);
         let (read, mut write) = split(peer);
         let mut input = FramedRead::new(read, LinesCodec::new());

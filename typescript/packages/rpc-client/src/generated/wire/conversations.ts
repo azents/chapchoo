@@ -330,13 +330,6 @@ export interface MessagePageFrame {
   body?: FieldChunk | undefined;
 }
 
-export interface OwnerMessageRead {
-  scope: MessageScope | undefined;
-  messageId: string;
-  offset: number;
-  length: number;
-}
-
 export interface OwnerConversation {
   conversation: CaptureState | undefined;
   observedNative: ObservedNative | undefined;
@@ -986,6 +979,7 @@ export interface ContinuationHandoff {
   target: NativeTarget | undefined;
   ending: NativeNormalEnding | undefined;
   operationId: string;
+  /** Required. The Connector must reserve any native model start. */
   guardsModelStart: boolean;
 }
 
@@ -1061,6 +1055,7 @@ export interface InputChunkRequest {
   source: CaptureSource | undefined;
   command: InputCommand | undefined;
   offset: number;
+  /** Required. The Connector must reserve any native model start. */
   guardsModelStart: boolean;
 }
 
@@ -3287,99 +3282,6 @@ export const MessagePageFrame: MessageFns<MessagePageFrame> = {
     message.body = (object.body !== undefined && object.body !== null)
       ? FieldChunk.fromPartial(object.body)
       : undefined;
-    return message;
-  },
-};
-
-function createBaseOwnerMessageRead(): OwnerMessageRead {
-  return { scope: undefined, messageId: "", offset: 0, length: 0 };
-}
-
-export const OwnerMessageRead: MessageFns<OwnerMessageRead> = {
-  encode(message: OwnerMessageRead, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.scope !== undefined) {
-      MessageScope.encode(message.scope, writer.uint32(10).fork()).join();
-    }
-    if (message.messageId !== "") {
-      writer.uint32(18).string(message.messageId);
-    }
-    if (message.offset !== 0) {
-      writer.uint32(24).uint32(message.offset);
-    }
-    if (message.length !== 0) {
-      writer.uint32(32).uint32(message.length);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): OwnerMessageRead {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
-    if (previousRecursionDepth >= 100) {
-      throw new globalThis.Error("protobuf decode recursion limit exceeded");
-    }
-    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
-    try {
-      const end = length === undefined ? reader.len : reader.pos + length;
-      const message = createBaseOwnerMessageRead();
-      while (reader.pos < end) {
-        const tag = reader.uint32();
-        switch (tag >>> 3) {
-          case 1: {
-            if (tag !== 10) {
-              break;
-            }
-
-            message.scope = MessageScope.decode(reader, reader.uint32());
-            continue;
-          }
-          case 2: {
-            if (tag !== 18) {
-              break;
-            }
-
-            message.messageId = reader.string();
-            continue;
-          }
-          case 3: {
-            if (tag !== 24) {
-              break;
-            }
-
-            message.offset = reader.uint32();
-            continue;
-          }
-          case 4: {
-            if (tag !== 32) {
-              break;
-            }
-
-            message.length = reader.uint32();
-            continue;
-          }
-        }
-        if ((tag & 7) === 4 || tag === 0) {
-          break;
-        }
-        reader.skip(tag & 7);
-      }
-      return message;
-    } finally {
-      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
-    }
-  },
-
-  create<I extends Exact<DeepPartial<OwnerMessageRead>, I>>(base?: I): OwnerMessageRead {
-    return OwnerMessageRead.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<OwnerMessageRead>, I>>(object: I): OwnerMessageRead {
-    const message = createBaseOwnerMessageRead();
-    message.scope = (object.scope !== undefined && object.scope !== null)
-      ? MessageScope.fromPartial(object.scope)
-      : undefined;
-    message.messageId = object.messageId ?? "";
-    message.offset = object.offset ?? 0;
-    message.length = object.length ?? 0;
     return message;
   },
 };

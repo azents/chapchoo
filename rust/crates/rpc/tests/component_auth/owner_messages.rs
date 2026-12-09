@@ -20,10 +20,11 @@ pub(super) async fn exercise(
         window: None,
         limit: 25,
     };
-    let region = client
-        .messages(authenticated(request.clone(), context.user_key)?)
+    let mut stream = client
+        .read_message_page(authenticated(request.clone(), context.user_key)?)
         .await?
         .into_inner();
+    let region = read_region(&mut stream).await?;
     let matches = region
         .messages
         .iter()
@@ -42,17 +43,7 @@ pub(super) async fn exercise(
     );
     assert_eq!(message.total_bytes, i64::try_from(expected_text.len())?);
     assert!(message.receipt_order > 0 && message.receipt_order <= region.through);
-    let mut stream = client
-        .read_message_page(authenticated(request.clone(), context.user_key)?)
-        .await?
-        .into_inner();
-    let Some(c::message_page_frame::Part::Region(streamed_region)) =
-        stream.message().await?.and_then(|frame| frame.part)
-    else {
-        return Err("Missing streamed receipt region".into());
-    };
-    assert_eq!(streamed_region, region);
-    for metadata in &streamed_region.messages {
+    for metadata in &region.messages {
         let mut body = Vec::new();
         while i64::try_from(body.len())? < metadata.total_bytes {
             let Some(c::message_page_frame::Part::Body(chunk)) =
@@ -71,35 +62,8 @@ pub(super) async fn exercise(
         }
     }
     assert!(stream.message().await?.is_none());
-    let read = c::OwnerMessageRead {
-        scope: Some(scope),
-        message_id: message.id.clone(),
-        offset: 0,
-        length: 32768,
-    };
-    let mut complete = Vec::new();
-    loop {
-        let chunk = client
-            .read_message(authenticated(
-                c::OwnerMessageRead {
-                    offset: u32::try_from(complete.len())?,
-                    ..read.clone()
-                },
-                context.user_key,
-            )?)
-            .await?
-            .into_inner();
-        assert_eq!(chunk.offset, u32::try_from(complete.len())?);
-        assert_eq!(chunk.total_bytes, message.total_bytes);
-        assert!(chunk.content.len() <= 32768);
-        if chunk.content.is_empty() {
-            break;
-        }
-        complete.extend(chunk.content);
-    }
-    assert_eq!(String::from_utf8(complete)?, expected_text);
-    let older = client
-        .messages(authenticated(
+    let mut older = client
+        .read_message_page(authenticated(
             c::OwnerMessagesRequest {
                 window: Some(c::owner_messages_request::Window::Before(
                     message.receipt_order,
@@ -110,14 +74,15 @@ pub(super) async fn exercise(
         )?)
         .await?
         .into_inner();
+    let older = read_region(&mut older).await?;
     assert!(
         older
             .messages
             .iter()
             .all(|m| m.receipt_order < message.receipt_order)
     );
-    let bounded = client
-        .messages(authenticated(
+    let mut bounded = client
+        .read_message_page(authenticated(
             c::OwnerMessagesRequest {
                 window: Some(c::owner_messages_request::Window::After(c::MessageAfter {
                     order: 0,
@@ -129,7 +94,7 @@ pub(super) async fn exercise(
         )?)
         .await?
         .into_inner();
-    assert_eq!(bounded.through, region.through);
+    assert_eq!(read_region(&mut bounded).await?.through, region.through);
     for request in [
         c::OwnerMessagesRequest {
             limit: 26,
@@ -149,7 +114,7 @@ pub(super) async fn exercise(
     ] {
         assert_eq!(
             client
-                .messages(authenticated(request, context.user_key)?)
+                .read_message_page(authenticated(request, context.user_key)?)
                 .await
                 .err()
                 .ok_or("Invalid message page accepted")?
@@ -157,45 +122,12 @@ pub(super) async fn exercise(
             Code::InvalidArgument
         );
     }
-    for read in [
-        c::OwnerMessageRead {
-            length: 32769,
-            ..read.clone()
-        },
-        c::OwnerMessageRead {
-            offset: u32::try_from(expected_text.len())? + 1,
-            ..read.clone()
-        },
-        c::OwnerMessageRead {
-            message_id: input_id.into(),
-            ..read.clone()
-        },
-    ] {
-        assert_eq!(
-            client
-                .read_message(authenticated(read, context.user_key)?)
-                .await
-                .err()
-                .ok_or("Invalid message body read accepted")?
-                .code(),
-            Code::InvalidArgument
-        );
-    }
     assert_eq!(
         client
-            .messages(authenticated(request, context.key)?)
+            .read_message_page(authenticated(request, context.key)?)
             .await
             .err()
             .ok_or("Component gained private chat access")?
-            .code(),
-        Code::Unauthenticated
-    );
-    assert_eq!(
-        client
-            .read_message(authenticated(read, context.key)?)
-            .await
-            .err()
-            .ok_or("Component gained private chat body access")?
             .code(),
         Code::Unauthenticated
     );
@@ -207,8 +139,8 @@ pub(super) async fn native_output_is_not_chat(
     conversation: &str,
 ) -> Result<(), TestError> {
     let mut client = ConversationsClient::connect(context.endpoint.to_owned()).await?;
-    let region = client
-        .messages(authenticated(
+    let mut region = client
+        .read_message_page(authenticated(
             c::OwnerMessagesRequest {
                 scope: Some(c::MessageScope {
                     agent_id: context.agent.id.clone(),
@@ -221,6 +153,16 @@ pub(super) async fn native_output_is_not_chat(
         )?)
         .await?
         .into_inner();
-    assert!(region.messages.is_empty());
+    assert!(read_region(&mut region).await?.messages.is_empty());
+    assert!(region.message().await?.is_none());
     Ok(())
+}
+
+async fn read_region(
+    stream: &mut tonic::Streaming<c::MessagePageFrame>,
+) -> Result<c::MessageRegion, TestError> {
+    match stream.message().await?.and_then(|frame| frame.part) {
+        Some(c::message_page_frame::Part::Region(region)) => Ok(region),
+        _ => Err("Missing streamed receipt region".into()),
+    }
 }

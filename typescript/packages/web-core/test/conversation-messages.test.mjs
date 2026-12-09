@@ -22,18 +22,22 @@ function fixture(items, through, text = new Map()) {
     conversation: { conversationId: "conversation", status: 1 },
   };
   const api = {
-    current: async () => current,
-    messages: async (input) => {
+    inputTarget: async () => current,
+    readMessagePage: async (input, receive) => {
       reads.push(input);
-      return { messages: items, through };
-    },
-    readMessage: async (input) => {
-      const body = Buffer.from(text.get(input.messageId) ?? input.messageId);
-      return {
-        offset: input.offset,
-        totalBytes: BigInt(body.length),
-        content: body.subarray(input.offset, input.offset + input.length),
-      };
+      receive({ region: { messages: items, through } });
+      for (const { id } of items) {
+        const body = Buffer.from(text.get(id) ?? id);
+        for (let offset = 0; offset < body.length; offset += 32768) {
+          receive({
+            body: {
+              offset,
+              totalBytes: BigInt(body.length),
+              content: body.subarray(offset, offset + 32768),
+            },
+          });
+        }
+      }
     },
     records: () => {
       throw new Error("Message chat must not read native records");
@@ -53,35 +57,17 @@ test("reads a full message page in one stream without per-message RPCs", async (
   const messages = bodies.map((text, index) =>
     metadata(`message-${index}`, BigInt(index + 1), text),
   );
-  const { api } = fixture(messages, 25n);
-  let pageReads = 0;
-  api.messages = api.readMessage = async () => {
-    throw new Error("Unexpected individual RPC");
-  };
-  api.readMessagePage = async (request, receive) => {
-    pageReads += 1;
-    assert.equal(request.scope.conversationId, "conversation");
-    receive({ region: { messages, through: 25n } });
-    for (const text of bodies) {
-      const body = Buffer.from(text);
-      for (let offset = 0; offset < body.length; offset += 32768) {
-        receive({
-          body: {
-            offset,
-            totalBytes: BigInt(body.length),
-            content: body.subarray(offset, offset + 32768),
-          },
-        });
-      }
-    }
-    return true;
-  };
+  const { api, reads } = fixture(
+    messages,
+    25n,
+    new Map(messages.map(({ id }, index) => [id, bodies[index]])),
+  );
   const result = await readConversationMessages(api, latest);
   assert.deepEqual(
     result.messages.map(({ text }) => text),
     bodies,
   );
-  assert.equal(pageReads, 1);
+  assert.equal(reads.length, 1);
 });
 
 test("message reads preserve exact UTF-8 across byte chunks and source replacement", async () => {
@@ -91,30 +77,30 @@ test("message reads preserve exact UTF-8 across byte chunks and source replaceme
     1n,
     new Map([["message", body]]),
   );
-  const read = api.readMessage;
+  const read = api.readMessagePage;
   const offsets = [];
-  api.readMessage = async (input) => {
+  api.readMessagePage = (input, receive) => {
     assert.deepEqual(input.scope, {
       agentId: "agent",
       conversationId: "conversation",
     });
-    assert.equal(input.messageId, "message");
-    assert.equal(input.length, 32768);
-    offsets.push(input.offset);
-    // Native readiness/identity has no authority over this product message.
-    current.conversation.status = 2;
-    current.conversation.snapshotId = "replacement";
-    return read(input);
+    return read(input, (frame) => {
+      // Native readiness and identity have no authority over this message.
+      current.conversation.status = 2;
+      current.conversation.snapshotId = "replacement";
+      if (frame.body) offsets.push(frame.body.offset);
+      receive(frame);
+    });
   };
   const result = await readConversationMessages(api, latest);
   assert.equal(result.messages[0].text, body);
   assert.equal(result.messages[0].sourceInputRequestId, "reused-nonce");
-  assert.deepEqual(offsets, [0, 32768, Buffer.byteLength(body)]);
+  assert.deepEqual(offsets, [0, 32768]);
 });
 
 test("absent conversation is a read-only empty region with no creation or native read", async () => {
   const { api, reads } = fixture([], 0n);
-  api.current = async () => ({ conversation: undefined });
+  api.inputTarget = async () => ({ conversation: undefined });
   const result = await readConversationMessages(api, latest);
   assert.equal(result.conversationId, undefined);
   assert.deepEqual(result.messages, []);
@@ -137,7 +123,8 @@ test("after catch-up freezes its finite head and preserves int64 order precision
   assert.equal(result.messages[0].order, start + 1n);
   assert.deepEqual(result.next, { order: start + 25n, through: start + 40n });
   assert.equal(result.older, undefined);
-  api.messages = async () => ({ messages: [], through: start + 41n });
+  api.readMessagePage = async (_input, receive) =>
+    receive({ region: { messages: [], through: start + 41n } });
   await assert.rejects(
     readConversationMessages(api, {
       agentId: "agent",
@@ -162,25 +149,32 @@ test("a selected conversation change resets the requested window, not the messag
 
 test("missing or changed bodies and changed product scope are explicit failures", async () => {
   const { api } = fixture([metadata("message", 1n)], 1n);
-  api.readMessage = async () => {
+  api.readMessagePage = async () => {
     throw new Error("Authorized body unavailable");
   };
   await assert.rejects(
     readConversationMessages(api, latest),
     /body unavailable/u,
   );
-  api.readMessage = async () => ({
-    offset: 0,
-    totalBytes: 100n,
-    content: Buffer.from("message"),
-  });
+  api.readMessagePage = async (_input, receive) => {
+    receive({ region: { messages: [metadata("message", 1n)], through: 1n } });
+    receive({
+      body: { offset: 0, totalBytes: 100n, content: Buffer.from("message") },
+    });
+  };
   await assert.rejects(
     readConversationMessages(api, latest),
-    /continuation changed/u,
+    /page is invalid/u,
+  );
+  api.readMessagePage = async (_input, receive) =>
+    receive({ region: { messages: [metadata("message", 1n)], through: 1n } });
+  await assert.rejects(
+    readConversationMessages(api, latest),
+    /page is incomplete/u,
   );
   const selected = fixture([metadata("message", 1n)], 1n);
   let calls = 0;
-  selected.api.current = async () => ({
+  selected.api.inputTarget = async () => ({
     conversation: {
       conversationId: ++calls === 1 ? "conversation" : "another",
     },

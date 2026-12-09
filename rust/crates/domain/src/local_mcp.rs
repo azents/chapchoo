@@ -1,6 +1,5 @@
 //! Managed local MCP names shared by declaration and captured approval projection.
 
-pub const LEGACY_EXTERNAL_PREFIX: &str = "chapchoo_ext_";
 const SHORT_PREFIX: &str = "cx";
 const MAX_SLOT: u64 = 9_999_999_999;
 
@@ -27,7 +26,5 @@ pub fn is_external_name(name: &str) -> bool {
             && number
                 .parse::<u64>()
                 .is_ok_and(|slot| (1..=MAX_SLOT).contains(&slot))
-    }) || name
-        .strip_prefix(LEGACY_EXTERNAL_PREFIX)
-        .is_some_and(valid_integration_id)
+    })
 }

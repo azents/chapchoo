@@ -24,7 +24,10 @@ import type {
   requestCallback,
   CallOptions,
 } from "@grpc/grpc-js";
-import type { ChatUploadReceipt } from "@chapchoo/rpc-client/conversations";
+import type {
+  ChatUploadReceipt,
+  MessagePageFrame,
+} from "@chapchoo/rpc-client/conversations";
 
 function required(key: string): string {
   const value = process.env[key];
@@ -216,13 +219,28 @@ void test(
       call(conversations.submitAttachedInput.bind(conversations), send);
     const accepted = (await submit()).accepted;
     assert.ok(accepted);
-    const messages = async () =>
-      (
-        await call(conversations.messages.bind(conversations), {
-          scope,
-          limit: 25,
-        })
-      ).messages;
+    const messages = async () => {
+      const frames: AsyncIterable<MessagePageFrame> =
+        conversations.readMessagePage({ scope, limit: 25 }, metadata);
+      const contents: Uint8Array[] = [];
+      let region: MessagePageFrame["region"];
+      for await (const frame of frames) {
+        if (frame.region) region = frame.region;
+        if (frame.body) contents.push(frame.body.content);
+      }
+      assert.ok(region);
+      const bodies = Buffer.concat(contents);
+      let offset = 0;
+      return region.messages.map((message) => {
+        const content = bodies.subarray(
+          offset,
+          offset + Number(message.totalBytes),
+        );
+        offset += content.length;
+        assert.equal(BigInt(content.length), message.totalBytes);
+        return { ...message, content };
+      });
+    };
     const receipts = async () =>
       (await messages()).filter(
         (item) => item.sourceInputRequestId === requestId,
@@ -311,13 +329,7 @@ void test(
     const resumed = await getComputer();
     assert.equal(resumed?.requestId, accepted.id);
     assert.equal(resumed.action, Action.ACTION_START);
-    const retained = await call(conversations.readMessage.bind(conversations), {
-      scope,
-      messageId: receipt.id,
-      offset: 0,
-      length: 1024,
-    });
-    assert.deepEqual(retained.content, body);
+    assert.deepEqual(receipt.content, body);
     assert.deepEqual(
       await docker.attachmentReceiptDigests(await docker.current()),
       [binary, gif].map((bytes) =>
@@ -387,17 +399,8 @@ void test(
       frames: 1,
       type: "image/gif",
     });
-    const published = await call(
-      conversations.readMessage.bind(conversations),
-      {
-        scope,
-        messageId: publication.id,
-        offset: 0,
-        length: 1024,
-      },
-    );
     assert.deepEqual(
-      published.content,
+      publication.content,
       Buffer.from("Fixture attachment returned."),
     );
   },

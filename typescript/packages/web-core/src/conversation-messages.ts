@@ -10,27 +10,28 @@ import type {
 
 /** Message permission follows the product conversation, not a native source. */
 export interface ConversationMessageApi {
-  current(
+  inputTarget(
     value: Wire.OwnerConversationRequest,
-  ): Promise<Wire.OwnerConversation>;
-  messages(value: Wire.OwnerMessagesRequest): Promise<Wire.MessageRegion>;
-  readMessage(value: Wire.OwnerMessageRead): Promise<Wire.FieldChunk>;
-  readMessagePage?(
+  ): Promise<Wire.CurrentCaptureState>;
+  readMessagePage(
     value: Wire.OwnerMessagesRequest,
     receive: (frame: Wire.MessagePageFrame) => void,
-  ): Promise<boolean>;
+  ): Promise<void>;
 }
 
 async function completeMessagePage(
   api: ConversationMessageApi,
   request: Wire.OwnerMessagesRequest,
-): Promise<{ page: Wire.MessageRegion; texts?: string[] }> {
+): Promise<{ page: Wire.MessageRegion; texts: string[] }> {
   let page: Wire.MessageRegion | undefined;
   let offset = 0;
   const texts: string[] = [];
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const sections: string[] = [];
-  const supported = await api.readMessagePage?.(request, (frame) => {
+  const skipEmptyBodies = () => {
+    while (page?.messages[texts.length]?.totalBytes === 0n) texts.push("");
+  };
+  await api.readMessagePage(request, (frame) => {
     if (
       frame.region &&
       !frame.body &&
@@ -38,6 +39,7 @@ async function completeMessagePage(
       frame.region.messages.length <= request.limit
     ) {
       page = frame.region;
+      skipEmptyBodies();
       return;
     }
     const message = page?.messages[texts.length];
@@ -61,9 +63,9 @@ async function completeMessagePage(
       texts.push(sections.join(""));
       sections.length = 0;
       offset = 0;
+      skipEmptyBodies();
     }
   });
-  if (!supported) return { page: await api.messages(request) };
   if (!page || page.messages.length !== texts.length) {
     throw new Error("Conversation message page is incomplete");
   }
@@ -80,7 +82,7 @@ export function readConversationMessages(
   return readProjectedMessages(
     {
       current: async (agentId) =>
-        (await api.current({ agentId })).conversation?.conversationId,
+        (await api.inputTarget({ agentId })).conversation?.conversationId,
       messages: async (scope, window) => {
         const { page, texts } = await completeMessagePage(api, {
           scope,
@@ -93,30 +95,27 @@ export function readConversationMessages(
         });
         return {
           through: page.through,
-          messages: page.messages.map((metadata, index): MessageProjection => {
-            const role =
-              metadata.role === MessageRole.MESSAGE_ROLE_USER
-                ? "user"
-                : metadata.role === MessageRole.MESSAGE_ROLE_AGENT
-                  ? "agent"
-                  : undefined;
-            if (!role) throw new Error("Conversation message role is invalid");
-            return {
-              ...metadata,
-              order: metadata.receiptOrder,
-              role,
-              text: texts?.[index],
-            };
-          }),
+          messages: page.messages.map(
+            ({ receiptOrder, ...metadata }, index): MessageProjection => {
+              const role =
+                metadata.role === MessageRole.MESSAGE_ROLE_USER
+                  ? "user"
+                  : metadata.role === MessageRole.MESSAGE_ROLE_AGENT
+                    ? "agent"
+                    : undefined;
+              const text = texts[index];
+              if (!role || text === undefined)
+                throw new Error("Conversation message is invalid");
+              return {
+                ...metadata,
+                order: receiptOrder,
+                role,
+                text,
+              };
+            },
+          ),
         };
       },
-      message: (scope, messageId, offset) =>
-        api.readMessage({
-          scope,
-          messageId,
-          offset,
-          length: conversationPieceBytes,
-        }),
     },
     input,
   );

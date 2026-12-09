@@ -416,18 +416,14 @@ impl LiveThread {
         let permissions = match tuning.permission_mode {
             Some(mode) if permission_modes.contains(&mode) => Some(mode.into()),
             Some(_) => return Err(Error::NotAdmitted),
-            None => match self.connection.permissions {
-                PermissionAuthority::Hosted => {
-                    let permissions =
-                        ConversationPermissionMode::default_from(permission_modes).map(Into::into);
-                    if permissions.is_none() && self.full_access_at_open {
-                        return Err(Error::NotAdmitted);
-                    }
-                    permissions
+            None => {
+                let permissions =
+                    ConversationPermissionMode::default_from(permission_modes).map(Into::into);
+                if permissions.is_none() && self.full_access_at_open {
+                    return Err(Error::NotAdmitted);
                 }
-                #[cfg(target_os = "macos")]
-                PermissionAuthority::Native => None,
-            },
+                permissions
+            }
         };
         let root = self
             .connection

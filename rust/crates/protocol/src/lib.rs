@@ -170,7 +170,6 @@ pub mod conversations {
         MessageRegion,
         MessagePageFrame,
         message_page_frame::Part,
-        OwnerMessageRead,
         OwnerConversation,
         ObservedNative,
         ChatProgress,

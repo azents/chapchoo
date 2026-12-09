@@ -75,8 +75,33 @@ export async function exchangeHostedAttachments({
     "Qualified attachment admission is unavailable",
   );
   const scope = { agentId, conversationId: native.conversation.conversationId };
-  const messages = async () =>
-    (await r(conversations, "messages", { scope, limit: 25 })).messages;
+  const messages = async () => {
+    const contents = [];
+    let region;
+    for await (const frame of conversations.readMessagePage(
+      { scope, limit: 25 },
+      metadata,
+    )) {
+      if (frame.region) {
+        region = frame.region;
+      }
+      if (frame.body) {
+        contents.push(frame.body.content);
+      }
+    }
+    assert.ok(region);
+    const bodies = Buffer.concat(contents);
+    let offset = 0;
+    return region.messages.map((message) => {
+      const content = bodies.subarray(
+        offset,
+        offset + Number(message.totalBytes),
+      );
+      offset += content.length;
+      assert.equal(BigInt(content.length), message.totalBytes);
+      return { ...message, content };
+    });
+  };
   await poll(
     messages,
     (items) =>
@@ -211,17 +236,7 @@ export async function exchangeHostedAttachments({
     receipt.attachments.map((item) => item.id),
     draft.uploadIds,
   );
-  assert.deepEqual(
-    (
-      await r(conversations, "readMessage", {
-        scope,
-        messageId: receipt.id,
-        offset: 0,
-        length: 1024,
-      })
-    ).content,
-    body,
-  );
+  assert.deepEqual(receipt.content, body);
   assert.deepEqual(
     await observeNativeDigests(),
     [binary, gif].map((bytes) =>

@@ -203,7 +203,6 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::chat_current,
             invoke::chat_conversation_id,
             invoke::chat_messages,
-            invoke::chat_read_message,
             invoke::chat_records,
             invoke::chat_latest_plan,
             invoke::chat_fields,

@@ -58,7 +58,7 @@ pub(super) async fn exercise(
                     source: Some(context.source.clone()),
                     command: Some(command.clone()),
                     offset: 0,
-                    guards_model_start: false,
+                    guards_model_start: true,
                 },
                 context.key
             )?)
@@ -122,6 +122,23 @@ pub(super) async fn exercise(
             .map_err(|error| format!("large-input-wire forwarding admission: {error}"))?,
         ConversationForwardingAdmission::Granted(_)
     ));
+    assert_eq!(
+        client
+            .pull_input(authenticated(
+                c::InputChunkRequest {
+                    source: Some(context.source.clone()),
+                    command: Some(command.clone()),
+                    offset: 0,
+                    guards_model_start: false,
+                },
+                context.key,
+            )?)
+            .await
+            .err()
+            .ok_or("An input without a model-start guard was admitted")?
+            .code(),
+        Code::FailedPrecondition
+    );
     let mut bytes = Vec::new();
     loop {
         let offset = u32::try_from(bytes.len())?;
@@ -131,7 +148,7 @@ pub(super) async fn exercise(
                     source: Some(context.source.clone()),
                     command: Some(command.clone()),
                     offset,
-                    guards_model_start: false,
+                    guards_model_start: true,
                 },
                 context.key,
             )?)
@@ -194,7 +211,7 @@ pub(super) async fn exercise(
                     source: Some(context.source.clone()),
                     command: Some(command),
                     offset: 0,
-                    guards_model_start: false,
+                    guards_model_start: true,
                 },
                 context.key
             )?)

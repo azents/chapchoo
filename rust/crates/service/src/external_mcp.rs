@@ -138,52 +138,23 @@ async fn connect(
         .reinit_on_expired_session(false);
     config.allow_stateless = true;
     config.retry_config = Arc::new(NeverRetry::default());
-    let slot = Arc::new(slot);
-    let transport = |negotiation| {
-        let lists = wire::ListWitness::default();
-        wire::CompleteDiscovery(
-            StreamableHttpClientTransport::with_client(
-                wire::ProfileHttp::new(
-                    client.clone(),
-                    slot.clone(),
-                    lists.clone(),
-                    dispatch.clone(),
-                    negotiation,
-                ),
-                config.clone(),
-            ),
-            lists,
-        )
-    };
-    let probe = Arc::new(wire::Probe::default());
-    match ClientConfig::default()
+    let lists = wire::ListWitness::default();
+    let transport = wire::CompleteDiscovery(
+        StreamableHttpClientTransport::with_client(
+            wire::ProfileHttp::new(client, Arc::new(slot), lists.clone(), dispatch),
+            config,
+        ),
+        lists,
+    );
+    ClientConfig::default()
         .serve_with_lifecycle(
-            transport(wire::Negotiation::Modern(probe.clone())),
+            transport,
             ClientLifecycleMode::Discover {
                 preferred_versions: vec![ProtocolVersion::V_2026_07_28],
             },
         )
         .await
-    {
-        Ok(service) => return Ok(service),
-        Err(error) if !probe.fallback_allowed() => return Err(startup_failure(error)),
-        Err(_) => {}
-    }
-    let earlier = Arc::new(parking_lot::Mutex::new(wire::Earlier::default()));
-    let mut info = ClientConfig::default();
-    info.protocol_version = ProtocolVersion::V_2025_11_25;
-    info.serve_with_lifecycle(
-        transport(wire::Negotiation::Earlier(earlier.clone())),
-        ClientLifecycleMode::Initialize,
-    )
-    .await
-    .map_err(|error| {
-        if earlier.lock().unsupported_version {
-            McpDiscoveryFailure::UnsupportedVersion
-        } else {
-            startup_failure(error)
-        }
-    })
+        .map_err(startup_failure)
 }
 
 async fn list_pages(

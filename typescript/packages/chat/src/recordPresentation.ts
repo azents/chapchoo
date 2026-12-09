@@ -96,11 +96,9 @@ export function recordInput(
 }
 const publicationInput = z.looseObject({
   server: z.literal("chapchoo"),
-  // Interpret immutable older evidence; this grants no execution alias.
-  tool: z.enum(["send", "send_message", "publish_text"]),
+  tool: z.literal("send"),
   arguments: z.unknown().optional(),
 });
-const publicationText = z.looseObject({ text: z.string() });
 const sendMessage = z.looseObject({ message: z.string() });
 const textResult = z.looseObject({ type: z.literal("text"), text: z.string() });
 const publicationOutput = z.looseObject({
@@ -142,11 +140,8 @@ export function recordPublication(
     }
     // Extract known display fields without adjudicating domain arguments.
     // Original payloads, including rejected extra fields, stay inspectable.
-    const text =
-      input.data.tool === "send"
-        ? sendMessage.safeParse(input.data.arguments).data?.message
-        : publicationText.safeParse(input.data.arguments).data?.text;
-    if (input.data.tool === "send" && text === void 0) {
+    const text = sendMessage.safeParse(input.data.arguments).data?.message;
+    if (text === void 0) {
       return null;
     }
     return {

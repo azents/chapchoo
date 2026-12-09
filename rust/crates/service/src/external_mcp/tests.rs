@@ -10,8 +10,6 @@ use tokio::{
 };
 use tokio_rustls::TlsAcceptor;
 
-mod earlier;
-
 type TestError = Box<dyn Error + Send + Sync>;
 const HOST: &str = "mcp-fixture.invalid";
 const TOKEN: &str = "synthetic-mcp-fixture-bearer";
@@ -154,7 +152,7 @@ where
             } else {
                 result
             };
-            let response = if media == "missing-discover" {
+            let response = if matches!(media, "missing-discover" | "old-discovery") {
                 json!({"jsonrpc": "2.0", "id": body["id"], "error":{"code":-32601,"message":"not found"}})
             } else {
                 json!({"jsonrpc": "2.0", "id": body["id"], "result": payload})
@@ -167,6 +165,7 @@ where
                     format!("event: message\ndata: {response}\n\n"),
                 ),
                 "unauthorized" => ("401 Unauthorized", "text/plain", "redacted".into()),
+                "bad-request" => ("400 Bad Request", "text/plain", "not supported".into()),
                 "redirect" => ("307 Temporary Redirect", "text/plain", String::new()),
                 "jsonp" => ("200 OK", "application/jsonp", response.to_string()),
                 "accepted" => ("202 Accepted", "application/json", response.to_string()),
@@ -345,6 +344,8 @@ async fn rejects_incomplete_discovery_and_unsupported_media() -> Result<(), Test
         ("accepted", McpDiscoveryFailure::Unavailable),
         ("partial", McpDiscoveryFailure::Unavailable),
         ("missing-discover", McpDiscoveryFailure::MissingDiscovery),
+        ("old-discovery", McpDiscoveryFailure::MissingDiscovery),
+        ("bad-request", McpDiscoveryFailure::Unavailable),
     ] {
         fixture(
             vec![("server/discover", media, Value::Null)],

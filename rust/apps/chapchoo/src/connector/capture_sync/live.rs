@@ -43,8 +43,7 @@ pub(super) async fn publish_live(
                 && native.snapshot.as_str() == target.snapshot_id
                 && native.native_session.as_str() == target.native_session_id
             {
-                // Observation is optional; an older Control or a changing
-                // owner must not starve native foreground and requests.
+                // Bound model observation so it cannot starve foreground and request reporting.
                 let report = super::super::models::observe(
                     &mut client,
                     &origin,

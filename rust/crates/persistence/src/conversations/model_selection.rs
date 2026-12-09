@@ -163,30 +163,9 @@ mod stored_permissions {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum AdvertisedOptions {
-    Models(Vec<ConversationModelChoice>),
-    WithPermissions {
-        models: Vec<ConversationModelChoice>,
-        permission_modes: Vec<ConversationPermissionMode>,
-    },
-}
-
-impl AdvertisedOptions {
-    fn split(
-        self,
-    ) -> (
-        Vec<ConversationModelChoice>,
-        Vec<ConversationPermissionMode>,
-    ) {
-        match self {
-            Self::Models(models) => (models, Vec::new()),
-            Self::WithPermissions {
-                models,
-                permission_modes,
-            } => (models, permission_modes),
-        }
-    }
+struct AdvertisedOptions {
+    models: Vec<ConversationModelChoice>,
+    permission_modes: Vec<ConversationPermissionMode>,
 }
 
 fn option_payload(
@@ -215,14 +194,10 @@ fn option_payload(
     {
         return Err(StoreError::InvalidInput);
     }
-    let json = if permission_modes.is_empty() {
-        serde_json::to_string(options)
-    } else {
-        serde_json::to_string(&AdvertisedOptions::WithPermissions {
-            models: options.to_vec(),
-            permission_modes: permission_modes.to_vec(),
-        })
-    }
+    let json = serde_json::to_string(&AdvertisedOptions {
+        models: options.to_vec(),
+        permission_modes: permission_modes.to_vec(),
+    })
     .map_err(|_| StoreError::InvalidInput)?;
     if json.len() > 48 * 1024 {
         return Err(StoreError::InvalidInput);
@@ -278,10 +253,9 @@ impl ScopeRow {
     }
 
     fn projection(self) -> Result<ConversationModelProjection, StoreError> {
-        let (options, permission_modes) = self
-            .options()?
-            .map(AdvertisedOptions::split)
-            .map_or((None, Vec::new()), |(models, modes)| (Some(models), modes));
+        let (options, permission_modes) = self.options()?.map_or((None, Vec::new()), |options| {
+            (Some(options.models), options.permission_modes)
+        });
         let choice = |id: String, label| ConversationModelChoice {
             capabilities: options
                 .as_ref()
@@ -590,7 +564,7 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             if scope.saved_request_id.is_none() {
-                // An older Connector can already hold an ungoverned handoff.
+                // Do not establish the first saved choice while a handoff is unsettled.
                 let preceding = diesel::sql_query(dialect.query(
                     "SELECT (EXISTS(SELECT 1 FROM conversation_input_delivery d JOIN conversation_inputs i ON i.id=d.operation_id
                          WHERE d.execution_id=? AND i.conversation_id=? AND d.delivery_state='POSSIBLE'
@@ -606,10 +580,10 @@ impl Store {
                     return Err(StoreError::InvalidTransition);
                 }
             }
-            let (choices, permission_modes) = scope
-                .options()?
-                .map(AdvertisedOptions::split)
-                .ok_or(StoreError::InvalidTransition)?;
+            let AdvertisedOptions {
+                models: choices,
+                permission_modes,
+            } = scope.options()?.ok_or(StoreError::InvalidTransition)?;
             if draft
                 .tuning
                 .permission_mode

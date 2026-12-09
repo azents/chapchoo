@@ -21,6 +21,11 @@ pub(super) async fn pull(
     service.admit()?;
     let credential = actor(&request)?;
     let value = request.into_inner();
+    if !value.guards_model_start {
+        return Err(Status::failed_precondition(
+            "Connector must reserve native model starts",
+        ));
+    }
     let origin = value
         .source
         .ok_or_else(|| Status::invalid_argument("Input source is required"))?;
@@ -39,7 +44,6 @@ pub(super) async fn pull(
                 target: &target,
             },
             value.offset,
-            value.guards_model_start,
         )
         .await
         .map_err(status)?;

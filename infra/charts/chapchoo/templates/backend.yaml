@@ -66,9 +66,7 @@ spec:
             {{- $fields := list }}
             {{- if $storageConfigured }}
             {{- $fields = list "CHAPCHOO_ATTACHMENT_S3_ACCESS_KEY_ID" "CHAPCHOO_ATTACHMENT_S3_SECRET_ACCESS_KEY" }}
-            {{- if eq $attachments.sessionTokenSource "optionalSecret" }}
-            {{- $fields = append $fields "CHAPCHOO_ATTACHMENT_S3_SESSION_TOKEN?" }}
-            {{- else if eq $attachments.sessionTokenSource "secret" }}
+            {{- if eq $attachments.sessionTokenSource "secret" }}
             {{- $fields = append $fields "CHAPCHOO_ATTACHMENT_S3_SESSION_TOKEN" }}
             {{- end }}
             {{- end }}
@@ -97,13 +95,12 @@ spec:
                 secretKeyRef:
                   name: {{ $attachments.existingSecret | quote }}
                   key: secret-access-key
-            {{- if ne $attachments.sessionTokenSource "admin" }}
+            {{- if eq $attachments.sessionTokenSource "secret" }}
             - name: CHAPCHOO_ATTACHMENT_S3_SESSION_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ $attachments.existingSecret | quote }}
                   key: session-token
-                  optional: {{ eq $attachments.sessionTokenSource "optionalSecret" }}
             {{- end }}
             {{- end }}
             {{- end }}

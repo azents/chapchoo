@@ -54,8 +54,8 @@ chatAttachments:
   # Supply a dedicated nonempty prefix when configuring the storage connection.
   prefix: ""
   existingSecret: ""
-  # Preserve the legacy optional key unless its ownership is explicit.
-  sessionTokenSource: optionalSecret
+  # Use `secret` when the deployment supplies a required session token.
+  sessionTokenSource: admin
 database:
   existingSecret: ""
   urlKey: postgres-url

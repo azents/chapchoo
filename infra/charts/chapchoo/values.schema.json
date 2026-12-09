@@ -223,7 +223,6 @@
         },
         "sessionTokenSource": {
           "enum": [
-            "optionalSecret",
             "secret",
             "admin"
           ]

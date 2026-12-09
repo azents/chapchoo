@@ -54,9 +54,9 @@ separate Client deployment. For local development, a loopback installation may
 publish a loopback HTTP API address.
 
 The native verification command requires a compatible descriptor, password
-login capability, and the typed anonymous rejection from the Client
-`TeamManagement.ListTeams` method. Admin's common Authentication API does not
-satisfy Client verification. Production addresses require HTTPS. Deliberate
+login capability, and typed anonymous rejections from the Client
+`TeamManagement.ListTeams` and `Conversations.ReadMessagePage` methods.
+Admin's common Authentication API does not satisfy Client verification. Production addresses require HTTPS. Deliberate
 local checks require both addresses to use loopback and the desktop launch
 environment to enable local HTTP.
 
@@ -145,15 +145,10 @@ source; supply no S3 credentials to Admin. Missing or malformed declarations
 or local private overrides make the separate Admin's Blob fields read-only.
 The projection is not an observation of other processes' live environments.
 
-`chatAttachments.sessionTokenSource` defaults to `optionalSecret`, preserving
-the legacy optional `session-token` key and stored fallback. The split Admin
-does not know the presence of that key (`?` after its declared field name) and
-cannot edit only that field. Select `secret` to require the key on consumers
-and lock the field in Admin, or `admin` to omit the override and allow the
-stored token to be entered or cleared. To recover a stale fallback when the
-Secret has no token, switch to `admin` with admission off, then clear the
-stored token in Admin and verify the next consumer operation; do not put an
-empty token in the Secret.
+`chatAttachments.sessionTokenSource` defaults to `admin`. Admin can enter or
+clear the stored token in this mode. Select `secret` to require the
+`session-token` key on consumers and lock the field in Admin. Long-lived S3
+credentials use `admin` with an empty stored token.
 
 Changing the deployment's field ownership across independent workloads is a
 coordinated deployment change, not an ordinary Admin edit. Keep new attachment

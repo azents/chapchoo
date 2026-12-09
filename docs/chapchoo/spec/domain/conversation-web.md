@@ -282,9 +282,8 @@ of the actual body, not a generic sent-action title. Their rail follows the
 current scoped Mantine primary filled color.
 
 Publication classification decodes the captured MCP input's exact
-`server: "chapchoo"` and `tool: "send"` identity, and retains `send_message`
-and `publish_text` identities in immutable records captured before replacement.
-Historical read-only recognition adds no callable alias or record rewrite.
+`server: "chapchoo"` and `tool: "send"` identity. Other tool identities remain
+visible in their original captured records.
 A matching display title,
 generic kind or body text is insufficient. The pinned adapter supplies this
 structured identity rather than a separate ACP tool name. One captured tool
@@ -610,9 +609,9 @@ selection. The options are ordered **Approve for me**, **Full Access**, then
 request fences as the model picker, but can save without a model catalog. It
 neither changes model settings nor sends a message.
 The preference applies to new turns, not work already running.
-Standalone discovers the same presets from its Codex App Server. An explicit
-choice must be advertised by that server. An unset choice uses the native
-Codex policy on this Mac.
+Both Standalone and hosted conversations use the first eligible preset in this
+order when the choice is unset. Codex reports eligibility. A saved choice must
+remain eligible before the next turn can start.
 
 ## Owner supply settings
 

@@ -37,8 +37,7 @@ The short name is not a routing key or credential. The authenticated loopback
 path and Control calls still use the full integration ID, exact settings and
 current target. The live approval path checks the actual declared server name.
 The thread configuration pins prompting for the selected external raw tool names,
-including any external `send`, while captured approvals can still be read under
-the older `chapchoo_ext_…` names. The `cx` followed by a positive decimal slot
+including any external `send`. The `cx` followed by a positive decimal slot
 is reserved for managed external MCP in the Chapchoo Codex profile; other Codex
 configuration must use different server names. Ordinary lower-priority
 tool-specific settings do not override the managed prompt policy.
@@ -128,6 +127,13 @@ Received RPC opening rejections carry the canonical Rejection name in
 The relay preserves that explicit protocol/admission outcome. An unmarked,
 unknown or duplicate marker, transport loss or post-submission stream error
 remains uncertain; a gRPC status code alone never establishes nonexecution.
+
+## External MCP protocol
+
+Control uses stateless Streamable HTTP with MCP `2026-07-28` and
+`server/discover` to discover external tools. The endpoint must advertise that
+version and the tools capability before Control lists the catalogue or invokes a
+tool. Unsupported versions or missing discovery surface as connection failures.
 
 ## Local HTTP capability and protocol
 
