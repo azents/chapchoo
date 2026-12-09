@@ -268,9 +268,13 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       .poll(() => delivered.get("first")?.text)
       .toBe("First account only");
 
-    await rail
-      .getByRole("button", { name: "Fixture Server · second@example.invalid" })
-      .click();
+    await sidebarToggle.click();
+    const secondAccount = rail.getByRole("button", {
+      name: "Fixture Server · second@example.invalid",
+    });
+    await secondAccount.click();
+    await expect(secondAccount).toHaveAttribute("aria-current", "true");
+    await page.getByRole("button", { name: "Show sidebar" }).click();
     await page
       .getByRole("navigation", { name: "Agents on Fixture Server" })
       .getByRole("button", { name: "Remote second" })

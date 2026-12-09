@@ -344,7 +344,6 @@ function AppView({
 }: AppViewProps): ReactElement {
   const agents = startup.kind === "ready" ? startup.agents : null;
   const active = client.active;
-  const hasServerRail = client.connections.length > 0;
   const chatOpen = selected !== undefined;
   const Content = chatOpen ? "div" : "main";
   const choosingWorkspace = Boolean(active && !active.workspaceId);
@@ -367,25 +366,19 @@ function AppView({
     <>
       <FontFaces basePath="" />
       <AppMantineProvider defaultColorScheme="auto">
-        <div
-          className={classes.shell}
-          data-sidebar-open={sidebarOpen}
-          data-server-rail={hasServerRail}
-        >
+        <div className={classes.shell} data-sidebar-open={sidebarOpen}>
           <DesktopWindowToolbar
             sidebarOpen={sidebarOpen}
             title={title}
             toggleSidebar={toggleSidebar}
           />
-          {hasServerRail && (
-            <div className={classes.serverRail}>
-              <ServerRail
-                connections={client.connections}
-                active={active?.key ?? null}
-                onSelect={selectConnection}
-              />
-            </div>
-          )}
+          <div className={classes.serverRail}>
+            <ServerRail
+              connections={client.connections}
+              active={active?.key ?? null}
+              onSelect={selectConnection}
+            />
+          </div>
           <aside
             id="desktop-sidebar"
             className={classes.sidebar}

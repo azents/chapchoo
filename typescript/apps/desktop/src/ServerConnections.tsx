@@ -562,8 +562,7 @@ export function ServerRail({
   connections: ServerConnection[];
   active: AccountKey | null;
   onSelect: (key: AccountKey | null) => void;
-}): ReactElement | null {
-  if (connections.length === 0) return null;
+}): ReactElement {
   return (
     <nav className={classes.rail} aria-label="Server accounts">
       <Tooltip label="This Mac" position="right">

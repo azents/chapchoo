@@ -12,7 +12,7 @@
   --desktop-control-center: 22px;
   --desktop-toggle-size: 28px;
   --desktop-content-inset: var(--mantine-spacing-xl);
-  --desktop-server-rail-width: 0px;
+  --desktop-server-rail-width: 56px;
   display: grid;
   grid-template-columns: var(--desktop-server-rail-width) var(--desktop-sidebar-width) minmax(0, 1fr);
   grid-template-rows: var(--desktop-header-height) minmax(0, 1fr);
@@ -23,10 +23,6 @@
 
 .shell[data-sidebar-open="false"] {
   grid-template-columns: var(--desktop-server-rail-width) 0px minmax(0, 1fr);
-}
-
-.shell[data-server-rail="true"] {
-  --desktop-server-rail-width: 56px;
 }
 
 .serverRail {

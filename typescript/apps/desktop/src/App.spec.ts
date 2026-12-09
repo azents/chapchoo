@@ -560,6 +560,9 @@ test("keeps the sidebar and content below the native window controls", async ({
   const navigation = page.getByRole("navigation", {
     name: "Agents on this Mac",
   });
+  const serverRail = page.getByRole("navigation", { name: "Server accounts" });
+  const thisMac = serverRail.getByRole("button", { name: "This Mac" });
+  await expect(thisMac).toHaveAttribute("aria-current", "true");
   const allAgents = navigation.getByRole("button", { name: "All Agents" });
   const firstAgent = navigation.getByRole("button", { name: first.name });
   await firstAgent.hover();
@@ -604,7 +607,7 @@ test("keeps the sidebar and content below the native window controls", async ({
     });
     expect(layout.dragStart).toBeGreaterThanOrEqual(88);
     expect(layout.dragBottom).toBeGreaterThanOrEqual(40);
-    expect(layout.sidebarLeft).toBe(0);
+    expect(layout.sidebarLeft).toBe(56);
     expect(layout.sidebarTop).toBe(0);
     expect(layout.navigationTop).toBeGreaterThanOrEqual(layout.dragBottom);
     expect(layout.contentTop).toBe(0);
@@ -636,7 +639,8 @@ test("keeps the sidebar and content below the native window controls", async ({
           .locator("main")
           .evaluate((main) => main.getBoundingClientRect().left),
       )
-      .toBe(0);
+      .toBe(56);
+    await expect(thisMac).toBeVisible();
     const toggleBounds = await showSidebar.boundingBox();
     const closedTitleBounds = await title.boundingBox();
     if (!closedTitleBounds || !toggleBounds) {
