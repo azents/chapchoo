@@ -561,6 +561,9 @@ test("keeps the sidebar and content below the native window controls", async ({
     name: "Agents on this Mac",
   });
   const serverRail = page.getByRole("navigation", { name: "Server accounts" });
+  const railEdge = await serverRail.evaluate(
+    (element) => element.getBoundingClientRect().right,
+  );
   const thisMac = serverRail.getByRole("button", { name: "This Mac" });
   await expect(thisMac).toHaveAttribute("aria-current", "true");
   const allAgents = navigation.getByRole("button", { name: "All Agents" });
@@ -604,7 +607,7 @@ test("keeps the sidebar and content below the native window controls", async ({
     });
     expect(layout.dragStart).toBeGreaterThanOrEqual(88);
     expect(layout.dragBottom).toBeGreaterThanOrEqual(40);
-    expect(layout.sidebarLeft).toBe(60);
+    expect(layout.sidebarLeft).toBe(railEdge);
     expect(layout.sidebarTop).toBe(0);
     expect(layout.navigationTop).toBeGreaterThanOrEqual(layout.dragBottom);
     expect(layout.contentTop).toBe(0);
@@ -646,7 +649,7 @@ test("keeps the sidebar and content below the native window controls", async ({
           .locator("main")
           .evaluate((main) => main.getBoundingClientRect().left),
       )
-      .toBe(60);
+      .toBe(railEdge);
     await expect(thisMac).toBeVisible();
     await expect
       .poll(() =>

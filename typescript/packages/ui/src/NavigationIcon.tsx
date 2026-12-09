@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 export interface NavigationIconProps {
   name:
     | "personal"
+    | "monitor"
     | "profile"
     | "team"
     | "admin"
@@ -51,6 +52,11 @@ export function NavigationIcon({
     >
       {name === "personal" ? (
         <path d="m3 11 9-8 9 8M5 10v11h14V10M9 21v-7h6v7" />
+      ) : name === "monitor" ? (
+        <>
+          <rect x="3" y="4" width="18" height="13" rx="2" />
+          <path d="M8 21h8M12 17v4" />
+        </>
       ) : name === "profile" ? (
         <>
           <circle cx="12" cy="8" r="3.5" />

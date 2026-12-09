@@ -577,7 +577,7 @@ export function ServerRail({
           onClick={() => onSelect(null)}
         >
           <span className={classes.railIcon} aria-hidden="true">
-            <NavigationIcon name="personal" size="sm" />
+            <NavigationIcon name="monitor" />
           </span>
           <span className={classes.railLabel}>This Mac</span>
         </UnstyledButton>
@@ -610,7 +610,7 @@ export function ServerRail({
                 onClick={() => onSelect(key)}
               >
                 <span
-                  className={classes.railIcon}
+                  className={classes.railAvatar}
                   aria-hidden="true"
                   data-expired={expired}
                 >
@@ -630,8 +630,8 @@ export function ServerRail({
             aria-haspopup="dialog"
             onClick={onAdd}
           >
-            <span className={classes.railIcon} data-add aria-hidden="true">
-              <NavigationIcon name="add" size="sm" />
+            <span className={classes.railIcon}>
+              <NavigationIcon name="add" />
             </span>
           </UnstyledButton>
         </Tooltip>

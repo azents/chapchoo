@@ -14,7 +14,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--mantine-spacing-xs);
-  padding: 6px 5px var(--mantine-spacing-md);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-sm) var(--mantine-spacing-md);
 }
 
 .railItem {
@@ -23,31 +23,33 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  min-height: 45px;
-  padding-block: 3px;
+  gap: var(--mantine-spacing-xs);
+  min-height: calc(2.75rem * var(--mantine-scale));
+  padding-block: var(--mantine-spacing-xs);
   color: var(--chapchoo-color-secondary);
   border-radius: var(--mantine-radius-md);
 }
 
-.railIcon {
-  position: relative;
+.railIcon,
+.railAvatar {
   display: grid;
+  flex: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--chapchoo-color-border);
-  border-radius: 50%;
+  width: calc(1.75rem * var(--mantine-scale));
+  height: calc(1.75rem * var(--mantine-scale));
+}
+
+.railAvatar {
+  position: relative;
+  border-radius: var(--mantine-radius-sm);
   background: var(--chapchoo-color-surface);
-  font-size: 11px;
-  font-weight: 650;
+  color: var(--chapchoo-color-ink);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 600;
+  line-height: 1;
 }
 
-.railItem[aria-current="true"] .railIcon {
-  border-color: var(--chapchoo-color-border-strong);
-}
-
-.railIcon[data-expired="true"]::after {
+.railAvatar[data-expired="true"]::after {
   position: absolute;
   inset-block-start: -1px;
   inset-inline-end: -1px;
@@ -59,17 +61,14 @@
   content: "";
 }
 
-.railIcon[data-add] {
-  background: transparent;
-}
-
 .railLabel {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
-  line-height: 12px;
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 500;
+  line-height: 1.5;
 }
 
 .railDivider {
