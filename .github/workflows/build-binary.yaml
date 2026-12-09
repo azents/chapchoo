@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           # Include tracked paths, modes, and blobs. The desktop crate owns its
           # own workspace and does not contribute to the Linux server binary.
-          fingerprint="$(git ls-files --stage -z -- \
+          fingerprint="$(git -c safe.directory="$(pwd -P)" ls-files --stage -z -- \
             .cargo rust-toolchain rust-toolchain.toml rust proto .github/workflows/build-binary.yaml \
             ':(exclude)rust/apps/desktop' | sha256sum | cut -d' ' -f1)"
           printf 'key=linux-binary-%s-%s\n' "$ARCHITECTURE" "$fingerprint" >> "$GITHUB_OUTPUT"
