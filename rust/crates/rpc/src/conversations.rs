@@ -221,6 +221,8 @@ fn stop_receipt(value: ConversationStopReceipt) -> wire::StopReceipt {
 }
 #[tonic::async_trait]
 impl Conversations for ConversationServices {
+    type ReadMessagePageStream = messages::MessagePageStream;
+
     async fn system_prompt(
         &self,
         request: Request<wire::OwnerConversationRequest>,
@@ -242,6 +244,12 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerMessagesRequest>,
     ) -> Result<Response<wire::MessageRegion>, Status> {
         messages::list(self, request).await
+    }
+    async fn read_message_page(
+        &self,
+        request: Request<wire::OwnerMessagesRequest>,
+    ) -> Result<Response<Self::ReadMessagePageStream>, Status> {
+        messages::page(self, request).await
     }
     async fn read_message(
         &self,

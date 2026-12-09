@@ -1,7 +1,17 @@
 "use client";
+import {
+  AgentEnvironmentChoices,
+  AgentSetupHeader,
+} from "@chapchoo/chat/components/AgentSetup";
+import {
+  ProfileImageChoices,
+  ProfilePaletteChoices,
+} from "@chapchoo/chat/components/ProfileChoices";
+import classes from "@chapchoo/chat/components/ProfilePresentation.module.css";
+import { ProfilePreview } from "@chapchoo/chat/components/ProfilePreview";
+import { profileStyle } from "@chapchoo/chat/profilePalette";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { ApplicationShell } from "@chapchoo/ui/ApplicationShell";
-import { InteractiveSurface } from "@chapchoo/ui/InteractiveSurface";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { PageFailure } from "@chapchoo/ui/PageFailure";
 import { ProviderIcon } from "@chapchoo/ui/ProviderIcon";
@@ -14,16 +24,10 @@ import {
   Group,
   Loader,
   Stack,
-  Stepper,
   Text,
   TextInput,
-  Title,
 } from "@mantine/core";
 import { ConnectionPanel } from "@/shared/authentications/ConnectionPanel";
-import { profileStyle } from "../profilePalette";
-import { ProfileImageChoices, ProfilePaletteChoices } from "./ProfileChoices";
-import classes from "./ProfilePresentation.module.css";
-import { ProfilePreview } from "./ProfilePreview";
 import type { AgentCreationProps } from "../creationTypes";
 import type { ReactElement } from "react";
 
@@ -76,41 +80,30 @@ export function AgentCreation(props: AgentCreationProps): ReactElement {
       ].join(" ")}
       header={
         <AgentTheme palette={props.paletteKey}>
-          <Box
-            className={[
-              classes.creationHeader,
-              step === 1 ? classes.authenticationHeader : "",
-            ].join(" ")}
-          >
-            <Anchor href={listHref} size="sm" c="dimmed">
-              <NavigationIcon name="back" size="sm" />
-              {c.back}
-            </Anchor>
-            <Stepper
-              active={step}
-              size="xs"
-              mt="xl"
-              mb="xl"
-              allowNextStepsSelect={false}
-            >
-              <Stepper.Step label={a.environment} />
-              <Stepper.Step label={a.authentication} />
-              <Stepper.Step label={a.profile} />
-            </Stepper>
-            <Title order={1} className={classes.creationTitle}>
-              {step === 0
+          <AgentSetupHeader
+            back={
+              <Anchor href={listHref} size="sm" c="dimmed">
+                <NavigationIcon name="back" size="sm" />
+                {c.back}
+              </Anchor>
+            }
+            steps={[a.environment, a.authentication, a.profile]}
+            step={step}
+            title={
+              step === 0
                 ? a.environmentTitle
                 : step === 1
                   ? a.authenticationTitle
-                  : p.creationTitle}
-            </Title>
-            <Text c="dimmed" mt="sm">
-              {step === 0
+                  : p.creationTitle
+            }
+            hint={
+              step === 0
                 ? a.environmentHint
                 : step === 1
                   ? a.authenticationHint
-                  : p.chooseProfile}
-            </Text>
+                  : p.chooseProfile
+            }
+          >
             {step === 1 ? (
               <Group gap="sm" mt="xl">
                 {selectedProvider ? (
@@ -125,7 +118,7 @@ export function AgentCreation(props: AgentCreationProps): ReactElement {
                 </Text>
               </Group>
             ) : null}
-          </Box>
+          </AgentSetupHeader>
         </AgentTheme>
       }
       identityLabel={props.initial.identity}
@@ -164,40 +157,13 @@ export function AgentCreation(props: AgentCreationProps): ReactElement {
                 <Text>{a.cloud}</Text>
               </Group>
               {props.providers.type === "loaded" ? (
-                <Box
-                  role="radiogroup"
-                  aria-label={c.provider}
-                  className={classes.environmentCards}
-                >
-                  {props.providers.items.map((item) => (
-                    <InteractiveSurface
-                      key={item.id}
-                      role="radio"
-                      aria-label={item.name}
-                      aria-checked={props.providerId === item.id}
-                      disabled={
-                        locked ||
-                        props.providers.type !== "loaded" ||
-                        props.providers.stale
-                      }
-                      className={classes.environmentCard}
-                      data-selected={props.providerId === item.id || void 0}
-                      onClick={() => props.onProvider(item.id)}
-                    >
-                      <Box className={classes.environmentMark}>
-                        <ProviderIcon kind={item.kind} size={24} />
-                      </Box>
-                      <Stack component="span" gap="xs">
-                        <Text component="span" fw={600}>
-                          {item.kind === "kubernetes" ? "Kubernetes" : "Docker"}
-                        </Text>
-                        <Text component="span" size="sm" c="dimmed">
-                          {item.name}
-                        </Text>
-                      </Stack>
-                    </InteractiveSurface>
-                  ))}
-                </Box>
+                <AgentEnvironmentChoices
+                  label={c.provider}
+                  items={props.providers.items}
+                  selected={props.providerId}
+                  disabled={locked || props.providers.stale}
+                  onSelect={props.onProvider}
+                />
               ) : null}
               {props.providers.type === "loading" ? <Loader size="sm" /> : null}
               {props.providers.type === "loaded" &&

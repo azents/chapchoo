@@ -7,8 +7,10 @@ export interface Agent {
   id: string;
   name: string;
   handle: string;
+  imageId: string;
   imageAssetKey: string;
   paletteKey: AgentPaletteKey;
+  authenticationName?: string | null;
 }
 
 export interface Profile {
@@ -20,12 +22,15 @@ export interface Profile {
 export interface Environment {
   id: string;
   name: string;
+  kind: "docker" | "kubernetes";
 }
 
 export interface Connection {
   id: string;
   name: string;
   kind: "chat_gpt" | "openai_api_key";
+  createdAt?: number;
+  email?: string | null;
 }
 
 export interface AgentDraft {
@@ -36,8 +41,9 @@ export interface AgentDraft {
   paletteKey: AgentPaletteKey;
   authenticationId: string;
   environmentId?: string;
-  imageAssetKey?: string;
 }
+
+export type ProfileDraft = Pick<Agent, "name" | "imageId" | "paletteKey">;
 
 export interface DeviceProgress {
   attemptId: string;
@@ -78,6 +84,10 @@ export const desktop = {
   agents: (): Promise<Agent[]> => catalogue("desktop_agents"),
   connections: (): Promise<Connection[]> => catalogue("desktop_connections"),
   profiles: (): Promise<Profile[]> => catalogue("desktop_profiles"),
+  updateProfile: (agent: Agent, draft: ProfileDraft): Promise<Agent> =>
+    invoke("desktop_update_agent_profile", { agentId: agent.id, draft }),
+  checkHandle: (candidate: string): Promise<boolean> =>
+    invoke("desktop_check_agent_handle", { candidate }),
   registerKey: (
     requestId: string,
     name: string,
@@ -114,6 +124,8 @@ export type AgentOperations = Pick<
   | "agents"
   | "connections"
   | "profiles"
+  | "updateProfile"
+  | "checkHandle"
   | "registerKey"
   | "startDevice"
   | "pollDevice"

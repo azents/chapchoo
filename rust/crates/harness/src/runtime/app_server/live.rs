@@ -148,21 +148,15 @@ impl Connection {
         }
         let (catalogue, permission_modes) = tokio::join!(
             tokio::time::timeout(Duration::from_secs(5), model_catalog(&self.client)),
-            async {
-                match self.permissions {
-                    PermissionAuthority::Hosted => tokio::time::timeout(
-                        Duration::from_secs(5),
-                        permissions::discover(&self.client, cwd, id.as_str()),
-                    )
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or_default(),
-                    #[cfg(target_os = "macos")]
-                    PermissionAuthority::Native => Vec::new(),
-                }
-            },
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                permissions::discover(&self.client, cwd, id.as_str()),
+            ),
         );
+        let permission_modes = permission_modes
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
         let options = catalogue
             .ok()
             .and_then(Result::ok)
@@ -419,27 +413,21 @@ impl LiveThread {
             return Err(Error::NotAdmitted);
         }
         let permission_modes = &self.options.permission_modes;
-        let permissions = match self.connection.permissions {
-            PermissionAuthority::Hosted => {
-                let permissions = match tuning.permission_mode {
-                    Some(mode) if permission_modes.contains(&mode) => Some(mode.into()),
-                    Some(_) => return Err(Error::NotAdmitted),
-                    None => {
-                        ConversationPermissionMode::default_from(permission_modes).map(Into::into)
+        let permissions = match tuning.permission_mode {
+            Some(mode) if permission_modes.contains(&mode) => Some(mode.into()),
+            Some(_) => return Err(Error::NotAdmitted),
+            None => match self.connection.permissions {
+                PermissionAuthority::Hosted => {
+                    let permissions =
+                        ConversationPermissionMode::default_from(permission_modes).map(Into::into);
+                    if permissions.is_none() && self.full_access_at_open {
+                        return Err(Error::NotAdmitted);
                     }
-                };
-                if permissions.is_none() && self.full_access_at_open {
-                    return Err(Error::NotAdmitted);
+                    permissions
                 }
-                permissions
-            }
-            #[cfg(target_os = "macos")]
-            PermissionAuthority::Native => {
-                if tuning.permission_mode.is_some() {
-                    return Err(Error::NotAdmitted);
-                }
-                None
-            }
+                #[cfg(target_os = "macos")]
+                PermissionAuthority::Native => None,
+            },
         };
         let root = self
             .connection

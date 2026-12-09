@@ -157,6 +157,7 @@ struct Message {
     source_input_request_id: Option<String>,
     original_accepted_at: Option<Decimal>,
     total_bytes: Decimal,
+    text: Option<String>,
     attachments: Vec<Attachment>,
 }
 
@@ -175,6 +176,7 @@ impl From<ConversationMessageMetadata> for Message {
             source_input_request_id: receipt.source_input_request_id,
             original_accepted_at: receipt.original_accepted_at.map(Decimal),
             total_bytes: Decimal(value.bytes),
+            text: None,
             attachments: value
                 .attachments
                 .into_iter()
@@ -195,12 +197,24 @@ pub(super) async fn chat_messages(
     scope: MessageScope,
     window: MessageWindow,
 ) -> DesktopResult<MessagePage> {
+    let time = now()?;
+    let scope = scope.read();
     let page = host
         .conversation
-        .messages(&host.owner, &scope.read(), window.into(), 25, now()?)
+        .messages(&host.owner, &scope, window.into(), 25, time)
         .await?;
+    let bodies = host
+        .conversation
+        .message_page_bodies(&host.owner, &scope, &page, time)
+        .await?;
+    let mut messages: Vec<_> = page.messages.into_iter().map(Message::from).collect();
+    if let Some(bodies) = bodies {
+        for (message, text) in messages.iter_mut().zip(bodies) {
+            message.text = Some(text);
+        }
+    }
     Ok(MessagePage {
-        messages: page.messages.into_iter().map(Message::from).collect(),
+        messages,
         through: Decimal(page.through),
     })
 }

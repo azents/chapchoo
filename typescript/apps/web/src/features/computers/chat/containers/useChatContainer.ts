@@ -157,7 +157,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     product.access === "authorized",
     "activity",
     stop ?? void 0,
-    false,
+    props.initialActivityPending,
     effectAvailable && computer.intent === "running",
     props.initialReadErrors?.activity,
   );

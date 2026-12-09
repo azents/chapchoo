@@ -15,7 +15,6 @@ import {
   chatProgressStatus,
   requestErrorLabel,
 } from "@chapchoo/chat/copy";
-import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { ConfirmationDialog } from "@chapchoo/ui/ConfirmationDialog";
 import { computerAttachmentPower } from "@chapchoo/web-core/computer-observation";
 import { computerCopy } from "@chapchoo/web-core/computer-messages";
@@ -24,7 +23,7 @@ import {
   initialQuestionDraft,
   reviewQuestionAnswer,
 } from "@chapchoo/web-core/conversation-form";
-import { Alert, Box, Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { Alert, Button } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { desktopError } from "./desktop";
 import { remoteChat } from "./clientChat";
@@ -79,6 +78,7 @@ interface DesktopChatProps {
   onSource: (source: CodexSource) => void;
   pending: PendingChatSend | undefined;
   updateSend: UpdateChatSend;
+  onDetails: () => void;
   scope?: ClientScope;
 }
 
@@ -188,6 +188,7 @@ export function DesktopChat({
   onSource,
   pending,
   updateSend,
+  onDetails,
   scope,
 }: DesktopChatProps): ReactElement {
   const operations = useMemo<ChatOperations>(
@@ -210,7 +211,6 @@ export function DesktopChat({
     renderedAt: Date.now(),
   }));
   const [opened, setOpened] = useState(false);
-  const [details, setDetails] = useState(false);
   const [computerDetails, setComputerDetails] = useState(false);
   const remote = useRemoteComputer(scope);
   const computer = remote.computer;
@@ -244,7 +244,7 @@ export function DesktopChat({
   const inputActionBusy = useRef(false);
   const answerBusy = useRef(new Set<string>());
   const stopAttempts = useRef(new Set<string>());
-  const { focus, captureNestedOpener } = useChatFocus(details);
+  const { focus, captureNestedOpener } = useChatFocus();
   const reader = useConversationReader(
     readRegion,
     initial,
@@ -886,8 +886,7 @@ export function DesktopChat({
       : undefined;
   const openDetails = (event: MouseEvent<HTMLAnchorElement>): void => {
     event.preventDefault();
-    captureNestedOpener();
-    setDetails(true);
+    onDetails();
   };
   function openExternal(event: MouseEvent<HTMLDivElement>): void {
     if (event.defaultPrevented || !(event.target instanceof Element)) return;
@@ -1136,24 +1135,8 @@ export function DesktopChat({
         onStop={() => void stopWork()}
         floating={floating}
         focus={focus}
-        nestedActivityOpen={details || computerDetails || confirmation !== null}
+        nestedActivityOpen={computerDetails || confirmation !== null}
       />
-      <Modal
-        opened={details}
-        title={agent.name}
-        onClose={() => setDetails(false)}
-        onExitTransitionEnd={focus.nestedClosed}
-        centered
-      >
-        <Stack>
-          <Group>
-            <Box w={68} h={68}>
-              <CharacterArtwork assetKey={agent.imageAssetKey} />
-            </Box>
-            <Text>@{agent.handle}</Text>
-          </Group>
-        </Stack>
-      </Modal>
     </div>
   );
 }

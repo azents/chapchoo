@@ -168,6 +168,8 @@ pub mod conversations {
         MessageMetadata,
         MessageAttachment,
         MessageRegion,
+        MessagePageFrame,
+        message_page_frame::Part,
         OwnerMessageRead,
         OwnerConversation,
         ObservedNative,

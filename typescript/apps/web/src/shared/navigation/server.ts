@@ -9,6 +9,16 @@ import { getBackend } from "@/shared/server/backend";
 import { readPageScope } from "@/shared/server/identity";
 import type { InitialNavigation } from "./types";
 
+export const readAccessibleTeams = cache(
+  async (): Promise<ReturnType<typeof teams>> => {
+    const scope = await readPageScope();
+    const backend = getBackend(getConfig());
+    return scope.read(async (token) =>
+      teams(await call(backend.teams.listTeams.bind(backend.teams), {}, token)),
+    );
+  },
+);
+
 export const readNavigation = cache(async (): Promise<InitialNavigation> => {
   const scope = await readPageScope();
   const identity = await scope.identity();
@@ -16,11 +26,11 @@ export const readNavigation = cache(async (): Promise<InitialNavigation> => {
     return { type: "guest" };
   }
   try {
-    const backend = getBackend(getConfig());
-    const contexts = await scope.read(async (token) =>
-      teams(await call(backend.teams.listTeams.bind(backend.teams), {}, token)),
-    );
-    const preference = (await cookies()).get(workspaceCookie)?.value;
+    const [contexts, store] = await Promise.all([
+      readAccessibleTeams(),
+      cookies(),
+    ]);
+    const preference = store.get(workspaceCookie)?.value;
     return {
       type: "ready",
       userId: identity.id,

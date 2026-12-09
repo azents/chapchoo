@@ -42,6 +42,35 @@ pub(super) async fn exercise(
     );
     assert_eq!(message.total_bytes, i64::try_from(expected_text.len())?);
     assert!(message.receipt_order > 0 && message.receipt_order <= region.through);
+    let mut stream = client
+        .read_message_page(authenticated(request.clone(), context.user_key)?)
+        .await?
+        .into_inner();
+    let Some(c::message_page_frame::Part::Region(streamed_region)) =
+        stream.message().await?.and_then(|frame| frame.part)
+    else {
+        return Err("Missing streamed receipt region".into());
+    };
+    assert_eq!(streamed_region, region);
+    for metadata in &streamed_region.messages {
+        let mut body = Vec::new();
+        while i64::try_from(body.len())? < metadata.total_bytes {
+            let Some(c::message_page_frame::Part::Body(chunk)) =
+                stream.message().await?.and_then(|frame| frame.part)
+            else {
+                return Err("Incomplete streamed message".into());
+            };
+            assert_eq!(chunk.offset, u32::try_from(body.len())?);
+            assert_eq!(chunk.total_bytes, metadata.total_bytes);
+            assert!(!chunk.content.is_empty() && chunk.content.len() <= 32768);
+            body.extend(chunk.content);
+        }
+        assert_eq!(i64::try_from(body.len())?, metadata.total_bytes);
+        if metadata.id == message.id {
+            assert_eq!(String::from_utf8(body)?, expected_text);
+        }
+    }
+    assert!(stream.message().await?.is_none());
     let read = c::OwnerMessageRead {
         scope: Some(scope),
         message_id: message.id.clone(),

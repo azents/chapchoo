@@ -1,6 +1,6 @@
 import { CodexLaunchFailure } from "@chapchoo/rpc-client/conversations";
 import { conversationHeader } from "./conversation.js";
-import { call } from "./rpc.js";
+import { call, readMessagePage } from "./rpc.js";
 import type * as Wire from "@chapchoo/rpc-client/conversations";
 import type { ConversationApi } from "./conversation.js";
 import type { ConversationMessageApi } from "./conversation-messages.js";
@@ -88,5 +88,7 @@ export function conversationMessageApi(
     current: (value) => call(client.current.bind(client), value, token),
     messages: (value) => call(client.messages.bind(client), value, token),
     readMessage: (value) => call(client.readMessage.bind(client), value, token),
+    readMessagePage: (value, receive) =>
+      readMessagePage(client, value, token, receive),
   };
 }

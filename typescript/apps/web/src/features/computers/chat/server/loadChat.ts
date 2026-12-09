@@ -1,8 +1,6 @@
 import "server-only";
-import { readConversationActivity } from "@chapchoo/web-core/conversation";
 import { readConversationMessages } from "@chapchoo/web-core/conversation-messages";
 import {
-  conversationApi,
   conversationMessageApi,
   readConversationInputTarget,
 } from "@chapchoo/web-core/conversation-rpc";
@@ -24,22 +22,10 @@ export async function loadChat(
   const scope = await readPageScope();
   const backend = getBackend(getConfig());
   const agentId = initial.agent.id;
-  const [activity, messages] = await Promise.all([
-    scope
-      .read((token) =>
-        readConversationActivity(
-          conversationApi(backend.conversations, token),
-          {
-            agentId,
-          },
-        ),
-      )
-      .catch((error: unknown) => {
-        if (!isRecoverablePageReadFailure(error)) {
-          throw error;
-        }
-        return null;
-      }),
+  const [region, messages] = await Promise.all([
+    scope.read((token) =>
+      readConversationInputTarget(backend.conversations, token, agentId),
+    ),
     scope
       .read((token) =>
         readConversationMessages(
@@ -54,13 +40,6 @@ export async function loadChat(
         return null;
       }),
   ]);
-  // An unavailable activity read is not evidence that there is no conversation.
-  // Keep the admission target authoritative even before either read recovers.
-  const region =
-    activity ??
-    (await scope.read((token) =>
-      readConversationInputTarget(backend.conversations, token, agentId),
-    ));
   return {
     initial,
     initialConversation: region,
@@ -72,6 +51,7 @@ export async function loadChat(
       through: 0n,
       renderedAt: region.renderedAt,
     },
-    initialReadErrors: { activity: !activity, messages: !messages },
+    initialActivityPending: true,
+    initialReadErrors: { activity: false, messages: !messages },
   };
 }

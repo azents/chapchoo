@@ -9,6 +9,18 @@ use chapchoo_persistence::{
 };
 
 impl ConversationService {
+    pub async fn message_page_bodies<'a>(
+        &self,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
+        scope: &ConversationMessageScope<'_>,
+        page: &ConversationMessageRegion,
+        now: i64,
+    ) -> Result<Option<Vec<String>>, ServiceError> {
+        Ok(self
+            .store
+            .conversation_message_bodies(actor, scope, &page.messages, now)
+            .await?)
+    }
     pub async fn check_tool_scope(
         &self,
         source: &ConnectorSource<'_>,

@@ -325,6 +325,11 @@ export interface MessageRegion {
   through: bigint;
 }
 
+export interface MessagePageFrame {
+  region?: MessageRegion | undefined;
+  body?: FieldChunk | undefined;
+}
+
 export interface OwnerMessageRead {
   scope: MessageScope | undefined;
   messageId: string;
@@ -3211,6 +3216,77 @@ export const MessageRegion: MessageFns<MessageRegion> = {
     const message = createBaseMessageRegion();
     message.messages = object.messages?.map((e) => MessageMetadata.fromPartial(e)) || [];
     message.through = (object.through !== undefined && object.through !== null) ? BigInt(object.through) : 0n;
+    return message;
+  },
+};
+
+function createBaseMessagePageFrame(): MessagePageFrame {
+  return { region: undefined, body: undefined };
+}
+
+export const MessagePageFrame: MessageFns<MessagePageFrame> = {
+  encode(message: MessagePageFrame, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.region !== undefined) {
+      MessageRegion.encode(message.region, writer.uint32(10).fork()).join();
+    }
+    if (message.body !== undefined) {
+      FieldChunk.encode(message.body, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MessagePageFrame {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMessagePageFrame();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.region = MessageRegion.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.body = FieldChunk.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MessagePageFrame>, I>>(base?: I): MessagePageFrame {
+    return MessagePageFrame.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MessagePageFrame>, I>>(object: I): MessagePageFrame {
+    const message = createBaseMessagePageFrame();
+    message.region = (object.region !== undefined && object.region !== null)
+      ? MessageRegion.fromPartial(object.region)
+      : undefined;
+    message.body = (object.body !== undefined && object.body !== null)
+      ? FieldChunk.fromPartial(object.body)
+      : undefined;
     return message;
   },
 };

@@ -46,6 +46,44 @@ function fixture(items, through, text = new Map()) {
 }
 const latest = { agentId: "agent", window: { type: "latest" } };
 
+test("reads a full message page in one stream without per-message RPCs", async () => {
+  const bodies = Array.from({ length: 25 }, (_, index) =>
+    index === 12 ? `${"x".repeat(32767)}🙂\n끝  ` : `Message ${index}`,
+  );
+  const messages = bodies.map((text, index) =>
+    metadata(`message-${index}`, BigInt(index + 1), text),
+  );
+  const { api } = fixture(messages, 25n);
+  let pageReads = 0;
+  api.messages = api.readMessage = async () => {
+    throw new Error("Unexpected individual RPC");
+  };
+  api.readMessagePage = async (request, receive) => {
+    pageReads += 1;
+    assert.equal(request.scope.conversationId, "conversation");
+    receive({ region: { messages, through: 25n } });
+    for (const text of bodies) {
+      const body = Buffer.from(text);
+      for (let offset = 0; offset < body.length; offset += 32768) {
+        receive({
+          body: {
+            offset,
+            totalBytes: BigInt(body.length),
+            content: body.subarray(offset, offset + 32768),
+          },
+        });
+      }
+    }
+    return true;
+  };
+  const result = await readConversationMessages(api, latest);
+  assert.deepEqual(
+    result.messages.map(({ text }) => text),
+    bodies,
+  );
+  assert.equal(pageReads, 1);
+});
+
 test("message reads preserve exact UTF-8 across byte chunks and source replacement", async () => {
   const body = `${"x".repeat(32767)}🙂\n끝  `;
   const { api, current } = fixture(

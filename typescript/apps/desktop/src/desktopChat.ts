@@ -143,12 +143,13 @@ function messageWindow(
 
 type NativeMessage = Omit<
   MessageProjection,
-  "order" | "receivedAt" | "originalAcceptedAt" | "totalBytes"
+  "order" | "receivedAt" | "originalAcceptedAt" | "totalBytes" | "text"
 > & {
   order: string;
   receivedAt: string;
   originalAcceptedAt: string | null;
   totalBytes: string;
+  text?: string | null;
 };
 
 const messageReader: MessageProjectionReader = {
@@ -173,6 +174,7 @@ const messageReader: MessageProjectionReader = {
             ? undefined
             : conversationReadInteger.parse(message.originalAcceptedAt),
         totalBytes: conversationReadInteger.parse(message.totalBytes),
+        text: message.text ?? undefined,
       })),
     };
   },
@@ -578,7 +580,7 @@ export const desktopChat = {
   },
 };
 
-const filePieceBytes = 32 * 1024;
+export const attachmentIpcBytes = 256 * 1024;
 
 export const desktopChatFiles = {
   upload: async (
@@ -601,7 +603,7 @@ export const desktopChatFiles = {
     try {
       for (let offset = 0; offset < file.size;) {
         const bytes = await file
-          .slice(offset, offset + filePieceBytes)
+          .slice(offset, offset + attachmentIpcBytes)
           .arrayBuffer();
         const next = await invoke<number>("chat_upload_piece", {
           transferId,

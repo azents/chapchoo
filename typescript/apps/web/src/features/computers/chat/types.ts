@@ -19,6 +19,7 @@ export type {
 export type ChatInput = AgentsInput & {
   initialConversation: ConversationRegion;
   initialMessages: ConversationMessageRegion;
+  initialActivityPending?: boolean;
   initialReadErrors?: { activity: boolean; messages: boolean };
 };
 

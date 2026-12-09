@@ -1,5 +1,5 @@
+import { profilePalette } from "@chapchoo/chat/profilePalette";
 import { Image, Paper, rem } from "@mantine/core";
-import { profilePalette } from "../profilePalette";
 import type { AgentPaletteKey } from "@chapchoo/web-core/agent-profile";
 import type { ReactElement } from "react";
 

@@ -3,12 +3,13 @@ import { teamKind } from "@chapchoo/web-core/browser";
 import { RpcFailure } from "@chapchoo/web-core/errors";
 import { validHandle } from "@chapchoo/web-core/handle";
 import { call } from "@chapchoo/web-core/rpc";
-import { team, teams } from "@chapchoo/web-core/validation";
+import { team } from "@chapchoo/web-core/validation";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { getConfig, getLoginRedirect } from "@/config";
 import { getBackend } from "@/shared/server/backend";
 import { readPageScope } from "@/shared/server/identity";
+import { readAccessibleTeams } from "./server";
 import type { Team, User } from "@chapchoo/web-core/browser";
 
 /** Authentication precedes route syntax and accessible-Team resolution. */
@@ -24,24 +25,20 @@ export const resolveRouteTeam = cache(
     }
     const backend = getBackend(getConfig());
     try {
-      const selected = await scope.read(async (token) => {
-        if (handle === "my") {
-          const contexts = teams(
-            await call(backend.teams.listTeams.bind(backend.teams), {}, token),
-          );
-          return (
-            contexts.items.find((item) => item.kind === teamKind.personal) ??
-            null
-          );
-        }
-        return team(
-          await call(
-            backend.teams.resolveHandle.bind(backend.teams),
-            { handle },
-            token,
-          ),
-        );
-      });
+      const selected =
+        handle === "my"
+          ? ((await readAccessibleTeams()).items.find(
+              (item) => item.kind === teamKind.personal,
+            ) ?? null)
+          : await scope.read(async (token) =>
+              team(
+                await call(
+                  backend.teams.resolveHandle.bind(backend.teams),
+                  { handle },
+                  token,
+                ),
+              ),
+            );
       if (!selected) {
         notFound();
       }

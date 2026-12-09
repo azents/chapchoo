@@ -12,6 +12,7 @@ export interface MessageScope {
 }
 export type MessageProjection = Omit<ConversationMessage, "text"> & {
   totalBytes: bigint;
+  text?: string;
 };
 export interface MessageProjectionReader {
   current(agentId: string): Promise<string | undefined>;
@@ -83,11 +84,14 @@ export async function readProjectedMessages(
   async function read(
     metadata: MessageProjection,
   ): Promise<ConversationMessage> {
-    const bytes = await readProjectionBytes(
-      (offset) => api.message(scope, metadata.id, offset),
-      metadata.totalBytes,
-    );
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const text =
+      metadata.text ??
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        await readProjectionBytes(
+          (offset) => api.message(scope, metadata.id, offset),
+          metadata.totalBytes,
+        ),
+      );
     return {
       id: metadata.id,
       role: metadata.role,

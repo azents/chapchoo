@@ -22,17 +22,19 @@ export const readDisplay = cache(async (): Promise<DisplayInitial> => {
     store.get(projectedDisplayCookie)?.value,
   );
   const backend = getBackend(getConfig());
-  const identity = await loadIdentity();
-  const defaults = await requiredPageRead(async () =>
-    display(
-      await call(
-        backend.personalPreferences.displayDefaults.bind(
-          backend.personalPreferences,
+  const [identity, defaults] = await Promise.all([
+    loadIdentity(),
+    requiredPageRead(async () =>
+      display(
+        await call(
+          backend.personalPreferences.displayDefaults.bind(
+            backend.personalPreferences,
+          ),
+          {},
         ),
-        {},
       ),
     ),
-  );
+  ]);
   const value =
     identity.type === "LOADED" && identity.data
       ? display(identity.data.display)

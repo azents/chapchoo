@@ -22,6 +22,7 @@ service Conversations {
   rpc DeleteInput(OwnerDeleteInput) returns (google.protobuf.Empty);
   rpc RetryInput(OwnerRetryInput) returns (InputAcceptance);
   rpc Messages(OwnerMessagesRequest) returns (MessageRegion);
+  rpc ReadMessagePage(OwnerMessagesRequest) returns (stream MessagePageFrame);
   rpc ReadMessage(OwnerMessageRead) returns (FieldChunk);
   rpc SubmitAnswer(OwnerAnswerPiece) returns (OwnerAnswerProgress);
   rpc AnswerResult(OwnerAnswerResultRequest) returns (OwnerAnswerStatus);
@@ -134,6 +135,10 @@ message MessageRegion {
   repeated MessageMetadata messages = 1;
   // Finite selected head, including zero for an empty conversation.
   int64 through = 2;
+}
+message MessagePageFrame {
+  // The receipt region comes first, followed by all bodies in receipt order.
+  oneof part { MessageRegion region = 1; FieldChunk body = 2; }
 }
 message OwnerMessageRead {
   MessageScope scope = 1; string message_id = 2; uint32 offset = 3; uint32 length = 4;

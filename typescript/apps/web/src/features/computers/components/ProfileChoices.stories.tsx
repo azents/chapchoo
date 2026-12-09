@@ -1,6 +1,6 @@
+import { ProfilePaletteChoices } from "@chapchoo/chat/components/ProfileChoices";
 import { Box, rem } from "@mantine/core";
 import { creationCopy } from "../creationCopy";
-import { ProfilePaletteChoices } from "./ProfileChoices";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 const meta = {
   title: "Computers/Profile palette choices",

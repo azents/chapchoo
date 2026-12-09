@@ -341,6 +341,11 @@ export interface MessageRegion {
   through: bigint;
 }
 
+export interface MessagePageFrame {
+  region?: MessageRegion | undefined;
+  body?: FieldChunk | undefined;
+}
+
 export interface OwnerMessageRead {
   scope: MessageScope | undefined;
   messageId: string;
@@ -3227,6 +3232,77 @@ export const MessageRegion: MessageFns<MessageRegion> = {
     const message = createBaseMessageRegion();
     message.messages = object.messages?.map((e) => MessageMetadata.fromPartial(e)) || [];
     message.through = (object.through !== undefined && object.through !== null) ? BigInt(object.through) : 0n;
+    return message;
+  },
+};
+
+function createBaseMessagePageFrame(): MessagePageFrame {
+  return { region: undefined, body: undefined };
+}
+
+export const MessagePageFrame: MessageFns<MessagePageFrame> = {
+  encode(message: MessagePageFrame, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.region !== undefined) {
+      MessageRegion.encode(message.region, writer.uint32(10).fork()).join();
+    }
+    if (message.body !== undefined) {
+      FieldChunk.encode(message.body, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MessagePageFrame {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMessagePageFrame();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.region = MessageRegion.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.body = FieldChunk.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MessagePageFrame>, I>>(base?: I): MessagePageFrame {
+    return MessagePageFrame.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MessagePageFrame>, I>>(object: I): MessagePageFrame {
+    const message = createBaseMessagePageFrame();
+    message.region = (object.region !== undefined && object.region !== null)
+      ? MessageRegion.fromPartial(object.region)
+      : undefined;
+    message.body = (object.body !== undefined && object.body !== null)
+      ? FieldChunk.fromPartial(object.body)
+      : undefined;
     return message;
   },
 };
@@ -15017,6 +15093,15 @@ export const ConversationsService = {
     responseSerialize: (value: MessageRegion): Buffer => Buffer.from(MessageRegion.encode(value).finish()),
     responseDeserialize: (value: Buffer): MessageRegion => MessageRegion.decode(value),
   },
+  readMessagePage: {
+    path: "/chapchoo.conversations.Conversations/ReadMessagePage" as const,
+    requestStream: false as const,
+    responseStream: true as const,
+    requestSerialize: (value: OwnerMessagesRequest): Buffer => Buffer.from(OwnerMessagesRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): OwnerMessagesRequest => OwnerMessagesRequest.decode(value),
+    responseSerialize: (value: MessagePageFrame): Buffer => Buffer.from(MessagePageFrame.encode(value).finish()),
+    responseDeserialize: (value: Buffer): MessagePageFrame => MessagePageFrame.decode(value),
+  },
   readMessage: {
     path: "/chapchoo.conversations.Conversations/ReadMessage" as const,
     requestStream: false as const,
@@ -15149,6 +15234,7 @@ export interface ConversationsServer extends UntypedServiceImplementation {
   deleteInput: handleUnaryCall<OwnerDeleteInput, Empty>;
   retryInput: handleUnaryCall<OwnerRetryInput, InputAcceptance>;
   messages: handleUnaryCall<OwnerMessagesRequest, MessageRegion>;
+  readMessagePage: handleServerStreamingCall<OwnerMessagesRequest, MessagePageFrame>;
   readMessage: handleUnaryCall<OwnerMessageRead, FieldChunk>;
   submitAnswer: handleUnaryCall<OwnerAnswerPiece, OwnerAnswerProgress>;
   answerResult: handleUnaryCall<OwnerAnswerResultRequest, OwnerAnswerStatus>;
@@ -15421,6 +15507,15 @@ export interface ConversationsClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: MessageRegion) => void,
   ): ClientUnaryCall;
+  readMessagePage(
+    request: OwnerMessagesRequest,
+    options?: Partial<CallOptions>,
+  ): ClientReadableStream<MessagePageFrame>;
+  readMessagePage(
+    request: OwnerMessagesRequest,
+    metadata?: Metadata,
+    options?: Partial<CallOptions>,
+  ): ClientReadableStream<MessagePageFrame>;
   readMessage(
     request: OwnerMessageRead,
     callback: (error: ServiceError | null, response: FieldChunk) => void,

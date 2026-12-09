@@ -69,7 +69,7 @@ export function useConversationReader(
   }
   const [activityRead, setActivityRead] = useState<{
     generation: number;
-  } | null>(initialError ? null : { generation: 0 });
+  } | null>(initialError || initialFetch ? null : { generation: 0 });
   const activityGeneration = useRef(0);
   const invalidateActivity = useCallback(() => {
     if (surface === "activity") {

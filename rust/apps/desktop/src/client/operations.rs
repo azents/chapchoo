@@ -13,11 +13,12 @@ use chapchoo_protocol::{
 };
 use prost::Message;
 use serde::Deserialize;
-use tauri::State;
+use std::time::Duration;
+use tauri::{State, ipc::Response};
 use zeroize::Zeroizing;
 
 use super::{
-    connections::{ClientState, Error, authorized, grpc},
+    connections::{ClientState, Error, authorized, grpc, rpc_error},
     registry::{AccountKey, Credential},
 };
 
@@ -36,6 +37,8 @@ pub(crate) struct Scope {
 pub(crate) enum Operation {
     ListAgents,
     GetAgentInTeam,
+    UpdateAgentProfile,
+    CheckAgentHandle,
     RequestComputerLifecycle,
     RetryComputerPreparation,
     ListProfiles,
@@ -94,6 +97,54 @@ impl Scope {
                 auth::scope::Owner::TeamId(team) => team == &self.workspace_id,
             })
     }
+}
+
+#[tauri::command]
+pub(crate) async fn desktop_client_message_page(
+    state: State<'_, ClientState>,
+    scope: Scope,
+    payload: Vec<u8>,
+) -> Result<Response, Error> {
+    if payload.len() > 64 * 1024 {
+        return Err(Error::InvalidInput);
+    }
+    let request =
+        chat::OwnerMessagesRequest::decode(payload.as_slice()).map_err(|_| Error::InvalidInput)?;
+    if !request
+        .scope
+        .as_ref()
+        .is_some_and(|owner| scope.agent(&owner.agent_id))
+    {
+        return Err(Error::AccessDenied);
+    }
+    let (channel, credential) = scope.connect(&state).await?;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let response = ConversationsClient::new(channel)
+            .read_message_page(authorized(&credential, request)?)
+            .await;
+        let mut stream = match response {
+            Err(status) if status.code() == tonic::Code::Unimplemented => {
+                return Ok(Response::new(Vec::<u8>::new()));
+            }
+            result => result.map_err(rpc_error)?.into_inner(),
+        };
+        let mut page = Vec::new();
+        while let Some(frame) = stream.message().await.map_err(rpc_error)? {
+            let size = u32::try_from(frame.encoded_len()).map_err(|_| Error::UnexpectedResponse)?;
+            page.try_reserve(4 + size as usize)
+                .map_err(|_| Error::Transport)?;
+            page.extend_from_slice(&size.to_le_bytes());
+            frame
+                .encode(&mut page)
+                .map_err(|_| Error::UnexpectedResponse)?;
+        }
+        if page.is_empty() {
+            return Err(Error::UnexpectedResponse);
+        }
+        Ok(Response::new(page))
+    })
+    .await
+    .map_err(|_| Error::Transport)?
 }
 
 impl Scope {
@@ -199,6 +250,18 @@ pub(crate) async fn desktop_client_call(
             get_in_team,
             computers::TeamAgentRequest,
             |request: &computers::TeamAgentRequest| request.team_id == scope.workspace_id
+        ),
+        Operation::UpdateAgentProfile => call!(
+            AgentsClient,
+            update_profile,
+            computers::UpdateAgentProfileRequest,
+            |request: &computers::UpdateAgentProfileRequest| scope.agent(&request.agent_id)
+        ),
+        Operation::CheckAgentHandle => call!(
+            AgentsClient,
+            check_handle,
+            computers::AgentHandleRequest,
+            |request: &computers::AgentHandleRequest| request.team_id == scope.workspace_id
         ),
         Operation::RequestComputerLifecycle => call!(
             ComputersClient,

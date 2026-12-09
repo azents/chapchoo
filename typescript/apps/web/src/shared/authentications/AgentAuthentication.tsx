@@ -1,8 +1,8 @@
+import { CodexMark } from "@chapchoo/chat/components/CodexMark";
+import classes from "@chapchoo/chat/components/ConnectionPanel.module.css";
 import { ResponsiveDialog } from "@chapchoo/ui/ResponsiveDialog";
 import { Alert, Box, Button, Group, Stack, Text } from "@mantine/core";
-import { CodexMark } from "./CodexMark";
 import { ConnectionPanel } from "./ConnectionPanel";
-import classes from "./ConnectionPanel.module.css";
 import type { AgentAuthenticationProps } from "./useAgentAuthentication";
 import type { ReactElement } from "react";
 export function AgentAuthentication(
