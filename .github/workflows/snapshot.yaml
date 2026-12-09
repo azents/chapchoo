@@ -46,6 +46,7 @@ jobs:
     with:
       runner: ${{ matrix.runner }}
       architecture: ${{ matrix.architecture }}
+      save-build-caches: false
 
   build:
     name: Native snapshot ${{ matrix.architecture }}
