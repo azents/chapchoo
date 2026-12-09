@@ -112,6 +112,7 @@ impl Drop for LoginAttempt {
 
 pub(crate) struct ClientState {
     directory: PathBuf,
+    pub(super) message_cache: super::message_cache::Cache,
     attempt: Arc<Mutex<Option<Attempt>>>,
     leases: Mutex<BTreeMap<AccountKey, Weak<AccountLease>>>,
     cleaning: Arc<Mutex<BTreeSet<RetiredCredential>>>,
@@ -127,9 +128,10 @@ impl std::fmt::Debug for ClientState {
 }
 
 impl ClientState {
-    pub(crate) fn new(directory: PathBuf) -> Self {
+    pub(crate) fn new(directory: PathBuf, cache: PathBuf) -> Self {
         Self {
             directory,
+            message_cache: super::message_cache::Cache::new(cache),
             attempt: Arc::new(Mutex::new(None)),
             leases: Mutex::new(BTreeMap::new()),
             cleaning: Arc::new(Mutex::new(BTreeSet::new())),
@@ -467,6 +469,8 @@ pub(crate) async fn desktop_client_disconnect(
     account_id: Option<String>,
 ) -> Result<(), Error> {
     let attempt = state.attempt.clone();
+    let cached_address = installation_address.clone();
+    let cached_account = account_id.clone();
     let removed = state
         .repository(move |repository| {
             let mut active = attempt.lock().map_err(|_| Error::Storage)?;
@@ -480,6 +484,11 @@ pub(crate) async fn desktop_client_disconnect(
             repository.remove(&installation_address, account_id.as_deref())
         })
         .await?;
+    let cache = state.message_cache.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        cache.purge(&cached_address, cached_account.as_deref())
+    })
+    .await;
     state.clean_retired(removed, true);
     Ok(())
 }
@@ -655,7 +664,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_later_workspace_selection_waits_for_the_same_account_only() -> Result<(), Error> {
-        let client = ClientState::new(PathBuf::new());
+        let client = ClientState::new(PathBuf::new(), PathBuf::new());
         let primary = AccountKey {
             installation_address: "https://one.example.invalid".to_owned(),
             account_id: "shared-fixture-id".to_owned(),

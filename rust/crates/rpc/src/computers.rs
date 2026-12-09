@@ -345,6 +345,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
         self.0.admit()?;
         let actor = input::actor(&request)?;
         let value = request.into_inner();
+        let expected = value
+            .expected
+            .ok_or_else(|| Status::invalid_argument("Expected profile is required"))?;
         let agent = self
             .0
             .service
@@ -355,6 +358,11 @@ impl wire::agents_server::Agents for AgentsAdapter {
                     name: value.name,
                     image_id: value.profile_image_id,
                     palette_key: value.palette_key,
+                },
+                &chapchoo_service::UpdateAgentProfile {
+                    name: expected.name,
+                    image_id: expected.profile_image_id,
+                    palette_key: expected.palette_key,
                 },
                 AcceptanceTime::System,
             )

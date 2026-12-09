@@ -190,6 +190,19 @@ pub struct AgentSummary {
     pub computer: ComputerSummary,
     pub authentication: Option<crate::AgentAuthenticationSelection>,
 }
+impl AgentSummary {
+    pub(crate) fn require_profile(&self, expected: &UpdateAgentProfile) -> Result<(), StoreError> {
+        if self.name == expected.name
+            && self.image_id == expected.image_id
+            && self.palette_key == expected.palette_key
+        {
+            Ok(())
+        } else {
+            Err(StoreError::Conflict)
+        }
+    }
+}
+
 impl fmt::Debug for AgentSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("AgentSummary([REDACTED])")
@@ -1013,6 +1026,7 @@ impl Store {
         actor: &SecretDigest,
         agent_id: &str,
         profile: &UpdateAgentProfile,
+        expected: &UpdateAgentProfile,
         now: i64,
     ) -> Result<AgentSummary, StoreError> {
         if !valid_name(&profile.name) {
@@ -1027,13 +1041,15 @@ impl Store {
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
             let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
             // Verify live Team membership and individual ownership before editing.
-            let _current = diesel::sql_query(dialect.query(&query))
+            let current = diesel::sql_query(dialect.query(&query))
                 .bind::<IdentitySql, _>(agent)
                 .bind::<IdentitySql, _>(owner)
                 .get_result::<AgentComputerRow>(connection)
                 .await
                 .optional()?
-                .ok_or(StoreError::NotFound)?;
+                .ok_or(StoreError::NotFound)?
+                .summary(now)?;
+            current.require_profile(expected)?;
             let image_row = diesel::sql_query(
                 dialect.query("SELECT * FROM profile_images WHERE id=? AND item_type='AGENT'"),
             )

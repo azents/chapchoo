@@ -716,7 +716,18 @@ export function ConversationBody({
 }): ReactElement {
   return (
     <ConversationItems
-      key={`${controls.region.header.agentId}:${controls.region.header.conversationId}:${controls.region.header.source?.snapshotId ?? ""}`}
+      key={
+        surface === "transcript"
+          ? JSON.stringify([
+              controls.region.header.agentId,
+              messages?.region.conversationId,
+            ])
+          : JSON.stringify([
+              controls.region.header.agentId,
+              controls.region.header.conversationId,
+              controls.region.header.source?.snapshotId,
+            ])
+      }
       surface={surface}
     >
       {messages?.read === "error" || messages?.olderRead === "error" ? (
@@ -817,10 +828,14 @@ export function ConversationBody({
             {copy.retry}
           </Button>
         </Group>
-      ) : messages?.read === "loading" ||
-        controls.read === "loading" ||
-        controls.olderRead === "loading" ? (
+      ) : surface === "history" &&
+        (controls.read === "loading" || controls.olderRead === "loading") ? (
         <Text key="activity-loading" role="status">
+          {copy.loading}
+        </Text>
+      ) : null}
+      {messages?.read === "loading" ? (
+        <Text key="message-loading" role="status">
           {copy.loading}
         </Text>
       ) : null}

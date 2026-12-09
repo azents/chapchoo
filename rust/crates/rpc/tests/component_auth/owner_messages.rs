@@ -19,12 +19,15 @@ pub(super) async fn exercise(
         scope: Some(scope.clone()),
         window: None,
         limit: 25,
+        ..Default::default()
     };
     let mut stream = client
         .read_message_page(authenticated(request.clone(), context.user_key)?)
         .await?
         .into_inner();
     let region = read_region(&mut stream).await?;
+    assert_eq!(region.conversation_id.as_deref(), Some(conversation));
+    assert!(!region.reset);
     let matches = region
         .messages
         .iter()
@@ -62,6 +65,40 @@ pub(super) async fn exercise(
         }
     }
     assert!(stream.message().await?.is_none());
+    let mut checked = client
+        .read_message_page(authenticated(
+            c::OwnerMessagesRequest {
+                cached_head: Some(c::MessageCacheHead {
+                    order: message.receipt_order,
+                    receipt_id: message.id.clone(),
+                }),
+                team_id: Some(context.agent.team_id.clone()),
+                ..request.clone()
+            },
+            context.user_key,
+        )?)
+        .await?
+        .into_inner();
+    let checked = read_region(&mut checked).await?;
+    assert!(checked.cache_verified);
+    assert!(!checked.reset);
+    let mut replaced = client
+        .read_message_page(authenticated(
+            c::OwnerMessagesRequest {
+                cached_head: Some(c::MessageCacheHead {
+                    order: message.receipt_order.saturating_add(1),
+                    receipt_id: message.id.clone(),
+                }),
+                ..request.clone()
+            },
+            context.user_key,
+        )?)
+        .await?
+        .into_inner();
+    let replaced = read_region(&mut replaced).await?;
+    assert!(!replaced.cache_verified);
+    assert!(replaced.reset);
+
     let mut older = client
         .read_message_page(authenticated(
             c::OwnerMessagesRequest {
@@ -106,8 +143,8 @@ pub(super) async fn exercise(
         },
         c::OwnerMessagesRequest {
             window: Some(c::owner_messages_request::Window::After(c::MessageAfter {
-                order: 0,
-                through: Some(region.through + 1),
+                order: -1,
+                through: Some(region.through),
             })),
             ..request.clone()
         },
@@ -148,6 +185,7 @@ pub(super) async fn native_output_is_not_chat(
                 }),
                 window: None,
                 limit: 25,
+                ..Default::default()
             },
             context.user_key,
         )?)

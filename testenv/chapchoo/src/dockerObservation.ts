@@ -1,3 +1,5 @@
+import { setTimeout } from "node:timers/promises";
+
 export interface NativeComputer {
   container: string;
   volume: string;
@@ -5,6 +7,39 @@ export interface NativeComputer {
   user: string;
   noCopy: boolean;
 }
+
+interface ExecInspection {
+  ContainerID: string;
+  Running: boolean;
+  ExitCode: number | null;
+}
+
+/** The attach stream can close before the daemon records the exec's exit. */
+export async function confirmNativeExecExit(
+  container: string,
+  inspect: () => Promise<ExecInspection>,
+  signal: AbortSignal,
+): Promise<void> {
+  for (;;) {
+    signal.throwIfAborted();
+    const result = await inspect();
+    signal.throwIfAborted();
+    if (result.ContainerID !== container) {
+      throw new Error("Marker exec inspection returned a different container");
+    }
+    if (!result.Running) {
+      if (result.ExitCode !== 0) {
+        const code = Number.isSafeInteger(result.ExitCode)
+          ? result.ExitCode
+          : "unavailable";
+        throw new Error(`Non-root saved marker operation failed: exit=${code}`);
+      }
+      return;
+    }
+    await setTimeout(25, undefined, { signal });
+  }
+}
+
 /** Only fixture-defined literals may leave the private native diagnostic read. */
 export function publicationStageEvidence(output: string): string {
   const stages = output.split(/\r?\n/);

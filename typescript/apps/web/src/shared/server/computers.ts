@@ -186,6 +186,13 @@ export const computersRouter = router({
           name: z.string().trim().min(1).max(120),
           profileImageId: id,
           paletteKey: z.enum(agentPaletteKeys),
+          expected: z
+            .object({
+              name: z.string().min(1).max(120),
+              profileImageId: id,
+              paletteKey: z.enum(agentPaletteKeys),
+            })
+            .strict(),
         })
         .strict(),
     )

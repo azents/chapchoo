@@ -290,11 +290,23 @@ export interface MessageAfter {
   through?: bigint | undefined;
 }
 
+export interface MessageCacheHead {
+  order: bigint;
+  receiptId: string;
+}
+
 export interface OwnerMessagesRequest {
+  /** A non-empty conversation_id requires the exact current conversation of this Agent. */
   scope: MessageScope | undefined;
   before?: bigint | undefined;
   after?: MessageAfter | undefined;
   limit: number;
+  teamId?: string | undefined;
+  cachedHead:
+    | MessageCacheHead
+    | undefined;
+  /** A previous observation can become stale. The server may reset its window. */
+  expectedConversationId?: string | undefined;
 }
 
 export interface MessageMetadata {
@@ -323,6 +335,9 @@ export interface MessageRegion {
   messages: MessageMetadata[];
   /** Finite selected head, including zero for an empty conversation. */
   through: bigint;
+  conversationId?: string | undefined;
+  reset: boolean;
+  cacheVerified: boolean;
 }
 
 export interface MessagePageFrame {
@@ -2787,8 +2802,86 @@ export const MessageAfter: MessageFns<MessageAfter> = {
   },
 };
 
+function createBaseMessageCacheHead(): MessageCacheHead {
+  return { order: 0n, receiptId: "" };
+}
+
+export const MessageCacheHead: MessageFns<MessageCacheHead> = {
+  encode(message: MessageCacheHead, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.order !== 0n) {
+      if (BigInt.asIntN(64, message.order) !== message.order) {
+        throw new globalThis.Error("value provided for field message.order of type int64 too large");
+      }
+      writer.uint32(8).int64(message.order);
+    }
+    if (message.receiptId !== "") {
+      writer.uint32(18).string(message.receiptId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MessageCacheHead {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMessageCacheHead();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.order = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.receiptId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MessageCacheHead>, I>>(base?: I): MessageCacheHead {
+    return MessageCacheHead.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MessageCacheHead>, I>>(object: I): MessageCacheHead {
+    const message = createBaseMessageCacheHead();
+    message.order = (object.order !== undefined && object.order !== null) ? BigInt(object.order) : 0n;
+    message.receiptId = object.receiptId ?? "";
+    return message;
+  },
+};
+
 function createBaseOwnerMessagesRequest(): OwnerMessagesRequest {
-  return { scope: undefined, before: undefined, after: undefined, limit: 0 };
+  return {
+    scope: undefined,
+    before: undefined,
+    after: undefined,
+    limit: 0,
+    teamId: undefined,
+    cachedHead: undefined,
+    expectedConversationId: undefined,
+  };
 }
 
 export const OwnerMessagesRequest: MessageFns<OwnerMessagesRequest> = {
@@ -2807,6 +2900,15 @@ export const OwnerMessagesRequest: MessageFns<OwnerMessagesRequest> = {
     }
     if (message.limit !== 0) {
       writer.uint32(32).uint32(message.limit);
+    }
+    if (message.teamId !== undefined) {
+      writer.uint32(42).string(message.teamId);
+    }
+    if (message.cachedHead !== undefined) {
+      MessageCacheHead.encode(message.cachedHead, writer.uint32(50).fork()).join();
+    }
+    if (message.expectedConversationId !== undefined) {
+      writer.uint32(58).string(message.expectedConversationId);
     }
     return writer;
   },
@@ -2856,6 +2958,30 @@ export const OwnerMessagesRequest: MessageFns<OwnerMessagesRequest> = {
             message.limit = reader.uint32();
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.teamId = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.cachedHead = MessageCacheHead.decode(reader, reader.uint32());
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.expectedConversationId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2881,6 +3007,11 @@ export const OwnerMessagesRequest: MessageFns<OwnerMessagesRequest> = {
       ? MessageAfter.fromPartial(object.after)
       : undefined;
     message.limit = object.limit ?? 0;
+    message.teamId = object.teamId ?? undefined;
+    message.cachedHead = (object.cachedHead !== undefined && object.cachedHead !== null)
+      ? MessageCacheHead.fromPartial(object.cachedHead)
+      : undefined;
+    message.expectedConversationId = object.expectedConversationId ?? undefined;
     return message;
   },
 };
@@ -3146,7 +3277,7 @@ export const MessageAttachment: MessageFns<MessageAttachment> = {
 };
 
 function createBaseMessageRegion(): MessageRegion {
-  return { messages: [], through: 0n };
+  return { messages: [], through: 0n, conversationId: undefined, reset: false, cacheVerified: false };
 }
 
 export const MessageRegion: MessageFns<MessageRegion> = {
@@ -3159,6 +3290,15 @@ export const MessageRegion: MessageFns<MessageRegion> = {
         throw new globalThis.Error("value provided for field message.through of type int64 too large");
       }
       writer.uint32(16).int64(message.through);
+    }
+    if (message.conversationId !== undefined) {
+      writer.uint32(26).string(message.conversationId);
+    }
+    if (message.reset !== false) {
+      writer.uint32(32).bool(message.reset);
+    }
+    if (message.cacheVerified !== false) {
+      writer.uint32(40).bool(message.cacheVerified);
     }
     return writer;
   },
@@ -3192,6 +3332,30 @@ export const MessageRegion: MessageFns<MessageRegion> = {
             message.through = reader.int64() as bigint;
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.reset = reader.bool();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.cacheVerified = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3211,6 +3375,9 @@ export const MessageRegion: MessageFns<MessageRegion> = {
     const message = createBaseMessageRegion();
     message.messages = object.messages?.map((e) => MessageMetadata.fromPartial(e)) || [];
     message.through = (object.through !== undefined && object.through !== null) ? BigInt(object.through) : 0n;
+    message.conversationId = object.conversationId ?? undefined;
+    message.reset = object.reset ?? false;
+    message.cacheVerified = object.cacheVerified ?? false;
     return message;
   },
 };

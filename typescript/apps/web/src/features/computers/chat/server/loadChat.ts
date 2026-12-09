@@ -51,7 +51,7 @@ export async function loadChat(
       .read((token) =>
         readConversationMessages(
           conversationMessageApi(backend.conversations, token),
-          { agentId, window: { type: "latest" } },
+          { agentId, teamId: initial.teamId, window: { type: "latest" } },
         ),
       )
       .catch((error: unknown) => {

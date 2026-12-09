@@ -1,5 +1,5 @@
 import { MessageRole } from "@chapchoo/rpc-client/wire/conversations";
-import { readProjectedMessages } from "./conversation-message-projection.js";
+import { projectMessagePage } from "./conversation-message-projection.js";
 import { conversationPieceBytes } from "./conversation-projection.js";
 import type * as Wire from "@chapchoo/rpc-client/wire/conversations";
 import type { MessageProjection } from "./conversation-message-projection.js";
@@ -10,9 +10,6 @@ import type {
 
 /** Message permission follows the product conversation, not a native source. */
 export interface ConversationMessageApi {
-  inputTarget(
-    value: Wire.OwnerConversationRequest,
-  ): Promise<Wire.CurrentCaptureState>;
   readMessagePage(
     value: Wire.OwnerMessagesRequest,
     receive: (frame: Wire.MessagePageFrame) => void,
@@ -71,52 +68,55 @@ async function completeMessagePage(
   }
   return { page, texts };
 }
-export function readConversationMessages(
+export async function readConversationMessages(
   api: ConversationMessageApi,
   input: {
     agentId: string;
+    teamId?: string;
     expectedConversationId?: string | null;
     window: ConversationMessageWindow;
   },
 ): Promise<ConversationMessageRegion> {
-  return readProjectedMessages(
+  const { agentId, expectedConversationId, window } = input;
+  const { page, texts } = await completeMessagePage(api, {
+    scope: { agentId, conversationId: "" },
+    expectedConversationId: expectedConversationId ?? undefined,
+    limit: 25,
+    before: window.type === "before" ? window.order : undefined,
+    after:
+      window.type === "after"
+        ? { order: window.order, through: window.through }
+        : undefined,
+    teamId: input.teamId,
+    cachedHead: undefined,
+  });
+  if (
+    !page.reset &&
+    page.conversationId &&
+    page.conversationId !== expectedConversationId
+  ) {
+    throw new Error("Conversation selection changed during message read");
+  }
+  return projectMessagePage(
+    agentId,
+    page.conversationId,
+    page.reset ? { type: "latest" } : window,
     {
-      current: async (agentId) =>
-        (await api.inputTarget({ agentId })).conversation?.conversationId,
-      messages: async (scope, window) => {
-        const { page, texts } = await completeMessagePage(api, {
-          scope,
-          limit: 25,
-          before: window.type === "before" ? window.order : undefined,
-          after:
-            window.type === "after"
-              ? { order: window.order, through: window.through }
-              : undefined,
-        });
-        return {
-          through: page.through,
-          messages: page.messages.map(
-            ({ receiptOrder, ...metadata }, index): MessageProjection => {
-              const role =
-                metadata.role === MessageRole.MESSAGE_ROLE_USER
-                  ? "user"
-                  : metadata.role === MessageRole.MESSAGE_ROLE_AGENT
-                    ? "agent"
-                    : undefined;
-              const text = texts[index];
-              if (!role || text === undefined)
-                throw new Error("Conversation message is invalid");
-              return {
-                ...metadata,
-                order: receiptOrder,
-                role,
-                text,
-              };
-            },
-          ),
-        };
-      },
+      through: page.through,
+      messages: page.messages.map(
+        ({ receiptOrder, ...metadata }, index): MessageProjection => {
+          const role =
+            metadata.role === MessageRole.MESSAGE_ROLE_USER
+              ? "user"
+              : metadata.role === MessageRole.MESSAGE_ROLE_AGENT
+                ? "agent"
+                : undefined;
+          const text = texts[index];
+          if (!role || text === undefined)
+            throw new Error("Conversation message is invalid");
+          return { ...metadata, order: receiptOrder, role, text };
+        },
+      ),
     },
-    input,
   );
 }

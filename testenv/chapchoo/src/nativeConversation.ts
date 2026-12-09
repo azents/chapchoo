@@ -329,6 +329,8 @@ export async function nativeConversation(
                   conversationId: capture.conversationId,
                 },
                 limit: 25,
+                teamId: agent.teamId,
+                cachedHead: undefined,
               },
               authentication(),
               { deadline: Date.now() + 2_000 },

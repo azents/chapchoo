@@ -85,6 +85,7 @@ pub(super) async fn desktop_update_agent_profile(
     host: &Host,
     agent_id: String,
     draft: ProfileDraft,
+    expected: ProfileDraft,
 ) -> DesktopResult<Agent> {
     Ok(host
         .store
@@ -95,6 +96,11 @@ pub(super) async fn desktop_update_agent_profile(
                 name: draft.name,
                 image_id: draft.image_id,
                 palette_key: draft.palette_key,
+            },
+            &UpdateAgentProfile {
+                name: expected.name,
+                image_id: expected.image_id,
+                palette_key: expected.palette_key,
             },
             now()?,
         )

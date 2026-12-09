@@ -149,6 +149,7 @@ pub(super) fn run() -> tauri::Result<()> {
             let path = app.path().app_local_data_dir()?;
             app.manage(crate::client::connections::ClientState::new(
                 path.join("client"),
+                app.path().app_cache_dir()?.join("client"),
             ));
             app.manage(crate::client::files::Transfers::default());
             app.manage(DesktopState {
@@ -201,7 +202,6 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::desktop_codex_source,
             invoke::chat_prepare,
             invoke::chat_current,
-            invoke::chat_conversation_id,
             invoke::chat_messages,
             invoke::chat_records,
             invoke::chat_latest_plan,

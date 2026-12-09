@@ -687,11 +687,12 @@ impl ComputersService {
         actor: &SecretDigest,
         agent_id: &str,
         profile: &crate::UpdateAgentProfile,
+        expected: &crate::UpdateAgentProfile,
         clock: AcceptanceTime,
     ) -> Result<AgentSummary, ServiceError> {
         Ok(self
             .store
-            .update_agent_profile(actor, agent_id, profile, clock.now()?)
+            .update_agent_profile(actor, agent_id, profile, expected, clock.now()?)
             .await?)
     }
     pub async fn agent_creation_result(

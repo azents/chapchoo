@@ -144,6 +144,7 @@ export const conversationsRouter = router({
       z
         .object({
           agentId: id,
+          teamId: id,
           expectedConversationId: id.nullable().optional(),
           window: conversationMessageWindow,
         })

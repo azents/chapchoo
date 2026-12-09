@@ -1,7 +1,7 @@
 "use client";
 import { mergeConversationMessages } from "@chapchoo/web-core/conversation-message-state";
 import { useDocumentVisibility, useWindowEvent } from "@mantine/hooks";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type {
   ConversationMessageRegion,
   ConversationMessageWindow,
@@ -11,6 +11,7 @@ export interface MessageReadRequest {
   agentId: string;
   expectedConversationId: string | null;
   window: ConversationMessageWindow;
+  restore?: (region: ConversationMessageRegion) => void;
 }
 
 export interface MessageReader {
@@ -24,198 +25,311 @@ export interface MessageReader {
   latest: () => void;
 }
 
-/** The conversation receipt frontier is unrelated to native source ordinals. */
+type ReadMessages = (
+  request: MessageReadRequest,
+) => Promise<ConversationMessageRegion>;
+
+export class MessageReadSession {
+  private readonly listeners = new Set<() => void>();
+  private readonly initial: ConversationMessageRegion;
+  private snapshot: MessageReader;
+  private fetcher: ReadMessages | undefined;
+  private denied: ((error: unknown) => boolean) | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private epoch = 0;
+  private busy = false;
+  private queued = false;
+  private before: bigint | undefined;
+  private selectLatest: boolean;
+  private retryHead = false;
+  private headFailures = 0;
+  private verifiedAt = 0;
+  private snapshotExpiry: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    initial: ConversationMessageRegion,
+    initialError: boolean,
+    initialFetch: boolean,
+  ) {
+    this.initial = initial;
+    this.selectLatest = initialError || initialFetch;
+    this.snapshot = {
+      region: initial,
+      read: initialError ? "error" : initialFetch ? "loading" : "ready",
+      olderRead: "ready",
+      readingOlder: false,
+      paginationReset: {},
+      refresh: this.refresh,
+      older: this.older,
+      latest: this.latest,
+    };
+  }
+
+  readonly getSnapshot = (): MessageReader => this.snapshot;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  private update(change: Partial<MessageReader>): void {
+    this.snapshot = { ...this.snapshot, ...change };
+    this.listeners.forEach((listener) => listener());
+  }
+
+  connect(
+    fetcher: ReadMessages,
+    denied?: (error: unknown) => boolean,
+  ): () => void {
+    this.fetcher = fetcher;
+    this.denied = denied;
+    this.expireStale();
+    const epoch = ++this.epoch;
+    this.scheduleExpiry(epoch);
+    if (this.selectLatest && this.snapshot.read === "loading") this.refresh();
+    else this.timer = setTimeout(this.refresh, 1000);
+    return (): void => {
+      if (this.epoch !== epoch) return;
+      this.pause();
+    };
+  }
+
+  private pause(): void {
+    this.fetcher = undefined;
+    this.epoch += 1;
+    this.queued = false;
+    clearTimeout(this.timer);
+    clearTimeout(this.snapshotExpiry);
+  }
+
+  private knownDeadline(): number {
+    const { region, read } = this.snapshot;
+    const offline = typeof navigator !== "undefined" && !navigator.onLine;
+    const fallback =
+      read === "error" || offline ? this.verifiedAt + 5 * 60_000 : Infinity;
+    return Math.min(region.accessUntil ?? Infinity, fallback);
+  }
+
+  expireStale(): void {
+    if (
+      this.denied &&
+      this.verifiedAt > 0 &&
+      Date.now() >= this.knownDeadline()
+    ) {
+      this.expireSnapshot();
+    }
+  }
+
+  private expireSnapshot(): void {
+    this.verifiedAt = 0;
+    this.before = undefined;
+    this.selectLatest = true;
+    this.update({
+      region: this.initial,
+      read: this.snapshot.read === "error" ? "error" : "loading",
+      olderRead: "ready",
+      readingOlder: false,
+    });
+  }
+
+  private scheduleExpiry(epoch: number): void {
+    clearTimeout(this.snapshotExpiry);
+    if (!this.denied || this.snapshot.region.messages.length === 0) return;
+    const remaining = this.knownDeadline() - Date.now();
+    if (!Number.isFinite(remaining)) return;
+    const expire = (): void => {
+      if (this.epoch === epoch) this.expireSnapshot();
+    };
+    if (remaining <= 0) expire();
+    else
+      this.snapshotExpiry = setTimeout(
+        expire,
+        Math.min(remaining, 2_147_483_647),
+      );
+  }
+
+  clear(): void {
+    this.pause();
+    this.before = undefined;
+    this.selectLatest = true;
+    this.retryHead = false;
+    this.update({
+      region: {
+        ...this.initial,
+        conversationId: undefined,
+        messages: [],
+        through: 0n,
+      },
+      read: "error",
+      olderRead: "ready",
+      readingOlder: false,
+      paginationReset: {},
+    });
+  }
+
+  private readonly older = (): void => {
+    if (this.snapshot.region.older === void 0 || this.before !== void 0) return;
+    this.before = this.snapshot.region.older;
+    this.update({ readingOlder: true, olderRead: "loading" });
+    this.refresh();
+  };
+
+  private readonly latest = (): void => {
+    this.selectLatest = true;
+    this.before = undefined;
+    this.retryHead = false;
+    this.update({
+      readingOlder: false,
+      olderRead: "ready",
+      paginationReset: {},
+    });
+    this.refresh();
+  };
+
+  private readonly refresh = (): void => {
+    if (!this.fetcher) return;
+    clearTimeout(this.timer);
+    if (this.busy) {
+      this.queued = true;
+      return;
+    }
+    void this.run(this.fetcher, this.epoch);
+  };
+
+  private async run(fetcher: ReadMessages, epoch: number): Promise<void> {
+    this.busy = true;
+    const deny = this.denied;
+    const previous = this.snapshot.region;
+    const requestedLatest = this.selectLatest;
+    const anchor = requestedLatest || this.retryHead ? undefined : this.before;
+    const window: ConversationMessageWindow = requestedLatest
+      ? { type: "latest" }
+      : anchor !== void 0
+        ? { type: "before", order: anchor }
+        : {
+            type: "after",
+            order: previous.next?.order ?? previous.through,
+            through: previous.next?.through,
+          };
+    try {
+      const incoming = await fetcher({
+        agentId: previous.agentId,
+        expectedConversationId: previous.conversationId ?? null,
+        window,
+        restore: (region): void => {
+          if (
+            epoch === this.epoch &&
+            this.snapshot.read !== "ready" &&
+            region.agentId === previous.agentId &&
+            region.messages.length > 0
+          ) {
+            this.verifiedAt = Date.now();
+            this.update({ region, read: "ready" });
+            this.scheduleExpiry(epoch);
+          }
+        },
+      });
+      if (epoch !== this.epoch) return;
+      this.verifiedAt = Date.now();
+      if (anchor !== void 0 && this.selectLatest) {
+        this.queued = true;
+        return;
+      }
+      if (
+        incoming.conversationId !== previous.conversationId ||
+        incoming.window.type === "latest"
+      ) {
+        this.before = undefined;
+        this.selectLatest = false;
+        this.retryHead = false;
+        this.headFailures = 0;
+        this.update({
+          region: incoming,
+          read: "ready",
+          olderRead: "ready",
+          readingOlder: false,
+          paginationReset: {},
+        });
+      } else {
+        const region = mergeConversationMessages(previous, incoming);
+        const completedOlder = anchor !== void 0 && this.before === anchor;
+        if (completedOlder) this.before = undefined;
+        if (anchor === void 0) {
+          this.retryHead = false;
+          this.headFailures = 0;
+        }
+        this.update({
+          region,
+          ...(completedOlder
+            ? { olderRead: "ready", readingOlder: false }
+            : {}),
+          ...(anchor === void 0 ? { read: "ready" } : {}),
+        });
+      }
+      this.scheduleExpiry(epoch);
+      if (
+        this.snapshot.region.next ||
+        this.before !== void 0 ||
+        this.selectLatest
+      )
+        this.queued = true;
+    } catch (error) {
+      if (deny?.(error)) {
+        if (epoch === this.epoch) this.clear();
+        return;
+      }
+      if (epoch !== this.epoch) return;
+      if (anchor !== void 0) {
+        this.retryHead = true;
+        this.update({ olderRead: "error", readingOlder: false });
+      } else {
+        this.headFailures += 1;
+        this.update({ read: "error" });
+        this.scheduleExpiry(epoch);
+      }
+    } finally {
+      this.busy = false;
+      if (this.fetcher) {
+        const immediate = this.queued;
+        this.queued = false;
+        if (epoch !== this.epoch && immediate) {
+          this.refresh();
+        } else {
+          this.timer = setTimeout(
+            this.refresh,
+            immediate ? 0 : Math.min(30_000, 1000 * 2 ** this.headFailures),
+          );
+        }
+      }
+    }
+  }
+}
+
 export function useMessageReader(
-  readMessages: (
-    request: MessageReadRequest,
-  ) => Promise<ConversationMessageRegion>,
+  readMessages: ReadMessages,
   initial: ConversationMessageRegion,
   enabled: boolean,
   initialError = false,
   initialFetch = false,
+  retained?: MessageReadSession,
+  denied?: (error: unknown) => boolean,
 ): MessageReader {
   const visibility = useDocumentVisibility();
-  const [region, setRegion] = useState(initial);
-  const current = useRef(initial);
-  const [read, setRead] = useState<MessageReader["read"]>(
-    initialError ? "error" : initialFetch ? "loading" : "ready",
+  const [owned] = useState(
+    () => new MessageReadSession(initial, initialError, initialFetch),
   );
-  const [olderRead, setOlderRead] =
-    useState<MessageReader["olderRead"]>("ready");
-  const [readingOlder, setReadingOlder] = useState(false);
-  const [paginationReset, setPaginationReset] = useState<object>({});
-  const before = useRef<bigint | null>(null);
-  const latest = useRef(initialError || initialFetch);
-  const retryHead = useRef(false);
-  const busy = useRef(false);
-  const queued = useRef(false);
-  const generation = useRef(0);
-  const runNow = useRef<() => void>(() => {});
-
+  const session = retained ?? owned;
+  const snapshot = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot,
+  );
   useEffect(() => {
-    const lifetime = ++generation.current;
-    const active = enabled && visibility === "visible";
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    if (current.current.agentId !== initial.agentId) {
-      current.current = initial;
-      setRegion(initial);
-      before.current = null;
-      latest.current = initialError || initialFetch;
-      retryHead.current = false;
-      setRead(initialError ? "error" : initialFetch ? "loading" : "ready");
-      setOlderRead("ready");
-      setReadingOlder(false);
-      setPaginationReset({});
-    }
-    function canRead(): boolean {
-      return active && generation.current === lifetime;
-    }
-    async function run(): Promise<void> {
-      if (!canRead()) {
-        return;
-      }
-      if (busy.current) {
-        queued.current = true;
-        return;
-      }
-      clearTimeout(timer ?? void 0);
-      busy.current = true;
-      const requestedLatest = latest.current;
-      const anchor =
-        requestedLatest || retryHead.current ? null : before.current;
-      const previous = current.current;
-      try {
-        const window = requestedLatest
-          ? { type: "latest" as const }
-          : anchor !== null
-            ? { type: "before" as const, order: anchor }
-            : {
-                type: "after" as const,
-                order: previous.next?.order ?? previous.through,
-                through: previous.next?.through,
-              };
-        const incoming = await readMessages({
-          agentId: initial.agentId,
-          expectedConversationId: previous.conversationId ?? null,
-          window,
-        });
-        if (!canRead()) {
-          return;
-        }
-        const changed =
-          incoming.conversationId !== current.current.conversationId;
-        if (changed) {
-          before.current = null;
-          latest.current = false;
-          retryHead.current = false;
-          setPaginationReset({});
-          setOlderRead("ready");
-          setReadingOlder(false);
-          current.current = incoming;
-        } else if (anchor !== null && latest.current) {
-          // A user-selected latest reset supersedes an in-flight older read.
-          queued.current = true;
-          return;
-        } else {
-          current.current = mergeConversationMessages(
-            current.current,
-            incoming,
-          );
-          if (anchor !== null && before.current === anchor) {
-            before.current = null;
-            setOlderRead("ready");
-            setReadingOlder(false);
-          }
-          if (requestedLatest) {
-            latest.current = false;
-          }
-        }
-        setRegion(current.current);
-        if (anchor === null) {
-          setRead("ready");
-          retryHead.current = false;
-        }
-        if (current.current.next || before.current !== null || latest.current) {
-          queued.current = true;
-        }
-      } catch {
-        if (!canRead()) {
-          return;
-        }
-        if (anchor !== null) {
-          setOlderRead("error");
-          setReadingOlder(false);
-          retryHead.current = true;
-        } else {
-          setRead("error");
-        }
-      } finally {
-        busy.current = false;
-        if (canRead()) {
-          const immediate = queued.current;
-          queued.current = false;
-          timer = setTimeout(
-            () => {
-              void run();
-            },
-            immediate ? 0 : 1000,
-          );
-        } else if (generation.current !== lifetime) {
-          // The replacement owner may have queued behind this stale request.
-          // Its own visibility/authorization check still governs continuation.
-          runNow.current();
-        }
-      }
-    }
-    runNow.current = () => {
-      void run();
-    };
-    if (active) {
-      if (initialFetch && latest.current) {
-        void run();
-      } else {
-        // Hydration begins with the server-rendered page.
-        timer = setTimeout(() => {
-          void run();
-        }, 1000);
-      }
-    }
-    return () => {
-      generation.current += 1;
-      clearTimeout(timer ?? void 0);
-      runNow.current = () => {};
-    };
-  }, [enabled, visibility, initial, initialError, initialFetch, readMessages]);
-
-  const refresh = useCallback((): void => {
-    runNow.current();
-  }, []);
-  useWindowEvent("focus", refresh);
-  useWindowEvent("online", refresh);
-  return {
-    region: region.agentId === initial.agentId ? region : initial,
-    read,
-    olderRead,
-    readingOlder,
-    paginationReset,
-    refresh,
-    older: useCallback((): void => {
-      if (current.current.older === void 0 || before.current !== null) {
-        return;
-      }
-      before.current = current.current.older;
-      setReadingOlder(true);
-      setOlderRead("loading");
-      runNow.current();
-    }, []),
-    latest: useCallback((): void => {
-      latest.current = true;
-      before.current = null;
-      retryHead.current = false;
-      setReadingOlder(false);
-      setOlderRead("ready");
-      setPaginationReset({});
-      runNow.current();
-    }, []),
-  };
+    if (enabled && visibility === "visible")
+      return session.connect(readMessages, denied);
+    return undefined;
+  }, [denied, enabled, readMessages, session, visibility]);
+  useWindowEvent("focus", snapshot.refresh);
+  useWindowEvent("online", snapshot.refresh);
+  return snapshot;
 }

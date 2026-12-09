@@ -4,8 +4,8 @@ use crate::ServiceError;
 use chapchoo_domain::SendAction;
 use chapchoo_persistence::{
     ConnectorSource, ConversationMessageChunk, ConversationMessageRead, ConversationMessageReceipt,
-    ConversationMessageRegion, ConversationMessageScope, ConversationMessageWindow,
-    ConversationWorkSummary,
+    ConversationMessageRegion, ConversationMessageScope, ConversationWorkSummary,
+    CurrentMessagePage, CurrentMessagePageRequest,
 };
 
 impl ConversationService {
@@ -32,18 +32,13 @@ impl ConversationService {
             .await?)
     }
 
-    pub async fn messages<'a>(
+    pub async fn current_message_page<'a>(
         &self,
         actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
-        scope: &ConversationMessageScope<'_>,
-        window: ConversationMessageWindow,
-        limit: i64,
+        request: CurrentMessagePageRequest<'_>,
         now: i64,
-    ) -> Result<ConversationMessageRegion, ServiceError> {
-        Ok(self
-            .store
-            .conversation_messages(actor, scope, window, limit, now)
-            .await?)
+    ) -> Result<CurrentMessagePage, ServiceError> {
+        Ok(self.store.current_message_page(actor, request, now).await?)
     }
 
     pub async fn message_chunk<'a>(

@@ -16,6 +16,7 @@ export interface CreationCopy {
   edit: string;
   save: string;
   saveFailed: string;
+  profileChanged: string;
   currentImage: string;
   close: string;
   randomPalette: string;
@@ -48,6 +49,7 @@ const english: CreationCopy = {
   edit: "Edit profile",
   save: "Save",
   saveFailed: "Could not save the profile. Your changes are still here.",
+  profileChanged: "The profile changed. Review your draft before saving again.",
   currentImage: "Current image",
   close: "Close",
   randomPalette: "Random color",
@@ -88,6 +90,7 @@ const korean: CreationCopy = {
   edit: "프로필 편집",
   save: "저장",
   saveFailed: "프로필을 저장하지 못했습니다. 수정한 내용은 그대로 유지됩니다.",
+  profileChanged: "프로필이 변경됐어요. 수정 내용을 확인한 뒤 다시 저장하세요.",
   currentImage: "현재 이미지",
   close: "닫기",
   randomPalette: "랜덤",
@@ -128,6 +131,8 @@ const japanese: CreationCopy = {
   edit: "プロフィールを編集",
   save: "保存",
   saveFailed: "保存できませんでした。編集内容は保持されています。",
+  profileChanged:
+    "プロフィールが変更されました。編集内容を確認してから保存し直してください。",
   currentImage: "現在の画像",
   close: "閉じる",
   randomPalette: "ランダムなカラー",
@@ -170,6 +175,8 @@ const french: CreationCopy = {
   save: "Enregistrer",
   saveFailed:
     "Le profil n’a pas pu être enregistré. Vos modifications sont conservées.",
+  profileChanged:
+    "Le profil a changé. Vérifiez vos modifications avant de les enregistrer.",
   currentImage: "Image actuelle",
   close: "Fermer",
   randomPalette: "Couleur aléatoire",

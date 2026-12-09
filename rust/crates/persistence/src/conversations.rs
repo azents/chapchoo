@@ -94,7 +94,8 @@ pub use messages::{
     ChatPreviewScope, ConversationMessageAttachment, ConversationMessageChunk,
     ConversationMessageMetadata, ConversationMessageRead, ConversationMessageReceipt,
     ConversationMessageRegion, ConversationMessageRole, ConversationMessageScope,
-    ConversationMessageWindow, PublishConversationMessage, StoredChatPreview,
+    ConversationMessageWindow, CurrentMessagePage, CurrentMessagePageRequest,
+    PublishConversationMessage, StoredChatPreview,
 };
 pub use model_selection::{
     ConversationModelChoice, ConversationModelObservation, ConversationModelProjection,

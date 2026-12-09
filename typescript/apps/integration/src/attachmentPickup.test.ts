@@ -221,7 +221,10 @@ void test(
     assert.ok(accepted);
     const messages = async () => {
       const frames: AsyncIterable<MessagePageFrame> =
-        conversations.readMessagePage({ scope, limit: 25 }, metadata);
+        conversations.readMessagePage(
+          { scope, limit: 25, cachedHead: undefined },
+          metadata,
+        );
       const contents: Uint8Array[] = [];
       let region: MessagePageFrame["region"];
       for await (const frame of frames) {

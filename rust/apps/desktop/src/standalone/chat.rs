@@ -13,7 +13,7 @@ use chapchoo_persistence::{
     ConversationMessageRole, ConversationMessageScope, ConversationMessageWindow,
     ConversationNativePreparation, ConversationPreparationFailure,
     ConversationPreparationFreshness, ConversationPreparationOutcome, ConversationPreparationState,
-    ConversationWorkSummary, EventPayloadChunk,
+    ConversationWorkSummary, CurrentMessagePageRequest, EventPayloadChunk,
 };
 use serde::{Deserialize, Serialize};
 
@@ -82,6 +82,14 @@ impl MessageScope {
             conversation_id: &self.conversation_id,
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct MessagePageScope {
+    agent_id: String,
+    conversation_id: String,
+    expected_conversation_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -187,25 +195,64 @@ impl Message {
 }
 
 #[derive(Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub(super) enum MessagePageEvent {
-    Message { message: Message },
-    Complete { through: Decimal },
+    Message {
+        message: Message,
+    },
+    Complete {
+        through: Decimal,
+        conversation_id: Option<String>,
+        reset: bool,
+    },
 }
 
 pub(super) async fn chat_messages(
     host: &Host,
-    scope: MessageScope,
+    scope: MessagePageScope,
     window: MessageWindow,
     events: tauri::ipc::Channel<MessagePageEvent>,
 ) -> DesktopResult<()> {
     const CHUNK_BYTES: u32 = 32 * 1024;
     let time = now()?;
-    let scope = scope.read();
     let page = host
         .conversation
-        .messages(&host.owner, &scope, window.into(), 25, time)
+        .current_message_page(
+            &host.owner,
+            CurrentMessagePageRequest {
+                agent_id: &scope.agent_id,
+                team_id: None,
+                exact_conversation_id: (!scope.conversation_id.is_empty())
+                    .then_some(scope.conversation_id.as_str()),
+                expected_conversation_id: scope.expected_conversation_id.as_deref().or_else(|| {
+                    (!scope.conversation_id.is_empty()).then_some(scope.conversation_id.as_str())
+                }),
+                cached_head: None,
+                window: window.into(),
+                limit: 25,
+            },
+            time,
+        )
         .await?;
+    let reset = page.reset;
+    let Some(conversation_id) = page.conversation_id else {
+        return events
+            .send(MessagePageEvent::Complete {
+                through: Decimal(0),
+                conversation_id: None,
+                reset,
+            })
+            .map_err(|_| DesktopError::Unavailable);
+    };
+    let scope = ConversationMessageScope {
+        agent_id: &scope.agent_id,
+        conversation_id: &conversation_id,
+    };
+    let page = page.region;
     let bodies = host
         .conversation
         .message_page_bodies(&host.owner, &scope, &page, time)
@@ -254,6 +301,8 @@ pub(super) async fn chat_messages(
     events
         .send(MessagePageEvent::Complete {
             through: Decimal(page.through),
+            conversation_id: Some(conversation_id),
+            reset,
         })
         .map_err(|_| DesktopError::Unavailable)
 }
@@ -432,17 +481,6 @@ pub(super) struct ChatHeader {
 // remain independent of starting a Connector or submitting input.
 pub(super) async fn chat_prepare(host: &Host, agent_id: String) -> DesktopResult<()> {
     host.prepare_open_conversation(&agent_id).await
-}
-
-pub(super) async fn chat_conversation_id(
-    host: &Host,
-    agent_id: String,
-) -> DesktopResult<Option<String>> {
-    Ok(host
-        .conversation
-        .owner_conversation(&host.owner, &agent_id, now()?)
-        .await?
-        .map(|value| value.id))
 }
 
 pub(super) async fn chat_current(host: &Host, agent_id: String) -> DesktopResult<ChatHeader> {

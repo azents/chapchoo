@@ -2,6 +2,7 @@
 
 pub(crate) mod connections;
 pub(crate) mod files;
+mod message_cache;
 pub(crate) mod operations;
 mod registry;
 

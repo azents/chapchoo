@@ -85,7 +85,6 @@ export function conversationMessageApi(
   token: string | null,
 ): ConversationMessageApi {
   return {
-    inputTarget: (value) => call(client.inputTarget.bind(client), value, token),
     readMessagePage: (value, receive) =>
       readMessagePage(client, value, token, receive),
   };

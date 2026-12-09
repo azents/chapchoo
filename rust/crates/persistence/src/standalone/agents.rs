@@ -352,6 +352,7 @@ impl Store {
         owner: &LocalOwner,
         agent_id: &str,
         profile: &UpdateAgentProfile,
+        expected: &UpdateAgentProfile,
         now: i64,
     ) -> Result<AgentSummary, StoreError> {
         if !valid_name(&profile.name) || AgentPalette::parse(&profile.palette_key).is_err() {
@@ -366,6 +367,7 @@ impl Store {
             .map_err(StoreError::pool)?;
         lease.immediate_transaction::<_, StoreError, _>(async |connection| {
             let install = owner_installation(connection, owner).await?;
+            local_agent_summary(connection, &install, agent, now).await?.require_profile(expected)?;
             diesel::sql_query("SELECT * FROM profile_images WHERE id=? AND item_type='AGENT'")
                 .bind::<IdentitySql, _>(image)
                 .get_result::<CatalogueRow>(connection)
