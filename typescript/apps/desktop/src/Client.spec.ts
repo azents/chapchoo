@@ -416,6 +416,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     ).toBeEnabled();
     await attachment.getByRole("button", { name: "Open original" }).click();
     const imageDialog = page.getByRole("dialog", { name: "original.png" });
+    await expect(page.locator('[role="dialog"]:visible')).toHaveCount(1);
     await expect(
       imageDialog.getByRole("img", { name: "original.png" }),
     ).toBeVisible();
@@ -426,8 +427,17 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
           .evaluate((image: HTMLImageElement) => image.naturalWidth),
       )
       .toBeGreaterThan(0);
+    const startComputer = page.locator("main").getByRole("button", {
+      name: "Start",
+      exact: true,
+      includeHidden: true,
+    });
+    stopped.add("second");
+    await expect(startComputer).toBeVisible();
     await imageDialog.getByRole("button", { name: "Zoom in" }).click();
     await expect(imageDialog.getByText("150%")).toBeVisible();
+    stopped.delete("second");
+    await expect(startComputer).toHaveCount(0);
     await expect
       .poll(() =>
         imageDialog
