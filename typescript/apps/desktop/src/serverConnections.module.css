@@ -63,7 +63,7 @@
 }
 
 .railTooltip {
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-md);
   border: 1px solid var(--chapchoo-color-border);
   border-radius: var(--mantine-radius-sm);
   background: var(--chapchoo-color-surface);
