@@ -16,11 +16,12 @@ use zeroize::Zeroizing;
 const KEYCHAIN_SERVICE: &str = "io.chapchoo.desktop";
 const KEYCHAIN_ACCOUNT: &str = "installation-root";
 
+#[derive(Clone)]
 pub(super) struct Installation {
     pub root: PathBuf,
     pub cache: PathBuf,
     pub store: Store,
-    pub lock: File,
+    pub lock: Arc<File>,
 }
 
 impl Installation {
@@ -54,7 +55,7 @@ impl Installation {
             root,
             cache,
             store,
-            lock,
+            lock: Arc::new(lock),
         })
     }
 }

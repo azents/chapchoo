@@ -817,7 +817,9 @@ export function ConversationBody({
             {copy.retry}
           </Button>
         </Group>
-      ) : controls.read === "loading" || controls.olderRead === "loading" ? (
+      ) : messages?.read === "loading" ||
+        controls.read === "loading" ||
+        controls.olderRead === "loading" ? (
         <Text key="activity-loading" role="status">
           {copy.loading}
         </Text>

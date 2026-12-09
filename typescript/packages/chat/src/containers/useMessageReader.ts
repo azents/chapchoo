@@ -170,11 +170,15 @@ export function useMessageReader(
     runNow.current = () => {
       void run();
     };
-    // Hydration starts with the rendered page, not a duplicate immediate read.
     if (active) {
-      timer = setTimeout(() => {
+      if (initialFetch && latest.current) {
         void run();
-      }, 1000);
+      } else {
+        // Hydration begins with the server-rendered page.
+        timer = setTimeout(() => {
+          void run();
+        }, 1000);
+      }
     }
     return () => {
       generation.current += 1;

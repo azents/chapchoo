@@ -7,9 +7,9 @@
 
 .shell {
   --desktop-sidebar-width: 224px;
-  --desktop-header-height: 44px;
+  --desktop-header-height: 48px;
   --desktop-control-leading: 88px;
-  --desktop-control-center: 22px;
+  --desktop-control-center: 24px;
   --desktop-toggle-size: 28px;
   --desktop-content-inset: var(--mantine-spacing-xl);
   --desktop-server-rail-width: calc(3.75rem * var(--mantine-scale));

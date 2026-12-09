@@ -12,7 +12,7 @@ use tauri::{Manager, RunEvent, WindowEvent};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use self::execution::Host;
+use self::{execution::Host, installation::Installation};
 
 type DesktopResult<T> = Result<T, DesktopError>;
 const MAIN_WINDOW: &str = "main";
@@ -94,6 +94,7 @@ fn now() -> DesktopResult<i64> {
 
 struct DesktopState {
     path: PathBuf,
+    installation: tokio::sync::OnceCell<Installation>,
     host: Mutex<Option<Arc<Host>>>,
     closing: CancellationToken,
 }
@@ -104,14 +105,25 @@ impl DesktopState {
         if self.closing.is_cancelled() {
             return Err(DesktopError::Unavailable);
         }
-        if let Some(open) = host.as_ref() {
-            open.check()?;
+        if let Some(open) = host.as_ref()
+            && open.check().is_ok()
+        {
             return Ok(open.clone());
+        }
+        if let Some(expired) = host.take() {
+            tracing::info!("Recovering the local desktop runtime");
+            expired.shutdown().await;
         }
         let open = tokio::select! {
             biased;
             () = self.closing.cancelled() => return Err(DesktopError::Unavailable),
-            result = Host::open(self.path.clone()) => Arc::new(result?),
+            result = async {
+                let installation = self
+                    .installation
+                    .get_or_try_init(|| Installation::open(self.path.clone()))
+                    .await?;
+                Host::open_installation(installation.clone()).await
+            } => Arc::new(result?),
         };
         *host = Some(open.clone());
         Ok(open)
@@ -141,6 +153,7 @@ pub(super) fn run() -> tauri::Result<()> {
             app.manage(crate::client::files::Transfers::default());
             app.manage(DesktopState {
                 path,
+                installation: tokio::sync::OnceCell::new(),
                 host: Mutex::new(None),
                 closing: CancellationToken::new(),
             });

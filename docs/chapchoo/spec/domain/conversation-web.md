@@ -29,6 +29,8 @@ instead of account, Team or externally managed Computer settings.
 
 The macOS window left-aligns the current screen title with its main content
 inset. When the sidebar is hidden, the title starts next to the sidebar toggle.
+The title and sidebar toggle share the vertical center of the system window
+controls in the top safe area.
 The sidebar and main area meet at their background color boundary.
 The server switcher always shows **This Mac** and any saved server accounts.
 Account icons show initials and mark accounts that need to sign in again.
@@ -51,7 +53,10 @@ without requiring network reachability. Opening an Agent starts its local
 Connector and prepares the Codex conversation before the first message. Codex
 reports the model and tuning choices during preparation. The app keeps each
 opened Agent's Connector across window close and Agent switching, and drains
-it on Quit. Receipt and record reads are side-effect free. When a retained
+it on Quit. If the local Control registration or stream owner becomes unusable,
+the next local request drains that runtime and opens a replacement on the same
+locked installation. The replacement uses a fresh Control registration. Receipt
+and record reads are side-effect free. When a retained
 input needs a Connector after reopening, the Agent waits for **Resume
 conversation** or a new explicit Send before starting that Connector. The app delivers
 explicit Send, Retry, Delete, typed answers and Stop to the same private
@@ -77,6 +82,20 @@ attachment and a qualified workspace file. The exact original can remain
 available after an in-place edit; a different file at the same path cannot
 inherit its authorization. A confirmed missing file and an unavailable
 identity or read have different states.
+
+## Connected desktop Chat
+
+Client mode reads the selected Agent's Computer status from the server and uses
+the web Chat's Activity controls for start, stop, restart, and an eligible
+preparation retry. The server authorizes each lifecycle request against the
+observed request ID. Opening a remote attachment original uses the observed
+power and Connector status and a separate receipt-scoped read. Preview and
+upload availability are independent of that original read.
+
+Desktop starts the first transcript read immediately. The loading state stays
+visible until its message bodies are ready. A conversation read validates the
+page boundaries, reads message bodies in bounded concurrent batches and
+preserves receipt order.
 
 ## Conversation Work summary
 

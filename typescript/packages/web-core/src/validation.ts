@@ -18,6 +18,8 @@ import { displayPart } from "./display.js";
 import type { DisplayValue } from "./display.js";
 import { teamKind } from "./browser.js";
 import type { Team as BrowserTeam } from "./browser.js";
+import { timestampValue, validTimestamp } from "./timestamp.js";
+export { validTimestamp } from "./timestamp.js";
 import { validHandle } from "./handle.js";
 
 export function display(value: unknown): DisplayValue {
@@ -40,26 +42,11 @@ export function display(value: unknown): DisplayValue {
 function required(value: string): boolean {
   return value.length > 0;
 }
-export function validTimestamp(
-  value: Timestamp | null | undefined,
-): value is Timestamp {
-  return (
-    value != null &&
-    typeof value.seconds === "bigint" &&
-    value.seconds >= -62135596800n &&
-    value.seconds <= 253402300799n &&
-    Number.isInteger(value.nanos) &&
-    value.nanos >= 0 &&
-    value.nanos < 1_000_000_000
-  );
-}
 export function timestampMilliseconds(value: Timestamp): number {
   if (!validTimestamp(value)) {
     return invalidResponse();
   }
-  return Number(
-    value.seconds * 1000n + BigInt(Math.floor(value.nanos / 1_000_000)),
-  );
+  return timestampValue(value);
 }
 export function user(value: User): User {
   display(value.display);

@@ -1,6 +1,8 @@
 import { conversationStatus } from "@chapchoo/chat/chatStatus";
 import { Chat } from "@chapchoo/chat/components/Chat";
+import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
 import { ConversationHistory } from "@chapchoo/chat/components/ConversationHistory";
+import { computerDetailCopy } from "@chapchoo/chat/computerDetailCopy";
 import { useChatFocus } from "@chapchoo/chat/containers/useChatFocus";
 import { useConversationReader } from "@chapchoo/chat/containers/useConversationReader";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
@@ -13,12 +15,15 @@ import {
   requestErrorLabel,
 } from "@chapchoo/chat/copy";
 import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
+import { ConfirmationDialog } from "@chapchoo/ui/ConfirmationDialog";
+import { computerAttachmentPower } from "@chapchoo/web-core/computer-observation";
+import { computerCopy } from "@chapchoo/web-core/computer-messages";
 import { conversationActivity } from "@chapchoo/web-core/conversation-activity";
 import {
   initialQuestionDraft,
   reviewQuestionAnswer,
 } from "@chapchoo/web-core/conversation-form";
-import { Box, Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { Alert, Box, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { desktopError } from "./desktop";
 import { remoteChat } from "./clientChat";
@@ -28,6 +33,7 @@ import { desktopChat, desktopChatFiles } from "./desktopChat";
 import type { ChatOperations } from "./desktopChat";
 import { chatRequestError as errorKind } from "./chatRequestError";
 import { useDesktopChatSettings } from "./useDesktopChatSettings";
+import { useRemoteComputer } from "./useRemoteComputer";
 import type { ReadConversationRegion } from "@chapchoo/chat/containers/useConversationReader";
 import type { ChatCopy } from "@chapchoo/chat/copy";
 import type {
@@ -204,6 +210,10 @@ export function DesktopChat({
   }));
   const [opened, setOpened] = useState(false);
   const [details, setDetails] = useState(false);
+  const [computerDetails, setComputerDetails] = useState(false);
+  const remote = useRemoteComputer(scope);
+  const powerCopy = computerCopy(locale);
+  const confirmation = remote.actions.confirmation;
   const [history, setHistory] = useState<HistoryState>();
   const activeDraft =
     pending?.state !== "accepted" ? pending?.request : undefined;
@@ -832,6 +842,19 @@ export function DesktopChat({
       ? prepareError
       : undefined;
   const attachmentConversation = transcript ?? conversationId;
+  const computer = remote.computer;
+  const attachmentPower = scope
+    ? computerAttachmentPower(computer, remote.stale)
+    : uploadAvailable
+      ? "running"
+      : "unavailable";
+  const startComputer =
+    computer &&
+    !remote.stale &&
+    !remote.pending &&
+    computer.actions.some((item) => item.action === "start" && item.available)
+      ? (): void => remote.actions.select("start", computer.requestId)
+      : undefined;
   const openDetails = (event: MouseEvent<HTMLAnchorElement>): void => {
     event.preventDefault();
     captureNestedOpener();
@@ -861,11 +884,77 @@ export function DesktopChat({
                 conversationId: attachmentConversation,
                 native: attachmentAccess,
                 locale,
-                power: uploadAvailable ? "running" : "unavailable",
+                power: attachmentPower,
+                start: startComputer,
               }
             : undefined
         }
         settingsPages={settingsPages}
+        activityControls={
+          computer ? (
+            <ComputerControls
+              computer={computer}
+              copy={powerCopy}
+              detailCopy={computerDetailCopy(locale)}
+              stale={remote.stale}
+              pending={remote.pending}
+              detailsOpened={computerDetails}
+              onOpenDetails={() => {
+                captureNestedOpener();
+                setComputerDetails(true);
+              }}
+              onCloseDetails={() => setComputerDetails(false)}
+              onDetailsExit={focus.nestedClosed}
+              onAction={(action) => {
+                if (action !== "start") captureNestedOpener();
+                remote.actions.select(action, computer.requestId);
+              }}
+              onRefresh={remote.refresh}
+              formatTime={(value) =>
+                new Intl.DateTimeFormat(locale, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }).format(value)
+              }
+            />
+          ) : null
+        }
+        activityNotice={
+          remote.failure && !confirmation ? (
+            <Alert color="red" role="alert">
+              {remote.failure}
+            </Alert>
+          ) : null
+        }
+        activityOverlay={
+          scope ? (
+            <ConfirmationDialog
+              opened={confirmation !== null}
+              title={
+                confirmation
+                  ? powerCopy[confirmation.action]
+                  : powerCopy.confirm
+              }
+              message={
+                confirmation?.action === "retryPreparation"
+                  ? powerCopy.retryPreparationWarning
+                  : powerCopy.stopWarning
+              }
+              confirmLabel={powerCopy.confirm}
+              cancelLabel={powerCopy.cancel}
+              onConfirm={remote.actions.confirm}
+              onCancel={remote.actions.cancel}
+              onExitTransitionEnd={focus.nestedClosed}
+              state={
+                remote.pending
+                  ? { type: "PENDING" }
+                  : remote.failure
+                    ? { type: "ERROR", message: remote.failure }
+                    : { type: "READY" }
+              }
+            />
+          ) : null
+        }
         modelSelection={modelSelection}
         conversation={controls}
         messages={{
@@ -923,7 +1012,16 @@ export function DesktopChat({
           nativeError ?? (error ? requestErrorLabel(copy, error) : undefined)
         }
         statusAction={
-          interrupted && operations.resume ? (
+          attachmentPower === "stopped" ? (
+            <Button
+              variant="subtle"
+              size="compact-sm"
+              onClick={startComputer}
+              disabled={!startComputer}
+            >
+              {powerCopy.start}
+            </Button>
+          ) : interrupted && operations.resume ? (
             <Button
               variant="subtle"
               size="compact-sm"
@@ -1009,7 +1107,7 @@ export function DesktopChat({
         onStop={() => void stopWork()}
         floating={floating}
         focus={focus}
-        nestedActivityOpen={details}
+        nestedActivityOpen={details || computerDetails || confirmation !== null}
       />
       <Modal
         opened={details}

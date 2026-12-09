@@ -29,6 +29,8 @@ export interface MessageProjectionReader {
   ): Promise<ConversationChunk>;
 }
 
+const messageReadConcurrency = 5;
+
 export async function readProjectedMessages(
   api: MessageProjectionReader,
   input: {
@@ -61,7 +63,6 @@ export async function readProjectedMessages(
         (window.through !== undefined && page.through !== window.through)))
   )
     throw new Error("Conversation message boundary changed");
-  const messages: ConversationMessage[] = [];
   const ids = new Set<string>();
   let previous = 0n;
   for (const metadata of page.messages) {
@@ -77,12 +78,17 @@ export async function readProjectedMessages(
       throw new Error("Conversation message metadata changed");
     ids.add(metadata.id);
     previous = metadata.order;
+  }
+  const messages: ConversationMessage[] = [];
+  async function read(
+    metadata: MessageProjection,
+  ): Promise<ConversationMessage> {
     const bytes = await readProjectionBytes(
       (offset) => api.message(scope, metadata.id, offset),
       metadata.totalBytes,
     );
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    messages.push({
+    return {
       id: metadata.id,
       role: metadata.role,
       order: metadata.order,
@@ -94,7 +100,15 @@ export async function readProjectedMessages(
       ...(metadata.attachments?.length
         ? { attachments: metadata.attachments }
         : {}),
-    });
+    };
+  }
+  for (
+    let index = 0;
+    index < page.messages.length;
+    index += messageReadConcurrency
+  ) {
+    const batch = page.messages.slice(index, index + messageReadConcurrency);
+    messages.push(...(await Promise.all(batch.map(read))));
   }
   const finalConversation = await api.current(input.agentId);
   if (finalConversation !== conversationId)

@@ -38,6 +38,47 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     })),
   };
   const delivered = new Map<string, { text: string; requestId: string }>();
+  const stopped = new Set<string>();
+  let releasePreviousMessage = (): void => {};
+  let previousMessageRequested = false;
+  const previousMessageRead = new Promise<void>((resolve) => {
+    releasePreviousMessage = resolve;
+  });
+  function remoteAgent(account: string): Computers.Agent {
+    return Computers.Agent.create({
+      id: agentId,
+      name: "Remote " + account,
+      teamId: workspaceId,
+      handle: "remote",
+      paletteKey: "sage",
+      profileImageId: "fixture-profile",
+      profileImageAssetKey: "03-corgi",
+      computer: Computers.Computer.create({
+        id: "fixture-computer",
+        requestId: "fixture-power-revision",
+        action: Computers.Action.ACTION_START,
+        desired: Computers.DesiredState.DESIRED_STATE_RUNNING,
+        phase: Computers.Phase.PHASE_COMPLETED,
+        power: stopped.has(account)
+          ? Computers.Power.POWER_STOPPED
+          : Computers.Power.POWER_RUNNING,
+        connector: Computers.Connectivity.CONNECTIVITY_CONNECTED,
+        management: Computers.Connectivity.CONNECTIVITY_CONNECTED,
+        lastKnownPower: Computers.Power.POWER_RUNNING,
+        savedEnvironment: Computers.SavedEnvironment.SAVED_ENVIRONMENT_VERIFIED,
+        actions: [
+          {
+            action: Computers.Action.ACTION_STOP,
+            available: !stopped.has(account),
+          },
+          {
+            action: Computers.Action.ACTION_START,
+            available: stopped.has(account),
+          },
+        ],
+      }),
+    });
+  }
   let resumeFirst = (): void => {};
   let expireSecond = false;
   const deferred = new Promise<void>((resolve) => {
@@ -63,23 +104,31 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
         expect(request.page?.limit).toBe(20);
         return bytes(
           Computers.AgentList.encode({
-            items: [
-              Computers.Agent.create({
-                id: agentId,
-                name: "Remote " + account,
-                teamId: workspaceId,
-                handle: "remote",
-                paletteKey: "sage",
-                profileImageAssetKey: "03-corgi",
-              }),
-            ],
+            items: [remoteAgent(account)],
           }).finish(),
         );
+      }
+      if (operation === "get_agent_in_team") {
+        const request = Computers.TeamAgentRequest.decode(
+          Uint8Array.from(payload),
+        );
+        expect(request).toEqual({ teamId: workspaceId, handle: "remote" });
+        return bytes(Computers.Agent.encode(remoteAgent(account)).finish());
       }
       expect(scope.agentId).toBe(agentId);
       expect(scope.agentHandle).toBe("remote");
       const message = delivered.get(account);
       switch (operation) {
+        case "request_computer_lifecycle": {
+          const request = Computers.LifecycleRequest.decode(
+            Uint8Array.from(payload),
+          );
+          expect(request.agentId).toBe(agentId);
+          expect(request.expectedRequestId).toBe("fixture-power-revision");
+          expect(request.action).toBe(Computers.Action.ACTION_STOP);
+          stopped.add(account);
+          return bytes(Computers.Agent.encode(remoteAgent(account)).finish());
+        }
         case "current":
           if (account === "second" && expireSecond) return "sign_in_required";
           return bytes(
@@ -101,28 +150,45 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
             Uint8Array.from(payload),
           );
           expect(request.scope).toEqual({ agentId, conversationId });
+          const order =
+            message?.requestId === "previous" || account === "first" ? 1n : 2n;
           return bytes(
             Chat.MessageRegion.encode({
-              through: message ? 1n : 0n,
-              messages: message
-                ? [
-                    Chat.MessageMetadata.create({
-                      id: "message",
-                      receiptOrder: 1n,
-                      receivedAt: 1_760_000_000_000n,
-                      role: Chat.MessageRole.MESSAGE_ROLE_USER,
-                      totalBytes: BigInt(
-                        new TextEncoder().encode(message.text).length,
-                      ),
-                      sourceInputRequestId: message.requestId,
-                    }),
-                  ]
-                : [],
+              through: request.after?.through ?? (message ? order : 0n),
+              messages:
+                message && order > (request.after?.order ?? 0n)
+                  ? [
+                      Chat.MessageMetadata.create({
+                        id: "message-" + order,
+                        receiptOrder: order,
+                        receivedAt: 1_760_000_000_000n,
+                        role: Chat.MessageRole.MESSAGE_ROLE_USER,
+                        totalBytes: BigInt(
+                          new TextEncoder().encode(message.text).length,
+                        ),
+                        sourceInputRequestId: message.requestId,
+                        attachments:
+                          message.requestId === "previous"
+                            ? [
+                                {
+                                  id: "fixture-attachment",
+                                  displayName: "original.png",
+                                  hasSavedPreview: false,
+                                },
+                              ]
+                            : [],
+                      }),
+                    ]
+                  : [],
             }).finish(),
           );
         }
         case "read_message": {
           if (!message) throw new Error("No message for this account");
+          if (message.requestId === "previous") {
+            previousMessageRequested = true;
+            await previousMessageRead;
+          }
           const request = Chat.OwnerMessageRead.decode(
             Uint8Array.from(payload),
           );
@@ -203,7 +269,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
               case "desktop_agents":
                 return Promise.resolve([]);
               case "desktop_toolbar":
-                return Promise.resolve({ center: 22, height: 44, leading: 88 });
+                return Promise.resolve({ center: 24, height: 48, leading: 88 });
               case "desktop_client_connections":
                 return Promise.resolve([server]);
               case "desktop_client_workspaces":
@@ -220,6 +286,8 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
                       )
                     : reply,
                 );
+              case "desktop_client_original":
+                return Promise.resolve({ result: "image", bytes: 123 });
               default:
                 return Promise.reject(
                   new Error("Unexpected desktop command " + command),
@@ -296,6 +364,10 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await expect(page.getByRole("tooltip")).toHaveText(
       "Fixture Server · second@example.invalid",
     );
+    delivered.set("second", {
+      text: "Previous conversation",
+      requestId: "previous",
+    });
     await secondAccount.click();
     await expect(secondAccount).toHaveAttribute("aria-current", "true");
     await page.getByRole("button", { name: "Show sidebar" }).click();
@@ -305,6 +377,21 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       .click();
     await expect(editor).toHaveText("");
     await expect(page.getByText("First account only")).toHaveCount(0);
+    await expect.poll(() => previousMessageRequested).toBe(true);
+    await expect(page.getByRole("log").getByRole("status")).toHaveText(
+      "Loading conversation…",
+    );
+    releasePreviousMessage();
+    await expect(
+      page.getByText("Previous conversation", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "original.png" }).click();
+    const attachment = page.getByRole("dialog", { name: "Attachments" });
+    await expect(
+      attachment.getByRole("button", { name: "Open original" }),
+    ).toBeEnabled();
+    await page.keyboard.press("Escape");
+    await expect(attachment).toBeHidden();
     resumeFirst();
     await editor.fill("Second account only");
     await editor.press("Enter");
@@ -313,6 +400,14 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     ).toBeVisible();
     await expect(page.getByText("First account only")).toHaveCount(0);
     expect(delivered.get("second")?.text).toBe("Second account only");
+    await page.getByRole("button", { name: "Activity: Remote second" }).click();
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    expect(stopped.size).toBe(0);
+    await page
+      .getByRole("dialog", { name: "Stop" })
+      .getByRole("button", { name: "Confirm" })
+      .click();
+    await expect.poll(() => [...stopped]).toEqual(["second"]);
     expireSecond = true;
     await expect(
       page.getByRole("button", { name: "Sign in again" }),
@@ -327,6 +422,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     ).toBeVisible();
     await expect(page.getByText("Second account only")).toHaveCount(0);
   } finally {
+    releasePreviousMessage();
     resumeFirst();
   }
 });

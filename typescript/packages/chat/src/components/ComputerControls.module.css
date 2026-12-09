@@ -1,0 +1,23 @@
+.statusDot {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.controlRow {
+  border-bottom: 0.0625rem solid var(--chapchoo-color-border);
+  padding: var(--mantine-spacing-lg) var(--mantine-spacing-xs);
+}
+.diagnosticSummary {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--chapchoo-color-muted);
+  cursor: pointer;
+}
+.controlHelp {
+  display: inline-flex;
+  border-radius: var(--mantine-radius-sm);
+}
+.controlHelp:focus-visible {
+  outline: 0.125rem solid var(--chapchoo-color-focus);
+  outline-offset: var(--mantine-spacing-xs);
+}
