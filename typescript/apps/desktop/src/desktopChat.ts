@@ -1,3 +1,7 @@
+import type {
+  HarnessSupplyChoice,
+  SavedHarnessSupply,
+} from "@chapchoo/web-core/conversation-types";
 import type { NativeAttachmentAccess } from "@chapchoo/chat/components/ChatFiles";
 import { invoke } from "@tauri-apps/api/core";
 import { readProjectedMessages } from "@chapchoo/web-core/conversation-message-projection";
@@ -409,13 +413,13 @@ interface ModelTarget {
 type ModelSpeed = "standard" | "fast" | "ultrafast";
 type PermissionMode = "approve_for_me" | "full_access" | "ask_for_approval";
 
-interface ModelTuning {
+export interface ModelTuning {
   effort?: string;
   speed?: ModelSpeed;
   permission_mode?: PermissionMode;
 }
 
-interface ModelChoice {
+export interface ModelChoice {
   id: string;
   label: string;
   capabilities?: { efforts: string[]; speeds: ModelSpeed[] };
@@ -431,7 +435,7 @@ export interface NativeModel {
   permissionModes: PermissionMode[];
 }
 
-interface ModelReceipt {
+export interface ModelReceipt {
   requestId: string;
   model: ModelChoice | null;
   tuning: ModelTuning;
@@ -679,3 +683,19 @@ export const desktopChatFiles = {
       }),
   }),
 };
+
+export type ChatOperations = Omit<typeof desktopChat, "prepare" | "resume"> &
+  Partial<Pick<typeof desktopChat, "prepare" | "resume">> & {
+    supply?: RemoteSupplyOperations;
+  };
+export type ChatFileOperations = typeof desktopChatFiles;
+
+export interface RemoteSupplyOperations {
+  read: () => Promise<SavedHarnessSupply>;
+  save: (value: {
+    requestId: string;
+    expectedRequestId?: string;
+    choice: HarnessSupplyChoice;
+  }) => Promise<SavedHarnessSupply>;
+  result: (requestId: string) => Promise<SavedHarnessSupply | null>;
+}

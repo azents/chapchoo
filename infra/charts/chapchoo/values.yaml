@@ -79,6 +79,7 @@ mail:
   existingCredentialsSecret: ""
   usernameKey: username
   passwordKey: password
+desktopClientApiUrl: ""
 general:
   enabled: true
   replicas: 1

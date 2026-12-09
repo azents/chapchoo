@@ -67,7 +67,8 @@
       "passThroughEnv": [
         "CHAPCHOO_PUBLIC_URL",
         "CHAPCHOO_WEB_HOST",
-        "CHAPCHOO_BACKEND_URL"
+        "CHAPCHOO_BACKEND_URL",
+        "CHAPCHOO_DESKTOP_CLIENT_API_URL"
       ],
       "cache": false,
       "persistent": true

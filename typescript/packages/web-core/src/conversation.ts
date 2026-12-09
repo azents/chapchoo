@@ -12,7 +12,7 @@ import {
   StopState,
   PreparationFreshness,
   SetupFailure,
-} from "@chapchoo/rpc-client/conversations";
+} from "@chapchoo/rpc-client/wire/conversations";
 import { z } from "zod";
 import {
   conversationPieceBytes as pieceBytes,
@@ -29,9 +29,8 @@ import type {
   ConversationReadInput,
   ProjectedInputScope,
 } from "./conversation-region-projection.js";
-import { call } from "./rpc.js";
 import { decodeHarnessSupply } from "./conversation-supply.js";
-import type * as Wire from "@chapchoo/rpc-client/conversations";
+import type * as Wire from "@chapchoo/rpc-client/wire/conversations";
 import type {
   ConversationAnswer,
   ChatProgress,
@@ -78,61 +77,6 @@ export interface ConversationApi {
   stopResult(
     value: Wire.OwnerStopResultRequest,
   ): Promise<Wire.OptionalStopReceipt>;
-}
-export function conversationApi(
-  client: Wire.ConversationsClient,
-  token: string | null,
-): ConversationApi {
-  return {
-    current: (value) => call(client.current.bind(client), value, token),
-    records: (value) => call(client.records.bind(client), value, token),
-    latestPlan: (value) => call(client.latestPlan.bind(client), value, token),
-    inputs: (value) => call(client.inputs.bind(client), value, token),
-    readInput: (value) => call(client.readInput.bind(client), value, token),
-    fields: (value) => call(client.fields.bind(client), value, token),
-    readField: (value) => call(client.readField.bind(client), value, token),
-    liveRequests: (value) =>
-      call(client.liveRequests.bind(client), value, token),
-    requestAnswer: (value) =>
-      call(client.requestAnswer.bind(client), value, token),
-    readAnswer: (value) => call(client.readAnswer.bind(client), value, token),
-    submitInput: (value) => call(client.submitInput.bind(client), value, token),
-    submitAttachedInput: (value) =>
-      call(client.submitAttachedInput.bind(client), value, token),
-    inputResult: (value) => call(client.inputResult.bind(client), value, token),
-    deleteInput: (value) => call(client.deleteInput.bind(client), value, token),
-    retryInput: (value) => call(client.retryInput.bind(client), value, token),
-    submitAnswer: (value) =>
-      call(client.submitAnswer.bind(client), value, token),
-    answerResult: (value) =>
-      call(client.answerResult.bind(client), value, token),
-    stop: (value) => call(client.stop.bind(client), value, token),
-    stopResult: (value) => call(client.stopResult.bind(client), value, token),
-  };
-}
-export async function readConversationInputTarget(
-  client: Wire.ConversationsClient,
-  token: string,
-  agentId: string,
-): Promise<ConversationRegion> {
-  const { conversation, attachmentUploadAvailable } = await call(
-    client.inputTarget.bind(client),
-    { agentId },
-    token,
-  );
-  return {
-    header: conversationHeader(agentId, {
-      conversation,
-      attachmentUploadAvailable,
-      observedNative: undefined,
-      startup: undefined,
-      work: undefined,
-      waitingForInput: false,
-      codexLaunchFailure: CodexLaunchFailure.CODEX_LAUNCH_FAILURE_UNSPECIFIED,
-    }),
-    records: [],
-    renderedAt: Date.now(),
-  };
 }
 export function conversationHeader(
   agentId: string,
@@ -277,8 +221,8 @@ const kinds: Partial<Record<RecordKind, ConversationRecord["kind"]>> = {
 export async function readConversationBytes(
   read: (offset: number) => Promise<Wire.FieldChunk>,
   expected?: bigint,
-): Promise<Buffer> {
-  return Buffer.from(await readProjectionBytes(read, expected));
+): Promise<Uint8Array> {
+  return readProjectionBytes(read, expected);
 }
 const fields: Partial<Record<RecordField, ProjectionField>> = {
   [RecordField.RECORD_FIELD_CONTENT]: "content",
@@ -560,7 +504,7 @@ export async function submitConversationInput(
     uploadIds?: string[];
   },
 ): Promise<InputReceipt> {
-  const content = Buffer.from(value.text, "utf8");
+  const content = new TextEncoder().encode(value.text);
   if (!value.text.trim() || value.text.includes("\0"))
     throw new Error("Conversation input is invalid");
   const uploadIds = value.uploadIds?.slice() ?? [];
@@ -608,9 +552,7 @@ export async function submitConversationAnswer(
     answer: ConversationAnswer;
   },
 ): Promise<{ id: string; delivery: ReturnType<typeof answerDelivery> }> {
-  const content = Buffer.from(
-    TypedAnswer.encode(encodeAnswer(value.answer)).finish(),
-  );
+  const content = TypedAnswer.encode(encodeAnswer(value.answer)).finish();
   for (let offset = 0; offset < content.length; offset += pieceBytes) {
     const piece = content.subarray(offset, offset + pieceBytes);
     const progress = await api.submitAnswer({

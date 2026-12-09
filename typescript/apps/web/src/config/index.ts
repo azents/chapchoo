@@ -1,5 +1,6 @@
 /* eslint-disable check-file/no-index -- This defining module is the required environment boundary, not a barrel. */
 import {
+  isLoopback,
   publicWebConfig,
   webConfig,
   webDestination,
@@ -32,6 +33,41 @@ export function getListener(): { host: string; port: number } {
 
 export function getNavigationConfig(): { adminUrl: string | null } {
   return { adminUrl: webDestination(process.env.CHAPCHOO_ADMIN_WEB_URL) };
+}
+
+export function desktopClientOrigin(
+  advertised: string | null,
+  installation: string,
+): string | null {
+  if (!advertised || !URL.canParse(advertised) || !URL.canParse(installation)) {
+    return null;
+  }
+  const api = new URL(advertised);
+  const web = new URL(installation);
+  if (
+    api.pathname !== "/" ||
+    api.username ||
+    api.password ||
+    api.href !== `${api.origin}/`
+  ) {
+    return null;
+  }
+  if (web.protocol === "https:" && api.protocol === "https:") {
+    return api.origin;
+  }
+  const loopback =
+    web.protocol === "http:" &&
+    api.protocol === "http:" &&
+    isLoopback(web.hostname) &&
+    isLoopback(api.hostname);
+  return loopback ? api.origin : null;
+}
+
+export function getDesktopClientOrigin(): string | null {
+  return desktopClientOrigin(
+    process.env.CHAPCHOO_DESKTOP_CLIENT_API_URL ?? null,
+    process.env.CHAPCHOO_PUBLIC_URL ?? "http://localhost:3003",
+  );
 }
 
 /** Safe server-to-provider values; private endpoints stay on the Node side. */

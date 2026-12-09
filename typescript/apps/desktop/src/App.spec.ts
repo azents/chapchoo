@@ -576,10 +576,10 @@ test("keeps the sidebar and content below the native window controls", async ({
       };
     });
     expect(layout.dragStart).toBeGreaterThanOrEqual(88);
-    expect(layout.dragBottom).toBeGreaterThanOrEqual(48);
+    expect(layout.dragBottom).toBeGreaterThanOrEqual(40);
     expect(layout.sidebarLeft).toBe(0);
     expect(layout.sidebarTop).toBe(0);
-    expect(layout.dividerTop).toBe("0px");
+    expect(layout.dividerTop).toBe(`${layout.dragBottom}px`);
     expect(layout.navigationTop).toBeGreaterThanOrEqual(layout.dragBottom);
     expect(layout.contentTop).toBe(layout.dragBottom);
 
@@ -588,10 +588,17 @@ test("keeps the sidebar and content below the native window controls", async ({
       const bounds = icon.getBoundingClientRect();
       return bounds.top + bounds.height / 2;
     });
-    expect(iconCenter).toBe(14);
+    expect(iconCenter).toBe(layout.dragBottom / 2);
     await hideSidebar.click();
     const showSidebar = page.getByRole("button", { name: "Show sidebar" });
     await expect(showSidebar).toHaveAttribute("aria-expanded", "false");
+    const closedIconCenter = await showSidebar
+      .locator("svg")
+      .evaluate((icon) => {
+        const bounds = icon.getBoundingClientRect();
+        return bounds.top + bounds.height / 2;
+      });
+    expect(closedIconCenter).toBe(iconCenter);
     await expect
       .poll(() =>
         page

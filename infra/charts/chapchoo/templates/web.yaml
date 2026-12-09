@@ -46,6 +46,10 @@ spec:
             - name: CHAPCHOO_ADMIN_WEB_URL
               value: {{ . | quote }}
             {{- end }}
+            {{- with $.Values.desktopClientApiUrl }}
+            - name: CHAPCHOO_DESKTOP_CLIENT_API_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
             - name: CHAPCHOO_{{ upper $role }}_WEB_URL
               value: {{ $web.publicUrl | quote }}

@@ -1,4 +1,4 @@
-mod chat;
+pub(crate) mod chat;
 mod commands;
 mod execution;
 mod installation;
@@ -19,7 +19,7 @@ const MAIN_WINDOW: &str = "main";
 
 #[derive(Clone, Copy, Debug, Serialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
-enum DesktopError {
+pub(crate) enum DesktopError {
     #[error("Please allow Chapchoo to use its installation key in Keychain, then try again.")]
     Keychain,
     #[error("Chapchoo is open in another process.")]
@@ -134,8 +134,13 @@ pub(super) fn run() -> tauri::Result<()> {
     }
     let app = tauri::Builder::default()
         .setup(|app| {
+            let path = app.path().app_local_data_dir()?;
+            app.manage(crate::client::connections::ClientState::new(
+                path.join("client"),
+            ));
+            app.manage(crate::client::files::Transfers::default());
             app.manage(DesktopState {
-                path: app.path().app_local_data_dir()?,
+                path,
                 host: Mutex::new(None),
                 closing: CancellationToken::new(),
             });
@@ -152,6 +157,21 @@ pub(super) fn run() -> tauri::Result<()> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            crate::toolbar::desktop_toolbar,
+            crate::client::connections::desktop_validate_connection,
+            crate::client::connections::desktop_client_cancel_validation,
+            crate::client::connections::desktop_client_login,
+            crate::client::connections::desktop_client_connections,
+            crate::client::connections::desktop_client_rename_server,
+            crate::client::connections::desktop_client_disconnect,
+            crate::client::connections::desktop_client_workspaces,
+            crate::client::connections::desktop_client_select_workspace,
+            crate::client::operations::desktop_client_call,
+            crate::client::files::desktop_client_begin_upload,
+            crate::client::files::desktop_client_upload_piece,
+            crate::client::files::desktop_client_finish_upload,
+            crate::client::files::desktop_client_cancel_upload,
+            crate::client::files::desktop_client_original,
             invoke::desktop_start,
             invoke::desktop_agents,
             invoke::desktop_connections,

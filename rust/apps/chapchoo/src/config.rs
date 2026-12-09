@@ -429,6 +429,8 @@ pub struct WebConfig {
     pub directory: PathBuf,
 }
 
+const DESKTOP_CLIENT_API_URL: &str = "CHAPCHOO_DESKTOP_CLIENT_API_URL";
+
 impl fmt::Debug for WebConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("WebConfig([REDACTED])")
@@ -566,7 +568,12 @@ fn web_environment(
     ];
     let mut environment: Vec<_> = parent
         .into_iter()
-        .filter(|(name, _)| name.to_str().is_some_and(|name| allowed.contains(&name)))
+        .filter(|(name, _)| {
+            name.to_str().is_some_and(|name| {
+                allowed.contains(&name)
+                    || (matches!(config.app, WebApp::General) && name == DESKTOP_CLIENT_API_URL)
+            })
+        })
         .collect();
     for (name, value) in [
         ("NODE_ENV", "production".to_owned()),
@@ -1175,6 +1182,10 @@ mod tests {
             ("CHAPCHOO_SECRET_KEY", "key-canary"),
             ("CHAPCHOO_SETUP_PROOF", "proof-canary"),
             ("CHAPCHOO_GENERAL_BACKEND_URL", "http://general-api.invalid"),
+            (
+                DESKTOP_CLIENT_API_URL,
+                "https://desktop-client.example.invalid",
+            ),
             ("AWS_SECRET_ACCESS_KEY", "aws-canary"),
             ("CHAPCHOO_SMTP_PASSWORD", "smtp-canary"),
             ("NODE_OPTIONS", "--require untrusted-preload"),
@@ -1183,12 +1194,15 @@ mod tests {
             ("HOSTNAME", "untrusted-inherited-bind"),
         ]
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
-        let environment: HashMap<_, _> = web_environment(&config, parent).into_iter().collect();
+        let environment: HashMap<_, _> = web_environment(&config, parent.clone())
+            .into_iter()
+            .collect();
         for name in [
             "CHAPCHOO_POSTGRES_URL",
             "CHAPCHOO_SECRET_KEY",
             "CHAPCHOO_SETUP_PROOF",
             "CHAPCHOO_GENERAL_BACKEND_URL",
+            DESKTOP_CLIENT_API_URL,
             "AWS_SECRET_ACCESS_KEY",
             "CHAPCHOO_SMTP_PASSWORD",
             "NODE_OPTIONS",
@@ -1209,6 +1223,22 @@ mod tests {
         assert_eq!(
             environment.get(OsStr::new("CHAPCHOO_GENERAL_WEB_URL")),
             Some(&OsString::from("https://example.invalid/app"))
+        );
+        config.app = WebApp::General;
+        let general: HashMap<_, _> = web_environment(&config, parent).into_iter().collect();
+        assert_eq!(
+            general.get(OsStr::new(DESKTOP_CLIENT_API_URL)),
+            Some(&OsString::from("https://desktop-client.example.invalid"))
+        );
+        let unpublished: HashMap<_, _> = web_environment(
+            &config,
+            [(OsString::from(DESKTOP_CLIENT_API_URL), OsString::new())],
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(
+            unpublished.get(OsStr::new(DESKTOP_CLIENT_API_URL)),
+            Some(&OsString::new())
         );
         for value in [
             "http://remote.invalid",

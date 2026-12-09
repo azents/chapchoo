@@ -264,7 +264,7 @@ test("connection startup preparation is visible without an accepted input", () =
   assert.equal(conversationHeader("agent", current()).startup, undefined);
 });
 test("bounded bytes preserve UTF-8 split within a code point and recheck the final empty suffix", async () => {
-  const value = Buffer.from("다음 🙂 ".repeat(6000));
+  const value = new TextEncoder().encode("다음 🙂 ".repeat(6000));
   const offsets = [];
   const result = await readConversationBytes(async (offset) => {
     offsets.push(offset);

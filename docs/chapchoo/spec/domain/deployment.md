@@ -38,6 +38,28 @@ The chart rejects a gRPC catch-all sharing the same ingress class, host and root
 path with an enabled web route. Different web prefixes remain valid, including
 General `/` and Admin `/admin` on one host.
 
+### Desktop Client discovery
+
+General Web serves `GET /api/client/connection` beneath its configured public
+mount. The route is anonymous and non-cacheable. It provides the product
+identifier, descriptor version and the explicitly published Client API origin.
+An absent or unusable origin returns an unavailable result. The private General
+Web backend target and the Admin listener never supply that value implicitly.
+
+Set `CHAPCHOO_DESKTOP_CLIENT_API_URL` on the General Web deployment, or
+`desktopClientApiUrl` in the chart. The chart publishes the setting only to
+General Web. Operators provide the HTTPS origin and route its Client gRPC
+methods with HTTP/2 and status metadata. The origin can use a combined or a
+separate Client deployment. For local development, a loopback installation may
+publish a loopback HTTP API address.
+
+The native verification command requires a compatible descriptor, password
+login capability, and the typed anonymous rejection from the Client
+`TeamManagement.ListTeams` method. Admin's common Authentication API does not
+satisfy Client verification. Production addresses require HTTPS. Deliberate
+local checks require both addresses to use loopback and the desktop launch
+environment to enable local HTTP.
+
 ### Computer component deployment
 
 The peer ingress NetworkPolicy permits only this release's backend server

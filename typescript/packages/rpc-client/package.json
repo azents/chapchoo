@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./wire/*": {
+      "types": "./dist/generated/wire/*.d.ts",
+      "default": "./dist/generated/wire/*.js"
+    },
     "./server-tools": {
       "types": "./dist/generated/server_tools.d.ts",
       "default": "./dist/generated/server_tools.js"

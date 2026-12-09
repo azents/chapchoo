@@ -503,7 +503,7 @@ fn copy_original(
     output.flush()
 }
 
-fn safe_filename(name: &str) -> String {
+pub(crate) fn safe_filename(name: &str) -> String {
     let name: String = name
         .chars()
         .map(|character| {
@@ -523,7 +523,10 @@ fn safe_filename(name: &str) -> String {
     }
 }
 
-async fn choose_destination(app: tauri::AppHandle, name: String) -> DesktopResult<Option<PathBuf>> {
+pub(crate) async fn choose_destination(
+    app: tauri::AppHandle,
+    name: String,
+) -> DesktopResult<Option<PathBuf>> {
     let (send, receive) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
         let _ = send.send(save_panel(&name));

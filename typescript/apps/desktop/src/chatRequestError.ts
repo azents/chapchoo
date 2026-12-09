@@ -2,6 +2,7 @@ import type { RequestError } from "@chapchoo/chat/types";
 
 export function chatRequestError(failure: unknown): RequestError {
   switch (failure) {
+    case "access_denied":
     case "invalid_input":
     case "not_found":
     case "conflict":

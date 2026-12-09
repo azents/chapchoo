@@ -253,8 +253,7 @@ pub(super) async fn desktop_cancel_device(
         .into())
 }
 
-pub(super) async fn desktop_open_device(host: &Host) -> DesktopResult<()> {
-    host.check()?;
+pub(super) async fn desktop_open_device() -> DesktopResult<()> {
     let status = tokio::process::Command::new("/usr/bin/open")
         .arg(chapchoo_openai_auth::DEVICE_VERIFICATION_URI)
         .status()

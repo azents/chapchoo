@@ -17,6 +17,11 @@ export interface Profile {
   assetKey: string;
 }
 
+export interface Environment {
+  id: string;
+  name: string;
+}
+
 export interface Connection {
   id: string;
   name: string;
@@ -30,6 +35,8 @@ export interface AgentDraft {
   imageId: string;
   paletteKey: AgentPaletteKey;
   authenticationId: string;
+  environmentId?: string;
+  imageAssetKey?: string;
 }
 
 export interface DeviceProgress {
@@ -87,11 +94,33 @@ export const desktop = {
   ): Promise<DeviceProgress> =>
     invoke<DeviceProgress>("desktop_cancel_device", { attemptId, requestId }),
   openDevice: (): Promise<void> => invoke("desktop_open_device"),
-  createAgent: (draft: AgentDraft): Promise<Agent> =>
-    invoke<Agent>("desktop_create_agent", { draft }),
+  createAgent: ({
+    requestId,
+    name,
+    handle,
+    imageId,
+    paletteKey,
+    authenticationId,
+  }: AgentDraft): Promise<Agent> =>
+    invoke<Agent>("desktop_create_agent", {
+      draft: { requestId, name, handle, imageId, paletteKey, authenticationId },
+    }),
   codexSource: (source: CodexSource): Promise<void> =>
     invoke<void>("desktop_codex_source", { source }),
 };
+
+export type AgentOperations = Pick<
+  typeof desktop,
+  | "agents"
+  | "connections"
+  | "profiles"
+  | "registerKey"
+  | "startDevice"
+  | "pollDevice"
+  | "cancelDevice"
+  | "openDevice"
+  | "createAgent"
+> & { environments?: () => Promise<Environment[]> };
 
 const errors: Record<string, string> = {
   keychain: "Allow Chapchoo to use its key in Keychain, then try again.",

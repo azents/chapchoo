@@ -1,13 +1,11 @@
 import "server-only";
+import { readConversationActivity } from "@chapchoo/web-core/conversation";
+import { readConversationMessages } from "@chapchoo/web-core/conversation-messages";
 import {
   conversationApi,
-  readConversationActivity,
-  readConversationInputTarget,
-} from "@chapchoo/web-core/conversation";
-import {
   conversationMessageApi,
-  readConversationMessages,
-} from "@chapchoo/web-core/conversation-messages";
+  readConversationInputTarget,
+} from "@chapchoo/web-core/conversation-rpc";
 import { isRecoverablePageReadFailure } from "@chapchoo/web-core/page-read";
 import { getConfig } from "@/config";
 import { getBackend } from "@/shared/server/backend";

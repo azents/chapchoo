@@ -371,6 +371,9 @@
         "passwordKey"
       ]
     },
+    "desktopClientApiUrl": {
+      "type": "string"
+    },
     "general": {
       "$ref": "#/$defs/web"
     },

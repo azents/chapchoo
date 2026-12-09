@@ -1,6 +1,9 @@
-import { InstructionSourceKind } from "@chapchoo/rpc-client/conversations";
-import { invalidResponse } from "./errors.js";
-import type { ProjectInstructionEvidence } from "@chapchoo/rpc-client/conversations";
+import { InstructionSourceKind } from "@chapchoo/rpc-client/wire/conversations";
+import type { ProjectInstructionEvidence } from "@chapchoo/rpc-client/wire/conversations";
+
+function invalidEvidence(): never {
+  throw new Error("Invalid instruction evidence");
+}
 
 export type InstructionSourceRole =
   "product" | "function" | "owner" | "execution";
@@ -18,15 +21,18 @@ export interface InstructionEvidenceView {
   sources: InstructionEvidenceSource[];
   document: string;
 }
-function identity(value: string): string {
+function identity(value: string, invalidResponse: () => never): string {
   return value.length > 0 && value.length <= 128 ? value : invalidResponse();
 }
-function instant(value: bigint): number {
+function instant(value: bigint, invalidResponse: () => never): number {
   return value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)
     ? Number(value)
     : invalidResponse();
 }
-function role(value: InstructionSourceKind): InstructionSourceRole {
+function role(
+  value: InstructionSourceKind,
+  invalidResponse: () => never,
+): InstructionSourceRole {
   switch (value) {
     case InstructionSourceKind.INSTRUCTION_SOURCE_KIND_PRODUCT:
       return "product";
@@ -43,6 +49,7 @@ function role(value: InstructionSourceKind): InstructionSourceRole {
 export function instructionEvidence(
   value: ProjectInstructionEvidence,
   expected: { agentId: string },
+  invalidResponse: () => never = invalidEvidence,
 ): InstructionEvidenceView {
   if (
     value.agentId !== expected.agentId ||
@@ -51,7 +58,7 @@ export function instructionEvidence(
   )
     return invalidResponse();
   const sources = value.sources.map((source) => {
-    const sourceRole = role(source.kind);
+    const sourceRole = role(source.kind, invalidResponse);
     if (new TextEncoder().encode(source.text).length > 32 * 1024)
       return invalidResponse();
     return { role: sourceRole, text: source.text };
@@ -64,13 +71,15 @@ export function instructionEvidence(
   )
     return invalidResponse();
   return {
-    agentId: identity(value.agentId),
-    conversationId: identity(value.conversationId),
-    operationId: identity(value.operationId),
-    executionId: identity(value.executionId),
-    createdAt: instant(value.createdAt),
+    agentId: identity(value.agentId, invalidResponse),
+    conversationId: identity(value.conversationId, invalidResponse),
+    operationId: identity(value.operationId, invalidResponse),
+    executionId: identity(value.executionId, invalidResponse),
+    createdAt: instant(value.createdAt, invalidResponse),
     appliedAt:
-      value.appliedAt === undefined ? undefined : instant(value.appliedAt),
+      value.appliedAt === undefined
+        ? undefined
+        : instant(value.appliedAt, invalidResponse),
     sources,
     document: value.renderedDocument,
   };

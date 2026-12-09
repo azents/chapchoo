@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@chapchoo/chat": "workspace:*",
+    "@chapchoo/rpc-client": "workspace:*",
     "@chapchoo/ui": "workspace:*",
     "@chapchoo/web-core": "workspace:*",
     "@mantine/core": "^9.5.1",

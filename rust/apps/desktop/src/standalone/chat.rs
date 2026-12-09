@@ -1,6 +1,6 @@
 //! Standalone projections for the shared Chat workspace.
 pub(super) mod actions;
-pub(super) mod files;
+pub(crate) mod files;
 pub(super) mod inputs;
 pub(super) mod records;
 pub(super) mod settings;

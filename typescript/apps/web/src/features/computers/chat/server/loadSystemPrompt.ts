@@ -1,4 +1,5 @@
 import "server-only";
+import { invalidResponse } from "@chapchoo/web-core/errors";
 import { instructionEvidence } from "@chapchoo/web-core/instruction-evidence";
 import { call } from "@chapchoo/web-core/rpc";
 import { getConfig } from "@/config";
@@ -30,7 +31,7 @@ export async function loadSystemPrompt(
     agentHandle,
     identity: initial.identity,
     prompt: value.prompt
-      ? instructionEvidence(value.prompt, { agentId })
+      ? instructionEvidence(value.prompt, { agentId }, invalidResponse)
       : null,
   };
 }

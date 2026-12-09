@@ -38,6 +38,7 @@ pnpm --filter @chapchoo/testenv build:fixtures
 mkdir -m 0755 "$scratch/image" "$scratch/tls"
 cp testenv/chapchoo/dist/fixtures/codex-app-server.cjs "$scratch/image/"
 docker buildx build --load --tag "$name:fixture" --build-arg "BACKEND_IMAGE=$base" \
+    --build-context "fixture-artifacts=$scratch/image" \
     --file testenv/chapchoo/fixtures/attachment-pickup.Dockerfile "$scratch/image"
 cid=$(docker create --network none --cap-drop ALL --security-opt no-new-privileges "$base" --version)
 docker cp "$cid:/opt/chapchoo/chapchoo" "$scratch/chapchoo"

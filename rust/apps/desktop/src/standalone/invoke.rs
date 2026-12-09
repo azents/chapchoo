@@ -42,7 +42,6 @@ native_commands! {
     desktop_start_device(request_id: String, name: String) -> DeviceProgress,
     desktop_poll_device(attempt_id: String) -> DeviceProgress,
     desktop_cancel_device(attempt_id: String, request_id: String) -> DeviceProgress,
-    desktop_open_device() -> (),
     desktop_profiles(after: Option<String>) -> Vec<Profile>,
     desktop_create_agent(draft: AgentDraft) -> Agent,
     desktop_codex_source(source: CodexSource) -> (),
@@ -93,7 +92,6 @@ native_commands! {
     chat_save_model(draft: ModelDraft) -> ModelReceipt,
     chat_model_result(agent_id: String, request_id: String) -> Option<ModelReceipt>,
     chat_system_prompt(agent_id: String) -> Option<InstructionEvidence>,
-    chat_open_external(url: String) -> (),
 }
 
 native_commands! {
@@ -126,4 +124,14 @@ pub(super) async fn chat_save_original(
 ) -> DesktopResult<()> {
     let host = state.host().await?;
     files::chat_save_original(&host, app, scope).await
+}
+
+#[tauri::command]
+pub(super) async fn desktop_open_device() -> DesktopResult<()> {
+    commands::desktop_open_device().await
+}
+
+#[tauri::command]
+pub(super) async fn chat_open_external(url: String) -> DesktopResult<()> {
+    settings::chat_open_external(url).await
 }
