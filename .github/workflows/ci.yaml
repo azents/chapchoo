@@ -30,13 +30,13 @@ jobs:
     with:
       runner: ubuntu-24.04
       architecture: x86_64
-      validation-build: true
+      save-build-caches: true
   binary-arm:
     uses: ./.github/workflows/build-binary.yaml
     with:
       runner: ubuntu-24.04-arm
       architecture: aarch64
-      validation-build: true
+      save-build-caches: true
   native-build:
     needs: [web-x86, binary-x86]
     uses: ./.github/workflows/linux-package.yaml

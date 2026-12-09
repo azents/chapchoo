@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -146,8 +148,49 @@ class SnapshotTest(unittest.TestCase):
         )
         self.assertIn("needs: build", text)
         self.assertIn("name: snapshot-payload", text)
+        self.assertNotIn("cache-to=type=gha", text)
         self.assertNotIn("pull_request_target", text)
         self.assertNotIn("gh pr merge", text)
+
+    def test_parallel_staging_joins_all_pushes_and_fails_on_any_error(self) -> None:
+        workflow = (ROOT / ".github/workflows/snapshot.yaml").read_text()
+        push = workflow.split("Push only locally verified architecture images", 1)[
+            1
+        ].split("- uses: actions/upload-artifact@", 1)[0]
+        script = textwrap.dedent(push.split("run: |\n", 1)[1])
+        stub = """
+docker() {
+  case "$1" in
+    tag) return 0 ;;
+    push) [[ "$2" != *-admin-web-snapshot:* || "$FAIL_ADMIN" == "0" ]] ;;
+    image) printf '%s@sha256:%064d\n' "$3" 1 ;;
+  esac
+}
+jq() { printf '{}\n'; }
+"""
+        for fail_admin in ("0", "1"):
+            with self.subTest(fail_admin=fail_admin):
+                workspace = self.root / f"push-{fail_admin}"
+                workspace.mkdir()
+                result = subprocess.run(
+                    ["bash", "-c", stub + script],
+                    cwd=workspace,
+                    env={
+                        **os.environ,
+                        **self.env,
+                        "ARCHITECTURE": "amd64",
+                        "FAIL_ADMIN": fail_admin,
+                    },
+                    check=False,
+                )
+                self.assertEqual(result.returncode, int(fail_admin))
+                expected = {"backend-amd64.json", "general-web-amd64.json"}
+                if fail_admin == "0":
+                    expected.add("admin-web-amd64.json")
+                actual = {
+                    file.name for file in (workspace / "image-metadata").iterdir()
+                }
+                self.assertEqual(actual, expected)
 
 
 if __name__ == "__main__":

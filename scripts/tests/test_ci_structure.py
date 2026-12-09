@@ -6,6 +6,8 @@ import json
 import os
 import re
 import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -362,10 +364,83 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("bash scripts/package-desktop-macos.sh", package)
         self.assertNotIn("CARGO_PROFILE_RELEASE_OPT_LEVEL", package)
 
+    def test_snapshot_reuses_linux_ci_profile_without_saving_build_caches(self) -> None:
+        workflows = ROOT / ".github/workflows"
         binary = (workflows / "build-binary.yaml").read_text()
-        self.assertIn("default: false", binary)
-        self.assertIn("inputs.validation-build && '1' || '3'", binary)
-        self.assertNotIn("validation-build", (workflows / "snapshot.yaml").read_text())
+        ci = (workflows / "ci.yaml").read_text()
+        snapshot = (workflows / "snapshot.yaml").read_text()
+        dockerfile = (ROOT / "images/chapchoo/binary-build.Dockerfile").read_text()
+
+        self.assertIn('CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"', binary)
+        self.assertIn("ENV CARGO_PROFILE_RELEASE_OPT_LEVEL=1", dockerfile)
+        self.assertEqual(ci.count("save-build-caches: true"), 2)
+        self.assertIn("save-build-caches: false", snapshot)
+        self.assertIn("save-if: ${{ inputs.save-build-caches }}", binary)
+        self.assertIn(
+            "if: inputs.save-build-caches && steps.binary-cache.outputs.cache-hit != 'true'",
+            binary,
+        )
+        upload = binary.split("uses: actions/upload-artifact@", 1)[1].split(
+            "- name: Cache the compiled archive", 1
+        )[0]
+        self.assertIn("name: binary-build-${{ inputs.architecture }}", upload)
+        self.assertNotIn("cache-hit", upload)
+        self.assertNotIn("restore-keys:", binary)
+
+    def test_linux_binary_cache_depends_on_server_inputs_and_architecture(self) -> None:
+        workflow = (ROOT / ".github/workflows/build-binary.yaml").read_text()
+        step = workflow.split("id: binary-inputs\n", 1)[1].split(
+            "- name: Restore the exact Linux binary archive", 1
+        )[0]
+        self.assertIn("shell: bash", step)
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["git", "init", "-q", root], check=True)
+
+            def stage(path: str, contents: str) -> None:
+                file = root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(contents)
+                subprocess.run(["git", "add", "--", path], cwd=root, check=True)
+
+            def cache_key(architecture: str = "x86_64") -> str:
+                output = root / "output"
+                output.write_text("")
+                subprocess.run(
+                    ["bash", "-c", script],
+                    cwd=root,
+                    env={
+                        **os.environ,
+                        "ARCHITECTURE": architecture,
+                        "GITHUB_OUTPUT": str(output),
+                    },
+                    check=True,
+                )
+                return output.read_text()
+
+            stage("rust/Cargo.lock", "server dependencies")
+            stage("rust/crates/service/src/lib.rs", "server implementation")
+            stage("proto/chapchoo/example.proto", "protocol")
+            stage(".github/workflows/build-binary.yaml", "builder recipe")
+            original = cache_key()
+            self.assertRegex(original, r"^key=linux-binary-x86_64-[0-9a-f]{64}\n$")
+            self.assertNotEqual(cache_key("aarch64"), original)
+
+            stage("typescript/apps/desktop/src/App.tsx", "client change")
+            stage("rust/apps/desktop/Cargo.lock", "desktop dependencies")
+            self.assertEqual(cache_key(), original)
+
+            for path in (
+                "rust/Cargo.lock",
+                "rust/crates/service/src/lib.rs",
+                "proto/chapchoo/example.proto",
+                ".github/workflows/build-binary.yaml",
+            ):
+                with self.subTest(path=path):
+                    previous = cache_key()
+                    stage(path, "updated build input")
+                    self.assertNotEqual(cache_key(), previous)
 
     def test_desktop_package_notice_resolves_fork_pr_and_posts_once(self) -> None:
         workflow = (ROOT / ".github/workflows/build-desktop.yaml").read_text()

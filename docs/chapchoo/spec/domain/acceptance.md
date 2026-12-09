@@ -120,9 +120,10 @@ a passed test; raw guest/bootstrap output remains private.
 Separate reusable web and binary build jobs produce architecture-matched
 artifacts. The web job builds Next on a native Linux runner and exports validated
 standalone/static/public inputs; the binary job uses the pinned Bookworm Rust
-build environment. CI produces native Linux validation artifacts with optimization level 1.
-Snapshot and on-demand macOS artifact builds use production release optimization. Same-run artifact transfer preserves hidden Next files and
-symlinks inside tar files. Image and archive jobs both consume those outputs.
+build environment. Linux CI and Snapshot use the same Cargo release profile at
+optimization level 1. On-demand macOS artifacts keep the macOS release profile.
+Same-run artifact transfer preserves hidden Next files and symlinks inside tar
+files. Image and archive jobs both consume those outputs.
 `images/chapchoo/Dockerfile` is packaging-only: named `binary-artifacts` and
 `web-artifacts` contexts are required and it never runs Cargo, Next or pnpm.
 `ci-bake.hcl` assembles three independent native images using those contexts.
@@ -132,8 +133,12 @@ separate Linux builder containers, then packages the outputs. On Apple Silicon
 it defaults to Linux ARM64; Mac node_modules never enter Linux artifacts. Local
 builder cache mounts are target-scoped. CI Cargo, web compiler/Turbo and packaging
 layer caches are separated by their real toolchain/dependency/architecture
-inputs. Cache restoration never replaces Rust SQLite/PostgreSQL tests, the single
-browser gate, archive/checksum checks or Snapshot's image execution checks.
+inputs. Linux binary jobs reuse the archive only on an exact match for the
+architecture and the tracked server build inputs. CI saves the archive and
+compiler caches. Snapshot restores caches without saving them and uploads the
+binary archive for its own run. Cache restoration never replaces Rust
+SQLite/PostgreSQL tests, the browser gate, archive/checksum checks or
+Snapshot's image execution checks.
 
 General CI runs repository checks, frontend read-only quality, and frontend
 unit/Storybook/component tests as independent jobs alongside Rust quality and

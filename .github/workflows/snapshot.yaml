@@ -46,6 +46,7 @@ jobs:
     with:
       runner: ${{ matrix.runner }}
       architecture: ${{ matrix.architecture }}
+      save-build-caches: false
 
   build:
     name: Native snapshot ${{ matrix.architecture }}
@@ -116,11 +117,8 @@ jobs:
             *.labels.org.opencontainers.image.source=https://github.com/azents/chapchoo
             *.labels.org.opencontainers.image.revision=${{ github.sha }}
             backend.cache-from=type=gha,scope=backend-${{ matrix.machine }}
-            backend.cache-to=type=gha,scope=backend-${{ matrix.machine }},mode=max
             general-web.cache-from=type=gha,scope=general-${{ matrix.machine }}
-            general-web.cache-to=type=gha,scope=general-${{ matrix.machine }},mode=max
             admin-web.cache-from=type=gha,scope=admin-${{ matrix.machine }}
-            admin-web.cache-to=type=gha,scope=admin-${{ matrix.machine }},mode=max
       - name: Exercise independent image deployment prefixes
         run: |
           python3 scripts/test-container-images.py \
@@ -128,24 +126,34 @@ jobs:
             --general chapchoo-general-web:acceptance \
             --admin chapchoo-admin-web:acceptance
       - name: Push only locally verified architecture images
+        shell: bash
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           set -euo pipefail
           mkdir -p image-metadata
+          pushes=()
           for component in backend general-web admin-web; do
-            image="ghcr.io/azents/chapchoo-$component-snapshot"
-            # A rerun gets a distinct staging tag, never racing another attempt.
-            tag="run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCHITECTURE"
-            docker tag "chapchoo-$component:acceptance" "$image:$tag"
-            docker push "$image:$tag"
-            digest="$(docker image inspect "$image:$tag" --format '{{index .RepoDigests 0}}' | cut -d@ -f2)"
-            test "${digest#sha256:}" != "$digest"
-            jq -n --arg component "$component" --arg architecture "$ARCHITECTURE" \
-              --arg image "$image" --arg digest "$digest" \
-              '{component:$component,architecture:$architecture,image:$image,digest:$digest}' \
-              > "image-metadata/$component-$ARCHITECTURE.json"
+            (
+              image="ghcr.io/azents/chapchoo-$component-snapshot"
+              # A rerun gets a distinct staging tag, never racing another attempt.
+              tag="run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$ARCHITECTURE"
+              docker tag "chapchoo-$component:acceptance" "$image:$tag"
+              docker push "$image:$tag"
+              digest="$(docker image inspect "$image:$tag" --format '{{index .RepoDigests 0}}' | cut -d@ -f2)"
+              test "${digest#sha256:}" != "$digest"
+              jq -n --arg component "$component" --arg architecture "$ARCHITECTURE" \
+                --arg image "$image" --arg digest "$digest" \
+                '{component:$component,architecture:$architecture,image:$image,digest:$digest}' \
+                > "image-metadata/$component-$ARCHITECTURE.json"
+            ) &
+            pushes+=("$!")
           done
+          failed=0
+          for push in "${pushes[@]}"; do
+            wait "$push" || failed=1
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-image-metadata-${{ matrix.architecture }}
