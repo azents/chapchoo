@@ -30,6 +30,7 @@ use super::{
 
 const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
 const PIECE_BYTES: usize = 32 * 1024;
+const UPLOAD_IPC_BYTES: usize = 256 * 1024;
 const TRANSFER_DEADLINE: Duration = Duration::from_secs(120);
 const MAX_ORIGINAL_TRANSFERS: usize = 2;
 const MAX_UPLOADS: usize = 4;
@@ -171,7 +172,7 @@ pub(crate) async fn desktop_client_upload_piece(
     offset: u64,
     content: Vec<u8>,
 ) -> Result<u64, Error> {
-    if content.is_empty() || content.len() > PIECE_BYTES {
+    if content.is_empty() || content.len() > UPLOAD_IPC_BYTES {
         return Err(Error::InvalidInput);
     }
     let entry = transfers.upload(&id).await?;
@@ -185,21 +186,23 @@ pub(crate) async fn desktop_client_upload_piece(
     if upload.offset != offset || next > upload.bytes {
         return Err(Error::InvalidInput);
     }
-    let frames = upload.frames.as_ref().ok_or(Error::InvalidInput)?;
-    if frames
-        .send(ChatUploadFrame {
-            part: Some(Part::Content(content)),
-        })
-        .await
-        .is_err()
-    {
-        transfers.uploads.lock().await.remove(&id);
-        return match (&mut upload.reply).await.map_err(|_| Error::Transport)? {
-            Ok(_) => Err(Error::UnexpectedResponse),
-            Err(error) => Err(error),
-        };
+    let frames = upload.frames.clone().ok_or(Error::InvalidInput)?;
+    for piece in content.chunks(PIECE_BYTES) {
+        if frames
+            .send(ChatUploadFrame {
+                part: Some(Part::Content(piece.to_vec())),
+            })
+            .await
+            .is_err()
+        {
+            transfers.uploads.lock().await.remove(&id);
+            return match (&mut upload.reply).await.map_err(|_| Error::Transport)? {
+                Ok(_) => Err(Error::UnexpectedResponse),
+                Err(error) => Err(error),
+            };
+        }
+        upload.offset += piece.len() as u64;
     }
-    upload.offset = next;
     Ok(next)
 }
 

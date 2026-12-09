@@ -171,6 +171,12 @@ palette swatches and an explicit random-color action change only the unlocked
 palette draft. The creation footer retains its primary action below the complete
 form; Provider eligibility and all frozen-request rules still govern admission.
 
+The macOS setup uses the shared step header, environment cards, connection cards,
+and profile preview and choices. Standalone presents **Use this Mac** as its
+only environment. The desktop Agent detail opens from Chat and shows the same
+profile header and editor. Saved profile changes refresh the Agent in the active
+workspace. Connected Desktop also shows the server's Computer controls.
+
 Creation retains its complete draft on rejection or unavailability and
 navigates to the accepted Agent's chat. A pending/lost creation response retains
 its exact Request ID and payload for explicit recovery; unresolved payload edits

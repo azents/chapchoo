@@ -128,7 +128,10 @@ export async function readProjectedRegion(
   const closedInputs = new Set(retainedPage.closedInputs);
   const retained = retainedPage.inputs;
   const inputs: NonNullable<ConversationRegion["inputs"]> = [];
-  for (const item of retained) {
+  async function readRetained(item: (typeof retained)[number]): Promise<{
+    id: string;
+    input?: NonNullable<ConversationRegion["inputs"]>[number];
+  }> {
     if (!item.reference || !inputScope)
       throw new Error("Retained input is invalid");
     const receipt = item.reference;
@@ -138,8 +141,7 @@ export async function readProjectedRegion(
       requestId: receipt.requestId,
     });
     if (status?.receipt.id !== receipt.id) {
-      closedInputs.add(receipt.id);
-      continue;
+      return { id: receipt.id };
     }
     let text: string | undefined;
     if (!(sameSource && input.knownInputs?.includes(receipt.id))) {
@@ -163,8 +165,7 @@ export async function readProjectedRegion(
           requestId: receipt.requestId,
         });
         if (status?.receipt.id !== receipt.id) {
-          closedInputs.add(receipt.id);
-          continue;
+          return { id: receipt.id };
         }
       } catch (error) {
         const current = await api.inputStatus({
@@ -173,24 +174,36 @@ export async function readProjectedRegion(
           requestId: receipt.requestId,
         });
         if (current?.receipt.id !== receipt.id) {
-          closedInputs.add(receipt.id);
-          continue;
+          return { id: receipt.id };
         }
         throw error;
       }
     }
-    inputs.push({
+    return {
       id: receipt.id,
-      conversationId: receipt.conversationId,
-      requestId: receipt.requestId,
-      acceptedAt: receipt.acceptedAt,
-      text,
-      observation: status.observation,
-      preparation: status.preparation,
-      ...(item.attachments?.length ? { attachments: item.attachments } : {}),
-      insertedNativeMessageId: status.insertedNativeMessageId,
-      needsExecution: status.needsExecution,
-    });
+      input: {
+        id: receipt.id,
+        conversationId: receipt.conversationId,
+        requestId: receipt.requestId,
+        acceptedAt: receipt.acceptedAt,
+        text,
+        observation: status.observation,
+        preparation: status.preparation,
+        ...(item.attachments?.length ? { attachments: item.attachments } : {}),
+        insertedNativeMessageId: status.insertedNativeMessageId,
+        needsExecution: status.needsExecution,
+      },
+    };
+  }
+  const readConcurrency = 4;
+  for (let index = 0; index < retained.length; index += readConcurrency) {
+    const results = await Promise.all(
+      retained.slice(index, index + readConcurrency).map(readRetained),
+    );
+    for (const result of results) {
+      if (result.input) inputs.push(result.input);
+      else closedInputs.add(result.id);
+    }
   }
   const newest = retainedPage.latest;
   const firstInput = newest
@@ -249,17 +262,20 @@ export async function readProjectedRegion(
       renderedAt: Date.now(),
     };
   }
-  const live =
+  const [live, page, planMetadata] = await Promise.all([
     header.native && header.conversationId
-      ? await api.liveRequests({
+      ? api.liveRequests({
           agentId: input.agentId,
           conversationId: header.conversationId,
           target: header.native,
         })
-      : [];
+      : [],
+    surface === "history" ? api.records(header.source, before) : [],
+    api.latestPlan(header.source),
+  ]);
   const region: ProjectionRecord[] =
     surface === "history"
-      ? await api.records(header.source, before)
+      ? page
       : live
           .map((request): ProjectionRecord => ({
             kind: "request",
@@ -298,7 +314,6 @@ export async function readProjectedRegion(
       };
     records.push(record);
   }
-  const planMetadata = await api.latestPlan(header.source);
   const latestPlan = planMetadata
     ? await api.record(header, planMetadata)
     : null;

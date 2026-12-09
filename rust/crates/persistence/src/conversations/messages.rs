@@ -77,6 +77,14 @@ pub struct ConversationMessageRegion {
     pub messages: Vec<ConversationMessageMetadata>,
     pub through: i64,
 }
+
+const MESSAGE_PAGE_BODY_BYTES: i64 = 2 * 1024 * 1024;
+
+#[derive(diesel::QueryableByName)]
+struct MessageBodyRow {
+    #[diesel(sql_type = Text)]
+    body: String,
+}
 pub struct ConversationMessageRead<'a> {
     pub scope: ConversationMessageScope<'a>,
     pub message_id: &'a str,
@@ -217,6 +225,52 @@ struct BodyChunk {
     total_bytes: i64,
 }
 impl Store {
+    /// Read the exact, already selected receipt range in one authorized database operation.
+    pub async fn conversation_message_bodies<'a>(
+        &self,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
+        scope: &ConversationMessageScope<'_>,
+        messages: &[ConversationMessageMetadata],
+        now: i64,
+    ) -> Result<Option<Vec<String>>, StoreError> {
+        let (Some(first), Some(last)) = (messages.first(), messages.last()) else {
+            return Ok(Some(Vec::new()));
+        };
+        let bytes = messages
+            .iter()
+            .try_fold(0_i64, |total, message| total.checked_add(message.bytes));
+        if bytes.is_none_or(|bytes| bytes > MESSAGE_PAGE_BODY_BYTES) {
+            return Ok(None);
+        }
+        let actor = actor.into();
+        let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
+        let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
+        operation!(self, |connection, dialect| {
+            let _ = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
+            if conversation!(connection, dialect, conversation).agent_id != agent {
+                return Err(StoreError::NotFound);
+            }
+            let values = diesel::sql_query(dialect.query(
+                "SELECT body FROM conversation_messages WHERE conversation_id=? AND receipt_order BETWEEN ? AND ? ORDER BY receipt_order LIMIT 26",
+            ))
+            .bind::<IdentitySql, _>(conversation)
+            .bind::<BigInt, _>(first.receipt.receipt_order)
+            .bind::<BigInt, _>(last.receipt.receipt_order)
+            .load::<MessageBodyRow>(connection)
+            .await?;
+            if values.len() != messages.len()
+                || values
+                    .iter()
+                    .zip(messages)
+                    .any(|(row, metadata)| i64::try_from(row.body.len()) != Ok(metadata.bytes))
+            {
+                return Err(StoreError::Integrity);
+            }
+            Ok(Some(values.into_iter().map(|row| row.body).collect()))
+        })
+    }
     /// Resolve only an owned, settled preview. No Computer or path authority.
     pub async fn chat_preview(
         &self,

@@ -1,5 +1,6 @@
 import * as Wire from "@chapchoo/rpc-client/wire/conversations";
 import { callClient, invokeClient } from "./clientProtocol";
+import { attachmentIpcBytes } from "./desktopChat";
 import type { NativeAttachmentAccess } from "@chapchoo/chat/components/ChatFiles";
 import type { ClientScope } from "./clientProtocol";
 import type { ChatFileOperations } from "./desktopChat";
@@ -9,8 +10,6 @@ type Original =
   | { result: "image" | "ready"; bytes: number }
   | { result: "missing" }
   | { result: "finished" };
-
-const pieceBytes = 32 * 1024;
 
 export function remoteFiles(scope: ClientScope): ChatFileOperations {
   return {
@@ -30,7 +29,7 @@ export function remoteFiles(scope: ClientScope): ChatFileOperations {
       try {
         for (let offset = 0; offset < file.size;) {
           const content = new Uint8Array(
-            await file.slice(offset, offset + pieceBytes).arrayBuffer(),
+            await file.slice(offset, offset + attachmentIpcBytes).arrayBuffer(),
           );
           const next = await invokeClient<number>(
             scope,

@@ -33,9 +33,38 @@ import type {
   ChatUploadFrame,
   ChatUploadHeader,
   ChatUploadReceipt,
+  MessagePageFrame,
+  OwnerMessagesRequest,
 } from "@chapchoo/rpc-client/conversations";
 import type { WebConfig } from "./config.js";
 import { RpcFailure, rpcFailure } from "./errors.js";
+
+export async function readMessagePage(
+  client: ConversationsClient,
+  request: OwnerMessagesRequest,
+  token: string | null,
+  receive: (frame: MessagePageFrame) => void,
+): Promise<boolean> {
+  const metadata = new Metadata();
+  if (token) metadata.set("authorization", `Bearer ${token}`);
+  const upstream = client.readMessagePage(request, metadata, {
+    deadline: Date.now() + 15_000,
+  });
+  const frames: AsyncIterable<MessagePageFrame, void, unknown> = upstream;
+  let received = false;
+  try {
+    for await (const frame of frames) {
+      received = true;
+      receive(frame);
+    }
+    return true;
+  } catch (error) {
+    upstream.cancel();
+    const failure = rpcFailure(error);
+    if (!received && failure.code === status.UNIMPLEMENTED) return false;
+    throw failure;
+  }
+}
 
 export async function openChatOriginal(
   client: ChatAttachmentUploadClient,

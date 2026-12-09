@@ -13,7 +13,6 @@ import {
 } from "@mantine/core";
 import { profilePalette } from "../profilePalette";
 import classes from "./ProfilePresentation.module.css";
-import type { CreationCopy } from "../creationCopy";
 import type {
   AgentPaletteKey,
   AgentProfileImage,
@@ -65,7 +64,11 @@ export function ProfileImageChoices(props: {
   );
 }
 export function ProfilePaletteChoices(props: {
-  copy: CreationCopy;
+  copy: {
+    palette: string;
+    randomPalette: string;
+    palettes: Record<AgentPaletteKey, string>;
+  };
   selected: AgentPaletteKey;
   disabled: boolean;
   onChange: (key: AgentPaletteKey) => void;

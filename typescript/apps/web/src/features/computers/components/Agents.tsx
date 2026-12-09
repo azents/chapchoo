@@ -1,4 +1,6 @@
 "use client";
+import classes from "@chapchoo/chat/components/ProfilePresentation.module.css";
+import { profileStyle } from "@chapchoo/chat/profilePalette";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import {
   ApplicationShell,
@@ -25,10 +27,8 @@ import {
   Text,
   Title,
 } from "@mantine/core";
-import { profileStyle } from "../profilePalette";
 import { AgentProfile } from "./AgentProfile";
 import { ComputerControls } from "./ComputerControls";
-import classes from "./ProfilePresentation.module.css";
 import type { AgentsProps } from "../types";
 import type { ReactElement } from "react";
 

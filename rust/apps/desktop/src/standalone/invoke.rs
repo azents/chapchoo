@@ -44,6 +44,8 @@ native_commands! {
     desktop_cancel_device(attempt_id: String, request_id: String) -> DeviceProgress,
     desktop_profiles(after: Option<String>) -> Vec<Profile>,
     desktop_create_agent(draft: AgentDraft) -> Agent,
+    desktop_update_agent_profile(agent_id: String, draft: ProfileDraft) -> Agent,
+    desktop_check_agent_handle(candidate: String) -> bool,
     desktop_codex_source(source: CodexSource) -> (),
 }
 

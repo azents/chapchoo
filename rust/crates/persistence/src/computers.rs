@@ -316,9 +316,9 @@ struct RemovedAgentRow {
     current_request_id: String,
 }
 #[derive(diesel::QueryableByName)]
-struct HandleExists {
+pub(crate) struct HandleExists {
     #[diesel(sql_type=Bool)]
-    found: bool,
+    pub(crate) found: bool,
 }
 macro_rules! removed_agent_retry {
     ($connection:expr,$dialect:expr,$owner:expr,$agent:expr,$request:expr) => {{

@@ -178,7 +178,7 @@ pub(in crate::standalone) async fn chat_upload_piece(
         .checked_add(u64::try_from(content.len()).map_err(|_| DesktopError::InvalidInput)?)
         .ok_or(DesktopError::InvalidInput)?;
     if content.is_empty()
-        || content.len() > PIECE
+        || content.len() > UPLOAD_IPC_BYTES
         || offset != upload.offset
         || end > upload.length
         || Instant::now() >= upload.expires
@@ -352,6 +352,7 @@ async fn authorized_original(
 
 const MAX_ORIGINAL_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 const PIECE: usize = 32 * 1024;
+const UPLOAD_IPC_BYTES: usize = 256 * 1024;
 
 pub(in crate::standalone) async fn chat_open_original(
     host: &Host,

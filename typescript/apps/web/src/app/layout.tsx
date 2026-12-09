@@ -52,13 +52,16 @@ export default async function RootLayout({
   children: ReactNode;
 }): Promise<ReactElement> {
   const { publicBasePath } = getPublicConfig();
-  const locale = await getLocale();
-  const display = await readDisplay();
+  const [locale, display, workspaceNavigation, store] = await Promise.all([
+    getLocale(),
+    readDisplay(),
+    readNavigation(),
+    cookies(),
+  ]);
   const navigation =
     display.identity.type === "LOADED" && display.identity.data
-      ? await readNavigation()
+      ? workspaceNavigation
       : { type: "guest" as const };
-  const store = await cookies();
   const initial = resolveServerColorMode(
     store.get(preferenceCookie)?.value,
     store.get(resolvedCookie)?.value,

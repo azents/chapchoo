@@ -1,5 +1,19 @@
+import { ConnectionCard } from "@chapchoo/chat/components/ConnectionCard";
+import { CodexMark } from "@chapchoo/chat/components/CodexMark";
+import connectionClasses from "@chapchoo/chat/components/ConnectionPanel.module.css";
 import { createReactContainer } from "@chapchoo/ui/createReactContainer";
-import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
+import {
+  AgentEnvironmentChoices,
+  AgentSetupHeader,
+} from "@chapchoo/chat/components/AgentSetup";
+import {
+  ProfileImageChoices,
+  ProfilePaletteChoices,
+} from "@chapchoo/chat/components/ProfileChoices";
+import { ProfilePreview } from "@chapchoo/chat/components/ProfilePreview";
+import { profileStyle } from "@chapchoo/chat/profilePalette";
+import { AgentTheme } from "@chapchoo/ui/AgentTheme";
+import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import {
   agentPaletteKeys,
   type AgentPaletteKey,
@@ -9,18 +23,17 @@ import {
   Alert,
   Button,
   Group,
-  Modal,
   PasswordInput,
   SegmentedControl,
-  Select,
   Stack,
   Text,
   TextInput,
-  UnstyledButton,
+  Title,
 } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { desktop, desktopError } from "./desktop";
-import classes from "./desktop.module.css";
+import classes from "@chapchoo/chat/components/ProfilePresentation.module.css";
+import desktopClasses from "./desktop.module.css";
 import type {
   Agent,
   AgentOperations,
@@ -38,8 +51,14 @@ interface AgentCreationProps {
   onSaved: (agent: Agent) => void;
 }
 interface AgentCreationViewProps {
+  step: 0 | 1 | 2;
+  isLocal: boolean;
+  advance: () => void;
+  previous: () => void;
   name: string;
   handle: string;
+  handleStatus: "idle" | "checking" | "available" | "occupied" | "unavailable";
+  retryHandle: () => void;
   profile: string | null;
   palette: AgentPaletteKey;
   profiles: Profile[];
@@ -79,11 +98,17 @@ function useAgentCreationContainer({
   onClose,
   onSaved,
 }: AgentCreationProps): AgentCreationViewProps {
+  const [step, setStep] = useState<0 | 1 | 2>(0);
   const [environments, setEnvironments] = useState<Environment[] | null>(null);
   const [environment, setEnvironment] = useState<string | null>(null);
   const mounted = useRef(true);
   const [name, setName] = useState("");
   const [handle, setHandle] = useState("");
+  const [handleCheck, setHandleCheck] = useState<{
+    candidate: string;
+    status: "available" | "occupied" | "unavailable";
+  }>();
+  const [handleAttempt, setHandleAttempt] = useState(0);
   const [profile, setProfile] = useState<string | null>(null);
   const [palette, setPalette] = useState<AgentPaletteKey>("butter");
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -186,9 +211,39 @@ function useAgentCreationContainer({
     };
   }, [device, operations, formatError]);
 
+  useEffect(() => {
+    if (step !== 2 || !validHandle(handle)) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      void operations
+        .checkHandle(handle)
+        .then((available) => {
+          if (current)
+            setHandleCheck({
+              candidate: handle,
+              status: available ? "available" : "occupied",
+            });
+        })
+        .catch(() => {
+          if (current)
+            setHandleCheck({ candidate: handle, status: "unavailable" });
+        });
+    }, 250);
+    return (): void => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [handle, handleAttempt, operations, step]);
+
+  const handleStatus = !validHandle(handle)
+    ? "idle"
+    : handleCheck?.candidate === handle
+      ? handleCheck.status
+      : "checking";
+
   const valid =
     name.trim().length > 0 &&
-    validHandle(handle) &&
+    handleStatus === "available" &&
     profile !== null &&
     connection !== null &&
     (!operations.environments || environment !== null);
@@ -281,8 +336,6 @@ function useAgentCreationContainer({
         paletteKey: palette,
         authenticationId: connection,
         ...(environment ? { environmentId: environment } : {}),
-        imageAssetKey: profiles.find((choice) => choice.id === profile)
-          ?.assetKey,
       })
       .then((saved) => {
         if (mounted.current) onSaved(saved);
@@ -305,8 +358,17 @@ function useAgentCreationContainer({
       .catch((failure: unknown) => setError(formatError(failure)));
   }
   return {
+    step,
+    isLocal: !operations.environments,
+    advance: () => setStep((current) => (current === 0 ? 1 : 2)),
+    previous: () => setStep((current) => (current === 2 ? 1 : 0)),
     name,
     handle,
+    handleStatus,
+    retryHandle: (): void => {
+      setHandleCheck(undefined);
+      setHandleAttempt((attempt) => attempt + 1);
+    },
     profile,
     palette,
     profiles,
@@ -342,8 +404,14 @@ function useAgentCreationContainer({
 }
 
 function AgentCreationView({
+  step,
+  isLocal,
+  advance,
+  previous,
   name,
   handle,
+  handleStatus,
+  retryHandle,
   profile,
   palette,
   profiles,
@@ -376,197 +444,365 @@ function AgentCreationView({
   cancelConnection,
   openDevice,
 }: AgentCreationViewProps): ReactElement {
+  const locked = saving || connecting;
+  const portrait = profiles.find((item) => item.id === profile);
+  const previousLabel = step === 0 ? "Cancel" : "Back";
+  const continueDisabled =
+    step === 0
+      ? !isLocal && !environment
+      : step === 1
+        ? !connection || adding
+        : !valid;
   return (
-    <Modal
-      opened
-      onClose={close}
-      title="New Agent"
-      centered
-      size="lg"
-      closeOnClickOutside={!saving && !connecting}
-    >
-      <form onSubmit={save}>
-        <Stack gap="md">
-          {environments && (
-            <Select
-              label="Execution environment"
-              value={environment}
-              onChange={setEnvironment}
-              data={environments.map((item) => ({
-                value: item.id,
-                label: item.name,
-              }))}
-              disabled={environments.length === 0 || saving}
-              error={
-                environments.length === 0
-                  ? "This workspace has no eligible execution environment."
-                  : undefined
-              }
-            />
+    <AgentTheme palette={palette}>
+      <Stack className={classes.creationContent} gap={0} mx="auto" w="100%">
+        <AgentSetupHeader
+          back={
+            <Button
+              variant="subtle"
+              color="gray"
+              size="compact-sm"
+              onClick={close}
+              disabled={locked}
+              leftSection={<NavigationIcon name="back" size="sm" />}
+            >
+              Agents
+            </Button>
+          }
+          steps={["Environment", "Model connection", "Profile"]}
+          step={step}
+          title={
+            step === 0
+              ? "Choose where your Agent runs."
+              : step === 1
+                ? "Connect a model."
+                : "Give your Agent a name."
+          }
+          hint={
+            step === 0
+              ? "Choose a computer for your Agent."
+              : step === 1
+                ? "Choose a connection for Codex."
+                : "Choose a profile image and color, too."
+          }
+        />
+        <Stack
+          component="form"
+          gap="xl"
+          style={profileStyle(palette)}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (continueDisabled || locked) return;
+            if (step === 2) save(event);
+            else advance();
+          }}
+        >
+          {step === 0 && (
+            <Stack gap="lg">
+              <Group gap="xs" mt="xl">
+                <NavigationIcon name={isLocal ? "monitor" : "cloud"} />
+                <Text>{isLocal ? "This Mac" : "Cloud"}</Text>
+              </Group>
+              <AgentEnvironmentChoices
+                label="Execution environment"
+                items={
+                  isLocal
+                    ? [
+                        {
+                          id: "local",
+                          name: "Use this Mac",
+                          title: "This Mac",
+                          kind: "mac",
+                        },
+                      ]
+                    : (environments ?? [])
+                }
+                selected={isLocal ? "local" : environment}
+                disabled={locked}
+                onSelect={isLocal ? (): void => undefined : setEnvironment}
+              />
+              {!isLocal && environments?.length === 0 && (
+                <Text c="dimmed">
+                  This workspace has no eligible execution environment.
+                </Text>
+              )}
+            </Stack>
           )}
-          <Group grow align="start">
-            <TextInput
-              label="Name"
-              value={name}
-              maxLength={120}
-              required
-              onChange={(event) => setName(event.currentTarget.value)}
-            />
-            <TextInput
-              label="Handle"
-              placeholder="my-agent"
-              value={handle}
-              error={
-                handle !== "" && !validHandle(handle)
-                  ? "Use 3–16 lowercase letters or numbers, with hyphens between them."
-                  : undefined
-              }
-              maxLength={HANDLE_MAX_LENGTH}
-              required
-              onChange={(event) => setHandle(event.currentTarget.value)}
-            />
-          </Group>
-          {profiles.length > 0 && (
-            <Group gap="xs" role="group" aria-label="Agent portrait">
-              {profiles.map((image) => (
-                <UnstyledButton
-                  key={image.id}
-                  aria-label={image.name}
-                  aria-pressed={profile === image.id}
-                  className={classes.profileChoice}
-                  data-selected={profile === image.id}
-                  onClick={() => setProfile(image.id)}
-                >
-                  <CharacterArtwork
-                    assetKey={image.assetKey}
-                    className={classes.profileArt}
+          {step === 1 && (
+            <Stack gap="xl" role="group" aria-label="Codex connection">
+              {connections.map((item) => {
+                const apiKey = item.kind === "openai_api_key";
+                const created =
+                  item.createdAt === undefined
+                    ? undefined
+                    : new Date(item.createdAt);
+                return (
+                  <ConnectionCard
+                    key={item.id}
+                    basePath=""
+                    selected={connection === item.id}
+                    name={item.name}
+                    codex="Codex"
+                    method={
+                      item.email ?? (apiKey ? "OpenAI API key" : "ChatGPT")
+                    }
+                    apiKey={apiKey}
+                    badge={apiKey ? "Unverified" : "Registered"}
+                    created={
+                      created && {
+                        label: "Created",
+                        text: new Intl.DateTimeFormat(navigator.language, {
+                          dateStyle: "medium",
+                        }).format(created),
+                        dateTime: created.toISOString(),
+                      }
+                    }
+                    choose={{
+                      choose: "Choose",
+                      selected: "Selected",
+                      disabled: adding,
+                      onChoose: () => setConnection(item.id),
+                    }}
                   />
-                </UnstyledButton>
-              ))}
-            </Group>
-          )}
-          <Group gap="xs" role="group" aria-label="Agent color">
-            {agentPaletteKeys.map((value) => (
-              <UnstyledButton
-                key={value}
-                aria-label={value}
-                aria-pressed={palette === value}
-                className={classes.palette}
-                data-selected={palette === value}
-                style={{
-                  background: `var(--chapchoo-profile-${value}-swatch)`,
-                }}
-                onClick={() => setPalette(value)}
-              />
-            ))}
-          </Group>
-          <Select
-            label="Codex connection"
-            placeholder="Select a model connection"
-            value={connection}
-            onChange={setConnection}
-            data={connections.map((item) => ({
-              value: item.id,
-              label: item.name,
-            }))}
-            disabled={adding}
-          />
-          {adding ? (
-            <Stack gap="sm" className={classes.connectionPanel}>
-              <SegmentedControl
-                value={method}
-                onChange={setMethod}
-                disabled={Boolean(device) || connecting}
-                data={[
-                  { value: "chat_gpt", label: "ChatGPT" },
-                  { value: "openai_api_key", label: "API key" },
-                ]}
-              />
-              {!device && (
-                <TextInput
-                  label="Connection name"
-                  value={label}
-                  onChange={(event) => setLabel(event.currentTarget.value)}
-                />
-              )}
-              {!device && method === "openai_api_key" && (
-                <PasswordInput
-                  label="OpenAI API key"
-                  value={apiKey}
-                  onChange={(event) => setKey(event.currentTarget.value)}
-                />
-              )}
-              {device?.state.status === "pending" && (
-                <>
-                  <Text>Enter this code on the Codex authorization page.</Text>
-                  <Text size="xl" fw={650} ff="monospace">
-                    {device.state.userCode}
+                );
+              })}
+              {connections.length === 0 && !adding && (
+                <Stack
+                  className={connectionClasses.empty}
+                  align="center"
+                  gap="md"
+                >
+                  <CodexMark />
+                  <Title order={2}>No model connections yet</Title>
+                  <Text c="dimmed" ta="center">
+                    Connect Codex to continue.
                   </Text>
-                  <Button type="button" variant="light" onClick={openDevice}>
-                    Open ChatGPT
+                  <Button type="button" onClick={() => setAdding(true)}>
+                    Connect
                   </Button>
-                </>
+                </Stack>
               )}
-              {device &&
-                ["failed", "expired", "uncertain", "superseded"].includes(
-                  device.state.status,
-                ) && (
-                  <Alert role="alert" color="red">
-                    Connection {device.state.status}. Start a new attempt.
-                  </Alert>
-                )}
-              <Group>
-                {(!device ||
-                  ["failed", "expired", "uncertain", "superseded"].includes(
-                    device.state.status,
-                  )) && (
-                  <Button type="button" loading={connecting} onClick={connect}>
-                    Connect Codex
-                  </Button>
-                )}
+              {adding ? (
+                <Stack gap="sm" className={desktopClasses.connectionPanel}>
+                  <SegmentedControl
+                    value={method}
+                    onChange={setMethod}
+                    disabled={Boolean(device) || connecting}
+                    data={[
+                      { value: "chat_gpt", label: "ChatGPT" },
+                      { value: "openai_api_key", label: "API key" },
+                    ]}
+                  />
+                  {!device && (
+                    <TextInput
+                      label="Connection name"
+                      value={label}
+                      onChange={(event) => setLabel(event.currentTarget.value)}
+                    />
+                  )}
+                  {!device && method === "openai_api_key" && (
+                    <PasswordInput
+                      label="OpenAI API key"
+                      value={apiKey}
+                      onChange={(event) => setKey(event.currentTarget.value)}
+                    />
+                  )}
+                  {device?.state.status === "pending" && (
+                    <>
+                      <Text>
+                        Enter this code on the Codex authorization page.
+                      </Text>
+                      <Text size="xl" fw={650} ff="monospace">
+                        {device.state.userCode}
+                      </Text>
+                      <Button
+                        type="button"
+                        variant="light"
+                        onClick={openDevice}
+                      >
+                        Open ChatGPT
+                      </Button>
+                    </>
+                  )}
+                  {device &&
+                    ["failed", "expired", "uncertain", "superseded"].includes(
+                      device.state.status,
+                    ) && (
+                      <Alert role="alert" color="red">
+                        Connection {device.state.status}. Start a new attempt.
+                      </Alert>
+                    )}
+                  <Group>
+                    {(!device ||
+                      ["failed", "expired", "uncertain", "superseded"].includes(
+                        device.state.status,
+                      )) && (
+                      <Button
+                        type="button"
+                        loading={connecting}
+                        onClick={connect}
+                      >
+                        Connect Codex
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      disabled={connecting}
+                      onClick={cancelConnection}
+                    >
+                      Cancel connection
+                    </Button>
+                  </Group>
+                </Stack>
+              ) : connections.length > 0 ? (
                 <Button
                   type="button"
                   variant="subtle"
-                  disabled={connecting}
-                  onClick={cancelConnection}
+                  onClick={() => setAdding(true)}
+                  style={{ alignSelf: "start" }}
                 >
-                  Cancel connection
+                  Connect
                 </Button>
-              </Group>
+              ) : null}
             </Stack>
-          ) : (
-            <Button
-              type="button"
-              variant="subtle"
-              onClick={() => setAdding(true)}
-              style={{ alignSelf: "start" }}
-            >
-              Add connection
-            </Button>
+          )}
+          {step === 2 && (
+            <div className={classes.creationGrid}>
+              <div className={classes.creationPreview}>
+                {portrait && (
+                  <ProfilePreview
+                    basePath=""
+                    assetKey={portrait.assetKey}
+                    paletteKey={palette}
+                    name={name || "Agent name"}
+                    handle={handle}
+                    label="Preview"
+                  />
+                )}
+              </div>
+              <Stack gap="lg">
+                <ProfileImageChoices
+                  basePath=""
+                  label="Profile image"
+                  images={profiles.map((item) => ({
+                    ...item,
+                    internalName: item.name,
+                  }))}
+                  selected={profile ?? ""}
+                  disabled={locked}
+                  onChange={setProfile}
+                />
+                <TextInput
+                  label="Name"
+                  value={name}
+                  maxLength={120}
+                  required
+                  disabled={locked}
+                  onChange={(event) => setName(event.currentTarget.value)}
+                />
+                <TextInput
+                  label="Handle"
+                  placeholder="my-agent"
+                  value={handle}
+                  description="The handle cannot be changed after creation."
+                  inputWrapperOrder={["label", "input", "description", "error"]}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  error={
+                    handle && !validHandle(handle)
+                      ? "Use 3–16 lowercase letters or numbers, with hyphens between them."
+                      : handleStatus === "occupied"
+                        ? "That handle is taken."
+                        : handleStatus === "unavailable"
+                          ? "The handle could not be checked."
+                          : undefined
+                  }
+                  maxLength={HANDLE_MAX_LENGTH}
+                  required
+                  disabled={locked}
+                  onChange={(event) => setHandle(event.currentTarget.value)}
+                />
+                {(handleStatus === "checking" ||
+                  handleStatus === "available") && (
+                  <Text size="xs" c="dimmed" aria-live="polite">
+                    {handleStatus === "checking"
+                      ? "Checking availability…"
+                      : "Handle available"}
+                  </Text>
+                )}
+                {handleStatus === "unavailable" && (
+                  <Button variant="subtle" type="button" onClick={retryHandle}>
+                    Retry
+                  </Button>
+                )}
+                <ProfilePaletteChoices
+                  copy={paletteCopy}
+                  selected={palette}
+                  disabled={locked}
+                  onChange={setPalette}
+                  onRandom={() => {
+                    const options = agentPaletteKeys.filter(
+                      (value) => value !== palette,
+                    );
+                    const selected =
+                      options[Math.floor(Math.random() * options.length)];
+                    if (selected) setPalette(selected);
+                  }}
+                />
+              </Stack>
+            </div>
           )}
           {error && (
             <Alert role="alert" color="red">
               {error}
             </Alert>
           )}
-          <Group justify="flex-end">
+          <Group
+            justify="space-between"
+            className={[
+              classes.creationFooter,
+              step < 2 ? classes.setupFooter : "",
+            ].join(" ")}
+          >
             <Button
               type="button"
               variant="subtle"
-              onClick={close}
-              disabled={saving || connecting}
+              onClick={step === 0 ? close : previous}
+              disabled={locked || adding}
             >
-              Cancel
+              {previousLabel}
             </Button>
-            <Button type="submit" disabled={!valid || adding} loading={saving}>
-              Create Agent
+            <Button
+              type="submit"
+              disabled={continueDisabled}
+              loading={saving}
+              className={step === 2 ? classes.primary : undefined}
+              rightSection={<NavigationIcon name="forward" size="sm" />}
+            >
+              {step === 2 ? "Create Agent" : "Continue"}
             </Button>
           </Group>
         </Stack>
-      </form>
-    </Modal>
+      </Stack>
+    </AgentTheme>
   );
 }
+
+export const paletteCopy = {
+  palette: "Color",
+  randomPalette: "Randomize",
+  palettes: {
+    butter: "Butter",
+    sage: "Sage",
+    apricot: "Apricot",
+    teal: "Teal",
+    lilac: "Lilac",
+    rose: "Rose",
+  },
+};
 
 export const AgentCreation = createReactContainer(
   "AgentCreation",

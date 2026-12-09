@@ -25,6 +25,7 @@ import {
   useState,
 } from "react";
 import { DesktopWindowToolbar } from "./DesktopWindowToolbar";
+import { AgentDetails } from "./AgentDetails";
 import {
   ConnectionRecovery,
   LoginDialog,
@@ -53,7 +54,9 @@ const DesktopChat = lazy(async () => ({
 const clientModeAvailable = import.meta.env.DEV;
 
 type Selection =
-  { kind: "agents" } | { kind: "agent"; id: string } | { kind: "settings" };
+  | { kind: "agents" }
+  | { kind: "agent" | "details"; id: string }
+  | { kind: "settings" };
 
 const allAgents: Selection = { kind: "agents" };
 
@@ -85,6 +88,7 @@ interface AppViewProps {
   openCreation: () => void;
   closeCreation: () => void;
   saveAgent: (agent: Agent) => void;
+  saveProfile: (agent: Agent) => void;
 }
 
 function useAppContainer(): AppViewProps {
@@ -172,7 +176,7 @@ function useAppContainer(): AppViewProps {
     [contextKey],
   );
   const selected =
-    selection.kind === "agent"
+    selection.kind === "agent" || selection.kind === "details"
       ? startup.kind === "ready"
         ? startup.agents.find((agent) => agent.id === selection.id)
         : undefined
@@ -216,10 +220,8 @@ function useAppContainer(): AppViewProps {
   useEffect(() => {
     if (!local) return;
     let current = true;
-    void desktop
-      .start()
-      .then(async (startup) => {
-        const list = await desktop.agents();
+    void Promise.all([desktop.start(), desktop.agents()])
+      .then(([startup, list]) => {
         if (current) {
           setSource(startup.codexSource);
           setLocalStartup({ kind: "ready", agents: list });
@@ -242,6 +244,7 @@ function useAppContainer(): AppViewProps {
   }
 
   function select(next: Selection): void {
+    setCreatingIn(null);
     setError(null);
     setLocation({ key: contextKey, value: next });
   }
@@ -270,15 +273,16 @@ function useAppContainer(): AppViewProps {
   function closeCreation(): void {
     setCreatingIn(null);
   }
-  function saveAgent(agent: Agent): void {
+  function saveProfile(agent: Agent): void {
     const withAgent = (current: Startup): Startup =>
       current.kind === "ready"
         ? {
             kind: "ready",
-            agents: [
-              ...current.agents.filter((value) => value.id !== agent.id),
-              agent,
-            ],
+            agents: current.agents.some((value) => value.id === agent.id)
+              ? current.agents.map((value) =>
+                  value.id === agent.id ? agent : value,
+                )
+              : [...current.agents, agent],
           }
         : current;
     if (active) {
@@ -288,7 +292,9 @@ function useAppContainer(): AppViewProps {
           : current,
       );
     } else setLocalStartup(withAgent);
-    closeCreation();
+  }
+  function saveAgent(agent: Agent): void {
+    saveProfile(agent);
     select({ kind: "agent", id: agent.id });
   }
   return {
@@ -316,6 +322,7 @@ function useAppContainer(): AppViewProps {
     openCreation,
     closeCreation,
     saveAgent,
+    saveProfile,
   };
 }
 
@@ -342,15 +349,18 @@ function AppView({
   openCreation,
   closeCreation,
   saveAgent,
+  saveProfile,
 }: AppViewProps): ReactElement {
   const agents = startup.kind === "ready" ? startup.agents : null;
   const [addingServer, setAddingServer] = useState(false);
   const active = client.active;
-  const chatOpen = selected !== undefined;
+  const chatOpen =
+    selected !== undefined && selection.kind === "agent" && !creating;
   const Content = chatOpen ? "div" : "main";
   const choosingWorkspace = Boolean(active && !active.workspaceId);
-  const title =
-    selection.kind === "settings"
+  const title = creating
+    ? "New Agent"
+    : selection.kind === "settings"
       ? "Settings"
       : (selected?.name ?? (choosingWorkspace ? "Workspace" : "Agents"));
 
@@ -459,7 +469,17 @@ function AppView({
             className={classes.main}
             data-chat={chatOpen}
           >
-            {selection.kind === "settings" ? (
+            {creating ? (
+              <Suspense fallback={<Text role="status">Opening setup…</Text>}>
+                <AgentCreation
+                  key={contextKey}
+                  onClose={closeCreation}
+                  onSaved={saveAgent}
+                  operations={agentOperations}
+                  formatError={active ? connectionError : desktopError}
+                />
+              </Suspense>
+            ) : selection.kind === "settings" ? (
               <Stack className={classes.settings}>
                 {clientModeAvailable && (
                   <ServerConnections
@@ -555,6 +575,16 @@ function AppView({
                   </Text>
                 )}
               </Stack>
+            ) : selected && selection.kind === "details" ? (
+              <AgentDetails
+                key={JSON.stringify([contextKey, selected.id])}
+                agent={selected}
+                operations={agentOperations}
+                scope={selectedScope}
+                formatError={active ? connectionError : desktopError}
+                onOpenChat={() => select({ kind: "agent", id: selected.id })}
+                onSaved={saveProfile}
+              />
             ) : selected ? (
               <Suspense fallback={<Text role="status">Opening Agent…</Text>}>
                 <DesktopChat
@@ -565,6 +595,7 @@ function AppView({
                   onSource={observeSource}
                   pending={pendingSend}
                   updateSend={updateSend}
+                  onDetails={() => select({ kind: "details", id: selected.id })}
                 />
               </Suspense>
             ) : (
@@ -644,17 +675,6 @@ function AppView({
             onClose={() => setAddingServer(false)}
             onLogin={openConnection}
           />
-        )}
-        {creating && (
-          <Suspense fallback={null}>
-            <AgentCreation
-              key={contextKey}
-              onClose={closeCreation}
-              onSaved={saveAgent}
-              operations={agentOperations}
-              formatError={active ? connectionError : desktopError}
-            />
-          </Suspense>
         )}
       </AppMantineProvider>
     </>

@@ -1,3 +1,6 @@
+import { CodexMark } from "@chapchoo/chat/components/CodexMark";
+import { ConnectionCard } from "@chapchoo/chat/components/ConnectionCard";
+import classes from "@chapchoo/chat/components/ConnectionPanel.module.css";
 import { formatDisplayDate } from "@chapchoo/ui/displayFormatting";
 import { InteractiveSurface } from "@chapchoo/ui/InteractiveSurface";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
@@ -5,7 +8,6 @@ import { ResponsiveDialog } from "@chapchoo/ui/ResponsiveDialog";
 import {
   Alert,
   Anchor,
-  Badge,
   Box,
   Button,
   Code,
@@ -13,7 +15,6 @@ import {
   Divider,
   Group,
   Loader,
-  Paper,
   PasswordInput,
   SegmentedControl,
   SimpleGrid,
@@ -22,8 +23,6 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
-import { CodexMark } from "./CodexMark";
-import classes from "./ConnectionPanel.module.css";
 import { scopeKey } from "./types";
 import type { ConnectionPanelProps } from "./types";
 import type { ReactElement } from "react";
@@ -124,22 +123,25 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
           spacing="xl"
         >
           {props.items.map((item) => (
-            <Paper
+            <ConnectionCard
               key={item.id}
-              withBorder
-              radius="lg"
-              className={classes.card}
-              data-selected={props.selectedId === item.id || void 0}
-            >
-              <Group justify="space-between" wrap="nowrap" align="start">
-                <Group gap="sm" wrap="nowrap">
-                  <CodexMark basePath={props.basePath} />
-                  <Text size="sm" c="dimmed">
-                    {c.codex}
-                    {item.kind === "openaiApiKey" ? " · API" : ""}
-                  </Text>
-                </Group>
-                {props.canManage && !props.selectable ? (
+              basePath={props.basePath}
+              selected={props.selectedId === item.id}
+              name={item.name || created(item.createdAt)}
+              codex={c.codex}
+              method={
+                item.email ??
+                (item.kind === "openaiApiKey" ? c.apiKey : c.chatgpt)
+              }
+              apiKey={item.kind === "openaiApiKey"}
+              badge={item.kind === "openaiApiKey" ? c.unverified : c.registered}
+              created={{
+                label: c.created,
+                text: created(item.createdAt),
+                dateTime: new Date(item.createdAt).toISOString(),
+              }}
+              action={
+                props.canManage && !props.selectable ? (
                   <Button
                     variant="subtle"
                     size="compact-sm"
@@ -147,49 +149,20 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
                   >
                     {c.manage}
                   </Button>
-                ) : null}
-              </Group>
-              <Title order={3} size="lg" mt="lg" className={classes.name}>
-                {item.name || created(item.createdAt)}
-              </Title>
-              <Text size="xs" c="dimmed" mt="xs">
-                {c.created}:{" "}
-                <time dateTime={new Date(item.createdAt).toISOString()}>
-                  {created(item.createdAt)}
-                </time>
-              </Text>
-              <Text c="dimmed" size="sm" mt="xs" className={classes.name}>
-                {item.email ??
-                  (item.kind === "openaiApiKey" ? c.apiKey : c.chatgpt)}
-              </Text>
-              <Badge
-                color={item.kind === "openaiApiKey" ? "yellow" : "green"}
-                variant="light"
-                mt="md"
-              >
-                {item.kind === "openaiApiKey" ? c.unverified : c.registered}
-              </Badge>
-              {props.selectable ? (
-                <Box mt="lg">
-                  <Button
-                    variant={
-                      props.selectedId === item.id ? "filled" : "default"
+                ) : (
+                  void 0
+                )
+              }
+              choose={
+                props.selectable
+                  ? {
+                      choose: c.choose,
+                      selected: c.selected,
+                      onChoose: () => props.onSelect(item),
                     }
-                    onClick={() => props.onSelect(item)}
-                    disabled={props.selectedId === item.id}
-                    leftSection={
-                      props.selectedId === item.id ? (
-                        <NavigationIcon name="check" size="sm" />
-                      ) : (
-                        void 0
-                      )
-                    }
-                  >
-                    {props.selectedId === item.id ? c.selected : c.choose}
-                  </Button>
-                </Box>
-              ) : null}
-            </Paper>
+                  : void 0
+              }
+            />
           ))}
         </SimpleGrid>
       )}

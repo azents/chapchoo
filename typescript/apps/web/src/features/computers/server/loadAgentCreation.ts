@@ -21,24 +21,27 @@ export async function loadAgentCreation(
   const config = getConfig();
   const backend = getBackend(config);
   try {
-    const providers = await scope.read(async (token) =>
-      choices(
-        await call(
-          backend.providerCatalog.list.bind(backend.providerCatalog),
-          { limit: 20 },
-          token,
+    const [providers, images, authentications] = await Promise.all([
+      scope.read(async (token) =>
+        choices(
+          await call(
+            backend.providerCatalog.list.bind(backend.providerCatalog),
+            { limit: 20 },
+            token,
+          ),
         ),
       ),
-    );
-    const images = await scope.read(async (token) =>
-      profileImages(
-        await call(
-          backend.agents.listProfileImages.bind(backend.agents),
-          { limit: 20 },
-          token,
+      scope.read(async (token) =>
+        profileImages(
+          await call(
+            backend.agents.listProfileImages.bind(backend.agents),
+            { limit: 20 },
+            token,
+          ),
         ),
       ),
-    );
+      readAgentAuthenticationSnapshots(selected, identity.id),
+    ]);
     // Presentation-only draft shared by SSR and hydration, never a create default.
     const selection = initialProfile(images.items, (bound) => randomInt(bound));
     return {
@@ -46,10 +49,7 @@ export async function loadAgentCreation(
       teamHandle,
       identity: identity.email,
       providers,
-      authentications: await readAgentAuthenticationSnapshots(
-        selected,
-        identity.id,
-      ),
+      authentications,
       images,
       ...selection,
       renderedAt: Date.now(),

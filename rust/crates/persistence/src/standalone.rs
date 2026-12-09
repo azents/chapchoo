@@ -173,6 +173,22 @@ impl Store {
         })
     }
 
+    pub async fn standalone_codex_source(
+        &self,
+        owner: &LocalOwner,
+    ) -> Result<StandaloneCodexSource, StoreError> {
+        let mut lease = self
+            .local_pool(owner)?
+            .get()
+            .await
+            .map_err(StoreError::pool)?;
+        let row = installation(&mut lease)
+            .await?
+            .filter(|row| row.user_id == owner.user_id)
+            .ok_or(StoreError::Unauthenticated)?;
+        StandaloneCodexSource::parse(&row.codex_source)
+    }
+
     pub async fn set_standalone_codex_source(
         &self,
         owner: &LocalOwner,

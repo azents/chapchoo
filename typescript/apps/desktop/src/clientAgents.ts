@@ -50,8 +50,10 @@ function agent(value: computers.Agent, scope: ClientScope): Agent {
     id: value.id,
     name: value.name,
     handle: value.handle,
+    imageId: value.profileImageId,
     imageAssetKey: value.profileImageAssetKey,
     paletteKey,
+    authenticationName: value.authentication?.name,
   };
 }
 
@@ -65,6 +67,8 @@ function connection(record: auth.Authentication): Connection {
   return {
     id: record.id,
     name: record.name,
+    createdAt: record.createdAt ? wireTime(record.createdAt) : undefined,
+    email: record.email,
     kind:
       record.kind === auth.Kind.KIND_CHATGPT ? "chat_gpt" : "openai_api_key",
   };
@@ -249,7 +253,16 @@ export function remoteAgents(
           },
         ),
       );
-      return choices.map(({ id, name }) => ({ id, name }));
+      return choices.flatMap(({ id, name, kind }): Environment[] => {
+        switch (kind) {
+          case computers.ProviderKind.PROVIDER_KIND_KUBERNETES:
+            return [{ id, name, kind: "kubernetes" }];
+          case computers.ProviderKind.PROVIDER_KIND_DOCKER:
+            return [{ id, name, kind: "docker" }];
+          default:
+            return [];
+        }
+      });
     },
     async connections(): Promise<Connection[]> {
       const shared = authenticationList(workspace).catch((failure: unknown) => {
@@ -347,6 +360,33 @@ export function remoteAgents(
       );
     },
     openDevice: desktop.openDevice,
+    async updateProfile(current, draft): Promise<Agent> {
+      const saved = await callClient(
+        { ...scope, agentId: current.id, agentHandle: current.handle },
+        "update_agent_profile",
+        computers.UpdateAgentProfileRequest,
+        computers.Agent,
+        {
+          agentId: current.id,
+          name: draft.name,
+          profileImageId: draft.imageId,
+          paletteKey: draft.paletteKey,
+        },
+      );
+      if (saved.id !== current.id)
+        throw new Error("The saved Agent did not match this profile.");
+      return agent(saved, scope);
+    },
+    async checkHandle(candidate): Promise<boolean> {
+      const { available } = await callClient(
+        scope,
+        "check_agent_handle",
+        computers.AgentHandleRequest,
+        computers.HandleAvailability,
+        { teamId: scope.workspaceId, candidate },
+      );
+      return available;
+    },
     async createAgent(draft: AgentDraft): Promise<Agent> {
       if (!draft.environmentId)
         throw new Error("Choose an execution environment.");
@@ -382,30 +422,19 @@ export function remoteAgents(
         );
         if (!result.present || result.present.teamId !== scope.workspaceId)
           throw failure;
-        try {
-          const saved = await callClient(
-            scope,
-            "get_agent_in_team",
-            computers.TeamAgentRequest,
-            computers.Agent,
-            {
-              teamId: scope.workspaceId,
-              handle: draft.handle,
-            },
-          );
-          if (saved.id !== result.present.assignedAgentId)
-            throw new Error("The created Agent was not found.");
-          return agent(saved, scope);
-        } catch (readFailure) {
-          if (!uncertain(readFailure)) throw readFailure;
-          return {
-            id: result.present.assignedAgentId,
-            name: draft.name,
+        const saved = await callClient(
+          scope,
+          "get_agent_in_team",
+          computers.TeamAgentRequest,
+          computers.Agent,
+          {
+            teamId: scope.workspaceId,
             handle: draft.handle,
-            imageAssetKey: draft.imageAssetKey ?? "",
-            paletteKey: draft.paletteKey,
-          };
-        }
+          },
+        );
+        if (saved.id !== result.present.assignedAgentId)
+          throw new Error("The created Agent was not found.");
+        return agent(saved, scope);
       }
     },
   };

@@ -496,20 +496,31 @@ export function ChatFiles({
       </div>
       <Modal
         opened={view?.type === "list" || Boolean(selected)}
-        onClose={() => setView(null)}
-        closeOnEscape={!zoomed}
-        closeOnClickOutside={!zoomed}
-        trapFocus={!zoomed}
-        title={label}
+        onClose={() => {
+          if (zoomed) setOriginalImage(undefined);
+          else setView(null);
+        }}
+        title={zoomed && selected ? selected.displayName : label}
         centered
-        size="35rem"
-        classNames={{ content: styles.modal, header: styles.modalHeader }}
+        size={zoomed ? "min(88vw, 72rem)" : "35rem"}
+        classNames={
+          zoomed
+            ? undefined
+            : { content: styles.modal, header: styles.modalHeader }
+        }
         closeButtonProps={{
-          "aria-label": ko ? "첨부 파일 닫기" : "Close attachments",
+          "aria-label": zoomed
+            ? ko
+              ? "원본 닫기"
+              : "Close original"
+            : ko
+              ? "첨부 파일 닫기"
+              : "Close attachments",
         }}
         overlayProps={{ backgroundOpacity: 0.58, blur: 3 }}
         onKeyDown={(event) => {
           if (
+            zoomed ||
             !selected ||
             (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
           ) {
@@ -519,7 +530,13 @@ export function ChatFiles({
           move(event.key === "ArrowLeft" ? -1 : 1);
         }}
       >
-        {view?.type === "list" ? (
+        {zoomed && selected ? (
+          <OriginalImageViewer
+            image={zoomed.image}
+            title={selected.displayName}
+            korean={ko}
+          />
+        ) : view?.type === "list" ? (
           <ul className={styles.allFiles}>{rows(files)}</ul>
         ) : selected ? (
           <FileDetail
@@ -537,88 +554,69 @@ export function ChatFiles({
           />
         ) : null}
       </Modal>
-      {zoomed && selected ? (
-        <OriginalImageModal
-          image={zoomed.image}
-          title={selected.displayName}
-          korean={ko}
-          onClose={() => setOriginalImage(undefined)}
-        />
-      ) : null}
     </>
   );
 }
 
-function OriginalImageModal({
+function OriginalImageViewer({
   image,
   title,
   korean,
-  onClose,
 }: {
   image: Blob;
   title: string;
   korean: boolean;
-  onClose: () => void;
 }): ReactElement {
   const [zoom, setZoom] = useState(100);
   const [failed, setFailed] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  useEffect(() => viewport.current?.focus({ preventScroll: true }), []);
   return (
-    <Modal
-      opened
-      centered
-      size="min(88vw, 72rem)"
-      title={title}
-      onClose={onClose}
-      overlayProps={{ backgroundOpacity: 0.58, blur: 3 }}
-      closeButtonProps={{
-        "aria-label": korean ? "원본 닫기" : "Close original",
-      }}
-    >
-      <Stack gap="sm">
-        <Group justify="end" gap="xs">
-          <Button
-            variant="subtle"
-            size="compact-sm"
-            disabled={zoom === 100}
-            onClick={() => setZoom(zoom - 50)}
-          >
-            {korean ? "축소" : "Zoom out"}
-          </Button>
-          <Text size="sm" aria-live="polite">
-            {zoom}%
-          </Text>
-          <Button
-            variant="subtle"
-            size="compact-sm"
-            disabled={zoom === 400}
-            onClick={() => setZoom(zoom + 50)}
-          >
-            {korean ? "확대" : "Zoom in"}
-          </Button>
-        </Group>
-        {failed ? (
-          <Text role="alert">
-            {korean
-              ? "원본 이미지를 표시할 수 없습니다."
-              : "Could not display the original image."}
-          </Text>
-        ) : (
-          <div
-            className={styles.originalViewport}
-            role="region"
-            aria-label={title}
-            tabIndex={0}
-          >
-            <OriginalImage
-              image={image}
-              title={title}
-              zoom={zoom}
-              onError={() => setFailed(true)}
-            />
-          </div>
-        )}
-      </Stack>
-    </Modal>
+    <Stack gap="sm">
+      <Group justify="end" gap="xs">
+        <Button
+          variant="subtle"
+          size="compact-sm"
+          disabled={zoom === 100}
+          onClick={() => setZoom(zoom - 50)}
+        >
+          {korean ? "축소" : "Zoom out"}
+        </Button>
+        <Text size="sm" aria-live="polite">
+          {zoom}%
+        </Text>
+        <Button
+          variant="subtle"
+          size="compact-sm"
+          disabled={zoom === 400}
+          onClick={() => setZoom(zoom + 50)}
+        >
+          {korean ? "확대" : "Zoom in"}
+        </Button>
+      </Group>
+      {failed ? (
+        <Text role="alert">
+          {korean
+            ? "원본 이미지를 표시할 수 없습니다."
+            : "Could not display the original image."}
+        </Text>
+      ) : (
+        <div
+          ref={viewport}
+          className={styles.originalViewport}
+          role="region"
+          aria-label={title}
+          tabIndex={0}
+        >
+          <OriginalImage
+            image={image}
+            title={title}
+            zoom={zoom}
+            onError={() => setFailed(true)}
+          />
+        </div>
+      )}
+    </Stack>
   );
 }
 

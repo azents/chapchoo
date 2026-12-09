@@ -9,8 +9,10 @@ use std::fmt;
 
 use super::{InstallationRow, LocalOwner, installation};
 use crate::{
-    AgentSummary, CreateAgentProfile, Store, StoreError,
-    computers::{AgentComputerRow, CreationReceiptRow, agent_query, valid_id, valid_name},
+    AgentSummary, CreateAgentProfile, Store, StoreError, UpdateAgentProfile,
+    computers::{
+        AgentComputerRow, CreationReceiptRow, HandleExists, agent_query, valid_id, valid_name,
+    },
     entity_id::{EntityId, EntityKind, IdentitySql},
     external_auth::AuthenticationLock,
     profile_catalogue::CatalogueRow,
@@ -70,6 +72,28 @@ async fn owner_installation(
         .await?
         .filter(|row| row.user_id == owner.user_id)
         .ok_or(StoreError::Unauthenticated)
+}
+
+async fn local_agent_summary(
+    connection: &mut Sqlite,
+    install: &InstallationRow,
+    agent: EntityId,
+    now: i64,
+) -> Result<AgentSummary, StoreError> {
+    let sql = format!(
+        "{} JOIN standalone_agent_workspaces w ON w.agent_id=a.id AND w.state='READY'
+         WHERE a.owner_user_id=? AND a.computer_id=? AND a.id=?",
+        agent_query(),
+    );
+    diesel::sql_query(sql)
+        .bind::<IdentitySql, _>(install.user_id)
+        .bind::<IdentitySql, _>(install.computer_id)
+        .bind::<IdentitySql, _>(agent)
+        .get_result::<AgentComputerRow>(connection)
+        .await
+        .optional()?
+        .ok_or(StoreError::NotFound)?
+        .summary(now)
 }
 
 async fn install_workspace_intent(
@@ -150,6 +174,30 @@ async fn install_workspace_intent(
 }
 
 impl Store {
+    pub async fn local_agent_handle_available(
+        &self,
+        owner: &LocalOwner,
+        candidate: &str,
+    ) -> Result<bool, StoreError> {
+        Handle::parse(candidate).map_err(|_| StoreError::InvalidInput)?;
+        let mut lease = self
+            .local_pool(owner)?
+            .get()
+            .await
+            .map_err(StoreError::pool)?;
+        lease
+            .transaction::<_, StoreError, _>(async |connection| {
+                owner_installation(connection, owner).await?;
+                let found = diesel::sql_query(
+                    "SELECT EXISTS(SELECT 1 FROM agents WHERE handle=?) AS found",
+                )
+                .bind::<Text, _>(candidate)
+                .get_result::<HandleExists>(connection)
+                .await?;
+                Ok(!found.found)
+            })
+            .await
+    }
     pub async fn reserve_local_agent(
         &self,
         owner: &LocalOwner,
@@ -294,22 +342,55 @@ impl Store {
         lease
             .transaction::<_, StoreError, _>(async |connection| {
                 let install = owner_installation(connection, owner).await?;
-                let sql = format!(
-                    "{} JOIN standalone_agent_workspaces w ON w.agent_id=a.id AND w.state='READY'
-                 WHERE a.owner_user_id=? AND a.computer_id=? AND a.id=?",
-                    agent_query(),
-                );
-                diesel::sql_query(sql)
-                    .bind::<IdentitySql, _>(install.user_id)
-                    .bind::<IdentitySql, _>(install.computer_id)
-                    .bind::<IdentitySql, _>(agent)
-                    .get_result::<AgentComputerRow>(connection)
-                    .await
-                    .optional()?
-                    .ok_or(StoreError::NotFound)?
-                    .summary(now)
+                local_agent_summary(connection, &install, agent, now).await
             })
             .await
+    }
+
+    pub async fn update_local_agent_profile(
+        &self,
+        owner: &LocalOwner,
+        agent_id: &str,
+        profile: &UpdateAgentProfile,
+        now: i64,
+    ) -> Result<AgentSummary, StoreError> {
+        if !valid_name(&profile.name) || AgentPalette::parse(&profile.palette_key).is_err() {
+            return Err(StoreError::InvalidInput);
+        }
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let image = EntityId::from_dto(EntityKind::ProfileImage, &profile.image_id)?;
+        let mut lease = self
+            .local_pool(owner)?
+            .get()
+            .await
+            .map_err(StoreError::pool)?;
+        lease.immediate_transaction::<_, StoreError, _>(async |connection| {
+            let install = owner_installation(connection, owner).await?;
+            diesel::sql_query("SELECT * FROM profile_images WHERE id=? AND item_type='AGENT'")
+                .bind::<IdentitySql, _>(image)
+                .get_result::<CatalogueRow>(connection)
+                .await
+                .optional()?
+                .ok_or(StoreError::InvalidInput)?
+                .validate()?;
+            let changed = diesel::sql_query(
+                "UPDATE agents SET name=?,profile_image_id=?,palette_key=?
+                 WHERE id=? AND owner_user_id=? AND computer_id=? AND EXISTS (
+                   SELECT 1 FROM standalone_agent_workspaces w WHERE w.agent_id=agents.id AND w.state='READY'
+                 )",
+            )
+            .bind::<Text, _>(&profile.name)
+            .bind::<IdentitySql, _>(image)
+            .bind::<Text, _>(&profile.palette_key)
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(install.user_id)
+            .bind::<IdentitySql, _>(install.computer_id)
+            .execute(connection).await?;
+            if changed != 1 {
+                return Err(StoreError::NotFound);
+            }
+            local_agent_summary(connection, &install, agent, now).await
+        }).await
     }
 
     pub async fn pending_local_workspaces(

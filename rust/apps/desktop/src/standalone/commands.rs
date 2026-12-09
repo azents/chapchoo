@@ -5,7 +5,7 @@ use chapchoo_persistence::{
     AcceptConversationInput, AgentProfileImage, AgentSummary, AuthenticationAcceptedResult,
     AuthenticationKind, AuthenticationScope, AuthenticationSummary, CreateAgentProfile,
     CreateLocalAgent, DeviceAuthenticationState, LocalAgentSave, RegisterApiKey,
-    RetryConversationInput, StandaloneCodexSource, StartDeviceAuthentication,
+    RetryConversationInput, StandaloneCodexSource, StartDeviceAuthentication, UpdateAgentProfile,
 };
 use chapchoo_service::{AcceptanceTime, AuthenticationProgress};
 use serde::{Deserialize, Serialize};
@@ -40,9 +40,9 @@ pub(super) struct DesktopStartup {
 }
 
 pub(super) async fn desktop_start(host: &Host) -> DesktopResult<DesktopStartup> {
-    let install = host.store.bootstrap_standalone(now()?).await?;
+    let source = host.store.standalone_codex_source(&host.owner).await?;
     Ok(DesktopStartup {
-        codex_source: install.codex_source.into(),
+        codex_source: source.into(),
     })
 }
 
@@ -52,8 +52,10 @@ pub(super) struct Agent {
     id: String,
     name: String,
     handle: String,
+    image_id: String,
     image_asset_key: String,
     palette_key: String,
+    authentication_name: Option<String>,
 }
 impl From<AgentSummary> for Agent {
     fn from(value: AgentSummary) -> Self {
@@ -61,10 +63,53 @@ impl From<AgentSummary> for Agent {
             id: value.id,
             name: value.name,
             handle: value.handle,
+            image_id: value.image_id,
             image_asset_key: value.image_asset_key,
             palette_key: value.palette_key,
+            authentication_name: value
+                .authentication
+                .map(|authentication| authentication.name),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ProfileDraft {
+    name: String,
+    image_id: String,
+    palette_key: String,
+}
+
+pub(super) async fn desktop_update_agent_profile(
+    host: &Host,
+    agent_id: String,
+    draft: ProfileDraft,
+) -> DesktopResult<Agent> {
+    Ok(host
+        .store
+        .update_local_agent_profile(
+            &host.owner,
+            &agent_id,
+            &UpdateAgentProfile {
+                name: draft.name,
+                image_id: draft.image_id,
+                palette_key: draft.palette_key,
+            },
+            now()?,
+        )
+        .await?
+        .into())
+}
+
+pub(super) async fn desktop_check_agent_handle(
+    host: &Host,
+    candidate: String,
+) -> DesktopResult<bool> {
+    Ok(host
+        .store
+        .local_agent_handle_available(&host.owner, &candidate)
+        .await?)
 }
 
 pub(super) async fn desktop_agents(
@@ -86,12 +131,16 @@ pub(super) struct ModelConnection {
     id: String,
     name: String,
     kind: &'static str,
+    created_at: i64,
+    email: Option<String>,
 }
 impl From<AuthenticationSummary> for ModelConnection {
     fn from(value: AuthenticationSummary) -> Self {
         Self {
             id: value.id,
             name: value.name,
+            created_at: value.created_at,
+            email: value.email,
             kind: match value.kind {
                 AuthenticationKind::ChatGpt => "chat_gpt",
                 AuthenticationKind::OpenAiApiKey => "openai_api_key",

@@ -1,0 +1,335 @@
+import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
+import {
+  ProfileImageChoices,
+  ProfilePaletteChoices,
+} from "@chapchoo/chat/components/ProfileChoices";
+import classes from "@chapchoo/chat/components/ProfilePresentation.module.css";
+import {
+  AgentProfileHeader,
+  ProfilePreview,
+} from "@chapchoo/chat/components/ProfilePreview";
+import { computerDetailCopy } from "@chapchoo/chat/computerDetailCopy";
+import { profileStyle } from "@chapchoo/chat/profilePalette";
+import { AgentTheme } from "@chapchoo/ui/AgentTheme";
+import { ConfirmationDialog } from "@chapchoo/ui/ConfirmationDialog";
+import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
+import { agentPaletteKeys } from "@chapchoo/web-core/agent-profile";
+import { computerCopy } from "@chapchoo/web-core/computer-messages";
+import {
+  Alert,
+  Box,
+  Button,
+  Group,
+  Loader,
+  Modal,
+  Stack,
+  Text,
+  TextInput,
+} from "@mantine/core";
+import { useEffect, useRef, useState } from "react";
+import { useRemoteComputer } from "./useRemoteComputer";
+import type { ClientScope } from "./clientProtocol";
+import type { Agent, AgentOperations, Profile, ProfileDraft } from "./desktop";
+import type { ReactElement } from "react";
+
+interface AgentDetailsProps {
+  agent: Agent;
+  operations: AgentOperations;
+  scope?: ClientScope;
+  formatError: (failure: unknown) => string;
+  onOpenChat: () => void;
+  onSaved: (agent: Agent) => void;
+}
+
+export function AgentDetails({
+  agent,
+  operations,
+  scope,
+  formatError,
+  onOpenChat,
+  onSaved,
+}: AgentDetailsProps): ReactElement {
+  const [draft, setDraft] = useState<ProfileDraft | null>(null);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+  const [computerDetails, setComputerDetails] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return (): void => {
+      mounted.current = false;
+    };
+  }, []);
+  const remote = useRemoteComputer(scope);
+  const computer = remote.computer;
+  const confirmation = remote.actions.confirmation;
+  const locale = navigator.language;
+  const powerCopy = computerCopy(locale);
+
+  function edit(): void {
+    setDraft({
+      name: agent.name,
+      imageId: agent.imageId,
+      paletteKey: agent.paletteKey,
+    });
+    setError(undefined);
+    if (profiles.length || loading) return;
+    setLoading(true);
+    void operations
+      .profiles()
+      .then((images) => {
+        if (mounted.current) setProfiles(images);
+      })
+      .catch((failure: unknown) => {
+        if (mounted.current) setError(formatError(failure));
+      })
+      .finally(() => {
+        if (mounted.current) setLoading(false);
+      });
+  }
+
+  function save(): void {
+    if (!draft?.name.trim() || saving) return;
+    setSaving(true);
+    setError(undefined);
+    void operations
+      .updateProfile(agent, { ...draft, name: draft.name.trim() })
+      .then((updated) => {
+        if (!mounted.current) return;
+        onSaved(updated);
+        setDraft(null);
+      })
+      .catch((failure: unknown) => {
+        if (mounted.current) setError(formatError(failure));
+      })
+      .finally(() => {
+        if (mounted.current) setSaving(false);
+      });
+  }
+
+  const savedImage = {
+    id: agent.imageId,
+    assetKey: agent.imageAssetKey,
+    internalName: "Current image",
+  };
+  const images = profiles.map((image) => ({
+    ...image,
+    internalName: image.name,
+  }));
+  if (!images.some((image) => image.id === savedImage.id)) {
+    images.unshift({ ...savedImage, name: savedImage.internalName });
+  }
+  const selectedImage =
+    images.find((image) => image.id === draft?.imageId) ?? savedImage;
+
+  return (
+    <AgentTheme palette={agent.paletteKey}>
+      <Stack className={classes.content} gap="xl" mx="auto" w="100%">
+        <Button
+          variant="subtle"
+          onClick={onOpenChat}
+          leftSection={<NavigationIcon name="back" size="sm" />}
+          style={{ alignSelf: "start" }}
+        >
+          Chat
+        </Button>
+        <AgentProfileHeader
+          basePath=""
+          assetKey={agent.imageAssetKey}
+          paletteKey={agent.paletteKey}
+          name={agent.name}
+          handle={agent.handle}
+          editLabel="Edit profile"
+          onEdit={edit}
+        />
+        {agent.authenticationName && (
+          <Group justify="space-between" className={classes.authenticationRow}>
+            <Text fw={600}>Model connection</Text>
+            <Text size="sm" c="dimmed">
+              {agent.authenticationName}
+            </Text>
+          </Group>
+        )}
+        {scope ? (
+          computer ? (
+            <ComputerControls
+              computer={computer}
+              copy={powerCopy}
+              detailCopy={computerDetailCopy(locale)}
+              stale={remote.stale}
+              pending={remote.pending}
+              detailsOpened={computerDetails}
+              onOpenDetails={() => setComputerDetails(true)}
+              onCloseDetails={() => setComputerDetails(false)}
+              onAction={(action) =>
+                remote.actions.select(action, computer.requestId)
+              }
+              onRefresh={remote.refresh}
+              formatTime={(value) =>
+                new Intl.DateTimeFormat(locale, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }).format(value)
+              }
+            />
+          ) : (
+            <Loader size="sm" aria-label="Loading Computer" />
+          )
+        ) : (
+          <Group gap="xs">
+            <NavigationIcon name="monitor" />
+            <Text>This Mac</Text>
+          </Group>
+        )}
+        {remote.failure && !confirmation && (
+          <Alert color="red" role="alert">
+            {remote.failure}
+          </Alert>
+        )}
+        <ConfirmationDialog
+          opened={confirmation !== null}
+          title={
+            confirmation ? powerCopy[confirmation.action] : powerCopy.confirm
+          }
+          message={
+            confirmation?.action === "retryPreparation"
+              ? powerCopy.retryPreparationWarning
+              : powerCopy.stopWarning
+          }
+          confirmLabel={powerCopy.confirm}
+          cancelLabel={powerCopy.cancel}
+          onConfirm={remote.actions.confirm}
+          onCancel={remote.actions.cancel}
+          state={
+            remote.pending
+              ? { type: "PENDING" }
+              : remote.failure
+                ? { type: "ERROR", message: remote.failure }
+                : { type: "READY" }
+          }
+        />
+        <Modal
+          opened={draft !== null}
+          title="Edit profile"
+          size="50rem"
+          centered
+          onClose={() => {
+            if (!saving) setDraft(null);
+          }}
+          closeOnEscape={!saving}
+          closeOnClickOutside={!saving}
+          classNames={{
+            header: classes.editorHeader,
+            title: classes.editorTitle,
+          }}
+        >
+          {draft && (
+            <Box
+              component="form"
+              style={profileStyle(draft.paletteKey)}
+              onSubmit={(event) => {
+                event.preventDefault();
+                save();
+              }}
+            >
+              <Box className={classes.editorGrid}>
+                <Box className={classes.editorPreview}>
+                  <ProfilePreview
+                    basePath=""
+                    assetKey={selectedImage.assetKey}
+                    name={draft.name || "Agent name"}
+                    paletteKey={draft.paletteKey}
+                    handle={agent.handle}
+                    label="Preview"
+                    caption="Preview"
+                  />
+                </Box>
+                <Stack gap="xl">
+                  <ProfileImageChoices
+                    basePath=""
+                    label="Profile image"
+                    images={images}
+                    selected={draft.imageId}
+                    disabled={saving || loading}
+                    onChange={(imageId) => setDraft({ ...draft, imageId })}
+                  />
+                  <TextInput
+                    label="Name"
+                    value={draft.name}
+                    maxLength={120}
+                    required
+                    withAsterisk={false}
+                    disabled={saving}
+                    onChange={(event) =>
+                      setDraft({ ...draft, name: event.currentTarget.value })
+                    }
+                  />
+                  <ProfilePaletteChoices
+                    copy={paletteCopy}
+                    selected={draft.paletteKey}
+                    disabled={saving}
+                    onChange={(paletteKey) =>
+                      setDraft({ ...draft, paletteKey })
+                    }
+                    onRandom={() => {
+                      const choices = agentPaletteKeys.filter(
+                        (key) => key !== draft.paletteKey,
+                      );
+                      const paletteKey =
+                        choices[Math.floor(Math.random() * choices.length)];
+                      if (paletteKey) setDraft({ ...draft, paletteKey });
+                    }}
+                  />
+                  <Box className={classes.handleNote}>
+                    <Text size="xs">@{agent.handle}</Text>
+                    <Text size="xs" c="dimmed">
+                      The handle stays the same.
+                    </Text>
+                  </Box>
+                </Stack>
+              </Box>
+              {error && (
+                <Alert color="red" role="alert" mt="lg">
+                  {error}
+                </Alert>
+              )}
+              <Group justify="flex-end" className={classes.editorFooter}>
+                <Button
+                  type="button"
+                  variant="default"
+                  disabled={saving}
+                  onClick={() => setDraft(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  className={classes.primary}
+                  loading={saving}
+                  disabled={!draft.name.trim()}
+                >
+                  Save profile
+                </Button>
+              </Group>
+            </Box>
+          )}
+        </Modal>
+      </Stack>
+    </AgentTheme>
+  );
+}
+
+const paletteCopy = {
+  palette: "Color",
+  randomPalette: "Randomize",
+  palettes: {
+    butter: "Butter",
+    sage: "Sage",
+    apricot: "Apricot",
+    teal: "Teal",
+    lilac: "Lilac",
+    rose: "Rose",
+  },
+};

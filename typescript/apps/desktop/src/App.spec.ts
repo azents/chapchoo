@@ -6,6 +6,7 @@ const first: Agent = {
   id: "first",
   name: "Atlas",
   handle: "atlas",
+  imageId: "portrait",
   imageAssetKey: "01-retriever",
   paletteKey: "butter",
 };
@@ -13,6 +14,7 @@ const second: Agent = {
   id: "second",
   name: "Nova",
   handle: "nova",
+  imageId: "corgi",
   imageAssetKey: "03-corgi",
   paletteKey: "sage",
 };
@@ -123,6 +125,7 @@ async function installFixture(
             command: string,
             args: {
               agentId?: string;
+              candidate?: string;
               scope?: {
                 agentId?: string;
                 conversationId?: string;
@@ -144,6 +147,8 @@ async function installFixture(
                 authenticationId?: string;
                 name?: string;
                 handle?: string;
+                imageId?: string;
+                paletteKey?: Agent["paletteKey"];
                 text?: string;
                 requestId?: string;
                 responderToken?: string;
@@ -181,6 +186,17 @@ async function installFixture(
                 ];
               case "desktop_connections":
                 return connections;
+              case "desktop_check_agent_handle":
+                return !agents.some((agent) => agent.handle === args.candidate);
+              case "desktop_update_agent_profile": {
+                const index = agents.findIndex((agent) => agent.id === agentId);
+                const existing = agents[index];
+                if (!existing || !args.draft?.name)
+                  throw new Error("Fixture profile was not found");
+                const updated = { ...existing, name: args.draft.name };
+                agents[index] = updated;
+                return updated;
+              }
               case "desktop_register_key": {
                 const connection: Connection = {
                   id: "connection",
@@ -197,6 +213,7 @@ async function installFixture(
                   id: "saved-agent",
                   name: args.draft.name ?? "",
                   handle: args.draft.handle ?? "",
+                  imageId: args.draft.imageId ?? "portrait",
                   paletteKey: "butter",
                   imageAssetKey: "01-retriever",
                 };
@@ -476,7 +493,11 @@ async function installFixture(
                       recoveryOperationId: null,
                       options,
                       tuning: chat.savedModel?.tuning ?? {},
-                      permissionModes: ["ask_for_approval", "full_access"],
+                      permissionModes: [
+                        "approve_for_me",
+                        "full_access",
+                        "ask_for_approval",
+                      ],
                     }
                   : null;
               case "chat_save_model": {
@@ -606,13 +627,14 @@ test("keeps the sidebar and content below the native window controls", async ({
       };
     });
     expect(layout.dragStart).toBeGreaterThanOrEqual(88);
-    expect(layout.dragBottom).toBeGreaterThanOrEqual(40);
+    expect(layout.dragBottom).toBe(40);
     expect(layout.sidebarLeft).toBe(railEdge);
     expect(layout.sidebarTop).toBe(0);
     expect(layout.navigationTop).toBeGreaterThanOrEqual(layout.dragBottom);
     expect(layout.contentTop).toBe(0);
     expect(layout.contentActionTop).toBeGreaterThanOrEqual(layout.dragBottom);
-    expect(layout.titleBounds?.top).toBeLessThan(layout.dragBottom);
+    if (!layout.titleBounds) throw new Error("Expected a desktop window title");
+    expect(layout.titleBounds.top).toBeLessThan(layout.dragBottom);
     const title = page.getByRole("heading", { name: "Agents", level: 1 });
     await expect(title).toBeVisible();
     await expect
@@ -633,6 +655,9 @@ test("keeps the sidebar and content below the native window controls", async ({
       return bounds.top + bounds.height / 2;
     });
     expect(iconCenter).toBe(layout.dragBottom / 2);
+    expect((layout.titleBounds.top + layout.titleBounds.bottom) / 2).toBe(
+      iconCenter,
+    );
     await hideSidebar.click();
     const showSidebar = page.getByRole("button", { name: "Show sidebar" });
     await expect(showSidebar).toHaveAttribute("aria-expanded", "false");
@@ -696,22 +721,52 @@ test("opens This Mac and saves an Agent only after connecting Codex", async ({
   );
   expect(loadedFonts).toBeGreaterThan(0);
   await page.getByRole("button", { name: "New Agent" }).click();
-  const wizard = page.getByRole("dialog", { name: "New Agent" });
+  const wizard = page.getByRole("main", { name: "New Agent" });
+  await expect(wizard.getByRole("radio")).toHaveCount(1);
+  await expect(
+    wizard.getByRole("radio", { name: "Use this Mac" }),
+  ).toBeChecked();
+  await wizard.getByRole("button", { name: "Continue" }).click();
+  await expect(wizard.getByRole("button", { name: "Continue" })).toBeDisabled();
+  await wizard.getByRole("button", { name: "Connect", exact: true }).click();
+  await wizard.getByText("API key", { exact: true }).click();
+  await wizard.getByLabel("OpenAI API key").fill("fixture-only");
+  await wizard.getByRole("button", { name: "Connect Codex" }).click();
+  await wizard.getByRole("button", { name: "Continue" }).click();
   await wizard
     .getByRole("textbox", { name: "Name", exact: true })
     .fill("Juniper");
   await wizard.getByRole("textbox", { name: "Handle" }).fill("juniper");
-  await expect(
-    wizard.getByRole("button", { name: "Create Agent" }),
-  ).toBeDisabled();
-  await wizard.getByRole("button", { name: "Add connection" }).click();
-  await wizard.getByText("API key", { exact: true }).click();
-  await wizard.getByLabel("OpenAI API key").fill("fixture-only");
-  await wizard.getByRole("button", { name: "Connect Codex" }).click();
+  await expect(wizard.getByText("Handle available")).toBeVisible();
   await wizard.getByRole("button", { name: "Create Agent" }).click();
   await expect(page.getByRole("main", { name: "Juniper" })).toBeVisible();
   await expect(
     page.getByRole("navigation").getByRole("button", { name: "Juniper" }),
+  ).toBeVisible();
+});
+
+test("opens the Agent detail page and updates the saved profile", async ({
+  page,
+}) => {
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await page.getByRole("button", { name: "Activity: Atlas" }).click();
+  await page.getByRole("link", { name: "Atlas Agent details" }).click();
+  const details = page.getByRole("main", { name: "Atlas" });
+  await expect(details.getByRole("heading", { name: "Atlas" })).toBeVisible();
+  await details.getByRole("button", { name: "Edit profile" }).click();
+  const editor = page.getByRole("dialog", { name: "Edit profile" });
+  await editor.getByRole("textbox", { name: "Name" }).fill("Atlas Prime");
+  await editor.getByRole("button", { name: "Save profile" }).click();
+  await expect(
+    page.getByRole("main", { name: "Atlas Prime" }).getByText("@atlas"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("navigation").getByRole("button", { name: "Atlas Prime" }),
   ).toBeVisible();
 });
 
@@ -940,6 +995,20 @@ test("uses the shared Activity, History and settings for the local Agent", async
   await saveModel.click();
   await expect(
     activity.getByRole("button", { name: /Model.*Fixture Next/ }),
+  ).toBeEnabled();
+
+  await activity.getByRole("button", { name: "Permissions" }).click();
+  const permissions = page.getByRole("dialog", { name: "Change permissions" });
+  await expect(
+    permissions.getByText("Approve for me", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    permissions.getByText("Full Access", { exact: true }),
+  ).toBeVisible();
+  await permissions.getByText("Ask for approval", { exact: true }).click();
+  await permissions.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(
+    activity.getByRole("button", { name: /Permissions.*Ask for approval/ }),
   ).toBeEnabled();
 
   await activity.getByRole("button", { name: "System prompt" }).click();

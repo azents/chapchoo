@@ -160,7 +160,7 @@ test("activity reads queried outgoing text independently of its delivery status"
   });
   const bodyReads = [];
   api.readInput = async ({ requestId, offset, length }) => {
-    bodyReads.push(requestId);
+    bodyReads.push({ requestId, offset });
     const body = Buffer.from("body");
     return {
       offset,
@@ -169,7 +169,14 @@ test("activity reads queried outgoing text independently of its delivery status"
     };
   };
   const result = await readConversationActivity(api, { agentId: "agent" });
-  assert.deepEqual(bodyReads, ["accepted", "accepted", "failed", "failed"]);
+  for (const requestId of ["accepted", "failed"]) {
+    assert.deepEqual(
+      bodyReads
+        .filter((read) => read.requestId === requestId)
+        .map(({ offset }) => offset),
+      [0, 4],
+    );
+  }
   assert.equal(
     result.inputs.find((item) => item.id === "accepted").text,
     "body",

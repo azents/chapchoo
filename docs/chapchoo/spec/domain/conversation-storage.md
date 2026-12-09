@@ -224,9 +224,13 @@ owner, Team membership and exact product conversation on every read. No native
 session or snapshot is required. Metadata pages contain at most 25 entries in
 ascending receipt order: latest and before select the newest matching suffix;
 after selects the oldest matching prefix. A returned `through` head bounds
-newer-page traversal against concurrent appends. Exact message body reads return
-at most 32 KiB per chunk, including arbitrary byte boundaries; consumers assemble
-bytes before UTF-8 decoding. Metadata never loads full bodies.
+newer-page traversal against concurrent appends. `ReadMessagePage` streams that
+same receipt region followed by every complete message body in receipt order.
+Each body frame is at most 32 KiB. Consumers assemble and validate the extent
+before publishing the page. The Store batches body reads for pages within its
+2 MiB buffer budget and streams larger pages in pieces. `Messages` and
+`ReadMessage` remain available for older clients. The metadata-only read does
+not load bodies.
 
 The Store/service performs explicit Agent message publication. It checks
 the current authenticated Connector execution/route and actual Agent/conversation

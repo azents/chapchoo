@@ -145,62 +145,66 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
           return bytes(
             Chat.RetainedInputs.encode(Chat.RetainedInputs.create()).finish(),
           );
-        case "messages": {
+        case "message_page": {
           const request = Chat.OwnerMessagesRequest.decode(
             Uint8Array.from(payload),
           );
           expect(request.scope).toEqual({ agentId, conversationId });
           const order =
             message?.requestId === "previous" || account === "first" ? 1n : 2n;
-          return bytes(
-            Chat.MessageRegion.encode({
-              through: request.after?.through ?? (message ? order : 0n),
-              messages:
-                message && order > (request.after?.order ?? 0n)
-                  ? [
-                      Chat.MessageMetadata.create({
-                        id: "message-" + order,
-                        receiptOrder: order,
-                        receivedAt: 1_760_000_000_000n,
-                        role: Chat.MessageRole.MESSAGE_ROLE_USER,
-                        totalBytes: BigInt(
-                          new TextEncoder().encode(message.text).length,
-                        ),
-                        sourceInputRequestId: message.requestId,
-                        attachments:
-                          message.requestId === "previous"
-                            ? [
-                                {
-                                  id: "fixture-attachment",
-                                  displayName: "original.png",
-                                  hasSavedPreview: false,
-                                },
-                              ]
-                            : [],
-                      }),
-                    ]
-                  : [],
-            }).finish(),
-          );
-        }
-        case "read_message": {
-          if (!message) throw new Error("No message for this account");
-          if (message.requestId === "previous") {
+          const region = Chat.MessageRegion.create({
+            through: request.after?.through ?? (message ? order : 0n),
+            messages:
+              message && order > (request.after?.order ?? 0n)
+                ? [
+                    Chat.MessageMetadata.create({
+                      id: "message-" + order,
+                      receiptOrder: order,
+                      receivedAt: 1_760_000_000_000n,
+                      role: Chat.MessageRole.MESSAGE_ROLE_USER,
+                      totalBytes: BigInt(
+                        new TextEncoder().encode(message.text).length,
+                      ),
+                      sourceInputRequestId: message.requestId,
+                      attachments:
+                        message.requestId === "previous"
+                          ? [
+                              {
+                                id: "fixture-attachment",
+                                displayName: "original.png",
+                                hasSavedPreview: false,
+                              },
+                            ]
+                          : [],
+                    }),
+                  ]
+                : [],
+          });
+          const frames = [
+            Chat.MessagePageFrame.encode({ region, body: undefined }).finish(),
+          ];
+          if (message?.requestId === "previous" && region.messages.length) {
             previousMessageRequested = true;
             await previousMessageRead;
           }
-          const request = Chat.OwnerMessageRead.decode(
-            Uint8Array.from(payload),
-          );
-          expect(request.scope).toEqual({ agentId, conversationId });
-          const content = new TextEncoder().encode(message.text);
-          return bytes(
-            Chat.FieldChunk.encode({
-              totalBytes: BigInt(content.length),
-              offset: request.offset,
-              content: content.subarray(request.offset),
-            }).finish(),
-          );
+          if (message && region.messages.length) {
+            const content = new TextEncoder().encode(message.text);
+            frames.push(
+              Chat.MessagePageFrame.encode({
+                region: undefined,
+                body: {
+                  totalBytes: BigInt(content.length),
+                  offset: 0,
+                  content,
+                },
+              }).finish(),
+            );
+          }
+          return frames.flatMap((frame) => {
+            const header = new Uint8Array(4);
+            new DataView(header.buffer).setUint32(0, frame.length, true);
+            return [...header, ...frame];
+          });
         }
         case "submit_input": {
           const request = Chat.OwnerInputPiece.decode(Uint8Array.from(payload));
@@ -272,7 +276,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
               case "desktop_agents":
                 return Promise.resolve([]);
               case "desktop_toolbar":
-                return Promise.resolve({ center: 24, height: 48, leading: 88 });
+                return Promise.resolve({ center: 20, height: 40, leading: 88 });
               case "desktop_client_connections":
                 return Promise.resolve([server]);
               case "desktop_client_workspaces":
@@ -289,6 +293,13 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
                       )
                     : reply,
                 );
+              case "desktop_client_message_page":
+                return window
+                  .callClientFixture({ ...args, operation: "message_page" })
+                  .then((reply) => {
+                    if (typeof reply === "string") throw new Error(reply);
+                    return Uint8Array.from(reply).buffer;
+                  });
               case "desktop_client_original":
                 if (args.action === "open") {
                   return Promise.resolve(
@@ -405,6 +416,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     ).toBeEnabled();
     await attachment.getByRole("button", { name: "Open original" }).click();
     const imageDialog = page.getByRole("dialog", { name: "original.png" });
+    await expect(page.locator('[role="dialog"]:visible')).toHaveCount(1);
     await expect(
       imageDialog.getByRole("img", { name: "original.png" }),
     ).toBeVisible();
@@ -415,8 +427,17 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
           .evaluate((image: HTMLImageElement) => image.naturalWidth),
       )
       .toBeGreaterThan(0);
+    const startComputer = page.locator("main").getByRole("button", {
+      name: "Start",
+      exact: true,
+      includeHidden: true,
+    });
+    stopped.add("second");
+    await expect(startComputer).toBeVisible();
     await imageDialog.getByRole("button", { name: "Zoom in" }).click();
     await expect(imageDialog.getByText("150%")).toBeVisible();
+    stopped.delete("second");
+    await expect(startComputer).toHaveCount(0);
     await expect
       .poll(() =>
         imageDialog

@@ -95,9 +95,11 @@ shows the original from that read. Preview and upload availability are independe
 of the original read.
 
 Desktop starts the first transcript read immediately. The loading state stays
-visible until its message bodies are ready. A conversation read validates the
-page boundaries, reads message bodies in bounded concurrent batches and
-preserves receipt order.
+visible until its message bodies are ready. Connected Desktop and the web use a
+shared reader for the complete-page stream. Local Desktop reads ordinary pages
+and their full bodies together. Both verify the conversation and receipt order
+before displaying the messages. The web renders the primary transcript and
+input target before the client refreshes Activity.
 
 ## Conversation Work summary
 
@@ -608,6 +610,9 @@ selection. The options are ordered **Approve for me**, **Full Access**, then
 request fences as the model picker, but can save without a model catalog. It
 neither changes model settings nor sends a message.
 The preference applies to new turns, not work already running.
+Standalone discovers the same presets from its Codex App Server. An explicit
+choice must be advertised by that server. An unset choice uses the native
+Codex policy on this Mac.
 
 ## Owner supply settings
 

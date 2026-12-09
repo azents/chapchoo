@@ -15,7 +15,7 @@ import {
 } from "@chapchoo/web-core/conversation-supply";
 import { instructionEvidence } from "@chapchoo/web-core/instruction-evidence";
 import { chatRequestError } from "./chatRequestError";
-import { callClient } from "./clientProtocol";
+import { callClient, invokeClient } from "./clientProtocol";
 import { desktopChat } from "./desktopChat";
 import type { ClientScope } from "./clientProtocol";
 import type {
@@ -100,6 +100,36 @@ function receipt({
   return { id, conversationId, requestId };
 }
 
+async function readMessagePage(
+  scope: ClientScope,
+  request: Wire.OwnerMessagesRequest,
+  receive: (frame: Wire.MessagePageFrame) => void,
+): Promise<boolean> {
+  const payload = Array.from(
+    Wire.OwnerMessagesRequest.encode(request).finish(),
+  );
+  const response = await invokeClient<ArrayBuffer>(
+    scope,
+    "desktop_client_message_page",
+    { payload },
+  );
+  const bytes = new Uint8Array(response);
+  const lengths = new DataView(response);
+  let cursor = 0;
+  while (cursor < bytes.length) {
+    if (cursor + 4 > bytes.length)
+      throw new Error("Conversation message page is incomplete");
+    const length = lengths.getUint32(cursor, true);
+    cursor += 4;
+    const end = cursor + length;
+    if (!length || end > bytes.length)
+      throw new Error("Conversation message frame is incomplete");
+    receive(Wire.MessagePageFrame.decode(bytes.subarray(cursor, end)));
+    cursor = end;
+  }
+  return bytes.length > 0;
+}
+
 export function remoteChat(scope: ClientScope): ChatOperations {
   const agentId = scope.agentId;
   if (!agentId) throw new Error("An Agent must be selected.");
@@ -153,6 +183,8 @@ export function remoteChat(scope: ClientScope): ChatOperations {
     ),
     messages: rpc("messages", Wire.OwnerMessagesRequest, Wire.MessageRegion),
     readMessage: rpc("read_message", Wire.OwnerMessageRead, Wire.FieldChunk),
+    readMessagePage: (request, receive) =>
+      readMessagePage(scope, request, receive),
     submitAnswer: rpc(
       "submit_answer",
       Wire.OwnerAnswerPiece,

@@ -3,10 +3,21 @@ use crate::runtime::{
     InteractiveRequest, InteractiveResponse, NativeContext, NativeForeground,
     observations::Observations, session::Session,
 };
+use chapchoo_domain::{ConversationModelTuning, ConversationPermissionMode};
 use tokio::{io::AsyncReadExt, net::UnixStream};
 
 #[tokio::test]
 async fn new_session_steers_and_stops_only_its_exact_live_turn() -> TestResult {
+    exercise_permission_turn(None).await
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn mac_session_applies_an_explicit_codex_permission_mode() -> TestResult {
+    exercise_permission_turn(Some(ConversationPermissionMode::AskForApproval)).await
+}
+
+async fn exercise_permission_turn(mode: Option<ConversationPermissionMode>) -> TestResult {
     tokio::time::timeout(Duration::from_secs(10), async {
         let saved = tempfile::tempdir()?;
         let storage = crate::NativeStorage::open(saved.path())?;
@@ -17,6 +28,8 @@ async fn new_session_steers_and_stops_only_its_exact_live_turn() -> TestResult {
         let done = CancellationToken::new();
         let (connection, driver) =
             Connection::connect(read, write, done.clone(), capture.clone(), observed.clone());
+        #[cfg(target_os = "macos")]
+        let connection = if mode.is_some() { connection.using_native_permissions() } else { connection };
         let driver = tokio::spawn(driver);
         let (read, mut write) = split(peer);
         let mut input = FramedRead::new(read, LinesCodec::new());
@@ -64,7 +77,7 @@ async fn new_session_steers_and_stops_only_its_exact_live_turn() -> TestResult {
                             let (item, result) = if method == "turn/start" {
                                 assert_eq!(params["permissions"], ":workspace");
                                 assert_eq!(params["approvalPolicy"], "on-request");
-                                assert_eq!(params["approvalsReviewer"], "auto_review");
+                                assert_eq!(params["approvalsReviewer"], if mode.is_some() { "user" } else { "auto_review" });
                                 send(&mut write, json!({"method":"turn/started", "params":{
                                 "threadId":"new-root","turn":{"id":"active","status":"inProgress"}
                             }})).await?;
@@ -242,8 +255,10 @@ async fn new_session_steers_and_stops_only_its_exact_live_turn() -> TestResult {
             observed.enable_normal_endings()?;
             let text = ConversationText::parse("Fixture input".into())?;
             let Session::AppServer(thread) = &session else { return Err("Not App Server".into()) };
+            assert_eq!(thread.models().ok_or("Missing permission choices")?.permission_modes, ConversationPermissionMode::DEFAULT_ORDER);
             assert!(session.steer(&text, None).await?.is_none());
-            assert_eq!(session.enqueue_prompt(&text, None, &Default::default())?.await?, "first");
+            let tuning = ConversationModelTuning { permission_mode: mode, ..Default::default() };
+            assert_eq!(session.enqueue_prompt(&text, None, &tuning)?.await?, "first");
             assert!(matches!(session.steer(&text, None).await?,
                 Some(crate::runtime::NativePromptAcceptance::Inserted { native_message_id })
                     if native_message_id == "steered"));
