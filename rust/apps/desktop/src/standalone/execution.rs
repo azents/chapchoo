@@ -16,7 +16,7 @@ use chapchoo_rpc::{
 use chapchoo_service::{
     AttachmentRetirementWorker, AttachmentRetryVerifier, AuthenticationService, ComputersService,
     ConnectorAttachmentData, ConversationAnswerService, ConversationInputService,
-    ConversationService, ConversationStopService, ConversationToolBackend,
+    ConversationService, ConversationStopService, ConversationToolBackend, DomainReason,
     ExecutionAuthenticationService, ServerTools,
 };
 use std::{
@@ -50,7 +50,7 @@ pub(super) struct Host {
     preparer: Arc<MacCodexPreparer>,
     codex_source: watch::Sender<StandaloneCodexSource>,
     source_update: Mutex<()>,
-    _lock: File,
+    _lock: Arc<File>,
     executions: Mutex<HashMap<String, Arc<ExecutionSlot>>>,
     admission: Arc<AtomicBool>,
     stop: CancellationToken,
@@ -83,11 +83,7 @@ enum ExecutionStart {
 }
 
 impl Host {
-    pub async fn open(path: PathBuf) -> DesktopResult<Self> {
-        Self::open_installation(Installation::open(path).await?).await
-    }
-
-    async fn open_installation(installation: Installation) -> DesktopResult<Self> {
+    pub(super) async fn open_installation(installation: Installation) -> DesktopResult<Self> {
         let Installation {
             root,
             cache,
@@ -226,6 +222,7 @@ impl Host {
         let monitor_stop = stop.clone();
         let monitored = computers.clone();
         let control_id = registration.id.clone();
+        let mut expires_at = registration.expires_at;
         let monitor_admission = admission.clone();
         let monitor_streams = streams.clone();
         workers.push(tokio::spawn(async move {
@@ -237,9 +234,20 @@ impl Host {
                 tokio::select! {
                     () = monitor_stop.cancelled() => break,
                     _ = heartbeat.tick() => {
-                        if monitored.renew_control(&control_id).await.is_err()
-                            || monitor_streams.ensure_healthy().is_err()
-                        {
+                        match monitored.renew_control(&control_id).await {
+                            Ok(renewed) => expires_at = renewed.expires_at,
+                            Err(error) if error.reason() == DomainReason::Internal
+                                && now().is_ok_and(|time| time < expires_at) => {
+                                tracing::warn!("Retrying Desktop Control renewal within its validity window");
+                            }
+                            Err(_) => {
+                                tracing::warn!("Desktop Control registration could not be renewed");
+                                monitor_admission.store(false, Ordering::Release);
+                                break;
+                            }
+                        }
+                        if monitor_streams.ensure_healthy().is_err() {
+                            tracing::warn!("Desktop Connector streams are no longer healthy");
                             monitor_admission.store(false, Ordering::Release);
                             break;
                         }

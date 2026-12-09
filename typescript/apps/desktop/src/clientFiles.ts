@@ -59,7 +59,7 @@ export function remoteFiles(scope: ClientScope): ChatFileOperations {
     },
     forAgent: (agentId): NativeAttachmentAccess => {
       function original(
-        action: "probe" | "open" | "save",
+        action: "probe" | "save",
         conversationId: string,
         messageId: string,
         attachmentId: string,
@@ -110,13 +110,15 @@ export function remoteFiles(scope: ClientScope): ChatFileOperations {
           messageId,
           attachmentId,
         ): ReturnType<NativeAttachmentAccess["open"]> => {
-          const { result } = await original(
-            "open",
-            conversationId,
-            messageId,
-            attachmentId,
+          const bytes = await invokeClient<ArrayBuffer>(
+            scope,
+            "desktop_client_original",
+            {
+              original: { agentId, conversationId, messageId, attachmentId },
+              action: "open",
+            },
           );
-          if (result !== "finished") throw new Error("Original unavailable.");
+          return new Blob([bytes]);
         },
         save: async (
           conversationId,

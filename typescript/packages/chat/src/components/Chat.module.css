@@ -597,7 +597,9 @@
   flex-shrink: 0;
 }
 .tools {
-  border-top: 0.0625rem solid var(--chapchoo-color-border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
   margin-bottom: var(--mantine-spacing-xl);
 }
 .historyLinkInner {

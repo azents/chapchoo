@@ -32,7 +32,10 @@ export function DesktopWindowToolbar({
       void invoke<ToolbarMetrics>("desktop_toolbar")
         .then(({ height, leading, center }) => {
           if (requested !== generation) return;
-          surface.style.setProperty("--desktop-header-height", height + "px");
+          document.documentElement.style.setProperty(
+            "--desktop-header-height",
+            height + "px",
+          );
           surface.style.setProperty(
             "--desktop-control-leading",
             leading + "px",
@@ -49,6 +52,7 @@ export function DesktopWindowToolbar({
       generation += 1;
       window.removeEventListener("resize", measure);
       window.removeEventListener("focus", measure);
+      document.documentElement.style.removeProperty("--desktop-header-height");
     };
   }, []);
 

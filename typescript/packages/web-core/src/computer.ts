@@ -5,6 +5,8 @@ import {
 } from "@chapchoo/rpc-client/computers";
 import type { Timestamp } from "@chapchoo/rpc-client/timestamp";
 import { invalidResponse } from "./errors.js";
+import { computerObservation, computerStatus } from "./computer-observation.js";
+export { actionNumber } from "./computer-observation.js";
 import { timestampMilliseconds, validTimestamp } from "./validation.js";
 import { validAgentPalette } from "./agent-profile.js";
 import type { AgentPaletteKey, AgentProfileImage } from "./agent-profile.js";
@@ -276,6 +278,7 @@ export interface ComputerView extends ComputerStatus {
   startDelayed: boolean;
   preparationRetryAvailable: boolean;
 }
+
 export interface AgentView {
   id: string;
   teamId: string;
@@ -334,65 +337,6 @@ function instant(value: Timestamp | undefined): number | null {
     ? timestampMilliseconds(value)
     : invalidResponse();
 }
-function status(value: Wire.Computer | Wire.InventoryComputer): ComputerStatus {
-  return {
-    operation: label<ComputerStatus["operation"]>(value.action, [
-      "create",
-      "start",
-      "stop",
-      "restart",
-      "delete",
-    ]),
-    intent: label<ComputerStatus["intent"]>(value.desired, [
-      "running",
-      "stopped",
-      "deleting",
-    ]),
-    power: label<Power>(value.power, ["running", "stopped", "unknown"]),
-    lastKnownPower: label<Power>(value.lastKnownPower, [
-      "running",
-      "stopped",
-      "unknown",
-    ]),
-    phase: label<Phase>(value.phase, [
-      "accepted",
-      "retiring",
-      "starting",
-      "deleting",
-      "completed",
-      "blocked",
-      "uncertain",
-    ]),
-    management: label<Connection>(value.management, [
-      "connected",
-      "disconnected",
-      "unknown",
-    ]),
-    connector: label<Connection>(value.connector, [
-      "connected",
-      "disconnected",
-      "unknown",
-    ]),
-    saved: label<ComputerStatus["saved"]>(value.savedEnvironment, [
-      "verified",
-      "missing",
-      "unknown",
-    ]),
-    observedAt: instant(value.powerObservedAt),
-  };
-}
-export function actionNumber(action: LifecycleAction): Wire.Action {
-  switch (action) {
-    case "start":
-      return 2;
-    case "stop":
-      return 3;
-    case "restart":
-      return 4;
-    case "delete":
-      return 5;
-  }
-}
 export function agent(value: Wire.Agent): AgentView {
   if (
     !value.computer ||
@@ -416,35 +360,7 @@ export function agent(value: Wire.Agent): AgentView {
     authentication: value.authentication
       ? authenticationSelection(value.authentication)
       : null,
-    computer: {
-      ...status(computer),
-      requestId: text(computer.requestId),
-      actions: computer.actions.map((item) => ({
-        action: label<LifecycleAction>(item.action - 1, [
-          "start",
-          "stop",
-          "restart",
-          "delete",
-        ]),
-        available: item.available,
-        reason:
-          item.blockedReason === undefined
-            ? null
-            : label<BlockReason>(item.blockedReason, [
-                "unsupported",
-                "deleting",
-                "conflicting",
-                "managementUnavailable",
-                "powerUnknown",
-                "requiresStopped",
-                "requiresRunning",
-                "savedUnverified",
-              ]),
-      })),
-      forceRemoveAvailable: computer.forceRemoveAvailable,
-      startDelayed: computer.startDelayed,
-      preparationRetryAvailable: computer.preparationRetryAvailable,
-    },
+    computer: computerObservation(computer, invalidResponse),
   };
 }
 function page<T>(items: T[], next: string | undefined): Page<T> {
@@ -486,7 +402,7 @@ export function providers(value: Wire.ProviderList): Page<ProviderView> {
 export function inventory(value: Wire.ComputerInventory): Page<InventoryView> {
   return page(
     value.items.map((item) => ({
-      ...status(item),
+      ...computerStatus(item, invalidResponse),
       id: text(item.id),
       residual: item.residual,
       cleanupCompletedAt: instant(item.cleanupCompletedAt),

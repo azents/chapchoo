@@ -148,6 +148,39 @@ async fn wait_reply(
 }
 
 #[tokio::test]
+async fn recovers_an_unavailable_host_without_reopening_the_installation() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("app-data");
+    let state = super::super::DesktopState {
+        path: root.clone(),
+        installation: tokio::sync::OnceCell::new_with(Some(installation(&root).await?)),
+        host: Mutex::new(None),
+        closing: CancellationToken::new(),
+    };
+    let previous = state.host().await?;
+    let saved = agent(&previous, "recover-local").await?;
+    previous.admission.store(false, Ordering::Release);
+
+    let (next, concurrent) = tokio::try_join!(state.host(), state.host())?;
+    assert!(Arc::ptr_eq(&next, &concurrent));
+    assert_ne!(next.control_id, previous.control_id);
+    assert!(matches!(
+        installation(&root).await,
+        Err(DesktopError::AlreadyOpen)
+    ));
+    let agents = next
+        .store
+        .local_agents(&next.owner, None, 50, now()?)
+        .await?;
+    assert_eq!(
+        agents.iter().map(|agent| &agent.id).collect::<Vec<_>>(),
+        vec![&saved.id]
+    );
+    next.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn two_desktop_connectors_have_separate_routes_and_reopen_the_same_workspace() -> TestResult {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("app-data");

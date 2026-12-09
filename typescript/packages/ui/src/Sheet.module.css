@@ -3,13 +3,15 @@
   overflow: hidden;
 }
 .inner {
-  inset: 0;
+  inset: var(--chapchoo-sheet-top-inset, 0px) 0 0;
+  overflow: clip;
 }
 .content {
   /* A sheet's scroll viewport extends to both screen edges. */
   --modal-glass-frame-inset: 0;
   display: flex;
   flex-direction: column;
+  max-height: calc(100dvh - var(--chapchoo-sheet-top-inset, 0px));
   overflow: clip;
   background: var(--chapchoo-color-surfaceWarm);
   border-radius: var(--mantine-radius-lg) var(--mantine-radius-lg) 0 0;

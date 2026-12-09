@@ -3,7 +3,8 @@
 use chapchoo_protocol::{
     authentication::{self as auth, authentications_client::AuthenticationsClient},
     computers::{
-        self, agents_client::AgentsClient, provider_catalog_client::ProviderCatalogClient,
+        self, agents_client::AgentsClient, computers_client::ComputersClient,
+        provider_catalog_client::ProviderCatalogClient,
     },
     conversations::{
         self as chat, chat_attachment_upload_client::ChatAttachmentUploadClient,
@@ -35,6 +36,8 @@ pub(crate) struct Scope {
 pub(crate) enum Operation {
     ListAgents,
     GetAgentInTeam,
+    RequestComputerLifecycle,
+    RetryComputerPreparation,
     ListProfiles,
     ListEnvironments,
     CreateAgent,
@@ -196,6 +199,24 @@ pub(crate) async fn desktop_client_call(
             get_in_team,
             computers::TeamAgentRequest,
             |request: &computers::TeamAgentRequest| request.team_id == scope.workspace_id
+        ),
+        Operation::RequestComputerLifecycle => call!(
+            ComputersClient,
+            request_lifecycle,
+            computers::LifecycleRequest,
+            |request: &computers::LifecycleRequest| scope.agent(&request.agent_id)
+                && matches!(
+                    computers::Action::try_from(request.action),
+                    Ok(computers::Action::Start
+                        | computers::Action::Stop
+                        | computers::Action::Restart)
+                )
+        ),
+        Operation::RetryComputerPreparation => call!(
+            ComputersClient,
+            retry_preparation,
+            computers::PreparationRetryRequest,
+            |request: &computers::PreparationRetryRequest| scope.agent(&request.agent_id)
         ),
         Operation::ListProfiles => call!(AgentsClient, list_profile_images, computers::Page),
         Operation::ListEnvironments => call!(ProviderCatalogClient, list, computers::Page),

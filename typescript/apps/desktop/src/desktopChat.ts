@@ -657,18 +657,20 @@ export const desktopChatFiles = {
         bytes: value.bytes,
       };
     },
-    open: (
+    open: async (
       conversationId: string,
       messageId: string,
       attachmentId: string,
-    ): Promise<void> =>
-      invoke("chat_open_original", {
+    ): Promise<Blob> => {
+      const bytes = await invoke<ArrayBuffer>("chat_open_original", {
         scope: {
           conversation: { agentId, conversationId },
           messageId,
           attachmentId,
         },
-      }),
+      });
+      return new Blob([bytes]);
+    },
     save: (
       conversationId: string,
       messageId: string,

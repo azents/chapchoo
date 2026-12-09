@@ -7,6 +7,17 @@
   padding: 0;
   margin: 0;
 }
+.originalViewport {
+  overflow: auto;
+  max-block-size: 67dvh;
+  overscroll-behavior: contain;
+  border-radius: var(--mantine-radius-md);
+}
+.originalImage {
+  display: block;
+  max-inline-size: none;
+  block-size: auto;
+}
 .messageFiles:not(:first-child),
 .draftFiles {
   margin-block-start: var(--mantine-spacing-xs);

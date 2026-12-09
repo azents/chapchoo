@@ -3,7 +3,6 @@
 use std::{
     collections::HashMap,
     io::Write,
-    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -32,8 +31,7 @@ use super::{
 const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
 const PIECE_BYTES: usize = 32 * 1024;
 const TRANSFER_DEADLINE: Duration = Duration::from_secs(120);
-const OPEN_LIFETIME: Duration = Duration::from_secs(600);
-const MAX_OPEN_FILES: usize = 32;
+const MAX_ORIGINAL_TRANSFERS: usize = 2;
 const MAX_UPLOADS: usize = 4;
 
 type UploadReply = Result<ChatUploadReceipt, Error>;
@@ -57,7 +55,7 @@ impl Drop for Upload {
 pub(crate) struct Transfers {
     uploads: Mutex<HashMap<String, Arc<Mutex<Upload>>>>,
     upload_slots: Arc<Semaphore>,
-    opened: Mutex<Vec<(Instant, tempfile::TempDir)>>,
+    original_slots: Semaphore,
 }
 
 impl Default for Transfers {
@@ -65,7 +63,7 @@ impl Default for Transfers {
         Self {
             uploads: Mutex::new(HashMap::new()),
             upload_slots: Arc::new(Semaphore::new(MAX_UPLOADS)),
-            opened: Mutex::new(Vec::new()),
+            original_slots: Semaphore::new(MAX_ORIGINAL_TRANSFERS),
         }
     }
 }
@@ -297,14 +295,10 @@ async fn next_chunk(
         .map_err(rpc_error)
 }
 
-fn extension(content_type: &str) -> Option<&'static str> {
-    match content_type {
-        "image/png" => Some("png"),
-        "image/jpeg" => Some("jpg"),
-        "image/gif" => Some("gif"),
-        "image/webp" => Some("webp"),
-        _ => None,
-    }
+fn original_view(view: OriginalView) -> Result<tauri::ipc::Response, Error> {
+    serde_json::to_string(&view)
+        .map(tauri::ipc::Response::new)
+        .map_err(|_| Error::UnexpectedResponse)
 }
 
 #[tauri::command]
@@ -315,10 +309,14 @@ pub(crate) async fn desktop_client_original(
     scope: Scope,
     original: Original,
     action: OriginalAction,
-) -> Result<OriginalView, Error> {
+) -> Result<tauri::ipc::Response, Error> {
     if !scope.agent(&original.agent_id) {
         return Err(Error::AccessDenied);
     }
+    let _permit = transfers
+        .original_slots
+        .try_acquire()
+        .map_err(|_| Error::Transport)?;
     let (channel, credential) = scope.connect(&client).await?;
     let mut remote = ChatAttachmentUploadClient::new(channel);
     let request = ChatOriginalRequest {
@@ -330,21 +328,52 @@ pub(crate) async fn desktop_client_original(
         attachment_id: original.attachment_id,
         probe: true,
     };
-    let mut probe = grpc(remote.read_original(authorized(&credential, request.clone())?))
-        .await?
-        .into_inner();
+    let probe_request = authorized(&credential, request.clone())?;
+    let mut probe = grpc(async {
+        remote
+            .read_original(probe_request)
+            .await
+            .inspect_err(|status| {
+                let detail = match status.message() {
+                    "Original reads are unavailable" => "reader not configured",
+                    "Original Computer is not running" => "no qualified execution",
+                    "Shared original is not available on the current Connector" => {
+                        "connector could not verify the original"
+                    }
+                    "Original read timed out" => "server timed out",
+                    "Invalid current transition" => {
+                        "storage or execution evidence was not admitted"
+                    }
+                    "Connector command does not match current execution" => {
+                        "connector execution changed"
+                    }
+                    "Original execution changed" => "execution changed",
+                    _ => "server rejected the probe",
+                };
+                tracing::debug!(code = ?status.code(), detail, "Remote original probe failed");
+            })
+    })
+    .await?
+    .into_inner();
     let receipt = next_chunk(&mut probe)
         .await?
         .ok_or(Error::UnexpectedResponse)?;
     if receipt.confirmed_missing == Some(true) {
-        return Ok(OriginalView::Missing);
+        return if matches!(action, OriginalAction::Open) {
+            Err(Error::AccessDenied)
+        } else {
+            original_view(OriginalView::Missing)
+        };
     }
     if receipt.size_bytes > MAX_FILE_BYTES || !receipt.content.is_empty() || receipt.offset != 0 {
         return Err(Error::UnexpectedResponse);
     }
-    let raster = extension(&receipt.raster_content_type);
+    let raster = matches!(
+        receipt.raster_content_type.as_str(),
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    );
     if matches!(action, OriginalAction::Probe) {
-        return Ok(if raster.is_some() {
+        return original_view(if raster {
             OriginalView::Image {
                 bytes: receipt.size_bytes,
             }
@@ -354,45 +383,33 @@ pub(crate) async fn desktop_client_original(
             }
         });
     }
+    if matches!(action, OriginalAction::Open) && !raster {
+        return Err(Error::InvalidInput);
+    }
     let name = safe_filename(&receipt.display_name);
     let destination = if matches!(action, OriginalAction::Save) {
         let Some(path) = choose_destination(app, name.clone())
             .await
             .map_err(|_| Error::Storage)?
         else {
-            return Ok(OriginalView::Finished);
+            return original_view(OriginalView::Finished);
         };
         Some(path)
     } else {
         None
     };
-    let directory = if destination.is_none() {
-        Some(
-            tempfile::Builder::new()
-                .prefix("chapchoo-client-original-")
-                .tempdir()
-                .map_err(|_| Error::Storage)?,
-        )
-    } else {
-        None
+    let mut output = destination
+        .as_ref()
+        .map(|path| {
+            tempfile::NamedTempFile::new_in(path.parent().ok_or(Error::Storage)?)
+                .map_err(|_| Error::Storage)
+        })
+        .transpose()?;
+    let mut image = Vec::new();
+    let sink: &mut (dyn Write + Send) = match output.as_mut() {
+        Some(file) => file.as_file_mut(),
+        None => &mut image,
     };
-    let path = match &destination {
-        Some(destination) => destination.clone(),
-        None => {
-            let raster = raster.ok_or(Error::InvalidInput)?;
-            let stem = Path::new(&name)
-                .file_stem()
-                .and_then(|value| value.to_str())
-                .unwrap_or("Attachment");
-            directory
-                .as_ref()
-                .ok_or(Error::Storage)?
-                .path()
-                .join(format!("{stem}.{raster}"))
-        }
-    };
-    let parent = path.parent().ok_or(Error::Storage)?;
-    let mut output = tempfile::NamedTempFile::new_in(parent).map_err(|_| Error::Storage)?;
     // The save panel may have been open while the account changed.
     let (channel, credential) = scope.connect(&client).await?;
     let mut original = grpc(
@@ -425,9 +442,7 @@ pub(crate) async fn desktop_client_original(
         if offset > receipt.size_bytes {
             return Err(Error::UnexpectedResponse);
         }
-        output
-            .write_all(&chunk.content)
-            .map_err(|_| Error::Storage)?;
+        sink.write_all(&chunk.content).map_err(|_| Error::Storage)?;
         if offset == receipt.size_bytes {
             if next_chunk(&mut original).await?.is_some() {
                 return Err(Error::UnexpectedResponse);
@@ -438,29 +453,10 @@ pub(crate) async fn desktop_client_original(
     if !admitted || offset != receipt.size_bytes {
         return Err(Error::UnexpectedResponse);
     }
-    output.as_file().sync_all().map_err(|_| Error::Storage)?;
-    output.persist(&path).map_err(|_| Error::Storage)?;
-    if let Some(directory) = directory {
-        let mut opened = transfers.opened.lock().await;
-        opened.retain(|(deadline, _)| *deadline > Instant::now());
-        if opened.len() >= MAX_OPEN_FILES {
-            return Err(Error::Transport);
-        }
-        let status = tokio::time::timeout(
-            Duration::from_secs(5),
-            tokio::process::Command::new("/usr/bin/open")
-                .kill_on_drop(true)
-                .args(["-a", "Preview", "--"])
-                .arg(&path)
-                .status(),
-        )
-        .await
-        .map_err(|_| Error::Storage)?
-        .map_err(|_| Error::Storage)?;
-        if !status.success() {
-            return Err(Error::Storage);
-        }
-        opened.push((Instant::now() + OPEN_LIFETIME, directory));
+    if let (Some(file), Some(path)) = (output, destination) {
+        file.as_file().sync_all().map_err(|_| Error::Storage)?;
+        file.persist(path).map_err(|_| Error::Storage)?;
+        return original_view(OriginalView::Finished);
     }
-    Ok(OriginalView::Finished)
+    Ok(tauri::ipc::Response::new(image))
 }

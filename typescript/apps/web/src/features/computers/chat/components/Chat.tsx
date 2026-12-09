@@ -6,6 +6,7 @@ import { ContextSidebar } from "@chapchoo/ui/ContextSidebar";
 import { floatingSurfaceClassName } from "@chapchoo/ui/FloatingSurface";
 import { PageFailure } from "@chapchoo/ui/PageFailure";
 import { pressSurfaceClassName } from "@chapchoo/ui/PressFeedback";
+import { computerAttachmentPower } from "@chapchoo/web-core/computer-observation";
 import { agentPath } from "@chapchoo/web-core/workspace";
 import { ActionIcon, Alert, Drawer } from "@mantine/core";
 import { useLocale } from "next-intl";
@@ -45,18 +46,7 @@ export function Chat(props: ChatProps): ReactElement {
     );
   }
   const start = agent.computer.actions.find((item) => item.action === "start");
-  const power =
-    !p.stale &&
-    agent.computer.intent === "running" &&
-    agent.computer.phase === "starting"
-      ? "starting"
-      : agent.computer.power === "stopped"
-        ? "stopped"
-        : agent.computer.power === "running" &&
-            agent.computer.connector === "connected" &&
-            !p.stale
-          ? "running"
-          : "unavailable";
+  const power = computerAttachmentPower(agent.computer, p.stale);
   return (
     <div className={classes.frame}>
       <aside

@@ -960,6 +960,18 @@ test("uses the shared Activity, History and settings for the local Agent", async
 
   await activity.getByRole("button", { name: "Full history" }).click();
   const history = page.getByRole("dialog", { name: "Full history" });
+  await expect
+    .poll(() =>
+      history.evaluate((element) => {
+        const inset = Number.parseFloat(
+          getComputedStyle(document.documentElement).getPropertyValue(
+            "--desktop-header-height",
+          ),
+        );
+        return Math.abs(element.getBoundingClientRect().top - inset);
+      }),
+    )
+    .toBeLessThan(1);
   await expect(
     history.getByRole("button", { name: /Run a command/ }),
   ).toBeVisible();
