@@ -9,13 +9,14 @@ paths:
   - typescript/packages/ui/**
   - typescript/packages/web-core/**
   - typescript/packages/design-reference/**
+  - swift/apps/**/Sources/**
   - DESIGN.md
 ---
 
 # UI Conventions
 
 Apply these rules when designing, implementing or reviewing user-facing
-presentation and interaction in General, Admin, common UI and design references.
+presentation and interaction in General, Admin, iOS, common UI and design references.
 These rules do not apply to backend, infrastructure or other non-UI work.
 Read the relevant body before applying it.
 
