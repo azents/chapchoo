@@ -48,9 +48,9 @@ connected account's **New Agent** wizard. Explicit account disconnect and app
 Quit stop that account's or app's Connectors. Closing the window preserves
 the app-owned execution.
 
-The desktop development build exposes **Server connections** in Settings for
-testing additional sign-ins and workspace selection. The packaged Client
-entry point follows the complete Agent and Chat acceptance matrix.
+Use **Add server** in the rail or **Server connections** in Settings to connect
+a server account. The browser checks exercise both local and connected journeys
+using the same production frontend embedded by Tauri.
 
 The packaging command writes `chapchoo-macos-arm64.zip` and its SHA-256 file.
 Extract the ZIP and open `Chapchoo.app` locally. The bundle declares macOS 14
