@@ -583,6 +583,7 @@ export interface ConnectorInvocation {
   owner: ExpectedOwner | undefined;
   authority: PeerAuthority | undefined;
   command: ConnectorCommand | undefined;
+  localAgentId?: string | undefined;
 }
 
 export interface ProviderInvocationResult {
@@ -6487,7 +6488,7 @@ export const ProviderInvocation: MessageFns<ProviderInvocation> = {
 };
 
 function createBaseConnectorInvocation(): ConnectorInvocation {
-  return { computerId: "", owner: undefined, authority: undefined, command: undefined };
+  return { computerId: "", owner: undefined, authority: undefined, command: undefined, localAgentId: undefined };
 }
 
 export const ConnectorInvocation: MessageFns<ConnectorInvocation> = {
@@ -6503,6 +6504,9 @@ export const ConnectorInvocation: MessageFns<ConnectorInvocation> = {
     }
     if (message.command !== undefined) {
       ConnectorCommand.encode(message.command, writer.uint32(34).fork()).join();
+    }
+    if (message.localAgentId !== undefined) {
+      writer.uint32(42).string(message.localAgentId);
     }
     return writer;
   },
@@ -6552,6 +6556,14 @@ export const ConnectorInvocation: MessageFns<ConnectorInvocation> = {
             message.command = ConnectorCommand.decode(reader, reader.uint32());
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.localAgentId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -6579,6 +6591,7 @@ export const ConnectorInvocation: MessageFns<ConnectorInvocation> = {
     message.command = (object.command !== undefined && object.command !== null)
       ? ConnectorCommand.fromPartial(object.command)
       : undefined;
+    message.localAgentId = object.localAgentId ?? undefined;
     return message;
   },
 };

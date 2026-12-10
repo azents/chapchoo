@@ -185,16 +185,17 @@ impl ConversationControlProcessor {
                 supply: Some(supply),
                 context: Some(context),
             };
-            if !self
-                .invoke_queued(
-                    &input,
-                    &agent,
-                    &route,
-                    &execution,
-                    control::connector_command::Operation::Setup(setup),
-                )
-                .await?
-            {
+            if !command_admitted(
+                &self
+                    .invoke_queued(
+                        &input,
+                        &agent,
+                        &route,
+                        &execution,
+                        control::connector_command::Operation::Setup(setup),
+                    )
+                    .await?,
+            ) {
                 return Ok(());
             }
         }
@@ -269,16 +270,17 @@ impl ConversationControlProcessor {
                                 supply: Some(wire_supply(requested_supply)),
                                 context: Some(context),
                             };
-                            if !self
-                                .invoke_queued(
-                                    &input,
-                                    &agent,
-                                    &route,
-                                    &grant.execution_id,
-                                    control::connector_command::Operation::Setup(setup),
-                                )
-                                .await?
-                            {
+                            if !command_admitted(
+                                &self
+                                    .invoke_queued(
+                                        &input,
+                                        &agent,
+                                        &route,
+                                        &grant.execution_id,
+                                        control::connector_command::Operation::Setup(setup),
+                                    )
+                                    .await?,
+                            ) {
                                 return Ok(());
                             }
                         }
@@ -440,7 +442,15 @@ impl ConversationControlProcessor {
                 control::connector_command::Operation::Input(command),
             )
             .await?;
-        if !dispatched {
+        if agent.computer.kind == ComputerKind::Local
+            && !self.delivery.has_private_local_connectors()
+            && definitely_not_admitted(&dispatched)
+        {
+            self.conversation
+                .reject_unforwarded_mac_input(&authority, &grant.execution_id)
+                .await?;
+        }
+        if !command_admitted(&dispatched) {
             return Ok(());
         }
         // This is a queue-consumer/report lifetime, not model completion.
@@ -559,6 +569,7 @@ impl ConversationControlProcessor {
         let result = stage_then_observe(stage, deadline, &self.admission, |operation, call_id| {
             let invocation = control::ConnectorInvocation {
                 computer_id: computer.computer_id.clone(),
+                local_agent_id: connector.local_agent.map(str::to_owned),
                 owner: Some(control::ExpectedOwner {
                     instance_id: route.component.control_id.clone(),
                     connection_id: route.component.connection_id.clone(),
@@ -641,6 +652,7 @@ impl ConversationControlProcessor {
         let acquire = || async {
             let invocation = control::ConnectorInvocation {
                 computer_id: computer.computer_id.clone(),
+                local_agent_id: connector.local_agent.map(str::to_owned),
                 owner: Some(control::ExpectedOwner {
                     instance_id: route.component.control_id.clone(),
                     connection_id: route.component.connection_id.clone(),
@@ -690,7 +702,9 @@ impl ConversationControlProcessor {
                 .await?;
             Ok((grant, invocation))
         };
-        coordinate_attachment_forwarding(
+        let hosted_mac =
+            connector.local_agent.is_some() && !self.delivery.has_private_local_connectors();
+        let unforwarded = coordinate_attachment_forwarding(
             &computer.execution_id,
             deadline,
             &self.admission,
@@ -700,6 +714,12 @@ impl ConversationControlProcessor {
                 let sent = self
                     .dispatch_attachment(authority, connector, invocation, deadline)
                     .await;
+                if hosted_mac && sent.as_ref().is_ok_and(definitely_not_admitted) {
+                    return self
+                        .conversation
+                        .reject_unforwarded_mac_input(authority, &computer.execution_id)
+                        .await;
+                }
                 observe_attachment_attempt(sent, &self.admission, || async {
                     if !self
                         .conversation
@@ -723,7 +743,13 @@ impl ConversationControlProcessor {
                 .await
             },
         )
-        .await
+        .await?;
+        if hosted_mac && unforwarded.is_some() {
+            self.conversation
+                .reject_unforwarded_mac_input(authority, &computer.execution_id)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn dispatch_attachment(
@@ -733,7 +759,10 @@ impl ConversationControlProcessor {
         invocation: control::ConnectorInvocation,
         deadline: Instant,
     ) -> Result<control::ConnectorInvocationResult, tonic::Status> {
-        let Some(agent) = connector.local_agent else {
+        let Some(agent) = connector
+            .local_agent
+            .filter(|_| self.delivery.has_private_local_connectors())
+        else {
             return self.delivery.connector(invocation, deadline).await;
         };
         let command = invocation
@@ -759,10 +788,12 @@ impl ConversationControlProcessor {
         route: &ResolvedRoute,
         execution: &str,
         operation: control::connector_command::Operation,
-    ) -> Result<bool, ServiceError> {
+    ) -> Result<control::ConnectorInvocationResult, ServiceError> {
         let computer = &agent.computer.id;
         let request = &agent.computer.current_request_id;
-        if agent.computer.kind == ComputerKind::Local {
+        if agent.computer.kind == ComputerKind::Local
+            && self.delivery.has_private_local_connectors()
+        {
             let command = connector_command(computer, request, execution, operation)?;
             crate::peer::authorize_queued_command(
                 &self.computers,
@@ -783,7 +814,7 @@ impl ConversationControlProcessor {
                 )
                 .await
                 .map_err(ServiceError::infrastructure)?;
-            return Ok(command_admitted(result));
+            return Ok(result);
         }
         self.invoke_authorized(
             control::peer_authority::Context::QueuedInput(control::QueuedInputAuthority {
@@ -792,8 +823,7 @@ impl ConversationControlProcessor {
                 input_id: input.receipt.id.clone(),
                 claim_id: input.claim_id.clone(),
             }),
-            computer,
-            request,
+            agent,
             execution,
             operation,
         )
@@ -802,17 +832,15 @@ impl ConversationControlProcessor {
     async fn invoke(
         &self,
         actor: &chapchoo_crypto::SecretDigest,
-        computer: &str,
-        request: &str,
+        agent: &AgentSummary,
         execution: &str,
         operation: control::connector_command::Operation,
-    ) -> Result<bool, ServiceError> {
+    ) -> Result<control::ConnectorInvocationResult, ServiceError> {
         self.invoke_authorized(
             control::peer_authority::Context::User(control::UserAuthority {
                 session_credential_digest: actor.as_bytes().into(),
             }),
-            computer,
-            request,
+            agent,
             execution,
             operation,
         )
@@ -821,17 +849,23 @@ impl ConversationControlProcessor {
     async fn invoke_authorized(
         &self,
         authority: control::peer_authority::Context,
-        computer: &str,
-        request: &str,
+        agent: &AgentSummary,
         execution: &str,
         operation: control::connector_command::Operation,
-    ) -> Result<bool, ServiceError> {
-        let command = connector_command(computer, request, execution, operation)?;
-        let result = self
-            .delivery
+    ) -> Result<control::ConnectorInvocationResult, ServiceError> {
+        let computer = &agent.computer;
+        let command = connector_command(
+            &computer.id,
+            &computer.current_request_id,
+            execution,
+            operation,
+        )?;
+        self.delivery
             .connector(
                 control::ConnectorInvocation {
-                    computer_id: computer.into(),
+                    computer_id: computer.id.clone(),
+                    local_agent_id: (computer.kind == ComputerKind::Local)
+                        .then(|| agent.id.clone()),
                     owner: None,
                     authority: Some(control::PeerAuthority {
                         context: Some(authority),
@@ -841,8 +875,7 @@ impl ConversationControlProcessor {
                 Instant::now() + Duration::from_secs(10),
             )
             .await
-            .map_err(ServiceError::infrastructure)?;
-        Ok(command_admitted(result))
+            .map_err(ServiceError::infrastructure)
     }
 }
 
@@ -869,11 +902,30 @@ fn connector_command(
     })
 }
 
-fn command_admitted(result: control::ConnectorInvocationResult) -> bool {
+fn command_admitted(result: &control::ConnectorInvocationResult) -> bool {
     result.outcome == control::ForwardingOutcome::Completed as i32
         && result
             .result
+            .as_ref()
             .is_some_and(|result| result.admitted == Some(true))
+}
+
+/// These typed outcomes carry proof. A network error or an uncertain reply
+/// cannot establish that the Connector never admitted the command.
+fn definitely_not_admitted(reply: &control::ConnectorInvocationResult) -> bool {
+    use control::ForwardingOutcome;
+    match ForwardingOutcome::try_from(reply.outcome).ok() {
+        Some(
+            ForwardingOutcome::NotOwner
+            | ForwardingOutcome::Unavailable
+            | ForwardingOutcome::Overloaded,
+        ) => true,
+        Some(ForwardingOutcome::Completed) => reply
+            .result
+            .as_ref()
+            .is_some_and(|result| result.admitted == Some(false)),
+        _ => false,
+    }
 }
 fn attachment_stage(
     authority: &ConversationInputAuthority,
@@ -900,7 +952,7 @@ async fn coordinate_attachment_forwarding<T, G, F>(
     peer_is_capable: impl Fn() -> bool,
     acquire: impl FnOnce() -> G,
     dispatch: impl FnOnce(T) -> F,
-) -> Result<(), ServiceError>
+) -> Result<Option<T>, ServiceError>
 where
     G: Future<Output = Result<(ConversationForwardingAdmission, T), ServiceError>>,
     F: Future<Output = Result<(), ServiceError>>,
@@ -908,21 +960,21 @@ where
     let allowed =
         || peer_is_capable() && admission.load(Ordering::Acquire) && Instant::now() < deadline;
     if !allowed() {
-        return Ok(());
+        return Ok(None);
     }
     let (grant, command) = acquire().await?;
     let ConversationForwardingAdmission::Granted(grant) = grant else {
-        return Ok(());
+        return Ok(None);
     };
     if grant.execution_id != execution_id {
         return Err(ServiceError::domain(DomainReason::Conflict));
     }
-    // An expired or withdrawn route after acquisition does not turn this
-    // durable possible-forwarding record back into a grant.
+    // Only the owner can record that this granted command was never dispatched.
     if !allowed() {
-        return Ok(());
+        return Ok(Some(command));
     }
-    dispatch(command).await
+    dispatch(command).await?;
+    Ok(None)
 }
 
 async fn observe_attachment_attempt<F>(
@@ -933,23 +985,8 @@ async fn observe_attachment_attempt<F>(
 where
     F: Future<Output = Result<bool, ServiceError>>,
 {
-    use control::ForwardingOutcome;
-    if let Ok(reply) = sent {
-        match ForwardingOutcome::try_from(reply.outcome).ok() {
-            Some(
-                ForwardingOutcome::NotOwner
-                | ForwardingOutcome::Unavailable
-                | ForwardingOutcome::Overloaded,
-            ) => return Ok(()),
-            Some(ForwardingOutcome::Completed)
-                if reply
-                    .result
-                    .is_some_and(|result| result.admitted == Some(false)) =>
-            {
-                return Ok(());
-            }
-            _ => {}
-        }
+    if sent.as_ref().is_ok_and(definitely_not_admitted) {
+        return Ok(());
     }
     // A positive command ACK only admitted the Connector's spawned task.
     // A missing ACK could have admitted it too. Keep the renewing claim
@@ -1110,10 +1147,7 @@ impl chapchoo_service::ConversationAnswerProcessor for ConversationControlProces
                         .computers
                         .agent(actor, &answer.agent_id, AcceptanceTime::System)
                         .await?;
-                    let route = processor
-                        .computers
-                        .resolve_connector_route(&agent.computer.id)
-                        .await?;
+                    let route = processor.resolve_agent_route(&agent).await?;
                     (agent, route)
                 }
                 OwnerAdmission::Local(owner) => {
@@ -1162,13 +1196,7 @@ impl chapchoo_service::ConversationAnswerProcessor for ConversationControlProces
             match actor {
                 OwnerAdmission::Session(actor) => {
                     let _ = processor
-                        .invoke(
-                            actor,
-                            &agent.computer.id,
-                            &agent.computer.current_request_id,
-                            &grant.execution_id,
-                            operation,
-                        )
+                        .invoke(actor, &agent, &grant.execution_id, operation)
                         .await?;
                 }
                 OwnerAdmission::Local(_) => {
@@ -1230,13 +1258,7 @@ impl chapchoo_service::ConversationStopProcessor for ConversationControlProcesso
                         .agent(actor, &stop.agent_id, AcceptanceTime::System)
                         .await?;
                     let _ = processor
-                        .invoke(
-                            actor,
-                            &agent.computer.id,
-                            &agent.computer.current_request_id,
-                            &stop.receipt.execution_id,
-                            operation,
-                        )
+                        .invoke(actor, &agent, &stop.receipt.execution_id, operation)
                         .await?;
                 }
                 OwnerAdmission::Local(owner) => {
@@ -1412,7 +1434,7 @@ mod attachment_coordination_tests {
         let admission = AtomicBool::new(true);
         let mut acquired = false;
         let mut sent = false;
-        coordinate_attachment_forwarding(
+        let unforwarded = coordinate_attachment_forwarding(
             "current",
             Instant::now() + Duration::from_secs(2),
             &admission,
@@ -1428,6 +1450,7 @@ mod attachment_coordination_tests {
             },
         )
         .await?;
+        assert_eq!(unforwarded, Some(()));
         assert!(acquired && !sent);
         Ok(())
     }

@@ -532,7 +532,11 @@ async fn connected(
                         let command_deadline=tokio::time::Instant::now()+command_window;
                         let mut check=request(wire::ConnectorCommandCheck{source:Some(wire::ConnectorConnectionCheck{session_id:session.into(),instance_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone()}),command:Some(command.clone())},key)?;
                         check.set_timeout(command_window);
-                        if authentication.check_command(check).await.is_err(){continue;}
+                        let Some(checked) = check_while_running(stop, authentication.check_command(check)).await else {
+                            return Ok(());
+                        };
+                        if checked.is_err(){continue;}
+                        if stop.is_cancelled(){return Ok(());}
                         let context=command.computer.ok_or("Connector Computer context is missing")?;
                         let source=chapchoo_protocol::conversations::CaptureSource {
                             session_id:session.into(),control_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone(),
@@ -569,7 +573,11 @@ async fn connected(
                                 let mut client=chapchoo_protocol::conversations::connector_capture_client::ConnectorCaptureClient::new(channel.clone())
                                     .max_decoding_message_size(64*1024).max_encoding_message_size(64*1024);
                                 let check=request(chapchoo_protocol::conversations::StopCheck {source:Some(chapchoo_protocol::conversations::CaptureSource {session_id:session.into(),control_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone()}),command:Some(stop_command.clone())},key)?;
-                                if client.check_stop(check).await.is_err() {Some(false)} else {Some(operations.stop(stop_command)?)}
+                                let Some(checked) = check_while_running(stop, client.check_stop(check)).await else {
+                                    return Ok(());
+                                };
+                                if stop.is_cancelled(){return Ok(());}
+                                if checked.is_err() {Some(false)} else {Some(operations.stop(stop_command)?)}
                             },
                             Some(wire::connector_command::Operation::Answer(answer))=>Some(operations.answer(answer,channel.clone(),chapchoo_protocol::conversations::CaptureSource {
                                 session_id:session.into(),control_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone(),
@@ -589,5 +597,37 @@ async fn connected(
                 }
             }
         }
+    }
+}
+
+/// A previously received frame supplies no new native authority after shutdown.
+async fn check_while_running<T>(
+    stop: &CancellationToken,
+    check: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = stop.cancelled() => None,
+        checked = check => Some(checked),
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn quitting_with_a_command_check_in_flight_never_admits_it() {
+        let stop = CancellationToken::new();
+        let (response, checked) = tokio::sync::oneshot::channel();
+        let mut admission = std::pin::pin!(check_while_running(&stop, checked));
+        std::future::poll_fn(|context| {
+            assert!(admission.as_mut().poll(context).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        stop.cancel();
+        let _ = response.send(());
+        assert!(admission.await.is_none());
     }
 }

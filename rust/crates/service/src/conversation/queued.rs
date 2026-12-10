@@ -86,6 +86,16 @@ impl ConversationService {
             .queued_begin_conversation_input_forwarding(authority, route, draft)
             .await?)
     }
+    pub async fn reject_unforwarded_mac_input(
+        &self,
+        authority: &ConversationInputAuthority,
+        execution: &str,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .reject_unforwarded_mac_input(authority, execution)
+            .await?)
+    }
     pub async fn verify_queued_attachment_observation(
         &self,
         authority: &ConversationInputAuthority,

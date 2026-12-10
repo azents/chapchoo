@@ -375,6 +375,7 @@ fn memory_and_tcp_peer_handlers_revalidate_domain_and_exact_reconciler_authority
                 assert_eq!(
                     client
                         .invoke_connector(wire::ConnectorInvocation {
+                            local_agent_id: None,
                             computer_id: context.computer_id.clone(),
                             owner: Some(owner.clone()),
                             authority: Some(queued.clone()),

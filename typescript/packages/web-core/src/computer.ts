@@ -268,6 +268,7 @@ export function resources(value: Wire.ResourceInventory): ResourcePage {
   };
 }
 export interface ComputerView extends ComputerStatus {
+  kind: "cloud" | "local";
   requestId: string;
   actions: {
     action: LifecycleAction;

@@ -92,6 +92,10 @@ impl PeerDelivery {
         self
     }
 
+    pub(crate) fn has_private_local_connectors(&self) -> bool {
+        self.local_connectors.is_some()
+    }
+
     /// Dispatch an already admitted local effect through its current private stream.
     pub async fn local_connector(
         &self,
@@ -248,11 +252,16 @@ impl PeerDelivery {
             None
         };
         for _ in 0..if pinned { 1 } else { 2 } {
-            let route = tokio::time::timeout_at(
-                deadline,
-                self.service
-                    .resolve_connector_route(&invocation.computer_id),
-            )
+            let route = tokio::time::timeout_at(deadline, async {
+                match &invocation.local_agent_id {
+                    Some(agent) => self.service.resolve_local_connector_route(agent).await,
+                    None => {
+                        self.service
+                            .resolve_connector_route(&invocation.computer_id)
+                            .await
+                    }
+                }
+            })
             .await
             .map_err(|_| Status::deadline_exceeded("Peer deadline expired"))?
             .map_err(status)?;

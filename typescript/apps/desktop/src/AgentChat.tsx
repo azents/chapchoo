@@ -16,7 +16,10 @@ import {
   requestErrorLabel,
 } from "@chapchoo/chat/copy";
 import { ConfirmationDialog } from "@chapchoo/ui/ConfirmationDialog";
-import { computerAttachmentPower } from "@chapchoo/web-core/computer-observation";
+import {
+  computerAttachmentPower,
+  computerChatSendAvailable,
+} from "@chapchoo/web-core/computer-observation";
 import { computerCopy } from "@chapchoo/web-core/computer-messages";
 import { conversationActivity } from "@chapchoo/web-core/conversation-activity";
 import {
@@ -322,6 +325,10 @@ export function DesktopChat({
     reader.read === "ready" &&
     messages.read === "ready" &&
     (!transcript || conversationId === transcript);
+  const canSend =
+    writable &&
+    (!scope ||
+      computerChatSendAvailable(computer, remote.stale || remote.pending));
   const effectReady =
     reader.currentActivity &&
     reader.read === "ready" &&
@@ -447,7 +454,7 @@ export function DesktopChat({
   }, [operations, pending, updateSend]);
 
   async function send(): Promise<void> {
-    if (!writable || inputBusy.current || unsettled || !input.trim()) return;
+    if (!canSend || inputBusy.current || unsettled || !input.trim()) return;
     if (selected.length > 0 && !uploadAvailable) {
       setFileError("unavailable");
       return;
@@ -682,6 +689,7 @@ export function DesktopChat({
       !conversationId ||
       inputActionBusy.current ||
       !writable ||
+      (operation === "retry" && !canSend) ||
       reader.read !== "ready"
     )
       return;
@@ -831,6 +839,7 @@ export function DesktopChat({
       ]),
     ),
     inputDeletable: reader.read === "ready",
+    inputRetryDisabled: !canSend,
     onRetryInput: (entry) => void inputAction(entry, "retry"),
     onDeleteInput: (entry) => void inputAction(entry, "delete"),
     onRead: reader.refresh,
@@ -889,7 +898,10 @@ export function DesktopChat({
           computer,
           computerCopy: powerCopy,
           read: reader.read,
-          stale: remote.stale || remote.pending || !reader.currentActivity,
+          stale:
+            remote.stale ||
+            remote.pending ||
+            (computer.kind === "cloud" && !reader.currentActivity),
         })
       : { label: "", refreshing: true }
     : conversationStatus(activityEvidence);
@@ -1120,7 +1132,7 @@ export function DesktopChat({
         nativeWritable={nativeWritable}
         stoppable={effectReady && Boolean(workId && native)}
         stopDisabled={stopAttempts.current.has(stopKey)}
-        sendable={writable && !sending && !unsettled && Boolean(input.trim())}
+        sendable={canSend && !sending && !unsettled && Boolean(input.trim())}
         status={status.label}
         statusWorking={status.working}
         statusLoading={status.refreshing}

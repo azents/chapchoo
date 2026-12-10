@@ -6,10 +6,12 @@ import {
   chatProgressStatus,
 } from "@chapchoo/chat/copy";
 import { computerCopy } from "@chapchoo/web-core/computer-messages";
+import { computerChatSendAvailable } from "@chapchoo/web-core/computer-observation";
 import { chatStatus } from "./chatStatus.ts";
 import type { ComputerView } from "@chapchoo/web-core/computer";
 
 const computer: ComputerView = {
+  kind: "cloud",
   operation: "start",
   intent: "running",
   requestId: "request",
@@ -155,5 +157,44 @@ void test("only missing authentication and explicit current launch failures prod
   assert.deepEqual(
     chatStatus({ ...inactive, computer: { ...computer, phase: "blocked" } }),
     { label: "", refreshing: false },
+  );
+});
+
+void test("Mac availability uses the current Agent Connector independently of Cloud power", () => {
+  const mac: ComputerView = {
+    ...computer,
+    kind: "local",
+    connector: "disconnected",
+    intent: "stopped",
+    power: "unknown",
+  };
+  assert.equal(computerChatSendAvailable(mac, false), false);
+  assert.deepEqual(chatStatus({ ...base, computer: mac }), {
+    label: "Mac이 오프라인이에요",
+    refreshing: false,
+  });
+  const connected: ComputerView = { ...mac, connector: "connected" };
+  assert.equal(computerChatSendAvailable(connected, true), false);
+  assert.equal(computerChatSendAvailable(connected, false), true);
+  assert.deepEqual(chatStatus({ ...base, computer: connected }), {
+    label: "생각 중",
+    refreshing: false,
+    working: true,
+  });
+  const stoppedCloud: ComputerView = {
+    ...mac,
+    kind: "cloud",
+    power: "stopped",
+  };
+  assert.equal(computerChatSendAvailable(stoppedCloud, false), false);
+  assert.equal(
+    computerChatSendAvailable(
+      {
+        ...stoppedCloud,
+        actions: [{ action: "start", available: true, reason: null }],
+      },
+      false,
+    ),
+    true,
   );
 });

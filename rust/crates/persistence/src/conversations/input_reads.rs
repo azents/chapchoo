@@ -142,7 +142,10 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             let failure = diesel::sql_query(dialect.query(
-                "SELECT (queue_state='ERROR') AS failed FROM conversation_inputs WHERE conversation_id=? AND id=? AND request_id=?",
+                "SELECT (queue_state='ERROR' AND (mac_execution_id IS NULL OR NOT EXISTS (
+                    SELECT 1 FROM conversation_input_delivery d
+                    WHERE d.operation_id=conversation_inputs.id AND d.delivery_state IN ('POSSIBLE','INSERTED','STEERED')
+                ))) AS failed FROM conversation_inputs WHERE conversation_id=? AND id=? AND request_id=?",
             ))
             .bind::<IdentitySql, _>(conversation)
             .bind::<IdentitySql, _>(original)
@@ -185,6 +188,7 @@ impl Store {
                 conversation,
                 submitter,
                 owner.computer_id,
+                agent,
                 &draft.request_id,
                 draft.target.snapshot().map(SnapshotId::as_str),
                 old.text.as_str(),

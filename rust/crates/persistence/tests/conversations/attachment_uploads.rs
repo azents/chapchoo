@@ -1520,17 +1520,35 @@ async fn exercise(
             &claim,
         )
         .await?;
-    assert!(
-        store
-            .reject_unsealed_preparation(&current_route, &before_replacement)
-            .await?
-    );
+    fixture_sql(
+        "UPDATE conversation_inputs SET mac_execution_id=(SELECT c.current_execution_id
+         FROM conversations v JOIN agents a ON a.id=v.agent_id JOIN computers c ON c.id=a.computer_id
+         WHERE v.id=conversation_inputs.conversation_id) WHERE request_id='attachment-rebind-original';
+         INSERT INTO conversation_input_delivery(operation_id,execution_id,source_snapshot,native_session_id,delivery_state)
+         SELECT id,mac_execution_id,'fixture-snapshot','fixture-native','POSSIBLE'
+         FROM conversation_inputs WHERE request_id='attachment-rebind-original'",
+    ).await?;
     let retry_request = chapchoo_persistence::RetryConversationInput {
         request_id: "attachment-rebind-replacement".into(),
         original_request_id: original.request_id.clone(),
         original_input_id: original.id.clone(),
         ..retry
     };
+    assert!(matches!(
+        store.plan_attachment_retry(&actor, &retry_request).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    store
+        .reject_unforwarded_mac_input(
+            &chapchoo_persistence::ConversationInputAuthority {
+                agent_id: scope.agent_id.into(),
+                conversation_id: scope.conversation_id.into(),
+                input_id: original.id.clone(),
+                claim_id: claim.clone(),
+            },
+            &f.execution,
+        )
+        .await?;
     let plan = store.plan_attachment_retry(&actor, &retry_request).await?;
     assert_eq!(
         plan.members()

@@ -33,6 +33,7 @@ const agent: AgentView = {
   profileImage: { id: "image", assetKey: "03-corgi" },
   paletteKey: "sage",
   computer: {
+    kind: "cloud",
     operation: "start",
     intent: "running",
     requestId: "request",

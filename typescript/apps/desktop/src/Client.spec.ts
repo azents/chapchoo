@@ -44,12 +44,14 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
   };
   const delivered = new Map<string, { text: string; requestId: string }>();
   const stopped = new Set<string>();
+  let macConnected = false;
   let releasePreviousMessage = (): void => {};
   let previousMessageRequested = false;
   const previousMessageRead = new Promise<void>((resolve) => {
     releasePreviousMessage = resolve;
   });
   function remoteAgent(account: string): Computers.Agent {
+    const mac = account === "first";
     return Computers.Agent.create({
       id: agentId,
       name: "Remote " + account,
@@ -60,27 +62,39 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       profileImageAssetKey: "03-corgi",
       computer: Computers.Computer.create({
         id: "fixture-computer",
+        kind: mac
+          ? Computers.ComputerKind.COMPUTER_KIND_LOCAL
+          : Computers.ComputerKind.COMPUTER_KIND_CLOUD,
         requestId: "fixture-power-revision",
         action: Computers.Action.ACTION_START,
-        desired: Computers.DesiredState.DESIRED_STATE_RUNNING,
+        desired: mac
+          ? Computers.DesiredState.DESIRED_STATE_STOPPED
+          : Computers.DesiredState.DESIRED_STATE_RUNNING,
         phase: Computers.Phase.PHASE_COMPLETED,
-        power: stopped.has(account)
-          ? Computers.Power.POWER_STOPPED
-          : Computers.Power.POWER_RUNNING,
-        connector: Computers.Connectivity.CONNECTIVITY_CONNECTED,
+        power: mac
+          ? Computers.Power.POWER_UNKNOWN
+          : stopped.has(account)
+            ? Computers.Power.POWER_STOPPED
+            : Computers.Power.POWER_RUNNING,
+        connector:
+          mac && !macConnected
+            ? Computers.Connectivity.CONNECTIVITY_DISCONNECTED
+            : Computers.Connectivity.CONNECTIVITY_CONNECTED,
         management: Computers.Connectivity.CONNECTIVITY_CONNECTED,
         lastKnownPower: Computers.Power.POWER_RUNNING,
         savedEnvironment: Computers.SavedEnvironment.SAVED_ENVIRONMENT_VERIFIED,
-        actions: [
-          {
-            action: Computers.Action.ACTION_STOP,
-            available: !stopped.has(account),
-          },
-          {
-            action: Computers.Action.ACTION_START,
-            available: stopped.has(account),
-          },
-        ],
+        actions: mac
+          ? []
+          : [
+              {
+                action: Computers.Action.ACTION_STOP,
+                available: !stopped.has(account),
+              },
+              {
+                action: Computers.Action.ACTION_START,
+                available: stopped.has(account),
+              },
+            ],
       }),
     });
   }
@@ -395,7 +409,20 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       .click();
     await expect(title).toHaveText("Remote first");
     const editor = page.getByRole("textbox", { name: "Message" });
+    await expect(
+      page.getByRole("button", {
+        name: "Remote first · Mac is offline · Activity",
+        exact: true,
+      }),
+    ).toBeVisible();
     await editor.fill("First account only");
+    const send = page.getByRole("button", { name: "Send" });
+    await expect(send).toBeDisabled();
+    await editor.press("Enter");
+    await expect(editor).toHaveText("First account only");
+    expect(delivered.has("first")).toBe(false);
+    macConnected = true;
+    await expect(send).toBeEnabled();
     await editor.press("Enter");
     await expect
       .poll(() => delivered.get("first")?.text)

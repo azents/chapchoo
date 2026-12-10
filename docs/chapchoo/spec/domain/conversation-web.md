@@ -89,10 +89,17 @@ identity or read have different states.
 Client mode reads the selected Agent's Computer status from the server. It shares
 the web Chat's Activity Indicator and controls for start, stop, restart, and an
 eligible preparation retry. The server authorizes each lifecycle request against the
-observed request ID. Opening a remote attachment original uses the observed
-power and Connector status and a separate receipt-scoped read. The image modal
-shows the original from that read. Preview and upload availability are independent
-of the original read.
+observed request ID. A connected Mac's Chat uses the selected Agent's current
+Connector observation to enable Send and Retry. A disconnected Mac has an
+offline status, keeps the draft editable and retains accessible history.
+Completed server eligibility is checked again during submission. Startable
+Cloud Computers keep their waiting message flow.
+
+Opening a remote attachment original uses a separate receipt-scoped read.
+For a shared Mac, the server routes this read to the exact message owner's
+Agent and checks the retained APFS file identity. The returned original opens
+in the image modal. Saved previews and upload availability have independent
+authorization and storage.
 
 Desktop starts the first transcript read immediately and retains confirmed
 messages and the reading position in app memory across route changes. Loading

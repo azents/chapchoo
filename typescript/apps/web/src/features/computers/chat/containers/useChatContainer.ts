@@ -15,6 +15,10 @@ import { instructionEvidenceCopy } from "@chapchoo/chat/instructionEvidenceCopy"
 import { modelSelectionCopy } from "@chapchoo/chat/modelSelectionCopy";
 import { HeaderControlsContext } from "@chapchoo/ui/AppHeader";
 import { AppNavigationContext } from "@chapchoo/ui/AppNavigation";
+import {
+  computerAttachmentPower,
+  computerChatSendAvailable,
+} from "@chapchoo/web-core/computer-observation";
 import { conversationActivity } from "@chapchoo/web-core/conversation-activity";
 import {
   initialQuestionDraft,
@@ -73,8 +77,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     product.access === "authorized" &&
     !product.stale &&
     !product.pending &&
-    computer.power === "running" &&
-    computer.connector === "connected" &&
+    computerAttachmentPower(computer, product.stale) === "running" &&
     computer.phase === "completed";
   const locale = useLocale();
   const copy = chatCopy(locale);
@@ -294,6 +297,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
     product.access === "authorized" &&
     (!visibleConversation ||
       region.header.conversationId === visibleConversation);
+  const canSend =
+    writable &&
+    computerChatSendAvailable(computer, product.stale || product.pending);
   const nativeWritable =
     writable &&
     effectAvailable &&
@@ -354,7 +360,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
   }
   async function send(): Promise<void> {
     const text = input;
-    if (!writable || inputBusy.current || unsettled || !text.trim()) {
+    if (!canSend || inputBusy.current || unsettled || !text.trim()) {
       return;
     }
     if (files.length > 0 && !uploadAvailable) {
@@ -737,9 +743,10 @@ export function useChatContainer(props: ChatInput): ChatProps {
       product.access === "authorized" &&
       !product.stale &&
       reader.read === "ready",
+    inputRetryDisabled: !canSend,
     onRetryInput: (value) => {
       const current = currentFailedInput(value);
-      if (current && !deletionBusy.current && writable) {
+      if (current && !deletionBusy.current && canSend) {
         void retryInput(current);
       }
     },
@@ -918,7 +925,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
       effectAvailable && Boolean(region.header.native && region.header.workId),
     stopDisabled: stopAttempts.current.has(stopTarget),
     sendable:
-      writable &&
+      canSend &&
       !unsettled &&
       !attachmentSendPending &&
       !sendMutation.isPending &&

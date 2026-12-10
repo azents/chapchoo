@@ -424,6 +424,26 @@ macro_rules! issue_bound_session {
     }};
 }
 
+// The Computer lock serializes this withdrawal with input admission and
+// dispatch grants. An existing grant retains its outcome and never becomes
+// proof of non-delivery merely because a Connector has disappeared.
+macro_rules! settle_withdrawn_mac_inputs {
+    ($connection:expr,$dialect:expr,$execution:expr,$now:expr) => {{
+        diesel::sql_query($dialect.query(
+            "UPDATE conversation_inputs SET queue_state='ERROR',readiness_waiting=FALSE,
+                consumer_expires_at=0,
+                attachment_non_delivery_at=CASE WHEN attachment_non_delivery_at IS NULL
+                    AND EXISTS (SELECT 1 FROM chat_attachments a WHERE a.input_id=conversation_inputs.id)
+                    AND NOT EXISTS (SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id)
+                    THEN ? ELSE attachment_non_delivery_at END
+             WHERE mac_execution_id=? AND queue_state IN ('PENDING','ERROR')",
+        ))
+        .bind::<BigInt,_>($now)
+        .bind::<IdentitySql,_>($execution)
+        .execute($connection).await?;
+    }};
+}
+
 impl Store {
     /// Check an operational frame/dequeue without extending heartbeat expiry.
     pub async fn verify_connector_connection(
@@ -1053,6 +1073,7 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             if let Some(previous) = current.execution_id {
+                settle_withdrawn_mac_inputs!(connection, dialect, previous, time);
                 revoke_execution!(
                     connection,
                     dialect,
@@ -1154,6 +1175,7 @@ impl Store {
             if removed != 0 || app_server_exited {
                 let time = database_now!(connection, dialect);
                 if removed != 0 {
+                    settle_withdrawn_mac_inputs!(connection, dialect, execution, time);
                     revoke_execution!(connection, dialect, execution_id, time);
                 }
                 if app_server_exited {

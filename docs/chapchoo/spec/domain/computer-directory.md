@@ -41,12 +41,13 @@ lock. Missing-row insertion is conditional too. A concurrent winner makes the
 other attempt conflict; there is no internal re-read/overwrite loop. A genuinely
 new reconnect is a new admission attempt.
 
-For Cloud, the current binding and route slot belong to the Computer. For
-Standalone, current bindings and route slots belong to each Local Agent on the
-shared Computer. The route binds the active execution's unique Connector session
-and the exact Control connection. Control's stream registry follows those same
-slots. Closing, renewing or replacing one Local route leaves the other Agents'
-slots available.
+For Cloud, the current binding and route slot belong to the Computer. A Local
+Computer uses one binding and route slot per Agent, both in Standalone and on a
+connected Mac. Each slot binds the active execution, Connector session and exact
+Control connection. Closing, renewing or replacing one Local route leaves the
+other slots available. A connected Mac also requires the exact server account
+session, active Team membership and current execution. A Computer route alone
+cannot select one Agent on a shared Mac.
 
 ```mermaid
 sequenceDiagram

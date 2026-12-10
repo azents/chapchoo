@@ -29,6 +29,7 @@ macro_rules! verify_migration {
         let before = diesel::sql_query(&originals).load::<Original>(connection)?;
         let native_facts = "SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_input_preparation";
         let facts = diesel::sql_query(native_facts).get_result::<Count>(connection)?.n;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000051");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000050");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000049");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000048");
@@ -99,6 +100,49 @@ async fn exercise(
     f: &Fixture,
     mut sql: impl FnMut(&str) -> Result<(), TestError>,
 ) -> Result<(), TestError> {
+    // Model a grant already committed and withdrawn before the dispatcher's
+    // no-forwarding result returns. Use the fixture's canonical execution ID
+    // to exercise both SQL engines and the exact saved claim.
+    let sealed = accept(store, f, "mac-unforwarded").await?;
+    let chosen = store
+        .claim_conversation_input(&candidate(f, &sealed), DirectoryPolicy::default())
+        .await?
+        .ok_or("Missing claim for pre-dispatch outcome")?;
+    sql("UPDATE conversation_inputs SET mac_execution_id=(SELECT c.current_execution_id
+         FROM conversations v JOIN agents a ON a.id=v.agent_id JOIN computers c ON c.id=a.computer_id
+         WHERE v.id=conversation_inputs.conversation_id),queue_state='ERROR',consumer_expires_at=0
+         WHERE request_id='mac-unforwarded';
+         INSERT INTO conversation_input_delivery(operation_id,execution_id,source_snapshot,native_session_id,delivery_state)
+         SELECT id,mac_execution_id,'fixture-snapshot','fixture-native','POSSIBLE'
+         FROM conversation_inputs WHERE request_id='mac-unforwarded'")?;
+    let authority = chapchoo_persistence::ConversationInputAuthority {
+        agent_id: f.agent.id.clone(),
+        conversation_id: sealed.conversation_id.clone(),
+        input_id: sealed.id.clone(),
+        claim_id: chosen.claim_id,
+    };
+    let wrong_claim = chapchoo_persistence::ConversationInputAuthority {
+        claim_id: sealed.id.clone(),
+        ..authority.clone()
+    };
+    store
+        .reject_unforwarded_mac_input(&wrong_claim, &f.execution)
+        .await?;
+    assert!(
+        !store
+            .conversation_input_failed_for_owner(&sealed.conversation_id, &sealed.id)
+            .await?
+    );
+    store
+        .reject_unforwarded_mac_input(&authority, &f.execution)
+        .await?;
+    assert!(
+        store
+            .conversation_input_failed_for_owner(&sealed.conversation_id, &sealed.id)
+            .await?
+    );
+    sql("DELETE FROM conversation_inputs WHERE request_id='mac-unforwarded'")?;
+
     let first = accept(store, f, "waiting-first").await?;
     let second = accept(store, f, "waiting-second").await?;
     let one = candidate(f, &first);

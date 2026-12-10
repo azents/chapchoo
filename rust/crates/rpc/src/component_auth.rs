@@ -512,6 +512,16 @@ impl wire::connector_authentication_server::ConnectorAuthentication
                 Some(Operation::Input(input)) => Some(input.agent_id.as_str()),
                 Some(Operation::Answer(answer)) => Some(answer.agent_id.as_str()),
                 Some(Operation::Stop(_)) => Some(bound_agent.as_str()),
+                Some(Operation::ReadSharedOriginal(read)) => {
+                    let request = read.scope.as_ref().ok_or_else(|| {
+                        Status::invalid_argument("Original read scope is required")
+                    })?;
+                    Some(
+                        crate::attachment_original::scope(request)?
+                            .conversation
+                            .agent_id,
+                    )
+                }
                 Some(Operation::StageAttachments(stage)) => {
                     stage.input.as_ref().map(|input| input.agent_id.as_str())
                 }

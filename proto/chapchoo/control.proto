@@ -478,6 +478,7 @@ message ConnectorInvocation {
   ExpectedOwner owner = 2;
   PeerAuthority authority = 3;
   ConnectorCommand command = 4;
+  optional string local_agent_id = 5;
 }
 enum ForwardingOutcome {
   FORWARDING_OUTCOME_UNSPECIFIED = 0;

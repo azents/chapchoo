@@ -334,7 +334,9 @@ async fn dispatch_target(
         };
         let deadline = Instant::now() + Duration::from_secs(10);
         // Delivery owns this call until it settles, including on scheduler shutdown.
-        let result = if let Some(agent) = &target.local_agent_id {
+        let result = if let Some(agent) = &target.local_agent_id
+            && delivery.has_private_local_connectors()
+        {
             delivery
                 .local_connector(agent, &route, command, deadline)
                 .await
@@ -343,6 +345,7 @@ async fn dispatch_target(
                 .connector(
                     control::ConnectorInvocation {
                         computer_id: computer_id.to_owned(),
+                        local_agent_id: target.local_agent_id.clone(),
                         owner: None,
                         authority: Some(control::PeerAuthority {
                             context: Some(control::peer_authority::Context::Reconciliation(

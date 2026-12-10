@@ -569,7 +569,8 @@ impl Store {
             let (user, now, computer) =
                 upload_owner!(self, connection, dialect, actor, agent, conversation);
             if let Some(admission) = admission {
-                if !super::attachment_original::hosted_target!(connection, dialect, computer) {
+                if !super::attachment_original::hosted_target!(connection, dialect, computer, agent)
+                {
                     return Err(StoreError::InvalidTransition);
                 }
                 crate::blob_settings::require_blob_admission!(
