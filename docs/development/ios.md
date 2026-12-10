@@ -60,7 +60,7 @@ an extracted simulator artifact, select a simulator in Xcode, then run:
 
 ```sh
 xcrun simctl install booted Chapchoo.app
-xcrun simctl launch booted io.chapchoo.ios
+xcrun simctl launch booted com.chapchoo.ios
 ```
 
 Device distribution requires separate Apple signing and provisioning. The CI
