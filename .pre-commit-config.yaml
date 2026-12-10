@@ -14,6 +14,12 @@ repos:
         language: system
         files: ^rust/apps/desktop/.*\.(rs|toml)$
         pass_filenames: false
+      - id: ios-source-quality
+        name: Swift formatting and lint on macOS
+        entry: bash swift/scripts/ios.sh hook
+        language: system
+        files: ^swift/(apps/.*\.swift|\.swift-format|\.swiftlint\.yml|toolchain\.sh|scripts/ios\.sh)$
+        pass_filenames: false
       - id: rpc-contracts
         name: Generated RPC contracts and live Node/Rust interoperability
         entry: bash scripts/check-rpc.sh

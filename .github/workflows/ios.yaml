@@ -1,0 +1,58 @@
+name: iOS
+
+on:
+  pull_request:
+    paths:
+      - 'swift/**'
+      - 'DESIGN.md'
+      - 'typescript/packages/ui/assets/icons/01-retriever/icon-1024.png'
+      - 'typescript/packages/ui/assets/mascots/transparent/01-retriever.png'
+      - '.github/workflows/ios.yaml'
+  push:
+    branches: [main]
+    paths:
+      - 'swift/**'
+      - 'DESIGN.md'
+      - 'typescript/packages/ui/assets/icons/01-retriever/icon-1024.png'
+      - 'typescript/packages/ui/assets/mascots/transparent/01-retriever.png'
+      - '.github/workflows/ios.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Swift quality, simulator, and release
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      IOS_BUILD_DIR: ${{ runner.temp }}/chapchoo-ios
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify and package
+        run: bash swift/scripts/ios.sh ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chapchoo-ios-release-${{ github.sha }}
+          path: ${{ env.IOS_BUILD_DIR }}/ios-run.*/artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: chapchoo-ios-diagnostics-${{ github.sha }}
+          path: |
+            ${{ env.IOS_BUILD_DIR }}/ios-run.*/*.log
+            ${{ env.IOS_BUILD_DIR }}/ios-run.*/simulator-runtimes.json
+            ${{ env.IOS_BUILD_DIR }}/ios-run.*/*.xcresult/
+            ${{ env.IOS_BUILD_DIR }}/ios-run.*/screenshots/
+          if-no-files-found: ignore
+          retention-days: 7

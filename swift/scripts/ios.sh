@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SWIFT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$SWIFT_ROOT/.." && pwd)"
+APP_ROOT="$SWIFT_ROOT/apps/chapchoo-ios"
+TOOLS_ROOT="$SWIFT_ROOT/.tools"
+BUILD_ROOT="${IOS_BUILD_DIR:-$SWIFT_ROOT/.build}"
+source "$SWIFT_ROOT/toolchain.sh"
+
+use_xcode() {
+  if [[ "$(uname -s)" != Darwin ]]; then
+    printf 'iOS verification requires macOS; use the iOS workflow on GitHub.\n' >&2
+    exit 1
+  fi
+  if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+    versioned="/Applications/Xcode_$XCODE_VERSION.app/Contents/Developer"
+    if [[ -d "$versioned" ]]; then
+      export DEVELOPER_DIR="$versioned"
+    else
+      export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+    fi
+  fi
+  version="$(xcodebuild -version)"
+  expected="$(printf 'Xcode %s\nBuild version %s' "$XCODE_VERSION" "$XCODE_BUILD")"
+  if [[ "$version" != "$expected" ]]; then
+    printf 'Expected Xcode %s (%s) at %s, found:\n%s\n' \
+      "$XCODE_VERSION" "$XCODE_BUILD" "$DEVELOPER_DIR" "$version" >&2
+    exit 1
+  fi
+}
+
+install_tool() (
+  name="$1"
+  version="$2"
+  url="$3"
+  digest="$4"
+  binary="$5"
+  destination="$TOOLS_ROOT/$name-$version-$digest"
+  if [[ -x "$destination/$binary" ]]; then
+    exit 0
+  fi
+
+  mkdir -p "$TOOLS_ROOT"
+  scratch="$(mktemp -d "$TOOLS_ROOT/stage.XXXXXX")"
+  trap 'rm -rf "$scratch"' EXIT
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    "$url" -o "$scratch/tool.zip"
+  printf '%s  %s\n' "$digest" "$scratch/tool.zip" | shasum -a 256 --check
+  mkdir "$scratch/extracted"
+  unzip -q "$scratch/tool.zip" -d "$scratch/extracted"
+  test -x "$scratch/extracted/$binary"
+  python3 - "$scratch/extracted" "$destination" "$binary" <<'PYINSTALL'
+import os
+import sys
+from pathlib import Path
+
+source, destination = map(Path, sys.argv[1:3])
+try:
+    source.rename(destination)
+except OSError:
+    if not os.access(destination / sys.argv[3], os.X_OK):
+        raise
+PYINSTALL
+)
+
+xcodegen="$TOOLS_ROOT/xcodegen-$XCODEGEN_VERSION-$XCODEGEN_SHA256/xcodegen/bin/xcodegen"
+swiftlint="$TOOLS_ROOT/swiftlint-$SWIFTLINT_VERSION-$SWIFTLINT_SHA256/swiftlint"
+
+bootstrap() {
+  install_tool xcodegen "$XCODEGEN_VERSION" \
+    "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip" \
+    "$XCODEGEN_SHA256" xcodegen/bin/xcodegen
+  install_tool swiftlint "$SWIFTLINT_VERSION" \
+    "https://github.com/realm/SwiftLint/releases/download/$SWIFTLINT_VERSION/portable_swiftlint.zip" \
+    "$SWIFTLINT_SHA256" swiftlint
+}
+
+generate() {
+  python3 "$SWIFT_ROOT/scripts/generate-design-assets.py"
+  "$xcodegen" generate --spec "$APP_ROOT/project.yml" --project "$APP_ROOT"
+}
+
+format() {
+  xcrun swift-format "$@" --recursive --configuration "$SWIFT_ROOT/.swift-format" \
+    "$APP_ROOT/Sources" "$APP_ROOT/UITests"
+}
+
+lint() {
+  (cd "$SWIFT_ROOT" && "$swiftlint" lint --strict --config .swiftlint.yml)
+}
+
+quality() {
+  format lint --strict
+  lint
+}
+
+create_run_directory() {
+  mkdir -p "$BUILD_ROOT"
+  BUILD_ROOT="$(cd "$BUILD_ROOT" && pwd)"
+  RUN_DIR="$(mktemp -d "$BUILD_ROOT/ios-run.XXXXXX")"
+  printf 'iOS build and diagnostic directory: %s\n' "$RUN_DIR"
+}
+
+test_app() (
+  xcrun simctl list runtimes --json > "$RUN_DIR/simulator-runtimes.json"
+  python3 - "$RUN_DIR/simulator-runtimes.json" "$IOS_RUNTIME" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+runtimes = json.loads(Path(sys.argv[1]).read_text())["runtimes"]
+runtime = sys.argv[2]
+if not any(entry["identifier"] == runtime and entry["isAvailable"] for entry in runtimes):
+    sys.exit(f"The selected Xcode is missing the available simulator runtime {runtime}")
+PY
+  simulator="$(xcrun simctl create Chapchoo-CI "$IOS_SIMULATOR_MODEL" "$IOS_RUNTIME")"
+  trap 'xcrun simctl shutdown "$simulator" >/dev/null 2>&1 || true
+        xcrun simctl delete "$simulator" >/dev/null 2>&1 || true' EXIT
+
+  # XCTest owns startup and waits for an observable view on this test-owned device.
+  xcodebuild test -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+    -configuration Release -parallel-testing-enabled NO \
+    -destination "platform=iOS Simulator,id=$simulator" \
+    -derivedDataPath "$RUN_DIR/DerivedData" -resultBundlePath "$RUN_DIR/UITests.xcresult" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    2>&1 | tee "$RUN_DIR/test.log"
+
+  xcrun xcresulttool export attachments --path "$RUN_DIR/UITests.xcresult" \
+    --output-path "$RUN_DIR/screenshots"
+)
+
+verify_app() {
+  local app="$1" platform="$2" executable
+  test -d "$app"
+  test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = io.chapchoo.ios
+  executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+  test "$(lipo -archs "$app/$executable")" = arm64
+  xcrun vtool -show-build "$app/$executable" |
+    awk -v platform="$platform" '$1 == "platform" && $2 == platform { found=1 } END { exit !found }'
+  test -s "$app/Assets.car"
+}
+
+build_release() {
+  xcodebuild build -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+    -configuration Release -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath "$RUN_DIR/DerivedData" \
+    ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    2>&1 | tee "$RUN_DIR/simulator-build.log"
+
+  xcodebuild archive -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+    -configuration Release -destination 'generic/platform=iOS' \
+    -archivePath "$RUN_DIR/Chapchoo.xcarchive" -derivedDataPath "$RUN_DIR/DerivedData" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    2>&1 | tee "$RUN_DIR/archive.log"
+
+  sim_app="$RUN_DIR/DerivedData/Build/Products/Release-iphonesimulator/Chapchoo.app"
+  device_app="$RUN_DIR/Chapchoo.xcarchive/Products/Applications/Chapchoo.app"
+  verify_app "$sim_app" IOSSIMULATOR
+  verify_app "$device_app" IOS
+  test -f "$RUN_DIR/Chapchoo.xcarchive/Info.plist"
+  test -d "$RUN_DIR/Chapchoo.xcarchive/dSYMs/Chapchoo.app.dSYM"
+
+  stage="$RUN_DIR/packaging"
+  mkdir "$stage"
+  ditto -c -k --keepParent "$sim_app" "$stage/Chapchoo-iOS-Simulator-arm64.app.zip"
+  ditto -c -k --keepParent "$RUN_DIR/Chapchoo.xcarchive" \
+    "$stage/Chapchoo-iOS-Unsigned.xcarchive.zip"
+  (
+    cd "$stage"
+    unzip -tq Chapchoo-iOS-Simulator-arm64.app.zip
+    unzip -tq Chapchoo-iOS-Unsigned.xcarchive.zip
+    shasum -a 256 ./*.zip > SHA256SUMS
+    shasum -a 256 --check SHA256SUMS
+  )
+  python3 - "$REPO_ROOT" "$stage" "$XCODE_VERSION" "$XCODE_BUILD" <<'PY'
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+repository, output, version, build = sys.argv[1:]
+
+def git(*args):
+    return subprocess.check_output(["git", "-C", repository, *args], text=True).strip()
+
+output = Path(output)
+checksums = dict(
+    reversed(line.split(maxsplit=1))
+    for line in (output / "SHA256SUMS").read_text().splitlines()
+)
+manifest = {
+    "source_commit": git("rev-parse", "HEAD"),
+    "working_tree_dirty": bool(git("status", "--porcelain")),
+    "xcode_version": version,
+    "xcode_build": build,
+    "device_signing": "unsigned",
+    "artifacts": checksums,
+}
+(output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+PY
+  mv "$stage" "$RUN_DIR/artifacts"
+  printf 'Release artifacts: %s\n' "$RUN_DIR/artifacts"
+}
+
+command="${1:-help}"
+case "$command" in
+  help|-h|--help)
+    printf 'Usage: bash swift/scripts/ios.sh {bootstrap|generate|format|lint|quality|test|build|ci}\n'
+    exit 0
+    ;;
+  hook)
+    if [[ "$(uname -s)" != Darwin ]]; then
+      printf 'Swift source verification runs on macOS in the iOS CI workflow.\n'
+      exit 0
+    fi
+    command=quality
+    ;;
+  bootstrap|generate|format|lint|quality|test|build|ci) ;;
+  *) printf 'Unknown iOS command: %s\n' "$command" >&2; exit 2 ;;
+esac
+use_xcode
+
+case "$command" in
+  bootstrap) bootstrap ;;
+  generate) bootstrap; generate ;;
+  format) format format --in-place ;;
+  lint) bootstrap; lint ;;
+  quality) bootstrap; quality ;;
+  test) bootstrap; generate; create_run_directory; test_app ;;
+  build) bootstrap; generate; create_run_directory; build_release ;;
+  ci) bootstrap; quality; generate; create_run_directory; test_app; build_release ;;
+esac

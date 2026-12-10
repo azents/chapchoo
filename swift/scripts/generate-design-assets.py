@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Project selected Chapchoo tokens and artwork into native iOS build inputs."""
+
+import json
+import re
+import shutil
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+GENERATED = ROOT / "swift/apps/chapchoo-ios/Generated"
+CATALOG = GENERATED / "ChapchooAssets.xcassets"
+ASSETS = ROOT / "typescript/packages/ui/assets"
+
+
+def design_tokens():
+    text = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
+    _, marker, tokens = text.partition("### Canonical design tokens")
+    if not marker:
+        raise ValueError("Canonical design tokens section is missing")
+    match = re.search(r"```yaml\s*\n(.*?)\n```", tokens, re.DOTALL)
+    if match is None:
+        raise ValueError("Canonical design token payload is missing")
+    return json.loads(match[1])
+
+
+def catalog_entry(path, contents):
+    path.mkdir(parents=True, exist_ok=True)
+    data = {**contents, "info": {"author": "xcode", "version": 1}}
+    (path / "Contents.json").write_text(
+        json.dumps(data, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def color_entry(value):
+    if not re.fullmatch(r"#[a-fA-F0-9]{6}", value):
+        raise ValueError(f"Expected an sRGB hex color, got {value!r}")
+    components = {
+        name: f"{int(value[index : index + 2], 16) / 255:.6f}"
+        for name, index in zip(("red", "green", "blue"), (1, 3, 5), strict=True)
+    }
+    components["alpha"] = "1.000000"
+    return {
+        "idiom": "universal",
+        "color": {"color-space": "srgb", "components": components},
+    }
+
+
+def points(value):
+    if not re.fullmatch(r"[0-9]+px", value):
+        raise ValueError(f"Expected an integer layout token, got {value!r}")
+    return int(value.removesuffix("px"))
+
+
+def main():
+    tokens = design_tokens()
+    catalog_entry(CATALOG, {})
+    for role in ("canvas", "ink", "accent"):
+        light = color_entry(tokens["colors"][role])
+        dark = color_entry(tokens["darkColors"][role])
+        dark["appearances"] = [{"appearance": "luminosity", "value": "dark"}]
+        catalog_entry(
+            CATALOG / f"Chapchoo{role.title()}.colorset", {"colors": [light, dark]}
+        )
+
+    app_icon = CATALOG / "AppIcon.appiconset"
+    catalog_entry(
+        app_icon,
+        {
+            "images": [
+                {
+                    "filename": "Icon.png",
+                    "idiom": "universal",
+                    "platform": "ios",
+                    "size": "1024x1024",
+                }
+            ]
+        },
+    )
+    shutil.copyfile(ASSETS / "icons/01-retriever/icon-1024.png", app_icon / "Icon.png")
+
+    mascot = CATALOG / "ChapchooMascot.imageset"
+    catalog_entry(
+        mascot, {"images": [{"filename": "Mascot.png", "idiom": "universal"}]}
+    )
+    shutil.copyfile(
+        ASSETS / "mascots/transparent/01-retriever.png", mascot / "Mascot.png"
+    )
+
+    (GENERATED / "ChapchooMetrics.swift").write_text(
+        "// Generated from DESIGN.md.\n"
+        "import CoreGraphics\n\n"
+        "enum ChapchooMetrics {\n"
+        f"  static let largeSpacing: CGFloat = {points(tokens['spacing']['lg'])}\n"
+        f"  static let extraLargeSpacing: CGFloat = {points(tokens['spacing']['xl'])}\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+
+if __name__ == "__main__":
+    main()

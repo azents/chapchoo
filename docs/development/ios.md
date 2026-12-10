@@ -1,0 +1,75 @@
+# iOS development and release artifacts
+
+The SwiftUI app in `swift/apps/chapchoo-ios` launches a native welcome screen.
+`project.yml` defines the app, its XCTest target, and their scheme. Source is
+organized into app composition, native design system, and features.
+The generated Xcode project and build products live in ignored directories.
+
+The native design system projects light and dark colors, spacing, and artwork
+from the canonical [design tokens](../../DESIGN.md) and common asset files.
+It uses semantic SwiftUI text sizes and system navigation. The app currently
+has no backend dependency and no remote or local execution capabilities.
+
+## Toolchain and commands
+
+Install Xcode 27.2 (27B52) and its iOS 27.2 Simulator runtime, including the
+iPhone 17 device type. The app's deployment target is iOS 18. The smoke test
+runs on the pinned current simulator runtime. Use Python 3.11 or later for the
+asset and artifact scripts. `swift/toolchain.sh` pins XcodeGen and SwiftLint
+with their official SHA-256 digests. The selected Xcode supplies `swift-format`.
+
+Run from the repository root:
+
+```sh
+bash swift/scripts/ios.sh generate
+open swift/apps/chapchoo-ios/Chapchoo.xcodeproj
+bash swift/scripts/ios.sh format
+bash swift/scripts/ios.sh quality
+bash swift/scripts/ios.sh test
+bash swift/scripts/ios.sh build
+bash swift/scripts/ios.sh ci
+```
+
+`quality` runs strict formatting and SwiftLint. `test` launches the real
+Release app in an isolated iPhone simulator through XCTest and captures a
+screenshot. `build` packages both Release destinations. `ci` runs the same
+quality, test, and packaging commands used by the GitHub iOS workflow.
+The compiler runs in Swift 6 mode with strict concurrency and warnings as
+errors. Linux development can use the hosted macOS job for SwiftUI verification.
+
+The script prints a fresh `swift/.build/ios-run.*` directory for every build or
+test. Set `IOS_BUILD_DIR` to put it elsewhere. Read `test.log` and
+`UITests.xcresult` for launch failures, and `simulator-build.log` or
+`archive.log` for packaging failures. CI retains the diagnostics and screenshot
+with the run. A custom Xcode location can be selected with `DEVELOPER_DIR`;
+the version and build are still checked.
+
+## Download or use artifacts
+
+The workflow runs for relevant PRs and main pushes and supports manual runs.
+Its release artifact contains:
+
+- `Chapchoo-iOS-Simulator-arm64.app.zip` for an Apple Silicon simulator.
+- `Chapchoo-iOS-Unsigned.xcarchive.zip` with the device Release build and dSYMs.
+- `SHA256SUMS` and `manifest.json` with hashes, source commit, working-tree
+  status, Xcode build, and signing disposition.
+
+The packaging check verifies the bundle identifier, target platform,
+architecture, asset catalog, and archive structure before publishing. To run
+an extracted simulator artifact, select a simulator in Xcode, then run:
+
+```sh
+xcrun simctl install booted Chapchoo.app
+xcrun simctl launch booted io.chapchoo.ios
+```
+
+Device distribution requires separate Apple signing and provisioning. The CI
+archive is unsigned; exporting an installable IPA or submitting it to
+TestFlight requires a signed archive and the distribution team's credentials.
+
+## References
+
+- [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/)
+- [Designing for iOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios)
+- [Xcode testing systems](https://developer.apple.com/documentation/xcode/adding-tests-to-your-xcode-project)
+- [Verification-oriented coding agent workflows](https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex)
