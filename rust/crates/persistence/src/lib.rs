@@ -55,12 +55,14 @@ pub use computers::integrations::{
     AgentMcpSummary, McpAuthEdit, McpBearer, McpEndpoint, McpSettingsDraft, McpTestTarget,
 };
 pub use computers::{
-    AgentRemoval, AgentSummary, ComputerInventorySummary, ComputerSummary, CreateAgentProfile,
-    CreateCloudAgent, CreationOutcome, LifecycleRequest, ProviderCapabilities, ProviderChoice,
-    ProviderIdentity, ProviderInventorySummary, ResourceCursor, UpdateAgentProfile,
+    AgentEnvironment, AgentRemoval, AgentSummary, ComputerInventorySummary, ComputerSummary,
+    CreateAgentProfile, CreateCloudAgent, CreateServerAgent, CreationOutcome, LifecycleRequest,
+    MacAssignment, MacComputerProof, ProviderCapabilities, ProviderChoice, ProviderIdentity,
+    ProviderInventorySummary, ResourceCursor, ServerAgentCreation, UpdateAgentProfile,
 };
 pub use connector_keys::{
     ConnectorIdentity, ConnectorSessionDraft, ConnectorSessionResult, ConnectorSource,
+    MacExecutionRequest,
 };
 pub use conversations::{
     AcceptConversationAnswer, AcceptConversationInput, AcceptConversationStop, CapturedEventPair,

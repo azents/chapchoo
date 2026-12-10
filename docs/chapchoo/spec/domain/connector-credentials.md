@@ -44,6 +44,17 @@ future frames. Later messages/reports/heartbeats must recheck current credential
 and exact connection authority. Reconnecting with a valid key remains the same
 session; replacing an execution requires another authorized binding.
 
+A connected Mac reserves an Agent's Local execution through the signed-in
+owner's Client session and the exact Mac/workspace binding. Its execution
+retains that account session identity. An operational key and a current route
+continue to require a live, unrevoked issuing account session. Rotation of the
+account bearer preserves that session identity; expiry, revocation and deletion
+end the grant. A shortened key lifetime schedules proactive refresh before
+expiry. Releasing or replacing a Mac Agent's exact execution removes its route
+and credentials while leaving sibling Agent routes available. A reservation
+retry can recover its original live execution. A request for an execution that
+has already been released or replaced cannot reserve a new execution.
+
 ## Connections
 
 - [Computer schema and native identities](computer-storage.md) — Durable Computer state records authority, exact resource identity and cleanup obligations; schema records do not themselves perform external effects.

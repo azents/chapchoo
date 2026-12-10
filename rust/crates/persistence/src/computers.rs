@@ -112,6 +112,42 @@ pub struct CreateCloudAgent {
     pub profile: CreateAgentProfile,
     pub authentication_id: String,
 }
+#[derive(Debug)]
+pub enum AgentEnvironment<'a> {
+    Provider(&'a str),
+    Mac(&'a MacComputerProof),
+}
+
+#[derive(Debug)]
+pub struct MacComputerProof {
+    pub continuity: SecretDigest,
+    pub expected_computer_id: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct CreateServerAgent<'a> {
+    pub team_id: &'a str,
+    pub request_id: &'a str,
+    pub environment: AgentEnvironment<'a>,
+    pub name: &'a str,
+    pub profile: &'a CreateAgentProfile,
+    pub authentication_id: &'a str,
+}
+
+#[derive(Debug)]
+pub struct MacAssignment {
+    pub agent_id: String,
+    pub computer_id: String,
+    pub workspace_ready: bool,
+    pub execution_id: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct ServerAgentCreation {
+    pub outcome: CreationOutcome,
+    pub workspace_pending: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct CreateAgentProfile {
     pub handle: String,
@@ -318,6 +354,53 @@ macro_rules! lock_owned_agent_team {
                 $owner
             );
         }
+    }};
+}
+
+#[derive(diesel::QueryableByName)]
+struct MacComputerBinding {
+    #[diesel(sql_type = IdentitySql)]
+    computer_id: EntityId,
+}
+
+macro_rules! mac_computer {
+    ($connection:expr, $dialect:expr, $owner:expr, $mac:expr) => {{
+        let expected = $mac.expected_computer_id.as_deref()
+            .map(|id| EntityId::from_dto(EntityKind::Computer, id))
+            .transpose()?;
+        let bound = diesel::sql_query($dialect.query(
+            "SELECT computer_id FROM mac_computer_bindings WHERE owner_user_id=? AND proof_digest=?",
+        ))
+        .bind::<IdentitySql, _>($owner)
+        .bind::<Binary, _>($mac.continuity.as_bytes().as_slice())
+        .get_result::<MacComputerBinding>($connection)
+        .await
+        .optional()?;
+        if let Some(expected) = expected
+            && bound.as_ref().map(|binding| binding.computer_id) != Some(expected)
+        {
+            return Err(StoreError::NotFound);
+        }
+        bound
+    }};
+}
+
+#[derive(diesel::QueryableByName)]
+struct MacWorkspaceState {
+    #[diesel(sql_type = Text)]
+    state: String,
+    #[diesel(sql_type = Nullable<Binary>)]
+    witness: Option<Vec<u8>>,
+}
+
+macro_rules! mac_workspace_state {
+    ($connection:expr, $dialect:expr, $agent:expr) => {{
+        diesel::sql_query(
+            $dialect.query("SELECT state,witness FROM mac_agent_workspaces WHERE agent_id=?"),
+        )
+        .bind::<IdentitySql, _>($agent)
+        .get_result::<MacWorkspaceState>($connection)
+        .await?
     }};
 }
 
@@ -848,21 +931,49 @@ impl Store {
         draft: &CreateCloudAgent,
         now: i64,
     ) -> Result<CreationOutcome, StoreError> {
-        if !valid_id(&draft.request_id) || !valid_name(&draft.name) {
+        Ok(self
+            .create_server_agent(
+                actor,
+                &CreateServerAgent {
+                    team_id: &draft.team_id,
+                    request_id: &draft.request_id,
+                    environment: AgentEnvironment::Provider(&draft.provider_id),
+                    name: &draft.name,
+                    profile: &draft.profile,
+                    authentication_id: &draft.authentication_id,
+                },
+                now,
+            )
+            .await?
+            .outcome)
+    }
+
+    pub async fn create_server_agent(
+        &self,
+        actor: &SecretDigest,
+        draft: &CreateServerAgent<'_>,
+        now: i64,
+    ) -> Result<ServerAgentCreation, StoreError> {
+        if !valid_id(draft.request_id) || !valid_name(draft.name) {
             return Err(StoreError::InvalidInput);
         }
         Handle::parse(&draft.profile.handle).map_err(|_| StoreError::InvalidInput)?;
         AgentPalette::parse(&draft.profile.palette_key).map_err(|_| StoreError::InvalidInput)?;
-        let team = EntityId::from_dto(EntityKind::Team, &draft.team_id)?;
-        let target_provider = EntityId::from_dto(EntityKind::Provider, &draft.provider_id)?;
+        let team = EntityId::from_dto(EntityKind::Team, draft.team_id)?;
         let image = EntityId::from_dto(EntityKind::ProfileImage, &draft.profile.image_id)?;
         let authentication =
-            EntityId::from_dto(EntityKind::Authentication, &draft.authentication_id)?;
+            EntityId::from_dto(EntityKind::Authentication, draft.authentication_id)?;
+        let (purpose, target) = match draft.environment {
+            AgentEnvironment::Provider(provider) => ("create-cloud-agent", provider.as_bytes()),
+            AgentEnvironment::Mac(mac) => {
+                ("create-mac-agent", mac.continuity.as_bytes().as_slice())
+            }
+        };
         let fingerprint = payload_fingerprint(
-            "create-cloud-agent",
+            purpose,
             &[
                 draft.team_id.as_bytes(),
-                draft.provider_id.as_bytes(),
+                target,
                 draft.name.as_bytes(),
                 draft.profile.handle.as_bytes(),
                 draft.profile.image_id.as_bytes(),
@@ -872,17 +983,35 @@ impl Store {
         );
         operation!(self, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
-            admit_agent_team!(connection, dialect, &draft.team_id, &user.id);
+            admit_agent_team!(connection, dialect, draft.team_id, &user.id);
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
             if let Some(receipt) = diesel::sql_query(dialect.query("SELECT team_id,payload_hash,assigned_agent_id FROM agent_creation_receipts WHERE owner_user_id=? AND request_id=?"))
-                .bind::<IdentitySql,_>(owner).bind::<Text,_>(&draft.request_id).get_result::<CreationReceiptRow>(connection).await.optional()? {
+                .bind::<IdentitySql,_>(owner).bind::<Text,_>(draft.request_id).get_result::<CreationReceiptRow>(connection).await.optional()? {
                 if receipt.team_id != team || receipt.payload_hash != fingerprint { return Err(StoreError::Conflict); }
                 let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
                 let current = diesel::sql_query(dialect.query(&query)).bind::<IdentitySql,_>(receipt.assigned_agent_id).bind::<IdentitySql,_>(owner).get_result::<AgentComputerRow>(connection).await.optional()?;
-                return match current {
-                    Some(current) => Ok(CreationOutcome::Present(Box::new(current.summary(now)?))),
-                    None => Ok(CreationOutcome::Removed { assigned_agent_id: receipt.assigned_agent_id.to_dto(EntityKind::Agent) }),
+                let Some(current) = current else {
+                    return Ok(ServerAgentCreation {
+                        outcome: CreationOutcome::Removed {
+                            assigned_agent_id: receipt.assigned_agent_id.to_dto(EntityKind::Agent),
+                        },
+                        workspace_pending: false,
+                    });
                 };
+                let workspace_pending = if let AgentEnvironment::Mac(mac) = draft.environment {
+                    let bound = mac_computer!(connection, dialect, owner, mac)
+                        .ok_or(StoreError::Conflict)?;
+                    if bound.computer_id != current.id {
+                        return Err(StoreError::Conflict);
+                    }
+                    mac_workspace_state!(connection, dialect, receipt.assigned_agent_id).state != "READY"
+                } else {
+                    false
+                };
+                return Ok(ServerAgentCreation {
+                    outcome: CreationOutcome::Present(Box::new(current.summary(now)?)),
+                    workspace_pending,
+                });
             }
             // Receipt replay needs no surviving catalogue entry. New creation
             // locks the eligible reference before Provider/Computer admission.
@@ -902,23 +1031,6 @@ impl Store {
                 .await
                 .optional()?
                 .ok_or(StoreError::NotFound)?;
-            let provider = diesel::sql_query(dialect.query(provider_lock(dialect)))
-                .bind::<IdentitySql, _>(target_provider)
-                .get_result::<ProviderRow>(connection)
-                .await
-                .optional()?
-                .ok_or(StoreError::InvalidTransition)?;
-            if !provider.can_create
-                || (provider.owner_kind != "SYSTEM"
-                    && provider.user_owner_id
-                        != Some(EntityId::from_dto(EntityKind::User, &user.id)?))
-            {
-                return Err(StoreError::InvalidTransition);
-            }
-            let _eligible = available_provider!(connection, dialect, &provider.id, &user.id, now);
-            let _ = provider
-                .substrate()
-                .map_err(|_| StoreError::InvalidTransition)?;
             let image_row = diesel::sql_query(
                 dialect.query("SELECT * FROM profile_images WHERE id=? AND item_type='AGENT'"),
             )
@@ -929,24 +1041,179 @@ impl Store {
             .ok_or(StoreError::InvalidInput)?;
             image_row.validate()?;
             let agent = EntityId::generate(now)?;
-            let computer = EntityId::generate(now)?;
-            diesel::sql_query(dialect.query("INSERT INTO computers(id,owner_user_id,kind,provider_id,desired_state,current_request_id,current_payload_hash,current_action,current_phase,created_at) VALUES(?,?,'CLOUD',?,'RUNNING',?,?,'CREATE','ACCEPTED',?)"))
-                .bind::<IdentitySql,_>(computer).bind::<IdentitySql,_>(owner).bind::<IdentitySql,_>(target_provider).bind::<Text,_>(&draft.request_id).bind::<Binary,_>(fingerprint.as_slice()).bind::<BigInt,_>(now).execute(connection).await?;
-            diesel::sql_query(dialect.query("INSERT INTO agents(id,owner_user_id,team_id,name,computer_id,computer_kind,created_at,handle,profile_image_id,palette_key) VALUES(?,?,?,?,?,'CLOUD',?,?,?,?)"))
-                .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(owner).bind::<IdentitySql,_>(team).bind::<Text,_>(&draft.name).bind::<IdentitySql,_>(computer)
-                .bind::<BigInt,_>(now).bind::<Text,_>(&draft.profile.handle).bind::<IdentitySql,_>(image).bind::<Text,_>(&draft.profile.palette_key)
+            let (computer, kind) = match draft.environment {
+                AgentEnvironment::Provider(provider_id) => {
+                    let target_provider = EntityId::from_dto(EntityKind::Provider, provider_id)?;
+                    let provider = diesel::sql_query(dialect.query(provider_lock(dialect)))
+                        .bind::<IdentitySql, _>(target_provider)
+                        .get_result::<ProviderRow>(connection)
+                        .await
+                        .optional()?
+                        .ok_or(StoreError::InvalidTransition)?;
+                    if !provider.can_create
+                        || (provider.owner_kind != "SYSTEM"
+                            && provider.user_owner_id
+                                != Some(EntityId::from_dto(EntityKind::User, &user.id)?))
+                    {
+                        return Err(StoreError::InvalidTransition);
+                    }
+                    let _eligible =
+                        available_provider!(connection, dialect, &provider.id, &user.id, now);
+                    let _ = provider
+                        .substrate()
+                        .map_err(|_| StoreError::InvalidTransition)?;
+                    let computer = EntityId::generate(now)?;
+                    diesel::sql_query(dialect.query("INSERT INTO computers(id,owner_user_id,kind,provider_id,desired_state,current_request_id,current_payload_hash,current_action,current_phase,created_at) VALUES(?,?,'CLOUD',?,'RUNNING',?,?,'CREATE','ACCEPTED',?)"))
+                        .bind::<IdentitySql,_>(computer).bind::<IdentitySql,_>(owner).bind::<IdentitySql,_>(target_provider).bind::<Text,_>(draft.request_id).bind::<Binary,_>(fingerprint.as_slice()).bind::<BigInt,_>(now).execute(connection).await?;
+                    (computer, ComputerKind::Cloud)
+                }
+                AgentEnvironment::Mac(mac) => {
+                    let computer = match mac_computer!(connection, dialect, owner, mac) {
+                        Some(binding) => binding.computer_id,
+                        None => {
+                            let computer = EntityId::generate(now)?;
+                            let fingerprint = payload_fingerprint("mac-computer", &[]);
+                            diesel::sql_query(dialect.query("INSERT INTO computers(id,owner_user_id,kind,desired_state,current_request_id,current_payload_hash,current_action,current_phase,created_at) VALUES(?,?,'LOCAL','STOPPED','mac-assignment',?,'CREATE','COMPLETED',?)"))
+                                .bind::<IdentitySql,_>(computer).bind::<IdentitySql,_>(owner)
+                                .bind::<Binary,_>(fingerprint.as_slice()).bind::<BigInt,_>(now)
+                                .execute(connection).await?;
+                            diesel::sql_query(dialect.query("INSERT INTO mac_computer_bindings(computer_id,owner_user_id,proof_digest) VALUES(?,?,?)"))
+                                .bind::<IdentitySql,_>(computer).bind::<IdentitySql,_>(owner)
+                                .bind::<Binary,_>(mac.continuity.as_bytes().as_slice())
+                                .execute(connection).await?;
+                            computer
+                        }
+                    };
+                    (computer, ComputerKind::Local)
+                }
+            };
+            diesel::sql_query(dialect.query("INSERT INTO agents(id,owner_user_id,team_id,name,computer_id,computer_kind,created_at,handle,profile_image_id,palette_key) VALUES(?,?,?,?,?,?,?,?,?,?)"))
+                .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(owner).bind::<IdentitySql,_>(team).bind::<Text,_>(draft.name).bind::<IdentitySql,_>(computer)
+                .bind::<Text,_>(kind.as_str()).bind::<BigInt,_>(now).bind::<Text,_>(&draft.profile.handle).bind::<IdentitySql,_>(image).bind::<Text,_>(&draft.profile.palette_key)
                 .execute(connection).await.map_err(|error|StoreError::unique_field(error,"agents_handle_key","agents.handle",StoreError::HandleConflict))?;
+            let workspace_pending = kind == ComputerKind::Local;
+            if workspace_pending {
+                diesel::sql_query(dialect.query("INSERT INTO mac_agent_workspaces(agent_id,computer_id,state) VALUES(?,?,'PENDING')"))
+                    .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(computer).execute(connection).await?;
+            }
             diesel::sql_query(dialect.query("INSERT INTO agent_creation_receipts(owner_user_id,team_id,request_id,payload_hash,assigned_agent_id) VALUES(?,?,?,?,?)"))
-                .bind::<IdentitySql,_>(owner).bind::<IdentitySql,_>(team).bind::<Text,_>(&draft.request_id).bind::<Binary,_>(fingerprint.as_slice()).bind::<IdentitySql,_>(agent).execute(connection).await?;
+                .bind::<IdentitySql,_>(owner).bind::<IdentitySql,_>(team).bind::<Text,_>(draft.request_id).bind::<Binary,_>(fingerprint.as_slice()).bind::<IdentitySql,_>(agent).execute(connection).await?;
             diesel::sql_query(dialect.query("INSERT INTO agent_authentication_selections(agent_id,authentication_id,current_request_id,selected_at) VALUES(?,?,?,?)"))
-                .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(authentication).bind::<Text,_>(&draft.request_id).bind::<BigInt,_>(now).execute(connection).await?;
+                .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(authentication).bind::<Text,_>(draft.request_id).bind::<BigInt,_>(now).execute(connection).await?;
             let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
             let row = diesel::sql_query(dialect.query(&query))
                 .bind::<IdentitySql, _>(agent)
                 .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
                 .get_result::<AgentComputerRow>(connection)
                 .await?;
-            Ok(CreationOutcome::Present(Box::new(row.summary(now)?)))
+            Ok(ServerAgentCreation {
+                outcome: CreationOutcome::Present(Box::new(row.summary(now)?)),
+                workspace_pending,
+            })
+        })
+    }
+
+    pub async fn mac_assignments(
+        &self,
+        actor: &SecretDigest,
+        mac: &MacComputerProof,
+        after: Option<&str>,
+        limit: i64,
+        now: i64,
+    ) -> Result<Vec<MacAssignment>, StoreError> {
+        if !(1..=100).contains(&limit) {
+            return Err(StoreError::InvalidInput);
+        }
+        let after = after
+            .map(|id| EntityId::from_dto(EntityKind::Agent, id))
+            .transpose()?;
+        #[derive(diesel::QueryableByName)]
+        struct Assignment {
+            #[diesel(sql_type = IdentitySql)]
+            agent_id: EntityId,
+            #[diesel(sql_type = Text)]
+            state: String,
+            #[diesel(sql_type = Nullable<IdentitySql>)]
+            execution_id: Option<EntityId>,
+        }
+        operation!(self, |connection, dialect| {
+            let user = authenticate!(connection, dialect, actor, now);
+            let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
+            let Some(bound) = mac_computer!(connection, dialect, owner, mac) else {
+                return Ok(Vec::new());
+            };
+            let rows = diesel::sql_query(dialect.query(
+                "SELECT w.agent_id,w.state,x.execution_id
+                 FROM mac_agent_workspaces w JOIN agents a ON a.id=w.agent_id
+                 JOIN teams t ON t.id=a.team_id AND t.deletion_requested_at IS NULL
+                 JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id
+                 LEFT JOIN local_agent_executions x ON x.agent_id=a.id
+                 WHERE w.computer_id=? AND a.owner_user_id=? AND (? IS NULL OR a.id>?)
+                 ORDER BY a.id LIMIT ?",
+            ))
+            .bind::<IdentitySql, _>(bound.computer_id)
+            .bind::<IdentitySql, _>(owner)
+            .bind::<Nullable<IdentitySql>, _>(after)
+            .bind::<Nullable<IdentitySql>, _>(after)
+            .bind::<BigInt, _>(limit)
+            .load::<Assignment>(connection)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| MacAssignment {
+                    agent_id: row.agent_id.to_dto(EntityKind::Agent),
+                    computer_id: bound.computer_id.to_dto(EntityKind::Computer),
+                    workspace_ready: row.state == "READY",
+                    execution_id: row.execution_id.map(|id| id.to_dto(EntityKind::Execution)),
+                })
+                .collect())
+        })
+    }
+
+    /// Publish the exact workspace result from the assigned Mac.
+    pub async fn finish_mac_workspace(
+        &self,
+        actor: &SecretDigest,
+        mac: &MacComputerProof,
+        agent_id: &str,
+        witness: Option<&[u8; 32]>,
+        now: i64,
+    ) -> Result<AgentSummary, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        operation!(self, |connection, dialect| {
+            let user = authenticate!(connection, dialect, actor, now);
+            lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
+            let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
+            let bound =
+                mac_computer!(connection, dialect, owner, mac).ok_or(StoreError::NotFound)?;
+            let query = format!(
+                "{} WHERE a.id=? AND a.owner_user_id=? AND a.computer_id=?",
+                agent_query()
+            );
+            let row = diesel::sql_query(dialect.query(&query))
+                .bind::<IdentitySql, _>(agent)
+                .bind::<IdentitySql, _>(owner)
+                .bind::<IdentitySql, _>(bound.computer_id)
+                .get_result::<AgentComputerRow>(connection)
+                .await
+                .optional()?
+                .ok_or(StoreError::NotFound)?;
+            let current = mac_workspace_state!(connection, dialect, agent);
+            if current.state == "READY" {
+                if let Some(expected) = witness
+                    && current.witness.as_deref() != Some(expected.as_slice())
+                {
+                    return Err(StoreError::Conflict);
+                }
+            } else {
+                let state = if witness.is_some() { "READY" } else { "FAILED" };
+                diesel::sql_query(dialect.query("UPDATE mac_agent_workspaces SET state=?,witness=? WHERE agent_id=? AND computer_id=?"))
+                    .bind::<Text,_>(state)
+                    .bind::<Nullable<Binary>,_>(witness.map(|value| value.as_slice()))
+                    .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(bound.computer_id)
+                    .execute(connection).await?;
+            }
+            row.summary(now)
         })
     }
 
@@ -1513,7 +1780,9 @@ impl Store {
             let user = authenticate!(connection, dialect, actor, now);
             admit_agent_team!(connection, dialect, team_id, &user.id);
             let query = format!(
-                "{} WHERE a.owner_user_id=? AND a.team_id=? AND (? IS NULL OR a.id>?) ORDER BY a.id LIMIT ?",
+                "{} WHERE a.owner_user_id=? AND a.team_id=? AND (? IS NULL OR a.id>?)
+                 AND NOT EXISTS (SELECT 1 FROM mac_agent_workspaces w WHERE w.agent_id=a.id AND w.state<>'READY')
+                 ORDER BY a.id LIMIT ?",
                 agent_query()
             );
             let rows = diesel::sql_query(dialect.query(&query))

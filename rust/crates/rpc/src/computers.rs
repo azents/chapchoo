@@ -3,8 +3,8 @@ use crate::{ingress as input, mapping::timestamp, status::status};
 use chapchoo_domain as domain;
 use chapchoo_protocol::computers as wire;
 use chapchoo_service::{
-    AcceptanceTime, AgentSummary, ComputerSummary, ComputersService, CreationOutcome,
-    LifecycleRequest,
+    AcceptanceTime, AgentEnvironment, AgentSummary, ComputerSummary, ComputersService,
+    CreateServerAgent, CreationOutcome, LifecycleRequest, MacComputerProof, MacExecutionRequest,
 };
 use std::{
     sync::{
@@ -81,23 +81,30 @@ impl ComputerServices {
         }
     }
 
-    async fn computer(&self, value: ComputerSummary) -> Result<wire::Computer, Status> {
-        self.project_computer(value, self.start_delay_observation().await)
+    async fn computer(
+        &self,
+        value: ComputerSummary,
+        agent_id: &str,
+    ) -> Result<wire::Computer, Status> {
+        self.project_computer(value, Some(agent_id), self.start_delay_observation().await)
             .await
     }
 
     async fn project_computer(
         &self,
         value: ComputerSummary,
+        agent_id: Option<&str>,
         start_delay_ms: Option<i64>,
     ) -> Result<wire::Computer, Status> {
-        let connector = if self
-            .service
-            .resolve_connector_route(&value.id)
-            .await
-            .map_err(status)?
-            .is_some()
-        {
+        let route = match value.kind {
+            domain::ComputerKind::Cloud => self.service.resolve_connector_route(&value.id).await,
+            domain::ComputerKind::Local => match agent_id {
+                Some(agent_id) => self.service.resolve_local_connector_route(agent_id).await,
+                None => Ok(None),
+            },
+        }
+        .map_err(status)?;
+        let connector = if route.is_some() {
             wire::Connectivity::Connected
         } else {
             wire::Connectivity::Disconnected
@@ -123,9 +130,14 @@ impl ComputerServices {
         })
         .chain(std::iter::once(wire::ActionAvailability {
             action: wire::Action::Delete as i32,
-            available: value.desired != domain::DesiredState::Deleting,
-            blocked_reason: (value.desired == domain::DesiredState::Deleting)
-                .then_some(wire::BlockReason::Deleting as i32),
+            available: value.kind == domain::ComputerKind::Cloud
+                && value.desired != domain::DesiredState::Deleting,
+            blocked_reason: if value.kind == domain::ComputerKind::Local {
+                Some(wire::BlockReason::Unsupported as i32)
+            } else {
+                (value.desired == domain::DesiredState::Deleting)
+                    .then_some(wire::BlockReason::Deleting as i32)
+            },
         }))
         .collect();
         Ok(wire::Computer {
@@ -161,6 +173,9 @@ impl ComputerServices {
         value: AgentSummary,
         start_delay_ms: Option<i64>,
     ) -> Result<wire::Agent, Status> {
+        let computer = self
+            .project_computer(value.computer, Some(&value.id), start_delay_ms)
+            .await?;
         Ok(wire::Agent {
             id: value.id,
             team_id: value.team_id,
@@ -173,10 +188,7 @@ impl ComputerServices {
                 .authentication
                 .map(crate::authentication::selection)
                 .transpose()?,
-            computer: Some(
-                self.project_computer(value.computer, start_delay_ms)
-                    .await?,
-            ),
+            computer: Some(computer),
         })
     }
 }
@@ -188,6 +200,18 @@ pub struct ComputersAdapter(ComputerServices);
 pub struct CatalogAdapter(ComputerServices);
 #[derive(Debug, Clone)]
 pub struct InventoryAdapter(ComputerServices);
+fn mac_proof(proof: Option<wire::MacComputerProof>) -> Result<MacComputerProof, Status> {
+    let proof = proof.ok_or_else(|| Status::invalid_argument("Mac proof is required"))?;
+    let continuity = input::bearer(
+        proof.continuity_proof,
+        chapchoo_service::DomainReason::InvalidInput,
+    )?;
+    Ok(MacComputerProof {
+        continuity: continuity.digest(),
+        expected_computer_id: proof.expected_computer_id,
+    })
+}
+
 fn limit(value: u32) -> Result<i64, Status> {
     if value == 0 {
         Ok(20)
@@ -501,20 +525,31 @@ impl wire::agents_server::Agents for AgentsAdapter {
         let actor = input::actor(&request)?;
         let value = request.into_inner();
         id(&value.request_id)?;
-        id(&value.provider_id)?;
         id(&value.team_id)?;
-        let outcome = match self
+        let mac;
+        let environment = match value.environment {
+            Some(wire::create_agent_request::Environment::ProviderId(ref provider)) => {
+                id(provider)?;
+                AgentEnvironment::Provider(provider)
+            }
+            Some(wire::create_agent_request::Environment::Mac(proof)) => {
+                mac = mac_proof(Some(proof))?;
+                AgentEnvironment::Mac(&mac)
+            }
+            None => return Err(Status::invalid_argument("Agent environment is required")),
+        };
+        let created = self
             .0
             .service
-            .create_cloud_agent(
+            .create_server_agent(
                 &actor,
-                &chapchoo_service::CreateCloudAgent {
-                    team_id: value.team_id,
-                    request_id: value.request_id,
-                    provider_id: value.provider_id,
-                    name: value.name,
-                    authentication_id: value.authentication_id,
-                    profile: chapchoo_service::CreateAgentProfile {
+                &CreateServerAgent {
+                    team_id: &value.team_id,
+                    request_id: &value.request_id,
+                    environment,
+                    name: &value.name,
+                    authentication_id: &value.authentication_id,
+                    profile: &chapchoo_service::CreateAgentProfile {
                         handle: value.handle,
                         image_id: value.profile_image_id,
                         palette_key: value.palette_key,
@@ -523,10 +558,15 @@ impl wire::agents_server::Agents for AgentsAdapter {
                 AcceptanceTime::System,
             )
             .await
-            .map_err(status)?
-        {
+            .map_err(status)?;
+        let outcome = match created.outcome {
             CreationOutcome::Present(agent) => {
-                wire::create_agent_result::Outcome::Agent(self.0.agent(*agent).await?)
+                let agent = self.0.agent(*agent).await?;
+                if created.workspace_pending {
+                    wire::create_agent_result::Outcome::PreparingWorkspace(agent)
+                } else {
+                    wire::create_agent_result::Outcome::Agent(agent)
+                }
             }
             CreationOutcome::Removed { assigned_agent_id } => {
                 wire::create_agent_result::Outcome::Removed(wire::RemovedCreation {
@@ -538,6 +578,136 @@ impl wire::agents_server::Agents for AgentsAdapter {
             outcome: Some(outcome),
         }))
     }
+
+    async fn finish_mac_workspace(
+        &self,
+        request: Request<wire::FinishMacWorkspaceRequest>,
+    ) -> Result<Response<wire::Agent>, Status> {
+        self.0.admit()?;
+        let actor = input::actor(&request)?;
+        let value = request.into_inner();
+        let mac = mac_proof(value.mac)?;
+        let witness = value
+            .workspace_witness
+            .as_deref()
+            .map(|bytes| {
+                <&[u8; 32]>::try_from(bytes)
+                    .map_err(|_| Status::invalid_argument("Workspace witness is invalid"))
+            })
+            .transpose()?;
+        let agent = self
+            .0
+            .service
+            .finish_mac_workspace(
+                &actor,
+                &mac,
+                &value.agent_id,
+                witness,
+                AcceptanceTime::System,
+            )
+            .await
+            .map_err(status)?;
+        Ok(Response::new(self.0.agent(agent).await?))
+    }
+
+    async fn list_mac_assignments(
+        &self,
+        request: Request<wire::MacAssignmentRequest>,
+    ) -> Result<Response<wire::MacAssignments>, Status> {
+        self.0.admit()?;
+        let actor = input::actor(&request)?;
+        let value = request.into_inner();
+        let mac = mac_proof(value.mac)?;
+        let pagination = value
+            .page
+            .ok_or_else(|| Status::invalid_argument("Assignment page is required"))?;
+        let limit = page(&pagination)?;
+        let rows = self
+            .0
+            .service
+            .mac_assignments(
+                &actor,
+                &mac,
+                pagination.after.as_deref(),
+                limit + 1,
+                AcceptanceTime::System,
+            )
+            .await
+            .map_err(status)?;
+        let limit = usize::try_from(limit).map_err(|_| Status::internal("Invalid page limit"))?;
+        let has_more = rows.len() > limit;
+        let items: Vec<_> = rows
+            .into_iter()
+            .take(limit)
+            .map(|row| wire::MacAssignment {
+                agent_id: row.agent_id,
+                computer_id: row.computer_id,
+                workspace_ready: row.workspace_ready,
+                execution_id: row.execution_id,
+            })
+            .collect();
+        let next_after = items
+            .last()
+            .filter(|_| has_more)
+            .map(|row| row.agent_id.clone());
+        Ok(Response::new(wire::MacAssignments { items, next_after }))
+    }
+
+    async fn reserve_mac_execution(
+        &self,
+        request: Request<wire::ReserveMacExecutionRequest>,
+    ) -> Result<Response<wire::MacExecutionSession>, Status> {
+        self.0.admit()?;
+        let actor = input::actor(&request)?;
+        let value = request.into_inner();
+        let mac = mac_proof(value.mac)?;
+        let witness = <&[u8; 32]>::try_from(value.workspace_witness.as_slice())
+            .map_err(|_| Status::invalid_argument("Workspace witness is invalid"))?;
+        let result = self
+            .0
+            .service
+            .reserve_mac_execution(
+                &actor,
+                &MacExecutionRequest {
+                    mac: &mac,
+                    agent_id: &value.agent_id,
+                    expected_execution_id: value.expected_execution_id.as_deref(),
+                    workspace_witness: witness,
+                },
+                value.request_id,
+                AcceptanceTime::System,
+            )
+            .await
+            .map_err(status)?;
+        Ok(Response::new(wire::MacExecutionSession {
+            session_id: result.id,
+            execution_id: result.execution_id,
+            initial_key: result.initial_key.expose().to_owned(),
+        }))
+    }
+
+    async fn release_mac_execution(
+        &self,
+        request: Request<wire::ReleaseMacExecutionRequest>,
+    ) -> Result<Response<()>, Status> {
+        let actor = input::actor(&request)?;
+        let value = request.into_inner();
+        let mac = mac_proof(value.mac)?;
+        self.0
+            .service
+            .release_mac_execution(
+                &actor,
+                &mac,
+                &value.agent_id,
+                &value.execution_id,
+                value.app_server_exited,
+                AcceptanceTime::System,
+            )
+            .await
+            .map_err(status)?;
+        Ok(Response::new(()))
+    }
+
     async fn list(
         &self,
         request: Request<wire::AgentListRequest>,
@@ -629,7 +799,9 @@ impl wire::computers_server::Computers for ComputersAdapter {
             .agent(&actor, &value.agent_id, AcceptanceTime::System)
             .await
             .map_err(status)?;
-        Ok(Response::new(self.0.computer(agent.computer).await?))
+        Ok(Response::new(
+            self.0.computer(agent.computer, &agent.id).await?,
+        ))
     }
     async fn retry_preparation(
         &self,
@@ -813,7 +985,7 @@ impl wire::provider_inventory_server::ProviderInventory for InventoryAdapter {
         );
         let mut result = Vec::with_capacity(items.len());
         for item in items {
-            let computer = self.0.project_computer(item.computer, None).await?;
+            let computer = self.0.project_computer(item.computer, None, None).await?;
             result.push(wire::InventoryComputer {
                 id: computer.id,
                 kind: computer.kind,

@@ -8,6 +8,10 @@ service Agents {
   rpc ListProfileImages(Page) returns (AgentProfileImages);
   rpc CheckHandle(AgentHandleRequest) returns (HandleAvailability);
   rpc Create(CreateAgentRequest) returns (CreateAgentResult);
+  rpc FinishMacWorkspace(FinishMacWorkspaceRequest) returns (Agent);
+  rpc ListMacAssignments(MacAssignmentRequest) returns (MacAssignments);
+  rpc ReserveMacExecution(ReserveMacExecutionRequest) returns (MacExecutionSession);
+  rpc ReleaseMacExecution(ReleaseMacExecutionRequest) returns (google.protobuf.Empty);
   rpc List(AgentListRequest) returns (AgentList);
   rpc Get(AgentRequest) returns (Agent);
   rpc GetInTeam(TeamAgentRequest) returns (Agent);
@@ -123,12 +127,59 @@ message HistoricalCreationResult {
 }
 message PresentCreation { string assigned_agent_id = 1; string team_id = 2; }
 message CreateAgentRequest {
-  string request_id = 1; string provider_id = 2; string name = 3; string team_id = 4;
+  string request_id = 1; string name = 3; string team_id = 4;
+  oneof environment {
+    string provider_id = 2;
+    MacComputerProof mac = 9;
+  }
   string handle = 5; string profile_image_id = 6; string palette_key = 7;
   string authentication_id = 8;
 }
 message CreateAgentResult {
-  oneof outcome { Agent agent = 1; RemovedCreation removed = 2; }
+  oneof outcome { Agent agent = 1; RemovedCreation removed = 2; Agent preparing_workspace = 3; }
+}
+// Continuity proof is available only to the native host. It grants no session on its own.
+message MacComputerProof {
+  string continuity_proof = 1;
+  optional string expected_computer_id = 2;
+}
+message FinishMacWorkspaceRequest {
+  string agent_id = 1;
+  MacComputerProof mac = 2;
+  // Absent reports preparation failure. A ready witness is immutable.
+  optional bytes workspace_witness = 3;
+}
+message MacAssignmentRequest {
+  MacComputerProof mac = 1;
+  Page page = 2;
+}
+message MacAssignment {
+  string agent_id = 1;
+  string computer_id = 2;
+  bool workspace_ready = 3;
+  optional string execution_id = 4;
+}
+message MacAssignments {
+  repeated MacAssignment items = 1;
+  optional string next_after = 2;
+}
+message ReserveMacExecutionRequest {
+  string agent_id = 1;
+  MacComputerProof mac = 2;
+  bytes workspace_witness = 3;
+  string request_id = 4;
+  optional string expected_execution_id = 5;
+}
+message MacExecutionSession {
+  string session_id = 1;
+  string execution_id = 2;
+  string initial_key = 3;
+}
+message ReleaseMacExecutionRequest {
+  string agent_id = 1;
+  MacComputerProof mac = 2;
+  string execution_id = 3;
+  bool app_server_exited = 4;
 }
 message RemovedCreation { string assigned_agent_id = 1; }
 message Agent {

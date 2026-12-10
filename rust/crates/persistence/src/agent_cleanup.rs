@@ -132,6 +132,29 @@ macro_rules! delete_team_agents {
                 .get_result::<$crate::agent_cleanup::ScopedAgent>($connection).await)?;
             let Some(current) = current else { continue; };
             if current.desired_state == "DELETING" { continue; }
+            if current.kind == "LOCAL" {
+                // The account owns the Agent assignment, never the shared Mac's files or
+                // other slots. Revoke the exact execution before its Agent disappears.
+                let mac = diesel::OptionalExtension::optional(diesel::sql_query($dialect.query(
+                    "SELECT computer_id AS id FROM mac_agent_workspaces WHERE agent_id=?",
+                ))
+                .bind::<IdentitySql,_>(current.agent_id)
+                .get_result::<$crate::agent_cleanup::ProviderIdRow>($connection).await)?;
+                if mac.is_none() { return Err($crate::StoreError::InvalidTransition); }
+                let execution = diesel::OptionalExtension::optional(diesel::sql_query($dialect.query(
+                    "SELECT execution_id AS id FROM local_agent_executions WHERE agent_id=?",
+                ))
+                .bind::<IdentitySql,_>(current.agent_id)
+                .get_result::<$crate::agent_cleanup::ProviderIdRow>($connection).await)?;
+                if let Some(execution) = execution {
+                    $crate::computer_executions::revoke_execution!($connection, $dialect, &execution.id.to_dto(EntityKind::Execution), $now);
+                    diesel::sql_query($dialect.query("DELETE FROM local_agent_executions WHERE agent_id=? AND execution_id=?"))
+                        .bind::<IdentitySql,_>(current.agent_id).bind::<IdentitySql,_>(execution.id).execute($connection).await?;
+                }
+                diesel::sql_query($dialect.query("DELETE FROM agents WHERE id=? AND team_id=?"))
+                    .bind::<IdentitySql,_>(current.agent_id).bind::<IdentitySql,_>(team).execute($connection).await?;
+                continue;
+            }
             if current.kind != "CLOUD" { return Err($crate::StoreError::InvalidTransition); }
             let (request, payload) = $crate::agent_cleanup::deletion_identity(&team.to_dto(EntityKind::Team), &current.agent_id.to_dto(EntityKind::Agent), &current.current_request_id);
             let phase = $crate::agent_cleanup::deletion_phase(current.provider_kind.as_deref(), &current.current_phase, current.prepare_admitted_at.is_some());

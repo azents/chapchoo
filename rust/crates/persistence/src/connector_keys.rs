@@ -5,13 +5,14 @@ use crate::{
         authenticate_provider, key_matches, recover_key,
     },
     computer_executions::{current_source, revoke_execution},
-    computers::valid_id,
+    computers::{MacComputerProof, valid_id},
     directory::{
         ComponentRoute, ConnectionOwner, ConnectionPreparation, ControlRegistration,
         DirectoryPolicy, ResolvedRoute, control_query, database_now, live_control, matches_owner,
         validate_owner,
     },
     entity_id::{EntityId, EntityKind, IdentitySql},
+    models::authenticate,
     store::{Dialect, operation},
 };
 use chapchoo_crypto::{BearerSecret, SecretDigest, payload_fingerprint};
@@ -43,6 +44,15 @@ impl<'a> SessionAuthority<'a> {
             Self::Connection(source) => source.credential,
         }
     }
+}
+
+/// Admission of a ready Agent on an authenticated, assigned Mac.
+#[derive(Debug)]
+pub struct MacExecutionRequest<'a> {
+    pub mac: &'a MacComputerProof,
+    pub agent_id: &'a str,
+    pub expected_execution_id: Option<&'a str>,
+    pub workspace_witness: &'a [u8; 32],
 }
 
 pub struct ConnectorSessionDraft {
@@ -121,6 +131,29 @@ struct LocalExecution {
     execution_id: Option<EntityId>,
 }
 
+#[derive(diesel::QueryableByName)]
+struct AcceptedMacExecution {
+    #[diesel(sql_type=IdentitySql)]
+    execution_id: EntityId,
+    #[diesel(sql_type=Nullable<IdentitySql>)]
+    account_session_id: Option<EntityId>,
+    #[diesel(sql_type=Nullable<IdentitySql>)]
+    expected_execution_id: Option<EntityId>,
+}
+
+fn connector_refresh_time(
+    policy: ComponentKeyPolicy,
+    issued_at: i64,
+    expires_at: i64,
+) -> Result<i64, StoreError> {
+    let (_, proactive_after) = policy.times(issued_at)?;
+    if proactive_after < expires_at {
+        Ok(proactive_after)
+    } else {
+        Ok(issued_at.midpoint(expires_at))
+    }
+}
+
 enum ConnectorCheck<'a> {
     Connection,
     Mount {
@@ -179,12 +212,27 @@ struct SessionRow {
     desired_state: String,
     #[diesel(sql_type=Nullable<BigInt>)]
     retired_at: Option<i64>,
+    #[diesel(sql_type=Bool)]
+    mac_hosted: bool,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    mac_account_expires_at: Option<i64>,
 }
-const SESSION_QUERY: &str = "SELECT s.*,c.provider_id,current.execution_id AS current_execution_id,current.local_agent_id,c.desired_state,e.retired_at
+const SESSION_QUERY: &str = "SELECT s.*,c.provider_id,current.execution_id AS current_execution_id,current.local_agent_id,c.desired_state,e.retired_at,
+    mc.computer_id IS NOT NULL AS mac_hosted,auth.expires_at AS mac_account_expires_at
     FROM connector_sessions s
     JOIN computer_executions e ON e.id=s.execution_id AND e.computer_id=s.computer_id
     JOIN computers c ON c.id=e.computer_id
-    LEFT JOIN current_connector_executions current ON current.execution_id=e.id AND current.computer_id=c.id";
+    LEFT JOIN current_connector_executions current ON current.execution_id=e.id AND current.computer_id=c.id
+    LEFT JOIN mac_computer_bindings mc ON mc.computer_id=c.id
+    LEFT JOIN mac_execution_accounts ea ON ea.execution_id=e.id AND ea.agent_id=current.local_agent_id
+    LEFT JOIN auth_sessions auth ON auth.id=ea.account_session_id
+      AND auth.user_id=c.owner_user_id AND auth.revoked_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM agents a
+        JOIN teams t ON t.id=a.team_id AND t.deletion_requested_at IS NULL
+        JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id
+        WHERE a.id=current.local_agent_id AND a.owner_user_id=auth.user_id
+      )";
 
 impl SessionRow {
     fn route_scope(&self) -> ConnectorRouteScope {
@@ -194,14 +242,15 @@ impl SessionRow {
         }
     }
 
-    fn active(&self) -> bool {
-        self.revoked_at.is_none()
+    fn active(&self, now: i64) -> bool {
+        (!self.mac_hosted || self.mac_account_expires_at.is_some_and(|end| end > now))
+            && self.revoked_at.is_none()
             && self.retired_at.is_none()
             && self.desired_state != "DELETING"
             && self.current_execution_id == Some(self.execution_id)
     }
     fn operational(&self, digest: &SecretDigest, now: i64) -> Result<bool, StoreError> {
-        if !self.active()
+        if !self.active(now)
             || !self.expires_at.is_some_and(|expiry| expiry > now)
             || !self.issued_at.is_some_and(|issued| issued <= now)
         {
@@ -333,7 +382,7 @@ macro_rules! issue_bound_session {
             .await
             .optional()?
         {
-            if !existing.active() {
+            if !existing.active(now) {
                 return Err(StoreError::InvalidTransition);
             }
             if existing.initial_payload_hash != fingerprint {
@@ -915,6 +964,198 @@ impl Store {
         })
     }
 
+    pub async fn reserve_mac_execution(
+        &self,
+        actor: &SecretDigest,
+        request: &MacExecutionRequest<'_>,
+        draft: &ConnectorSessionDraft,
+        now: i64,
+    ) -> Result<ConnectorSessionResult, StoreError> {
+        if !valid_id(&draft.request_id) {
+            return Err(StoreError::InvalidInput);
+        }
+        let agent = EntityId::from_dto(EntityKind::Agent, request.agent_id)?;
+        let computer = EntityId::from_dto(
+            EntityKind::Computer,
+            request
+                .mac
+                .expected_computer_id
+                .as_deref()
+                .ok_or(StoreError::InvalidInput)?,
+        )?;
+        let expected = request
+            .expected_execution_id
+            .map(|id| EntityId::from_dto(EntityKind::Execution, id))
+            .transpose()?;
+        operation!(self, |connection, dialect| {
+            let user = authenticate!(connection, dialect, actor, now);
+            let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
+            let scope = crate::conversations::authority::owned_agent_user!(
+                connection, dialect, owner, agent
+            );
+            if scope.computer_id != computer || scope.desired_state == "DELETING" {
+                return Err(StoreError::NotFound);
+            }
+            let time = database_now!(connection, dialect);
+            let account = diesel::sql_query(dialect.query(
+                "SELECT id FROM auth_sessions WHERE user_id=? AND revoked_at IS NULL AND expires_at>?
+                 AND (current_hash=? OR (previous_hash=? AND previous_valid_until>?))",
+            ))
+            .bind::<IdentitySql,_>(owner)
+            .bind::<BigInt,_>(time)
+            .bind::<Binary,_>(actor.as_bytes().as_slice())
+            .bind::<Binary,_>(actor.as_bytes().as_slice())
+            .bind::<BigInt,_>(time)
+            .get_result::<IdRow>(connection).await.optional()?.ok_or(StoreError::Unauthenticated)?.id;
+            let current = diesel::sql_query(dialect.query(
+                "SELECT w.computer_id,l.execution_id FROM mac_agent_workspaces w
+                 JOIN mac_computer_bindings m ON m.computer_id=w.computer_id
+                 LEFT JOIN local_agent_executions l ON l.agent_id=w.agent_id
+                 WHERE w.agent_id=? AND w.computer_id=? AND w.state='READY' AND w.witness=?
+                 AND m.owner_user_id=? AND m.proof_digest=?",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(computer)
+            .bind::<Binary, _>(request.workspace_witness.as_slice())
+            .bind::<IdentitySql, _>(owner)
+            .bind::<Binary, _>(request.mac.continuity.as_bytes().as_slice())
+            .get_result::<LocalExecution>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+            let accepted = diesel::sql_query(dialect.query(
+                "SELECT execution_id,account_session_id,expected_execution_id
+                 FROM mac_execution_accounts WHERE agent_id=? AND request_id=?",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<Text, _>(&draft.request_id)
+            .get_result::<AcceptedMacExecution>(connection)
+            .await
+            .optional()?;
+            if let Some(accepted) = accepted {
+                if current.execution_id != Some(accepted.execution_id)
+                    || accepted.account_session_id != Some(account)
+                    || accepted.expected_execution_id != expected
+                {
+                    return Err(StoreError::Conflict);
+                }
+                return issue_bound_session!(
+                    self,
+                    connection,
+                    dialect,
+                    computer,
+                    accepted.execution_id,
+                    draft,
+                    time
+                );
+            }
+            if current.execution_id != expected {
+                return Err(StoreError::Conflict);
+            }
+            if let Some(previous) = current.execution_id {
+                revoke_execution!(
+                    connection,
+                    dialect,
+                    &previous.to_dto(EntityKind::Execution),
+                    time
+                );
+                diesel::sql_query(dialect.query(
+                    "DELETE FROM local_agent_executions WHERE agent_id=? AND execution_id=?",
+                ))
+                .bind::<IdentitySql, _>(agent)
+                .bind::<IdentitySql, _>(previous)
+                .execute(connection)
+                .await?;
+            }
+            let execution = EntityId::generate(time)?;
+            diesel::sql_query(dialect.query("INSERT INTO computer_executions(id,computer_id,initial_allocation,created_at) VALUES(?,?,FALSE,?)"))
+                .bind::<IdentitySql,_>(execution).bind::<IdentitySql,_>(computer).bind::<BigInt,_>(time)
+                .execute(connection).await?;
+            diesel::sql_query(dialect.query("INSERT INTO local_agent_executions(agent_id,computer_id,execution_id) VALUES(?,?,?)"))
+                .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(computer).bind::<IdentitySql,_>(execution)
+                .execute(connection).await?;
+            diesel::sql_query(dialect.query(
+                "INSERT INTO mac_execution_accounts(execution_id,agent_id,account_session_id,request_id,expected_execution_id) VALUES(?,?,?,?,?)",
+            ))
+            .bind::<IdentitySql, _>(execution)
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(account)
+            .bind::<Text, _>(&draft.request_id)
+            .bind::<Nullable<IdentitySql>, _>(expected)
+            .execute(connection)
+            .await?;
+            issue_bound_session!(
+                self,
+                connection,
+                dialect,
+                current.computer_id,
+                execution,
+                draft,
+                time
+            )
+        })
+    }
+
+    /// Release a single Agent's exact execution, optionally with confirmed App Server exit.
+    pub async fn release_mac_execution(
+        &self,
+        actor: &SecretDigest,
+        mac: &MacComputerProof,
+        agent_id: &str,
+        execution_id: &str,
+        app_server_exited: bool,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let execution = EntityId::from_dto(EntityKind::Execution, execution_id)?;
+        let computer = EntityId::from_dto(
+            EntityKind::Computer,
+            mac.expected_computer_id
+                .as_deref()
+                .ok_or(StoreError::InvalidInput)?,
+        )?;
+        operation!(self, |connection, dialect| {
+            let user = authenticate!(connection, dialect, actor, now);
+            let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
+            let scope = crate::conversations::authority::owned_agent_user!(
+                connection, dialect, owner, agent
+            );
+            if scope.computer_id != computer {
+                return Err(StoreError::NotFound);
+            }
+            diesel::sql_query(dialect.query(
+                "SELECT computer_id AS id FROM mac_computer_bindings
+                 WHERE computer_id=? AND owner_user_id=? AND proof_digest=?",
+            ))
+            .bind::<IdentitySql, _>(computer)
+            .bind::<IdentitySql, _>(owner)
+            .bind::<Binary, _>(mac.continuity.as_bytes().as_slice())
+            .get_result::<IdRow>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+            let removed = diesel::sql_query(dialect.query(
+                "DELETE FROM local_agent_executions WHERE agent_id=? AND computer_id=? AND execution_id=?",
+            ))
+            .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(computer)
+            .bind::<IdentitySql,_>(execution).execute(connection).await?;
+            if removed != 0 {
+                let time = database_now!(connection, dialect);
+                revoke_execution!(connection, dialect, execution_id, time);
+                if app_server_exited {
+                    diesel::sql_query(
+                        dialect.query("UPDATE computer_executions SET retired_at=? WHERE id=?"),
+                    )
+                    .bind::<BigInt, _>(time)
+                    .bind::<IdentitySql, _>(execution)
+                    .execute(connection)
+                    .await?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// Reserve the current execution and issue its initial session atomically.
     /// Standalone uses one durable Computer and a separate binding per Agent.
     pub async fn reserve_local_execution(
@@ -1093,7 +1334,7 @@ impl Store {
         if !valid_id(session_id) || !valid_id(&draft.request_id) {
             return Err(StoreError::InvalidInput);
         }
-        let (expires_at, proactive_after) = policy.times(now)?;
+        let (key_expiry, _) = policy.times(now)?;
         let fingerprint = payload_fingerprint(
             "connector-key-mutation",
             &[session_id.as_bytes(), kind.label().as_bytes()],
@@ -1102,9 +1343,14 @@ impl Store {
         let envelope = self.cipher.protect_latest(&context, &draft.token)?;
         operation!(self, |connection, dialect| {
             let current = lock_session!(connection, dialect, session_id, None);
-            if !current.active() {
+            if !current.active(now) {
                 return Err(StoreError::Unauthenticated);
             }
+            let expires_at = current
+                .mac_account_expires_at
+                .unwrap_or(key_expiry)
+                .min(key_expiry);
+            let proactive_after = connector_refresh_time(policy, now, expires_at)?;
             let may_rotate = match kind {
                 KeyMutation::Exchange => {
                     if !key_matches(Some(current.initial_hash.as_slice()), presented)? {
@@ -1139,10 +1385,7 @@ impl Store {
                     token,
                     issued_at: issued,
                     expires_at: expires,
-                    proactive_after: issued
-                        .checked_add(policy.proactive_after_ms)
-                        .ok_or(StoreError::Integrity)?
-                        .min(expires),
+                    proactive_after: connector_refresh_time(policy, issued, expires)?,
                 });
             }
             if !may_rotate {
@@ -1297,5 +1540,26 @@ impl Store {
             .await?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ComponentKeyPolicy, StoreError, connector_refresh_time};
+
+    #[test]
+    fn shortened_connector_credential_refreshes_before_expiry() -> Result<(), StoreError> {
+        let policy = ComponentKeyPolicy::default();
+        let issued = 100_000;
+        assert_eq!(
+            connector_refresh_time(policy, issued, issued + policy.validity_ms)?,
+            issued + policy.proactive_after_ms
+        );
+        assert_eq!(
+            connector_refresh_time(policy, issued, issued + 2_000)?,
+            issued + 1_000
+        );
+        assert_eq!(connector_refresh_time(policy, issued, issued + 1)?, issued);
+        Ok(())
     }
 }

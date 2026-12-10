@@ -85,6 +85,9 @@ pub use chapchoo_persistence::{
     StartDeviceAuthentication, TeamPatch, TeamSummary, UpdateAgentProfile, UserSummary,
 };
 pub use chapchoo_persistence::{
+    AgentEnvironment, CreateServerAgent, MacComputerProof, MacExecutionRequest,
+};
+pub use chapchoo_persistence::{
     AgentIntegrationAction, AgentIntegrationChange, AgentIntegrationReceipt, AgentMcpPage,
     McpAuthEdit, McpBearer, McpEndpoint, McpSettingsDraft,
 };

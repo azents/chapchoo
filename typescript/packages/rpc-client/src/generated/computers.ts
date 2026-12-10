@@ -282,9 +282,10 @@ export interface PresentCreation {
 
 export interface CreateAgentRequest {
   requestId: string;
-  providerId: string;
   name: string;
   teamId: string;
+  providerId?: string | undefined;
+  mac?: MacComputerProof | undefined;
   handle: string;
   profileImageId: string;
   paletteKey: string;
@@ -294,6 +295,60 @@ export interface CreateAgentRequest {
 export interface CreateAgentResult {
   agent?: Agent | undefined;
   removed?: RemovedCreation | undefined;
+  preparingWorkspace?: Agent | undefined;
+}
+
+/** Continuity proof is available only to the native host. It grants no session on its own. */
+export interface MacComputerProof {
+  continuityProof: string;
+  expectedComputerId?: string | undefined;
+}
+
+export interface FinishMacWorkspaceRequest {
+  agentId: string;
+  mac:
+    | MacComputerProof
+    | undefined;
+  /** Absent reports preparation failure. A ready witness is immutable. */
+  workspaceWitness?: Buffer | undefined;
+}
+
+export interface MacAssignmentRequest {
+  mac: MacComputerProof | undefined;
+  page: Page | undefined;
+}
+
+export interface MacAssignment {
+  agentId: string;
+  computerId: string;
+  workspaceReady: boolean;
+  executionId?: string | undefined;
+}
+
+export interface MacAssignments {
+  items: MacAssignment[];
+  nextAfter?: string | undefined;
+}
+
+export interface ReserveMacExecutionRequest {
+  agentId: string;
+  mac: MacComputerProof | undefined;
+  workspaceWitness: Buffer;
+  requestId: string;
+  expectedExecutionId?: string | undefined;
+}
+
+export interface MacExecutionSession {
+  sessionId: string;
+  executionId: string;
+  initialKey: string;
+}
+
+export interface ReleaseMacExecutionRequest {
+  agentId: string;
+  mac: MacComputerProof | undefined;
+  executionId: string;
+  appServerExited: boolean;
 }
 
 export interface RemovedCreation {
@@ -2458,9 +2513,10 @@ export const PresentCreation: MessageFns<PresentCreation> = {
 function createBaseCreateAgentRequest(): CreateAgentRequest {
   return {
     requestId: "",
-    providerId: "",
     name: "",
     teamId: "",
+    providerId: undefined,
+    mac: undefined,
     handle: "",
     profileImageId: "",
     paletteKey: "",
@@ -2473,14 +2529,17 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
     if (message.requestId !== "") {
       writer.uint32(10).string(message.requestId);
     }
-    if (message.providerId !== "") {
-      writer.uint32(18).string(message.providerId);
-    }
     if (message.name !== "") {
       writer.uint32(26).string(message.name);
     }
     if (message.teamId !== "") {
       writer.uint32(34).string(message.teamId);
+    }
+    if (message.providerId !== undefined) {
+      writer.uint32(18).string(message.providerId);
+    }
+    if (message.mac !== undefined) {
+      MacComputerProof.encode(message.mac, writer.uint32(74).fork()).join();
     }
     if (message.handle !== "") {
       writer.uint32(42).string(message.handle);
@@ -2518,14 +2577,6 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
             message.requestId = reader.string();
             continue;
           }
-          case 2: {
-            if (tag !== 18) {
-              break;
-            }
-
-            message.providerId = reader.string();
-            continue;
-          }
           case 3: {
             if (tag !== 26) {
               break;
@@ -2540,6 +2591,22 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
             }
 
             message.teamId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.providerId = reader.string();
+            continue;
+          }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.mac = MacComputerProof.decode(reader, reader.uint32());
             continue;
           }
           case 5: {
@@ -2592,9 +2659,12 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
   fromPartial<I extends Exact<DeepPartial<CreateAgentRequest>, I>>(object: I): CreateAgentRequest {
     const message = createBaseCreateAgentRequest();
     message.requestId = object.requestId ?? "";
-    message.providerId = object.providerId ?? "";
     message.name = object.name ?? "";
     message.teamId = object.teamId ?? "";
+    message.providerId = object.providerId ?? undefined;
+    message.mac = (object.mac !== undefined && object.mac !== null)
+      ? MacComputerProof.fromPartial(object.mac)
+      : undefined;
     message.handle = object.handle ?? "";
     message.profileImageId = object.profileImageId ?? "";
     message.paletteKey = object.paletteKey ?? "";
@@ -2604,7 +2674,7 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
 };
 
 function createBaseCreateAgentResult(): CreateAgentResult {
-  return { agent: undefined, removed: undefined };
+  return { agent: undefined, removed: undefined, preparingWorkspace: undefined };
 }
 
 export const CreateAgentResult: MessageFns<CreateAgentResult> = {
@@ -2614,6 +2684,9 @@ export const CreateAgentResult: MessageFns<CreateAgentResult> = {
     }
     if (message.removed !== undefined) {
       RemovedCreation.encode(message.removed, writer.uint32(18).fork()).join();
+    }
+    if (message.preparingWorkspace !== undefined) {
+      Agent.encode(message.preparingWorkspace, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -2647,6 +2720,14 @@ export const CreateAgentResult: MessageFns<CreateAgentResult> = {
             message.removed = RemovedCreation.decode(reader, reader.uint32());
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.preparingWorkspace = Agent.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2668,6 +2749,667 @@ export const CreateAgentResult: MessageFns<CreateAgentResult> = {
     message.removed = (object.removed !== undefined && object.removed !== null)
       ? RemovedCreation.fromPartial(object.removed)
       : undefined;
+    message.preparingWorkspace = (object.preparingWorkspace !== undefined && object.preparingWorkspace !== null)
+      ? Agent.fromPartial(object.preparingWorkspace)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseMacComputerProof(): MacComputerProof {
+  return { continuityProof: "", expectedComputerId: undefined };
+}
+
+export const MacComputerProof: MessageFns<MacComputerProof> = {
+  encode(message: MacComputerProof, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.continuityProof !== "") {
+      writer.uint32(10).string(message.continuityProof);
+    }
+    if (message.expectedComputerId !== undefined) {
+      writer.uint32(18).string(message.expectedComputerId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MacComputerProof {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMacComputerProof();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.continuityProof = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.expectedComputerId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MacComputerProof>, I>>(base?: I): MacComputerProof {
+    return MacComputerProof.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MacComputerProof>, I>>(object: I): MacComputerProof {
+    const message = createBaseMacComputerProof();
+    message.continuityProof = object.continuityProof ?? "";
+    message.expectedComputerId = object.expectedComputerId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseFinishMacWorkspaceRequest(): FinishMacWorkspaceRequest {
+  return { agentId: "", mac: undefined, workspaceWitness: undefined };
+}
+
+export const FinishMacWorkspaceRequest: MessageFns<FinishMacWorkspaceRequest> = {
+  encode(message: FinishMacWorkspaceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.mac !== undefined) {
+      MacComputerProof.encode(message.mac, writer.uint32(18).fork()).join();
+    }
+    if (message.workspaceWitness !== undefined) {
+      writer.uint32(26).bytes(message.workspaceWitness);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): FinishMacWorkspaceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseFinishMacWorkspaceRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.mac = MacComputerProof.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.workspaceWitness = Buffer.from(reader.bytes());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<FinishMacWorkspaceRequest>, I>>(base?: I): FinishMacWorkspaceRequest {
+    return FinishMacWorkspaceRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<FinishMacWorkspaceRequest>, I>>(object: I): FinishMacWorkspaceRequest {
+    const message = createBaseFinishMacWorkspaceRequest();
+    message.agentId = object.agentId ?? "";
+    message.mac = (object.mac !== undefined && object.mac !== null)
+      ? MacComputerProof.fromPartial(object.mac)
+      : undefined;
+    message.workspaceWitness = object.workspaceWitness ?? undefined;
+    return message;
+  },
+};
+
+function createBaseMacAssignmentRequest(): MacAssignmentRequest {
+  return { mac: undefined, page: undefined };
+}
+
+export const MacAssignmentRequest: MessageFns<MacAssignmentRequest> = {
+  encode(message: MacAssignmentRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.mac !== undefined) {
+      MacComputerProof.encode(message.mac, writer.uint32(10).fork()).join();
+    }
+    if (message.page !== undefined) {
+      Page.encode(message.page, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MacAssignmentRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMacAssignmentRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.mac = MacComputerProof.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.page = Page.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MacAssignmentRequest>, I>>(base?: I): MacAssignmentRequest {
+    return MacAssignmentRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MacAssignmentRequest>, I>>(object: I): MacAssignmentRequest {
+    const message = createBaseMacAssignmentRequest();
+    message.mac = (object.mac !== undefined && object.mac !== null)
+      ? MacComputerProof.fromPartial(object.mac)
+      : undefined;
+    message.page = (object.page !== undefined && object.page !== null) ? Page.fromPartial(object.page) : undefined;
+    return message;
+  },
+};
+
+function createBaseMacAssignment(): MacAssignment {
+  return { agentId: "", computerId: "", workspaceReady: false, executionId: undefined };
+}
+
+export const MacAssignment: MessageFns<MacAssignment> = {
+  encode(message: MacAssignment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.computerId !== "") {
+      writer.uint32(18).string(message.computerId);
+    }
+    if (message.workspaceReady !== false) {
+      writer.uint32(24).bool(message.workspaceReady);
+    }
+    if (message.executionId !== undefined) {
+      writer.uint32(34).string(message.executionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MacAssignment {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMacAssignment();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.computerId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.workspaceReady = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MacAssignment>, I>>(base?: I): MacAssignment {
+    return MacAssignment.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MacAssignment>, I>>(object: I): MacAssignment {
+    const message = createBaseMacAssignment();
+    message.agentId = object.agentId ?? "";
+    message.computerId = object.computerId ?? "";
+    message.workspaceReady = object.workspaceReady ?? false;
+    message.executionId = object.executionId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseMacAssignments(): MacAssignments {
+  return { items: [], nextAfter: undefined };
+}
+
+export const MacAssignments: MessageFns<MacAssignments> = {
+  encode(message: MacAssignments, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.items) {
+      MacAssignment.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextAfter !== undefined) {
+      writer.uint32(18).string(message.nextAfter);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MacAssignments {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMacAssignments();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.items.push(MacAssignment.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextAfter = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MacAssignments>, I>>(base?: I): MacAssignments {
+    return MacAssignments.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MacAssignments>, I>>(object: I): MacAssignments {
+    const message = createBaseMacAssignments();
+    message.items = object.items?.map((e) => MacAssignment.fromPartial(e)) || [];
+    message.nextAfter = object.nextAfter ?? undefined;
+    return message;
+  },
+};
+
+function createBaseReserveMacExecutionRequest(): ReserveMacExecutionRequest {
+  return {
+    agentId: "",
+    mac: undefined,
+    workspaceWitness: Buffer.alloc(0),
+    requestId: "",
+    expectedExecutionId: undefined,
+  };
+}
+
+export const ReserveMacExecutionRequest: MessageFns<ReserveMacExecutionRequest> = {
+  encode(message: ReserveMacExecutionRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.mac !== undefined) {
+      MacComputerProof.encode(message.mac, writer.uint32(18).fork()).join();
+    }
+    if (message.workspaceWitness.length !== 0) {
+      writer.uint32(26).bytes(message.workspaceWitness);
+    }
+    if (message.requestId !== "") {
+      writer.uint32(34).string(message.requestId);
+    }
+    if (message.expectedExecutionId !== undefined) {
+      writer.uint32(42).string(message.expectedExecutionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReserveMacExecutionRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReserveMacExecutionRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.mac = MacComputerProof.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.workspaceWitness = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.expectedExecutionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReserveMacExecutionRequest>, I>>(base?: I): ReserveMacExecutionRequest {
+    return ReserveMacExecutionRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReserveMacExecutionRequest>, I>>(object: I): ReserveMacExecutionRequest {
+    const message = createBaseReserveMacExecutionRequest();
+    message.agentId = object.agentId ?? "";
+    message.mac = (object.mac !== undefined && object.mac !== null)
+      ? MacComputerProof.fromPartial(object.mac)
+      : undefined;
+    message.workspaceWitness = object.workspaceWitness ?? Buffer.alloc(0);
+    message.requestId = object.requestId ?? "";
+    message.expectedExecutionId = object.expectedExecutionId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseMacExecutionSession(): MacExecutionSession {
+  return { sessionId: "", executionId: "", initialKey: "" };
+}
+
+export const MacExecutionSession: MessageFns<MacExecutionSession> = {
+  encode(message: MacExecutionSession, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sessionId !== "") {
+      writer.uint32(10).string(message.sessionId);
+    }
+    if (message.executionId !== "") {
+      writer.uint32(18).string(message.executionId);
+    }
+    if (message.initialKey !== "") {
+      writer.uint32(26).string(message.initialKey);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MacExecutionSession {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMacExecutionSession();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.sessionId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.initialKey = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MacExecutionSession>, I>>(base?: I): MacExecutionSession {
+    return MacExecutionSession.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MacExecutionSession>, I>>(object: I): MacExecutionSession {
+    const message = createBaseMacExecutionSession();
+    message.sessionId = object.sessionId ?? "";
+    message.executionId = object.executionId ?? "";
+    message.initialKey = object.initialKey ?? "";
+    return message;
+  },
+};
+
+function createBaseReleaseMacExecutionRequest(): ReleaseMacExecutionRequest {
+  return { agentId: "", mac: undefined, executionId: "", appServerExited: false };
+}
+
+export const ReleaseMacExecutionRequest: MessageFns<ReleaseMacExecutionRequest> = {
+  encode(message: ReleaseMacExecutionRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.mac !== undefined) {
+      MacComputerProof.encode(message.mac, writer.uint32(18).fork()).join();
+    }
+    if (message.executionId !== "") {
+      writer.uint32(26).string(message.executionId);
+    }
+    if (message.appServerExited !== false) {
+      writer.uint32(32).bool(message.appServerExited);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReleaseMacExecutionRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseReleaseMacExecutionRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.mac = MacComputerProof.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.appServerExited = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ReleaseMacExecutionRequest>, I>>(base?: I): ReleaseMacExecutionRequest {
+    return ReleaseMacExecutionRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReleaseMacExecutionRequest>, I>>(object: I): ReleaseMacExecutionRequest {
+    const message = createBaseReleaseMacExecutionRequest();
+    message.agentId = object.agentId ?? "";
+    message.mac = (object.mac !== undefined && object.mac !== null)
+      ? MacComputerProof.fromPartial(object.mac)
+      : undefined;
+    message.executionId = object.executionId ?? "";
+    message.appServerExited = object.appServerExited ?? false;
     return message;
   },
 };
@@ -4736,6 +5478,45 @@ export const AgentsService = {
     responseSerialize: (value: CreateAgentResult): Buffer => Buffer.from(CreateAgentResult.encode(value).finish()),
     responseDeserialize: (value: Buffer): CreateAgentResult => CreateAgentResult.decode(value),
   },
+  finishMacWorkspace: {
+    path: "/chapchoo.computers.Agents/FinishMacWorkspace" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: FinishMacWorkspaceRequest): Buffer =>
+      Buffer.from(FinishMacWorkspaceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): FinishMacWorkspaceRequest => FinishMacWorkspaceRequest.decode(value),
+    responseSerialize: (value: Agent): Buffer => Buffer.from(Agent.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Agent => Agent.decode(value),
+  },
+  listMacAssignments: {
+    path: "/chapchoo.computers.Agents/ListMacAssignments" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: MacAssignmentRequest): Buffer => Buffer.from(MacAssignmentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): MacAssignmentRequest => MacAssignmentRequest.decode(value),
+    responseSerialize: (value: MacAssignments): Buffer => Buffer.from(MacAssignments.encode(value).finish()),
+    responseDeserialize: (value: Buffer): MacAssignments => MacAssignments.decode(value),
+  },
+  reserveMacExecution: {
+    path: "/chapchoo.computers.Agents/ReserveMacExecution" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ReserveMacExecutionRequest): Buffer =>
+      Buffer.from(ReserveMacExecutionRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ReserveMacExecutionRequest => ReserveMacExecutionRequest.decode(value),
+    responseSerialize: (value: MacExecutionSession): Buffer => Buffer.from(MacExecutionSession.encode(value).finish()),
+    responseDeserialize: (value: Buffer): MacExecutionSession => MacExecutionSession.decode(value),
+  },
+  releaseMacExecution: {
+    path: "/chapchoo.computers.Agents/ReleaseMacExecution" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ReleaseMacExecutionRequest): Buffer =>
+      Buffer.from(ReleaseMacExecutionRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ReleaseMacExecutionRequest => ReleaseMacExecutionRequest.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
   list: {
     path: "/chapchoo.computers.Agents/List" as const,
     requestStream: false as const,
@@ -4862,6 +5643,10 @@ export interface AgentsServer extends UntypedServiceImplementation {
   listProfileImages: handleUnaryCall<Page, AgentProfileImages>;
   checkHandle: handleUnaryCall<AgentHandleRequest, HandleAvailability>;
   create: handleUnaryCall<CreateAgentRequest, CreateAgentResult>;
+  finishMacWorkspace: handleUnaryCall<FinishMacWorkspaceRequest, Agent>;
+  listMacAssignments: handleUnaryCall<MacAssignmentRequest, MacAssignments>;
+  reserveMacExecution: handleUnaryCall<ReserveMacExecutionRequest, MacExecutionSession>;
+  releaseMacExecution: handleUnaryCall<ReleaseMacExecutionRequest, Empty>;
   list: handleUnaryCall<AgentListRequest, AgentList>;
   get: handleUnaryCall<AgentRequest, Agent>;
   getInTeam: handleUnaryCall<TeamAgentRequest, Agent>;
@@ -4921,6 +5706,66 @@ export interface AgentsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: CreateAgentResult) => void,
+  ): ClientUnaryCall;
+  finishMacWorkspace(
+    request: FinishMacWorkspaceRequest,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  finishMacWorkspace(
+    request: FinishMacWorkspaceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  finishMacWorkspace(
+    request: FinishMacWorkspaceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  listMacAssignments(
+    request: MacAssignmentRequest,
+    callback: (error: ServiceError | null, response: MacAssignments) => void,
+  ): ClientUnaryCall;
+  listMacAssignments(
+    request: MacAssignmentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: MacAssignments) => void,
+  ): ClientUnaryCall;
+  listMacAssignments(
+    request: MacAssignmentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: MacAssignments) => void,
+  ): ClientUnaryCall;
+  reserveMacExecution(
+    request: ReserveMacExecutionRequest,
+    callback: (error: ServiceError | null, response: MacExecutionSession) => void,
+  ): ClientUnaryCall;
+  reserveMacExecution(
+    request: ReserveMacExecutionRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: MacExecutionSession) => void,
+  ): ClientUnaryCall;
+  reserveMacExecution(
+    request: ReserveMacExecutionRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: MacExecutionSession) => void,
+  ): ClientUnaryCall;
+  releaseMacExecution(
+    request: ReleaseMacExecutionRequest,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  releaseMacExecution(
+    request: ReleaseMacExecutionRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  releaseMacExecution(
+    request: ReleaseMacExecutionRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
   ): ClientUnaryCall;
   list(request: AgentListRequest, callback: (error: ServiceError | null, response: AgentList) => void): ClientUnaryCall;
   list(
