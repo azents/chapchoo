@@ -102,8 +102,8 @@ async fn finish_requests(tasks: &mut JoinSet<Result<(), TestError>>) -> Result<(
 }
 fn labels() -> HashMap<String, String> {
     HashMap::from([
-        ("chapchoo.io/provider".into(), "provider".into()),
-        ("chapchoo.io/computer".into(), "computer".into()),
+        ("com.chapchoo.provider".into(), "provider".into()),
+        ("com.chapchoo.computer".into(), "computer".into()),
     ])
 }
 fn volume() -> Volume {

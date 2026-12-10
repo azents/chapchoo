@@ -25,7 +25,7 @@ export function storageReentry(kubeconfig, namespace, computerId) {
     const response = JSON.parse(await kubectl(["get", "pods", "-o", "json"]));
     const candidates = response.items.filter(
       (item) =>
-        item.metadata?.annotations?.["chapchoo.io/computer"] === computerId &&
+        item.metadata?.annotations?.["chapchoo.com/computer"] === computerId &&
         !item.metadata?.deletionTimestamp &&
         item.status?.phase === "Running",
     );

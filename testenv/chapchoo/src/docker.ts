@@ -79,7 +79,7 @@ export class DockerFixture {
     return { "chapchoo.test/run": this.run };
   }
   private get productLabels(): string[] {
-    return [`chapchoo.io/provider=${this.providerId}`];
+    return [`com.chapchoo.provider=${this.providerId}`];
   }
   /** Bind the identity returned by registration before observing new allocations. */
   bindProvider(providerId: string): void {
@@ -254,7 +254,7 @@ export class DockerFixture {
     if (
       saved.Driver !== "local" ||
       saved.Scope !== "local" ||
-      !labelsMatch(saved.Labels, { "chapchoo.io/provider": this.providerId })
+      !labelsMatch(saved.Labels, { "com.chapchoo.provider": this.providerId })
     ) {
       throw new Error("Original volume ownership is unverified");
     }
@@ -287,7 +287,7 @@ export class DockerFixture {
       mount.Target !== "/workspace" ||
       inspected.Mounts.length !== 1 ||
       !labelsMatch(inspected.Config.Labels, {
-        "chapchoo.io/provider": this.providerId,
+        "com.chapchoo.provider": this.providerId,
       }) ||
       saved.Driver !== "local" ||
       saved.Scope !== "local"
@@ -313,7 +313,7 @@ export class DockerFixture {
     );
     if (
       !labelsMatch(inspected.Config.Labels, {
-        "chapchoo.io/provider": this.providerId,
+        "com.chapchoo.provider": this.providerId,
       }) ||
       inspected.Id !== target.container ||
       inspected.Mounts[0]?.Name !== target.volume
@@ -510,7 +510,7 @@ export class DockerFixture {
       if (
         observed.Id !== container.Id ||
         !labelsMatch(observed.Config.Labels, {
-          "chapchoo.io/provider": this.providerId,
+          "com.chapchoo.provider": this.providerId,
         })
       ) {
         throw new Error("Cleanup diagnostic resource identity changed");

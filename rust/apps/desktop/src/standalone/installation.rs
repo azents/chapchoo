@@ -13,7 +13,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-const KEYCHAIN_SERVICE: &str = "io.chapchoo.desktop";
+const KEYCHAIN_SERVICE: &str = "com.chapchoo.desktop";
 const KEYCHAIN_ACCOUNT: &str = "installation-root";
 
 #[derive(Clone)]

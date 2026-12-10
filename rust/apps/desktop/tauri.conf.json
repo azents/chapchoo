@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Chapchoo",
-  "identifier": "io.chapchoo.desktop",
+  "identifier": "com.chapchoo.desktop",
   "build": {
     "beforeDevCommand": "pnpm exec turbo run dev --filter=@chapchoo/desktop",
     "devUrl": "http://127.0.0.1:1420",

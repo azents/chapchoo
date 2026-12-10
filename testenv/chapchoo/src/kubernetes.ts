@@ -204,8 +204,8 @@ export class SyntheticKubernetes {
         const bootstrap = [...this.objects.values()].find(
           (item) =>
             item.kind === "Secret" &&
-            item.metadata.annotations["chapchoo.io/execution"] ===
-              created.metadata.annotations["chapchoo.io/execution"],
+            item.metadata.annotations["chapchoo.com/execution"] ===
+              created.metadata.annotations["chapchoo.com/execution"],
         );
         if (!bootstrap?.data)
           throw new Error("Synthetic Pod bootstrap missing");
@@ -220,7 +220,7 @@ export class SyntheticKubernetes {
             decode("session-id"),
             decode("initial-key"),
             decode("control-endpoint"),
-            created.metadata.annotations["chapchoo.io/computer"] ?? "",
+            created.metadata.annotations["chapchoo.com/computer"] ?? "",
           ),
         );
         created.status = { phase: "Running" };

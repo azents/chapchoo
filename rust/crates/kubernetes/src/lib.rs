@@ -20,9 +20,9 @@ use std::{collections::BTreeMap, fmt};
 
 pub mod authentication;
 
-const PROVIDER: &str = "chapchoo.io/provider";
-const COMPUTER: &str = "chapchoo.io/computer";
-const EXECUTION: &str = "chapchoo.io/execution";
+const PROVIDER: &str = "chapchoo.com/provider";
+const COMPUTER: &str = "chapchoo.com/computer";
+const EXECUTION: &str = "chapchoo.com/execution";
 const POD_UID: &str = "CHAPCHOO_CONNECTOR_POD_UID";
 
 fn pod_uid_source() -> EnvVarSource {

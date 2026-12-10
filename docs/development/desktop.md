@@ -58,6 +58,14 @@ or newer. The [on-demand workflow](../../.github/workflows/build-desktop.yaml) v
 uploads the Apple Silicon archive on macOS 26. CI uses ad hoc signing. Public
 distribution will require Developer ID signing and notarization.
 
+The bundle identifier is `com.chapchoo.desktop`. The app uses it for its
+macOS app data and cache directories and uses the same namespace for its
+Keychain services. Builds from the previous namespace leave their files and
+Keychain items in place. A fresh launch under the new identifier starts a
+separate Standalone installation. Existing local Agents, connected account
+sessions and Mac execution-host registrations require a coordinated migration
+before replacing a machine's previous app.
+
 The desktop icons are Tauri exports from the shared
 [default identity](../../typescript/packages/ui/assets/icons/01-retriever/icon-1024.png).
 When updating the source, run `tauri icon` through the desktop package with the

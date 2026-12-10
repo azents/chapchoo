@@ -89,6 +89,23 @@ not its completion gate. It never installs or launches Docker Desktop. A future
 claim of a tested Desktop or remote SSH/TCP/TLS combination still needs explicit
 real-target evidence; Linux socket results do not imply those results.
 
+## Ownership metadata
+
+Kubernetes uses `chapchoo.com/provider`, `chapchoo.com/computer`, and
+`chapchoo.com/execution` annotations. Docker uses the corresponding
+`com.chapchoo.provider`, `com.chapchoo.computer`, and
+`com.chapchoo.execution` labels. Existing Providers are expected to find the
+exact keys and values associated with the recorded resources.
+
+A namespace cutover on an existing installation requires an inventory of
+managed resources and their recorded identities before a rollout. Kubernetes
+annotations can be updated in place while preserving resource UIDs and volume
+bindings. Docker volume and container labels are immutable, so an existing
+Docker installation requires a data-preserving migration of both the native
+resources and their persisted identities before changing the Provider. Keep the
+previous Provider build in use until its existing resources have a verified
+cutover. Fresh installations create resources with the current keys.
+
 ## Docker integration checks
 
 The browser-free Docker integration job requires a disposable authorized Engine,
