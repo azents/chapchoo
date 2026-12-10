@@ -310,6 +310,75 @@ async fn reopening_releases_an_unfinished_connector_binding() -> TestResult {
     outcome
 }
 
+async fn fixture_text_draft(
+    host: &Host,
+    agent_id: &str,
+    request_id: String,
+    instruction: String,
+) -> TestResult<chapchoo_persistence::AcceptConversationInput> {
+    use chapchoo_domain::{ConversationTarget, ConversationText};
+
+    let current = host
+        .store
+        .current_conversation(&host.owner, agent_id, now()?)
+        .await?;
+    let target = current
+        .as_ref()
+        .and_then(|value| value.source.snapshot())
+        .map_or(ConversationTarget::NotStarted, |snapshot| {
+            ConversationTarget::Snapshot(snapshot.clone())
+        });
+    Ok(chapchoo_persistence::AcceptConversationInput {
+        agent_id: agent_id.into(),
+        conversation_id: current.map(|value| value.id),
+        request_id,
+        target,
+        text: ConversationText::parse(instruction)?,
+    })
+}
+
+async fn configure_fixture_approval(host: &Host, agent: &AgentSummary) -> TestResult<()> {
+    use super::super::chat;
+    use chapchoo_domain::{ConversationModelTuning, ConversationPermissionMode};
+
+    chat::chat_prepare(host, agent.id.clone()).await?;
+    let model = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(model) = host
+                .conversation
+                .model(&host.owner, &agent.id, now()?)
+                .await?
+                && model
+                    .permission_modes
+                    .contains(&ConversationPermissionMode::AskForApproval)
+            {
+                break Ok::<_, DesktopError>(model);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .map_err(|_| format!("{} did not advertise the approval capability", agent.handle))??;
+    host.conversation
+        .save_model(
+            &host.owner,
+            &agent.id,
+            &chapchoo_persistence::ConversationModelSave {
+                target: model.target,
+                request_id: format!("approval-mode-{}", agent.handle),
+                expected_request_id: model.saved_request_id,
+                model_id: None,
+                tuning: ConversationModelTuning {
+                    permission_mode: Some(ConversationPermissionMode::AskForApproval),
+                    ..Default::default()
+                },
+            },
+            now()?,
+        )
+        .await?;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a compatible Codex and a disposable Responses fixture on loopback"]
 async fn real_codex_replies_through_separate_desktop_connectors() -> TestResult {
@@ -379,49 +448,9 @@ requires_openai_auth = true
         }
         if approvals {
             tokio::try_join!(
-                chat::chat_prepare(&host, first.id.clone()),
-                chat::chat_prepare(&host, second.id.clone())
+                configure_fixture_approval(&host, &first),
+                configure_fixture_approval(&host, &second),
             )?;
-            if let Some(agent) = &stop_agent {
-                chat::chat_prepare(&host, agent.id.clone()).await?;
-            }
-            for agent in [&first, &second].into_iter().chain(stop_agent.iter()) {
-                let model = tokio::time::timeout(Duration::from_secs(60), async {
-                    loop {
-                        if let Some(model) = host
-                            .conversation
-                            .model(&host.owner, &agent.id, now()?)
-                            .await?
-                            && model.permission_modes.contains(
-                                &chapchoo_domain::ConversationPermissionMode::AskForApproval,
-                            )
-                        {
-                            break Ok::<_, DesktopError>(model);
-                        }
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
-                })
-                .await??;
-                host.conversation
-                    .save_model(
-                        &host.owner,
-                        &agent.id,
-                        &chapchoo_persistence::ConversationModelSave {
-                            target: model.target,
-                            request_id: format!("approval-mode-{}", agent.handle),
-                            expected_request_id: model.saved_request_id,
-                            model_id: None,
-                            tuning: chapchoo_domain::ConversationModelTuning {
-                                permission_mode: Some(
-                                    chapchoo_domain::ConversationPermissionMode::AskForApproval,
-                                ),
-                                ..Default::default()
-                            },
-                        },
-                        now()?,
-                    )
-                    .await?;
-            }
         }
         let send = |agent: &AgentSummary| {
             let agent_id = agent.id.clone();
@@ -433,23 +462,7 @@ requires_openai_auth = true
                 if attach {
                     return accept_fixture_upload(host, agent_id, request_id, instruction).await;
                 }
-                let current = host
-                    .store
-                    .current_conversation(&host.owner, &agent_id, now()?)
-                    .await?;
-                let target = current
-                    .as_ref()
-                    .and_then(|value| value.source.snapshot())
-                    .map_or(ConversationTarget::NotStarted, |snapshot| {
-                        ConversationTarget::Snapshot(snapshot.clone())
-                    });
-                let draft = AcceptConversationInput {
-                    agent_id,
-                    conversation_id: current.map(|value| value.id),
-                    request_id,
-                    target,
-                    text: ConversationText::parse(instruction)?,
-                };
+                let draft = fixture_text_draft(host, &agent_id, request_id, instruction).await?;
                 if approvals {
                     return Ok(host
                         .input
@@ -464,21 +477,13 @@ requires_openai_auth = true
                 Ok::<_, chapchoo::AppError>((&accepted).into())
             }
         };
-        let stop = async {
-            let Some(agent) = stop_agent.as_ref() else {
-                return Ok(None);
-            };
-            host.ensure_execution(&agent.id).await?;
-            Ok::<_, chapchoo::AppError>(Some(send(agent).await?))
-        };
-        let (first_acceptance, second_acceptance, stop_input) =
-            tokio::try_join!(send(&first), send(&second), stop)?;
+        let (first_acceptance, second_acceptance) = tokio::try_join!(send(&first), send(&second))?;
         Ok::<_, chapchoo::AppError>((
             first,
             second,
             first_acceptance,
             second_acceptance,
-            stop_agent.zip(stop_input),
+            stop_agent,
         ))
     }
     .await;
@@ -498,7 +503,7 @@ requires_openai_auth = true
     };
     let agents_to_retire = [&first, &second]
         .into_iter()
-        .chain(stop_fixture.as_ref().map(|(agent, _)| agent))
+        .chain(stop_fixture.iter())
         .map(|agent| agent.id.clone())
         .collect::<Vec<_>>();
     let result = async {
@@ -564,7 +569,7 @@ requires_openai_auth = true
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
                 })
-                .await??;
+                .await.map_err(|_| "First Agent did not expose its requested approval")??;
                 let question = host
                     .conversation
                     .permission_question(
@@ -733,7 +738,15 @@ requires_openai_auth = true
                 Err(chapchoo_persistence::StoreError::Conflict)
             ));
         }
-        if let Some((agent, input)) = stop_fixture {
+        if let Some(agent) = stop_fixture {
+            // Start the Stop case here so the exact work under test cannot
+            // age out while the independent approval scenarios are running.
+            configure_fixture_approval(&host, &agent).await?;
+            let draft = fixture_text_draft(
+                &host, &agent.id, "send-stop-fixture".into(),
+                "Use the send tool to reply to stop-fixture.".into(),
+            ).await?;
+            let input = host.input.accept_local(host.owner.clone(), draft, AcceptanceTime::System).await?;
             let (target, work) = tokio::time::timeout(Duration::from_secs(75), async {
                 loop {
                     let view = serde_json::to_value(
@@ -748,7 +761,7 @@ requires_openai_auth = true
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             })
-            .await??;
+            .await.map_err(|_| "Stop Agent did not expose active work")??;
             let request = |work_id: &str, request_id: &str| {
                 serde_json::from_value(serde_json::json!({
                     "scope": { "agentId": agent.id, "conversationId": input.conversation_id },
@@ -783,7 +796,7 @@ requires_openai_auth = true
                         _ => break Err("Stop did not publish for the selected work".into()),
                     }
                 }
-            }).await??;
+            }).await.map_err(|_| "Stop Agent did not publish the selected Stop")??;
             assert_eq!(
                 host.store
                     .local_execution_id(&host.owner, &agent.id)
