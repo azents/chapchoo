@@ -1,0 +1,5 @@
+.build/
+.tools/
+/apps/chapchoo-ios/Generated/
+**/*.xcodeproj/
+**/xcuserdata/

@@ -15,6 +15,7 @@ intentionally use other languages.
 - `typescript/apps/web/`: general Next.js account/team application.
 - `typescript/apps/admin-web/`: independent installation Admin application.
 - `typescript/apps/e2e/`: executable browser acceptance app.
+- `swift/apps/chapchoo-ios/`: native SwiftUI application and simulator acceptance tests.
 - `typescript/packages/`: shared packages, including the generated Node RPC client.
 - `typescript/packages/design-reference/`: independent cross-platform
   design reference Storybook; read its README and scoped Agent instructions for

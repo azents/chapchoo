@@ -17,6 +17,10 @@ See the [project README](README.md#development-start) for shared prerequisites.
 
 - [Tauri development, packaging, and verification](docs/development/desktop.md)
 
+## iOS
+
+- [SwiftUI development, quality checks, and release artifacts](docs/development/ios.md)
+
 ## Installed Linux and deployment validation
 
 - [Linux builds, container images, and deployment verification](docs/development/linux-delivery.md)

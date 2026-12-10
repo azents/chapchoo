@@ -69,6 +69,7 @@ workspace, not automatic production promotion or native execution proof.
 components. [Linux artifact assembly](domain/account-delivery.md),
 [Helm/Argo deployment](domain/deployment.md) and
 [Snapshot publication](domain/snapshot-publication.md) are different boundaries.
+[iOS artifacts](domain/ios-delivery.md) record simulator and device build evidence.
 [Acceptance evidence](domain/acceptance.md) distinguishes synthetic SDK fixtures,
 real Docker, browser journeys and live cluster rollout.
 
