@@ -867,17 +867,33 @@ async fn verify_mac_assignment(
             .await?
             .is_some()
     );
+    let mut release = wire::ReleaseMacExecutionRequest {
+        agent_id: first.id.clone(),
+        mac: Some(target),
+        execution_id: first_session.ok_or("Missing first execution")?,
+        app_server_exited: false,
+    };
     agents
-        .release_mac_execution(auth(
-            wire::ReleaseMacExecutionRequest {
-                agent_id: first.id.clone(),
-                mac: Some(target),
-                execution_id: first_session.ok_or("Missing first execution")?,
-                app_server_exited: true,
-            },
-            user,
-        )?)
+        .release_mac_execution(auth(release.clone(), user)?)
         .await?;
+    release.app_server_exited = true;
+    let wrong_agent = wire::ReleaseMacExecutionRequest {
+        agent_id: second.id.clone(),
+        ..release.clone()
+    };
+    let failure = agents.release_mac_execution(auth(wrong_agent, user)?).await;
+    assert_eq!(
+        failure
+            .err()
+            .ok_or("Accepted another Agent's exit confirmation")?
+            .code(),
+        Code::NotFound
+    );
+    for _ in 0..2 {
+        agents
+            .release_mac_execution(auth(release.clone(), user)?)
+            .await?;
+    }
     let late_reservation = agents
         .reserve_mac_execution(auth(
             first_reservation.ok_or("Missing first reservation")?,

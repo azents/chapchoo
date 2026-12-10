@@ -1134,18 +1134,32 @@ impl Store {
             .await
             .optional()?
             .ok_or(StoreError::NotFound)?;
+            diesel::sql_query(dialect.query(
+                "SELECT e.id FROM computer_executions e
+                 JOIN mac_execution_accounts m ON m.execution_id=e.id
+                 WHERE e.id=? AND e.computer_id=? AND m.agent_id=?",
+            ))
+            .bind::<IdentitySql, _>(execution)
+            .bind::<IdentitySql, _>(computer)
+            .bind::<IdentitySql, _>(agent)
+            .get_result::<IdRow>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
             let removed = diesel::sql_query(dialect.query(
                 "DELETE FROM local_agent_executions WHERE agent_id=? AND computer_id=? AND execution_id=?",
             ))
             .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(computer)
             .bind::<IdentitySql,_>(execution).execute(connection).await?;
-            if removed != 0 {
+            if removed != 0 || app_server_exited {
                 let time = database_now!(connection, dialect);
-                revoke_execution!(connection, dialect, execution_id, time);
+                if removed != 0 {
+                    revoke_execution!(connection, dialect, execution_id, time);
+                }
                 if app_server_exited {
-                    diesel::sql_query(
-                        dialect.query("UPDATE computer_executions SET retired_at=? WHERE id=?"),
-                    )
+                    diesel::sql_query(dialect.query(
+                        "UPDATE computer_executions SET retired_at=? WHERE id=? AND retired_at IS NULL",
+                    ))
                     .bind::<BigInt, _>(time)
                     .bind::<IdentitySql, _>(execution)
                     .execute(connection)

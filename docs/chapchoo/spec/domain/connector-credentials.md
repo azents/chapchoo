@@ -53,7 +53,9 @@ end the grant. A shortened key lifetime schedules proactive refresh before
 expiry. Releasing or replacing a Mac Agent's exact execution removes its route
 and credentials while leaving sibling Agent routes available. A reservation
 retry can recover its original live execution. A request for an execution that
-has already been released or replaced cannot reserve a new execution.
+has already been released or replaced cannot reserve a new execution. An exit
+confirmation can still apply to that exact historical Agent execution after
+route withdrawal.
 
 ## Connections
 
