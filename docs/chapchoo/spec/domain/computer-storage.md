@@ -77,8 +77,8 @@ Its closed SQLite rebuild spans account and Computer references, independently
 of the earlier native-only migrations described above.
 
 Opaque IDs and exact request/connection identities are used; no increasing
-application generation is stored. The common schema supports future same-owner
-local sharing without implementing local Mac enrollment or execution.
+application generation is stored. Local Computers support same-owner sharing. A signed-in Mac can reserve an
+account-bound Computer association through Client admission.
 
 ```mermaid
 erDiagram
@@ -113,9 +113,22 @@ erDiagram
   residual Computer's current deletion Request ID.
   Power/storage evidence keeps its source connection and applicable execution
   identity without a live-directory FK: historical evidence is not authority.
-- `local_agent_executions`: one current execution per Standalone Agent, with
+- `local_agent_executions`: one current execution per Local Agent, with
   composite matching Agent, Local Computer and execution references. The shared
   current execution view supplies the exact binding for both Computer kinds.
+- `mac_computer_bindings`: the Computer ID is the primary key and references
+  the matching Local Computer and owning User tuple. The owner and continuity
+  proof digest form a separate unique lookup. Computer deletion cascades the
+  binding. The proof is neither a Provider credential nor account sign-in.
+- `mac_agent_workspaces`: the Agent is the primary key. The complete Agent,
+  Computer and Local-kind tuple references the assigned Agent, with cascading
+  deletion from the Agent. A separate FK retains its Mac binding. The server
+  retains pending, failed or ready status. Only ready stores a workspace witness.
+  A repeated ready report must match the original witness.
+- `mac_execution_accounts`: the execution is the primary key and deletion
+  cascades its grant. The canonical account session FK sets the reference to
+  null on session deletion, which withdraws admission. A valid current
+  session, exact Agent slot and execution credential are required together.
 - `standalone_agent_workspaces`: the workspace intent is accepted in the same
   transaction as the Agent, initial authentication selection and creation receipt.
   Ready workspace state admits the Agent to the local list and execution path.

@@ -10,12 +10,18 @@ INSERT INTO conversation_inputs(id,conversation_id,request_id,target_snapshot,su
 두 줄  ',1000 FROM agents WHERE handle='chat-fixture';
 INSERT INTO conversation_inputs(id,conversation_id,request_id,target_snapshot,submitted_text,accepted_at) SELECT computer_id,id,'legacy-b',NULL,'같은 시각의 다른 원문',1000 FROM agents WHERE handle='chat-fixture';
 INSERT INTO conversation_inputs(id,conversation_id,request_id,target_snapshot,submitted_text,accepted_at,deleted_at) SELECT owner_user_id,id,'legacy-deleted',NULL,NULL,1000,1100 FROM agents WHERE handle='chat-fixture'";
-#[derive(diesel::QueryableByName)]
+#[derive(Debug, PartialEq, Eq, diesel::QueryableByName)]
 struct OriginalOrder {
     #[diesel(sql_type=diesel::sql_types::Text)]
     request_id: String,
+    #[diesel(sql_type=diesel::sql_types::Text)]
+    identity: String,
+    #[diesel(sql_type=diesel::sql_types::Text)]
+    submitted_text: String,
+    #[diesel(sql_type=diesel::sql_types::BigInt)]
+    accepted_at: i64,
 }
-const ORDER: &str = "SELECT i.request_id FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id JOIN agents a ON a.id=c.agent_id WHERE a.handle='chat-fixture' AND i.submitted_text IS NOT NULL AND i.deleted_at IS NULL ORDER BY i.accepted_at,i.id";
+const ORDER: &str = " FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id JOIN agents a ON a.id=c.agent_id WHERE a.handle='chat-fixture' AND i.submitted_text IS NOT NULL AND i.deleted_at IS NULL ORDER BY i.accepted_at,i.id";
 
 async fn original_inputs(
     store: &Store,
@@ -180,13 +186,19 @@ fn sqlite_preserves_retained_original_input_prefix() -> Result<(), TestError> {
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
     isolate_pre_chat_migration!(&mut connection, SQLITE_MIGRATIONS);
     connection.batch_execute(OLD_INPUTS)?;
-    let order = diesel::sql_query(ORDER).load::<OriginalOrder>(&mut connection)?;
-    let original = runtime.block_on(original_inputs(&store, &f, &order))?;
+    let snapshot =
+        format!("SELECT i.request_id,hex(i.id) AS identity,i.submitted_text,i.accepted_at{ORDER}");
+    let order = diesel::sql_query(&snapshot).load::<OriginalOrder>(&mut connection)?;
     prepare_sqlite(
         &path,
         &cipher,
         chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
     )?;
+    assert_eq!(
+        order,
+        diesel::sql_query(&snapshot).load::<OriginalOrder>(&mut connection)?
+    );
+    let original = runtime.block_on(original_inputs(&store, &f, &order))?;
     runtime.block_on(verify_transfer(&store, &f, &original))?;
     isolate_pre_instructions_migration!(&mut connection, SQLITE_MIGRATIONS);
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
@@ -221,13 +233,20 @@ fn postgres_preserves_retained_original_input_prefix() -> Result<(), TestError> 
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         isolate_pre_chat_migration!(&mut connection, POSTGRES_MIGRATIONS);
         connection.batch_execute(OLD_INPUTS)?;
-        let order = diesel::sql_query(ORDER).load::<OriginalOrder>(&mut connection)?;
-        let original = runtime.block_on(original_inputs(&store, &f, &order))?;
+        let snapshot = format!(
+            "SELECT i.request_id,encode(uuid_send(i.id),'hex') AS identity,i.submitted_text,i.accepted_at{ORDER}"
+        );
+        let order = diesel::sql_query(&snapshot).load::<OriginalOrder>(&mut connection)?;
         prepare_postgres(
             &url,
             &cipher,
             chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
         )?;
+        assert_eq!(
+            order,
+            diesel::sql_query(&snapshot).load::<OriginalOrder>(&mut connection)?
+        );
+        let original = runtime.block_on(original_inputs(&store, &f, &order))?;
         runtime.block_on(verify_transfer(&store, &f, &original))?;
         isolate_pre_instructions_migration!(&mut connection, POSTGRES_MIGRATIONS);
         assert!(

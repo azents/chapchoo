@@ -191,7 +191,9 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
             )
             .await?,
             request_id: "create".into(),
-            provider_id: key.provider_id.clone(),
+            environment: Some(wire::create_agent_request::Environment::ProviderId(
+                key.provider_id.clone(),
+            )),
             name: "Private Agent name".into(),
             handle: "private-agent".into(),
             profile_image_id: app
@@ -595,7 +597,7 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
         assert_eq!(residual.items[0].id, computer.id);
         assert!(matches!(
             agents
-                .create(auth(creation, &user)?)
+                .create(auth(creation.clone(), &user)?)
                 .await?
                 .into_inner()
                 .outcome,
@@ -638,6 +640,16 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
                 .code(),
             Code::InvalidArgument
         );
+        verify_mac_assignment(
+            &mut agents,
+            creation,
+            &user,
+            &foreign,
+            &accounts,
+            &app,
+            &control.id,
+        )
+        .await?;
         admission.store(false, Ordering::Release);
         assert_eq!(
             catalog
@@ -651,6 +663,272 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
         drop((agents, computers, catalog, inventory, channel));
         Ok(())
     }))
+}
+
+async fn verify_mac_assignment(
+    agents: &mut AgentsClient<tonic::transport::Channel>,
+    mut draft: wire::CreateAgentRequest,
+    user: &BearerSecret,
+    foreign: &BearerSecret,
+    accounts: &AccountsService,
+    computers: &ComputersService,
+    control_id: &str,
+) -> Result<(), Error> {
+    use wire::{create_agent_request::Environment, create_agent_result::Outcome};
+
+    let proof = BearerSecret::generate()?;
+    let target = wire::MacComputerProof {
+        continuity_proof: proof.expose().into(),
+        expected_computer_id: None,
+    };
+    let mut assignments = wire::MacAssignmentRequest {
+        mac: Some(target.clone()),
+        page: Some(wire::Page {
+            limit: 1,
+            after: None,
+        }),
+    };
+    assert!(
+        agents
+            .list_mac_assignments(auth(assignments.clone(), user)?)
+            .await?
+            .into_inner()
+            .items
+            .is_empty()
+    );
+
+    draft.request_id = "mac-first".into();
+    draft.handle = "mac-first".into();
+    draft.environment = Some(Environment::Mac(target.clone()));
+    let outcome = agents
+        .create(auth(draft.clone(), user)?)
+        .await?
+        .into_inner()
+        .outcome;
+    let Some(Outcome::PreparingWorkspace(first)) = outcome else {
+        return Err("Mac Agent creation must wait for workspace".into());
+    };
+    let computer = first.computer.ok_or("Missing Mac Computer")?;
+    assert_eq!(computer.kind, i32::from(wire::ComputerKind::Local));
+    assert!(computer.provider_id.is_none());
+    let target = wire::MacComputerProof {
+        expected_computer_id: Some(computer.id.clone()),
+        ..target
+    };
+    assignments.mac = Some(target.clone());
+    draft.environment = Some(Environment::Mac(target.clone()));
+    assert!(matches!(
+        agents.create(auth(draft.clone(), user)?).await?.into_inner().outcome,
+        Some(Outcome::PreparingWorkspace(again)) if again.id == first.id
+    ));
+    let finish = wire::FinishMacWorkspaceRequest {
+        agent_id: first.id.clone(),
+        mac: Some(target.clone()),
+        workspace_witness: Some(vec![11; 32]),
+    };
+    assert_eq!(
+        agents
+            .finish_mac_workspace(auth(finish.clone(), foreign)?)
+            .await
+            .err()
+            .ok_or("foreign account accepted a Mac assignment")?
+            .code(),
+        Code::NotFound,
+    );
+    let wrong_proof = wire::MacComputerProof {
+        continuity_proof: BearerSecret::generate()?.expose().into(),
+        ..target.clone()
+    };
+    let wrong = wire::FinishMacWorkspaceRequest {
+        mac: Some(wrong_proof),
+        ..finish.clone()
+    };
+    assert_eq!(
+        agents
+            .finish_mac_workspace(auth(wrong, user)?)
+            .await
+            .err()
+            .ok_or("different Mac accepted the workspace")?
+            .code(),
+        Code::NotFound,
+    );
+    assert_eq!(
+        agents
+            .finish_mac_workspace(auth(finish, user)?)
+            .await?
+            .into_inner()
+            .id,
+        first.id
+    );
+    assert_eq!(
+        agent(
+            agents
+                .create(auth(draft.clone(), user)?)
+                .await?
+                .into_inner()
+        )?
+        .id,
+        first.id
+    );
+
+    draft.request_id = "mac-second".into();
+    draft.handle = "mac-second".into();
+    let Some(Outcome::PreparingWorkspace(second)) = agents
+        .create(auth(draft, user)?)
+        .await?
+        .into_inner()
+        .outcome
+    else {
+        return Err("Missing second Mac Agent".into());
+    };
+    assert_ne!(second.id, first.id);
+    assert_eq!(
+        second.computer.ok_or("Missing second Mac Computer")?.id,
+        computer.id
+    );
+    agents
+        .finish_mac_workspace(auth(
+            wire::FinishMacWorkspaceRequest {
+                agent_id: second.id.clone(),
+                mac: Some(target.clone()),
+                workspace_witness: Some(vec![12; 32]),
+            },
+            user,
+        )?)
+        .await?;
+
+    let first_page = agents
+        .list_mac_assignments(auth(assignments.clone(), user)?)
+        .await?
+        .into_inner();
+    assert_eq!(first_page.items.len(), 1);
+    assignments.page.as_mut().ok_or("Missing page")?.after = first_page.next_after;
+    assert!(
+        assignments
+            .page
+            .as_ref()
+            .is_some_and(|page| page.after.is_some())
+    );
+    let next_page = agents
+        .list_mac_assignments(auth(assignments, user)?)
+        .await?
+        .into_inner();
+    assert_eq!(next_page.items.len(), 1);
+    assert_ne!(first_page.items[0].agent_id, next_page.items[0].agent_id);
+
+    let mut first_session = None;
+    let mut first_reservation = None;
+    for (agent_id, byte) in [(&first.id, 11), (&second.id, 12)] {
+        let reserve = wire::ReserveMacExecutionRequest {
+            agent_id: agent_id.clone(),
+            mac: Some(target.clone()),
+            workspace_witness: vec![byte; 32],
+            request_id: "first-execution".into(),
+            expected_execution_id: None,
+        };
+        let session = agents
+            .reserve_mac_execution(auth(reserve.clone(), user)?)
+            .await?
+            .into_inner();
+        assert_eq!(
+            agents
+                .reserve_mac_execution(auth(reserve.clone(), user)?)
+                .await?
+                .into_inner(),
+            session
+        );
+        let initial = BearerSecret::parse(session.initial_key)?;
+        let key = computers
+            .exchange_connector_key(
+                &session.session_id,
+                &initial.digest(),
+                "exchange-mac",
+                AcceptanceTime::System,
+            )
+            .await?;
+        let prepared = computers
+            .prepare_connector_connection(&session.session_id, &key.token.digest(), control_id)
+            .await?;
+        computers.admit_component_connection(&prepared).await?;
+        if agent_id == &first.id {
+            first_session = Some(session.execution_id);
+            first_reservation = Some(reserve);
+        }
+    }
+    assert!(
+        computers
+            .resolve_local_connector_route(&first.id)
+            .await?
+            .is_some()
+    );
+    assert!(
+        computers
+            .resolve_local_connector_route(&second.id)
+            .await?
+            .is_some()
+    );
+    let mut release = wire::ReleaseMacExecutionRequest {
+        agent_id: first.id.clone(),
+        mac: Some(target),
+        execution_id: first_session.ok_or("Missing first execution")?,
+        app_server_exited: false,
+    };
+    agents
+        .release_mac_execution(auth(release.clone(), user)?)
+        .await?;
+    release.app_server_exited = true;
+    let wrong_agent = wire::ReleaseMacExecutionRequest {
+        agent_id: second.id.clone(),
+        ..release.clone()
+    };
+    let failure = agents.release_mac_execution(auth(wrong_agent, user)?).await;
+    assert_eq!(
+        failure
+            .err()
+            .ok_or("Accepted another Agent's exit confirmation")?
+            .code(),
+        Code::NotFound
+    );
+    for _ in 0..2 {
+        agents
+            .release_mac_execution(auth(release.clone(), user)?)
+            .await?;
+    }
+    let late_reservation = agents
+        .reserve_mac_execution(auth(
+            first_reservation.ok_or("Missing first reservation")?,
+            user,
+        )?)
+        .await;
+    assert_eq!(
+        late_reservation
+            .err()
+            .ok_or("Retired request was accepted")?
+            .code(),
+        tonic::Code::AlreadyExists
+    );
+    assert!(
+        computers
+            .resolve_local_connector_route(&first.id)
+            .await?
+            .is_none()
+    );
+    assert!(
+        computers
+            .resolve_local_connector_route(&second.id)
+            .await?
+            .is_some()
+    );
+    accounts
+        .logout(&user.digest(), AcceptanceTime::System.now()?)
+        .await?;
+    assert!(
+        computers
+            .resolve_local_connector_route(&second.id)
+            .await?
+            .is_none()
+    );
+    Ok(())
 }
 
 async fn verify_agent_integrations(

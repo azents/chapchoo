@@ -48,6 +48,11 @@ collection in a separate transaction after Provider/Computer locks are released,
 preserving Team → sorted Providers → Computers lock order. Unresolved external
 resources have no TTL, including after their user's membership ends.
 
+For an assigned Mac Agent, context departure revokes that Agent's exact Local
+execution and removes its server assignment in the same transaction. It does
+not change the shared Computer, sibling Agent routes or the files on the Mac.
+The accepted creation receipt remains scoped to the same account.
+
 Both-engine tests verify private same-Team isolation, cross-Team admission and
 receipt conflict, leave/kick/delete cleanup, background access after departure,
 concurrent creation versus Team deletion, preserving migration and atomic

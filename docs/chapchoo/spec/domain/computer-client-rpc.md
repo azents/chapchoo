@@ -15,14 +15,19 @@ Every generated message and outcome oneof has field-free Debug output.
 
 ## Owner operations
 
-- Agents.Create accepts required Team, Request, Provider and authentication IDs, name, final
-  handle, catalogue image ID and palette. The atomic creation
+- Agents.Create accepts a typed execution environment, Team and request IDs,
+  authentication, name, final handle, catalogue image and palette. The Cloud
+  option selects a Provider and allocates a dedicated Computer. The Mac option
+  checks the owner and native continuity proof, associates the Agent with that
+  Mac's existing Local Computer or records its first account binding, and
+  returns pending workspace preparation until the assigned Mac reports ready. The atomic creation
   receipt returns the original Agent on replay or its removed-creation outcome;
   replay after removal never creates a new Agent/Computer. The selected
   authentication is admitted and saved in that same transaction; changed
   authentication under an accepted Request ID conflicts.
 - Agents.List/Get and Computers.Get expose only the authenticated owner's private
-  Agent and dedicated Computer projection. Installation administrator status does
+  Agent and its Computer projection. Same-owner Mac Agents share one Computer
+  and project their own Connector routes. Installation administrator status does
   not grant access to another user's private Agent detail.
 - Agents.List requires a Team ID and a nested bounded Page. It returns only the
   caller's Agents in that current membership, including a personal Team. Agent
@@ -30,6 +35,12 @@ Every generated message and outcome oneof has field-free Debug output.
   current membership in the Agent's Team as well as individual ownership;
   missing or inaccessible scopes return not-found. Creation Request ID reuse
   across Teams conflicts rather than allocating or returning another context.
+- The native app can list its assignments across the current account's
+  accessible contexts, finish a workspace, reserve an exact execution and
+  release it. Each operation requires the signed-in owner and the matching Mac
+  proof. Preparation and execution recovery qualify the exact Agent; replacement
+  and stale release affect only the expected execution. A retired account session
+  cannot authorize Connector admission or later component effects.
 - Computers.RequestLifecycle accepts Agent ID, Request ID, expected current
   Request ID and a typed Start/Stop/Restart/Delete action. Missing, unspecified,
   unknown and Create action values are rejected. This accepts durable desired

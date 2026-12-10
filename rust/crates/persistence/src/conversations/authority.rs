@@ -60,7 +60,7 @@ pub(crate) struct LockedTeam {
     #[diesel(sql_type=IdentitySql,column_name=id)]
     pub(crate) _id: EntityId,
 }
-pub(crate) const AGENT_QUERY: &str = "SELECT a.team_id,a.computer_id,c.desired_state FROM agents a JOIN computers c ON c.id=a.computer_id JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id WHERE a.id=? AND a.owner_user_id=?";
+pub(crate) const AGENT_QUERY: &str = "SELECT a.team_id,a.computer_id,c.desired_state FROM agents a JOIN computers c ON c.id=a.computer_id JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id WHERE a.id=? AND a.owner_user_id=? AND NOT EXISTS (SELECT 1 FROM mac_agent_workspaces w WHERE w.agent_id=a.id AND w.state<>'READY')";
 macro_rules! owned_agent {
     ($connection:expr,$dialect:expr,$actor:expr,$agent:expr,$now:expr) => {{
         let user = $crate::models::authenticate!($connection, $dialect, $actor, $now);
@@ -97,7 +97,7 @@ macro_rules! owned_agent_user {
         current
     }};
 }
-pub(super) use owned_agent_user;
+pub(crate) use owned_agent_user;
 
 macro_rules! product_owned_agent {
     ($store:expr,$connection:expr,$dialect:expr,$actor:expr,$agent:expr,$now:expr) => {{
@@ -185,16 +185,31 @@ pub(crate) struct ConnectorContext {
     pub(crate) route_expires_at: i64,
     #[diesel(sql_type=BigInt)]
     pub(crate) control_expires_at: i64,
+    #[diesel(sql_type=diesel::sql_types::Bool)]
+    pub(crate) mac_hosted: bool,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    pub(crate) mac_account_expires_at: Option<i64>,
 }
 pub(crate) const CONNECTOR_QUERY: &str = "SELECT c.id AS computer_id,e.id AS execution_id,b.local_agent_id,
     s.current_hash,s.previous_hash,s.previous_valid_until,r.credential_hash AS route_hash,
-    s.issued_at,s.expires_at,r.expires_at AS route_expires_at,ct.expires_at AS control_expires_at
+    s.issued_at,s.expires_at,r.expires_at AS route_expires_at,ct.expires_at AS control_expires_at,
+    mc.computer_id IS NOT NULL AS mac_hosted, auth.expires_at AS mac_account_expires_at
     FROM connector_sessions s JOIN computer_executions e ON e.id=s.execution_id AND e.computer_id=s.computer_id
     JOIN computers c ON c.id=e.computer_id
     JOIN current_connector_executions b ON b.execution_id=e.id AND b.computer_id=c.id
     JOIN connector_connections r ON r.computer_id=c.id AND r.session_id=s.id
       AND (r.local_agent_id=b.local_agent_id OR (r.local_agent_id IS NULL AND b.local_agent_id IS NULL))
     JOIN control_instances ct ON ct.id=r.control_id
+    LEFT JOIN mac_computer_bindings mc ON mc.computer_id=c.id
+    LEFT JOIN mac_execution_accounts ea ON ea.execution_id=e.id AND ea.agent_id=b.local_agent_id
+    LEFT JOIN auth_sessions auth ON auth.id=ea.account_session_id
+      AND auth.user_id=c.owner_user_id AND auth.revoked_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM agents a
+        JOIN teams t ON t.id=a.team_id AND t.deletion_requested_at IS NULL
+        JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id
+        WHERE a.id=b.local_agent_id AND a.owner_user_id=auth.user_id
+      )
     WHERE s.id=? AND r.control_id=? AND r.connection_id=? AND s.revoked_at IS NULL
       AND e.retired_at IS NULL AND c.desired_state<>'DELETING' AND ct.draining=FALSE";
 /// Reject a non-current source before acquiring owner locks. This read does
@@ -242,6 +257,7 @@ impl ConnectorContext {
             || (self.previous_valid_until.is_some_and(|expiry| expiry > now)
                 && matches(self.previous_hash.as_deref())?);
         if !valid_key
+            || self.mac_hosted && !self.mac_account_expires_at.is_some_and(|end| end > now)
             || !matches(Some(&self.route_hash))?
             || !self.issued_at.is_some_and(|issued| issued <= now)
             || !self.expires_at.is_some_and(|expiry| expiry > now)

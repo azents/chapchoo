@@ -5,10 +5,11 @@ use chapchoo_persistence::{
     AgentRemoval, AgentSummary, ComponentKeyDraft, ComponentKeyPolicy, ComponentKeyResult,
     ComponentRoute, ComputerDisplayOverrides, ComputerRequest, ConnectionOwner, ConnectorIdentity,
     ConnectorSessionDraft, ConnectorSessionResult, ConnectorSource, ControlRegistration,
-    ConversationWorkTarget, CreateCloudAgent, CreationOutcome, DirectoryPolicy, ExecutionDraft,
-    ExecutionReservation, ExecutionResources, LifecycleRequest, ManagedComputer, ManagedResource,
-    ProviderCapabilities, ProviderChoice, ProviderCredentialResult, ProviderIdentity,
-    ProviderMountReport, ProviderOwner, ProviderSource, ResolvedRoute, ResourceReport, Store,
+    ConversationWorkTarget, CreateCloudAgent, CreateServerAgent, CreationOutcome, DirectoryPolicy,
+    ExecutionDraft, ExecutionReservation, ExecutionResources, LifecycleRequest, MacAssignment,
+    MacComputerProof, MacExecutionRequest, ManagedComputer, ManagedResource, ProviderCapabilities,
+    ProviderChoice, ProviderCredentialResult, ProviderIdentity, ProviderMountReport, ProviderOwner,
+    ProviderSource, ResolvedRoute, ResourceReport, ServerAgentCreation, Store,
 };
 use std::fmt;
 use url::Url;
@@ -657,6 +658,85 @@ impl ComputersService {
             .create_cloud_agent(actor, draft, clock.now()?)
             .await?)
     }
+    pub async fn create_server_agent(
+        &self,
+        actor: &SecretDigest,
+        draft: &CreateServerAgent<'_>,
+        clock: AcceptanceTime,
+    ) -> Result<ServerAgentCreation, ServiceError> {
+        Ok(self
+            .store
+            .create_server_agent(actor, draft, clock.now()?)
+            .await?)
+    }
+
+    pub async fn finish_mac_workspace(
+        &self,
+        actor: &SecretDigest,
+        mac: &MacComputerProof,
+        agent_id: &str,
+        witness: Option<&[u8; 32]>,
+        clock: AcceptanceTime,
+    ) -> Result<AgentSummary, ServiceError> {
+        Ok(self
+            .store
+            .finish_mac_workspace(actor, mac, agent_id, witness, clock.now()?)
+            .await?)
+    }
+
+    pub async fn mac_assignments(
+        &self,
+        actor: &SecretDigest,
+        mac: &MacComputerProof,
+        after: Option<&str>,
+        limit: i64,
+        clock: AcceptanceTime,
+    ) -> Result<Vec<MacAssignment>, ServiceError> {
+        Ok(self
+            .store
+            .mac_assignments(actor, mac, after, limit, clock.now()?)
+            .await?)
+    }
+
+    pub async fn reserve_mac_execution(
+        &self,
+        actor: &SecretDigest,
+        request: &MacExecutionRequest<'_>,
+        request_id: String,
+        clock: AcceptanceTime,
+    ) -> Result<ConnectorSessionResult, ServiceError> {
+        let draft = ConnectorSessionDraft {
+            request_id,
+            initial_key: secret()?,
+        };
+        Ok(self
+            .store
+            .reserve_mac_execution(actor, request, &draft, clock.now()?)
+            .await?)
+    }
+
+    pub async fn release_mac_execution(
+        &self,
+        actor: &SecretDigest,
+        mac: &MacComputerProof,
+        agent_id: &str,
+        execution_id: &str,
+        app_server_exited: bool,
+        clock: AcceptanceTime,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .release_mac_execution(
+                actor,
+                mac,
+                agent_id,
+                execution_id,
+                app_server_exited,
+                clock.now()?,
+            )
+            .await?)
+    }
+
     pub async fn agent_handle_available(
         &self,
         actor: &SecretDigest,

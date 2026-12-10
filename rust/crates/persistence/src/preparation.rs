@@ -11,7 +11,7 @@ use std::{error::Error, path::Path};
 
 pub const SQLITE_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/sqlite");
 pub const POSTGRES_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgres");
-pub(crate) const VERSIONS: [&str; 49] = [
+pub(crate) const VERSIONS: [&str; 50] = [
     "00000000000001",
     "00000000000002",
     "00000000000003",
@@ -61,6 +61,7 @@ pub(crate) const VERSIONS: [&str; 49] = [
     "00000000000047",
     "00000000000048",
     "00000000000049",
+    "00000000000050",
 ];
 const PG_LOCK: i64 = 1_960_261_029;
 #[cfg(test)]
@@ -81,6 +82,9 @@ fn prepared_product_query() -> String {
         "standalone_installations",
         "standalone_agent_workspaces",
         "local_agent_executions",
+        "mac_computer_bindings",
+        "mac_agent_workspaces",
+        "mac_execution_accounts",
         "computer_providers",
         "provider_keys",
         "provider_key_requests",
