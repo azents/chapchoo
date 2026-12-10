@@ -183,6 +183,7 @@ function Fixture({
     paletteKey: reviewComputerPlacement ? "butter" : "teal",
     authentication: null,
     computer: {
+      kind: "cloud",
       operation:
         mode === "computerRestarting"
           ? "restart"

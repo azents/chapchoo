@@ -10,11 +10,31 @@ import type {
   Power,
 } from "./computer.js";
 
+/** A retained observation can display history without authorizing a new Send. */
+export function computerChatSendAvailable(
+  computer: ComputerView | undefined,
+  stale: boolean,
+): boolean {
+  if (!computer || stale || computer.intent === "deleting") return false;
+  if (computer.kind === "local") {
+    return computer.connector === "connected";
+  }
+  return (
+    computer.intent === "running" ||
+    computer.actions.some((item) => item.action === "start" && item.available)
+  );
+}
+
 export function computerAttachmentPower(
   computer: ComputerView | undefined,
   stale: boolean,
 ): "running" | "stopped" | "starting" | "unavailable" {
   if (!computer) return "unavailable";
+  if (computer.kind === "local") {
+    return computerChatSendAvailable(computer, stale)
+      ? "running"
+      : "unavailable";
+  }
   if (!stale && computer.intent === "running" && computer.phase === "starting")
     return "starting";
   if (computer.power === "stopped") return "stopped";
@@ -113,6 +133,7 @@ export function computerObservation(
     labels[value - 1] ?? invalid();
   return {
     ...computerStatus(computer, invalid),
+    kind: label<ComputerView["kind"]>(computer.kind, ["cloud", "local"]),
     requestId: computer.requestId,
     actions: computer.actions.map((item) => ({
       action: label<LifecycleAction>(item.action - 1, [

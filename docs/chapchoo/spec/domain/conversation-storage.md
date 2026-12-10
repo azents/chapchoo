@@ -114,14 +114,24 @@ grants a fresh native context or substitutes another snapshot.
 New inputs retain readiness-waiting state, conversation-local FIFO order and
 their submitting authority on the existing outgoing row. Cloud inputs retain a
 nonsecret session reference and any qualified wake predecessor. Standalone
-inputs retain their local User reference. A bounded service dispatcher
-rediscovers them after restart. Cloud claims require the current session,
-private ownership and a desired-running Computer. Local claims require the same
-installation, owned ready workspace and current Agent execution. Every earlier
-PENDING input blocks a later claim, including historical NULL-order inputs;
-Error rows do not block later eligible messages. Session expiry/revocation or
-observed owner/Team withdrawal ends waiting as Error. Restoration of authority
-does not implicitly retry that retained failure.
+inputs retain their local User reference. A connected Mac input retains its
+submitting session and the exact eligible Agent execution. Admission and explicit
+Retry verify the current private Agent, ready workspace and DB-authorized
+Connector route. Receipt recovery checks the prior request before new admission.
+
+A bounded dispatcher rediscovers eligible work after restart. Cloud claims
+require the current session, private ownership and a desired-running Computer.
+Standalone claims require the same installation, owned ready workspace and
+current Agent execution. Connected Mac claims require the originally accepted
+execution and its live route. Every earlier PENDING input blocks a later claim,
+including historical NULL-order inputs.
+Error rows do not block later eligible messages. Session expiry, revocation
+or owner or Team withdrawal ends waiting as Error. On Mac execution release
+or replacement, proven non-delivery remains visible and explicitly retryable.
+An unresolved native forwarding grant retains its uncertain outcome. A
+positive refusal before native admission can settle the exact grant and
+attachment set as undelivered. An unresolved grant cannot follow a successor
+execution.
 
 Session rotation follows that bound session's current credential under the
 canonical User lock. The queue stores neither a bearer nor a credential digest;
@@ -139,8 +149,9 @@ authentication error when its temporary binding disappears.
 
 The same references qualify existing input-owned Setup/Input at the
 [internal Peer boundary](peer-delivery.md#queued-input-authority) or on the
-exact Standalone Connector route. They grant no
-independent startup, project refresh or replay. The runtime's connection-startup
+exact private Standalone Connector route. Connected Mac delivery identifies
+the exact Agent through the same Peer boundary. These references authorize only
+the recorded queued operation. The runtime's connection-startup
 reconciler owns refresh admission and dispatch; the queued processor observes
 its selected evidence while the final forwarding transaction remains the gate.
 
@@ -365,7 +376,7 @@ The Client composition owns a background reconciler independently of Connector
 stream admission. It reads current executions in keyset pages of 20, keeps
 at most 20 execution tasks, and revalidates each current authenticated Connector
 route before admission. Candidates come from desired-running Cloud Computers and
-the current execution of each Standalone Agent. The completed transaction locks the affected Teams and
+the current execution of each Local Agent. The completed transaction locks the affected Teams and
 Computer, rechecks owner membership and creates the selected empty conversation
 when absent. It inserts no input or prompt. Without a saved authentication
 selection it retains only the empty conversation and does not grant native setup.

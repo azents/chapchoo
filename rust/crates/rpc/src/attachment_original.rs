@@ -66,7 +66,7 @@ impl OriginalReader {
                     "Original Computer is not running",
                 ));
             }
-            let route = self.current_route(&original.computer_id).await?;
+            let route = self.current_route(&original).await?;
             Ok::<_, Status>((original, route))
         })
         .await
@@ -120,13 +120,20 @@ impl OriginalReader {
         Ok(ReceiverStream::new(rx))
     }
 
-    async fn current_route(&self, computer_id: &str) -> Result<peer::ExpectedOwner, Status> {
-        let route = self
-            .computers
-            .resolve_connector_route(computer_id)
-            .await
-            .map_err(status)?
-            .ok_or_else(incomplete)?;
+    async fn current_route(
+        &self,
+        original: &OwnedChatOriginal,
+    ) -> Result<peer::ExpectedOwner, Status> {
+        let route = match &original.local_agent_id {
+            Some(agent) => self.computers.resolve_local_connector_route(agent).await,
+            None => {
+                self.computers
+                    .resolve_connector_route(&original.computer_id)
+                    .await
+            }
+        }
+        .map_err(status)?
+        .ok_or_else(incomplete)?;
         Ok(peer::ExpectedOwner {
             instance_id: route.component.control_id,
             connection_id: route.component.connection_id,
@@ -169,6 +176,7 @@ impl Transfer {
             .connector(
                 peer::ConnectorInvocation {
                     computer_id: computer_id.clone(),
+                    local_agent_id: self.original.local_agent_id.clone(),
                     owner: Some(self.route.clone()),
                     authority: Some(peer::PeerAuthority {
                         context: Some(peer::peer_authority::Context::User(peer::UserAuthority {
@@ -196,7 +204,7 @@ impl Transfer {
             )
             .await?;
         if result.outcome != peer::ForwardingOutcome::Completed as i32
-            || self.reader.current_route(computer_id).await? != self.route
+            || self.reader.current_route(&self.original).await? != self.route
             || self
                 .reader
                 .computers

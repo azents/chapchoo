@@ -95,6 +95,7 @@ export function fixtureAgentAuthentication(
       selectedAt: 1793923200000,
     },
     computer: {
+      kind: "cloud",
       operation: "create",
       intent: "running",
       requestId: "created",

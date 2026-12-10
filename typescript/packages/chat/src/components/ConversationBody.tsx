@@ -629,7 +629,12 @@ function InputResult({
                 variant="subtle"
                 color="gray"
                 aria-label={copy.retryMessage}
-                disabled={!writable || actionBusy || !input.text}
+                disabled={
+                  !writable ||
+                  controls.inputRetryDisabled ||
+                  actionBusy ||
+                  !input.text
+                }
                 onClick={() => controls.onRetryInput?.(input)}
               >
                 <OutgoingIcon kind="retry" />

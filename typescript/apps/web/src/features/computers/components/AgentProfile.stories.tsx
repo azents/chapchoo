@@ -28,6 +28,7 @@ const meta = {
       profileImage: image,
       paletteKey: "sage",
       computer: {
+        kind: "cloud",
         operation: "start",
         intent: "running",
         power: "running",

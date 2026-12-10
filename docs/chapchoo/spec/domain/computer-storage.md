@@ -76,9 +76,14 @@ removed receipts and native ownership witnesses in one explicit preparation.
 Its closed SQLite rebuild spans account and Computer references, independently
 of the earlier native-only migrations described above.
 
-Opaque IDs and exact request/connection identities are used; no increasing
-application generation is stored. Local Computers support same-owner sharing. A signed-in Mac can reserve an
-account-bound Computer association through Client admission.
+The store uses opaque IDs and exact request and connection identities. A
+signed-in Mac can reserve an account-bound Local Computer through Client
+admission. Migration 50 retains the Mac continuity digest, each Agent's
+workspace witness and each reserved execution's server account session.
+Migration 51 adds an optional execution binding to the existing outgoing row.
+The binding records the exact Mac execution that admitted the input. Existing
+Cloud and Standalone inputs retain their own authorities. Downgrade refuses to
+discard retained Mac assignments or Mac input execution bindings.
 
 ```mermaid
 erDiagram

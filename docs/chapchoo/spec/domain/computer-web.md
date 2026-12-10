@@ -173,9 +173,13 @@ form; Provider eligibility and all frozen-request rules still govern admission.
 
 The macOS setup uses the shared step header, environment cards, connection cards,
 and profile preview and choices. Standalone presents **Use this Mac** as its
-only environment. The desktop Agent detail opens from Chat and shows the same
-profile header and editor. Saved profile changes refresh the Agent in the active
-workspace. Connected Desktop also shows the server's Computer controls.
+only environment. Connected Desktop offers the same choice when the signed-in
+server publishes a usable Control endpoint. Saving reserves the account's Local
+Computer and the new Agent's separate workspace. Selecting the option and
+canceling the wizard only change the draft. The desktop Agent detail opens
+from Chat and shows the same profile header and editor. Saved profile changes
+refresh the current workspace. Connected Desktop shows eligible server Computer
+controls.
 
 Creation retains its complete draft on rejection or unavailability and
 navigates to the accepted Agent's chat. A pending/lost creation response retains

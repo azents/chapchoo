@@ -5,6 +5,7 @@ import type { ConversationRecord } from "@chapchoo/web-core/conversation-types";
 
 const current: Parameters<typeof chatThinking>[0] = {
   computer: {
+    kind: "cloud",
     operation: "start",
     intent: "running",
     requestId: "request",

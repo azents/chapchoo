@@ -48,9 +48,14 @@ this context. Startup/project-refresh Setup has a different operation and cannot
 borrow an input claim; the existing runtime-owned startup reconciler uses its
 separate reconciliation authority and dispatch gates.
 
-Ordinary user calls retain current credential admission. Queued context changes
-neither exact-call ownership nor delivery retry limits: an uncertain invocation
-is never retransmitted merely because a session rotated or a claim is current.
+Connected Mac requests identify a Local Agent in the existing Connector
+invocation. Both sender and receiver resolve its exact route. The receiving
+stream verifies the exact Computer and execution. Owner replies, Stop and
+original reads retain current user authorization. Startup Setup uses the
+current exact owner as its reconciliation authority. Attachment staging and
+forwarding require the exact queued claim and forward through the verified
+stage owner. An uncertain invocation cannot be retransmitted when a session
+rotates or a claim remains current.
 
 ## Connections
 

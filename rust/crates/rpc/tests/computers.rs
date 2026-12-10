@@ -645,7 +645,7 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
             creation,
             &user,
             &foreign,
-            &accounts,
+            &store,
             &app,
             &control.id,
         )
@@ -670,10 +670,15 @@ async fn verify_mac_assignment(
     mut draft: wire::CreateAgentRequest,
     user: &BearerSecret,
     foreign: &BearerSecret,
-    accounts: &AccountsService,
-    computers: &ComputersService,
+    store: &Store,
+    computers: &Arc<ComputersService>,
     control_id: &str,
 ) -> Result<(), Error> {
+    use chapchoo_domain::{ConversationTarget, ConversationText};
+    use chapchoo_persistence::{
+        AcceptConversationInput, ConversationInputCandidate, ConversationInputQueueState,
+        DirectoryPolicy, RetryConversationInput, StoreError,
+    };
     use wire::{create_agent_request::Environment, create_agent_result::Outcome};
 
     let proof = BearerSecret::generate()?;
@@ -816,7 +821,23 @@ async fn verify_mac_assignment(
     assert_eq!(next_page.items.len(), 1);
     assert_ne!(first_page.items[0].agent_id, next_page.items[0].agent_id);
 
+    let draft = AcceptConversationInput {
+        agent_id: first.id.clone(),
+        conversation_id: None,
+        request_id: "mac-send".into(),
+        target: ConversationTarget::NotStarted,
+        text: ConversationText::parse("Retain the exact message".into())?,
+    };
+    let owner = user.digest();
+    assert!(matches!(
+        store
+            .accept_conversation_input(&owner, &draft, AcceptanceTime::System.now()?)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+
     let mut first_session = None;
+    let mut first_connector = None;
     let mut first_reservation = None;
     for (agent_id, byte) in [(&first.id, 11), (&second.id, 12)] {
         let reserve = wire::ReserveMacExecutionRequest {
@@ -852,6 +873,7 @@ async fn verify_mac_assignment(
         computers.admit_component_connection(&prepared).await?;
         if agent_id == &first.id {
             first_session = Some(session.execution_id);
+            first_connector = Some((session.session_id, key.token, prepared));
             first_reservation = Some(reserve);
         }
     }
@@ -867,6 +889,70 @@ async fn verify_mac_assignment(
             .await?
             .is_some()
     );
+    let accepted = store
+        .accept_conversation_input(&owner, &draft, AcceptanceTime::System.now()?)
+        .await?;
+    let candidate = ConversationInputCandidate {
+        id: accepted.id.clone(),
+        agent_id: first.id.clone(),
+        conversation_id: accepted.conversation_id.clone(),
+    };
+    let (connector_session, key, prepared) = first_connector.ok_or("Missing first Connector")?;
+    verify_mac_original_command_scope(
+        computers,
+        (prepared.owner(), &connector_session, &key),
+        [&first.id, &second.id],
+        &computer,
+        first_session
+            .as_deref()
+            .ok_or("Missing original source execution")?,
+    )
+    .await?;
+
+    assert!(
+        store
+            .close_connector_connection(&connector_session, &key.digest(), prepared.owner())
+            .await?
+    );
+    assert!(
+        store
+            .claim_conversation_input(&candidate, DirectoryPolicy::default())
+            .await?
+            .is_none()
+    );
+    assert_eq!(
+        store
+            .accept_conversation_input(&owner, &draft, AcceptanceTime::System.now()?)
+            .await?
+            .id,
+        accepted.id
+    );
+    let fresh = AcceptConversationInput {
+        request_id: "mac-offline".into(),
+        ..draft.clone()
+    };
+    assert!(matches!(
+        store
+            .accept_conversation_input(&owner, &fresh, AcceptanceTime::System.now()?)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(
+        computers
+            .resolve_local_connector_route(&second.id)
+            .await?
+            .is_some()
+    );
+
+    let reconnected = computers
+        .prepare_connector_connection(&connector_session, &key.digest(), control_id)
+        .await?;
+    computers.admit_component_connection(&reconnected).await?;
+    let claimed = store
+        .claim_conversation_input(&candidate, DirectoryPolicy::default())
+        .await?
+        .ok_or("Same execution could not reclaim waiting message")?;
+    assert_eq!(claimed.receipt.text, draft.text);
     let mut release = wire::ReleaseMacExecutionRequest {
         agent_id: first.id.clone(),
         mac: Some(target),
@@ -876,6 +962,31 @@ async fn verify_mac_assignment(
     agents
         .release_mac_execution(auth(release.clone(), user)?)
         .await?;
+    assert_eq!(
+        store
+            .conversation_input_queue_state(&accepted.conversation_id, &accepted.id)
+            .await?,
+        ConversationInputQueueState::Error
+    );
+    assert!(
+        store
+            .conversation_input_failed_for_owner(&accepted.conversation_id, &accepted.id)
+            .await?
+    );
+    let retry = RetryConversationInput {
+        agent_id: first.id.clone(),
+        conversation_id: accepted.conversation_id.clone(),
+        original_input_id: accepted.id.clone(),
+        original_request_id: accepted.request_id.clone(),
+        target: ConversationTarget::NotStarted,
+        request_id: "mac-retry".into(),
+    };
+    assert!(matches!(
+        store
+            .retry_failed_conversation_input(&owner, &retry, AcceptanceTime::System.now()?)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     release.app_server_exited = true;
     let wrong_agent = wire::ReleaseMacExecutionRequest {
         agent_id: second.id.clone(),
@@ -896,7 +1007,9 @@ async fn verify_mac_assignment(
     }
     let late_reservation = agents
         .reserve_mac_execution(auth(
-            first_reservation.ok_or("Missing first reservation")?,
+            first_reservation
+                .clone()
+                .ok_or("Missing first reservation")?,
             user,
         )?)
         .await;
@@ -919,8 +1032,43 @@ async fn verify_mac_assignment(
             .await?
             .is_some()
     );
-    accounts
-        .logout(&user.digest(), AcceptanceTime::System.now()?)
+    let successor = agents
+        .reserve_mac_execution(auth(
+            wire::ReserveMacExecutionRequest {
+                request_id: "second-execution".into(),
+                ..first_reservation.ok_or("Missing successor Mac proof")?
+            },
+            user,
+        )?)
+        .await?
+        .into_inner();
+    assert_ne!(successor.execution_id, release.execution_id);
+    let key = computers
+        .exchange_connector_key(
+            &successor.session_id,
+            &BearerSecret::parse(successor.initial_key)?.digest(),
+            "exchange-successor",
+            AcceptanceTime::System,
+        )
+        .await?;
+    let connected = computers
+        .prepare_connector_connection(&successor.session_id, &key.token.digest(), control_id)
+        .await?;
+    computers.admit_component_connection(&connected).await?;
+    assert!(
+        store
+            .claim_conversation_input(&candidate, DirectoryPolicy::default())
+            .await?
+            .is_none()
+    );
+    let retried = store
+        .retry_failed_conversation_input(&owner, &retry, AcceptanceTime::System.now()?)
+        .await?
+        .into_receipt();
+    assert_ne!(retried.id, accepted.id);
+    assert_eq!(retried.text, accepted.text);
+    store
+        .logout_session(&owner, AcceptanceTime::System.now()?)
         .await?;
     assert!(
         computers
@@ -929,6 +1077,84 @@ async fn verify_mac_assignment(
             .is_none()
     );
     Ok(())
+}
+
+async fn verify_mac_original_command_scope(
+    computers: &Arc<ComputersService>,
+    source: (&chapchoo_service::ConnectionOwner, &str, &BearerSecret),
+    agents: [&str; 2],
+    computer: &wire::Computer,
+    execution: &str,
+) -> Result<(), Error> {
+    use chapchoo_protocol::{control, conversations};
+    use chapchoo_rpc::{ComponentAuthenticationServices, ComponentConnectionServices};
+    let (route, session, key) = source;
+    let [first, second] = agents;
+    support::scope(async |fixture| {
+        let streams = ComponentConnectionServices::new(
+            computers.clone(),
+            route.control_id.clone(),
+            Arc::new(AtomicBool::new(true)),
+        );
+        let authentication = ComponentAuthenticationServices::new(
+            computers.clone(),
+            route.control_id.clone(),
+            streams,
+        );
+        let (channel, incoming) = memory_transport();
+        let stop = fixture.shutdown();
+        fixture.server(
+            Server::builder()
+                .add_service(authentication.connector_server())
+                .serve_with_incoming_shutdown(incoming, async {
+                    let _ = stop.await;
+                }),
+        );
+        let mut connector =
+            control::connector_authentication_client::ConnectorAuthenticationClient::new(channel);
+        let source = control::ConnectorConnectionCheck {
+            session_id: session.into(),
+            instance_id: route.control_id.clone(),
+            connection_id: route.connection_id.clone(),
+        };
+        for (agent, allowed) in [(first, true), (second, false)] {
+            let command = control::ConnectorCommandCheck {
+                source: Some(source.clone()),
+                command: Some(control::ConnectorCommand {
+                    identity: Some(control::CallIdentity {
+                        connection_id: route.connection_id.clone(),
+                        request_id: computer.request_id.clone(),
+                        call_id: "fixture-probe".into(),
+                    }),
+                    computer: Some(control::ComputerContext {
+                        computer_id: computer.id.clone(),
+                        request_id: computer.request_id.clone(),
+                        execution_id: execution.into(),
+                    }),
+                    remaining_ms: 1000,
+                    operation: Some(control::connector_command::Operation::ReadSharedOriginal(
+                        control::ReadSharedOriginal {
+                            scope: Some(conversations::ChatOriginalRequest {
+                                scope: Some(conversations::MessageScope {
+                                    agent_id: agent.into(),
+                                    ..Default::default()
+                                }),
+                                probe: true,
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        },
+                    )),
+                }),
+            };
+            assert_eq!(
+                connector.check_command(auth(command, key)?).await.is_ok(),
+                allowed
+            );
+        }
+        Ok(())
+    })
+    .await
 }
 
 async fn verify_agent_integrations(

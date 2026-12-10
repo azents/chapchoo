@@ -666,6 +666,67 @@ impl Store {
             ))
         })
     }
+    /// Settle only from the dispatcher which positively observed that its
+    /// one-effect grant never reached the Connector's native admission.
+    /// The exact claim can outlive withdrawal solely as correlation evidence.
+    /// Terminal queue state and removal of the unspent grant commit together.
+    pub async fn reject_unforwarded_mac_input(
+        &self,
+        authority: &super::waiting::ConversationInputAuthority,
+        execution: &str,
+    ) -> Result<(), StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, &authority.agent_id)?;
+        let conversation =
+            EntityId::from_dto(EntityKind::Conversation, &authority.conversation_id)?;
+        let operation = EntityId::from_dto(EntityKind::ConversationOperation, &authority.input_id)?;
+        let claim = EntityId::from_dto(EntityKind::ConversationOperation, &authority.claim_id)?;
+        let execution = EntityId::from_dto(EntityKind::Execution, execution)?;
+        operation!(self, |connection, dialect| {
+            let query = "SELECT i.id FROM conversation_inputs i
+                JOIN conversations c ON c.id=i.conversation_id
+                WHERE i.id=? AND i.conversation_id=? AND c.agent_id=?
+                  AND i.consumer_claim_id=? AND i.mac_execution_id=?";
+            let query = match dialect {
+                Dialect::Postgres => format!("{query} FOR NO KEY UPDATE OF i"),
+                Dialect::Sqlite => query.to_owned(),
+            };
+            let retained = diesel::sql_query(dialect.query(&query))
+                .bind::<IdentitySql, _>(operation)
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<IdentitySql, _>(agent)
+                .bind::<IdentitySql, _>(claim)
+                .bind::<IdentitySql, _>(execution)
+                .get_result::<super::authority::LockedTeam>(connection)
+                .await
+                .optional()?;
+            if retained.is_none() {
+                return Ok(());
+            }
+            let changed = diesel::sql_query(dialect.query(
+                "DELETE FROM conversation_input_delivery
+                 WHERE operation_id=? AND execution_id=? AND delivery_state='POSSIBLE'",
+            ))
+            .bind::<IdentitySql, _>(operation)
+            .bind::<IdentitySql, _>(execution)
+            .execute(connection)
+            .await?;
+            if changed == 1 {
+                let now = crate::directory::database_now!(connection, dialect);
+                diesel::sql_query(dialect.query(
+                    "UPDATE conversation_inputs SET queue_state='ERROR',readiness_waiting=FALSE,
+                        consumer_claim_id=NULL,consumer_expires_at=0,
+                        attachment_non_delivery_at=CASE WHEN EXISTS (
+                            SELECT 1 FROM chat_attachments a WHERE a.input_id=conversation_inputs.id
+                        ) THEN COALESCE(attachment_non_delivery_at,?) ELSE attachment_non_delivery_at END
+                     WHERE id=?",
+                ))
+                    .bind::<BigInt,_>(now)
+                    .bind::<IdentitySql,_>(operation)
+                    .execute(connection).await?;
+            }
+            Ok(())
+        })
+    }
     /// Successful native pickup ends pending-input ownership. The report ACK
     /// closes the operation; it is not a permanent delivery receipt.
     pub async fn complete_conversation_input_forwarding(

@@ -31,6 +31,7 @@ macro_rules! assert_ownership {
             $digest,
             ",1,20) FROM computers c JOIN agents a ON a.computer_id=c.id WHERE a.handle='chat-fixture'"
         ))?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000051");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000050");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000049");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000048");
@@ -64,10 +65,11 @@ macro_rules! assert_ownership {
             .ok_or("Missing Mac Agent host migration")?;
         connection.revert_migration(display.as_ref())?;
         assert_eq!(
-            connection.run_pending_migrations($migrations)?,
-            vec![display.name().version().as_owned(), standalone.name().version().as_owned(), boot_proof.name().version().as_owned(), model_shape.name().version().as_owned(), mac_host.name().version().as_owned()],
+            connection.run_pending_migrations($migrations)?.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [display.name().version().to_string(), standalone.name().version().to_string(), boot_proof.name().version().to_string(), model_shape.name().version().to_string(), mac_host.name().version().to_string(), "00000000000051".to_owned()],
             "An already-applied mount migration must not hide a pending start-delay migration"
         );
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000051");
         connection.revert_migration(mac_host.as_ref())?;
         connection.revert_migration(model_shape.as_ref())?;
         connection.revert_migration(boot_proof.as_ref())?;
@@ -96,6 +98,7 @@ macro_rules! assert_ownership {
              VALUES ('SESSION_POLICY',1,7,'{\"validity\":90}','{\"validity\":123}')"
         )?;
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000051");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000050");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000049");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000048");
@@ -155,6 +158,7 @@ macro_rules! assert_ownership {
         ).get_result::<Count>(connection)?;
         assert_eq!(text_rows.n, 1);
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000051");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000050");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000049");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000048");
@@ -183,6 +187,7 @@ macro_rules! assert_ownership {
              SELECT ", $fresh, ",id,id,0,'duplicate-slot.txt' FROM agents WHERE handle='chat-fixture'"
         )).is_err());
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000051");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000050");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000049");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000048");

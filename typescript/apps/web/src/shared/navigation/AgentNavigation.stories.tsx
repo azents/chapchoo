@@ -33,6 +33,7 @@ function Fixture(): ReactElement {
           assetKey: "03-corgi",
         },
         computer: {
+          kind: "cloud",
           operation: "start",
           requestId: "request",
           power: "running",

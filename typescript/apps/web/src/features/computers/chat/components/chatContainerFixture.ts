@@ -26,6 +26,7 @@ export const containerInput: ChatInput = {
       paletteKey: "teal",
       authentication: null,
       computer: {
+        kind: "cloud",
         operation: "start",
         intent: "running",
         requestId: "request",
@@ -266,6 +267,9 @@ export function deferredContainerInput(
           lastKnownPower: "stopped",
           phase: stopped ? "completed" : "starting",
           connector: "disconnected",
+          actions: stopped
+            ? [{ action: "start", available: true, reason: null }]
+            : [],
         },
       },
     },

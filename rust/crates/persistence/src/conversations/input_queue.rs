@@ -86,7 +86,8 @@ impl Store {
                     WHERE i.conversation_id=? AND i.id=? AND i.queue_state='ERROR'
                     AND NOT EXISTS(
                         SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=i.id
-                        AND d.attachment_pickup_key IS NOT NULL AND d.delivery_state='POSSIBLE'
+                        AND ((i.mac_execution_id IS NOT NULL AND d.delivery_state IN ('POSSIBLE','INSERTED','STEERED'))
+                            OR (d.attachment_pickup_key IS NOT NULL AND d.delivery_state='POSSIBLE'))
                     )
                 ) AS failed",
             ))

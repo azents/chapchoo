@@ -3,7 +3,7 @@ use super::messages::ConversationMessageScope;
 use super::*;
 
 macro_rules! hosted_target {
-    ($connection:expr,$dialect:expr,$computer:expr) => {{
+    ($connection:expr,$dialect:expr,$computer:expr,$agent:expr) => {{
         #[derive(diesel::QueryableByName)]
         struct Eligible {
             #[diesel(sql_type = diesel::sql_types::Bool)]
@@ -32,9 +32,15 @@ macro_rules! hosted_target {
                         )
                     )
                 )
+            ) OR EXISTS (
+                SELECT 1 FROM mac_agent_workspaces w JOIN computers c ON c.id=w.computer_id
+                WHERE w.computer_id=? AND w.agent_id=? AND w.state='READY'
+                    AND c.desired_state<>'DELETING'
             ) AS allowed",
         ))
         .bind::<IdentitySql, _>(computer)
+        .bind::<IdentitySql, _>(computer)
+        .bind::<IdentitySql, _>($agent)
         .get_result::<Eligible>($connection)
         .await?
         .allowed;
@@ -59,6 +65,7 @@ pub struct OwnedChatOriginal {
     pub computer_id: String,
     pub request_id: String,
     pub execution_id: Option<String>,
+    pub local_agent_id: Option<String>,
     pub display_name: String,
     pub original_path: String,
     pub identity_kind: String,
@@ -79,6 +86,8 @@ struct OriginalRow {
     current_request_id: String,
     #[diesel(sql_type = Nullable<IdentitySql>)]
     running_execution: Option<EntityId>,
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    mac_hosted: bool,
     #[diesel(sql_type = Text)]
     display_name: String,
     #[diesel(sql_type = Text)]
@@ -107,7 +116,7 @@ impl Store {
                 self, connection, dialect, actor, agent, now
             );
             if matches!(actor, crate::OwnerAdmission::Session(_))
-                && !hosted_target!(connection, dialect, owner.computer_id)
+                && !hosted_target!(connection, dialect, owner.computer_id, agent)
             {
                 return Err(StoreError::InvalidTransition);
             }
@@ -152,7 +161,12 @@ impl Store {
         operation!(self, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
             let owner = owned_agent!(connection, dialect, actor, agent, now);
-            Ok(hosted_target!(connection, dialect, owner.computer_id))
+            Ok(hosted_target!(
+                connection,
+                dialect,
+                owner.computer_id,
+                agent
+            ))
         })
     }
 
@@ -180,7 +194,8 @@ impl Store {
             let original = diesel::sql_query(dialect.query(
                 "SELECT a.display_name,o.original_path,o.identity_kind,o.volume_identity,o.file_identity,
                         c.current_request_id,CASE WHEN c.desired_state='RUNNING' AND e.retired_at IS NULL
-                             THEN e.id ELSE NULL END AS running_execution
+                             THEN e.id ELSE NULL END AS running_execution,
+                        EXISTS (SELECT 1 FROM mac_computer_bindings m WHERE m.computer_id=c.id) AS mac_hosted
                  FROM chat_attachments a JOIN chat_attachment_originals o ON o.attachment_id=a.id AND o.message_id=a.message_id
                  JOIN computers c ON c.id=o.computer_id
                  LEFT JOIN computer_executions e ON e.id=c.current_execution_id AND e.computer_id=c.id
@@ -202,12 +217,22 @@ impl Store {
             {
                 return Err(StoreError::InvalidTransition);
             }
+            let execution = if original.mac_hosted {
+                super::authority::online_mac_execution!(
+                    connection,
+                    dialect,
+                    owner.computer_id,
+                    agent,
+                    now
+                )
+            } else {
+                original.running_execution
+            };
             Ok(OwnedChatOriginal {
                 computer_id: owner.computer_id.to_dto(EntityKind::Computer),
                 request_id: original.current_request_id,
-                execution_id: original
-                    .running_execution
-                    .map(|id| id.to_dto(EntityKind::Execution)),
+                execution_id: execution.map(|id| id.to_dto(EntityKind::Execution)),
+                local_agent_id: original.mac_hosted.then(|| agent.to_dto(EntityKind::Agent)),
                 display_name: original.display_name,
                 original_path: original.original_path,
                 identity_kind: original.identity_kind,

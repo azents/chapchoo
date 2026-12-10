@@ -51,6 +51,7 @@ export interface ConversationControls {
   onRead: () => void;
   inputActions?: Partial<Record<string, RetainedInputAction>>;
   inputDeletable?: boolean;
+  inputRetryDisabled?: boolean;
   onRetryInput?: (input: RetainedInputView) => void;
   onDeleteInput?: (input: RetainedInputView) => void;
   onOlder: () => void;

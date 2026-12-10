@@ -361,7 +361,8 @@ impl Store {
                 if !super::attachment_original::hosted_target!(
                     connection,
                     dialect,
-                    owner.computer_id
+                    owner.computer_id,
+                    ids.agent
                 ) {
                     return Err(StoreError::InvalidTransition);
                 }
@@ -389,6 +390,7 @@ impl Store {
                 conversation,
                 actor,
                 owner.computer_id,
+                ids.agent,
                 &draft.request_id,
                 draft.target.snapshot().map(SnapshotId::as_str),
                 old.text.as_str(),

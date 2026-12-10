@@ -1,4 +1,5 @@
 import { conversationStatus } from "@chapchoo/chat/chatStatus";
+import { computerAttachmentPower } from "@chapchoo/web-core/computer-observation";
 import { computerOperation } from "@chapchoo/web-core/computer-messages";
 import type { ConversationControls } from "./types";
 import type { ChatStatusView } from "@chapchoo/chat/chatStatus";
@@ -33,10 +34,9 @@ export function chatThinking({
     authorized &&
     !stale &&
     read === "ready" &&
-    computer.intent === "running" &&
     computer.phase === "completed" &&
-    computer.power === "running" &&
-    computer.connector === "connected" &&
+    (computer.kind === "local" || computer.intent === "running") &&
+    computerAttachmentPower(computer, stale) === "running" &&
     header.state === "ready" &&
     header.foreground === "working" &&
     !records.some(
@@ -75,6 +75,13 @@ export function chatStatus({
   waitingForInput?: boolean;
   withdrawing?: boolean;
 }): ChatStatusView {
+  if (
+    computer.kind === "local" &&
+    !stale &&
+    computer.connector !== "connected"
+  ) {
+    return { label: computerCopy.macOffline, refreshing: false };
+  }
   if (computer.phase !== "completed") {
     if (computer.phase === "blocked") {
       return { label: "", refreshing: false };
@@ -95,13 +102,13 @@ export function chatStatus({
       refreshing: false,
     };
   }
-  if (computer.power === "stopped") {
+  if (computer.kind === "cloud" && computer.power === "stopped") {
     return { label: computerCopy.stopped, refreshing: false };
   }
   const refreshing =
     stale ||
     read !== "ready" ||
-    computer.power === "unknown" ||
+    (computer.kind === "cloud" && computer.power === "unknown") ||
     computer.connector !== "connected";
   return conversationStatus({
     activity,
@@ -114,6 +121,6 @@ export function chatStatus({
     progressLabel,
     waitingForInput,
     withdrawing,
-    workingAllowed: computer.intent === "running",
+    workingAllowed: computer.kind === "local" || computer.intent === "running",
   });
 }

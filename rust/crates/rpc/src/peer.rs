@@ -2,8 +2,8 @@
 use crate::{ComponentConnectionServices, status::status};
 use chapchoo_protocol::control as wire;
 use chapchoo_service::{
-    BearerSecret, ComputerRequest, ComputersService, DeliverySnapshot, ManagedResource,
-    SecretDigest,
+    AcceptanceTime, BearerSecret, ComputerRequest, ComputersService, DeliverySnapshot,
+    ManagedResource, ResolvedRoute, SecretDigest,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
@@ -38,12 +38,7 @@ impl PeerServices {
             .and_then(|a| a.context.as_ref())
             .ok_or_else(|| Status::permission_denied("Peer authority is required"))?;
         let actor = match authority {
-            wire::peer_authority::Context::User(user) => Some(SecretDigest::from_bytes(
-                user.session_credential_digest
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| Status::unauthenticated("Session context is invalid"))?,
-            )),
+            wire::peer_authority::Context::User(user) => Some(session_actor(user)?),
             wire::peer_authority::Context::Reconciliation(reconciliation) => {
                 if reconciliation.computer.as_ref() != Some(context) {
                     return Err(Status::permission_denied(
@@ -140,75 +135,8 @@ impl PeerServices {
             .as_ref()
             .ok_or_else(|| Status::invalid_argument("Computer context is required"))?;
         validate_call(command.identity.as_ref(), context)?;
-        let queued = invocation
-            .authority
-            .as_ref()
-            .and_then(|authority| authority.context.as_ref());
-        let attachment_route = if matches!(
-            command.operation,
-            Some(wire::connector_command::Operation::ForwardStagedAttachments(_))
-        ) {
-            if !matches!(queued, Some(wire::peer_authority::Context::QueuedInput(_))) {
-                return Err(Status::permission_denied(
-                    "Attachment forwarding requires its queued claim",
-                ));
-            }
-            let owner = invocation
-                .owner
-                .as_ref()
-                .ok_or_else(|| Status::invalid_argument("Expected owner is required"))?;
-            let route = self
-                .service
-                .resolve_connector_route(&invocation.computer_id)
-                .await
-                .map_err(status)?;
-            let Some(route) = route.filter(|route| {
-                route.component.control_id == owner.instance_id
-                    && route.component.connection_id == owner.connection_id
-                    && command
-                        .identity
-                        .as_ref()
-                        .is_some_and(|id| id.connection_id == owner.connection_id)
-            }) else {
-                return Ok(wire::ConnectorInvocationResult {
-                    outcome: wire::ForwardingOutcome::NotOwner as i32,
-                    result: None,
-                });
-            };
-            Some(route)
-        } else {
-            None
-        };
-        let snapshot = match queued {
-            Some(wire::peer_authority::Context::QueuedInput(authority)) => {
-                self.authorize_queued(authority, &command, attachment_route.as_ref())
-                    .await?
-            }
-            _ if matches!(
-                command.operation,
-                Some(
-                    wire::connector_command::Operation::StageAttachments(_)
-                        | wire::connector_command::Operation::ObserveStagedAttachments(_)
-                )
-            ) =>
-            {
-                return Err(Status::permission_denied(
-                    "Attachment staging requires queued input authority",
-                ));
-            }
-            _ => {
-                self.authorize(invocation.authority.as_ref(), context)
-                    .await?
-            }
-        };
         if invocation.computer_id != context.computer_id
             || context.execution_id.is_empty()
-            || snapshot.computer.current_execution_id.as_deref()
-                != Some(context.execution_id.as_str())
-            || snapshot
-                .execution
-                .as_ref()
-                .is_none_or(|e| e.retired_at.is_some())
             || command.operation.is_none()
         {
             return Err(Status::failed_precondition(
@@ -219,6 +147,40 @@ impl PeerServices {
             .owner
             .as_ref()
             .ok_or_else(|| Status::invalid_argument("Expected owner is required"))?;
+        let queued = invocation
+            .authority
+            .as_ref()
+            .and_then(|authority| authority.context.as_ref());
+        if let Some(agent) = &invocation.local_agent_id {
+            let route = self
+                .service
+                .resolve_local_connector_route(agent)
+                .await
+                .map_err(status)?;
+            let Some(route) = route.filter(|route| matches_connector_owner(route, owner, &command))
+            else {
+                return Ok(wire::ConnectorInvocationResult {
+                    outcome: wire::ForwardingOutcome::NotOwner as i32,
+                    result: None,
+                });
+            };
+            self.authorize_local_connector(agent, queued, &command, &route, owner)
+                .await?;
+        } else if !self
+            .authorize_cloud_connector(
+                &invocation.computer_id,
+                owner,
+                queued,
+                &command,
+                invocation.authority.as_ref(),
+            )
+            .await?
+        {
+            return Ok(wire::ConnectorInvocationResult {
+                outcome: wire::ForwardingOutcome::NotOwner as i32,
+                result: None,
+            });
+        }
         if let Some(wire::connector_command::Operation::ReadSharedOriginal(read)) =
             command.operation.as_mut()
         {
@@ -232,17 +194,19 @@ impl PeerServices {
                     "Original location is resolved by the peer",
                 ));
             }
-            let actor = SecretDigest::from_bytes(
-                user.session_credential_digest
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| Status::unauthenticated("Session context is invalid"))?,
-            );
+            let actor = session_actor(user)?;
             let scope = crate::attachment_original::scope(
                 read.scope
                     .as_ref()
                     .ok_or_else(|| Status::invalid_argument("Original read scope is required"))?,
             )?;
+            if invocation
+                .local_agent_id
+                .as_ref()
+                .is_some_and(|agent| agent != scope.conversation.agent_id)
+            {
+                return Err(Status::permission_denied("Original Agent does not match"));
+            }
             let original = self
                 .service
                 .chat_original(&actor, &scope)
@@ -261,9 +225,141 @@ impl PeerServices {
                 file_identity: original.file_identity,
             });
         }
-        self.streams
-            .invoke_connector(&invocation.computer_id, owner, command, deadline)
-            .await
+        match &invocation.local_agent_id {
+            Some(agent) => {
+                self.streams
+                    .invoke_local_connector(agent, owner, command, deadline)
+                    .await
+            }
+            None => {
+                self.streams
+                    .invoke_connector(&invocation.computer_id, owner, command, deadline)
+                    .await
+            }
+        }
+    }
+
+    async fn authorize_local_connector(
+        &self,
+        agent: &str,
+        authority: Option<&wire::peer_authority::Context>,
+        command: &wire::ConnectorCommand,
+        route: &ResolvedRoute,
+        owner: &wire::ExpectedOwner,
+    ) -> Result<(), Status> {
+        use wire::{connector_command::Operation, peer_authority::Context};
+        let computer = command
+            .computer
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Computer context is required"))?;
+        match (authority, &command.operation) {
+            (Some(Context::QueuedInput(reference)), _) if reference.agent_id == agent => {
+                authorize_queued_command(
+                    &self.service,
+                    &queued_authority(reference),
+                    command,
+                    Some(route),
+                    Some(route),
+                )
+                .await?;
+            }
+            (Some(Context::Reconciliation(reference)), Some(Operation::Setup(setup)))
+                if setup.agent_id == agent
+                    && reference.computer.as_ref() == Some(computer)
+                    && reference.owner.as_ref() == Some(owner) => {}
+            (Some(Context::User(user)), Some(operation))
+                if matches!(
+                    operation,
+                    Operation::Stop(_) | Operation::ReadSharedOriginal(_)
+                ) || matches!(operation, Operation::Answer(answer) if answer.agent_id == agent) =>
+            {
+                let summary = self
+                    .service
+                    .agent(&session_actor(user)?, agent, AcceptanceTime::System)
+                    .await
+                    .map_err(status)?;
+                if summary.computer.kind != chapchoo_domain::ComputerKind::Local
+                    || summary.computer.id != computer.computer_id
+                    || summary.computer.current_request_id != computer.request_id
+                {
+                    return Err(Status::permission_denied(
+                        "Local Agent scope does not match",
+                    ));
+                }
+            }
+            _ => {
+                return Err(Status::permission_denied(
+                    "Local Connector authority does not match",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    async fn authorize_cloud_connector(
+        &self,
+        computer_id: &str,
+        owner: &wire::ExpectedOwner,
+        queued: Option<&wire::peer_authority::Context>,
+        command: &wire::ConnectorCommand,
+        authority: Option<&wire::PeerAuthority>,
+    ) -> Result<bool, Status> {
+        let context = command
+            .computer
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Computer context is required"))?;
+        let attachment_route = if matches!(
+            command.operation,
+            Some(wire::connector_command::Operation::ForwardStagedAttachments(_))
+        ) {
+            if !matches!(queued, Some(wire::peer_authority::Context::QueuedInput(_))) {
+                return Err(Status::permission_denied(
+                    "Attachment forwarding requires its queued claim",
+                ));
+            }
+            let route = self
+                .service
+                .resolve_connector_route(computer_id)
+                .await
+                .map_err(status)?;
+            let Some(route) = route.filter(|route| matches_connector_owner(route, owner, command))
+            else {
+                return Ok(false);
+            };
+            Some(route)
+        } else {
+            None
+        };
+        let snapshot = match queued {
+            Some(wire::peer_authority::Context::QueuedInput(authority)) => {
+                self.authorize_queued(authority, command, attachment_route.as_ref())
+                    .await?
+            }
+            _ if matches!(
+                command.operation,
+                Some(
+                    wire::connector_command::Operation::StageAttachments(_)
+                        | wire::connector_command::Operation::ObserveStagedAttachments(_)
+                )
+            ) =>
+            {
+                return Err(Status::permission_denied(
+                    "Attachment staging requires queued input authority",
+                ));
+            }
+            _ => self.authorize(authority, context).await?,
+        };
+        if snapshot.computer.current_execution_id.as_deref() != Some(context.execution_id.as_str())
+            || snapshot
+                .execution
+                .as_ref()
+                .is_none_or(|execution| execution.retired_at.is_some())
+        {
+            return Err(Status::failed_precondition(
+                "Connector command does not match current execution",
+            ));
+        }
+        Ok(true)
     }
     async fn authorize_queued(
         &self,
@@ -271,16 +367,49 @@ impl PeerServices {
         command: &wire::ConnectorCommand,
         attachment_route: Option<&chapchoo_service::ResolvedRoute>,
     ) -> Result<DeliverySnapshot, Status> {
-        let authority = chapchoo_service::ConversationInputAuthority {
-            agent_id: reference.agent_id.clone(),
-            conversation_id: reference.conversation_id.clone(),
-            input_id: reference.input_id.clone(),
-            claim_id: reference.claim_id.clone(),
-        };
-        authorize_queued_command(&self.service, &authority, command, attachment_route, None)
-            .await?
-            .ok_or_else(|| Status::internal("Cloud delivery snapshot is missing"))
+        authorize_queued_command(
+            &self.service,
+            &queued_authority(reference),
+            command,
+            attachment_route,
+            None,
+        )
+        .await?
+        .ok_or_else(|| Status::internal("Cloud delivery snapshot is missing"))
     }
+}
+
+fn session_actor(user: &wire::UserAuthority) -> Result<SecretDigest, Status> {
+    Ok(SecretDigest::from_bytes(
+        user.session_credential_digest
+            .as_slice()
+            .try_into()
+            .map_err(|_| Status::unauthenticated("Session context is invalid"))?,
+    ))
+}
+
+fn queued_authority(
+    reference: &wire::QueuedInputAuthority,
+) -> chapchoo_service::ConversationInputAuthority {
+    chapchoo_service::ConversationInputAuthority {
+        agent_id: reference.agent_id.clone(),
+        conversation_id: reference.conversation_id.clone(),
+        input_id: reference.input_id.clone(),
+        claim_id: reference.claim_id.clone(),
+    }
+}
+
+fn matches_connector_owner(
+    route: &ResolvedRoute,
+    owner: &wire::ExpectedOwner,
+    command: &wire::ConnectorCommand,
+) -> bool {
+    route.component.control_id == owner.instance_id
+        && route.component.connection_id == owner.connection_id
+        && command
+            .identity
+            .as_ref()
+            .is_some_and(|identity| identity.connection_id == owner.connection_id)
 }
 
 pub(crate) async fn authorize_queued_command(

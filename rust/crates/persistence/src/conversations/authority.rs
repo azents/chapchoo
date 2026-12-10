@@ -190,7 +190,7 @@ pub(crate) struct ConnectorContext {
     #[diesel(sql_type=Nullable<BigInt>)]
     pub(crate) mac_account_expires_at: Option<i64>,
 }
-pub(crate) const CONNECTOR_QUERY: &str = "SELECT c.id AS computer_id,e.id AS execution_id,b.local_agent_id,
+const CONNECTOR_SELECT: &str = "SELECT c.id AS computer_id,e.id AS execution_id,b.local_agent_id,
     s.current_hash,s.previous_hash,s.previous_valid_until,r.credential_hash AS route_hash,
     s.issued_at,s.expires_at,r.expires_at AS route_expires_at,ct.expires_at AS control_expires_at,
     mc.computer_id IS NOT NULL AS mac_hosted, auth.expires_at AS mac_account_expires_at
@@ -210,15 +210,60 @@ pub(crate) const CONNECTOR_QUERY: &str = "SELECT c.id AS computer_id,e.id AS exe
         JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id
         WHERE a.id=b.local_agent_id AND a.owner_user_id=auth.user_id
       )
-    WHERE s.id=? AND r.control_id=? AND r.connection_id=? AND s.revoked_at IS NULL
+    WHERE s.revoked_at IS NULL
       AND e.retired_at IS NULL AND c.desired_state<>'DELETING' AND ct.draining=FALSE";
+pub(crate) fn connector_query() -> String {
+    format!("{CONNECTOR_SELECT} AND s.id=? AND r.control_id=? AND r.connection_id=?")
+}
+
+/// Requires the already-locked Computer and owner. Verify the stored route
+/// with the same credential and expiry requirements as an admitted frame.
+macro_rules! online_mac_execution {
+    ($connection:expr,$dialect:expr,$computer:expr,$agent:expr,$now:expr) => {{
+        use $crate::conversations::authority::{ConnectorContext, mac_connector_query};
+        let now = $now;
+        let observed = diesel::sql_query(mac_connector_query($dialect))
+            .bind::<IdentitySql, _>($computer)
+            .bind::<IdentitySql, _>($agent)
+            .get_result::<ConnectorContext>($connection)
+            .await
+            .optional()?;
+        match observed {
+            Some(route) => {
+                let digest = SecretDigest::from_bytes(
+                    route
+                        .route_hash
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| StoreError::Integrity)?,
+                );
+                match route.authenticate(&digest, now) {
+                    Ok(()) => Some(route._execution_id),
+                    Err(StoreError::Unauthenticated) => None,
+                    Err(error) => return Err(error),
+                }
+            }
+            None => None,
+        }
+    }};
+}
+pub(super) use online_mac_execution;
+
+pub(super) fn mac_connector_query(dialect: Dialect) -> String {
+    dialect.query(&format!(
+        "{CONNECTOR_SELECT}
+          AND c.id=? AND b.local_agent_id=? AND mc.computer_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM mac_agent_workspaces w
+            WHERE w.agent_id=b.local_agent_id AND w.computer_id=c.id AND w.state='READY')"
+    ))
+}
 /// Reject a non-current source before acquiring owner locks. This read does
 /// not order a completed operation against withdrawal; use `connector!` for that.
 macro_rules! observed_connector {
     ($connection:expr,$dialect:expr,$source:expr) => {{
-        use $crate::conversations::authority::{CONNECTOR_QUERY, ConnectorContext};
+        use $crate::conversations::authority::{ConnectorContext, connector_query};
         let source = $source;
-        let row = diesel::sql_query($dialect.query(CONNECTOR_QUERY))
+        let row = diesel::sql_query($dialect.query(&connector_query()))
             .bind::<IdentitySql, _>(EntityId::from_dto(
                 EntityKind::ConnectorSession,
                 source.session_id,
@@ -271,11 +316,11 @@ impl ConnectorContext {
 }
 macro_rules! connector {
     ($connection:expr,$dialect:expr,$source:expr) => {{
-        use $crate::conversations::authority::{CONNECTOR_QUERY, ConnectorContext};
+        use $crate::conversations::authority::{ConnectorContext, connector_query};
         let source = $source;
         let sql = match $dialect {
-            Dialect::Postgres => format!("{CONNECTOR_QUERY} FOR NO KEY UPDATE OF c"),
-            Dialect::Sqlite => CONNECTOR_QUERY.to_owned(),
+            Dialect::Postgres => format!("{} FOR NO KEY UPDATE OF c", connector_query()),
+            Dialect::Sqlite => connector_query(),
         };
         let _locked = diesel::sql_query($dialect.query(&sql))
             .bind::<IdentitySql, _>(EntityId::from_dto(
@@ -296,8 +341,8 @@ macro_rules! connector {
             .ok_or(StoreError::Unauthenticated)?;
         // A lock wait can outlive a session/route mutation under READ COMMITTED.
         let route_sql = match $dialect {
-            Dialect::Postgres => format!("{CONNECTOR_QUERY} FOR NO KEY UPDATE OF r"),
-            Dialect::Sqlite => CONNECTOR_QUERY.to_owned(),
+            Dialect::Postgres => format!("{} FOR NO KEY UPDATE OF r", connector_query()),
+            Dialect::Sqlite => connector_query(),
         };
         let _route = diesel::sql_query($dialect.query(&route_sql))
             .bind::<IdentitySql, _>(EntityId::from_dto(
