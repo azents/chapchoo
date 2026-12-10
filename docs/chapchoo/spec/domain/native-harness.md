@@ -116,7 +116,10 @@ witness before reserving the Agent's Connector. Incomplete preparations can
 recover the original server intent. Explicit account disconnect withdraws
 only that account's participation. Normal Quit closes Connector admission,
 stops the app-owned Codex App Servers, and reports confirmed retirement to
-reachable installations.
+reachable installations. Within the running app, an Agent's workspace remains
+reserved until its exact App Server exits. A delayed shutdown retains its
+Connector task and ownership. Relaunch restores assignments from the
+installation and account.
 
 ## Protocol and physical ownership
 

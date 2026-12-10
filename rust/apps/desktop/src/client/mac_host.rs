@@ -28,12 +28,15 @@ use super::{
 };
 
 const RECONCILE: Duration = Duration::from_secs(10);
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(25);
+const SLOW_SHUTDOWN: Duration = Duration::from_secs(25);
 
 #[derive(Default)]
 pub(crate) struct MacHost {
     closing: CancellationToken,
     accounts: Mutex<Accounts>,
+    // Scoped to this app lifetime. A Connector cannot be replaced while the
+    // exact native owner still holds or cannot confirm release of its workspace.
+    execution_owners: Mutex<BTreeSet<(AccountKey, String)>>,
 }
 
 #[derive(Default)]
@@ -249,7 +252,14 @@ impl AccountHost {
             if self.stop.is_cancelled() {
                 return Ok(());
             }
-            if active.contains_key(&item.agent_id) {
+            if active.contains_key(&item.agent_id)
+                || app
+                    .state::<MacHost>()
+                    .execution_owners
+                    .lock()
+                    .await
+                    .contains(&(self.account.clone(), item.agent_id.clone()))
+            {
                 continue;
             }
             if control.is_none() {
@@ -330,6 +340,12 @@ impl AccountHost {
         let account = self.account.clone();
         let origin = self.origin.clone();
         let mac = mac_proof(identity);
+        let ownership = (account.clone(), agent.clone());
+        app.state::<MacHost>()
+            .execution_owners
+            .lock()
+            .await
+            .insert(ownership.clone());
         let task = tokio::spawn(async move {
             let request = wire::ReleaseMacExecutionRequest {
                 agent_id: agent,
@@ -362,6 +378,13 @@ impl AccountHost {
                 () = &mut withdrawing => run.await,
             };
             let app_server_exited = proof.try_recv().is_ok();
+            if app_server_exited {
+                app.state::<MacHost>()
+                    .execution_owners
+                    .lock()
+                    .await
+                    .remove(&ownership);
+            }
             if result.is_err() {
                 tracing::warn!("A Mac Agent Connector completed with an error");
             }
@@ -407,20 +430,31 @@ struct Execution {
 
 async fn stop_executions(executions: impl IntoIterator<Item = Execution>) {
     let mut joins = JoinSet::new();
-    for Execution { stop, mut task, .. } in executions {
+    for Execution { stop, task, .. } in executions {
         stop.cancel();
-        joins.spawn(async move {
-            if tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut task)
-                .await
-                .is_err()
-            {
-                task.abort();
-                let _ = task.await;
-                tracing::warn!("A Mac Agent Connector did not finish shutdown before the deadline");
-            }
-        });
+        joins.spawn(await_execution_shutdown(
+            task,
+            tokio::time::sleep(SLOW_SHUTDOWN),
+        ));
     }
     while joins.join_next().await.is_some() {}
+}
+
+async fn await_execution_shutdown(
+    mut task: JoinHandle<()>,
+    slow: impl std::future::Future<Output = ()>,
+) {
+    let result = tokio::select! {
+        biased;
+        result = &mut task => result,
+        () = slow => {
+            tracing::warn!("Still waiting for the exact Mac Agent Connector to finish shutdown");
+            task.await
+        }
+    };
+    if result.is_err() {
+        tracing::warn!("Mac Agent Connector task ended without confirming its shutdown");
+    }
 }
 
 async fn mac_identity(
@@ -610,6 +644,28 @@ pub(crate) async fn desktop_create_mac_agent(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_slow_connector_keeps_its_native_shutdown_task_owned()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (release, retired) = tokio::sync::oneshot::channel();
+        let (finished, confirmed) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            if retired.await.is_ok() {
+                let _ = finished.send(());
+            }
+        });
+        let mut shutdown = std::pin::pin!(await_execution_shutdown(task, std::future::ready(())));
+        std::future::poll_fn(|context| {
+            assert!(shutdown.as_mut().poll(context).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        release.send(()).map_err(|_| "Connector task was aborted")?;
+        shutdown.await;
+        confirmed.await?;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn quit_waits_for_an_account_already_draining() -> Result<(), Box<dyn std::error::Error>>
