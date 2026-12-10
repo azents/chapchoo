@@ -37,11 +37,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify and package
+        env:
+          IOS_BUILD_DIR: ${{ runner.temp }}/chapchoo-ios
         run: bash swift/scripts/ios.sh ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chapchoo-ios-release-${{ github.sha }}
-          path: swift/.build/ios-run.*/artifacts/*
+          path: ${{ runner.temp }}/chapchoo-ios/ios-run.*/artifacts/*
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -49,9 +51,9 @@ jobs:
         with:
           name: chapchoo-ios-diagnostics-${{ github.sha }}
           path: |
-            swift/.build/ios-run.*/*.log
-            swift/.build/ios-run.*/simulator-runtimes.json
-            swift/.build/ios-run.*/*.xcresult/
-            swift/.build/ios-run.*/screenshots/
+            ${{ runner.temp }}/chapchoo-ios/ios-run.*/*.log
+            ${{ runner.temp }}/chapchoo-ios/ios-run.*/simulator-runtimes.json
+            ${{ runner.temp }}/chapchoo-ios/ios-run.*/*.xcresult/
+            ${{ runner.temp }}/chapchoo-ios/ios-run.*/screenshots/
           if-no-files-found: ignore
           retention-days: 7
