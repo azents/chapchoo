@@ -109,6 +109,18 @@ choice with a newly saved selection. Source-qualified observation reports it
 separately from current foreground work; storage/UI do not infer it from the
 latest saved choice or native connectivity.
 
+The connected Mac uses the app's same Codex supply and exact process owner.
+A successful server Agent save prepares its private workspace under the
+installation and account. Reattaching checks the ready workspace's APFS
+witness before reserving the Agent's Connector. Incomplete preparations can
+recover the original server intent. Explicit account disconnect withdraws
+only that account's participation. Normal Quit closes Connector admission,
+stops the app-owned Codex App Servers, and reports confirmed retirement to
+reachable installations. Within the running app, an Agent's workspace remains
+reserved until its exact App Server exits. A delayed shutdown retains its
+Connector task and ownership. Relaunch restores assignments from the
+installation and account.
+
 ## Protocol and physical ownership
 
 ### Execution-only credential file boundary

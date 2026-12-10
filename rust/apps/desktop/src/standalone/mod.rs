@@ -130,6 +130,16 @@ impl DesktopState {
     }
 }
 
+pub(crate) async fn mac_native_owner(
+    app: &tauri::AppHandle,
+    storage: chapchoo_harness::NativeStorage,
+) -> DesktopResult<chapchoo_harness::NativeOwner> {
+    app.state::<DesktopState>()
+        .host()
+        .await?
+        .native_mac_owner(storage)
+}
+
 pub(super) fn run() -> tauri::Result<()> {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
@@ -152,12 +162,14 @@ pub(super) fn run() -> tauri::Result<()> {
                 app.path().app_cache_dir()?.join("client"),
             ));
             app.manage(crate::client::files::Transfers::default());
+            app.manage(crate::client::mac_host::MacHost::default());
             app.manage(DesktopState {
                 path,
                 installation: tokio::sync::OnceCell::new(),
                 host: Mutex::new(None),
                 closing: CancellationToken::new(),
             });
+            crate::client::mac_host::MacHost::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -180,6 +192,8 @@ pub(super) fn run() -> tauri::Result<()> {
             crate::client::connections::desktop_client_disconnect,
             crate::client::connections::desktop_client_workspaces,
             crate::client::connections::desktop_client_select_workspace,
+            crate::client::mac_host::desktop_mac_host_available,
+            crate::client::mac_host::desktop_create_mac_agent,
             crate::client::operations::desktop_client_call,
             crate::client::operations::desktop_client_message_page,
             crate::client::files::desktop_client_begin_upload,
@@ -247,13 +261,18 @@ pub(super) fn run() -> tauri::Result<()> {
                 if state.closing.is_cancelled() {
                     return;
                 }
+                app.state::<crate::client::mac_host::MacHost>().close();
                 state.closing.cancel();
                 let app = app.clone();
                 let _shutdown = tauri::async_runtime::spawn(async move {
-                    let host = app.state::<DesktopState>().host.lock().await.take();
-                    if let Some(host) = host {
-                        host.shutdown().await;
-                    }
+                    let mac = app.state::<crate::client::mac_host::MacHost>();
+                    let local = async {
+                        let host = app.state::<DesktopState>().host.lock().await.take();
+                        if let Some(host) = host {
+                            host.shutdown().await;
+                        }
+                    };
+                    tokio::join!(mac.shutdown(), local);
                     app.exit(0);
                 });
             }

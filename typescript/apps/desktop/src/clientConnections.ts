@@ -80,6 +80,10 @@ const errors: Record<string, string> = {
   transport: "Chapchoo could not reach the server. Try again.",
   access_denied: "This workspace is unavailable to your account.",
   invalid_input: "Check the value and try again.",
+  mac_unavailable:
+    "Chapchoo could not verify this Mac as an execution environment.",
+  workspace_unavailable:
+    "The Agent workspace could not be prepared. Retry the same save.",
   model_attempt_pending:
     "Retry the previous model connection details to confirm its result.",
 };

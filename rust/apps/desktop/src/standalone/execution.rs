@@ -302,6 +302,14 @@ impl Host {
         Ok(())
     }
 
+    pub(super) fn native_mac_owner(&self, storage: NativeStorage) -> DesktopResult<NativeOwner> {
+        let source = self.codex_source.subscribe();
+        NativeOwner::new_standalone(storage, self.preparer.clone(), move || {
+            native_supply(*source.borrow())
+        })
+        .map_err(|_| DesktopError::Runtime)
+    }
+
     pub async fn has_execution(&self, agent: &str) -> bool {
         let slot = self.executions.lock().await.get(agent).cloned();
         if let Some(slot) = slot {
@@ -378,11 +386,7 @@ impl Host {
                 now()?,
             )
             .await?;
-        let native =
-            NativeOwner::new_standalone(storage.clone(), self.preparer.clone(), move || {
-                native_supply(*source.borrow())
-            })
-            .map_err(|_| DesktopError::Runtime)?;
+        let native = self.native_mac_owner(storage.clone())?;
         let stop = CancellationToken::new();
         let task = tokio::spawn(chapchoo::connector::run_standalone(
             self.control.clone(),
@@ -397,6 +401,7 @@ impl Host {
                     .attachments
                     .as_ref()
                     .map(|files| files.identity.clone()),
+                retirement: None,
             },
         ));
         *execution = Some(Execution {

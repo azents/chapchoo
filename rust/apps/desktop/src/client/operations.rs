@@ -29,9 +29,9 @@ use super::{
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Scope {
-    account: AccountKey,
-    client_api_url: String,
-    workspace_id: String,
+    pub(super) account: AccountKey,
+    pub(super) client_api_url: String,
+    pub(super) workspace_id: String,
     agent_id: Option<String>,
     agent_handle: Option<String>,
 }

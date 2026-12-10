@@ -86,21 +86,24 @@ class ChartContractsTest(unittest.TestCase):
     def environment(container: Manifest) -> dict[str, Manifest]:
         return {entry["name"]: entry for entry in container["env"]}
 
-    def test_desktop_api_origin_is_published_only_to_general_web(self) -> None:
-        origin = "https://client.example.invalid"
-        documents = self.render({"desktopClientApiUrl": origin})
+    def test_desktop_api_origins_are_published_only_to_general_web(self) -> None:
+        client = "https://client.example.invalid"
+        control = "https://control.example.invalid"
+        documents = self.render(
+            {"desktopClientApiUrl": client, "desktopControlApiUrl": control}
+        )
         general = self.component(documents, "general-web")
         admin = self.component(documents, "admin-web")
-        name = "CHAPCHOO_DESKTOP_CLIENT_API_URL"
-        self.assertEqual(
-            self.environment(general["spec"]["template"]["spec"]["containers"][0])[
-                name
-            ],
-            {"name": name, "value": origin},
+        general_env = self.environment(
+            general["spec"]["template"]["spec"]["containers"][0]
         )
-        self.assertNotIn(
-            name, self.environment(admin["spec"]["template"]["spec"]["containers"][0])
-        )
+        admin_env = self.environment(admin["spec"]["template"]["spec"]["containers"][0])
+        for name, origin in (
+            ("CHAPCHOO_DESKTOP_CLIENT_API_URL", client),
+            ("CHAPCHOO_DESKTOP_CONTROL_API_URL", control),
+        ):
+            self.assertEqual(general_env[name], {"name": name, "value": origin})
+            self.assertNotIn(name, admin_env)
 
     def test_configured_attachment_connection_requires_explicit_prefix(self) -> None:
         connection = {

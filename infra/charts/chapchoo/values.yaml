@@ -80,6 +80,8 @@ mail:
   usernameKey: username
   passwordKey: password
 desktopClientApiUrl: ""
+# Optional public gRPC origin for Desktop Agent Connectors.
+desktopControlApiUrl: ""
 general:
   enabled: true
   replicas: 1

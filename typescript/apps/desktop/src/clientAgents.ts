@@ -1,7 +1,7 @@
 import * as auth from "@chapchoo/rpc-client/wire/authentication";
 import * as computers from "@chapchoo/rpc-client/wire/computers";
 import { agentPaletteKeys } from "@chapchoo/web-core/agent-profile";
-import { callClient, wireTime } from "./clientProtocol";
+import { callClient, invokeClient, wireTime } from "./clientProtocol";
 import { connectionErrorKind } from "./clientConnections";
 import { desktop } from "./desktop";
 import type { ClientScope } from "./clientProtocol";
@@ -16,6 +16,7 @@ import type {
 } from "./desktop";
 
 const pageSize = 20;
+const macEnvironment = "this-mac";
 
 async function all<T>(
   read: (after: string | undefined) => Promise<{
@@ -241,28 +242,41 @@ export function remoteAgents(
       }));
     },
     async environments(): Promise<Environment[]> {
-      const choices = await all((after) =>
-        callClient(
-          scope,
-          "list_environments",
-          computers.Page,
-          computers.ProviderChoices,
-          {
-            after,
-            limit: pageSize,
-          },
+      const [choices, mac] = await Promise.all([
+        all((after) =>
+          callClient(
+            scope,
+            "list_environments",
+            computers.Page,
+            computers.ProviderChoices,
+            {
+              after,
+              limit: pageSize,
+            },
+          ),
         ),
+        invokeClient<boolean>(scope, "desktop_mac_host_available", {}),
+      ]);
+      const environments = choices.flatMap(
+        ({ id, name, kind }): Environment[] => {
+          switch (kind) {
+            case computers.ProviderKind.PROVIDER_KIND_KUBERNETES:
+              return [{ id, name, kind: "kubernetes" }];
+            case computers.ProviderKind.PROVIDER_KIND_DOCKER:
+              return [{ id, name, kind: "docker" }];
+            default:
+              return [];
+          }
+        },
       );
-      return choices.flatMap(({ id, name, kind }): Environment[] => {
-        switch (kind) {
-          case computers.ProviderKind.PROVIDER_KIND_KUBERNETES:
-            return [{ id, name, kind: "kubernetes" }];
-          case computers.ProviderKind.PROVIDER_KIND_DOCKER:
-            return [{ id, name, kind: "docker" }];
-          default:
-            return [];
-        }
-      });
+      if (mac)
+        environments.push({
+          id: macEnvironment,
+          name: "Use this Mac",
+          title: "This Mac",
+          kind: "mac",
+        });
+      return environments;
     },
     async connections(): Promise<Connection[]> {
       const shared = authenticationList(workspace).catch((failure: unknown) => {
@@ -393,8 +407,18 @@ export function remoteAgents(
       return available;
     },
     async createAgent(draft: AgentDraft): Promise<Agent> {
-      if (!draft.environmentId)
-        throw new Error("Choose an execution environment.");
+      const { environmentId, ...profile } = draft;
+      if (!environmentId) throw new Error("Choose an execution environment.");
+      if (environmentId === macEnvironment) {
+        const reply = await invokeClient<number[]>(
+          scope,
+          "desktop_create_mac_agent",
+          {
+            draft: profile,
+          },
+        );
+        return agent(computers.Agent.decode(Uint8Array.from(reply)), scope);
+      }
       try {
         const result = await callClient(
           scope,
@@ -403,7 +427,7 @@ export function remoteAgents(
           computers.CreateAgentResult,
           {
             requestId: draft.requestId,
-            providerId: draft.environmentId,
+            providerId: environmentId,
             name: draft.name,
             teamId: scope.workspaceId,
             handle: draft.handle,

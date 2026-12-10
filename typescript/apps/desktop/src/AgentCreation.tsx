@@ -499,10 +499,6 @@ function AgentCreationView({
         >
           {step === 0 && (
             <Stack gap="lg">
-              <Group gap="xs" mt="xl">
-                <NavigationIcon name={isLocal ? "monitor" : "cloud"} />
-                <Text>{isLocal ? "This Mac" : "Cloud"}</Text>
-              </Group>
               <AgentEnvironmentChoices
                 label="Execution environment"
                 items={
@@ -682,6 +678,12 @@ function AgentCreationView({
                 )}
               </div>
               <Stack gap="lg">
+                <Text size="sm" c="dimmed">
+                  {isLocal
+                    ? "This Mac"
+                    : environments?.find((item) => item.id === environment)
+                        ?.name}
+                </Text>
                 <ProfileImageChoices
                   basePath=""
                   label="Profile image"

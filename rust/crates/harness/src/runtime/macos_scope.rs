@@ -45,13 +45,16 @@ fn process(pid: u32) -> Option<BSDInfo> {
 }
 
 /// Start a trusted trampoline that waits until the kernel is watching its exit.
-pub(super) fn command(storage: &NativeStorage, executable: &Path) -> tokio::process::Command {
-    let mut command = storage.command(Path::new("/bin/sh"));
+pub(super) fn command(
+    storage: &NativeStorage,
+    executable: &Path,
+) -> Result<tokio::process::Command, Error> {
+    let mut command = storage.command(Path::new("/bin/sh"))?;
     command
         .args(["-c", r#"kill -STOP $$; exec "$@""#, "chapchoo-codex"])
         .arg(executable)
         .process_group(0);
-    command
+    Ok(command)
 }
 
 pub(super) struct MacScope {
@@ -195,7 +198,7 @@ mod tests {
         let storage = NativeStorage::open_local_agent(&root, "first")?;
         let marker = storage.home().join("background-pid");
         let mut scope = MacScope::new();
-        let mut child = command(&storage, Path::new("/bin/sh"))
+        let mut child = command(&storage, Path::new("/bin/sh"))?
             .args([
                 "-c",
                 r#"/bin/sleep 10 & printf '%s\n' "$!" > "$1"; wait"#,

@@ -52,6 +52,7 @@ pub struct NativeStorage {
     saved: PathBuf,
     root: PathBuf,
     pub(crate) saved_handle: Arc<fs::File>,
+    workspace_handle: crate::AttachmentDirectory,
 }
 impl fmt::Debug for NativeStorage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -71,6 +72,28 @@ impl NativeStorage {
         agents.sync_all().map_err(|_| Error::Storage)?;
         application.sync_all().map_err(|_| Error::Storage)?;
         Ok(storage)
+    }
+
+    /// Open the exact prepared Agent storage without creating any directories.
+    pub fn reopen_local_agent(application_data: &Path, agent_id: &str) -> Result<Self, Error> {
+        if !local_agent_name(agent_id) {
+            return Err(Error::Storage);
+        }
+        let application = saved_directory(application_data)?;
+        let agents = existing_private_directory(&application, "agents")?;
+        let saved_handle = Arc::new(existing_private_directory(&agents, agent_id)?);
+        let native = existing_private_directory(&saved_handle, ".chapchoo-native")?;
+        for class in PrivateClass::ALL {
+            existing_private_directory(&native, class.name())?;
+        }
+        let workspace_handle = workspace_descriptor(&native)?;
+        let saved = application_data.join("agents").join(agent_id);
+        Ok(Self {
+            root: saved.join(".chapchoo-native"),
+            saved,
+            saved_handle,
+            workspace_handle,
+        })
     }
 
     /// Observe the prepared workspace without creating it or running a write probe.
@@ -112,6 +135,7 @@ impl NativeStorage {
             root: saved.join(".chapchoo-native"),
             saved,
             saved_handle,
+            workspace_handle: workspace_descriptor(&root_handle)?,
         };
         // An actual write is stronger than intended mount configuration.
         let probe = tempfile::NamedTempFile::new_in(storage.root()).map_err(|_| Error::Storage)?;
@@ -142,9 +166,10 @@ impl NativeStorage {
         self.root.join(PrivateClass::Workspace.name())
     }
     pub fn attachment_workspace(&self) -> Result<crate::AttachmentDirectory, Error> {
-        let native = private_directory(&self.saved_handle, ".chapchoo-native")?;
-        let workspace = private_directory(&native, PrivateClass::Workspace.name())?;
-        crate::AttachmentDirectory::from_authorized_directory(workspace).map_err(|_| Error::Storage)
+        self.workspace_handle
+            .check_location(&self.workspace())
+            .map_err(|_| Error::Storage)?;
+        Ok(self.workspace_handle.clone())
     }
     pub(crate) fn installations(&self) -> PathBuf {
         self.root.join(PrivateClass::Installations.name())
@@ -152,7 +177,10 @@ impl NativeStorage {
     pub(crate) fn capture_root(&self) -> PathBuf {
         self.root.join(PrivateClass::Capture.name())
     }
-    pub(crate) fn command(&self, executable: &Path) -> tokio::process::Command {
+    pub(crate) fn command(&self, executable: &Path) -> Result<tokio::process::Command, Error> {
+        self.workspace_handle
+            .check_location(&self.workspace())
+            .map_err(|_| Error::Storage)?;
         let mut command = tokio::process::Command::new(executable);
         command
             .env_clear()
@@ -164,8 +192,13 @@ impl NativeStorage {
             .env("XDG_DATA_HOME", self.home().join(".local/share"))
             .env("TMPDIR", self.temporary())
             .env("LANG", "C.UTF-8");
-        command
+        Ok(command)
     }
+}
+
+fn workspace_descriptor(native: &fs::File) -> Result<crate::AttachmentDirectory, Error> {
+    let workspace = existing_private_directory(native, PrivateClass::Workspace.name())?;
+    crate::AttachmentDirectory::from_authorized_directory(workspace).map_err(|_| Error::Storage)
 }
 
 fn local_agent_name(agent_id: &str) -> bool {
@@ -288,6 +321,33 @@ mod tests {
         assert!(NativeStorage::open(&alias).is_err());
         Ok(())
     }
+    #[test]
+    fn ready_local_workspace_reopens_without_replacing_missing_storage()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let application = fs::canonicalize(root.path())?;
+        let storage = NativeStorage::open_local_agent(&application, "agent-first")?;
+        let sibling = NativeStorage::open_local_agent(&application, "agent-second")?;
+        fs::write(storage.workspace().join("retained.txt"), "first")?;
+        fs::write(sibling.workspace().join("retained.txt"), "second")?;
+        let existing = NativeStorage::reopen_local_agent(&application, "agent-first")?;
+        assert_eq!(
+            fs::read_to_string(existing.workspace().join("retained.txt"))?,
+            "first"
+        );
+        fs::rename(existing.workspace(), existing.root().join("offline"))?;
+        assert!(NativeStorage::reopen_local_agent(&application, "agent-first").is_err());
+        assert!(existing.attachment_workspace().is_err());
+        assert!(!existing.workspace().exists());
+        fs::create_dir(existing.workspace())?;
+        assert!(existing.command(Path::new("/bin/sh")).is_err());
+        assert_eq!(
+            fs::read_to_string(sibling.workspace().join("retained.txt"))?,
+            "second"
+        );
+        Ok(())
+    }
+
     #[test]
     fn owned_directory_cannot_be_redirected() -> Result<(), Box<dyn std::error::Error>> {
         let saved = tempfile::tempdir()?;

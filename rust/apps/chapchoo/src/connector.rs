@@ -153,7 +153,7 @@ pub async fn run(
         stop,
         storage,
         native,
-        (original_source, mount_probe),
+        (original_source, mount_probe, None),
     )
     .await?;
     Ok(())
@@ -181,7 +181,7 @@ pub async fn run_standalone(
         stop,
         runtime.storage,
         runtime.native,
-        (original_source, None),
+        (original_source, None, runtime.retirement),
     )
     .await
 }
@@ -191,6 +191,7 @@ pub struct StandaloneConnector {
     pub storage: NativeStorage,
     pub native: NativeOwner,
     pub attachments: Option<LocalAttachmentIdentity>,
+    pub retirement: Option<tokio::sync::oneshot::Sender<Retirement>>,
 }
 
 #[cfg(target_os = "macos")]
@@ -215,9 +216,10 @@ async fn run_owned(
     sources: (
         Option<std::sync::Arc<original_reads::OriginalSource>>,
         Option<KubernetesMountProbe>,
+        Option<tokio::sync::oneshot::Sender<Retirement>>,
     ),
 ) -> Result<Retirement, AppError> {
-    let (original_source, mount_probe) = sources;
+    let (original_source, mount_probe, retirement) = sources;
     let identify = original_source
         .as_ref()
         .map(|source| source.identify.clone());
@@ -230,7 +232,10 @@ async fn run_owned(
         Err(error) => {
             return crate::completion::complete(
                 Err(error),
-                native.finish().await.map(|_| ()).map_err(Into::into),
+                finish_native(native, retirement)
+                    .await
+                    .map(|_| ())
+                    .map_err(Into::into),
             );
         }
     };
@@ -266,7 +271,7 @@ async fn run_owned(
         capture_sync.finish(),
         operations.finish(),
         stages.finish(),
-        native.finish()
+        finish_native(native, retirement)
     );
     let primary = crate::completion::complete(primary, capture_cleanup);
     let primary = crate::completion::complete(primary, operation_cleanup);
@@ -278,6 +283,17 @@ async fn run_owned(
         (Ok(()), Ok(retirement)) => Ok(retirement),
     }
 }
+async fn finish_native(
+    native: NativeOwner,
+    retirement: Option<tokio::sync::oneshot::Sender<Retirement>>,
+) -> Result<Retirement, chapchoo_harness::Error> {
+    let outcome = native.finish().await;
+    if let (Some(observer), Ok(proof)) = (retirement, &outcome) {
+        let _ = observer.send(*proof);
+    }
+    outcome
+}
+
 struct ConnectorCleanupFailure {
     primary: AppError,
     cleanup: chapchoo_harness::Error,
@@ -416,12 +432,17 @@ async fn connected(
     let mut open = Request::new(ReceiverStream::new(receiver));
     open.metadata_mut()
         .insert("authorization", format!("Bearer {}", key.expose()).parse()?);
-    let mut stream = tokio::time::timeout(Duration::from_secs(10), client.open(open))
-        .await??
-        .into_inner();
-    let first = tokio::time::timeout(Duration::from_secs(10), stream.message())
-        .await??
-        .ok_or("Connector acceptance is missing")?;
+    let mut stream = tokio::select! {
+        biased;
+        () = stop.cancelled() => return Ok(()),
+        result = tokio::time::timeout(Duration::from_secs(10), client.open(open)) => result??.into_inner(),
+    };
+    let first = tokio::select! {
+        biased;
+        () = stop.cancelled() => return Ok(()),
+        result = tokio::time::timeout(Duration::from_secs(10), stream.message()) =>
+            result??.ok_or("Connector acceptance is missing")?,
+    };
     let Some(wire::control_frame::Payload::Connected(connected)) = first.payload else {
         return Err("Expected Connector acceptance".into());
     };

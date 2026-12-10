@@ -225,7 +225,7 @@ impl Preparer {
             .map_err(|_| Error::Storage)?;
         let log =
             fs::File::create(stage.path().join("npm-result.json")).map_err(|_| Error::Storage)?;
-        let mut command = self.storage.command(&node);
+        let mut command = self.storage.command(&node)?;
         command
             .current_dir(stage.path())
             .env("PATH", node_root.join("bin"))
@@ -638,7 +638,7 @@ async fn probe_version(
     node: &Path,
     script: bool,
 ) -> Result<String, Error> {
-    let mut command = storage.command(if script { node } else { executable });
+    let mut command = storage.command(if script { node } else { executable })?;
     if script {
         command.arg(executable);
     }

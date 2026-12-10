@@ -22,7 +22,8 @@ export interface Profile {
 export interface Environment {
   id: string;
   name: string;
-  kind: "docker" | "kubernetes";
+  kind: "docker" | "kubernetes" | "mac";
+  title?: string;
 }
 
 export interface Connection {

@@ -373,6 +373,9 @@
     "desktopClientApiUrl": {
       "type": "string"
     },
+    "desktopControlApiUrl": {
+      "type": "string"
+    },
     "general": {
       "$ref": "#/$defs/web"
     },

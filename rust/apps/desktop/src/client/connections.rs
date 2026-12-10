@@ -56,6 +56,10 @@ pub(crate) enum Error {
     AccessDenied,
     #[error("Check the value and try again.")]
     InvalidInput,
+    #[error("This Mac could not be verified as an execution environment.")]
+    MacUnavailable,
+    #[error("The Agent workspace could not be prepared. Retry the same save.")]
+    WorkspaceUnavailable,
     #[error("The server returned an unexpected result.")]
     UnexpectedResponse,
     #[error("The attachment exceeds the file limit.")]
@@ -139,7 +143,7 @@ impl ClientState {
         }
     }
 
-    async fn repository<T: Send + 'static>(
+    pub(super) async fn repository<T: Send + 'static>(
         &self,
         operation: impl FnOnce(&mut Repository) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
@@ -170,6 +174,30 @@ impl ClientState {
         let lease = self.account_lease(key)?;
         let _held = lease.lock().await;
         self.session_under_lease(key).await
+    }
+
+    pub(super) async fn saved_mac_accounts(&self) -> Result<Vec<(AccountKey, String)>, Error> {
+        self.repository(|repository| {
+            Ok(repository
+                .registry
+                .servers
+                .iter()
+                .flat_map(|(address, server)| {
+                    server.accounts.iter().filter_map(|(id, account)| {
+                        account.committed.as_ref().map(|binding| {
+                            (
+                                AccountKey {
+                                    installation_address: address.clone(),
+                                    account_id: id.clone(),
+                                },
+                                binding.client_api_url.clone(),
+                            )
+                        })
+                    })
+                })
+                .collect())
+        })
+        .await
     }
 
     pub(super) async fn channel_for(
@@ -356,6 +384,7 @@ pub(crate) fn desktop_client_cancel_validation(
 #[tauri::command]
 pub(crate) async fn desktop_client_login(
     state: State<'_, ClientState>,
+    mac: State<'_, super::mac_host::MacHost>,
     ticket_id: String,
     email: String,
     password: String,
@@ -397,6 +426,10 @@ pub(crate) async fn desktop_client_login(
         })
         .await?;
     state.clean_retired(cleanup, false);
+    mac.suspend(&key.installation_address, Some(&key.account_id))
+        .await;
+    mac.resume(&key.installation_address, Some(&key.account_id))
+        .await;
     Ok(key)
 }
 
@@ -465,9 +498,12 @@ pub(crate) async fn desktop_client_rename_server(
 #[tauri::command]
 pub(crate) async fn desktop_client_disconnect(
     state: State<'_, ClientState>,
+    mac: State<'_, super::mac_host::MacHost>,
     installation_address: String,
     account_id: Option<String>,
 ) -> Result<(), Error> {
+    mac.suspend(&installation_address, account_id.as_deref())
+        .await;
     let attempt = state.attempt.clone();
     let cached_address = installation_address.clone();
     let cached_account = account_id.clone();
@@ -483,7 +519,9 @@ pub(crate) async fn desktop_client_disconnect(
             }
             repository.remove(&installation_address, account_id.as_deref())
         })
-        .await?;
+        .await;
+    mac.resume(&cached_address, cached_account.as_deref()).await;
+    let removed = removed?;
     let cache = state.message_cache.clone();
     let _ = tokio::task::spawn_blocking(move || {
         cache.purge(&cached_address, cached_account.as_deref())

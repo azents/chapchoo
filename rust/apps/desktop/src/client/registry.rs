@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use chapchoo_crypto::{BearerSecret, payload_fingerprint};
 use rustix::fs::{Mode, OFlags};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
@@ -125,6 +126,49 @@ impl Keychain for MacKeychain {
     }
 }
 
+const MAC_KEYCHAIN_SERVICE: &str = "io.chapchoo.desktop.mac-host";
+
+pub(super) struct MacIdentity {
+    pub(super) directory: PathBuf,
+    pub(super) proof: BearerSecret,
+    pub(super) computer_id: Option<String>,
+}
+
+impl MacIdentity {
+    pub(super) fn publish_binding(&mut self, computer_id: &str) -> Result<(), Error> {
+        if !valid_computer_id(computer_id) {
+            return Err(Error::UnexpectedResponse);
+        }
+        if let Some(expected) = &self.computer_id {
+            return if expected == computer_id {
+                Ok(())
+            } else {
+                Err(Error::Conflict)
+            };
+        }
+        let mut file =
+            tempfile::NamedTempFile::new_in(&self.directory).map_err(|_| Error::Storage)?;
+        file.write_all(computer_id.as_bytes())
+            .map_err(|_| Error::Storage)?;
+        file.as_file().sync_all().map_err(|_| Error::Storage)?;
+        file.persist_noclobber(self.directory.join("computer"))
+            .map_err(|_| Error::Storage)?;
+        File::open(&self.directory)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| Error::Storage)?;
+        self.computer_id = Some(computer_id.to_owned());
+        Ok(())
+    }
+}
+
+fn valid_computer_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() < 128
+        && id
+            .bytes()
+            .all(|value| value.is_ascii_alphanumeric() || matches!(value, b'-' | b'_'))
+}
+
 #[derive(Debug)]
 pub(super) struct Repository {
     directory: PathBuf,
@@ -165,6 +209,86 @@ impl Repository {
             _lock: lock,
             registry,
         })
+    }
+
+    pub(super) fn mac_identity(
+        &self,
+        key: &AccountKey,
+        create: bool,
+    ) -> Result<Option<MacIdentity>, Error> {
+        if self
+            .registry
+            .account(key)
+            .and_then(|account| account.committed.as_ref())
+            .is_none()
+        {
+            return Err(Error::SignInRequired);
+        }
+        let account = serde_json::to_string(key).map_err(|_| Error::Storage)?;
+        let digest = payload_fingerprint("desktop-mac-host", &[account.as_bytes()]);
+        let label: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let directory = self.directory.join(format!("mac-{label}"));
+        let directory_present = match fs::symlink_metadata(&directory) {
+            Ok(info) if info.is_dir() && is_private(&info, 0o700) => true,
+            Ok(_) => return Err(Error::Storage),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(_) => return Err(Error::Storage),
+        };
+        if !create && !directory_present {
+            return Ok(None);
+        }
+        let proof = match get_generic_password(MAC_KEYCHAIN_SERVICE, &account) {
+            Ok(data) => {
+                let data = Zeroizing::new(data);
+                BearerSecret::parse(
+                    std::str::from_utf8(&data)
+                        .map_err(|_| Error::Keychain)?
+                        .to_owned(),
+                )
+                .map_err(|_| Error::Keychain)?
+            }
+            Err(error) if error.code() == errSecItemNotFound && !directory_present => {
+                if !create {
+                    return Ok(None);
+                }
+                let proof = BearerSecret::generate().map_err(|_| Error::Keychain)?;
+                set_generic_password(MAC_KEYCHAIN_SERVICE, &account, proof.expose().as_bytes())
+                    .map_err(|_| Error::Keychain)?;
+                proof
+            }
+            Err(_) => return Err(Error::Keychain),
+        };
+        if !directory_present {
+            if !create {
+                return Ok(None);
+            }
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&directory)
+                .map_err(|_| Error::Storage)?;
+            File::open(&self.directory)
+                .and_then(|directory| directory.sync_all())
+                .map_err(|_| Error::Storage)?;
+        }
+        let computer_id = match open_private(&directory.join("computer"), false) {
+            Ok(file) => {
+                let mut id = String::new();
+                file.take(128)
+                    .read_to_string(&mut id)
+                    .map_err(|_| Error::Storage)?;
+                if !valid_computer_id(&id) {
+                    return Err(Error::Storage);
+                }
+                Some(id)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => return Err(Error::Storage),
+        };
+        Ok(Some(MacIdentity {
+            directory: fs::canonicalize(directory).map_err(|_| Error::Storage)?,
+            proof,
+            computer_id,
+        }))
     }
 
     pub(super) fn save(&self) -> Result<(), Error> {

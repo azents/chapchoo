@@ -2,6 +2,7 @@
 
 pub(crate) mod connections;
 pub(crate) mod files;
+pub(crate) mod mac_host;
 mod message_cache;
 pub(crate) mod operations;
 mod registry;
@@ -13,7 +14,16 @@ use chapchoo_protocol::accounts::{
     team_management_client::TeamManagementClient,
 };
 use chapchoo_protocol::conversations::{
-    OwnerMessagesRequest, conversations_client::ConversationsClient,
+    CurrentCaptureRequest, OwnerMessagesRequest, connector_capture_client::ConnectorCaptureClient,
+    conversations_client::ConversationsClient,
+};
+use chapchoo_protocol::{
+    control::{
+        ConnectorFrame, ConnectorKeyRequest,
+        connector_authentication_client::ConnectorAuthenticationClient,
+        connector_connection_client::ConnectorConnectionClient,
+    },
+    server_tools::{CatalogRequest, server_tools_client::ServerToolsClient},
 };
 use chapchoo_rpc::DOMAIN_REASON_METADATA;
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -51,6 +61,7 @@ struct Descriptor {
     product: String,
     version: u32,
     client_api_url: String,
+    control_api_url: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -77,7 +88,7 @@ async fn verify_installation(
     allow_loopback: bool,
 ) -> Result<VerifiedDestination, ValidationError> {
     let installation = canonical_installation(address.trim(), allow_loopback)?;
-    let api = discover(&installation, allow_loopback).await?;
+    let (api, _) = discover(&installation, allow_loopback).await?;
     let channel = client_channel(&api).await?;
     tokio::time::timeout(REQUEST_TIMEOUT, verify_client(channel))
         .await
@@ -132,15 +143,11 @@ fn canonical_installation(address: &str, allow_loopback: bool) -> Result<Url, Va
 }
 
 fn descriptor_origin(
-    descriptor: Descriptor,
+    advertised: &str,
     installation: &Url,
     allow_loopback: bool,
 ) -> Result<Url, ValidationError> {
-    if descriptor.product != "chapchoo" || descriptor.version != 1 {
-        return Err(ValidationError::UnsupportedInstallation);
-    }
-    let api = parse_address(&descriptor.client_api_url)
-        .map_err(|_| ValidationError::UnsupportedInstallation)?;
+    let api = parse_address(advertised).map_err(|_| ValidationError::UnsupportedInstallation)?;
     let secure = installation.scheme() == "https" && api.scheme() == "https";
     let local = allow_loopback
         && installation.scheme() == "http"
@@ -178,7 +185,10 @@ fn discovery_client(installation: &Url) -> Result<reqwest::Client, ValidationErr
         .map_err(|_| ValidationError::InstallationUnavailable)
 }
 
-async fn discover(installation: &Url, allow_loopback: bool) -> Result<Url, ValidationError> {
+async fn discover(
+    installation: &Url,
+    allow_loopback: bool,
+) -> Result<(Url, Option<Url>), ValidationError> {
     let endpoint = installation
         .join(DISCOVERY_PATH)
         .map_err(|_| ValidationError::InvalidAddress)?;
@@ -207,9 +217,52 @@ async fn discover(installation: &Url, allow_loopback: bool) -> Result<Url, Valid
         }
         body.extend_from_slice(&chunk);
     }
-    let descriptor =
+    let descriptor: Descriptor =
         serde_json::from_slice(&body).map_err(|_| ValidationError::UnsupportedInstallation)?;
-    descriptor_origin(descriptor, installation, allow_loopback)
+    if descriptor.product != "chapchoo" || descriptor.version != 1 {
+        return Err(ValidationError::UnsupportedInstallation);
+    }
+    let client = descriptor_origin(&descriptor.client_api_url, installation, allow_loopback)?;
+    let control = descriptor
+        .control_api_url
+        .and_then(|advertised| descriptor_origin(&advertised, installation, allow_loopback).ok());
+    Ok((client, control))
+}
+
+async fn control_channel(
+    installation_address: &str,
+    expected_client_origin: &str,
+) -> Result<Option<Channel>, ValidationError> {
+    let local = allows_loopback();
+    let installation = canonical_installation(installation_address, local)?;
+    let (client, control) = discover(&installation, local).await?;
+    if client.origin().ascii_serialization() != expected_client_origin {
+        return Err(ValidationError::ClientUnavailable);
+    }
+    let Some(control) = control else {
+        return Ok(None);
+    };
+    let channel = client_channel(&control).await?;
+    let verified = tokio::time::timeout(REQUEST_TIMEOUT, verify_control(channel.clone()))
+        .await
+        .unwrap_or(false);
+    Ok(verified.then_some(channel))
+}
+
+async fn verify_control(channel: Channel) -> bool {
+    let mut authentication = ConnectorAuthenticationClient::new(channel.clone());
+    let mut connection = ConnectorConnectionClient::new(channel.clone());
+    let mut capture = ConnectorCaptureClient::new(channel.clone());
+    let mut tools = ServerToolsClient::new(channel);
+    let (exchange, open, state, catalog) = tokio::join!(
+        authentication.exchange(ConnectorKeyRequest::default()),
+        connection.open(tokio_stream::empty::<ConnectorFrame>()),
+        capture.current(CurrentCaptureRequest::default()),
+        tools.catalog(CatalogRequest::default()),
+    );
+    [exchange.err(), open.err(), state.err(), catalog.err()]
+        .iter()
+        .all(|result| result.as_ref().is_some_and(is_client_rejection))
 }
 
 async fn client_channel(api: &Url) -> Result<Channel, ValidationError> {
@@ -291,30 +344,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_downgrades_and_unexpected_descriptors() -> Result<(), ValidationError> {
+    fn rejects_downgrades_and_non_origin_destinations() -> Result<(), ValidationError> {
         let installation = canonical_installation("https://server.example.invalid", true)?;
-        let descriptor = |version, api: &str| Descriptor {
-            product: "chapchoo".to_owned(),
-            version,
-            client_api_url: api.to_owned(),
-        };
         assert_eq!(
-            descriptor_origin(
-                descriptor(1, "https://api.example.invalid"),
-                &installation,
-                false,
-            )?
-            .as_str(),
+            descriptor_origin("https://api.example.invalid", &installation, false)?.as_str(),
             "https://api.example.invalid/"
         );
-        for (version, api) in [
-            (2, "https://api.example.invalid"),
-            (1, "https://api.example.invalid/path"),
-            (1, "http://127.0.0.1:50051"),
-            (1, "https://user@api.example.invalid"),
+        for invalid in [
+            "https://api.example.invalid/path",
+            "http://127.0.0.1:50051",
+            "https://user@api.example.invalid",
         ] {
             assert_eq!(
-                descriptor_origin(descriptor(version, api), &installation, true),
+                descriptor_origin(invalid, &installation, true),
                 Err(ValidationError::UnsupportedInstallation)
             );
         }
