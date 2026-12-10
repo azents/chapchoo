@@ -70,6 +70,13 @@ export function getDesktopClientOrigin(): string | null {
   );
 }
 
+export function getDesktopControlOrigin(): string | null {
+  return desktopClientOrigin(
+    process.env.CHAPCHOO_DESKTOP_CONTROL_API_URL ?? null,
+    process.env.CHAPCHOO_PUBLIC_URL ?? "http://localhost:3003",
+  );
+}
+
 /** Safe server-to-provider values; private endpoints stay on the Node side. */
 export function getPublicConfig(): { publicBasePath: string } {
   return {

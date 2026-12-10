@@ -47,3 +47,25 @@ void test("an unpublished descriptor never falls back to the private backend", (
   );
   assert.equal(JSON.parse(output), null);
 });
+
+void test("a published Control origin is explicit and independent of the Client origin", () => {
+  const config = new URL("./index.ts", import.meta.url).href;
+  const script = `const{getDesktopClientOrigin,getDesktopControlOrigin}=await import(${JSON.stringify(config)});console.log(JSON.stringify([getDesktopClientOrigin(),getDesktopControlOrigin()]));`;
+  const output = execFileSync(
+    process.execPath,
+    ["--experimental-strip-types", "--input-type=module", "-e", script],
+    {
+      encoding: "utf8",
+      env: {
+        NODE_ENV: "production",
+        CHAPCHOO_PUBLIC_URL: "https://web.example.invalid/chapchoo",
+        CHAPCHOO_DESKTOP_CLIENT_API_URL: "https://client.example.invalid",
+        CHAPCHOO_DESKTOP_CONTROL_API_URL: "https://control.example.invalid",
+      },
+    },
+  );
+  assert.deepEqual(JSON.parse(output), [
+    "https://client.example.invalid",
+    "https://control.example.invalid",
+  ]);
+});

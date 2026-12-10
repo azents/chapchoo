@@ -36,16 +36,7 @@ pub(in crate::standalone) struct LocalChatFiles {
 
 impl LocalChatFiles {
     pub fn open(store: Store, root: &Path) -> io::Result<Self> {
-        let path = std::env::current_exe()?;
-        let directory = path
-            .parent()
-            .ok_or_else(|| io::Error::other("Missing macOS executable directory"))?;
-        #[cfg(test)]
-        let directory = directory
-            .parent()
-            .ok_or_else(|| io::Error::other("Missing macOS test executable directory"))?;
-        let identity =
-            LocalAttachmentIdentity::open(directory.join("chapchoo-attachment-identity"), root)?;
+        let identity = LocalAttachmentIdentity::packaged(root)?;
         let storage = FilesystemChatUploads::open(store, root, CAPACITY, OBJECT_BYTES, DEADLINE)?;
         Ok(Self {
             identity,

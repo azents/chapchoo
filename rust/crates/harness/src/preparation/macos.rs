@@ -234,7 +234,7 @@ async fn qualify(
 ) -> Result<(), Error> {
     let version = read_version(
         storage,
-        storage.command(installation.executable()),
+        storage.command(installation.executable())?,
         installation.search_path().to_owned(),
     )
     .await?;

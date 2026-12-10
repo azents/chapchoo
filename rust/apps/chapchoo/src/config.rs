@@ -430,6 +430,7 @@ pub struct WebConfig {
 }
 
 const DESKTOP_CLIENT_API_URL: &str = "CHAPCHOO_DESKTOP_CLIENT_API_URL";
+const DESKTOP_CONTROL_API_URL: &str = "CHAPCHOO_DESKTOP_CONTROL_API_URL";
 
 impl fmt::Debug for WebConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -571,7 +572,8 @@ fn web_environment(
         .filter(|(name, _)| {
             name.to_str().is_some_and(|name| {
                 allowed.contains(&name)
-                    || (matches!(config.app, WebApp::General) && name == DESKTOP_CLIENT_API_URL)
+                    || (matches!(config.app, WebApp::General)
+                        && matches!(name, DESKTOP_CLIENT_API_URL | DESKTOP_CONTROL_API_URL))
             })
         })
         .collect();
@@ -1186,6 +1188,10 @@ mod tests {
                 DESKTOP_CLIENT_API_URL,
                 "https://desktop-client.example.invalid",
             ),
+            (
+                DESKTOP_CONTROL_API_URL,
+                "https://desktop-control.example.invalid",
+            ),
             ("AWS_SECRET_ACCESS_KEY", "aws-canary"),
             ("CHAPCHOO_SMTP_PASSWORD", "smtp-canary"),
             ("NODE_OPTIONS", "--require untrusted-preload"),
@@ -1203,6 +1209,7 @@ mod tests {
             "CHAPCHOO_SETUP_PROOF",
             "CHAPCHOO_GENERAL_BACKEND_URL",
             DESKTOP_CLIENT_API_URL,
+            DESKTOP_CONTROL_API_URL,
             "AWS_SECRET_ACCESS_KEY",
             "CHAPCHOO_SMTP_PASSWORD",
             "NODE_OPTIONS",
@@ -1229,6 +1236,10 @@ mod tests {
         assert_eq!(
             general.get(OsStr::new(DESKTOP_CLIENT_API_URL)),
             Some(&OsString::from("https://desktop-client.example.invalid"))
+        );
+        assert_eq!(
+            general.get(OsStr::new(DESKTOP_CONTROL_API_URL)),
+            Some(&OsString::from("https://desktop-control.example.invalid")),
         );
         let unpublished: HashMap<_, _> = web_environment(
             &config,

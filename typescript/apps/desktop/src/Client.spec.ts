@@ -13,6 +13,11 @@ interface Call {
 declare global {
   interface Window {
     callClientFixture: (call: Call) => Promise<number[] | "sign_in_required">;
+    readMacAuthentications: (payload: number[]) => Promise<number[]>;
+    saveMacFixture: (call: {
+      scope: ClientScope;
+      draft: Record<string, unknown>;
+    }) => Promise<number[]>;
   }
 }
 
@@ -536,4 +541,200 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     releasePreviousMessage();
     resumeFirst();
   }
+});
+
+test("offers This Mac in the shared wizard and creates a server Agent only on save", async ({
+  page,
+}) => {
+  const address = "https://mac-host.example.invalid";
+  const workspace = "mac-workspace";
+  const account = { installationAddress: address, accountId: "mac-owner" };
+  const saved: Array<{ scope: ClientScope; draft: Record<string, unknown> }> =
+    [];
+  const response = (value: Uint8Array): number[] => Array.from(value);
+  const agent = Computers.Agent.create({
+    id: "fixture-mac-agent",
+    teamId: workspace,
+    name: "Mac Agent",
+    handle: "mac-agent",
+    paletteKey: "sage",
+    profileImageId: "fixture-profile",
+    profileImageAssetKey: "03-corgi",
+  });
+  await page.exposeFunction(
+    "saveMacFixture",
+    (call: (typeof saved)[number]) => {
+      saved.push(call);
+      return response(Computers.Agent.encode(agent).finish());
+    },
+  );
+  const { AuthenticationList, Kind, ListRequest } =
+    await import("@chapchoo/rpc-client/wire/authentication");
+  await page.exposeFunction("readMacAuthentications", (payload: number[]) => {
+    const { scope } = ListRequest.decode(Uint8Array.from(payload));
+    return response(
+      AuthenticationList.encode(
+        AuthenticationList.create({
+          items: scope?.personal
+            ? [
+                {
+                  id: "fixture-model",
+                  name: "Fixture ChatGPT",
+                  kind: Kind.KIND_CHATGPT,
+                },
+              ]
+            : [],
+        }),
+      ).finish(),
+    );
+  });
+  await page.addInitScript(
+    ({ address, workspace, account, replies }) => {
+      type Args = {
+        operation?: keyof typeof replies | "list_authentications";
+        scope: ClientScope;
+        draft: Record<string, unknown>;
+        payload: number[];
+      };
+      Object.defineProperty(window, "__TAURI_INTERNALS__", {
+        value: {
+          invoke(command: string, args: Args): Promise<unknown> {
+            switch (command) {
+              case "desktop_start":
+                return Promise.resolve({ codexSource: "managed" });
+              case "desktop_agents":
+                return Promise.resolve([]);
+              case "desktop_toolbar":
+                return Promise.resolve({ center: 20, height: 40, leading: 88 });
+              case "desktop_client_connections":
+                return Promise.resolve([
+                  {
+                    installationAddress: address,
+                    name: "Mac fixture",
+                    accounts: [
+                      {
+                        accountId: account.accountId,
+                        email: "mac-owner@example.invalid",
+                        clientApiUrl: address,
+                        workspaceId: workspace,
+                      },
+                    ],
+                  },
+                ]);
+              case "desktop_client_workspaces":
+                return Promise.resolve([
+                  { id: workspace, name: "Mac workspace" },
+                ]);
+              case "desktop_mac_host_available":
+                return Promise.resolve(true);
+              case "desktop_create_mac_agent":
+                return window.saveMacFixture(args);
+              case "desktop_client_call":
+                if (args.operation === "list_authentications")
+                  return window.readMacAuthentications(args.payload);
+                return args.operation && Object.hasOwn(replies, args.operation)
+                  ? Promise.resolve(replies[args.operation])
+                  : Promise.reject(
+                      new Error(
+                        "Unexpected Client operation " + args.operation,
+                      ),
+                    );
+              default:
+                return Promise.reject(
+                  new Error("Unexpected command " + command),
+                );
+            }
+          },
+        },
+      });
+    },
+    {
+      address,
+      workspace,
+      account,
+      replies: {
+        list_agents: response(
+          Computers.AgentList.encode({ items: [] }).finish(),
+        ),
+        list_profiles: response(
+          Computers.AgentProfileImages.encode({
+            items: [
+              {
+                id: "fixture-profile",
+                internalName: "Corgi",
+                assetKey: "03-corgi",
+              },
+            ],
+          }).finish(),
+        ),
+        list_environments: response(
+          Computers.ProviderChoices.encode({
+            items: [
+              {
+                id: "fixture-provider",
+                name: "Fixture Cloud",
+                kind: Computers.ProviderKind.PROVIDER_KIND_DOCKER,
+              },
+            ],
+          }).finish(),
+        ),
+        check_agent_handle: response(
+          Computers.HandleAvailability.encode({ available: true }).finish(),
+        ),
+      },
+    },
+  );
+
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Mac fixture · mac-owner@example.invalid" })
+    .click();
+  const newAgent = page.getByRole("button", { name: "New Agent", exact: true });
+  await newAgent.click();
+  const environment = page.getByRole("radiogroup", {
+    name: "Execution environment",
+  });
+  const mac = environment.getByRole("radio", { name: "Use this Mac" });
+  await expect(
+    environment.getByRole("radio", { name: "Fixture Cloud" }),
+  ).toBeVisible();
+  await mac.click();
+  await expect(mac).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(newAgent).toBeVisible();
+  expect(saved).toEqual([]);
+
+  await newAgent.click();
+  await mac.click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "Name", exact: true })
+    .fill("Mac Agent");
+  await page
+    .getByRole("textbox", { name: "Handle", exact: true })
+    .fill("mac-agent");
+  const create = page.getByRole("button", {
+    name: "Create Agent",
+    exact: true,
+  });
+  await expect(create).toBeEnabled();
+  expect(saved).toEqual([]);
+  await create.click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toEqual({
+    scope: {
+      account,
+      clientApiUrl: address,
+      workspaceId: workspace,
+    },
+    draft: {
+      requestId: expect.any(String),
+      name: "Mac Agent",
+      handle: "mac-agent",
+      imageId: "fixture-profile",
+      paletteKey: expect.any(String),
+      authenticationId: "fixture-model",
+    },
+  });
 });

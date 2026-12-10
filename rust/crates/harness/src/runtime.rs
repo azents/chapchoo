@@ -1378,10 +1378,10 @@ impl State {
         };
         let mut command = match transport {
             Transport::CodexAppServer => {
-                let mut command = self.storage.command(applied.executable());
+                let mut command = self.storage.command(applied.executable())?;
                 #[cfg(target_os = "macos")]
                 if matches!(self.scope, Some(PhysicalRuntime::Mac(_))) {
-                    command = macos_scope::command(&self.storage, applied.executable());
+                    command = macos_scope::command(&self.storage, applied.executable())?;
                 }
                 command.args(["-c", "cli_auth_credentials_store=\"file\"", "app-server"]);
                 command
@@ -1400,7 +1400,7 @@ impl State {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(&entrypoint, fs::Permissions::from_mode(0o700))
                     .map_err(|_| Error::Storage)?;
-                let mut command = self.storage.command(&applied.node);
+                let mut command = self.storage.command(&applied.node)?;
                 let declarations = self
                     .pending_tools
                     .as_ref()

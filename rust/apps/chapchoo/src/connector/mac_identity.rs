@@ -5,7 +5,10 @@ use chapchoo_service::OwnedChatOriginal;
 use std::{
     fs::File,
     io::{self, Read},
-    os::fd::{AsFd, BorrowedFd},
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::fs::MetadataExt,
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -38,6 +41,41 @@ impl LocalAttachmentIdentity {
         let directory = File::open(app_data)?;
         let volume = workspace_uuid(&helper, directory.as_fd())?;
         Ok(Self { helper, volume })
+    }
+
+    /// Use the APFS identity helper installed alongside the desktop executable.
+    pub fn packaged(app_data: &Path) -> io::Result<Self> {
+        let executable = std::env::current_exe()?;
+        let directory = executable.parent().ok_or_else(unavailable)?;
+        let directory = if directory.ends_with("deps") {
+            directory.parent().ok_or_else(unavailable)?
+        } else {
+            directory
+        };
+        Self::open(directory.join("chapchoo-attachment-identity"), app_data)
+    }
+
+    /// Witness the existing Agent workspace by descriptor without creating it.
+    pub fn workspace_witness(&self, storage: &NativeStorage) -> io::Result<[u8; 32]> {
+        let directory = storage.attachment_workspace().map_err(|_| unavailable())?;
+        let descriptor = directory.descriptor();
+        if workspace_uuid(&self.helper, descriptor)? != self.volume {
+            return Err(unavailable());
+        }
+        let metadata = File::from(descriptor.try_clone_to_owned()?).metadata()?;
+        let birth = metadata
+            .created()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(io::Error::other)?;
+        Ok(chapchoo_crypto::payload_fingerprint(
+            "mac-agent-workspace",
+            &[
+                &self.volume,
+                &metadata.ino().to_be_bytes(),
+                &birth.as_secs().to_be_bytes(),
+                &birth.subsec_nanos().to_be_bytes(),
+            ],
+        ))
     }
 
     fn identifier(

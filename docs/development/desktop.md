@@ -40,6 +40,14 @@ using its existing loopback public URL. Launch the desktop development process
 with `CHAPCHOO_DESKTOP_ALLOW_LOOPBACK_HTTP=1`. The two addresses must remain
 loopback for the native validation command to admit plaintext. A deployed
 installation advertises its HTTPS Client API origin.
+For a local server that exposes Control, also set
+`CHAPCHOO_DESKTOP_CONTROL_API_URL=http://127.0.0.1:50051` when Client and
+Control share that listener. Use the actual component listener origin when
+they run separately. The app checks Control before showing **This Mac** in a
+connected account's **New Agent** wizard. Explicit account disconnect and app
+Quit stop that account's or app's Connectors. Closing the window preserves
+the app-owned execution.
+
 The desktop development build exposes **Server connections** in Settings for
 testing additional sign-ins and workspace selection. The packaged Client
 entry point follows the complete Agent and Chat acceptance matrix.

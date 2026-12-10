@@ -60,6 +60,14 @@ Admin's common Authentication API does not satisfy Client verification. Producti
 local checks require both addresses to use loopback and the desktop launch
 environment to enable local HTTP.
 
+General Web can also declare `controlApiUrl` for Mac Agent hosting. Configure
+`CHAPCHOO_DESKTOP_CONTROL_API_URL` or the chart's `desktopControlApiUrl` with the
+public component origin. It can share the Client origin. The desktop checks
+the advertised origin against its verified installation and probes Connector
+authentication, connection, capture and server tools without credentials.
+The account session stays on Client. A working Control publication enables
+This Mac in creation. PeerRelay stays on the private peer listener.
+
 ### Computer component deployment
 
 The peer ingress NetworkPolicy permits only this release's backend server
