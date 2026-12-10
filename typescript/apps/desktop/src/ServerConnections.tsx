@@ -573,7 +573,7 @@ export function ServerRail({
   active: AccountKey | null;
   statuses: ReadonlyMap<string, ConnectionStatus>;
   onSelect: (key: AccountKey | null) => void;
-  onAdd?: () => void;
+  onAdd: () => void;
 }): ReactElement {
   return (
     <Tooltip.Group>
@@ -629,20 +629,18 @@ export function ServerRail({
             );
           }),
         )}
-        {onAdd && (
-          <Tooltip label="Add server" {...railTooltipProps}>
-            <UnstyledButton
-              className={classes.railItem}
-              aria-label="Add server"
-              aria-haspopup="dialog"
-              onClick={onAdd}
-            >
-              <span className={classes.railIcon}>
-                <NavigationIcon name="add" />
-              </span>
-            </UnstyledButton>
-          </Tooltip>
-        )}
+        <Tooltip label="Add server" {...railTooltipProps}>
+          <UnstyledButton
+            className={classes.railItem}
+            aria-label="Add server"
+            aria-haspopup="dialog"
+            onClick={onAdd}
+          >
+            <span className={classes.railIcon}>
+              <NavigationIcon name="add" />
+            </span>
+          </UnstyledButton>
+        </Tooltip>
       </nav>
     </Tooltip.Group>
   );

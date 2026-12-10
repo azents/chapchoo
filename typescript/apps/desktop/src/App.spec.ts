@@ -198,6 +198,8 @@ async function installFixture(
                 ];
               case "desktop_connections":
                 return connections;
+              case "desktop_client_connections":
+                return [];
               case "desktop_check_agent_handle":
                 return !agents.some((agent) => agent.handle === args.candidate);
               case "desktop_update_agent_profile": {
@@ -607,6 +609,9 @@ test("keeps the sidebar and content below the native window controls", async ({
   const railEdge = await serverRail.evaluate(
     (element) => element.getBoundingClientRect().right,
   );
+  await expect(
+    serverRail.getByRole("button", { name: "Add server" }),
+  ).toBeVisible();
   const thisMac = serverRail.getByRole("button", { name: "This Mac" });
   await expect(thisMac).toHaveAttribute("aria-current", "true");
   const allAgents = navigation.getByRole("button", { name: "All Agents" });

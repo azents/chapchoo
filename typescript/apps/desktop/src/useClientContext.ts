@@ -70,7 +70,6 @@ function invalidatesWorkspace(reason: string): boolean {
 }
 
 export function useClientContext(
-  enabled: boolean,
   invalidate: (installation: string, accountId?: string) => void,
 ): ClientContext {
   const [connections, setConnections] = useState<ServerConnection[]>([]);
@@ -104,13 +103,12 @@ export function useClientContext(
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
     const lifetime = generations.current;
     void refreshConnections();
     return (): void => {
       ++lifetime.list;
     };
-  }, [enabled, refreshConnections]);
+  }, [refreshConnections]);
 
   useEffect(() => {
     if (!selection) return;

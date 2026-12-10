@@ -58,8 +58,6 @@ const DesktopChat = lazy(async () => ({
   default: (await import("./AgentChat")).DesktopChat,
 }));
 
-const clientModeAvailable = import.meta.env.DEV;
-
 type Selection =
   | { kind: "agents" }
   | { kind: "agent" | "details"; id: string }
@@ -130,7 +128,7 @@ function useAppContainer(): AppViewProps {
     },
     [cache],
   );
-  const client = useClientContext(clientModeAvailable, invalidate);
+  const client = useClientContext(invalidate);
   const [source, setSource] = useState<CodexSource>("managed");
   const [locations, setLocations] = useState(
     () => new Map<string, Selection>(),
@@ -544,7 +542,7 @@ function AppView({
               active={active?.key ?? null}
               statuses={client.statuses}
               onSelect={selectConnection}
-              onAdd={clientModeAvailable ? addServer : undefined}
+              onAdd={addServer}
             />
           </div>
           <aside
@@ -609,7 +607,6 @@ function AppView({
                 aria-current={
                   selection.kind === "settings" ? "page" : undefined
                 }
-                disabled={agents === null && !clientModeAvailable}
                 onClick={() => select({ kind: "settings" })}
               >
                 <NavigationIcon name="settings" /> Settings
@@ -633,18 +630,16 @@ function AppView({
               </Suspense>
             ) : selection.kind === "settings" ? (
               <Stack className={classes.settings}>
-                {clientModeAvailable && (
-                  <ServerConnections
-                    connections={client.connections}
-                    error={client.connectionsError}
-                    statuses={client.statuses}
-                    onAdd={addServer}
-                    onRefresh={client.refreshConnections}
-                    onLogin={openConnection}
-                    onOpen={selectConnection}
-                    onRemove={client.remove}
-                  />
-                )}
+                <ServerConnections
+                  connections={client.connections}
+                  error={client.connectionsError}
+                  statuses={client.statuses}
+                  onAdd={addServer}
+                  onRefresh={client.refreshConnections}
+                  onLogin={openConnection}
+                  onOpen={selectConnection}
+                  onRemove={client.remove}
+                />
                 {!active && agents !== null && (
                   <Radio.Group
                     label="Codex runtime"

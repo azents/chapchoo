@@ -40,6 +40,10 @@ General `/` and Admin `/admin` on one host.
 
 ### Desktop Client discovery
 
+The Desktop app exposes **Add server** in the server rail and in Settings,
+including with the Agent sidebar collapsed. Adding a server starts with
+verifying its installation address.
+
 General Web serves `GET /api/client/connection` beneath its configured public
 mount. The route is anonymous and non-cacheable. It provides the product
 identifier, descriptor version and the explicitly published Client API origin.
