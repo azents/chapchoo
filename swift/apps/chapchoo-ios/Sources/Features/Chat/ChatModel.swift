@@ -29,6 +29,8 @@ final class ChatModel {
   private(set) var uploadProgress: Int?
   private(set) var headlineError: String?
   private(set) var operationError: String?
+  private(set) var activityReadFailed = false
+
   var unconfirmed: PreparedInput? { state.unconfirmed }
   var setAside: [PreparedInput] { state.setAside }
   var draftMatchesUnconfirmed: Bool {
@@ -80,11 +82,14 @@ final class ChatModel {
       latestPage = await session.reads.cachedPage(scope)
     }
     guard !Task.isCancelled else { return }
+    async let messages: Void = poll(refreshMessages)
+    async let status: Void = poll(refreshStatus)
+    _ = await (messages, status)
+  }
+
+  private func poll(_ refresh: @MainActor () async -> Void) async {
     while !Task.isCancelled {
-      async let messages: Void = refreshMessages()
-      async let status: Void = refreshStatus()
-      await messages
-      await status
+      await refresh()
       do { try await Task.sleep(for: .seconds(2)) } catch { return }
     }
   }
@@ -157,6 +162,10 @@ final class ChatModel {
       let snapshot = try await active.chatSnapshot(agent)
       try Task.checkCancellation()
       guard !lostAccess, session.isCurrent(active) else { return }
+      if current?.capture.conversationID != snapshot.capture.conversationID {
+        pending = []
+        questions = []
+      }
       current = snapshot
       connected = true
       completedStart = true
@@ -166,19 +175,7 @@ final class ChatModel {
       if !conversation.isEmpty {
         uploads.removeAll { $0.conversationID != conversation }
       }
-      async let recentInputs = active.pendingInputs(snapshot)
-      if live.foreground == .requiresAction {
-        let responses = try await active.liveQuestions(snapshot)
-        try Task.checkCancellation()
-        guard !lostAccess, session.isCurrent(active) else { return }
-        questions = responses
-      } else {
-        questions = []
-      }
-      let inputs = try await recentInputs
-      try Task.checkCancellation()
-      guard !lostAccess, session.isCurrent(active) else { return }
-      pending = inputs
+      await refreshActivityDetails(snapshot, needsAnswer: live.foreground == .requiresAction)
     } catch is CancellationError {
       return
     } catch ClientFailure.sessionExpired {
@@ -189,6 +186,28 @@ final class ChatModel {
       guard !Task.isCancelled, !lostAccess else { return }
       connected = false
       completedStart = true
+    }
+  }
+
+  private func refreshActivityDetails(_ snapshot: ChatSnapshot, needsAnswer: Bool) async {
+    do {
+      async let inputs = active.pendingInputs(snapshot)
+      async let requests = needsAnswer ? active.liveQuestions(snapshot) : []
+      let (nextInputs, nextQuestions) = try await (inputs, requests)
+      try Task.checkCancellation()
+      guard !lostAccess, session.isCurrent(active) else { return }
+      pending = nextInputs
+      questions = nextQuestions
+      activityReadFailed = false
+    } catch is CancellationError {
+      return
+    } catch ClientFailure.sessionExpired {
+      session.reauthenticate(active)
+    } catch {
+      guard !Task.isCancelled, !lostAccess, session.isCurrent(active) else { return }
+      // An activity read can race a request being resolved or its capture closing.
+      // Keep the verified Computer state and renew the detail on the next poll.
+      activityReadFailed = true
     }
   }
 

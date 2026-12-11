@@ -162,10 +162,12 @@ struct ChatOriginalView: View {
           OriginalQuickLook(url: original.url)
         }
       }
+      .chapchooCanvas()
       .navigationTitle(original.url.lastPathComponent)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
     }
+    .chapchooSheet()
     .onDisappear { original.remove() }
   }
 }

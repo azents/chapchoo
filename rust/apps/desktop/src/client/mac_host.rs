@@ -189,6 +189,7 @@ async fn stop_hosts(tasks: Vec<HostTask>) {
 impl AccountHost {
     async fn run(self: Arc<Self>, app: AppHandle) {
         let mut active = BTreeMap::<String, Execution>::new();
+        let mut last_failure = None;
         let mut tick = tokio::time::interval(RECONCILE);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -201,6 +202,15 @@ impl AccountHost {
             // Reconciliation can take ownership of executions being retired.
             // Let it finish joining them before honoring the app shutdown.
             let result = self.reconcile(&app, &mut active).await;
+            let failure = result.as_ref().err().copied();
+            if failure != last_failure {
+                if let Some(error) = failure {
+                    tracing::warn!(%error, "Could not reconcile the Mac execution host");
+                } else {
+                    tracing::info!("Mac execution host reconciliation recovered");
+                }
+                last_failure = failure;
+            }
             if matches!(
                 result,
                 Err(Error::SignInRequired
@@ -288,7 +298,7 @@ impl AccountHost {
                 Err(Error::SignInRequired | Error::AccountRemoved | Error::SessionChanged) => {
                     return Err(Error::SignInRequired);
                 }
-                Err(_) => tracing::warn!("Could not attach a Mac Agent's Connector"),
+                Err(error) => tracing::warn!(%error, "Could not attach a Mac Agent's Connector"),
             }
         }
         Ok(())

@@ -36,6 +36,8 @@ def main() -> None:
     parser.add_argument("--rpc-clients", action="store_true")
     options = parser.parse_args()
     environment = dict(os.environ)
+    # The storage fixtures require canonical paths. macOS may advertise /var via a symlink.
+    environment["TMPDIR"] = str(Path(tempfile.gettempdir()).resolve(strict=True))
     if environment.get("CHAPCHOO_TEST_POSTGRES_URL"):
         # This explicit value must identify a disposable test server, never production.
         run_tests(environment, options.rpc_clients)

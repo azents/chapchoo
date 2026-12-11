@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import selectors
@@ -73,7 +74,7 @@ def ready(process: subprocess.Popen[str], timeout: float = 30) -> None:
     raise RuntimeError("Owned backend readiness timed out")
 
 
-def run_fixture(database: dict[str, str]) -> None:
+def run_fixture(binary: Path, database: dict[str, str]) -> None:
     environment = {
         "PATH": os.environ["PATH"],
         "CHAPCHOO_SECRET_KEY": secrets.token_urlsafe(32) + "=",
@@ -83,7 +84,6 @@ def run_fixture(database: dict[str, str]) -> None:
         **database,
     }
     # The Rust key encoding is padded URL-safe base64; bearer encoding is unpadded.
-    binary = ROOT / "rust/target/debug/chapchoo"
     subprocess.run(
         [str(binary), "prepare"],
         env=environment,
@@ -138,13 +138,36 @@ def main() -> None:
     base = os.environ.get("CHAPCHOO_TEST_POSTGRES_URL")
     if not base:
         raise SystemExit("A disposable CHAPCHOO_TEST_POSTGRES_URL is required")
-    subprocess.run(
-        ["cargo", "build", "--locked", "-p", "chapchoo"],
+    build = subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "chapchoo",
+            "--message-format=json-render-diagnostics",
+        ],
         cwd=ROOT / "rust",
+        stdout=subprocess.PIPE,
+        text=True,
         check=True,
     )
+    binary = next(
+        (
+            Path(event["executable"])
+            for event in map(json.loads, build.stdout.splitlines())
+            if event["reason"] == "compiler-artifact"
+            and event["target"]["name"] == "chapchoo"
+            and event.get("executable")
+        ),
+        None,
+    )
+    if binary is None:
+        raise RuntimeError("Cargo did not report the Chapchoo fixture executable")
     with tempfile.TemporaryDirectory(prefix="chapchoo-node-rpc-") as temporary:
-        run_fixture({"CHAPCHOO_SQLITE_PATH": str(Path(temporary) / "accounts.sqlite")})
+        run_fixture(
+            binary, {"CHAPCHOO_SQLITE_PATH": str(Path(temporary) / "accounts.sqlite")}
+        )
     schema = "node_rpc_" + secrets.token_hex(10)
     subprocess.run(
         ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-c", f"CREATE SCHEMA {schema}"],
@@ -162,7 +185,7 @@ def main() -> None:
             + "?"
             + urlencode([*query, ("options", f"-csearch_path={schema}")])
         )
-        run_fixture({"CHAPCHOO_POSTGRES_URL": url})
+        run_fixture(binary, {"CHAPCHOO_POSTGRES_URL": url})
     finally:
         subprocess.run(
             [

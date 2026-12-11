@@ -3,12 +3,18 @@ import GRPCCore
 import GRPCNIOTransportHTTP2TransportServices
 import GRPCProtobuf
 import SwiftProtobuf
+import Synchronization
 import XCTest
+
+private final class ActivityAvailability: Sendable {
+  let unavailable = Mutex(false)
+}
 
 private struct ConnectedChatFixture: RegistrableRPCService {
   static let agent = "Fixture Agent"
   static let body = "The full message includes its final sentence."
   static let email = "native-fixture@example.invalid"
+  let availability: ActivityAvailability
 
   func registerMethods<Transport: GRPCCore.ServerTransport>(with router: inout RPCRouter<Transport>)
   {
@@ -116,7 +122,10 @@ private struct ConnectedChatFixture: RegistrableRPCService {
     }
     Self.unary(&router, Chat.Inputs.descriptor, Chapchoo_Conversations_OwnerInputsRequest.self) {
       _ in
-      Chapchoo_Conversations_RetainedInputs()
+      if availability.unavailable.withLock({ $0 }) {
+        throw RPCError(code: .unavailable, message: "Fixture activity read unavailable")
+      }
+      return Chapchoo_Conversations_RetainedInputs()
     }
     router.registerHandler(
       forMethod: Chat.ReadMessagePage.descriptor,
@@ -217,19 +226,20 @@ private struct ConnectedChatFixture: RegistrableRPCService {
 
 final class ConnectedChatTests: XCTestCase {
   func testAuthorizedChatRestoresAfterRelaunchAndDisablesOfflineSend() async throws {
+    let availability = ActivityAvailability()
     try await withGRPCServer(
       transport: .http2NIOTS(
         address: .ipv4(host: "127.0.0.1", port: 0), transportSecurity: .plaintext),
-      services: [ConnectedChatFixture()]
+      services: [ConnectedChatFixture(availability: availability)]
     ) { server in
       let listener = try await server.listeningAddress
       let port = try XCTUnwrap(listener?.ipv4?.port)
-      try await Self.exerciseChat(port: port)
+      try await Self.exerciseChat(port: port, availability: availability)
     }
   }
 
   @MainActor
-  private static func exerciseChat(port: Int) throws {
+  private static func exerciseChat(port: Int, availability: ActivityAvailability) throws {
     let app = XCUIApplication()
     app.launch()
     let address = app.textFields["server-address"]
@@ -267,6 +277,17 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(body.waitForExistence(timeout: 20))
     XCTAssertTrue(app.staticTexts["This Computer is offline."].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["Send"].isEnabled)
+
+    availability.unavailable.withLock { $0 = true }
+    let workStatusFailure = app.staticTexts["Could not refresh work status."]
+    XCTAssertTrue(workStatusFailure.waitForExistence(timeout: 10))
+    XCTAssertTrue(body.exists)
+    XCTAssertTrue(app.staticTexts["This Computer is offline."].exists)
+    XCTAssertFalse(app.staticTexts["The server is disconnected."].exists)
+
+    availability.unavailable.withLock { $0 = false }
+    XCTAssertTrue(workStatusFailure.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(body.exists)
 
     app.terminate()
     app.launch()

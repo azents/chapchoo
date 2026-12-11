@@ -1,0 +1,78 @@
+{
+  "light": {
+    "butter": {
+      "surface": "#f4efdc",
+      "ink": "#766019",
+      "border": "#e5dcbe",
+      "swatch": "#d7c788"
+    },
+    "sage": {
+      "surface": "#edf0e8",
+      "ink": "#4b653e",
+      "border": "#dbe2d3",
+      "swatch": "#a7b997"
+    },
+    "apricot": {
+      "surface": "#f4e9df",
+      "ink": "#955831",
+      "border": "#ead9c8",
+      "swatch": "#d8ab89"
+    },
+    "teal": {
+      "surface": "#eaf0ee",
+      "ink": "#386869",
+      "border": "#d9e4df",
+      "swatch": "#91b7b2"
+    },
+    "lilac": {
+      "surface": "#efebf4",
+      "ink": "#6c5683",
+      "border": "#ded4e8",
+      "swatch": "#baabcf"
+    },
+    "rose": {
+      "surface": "#f5e9eb",
+      "ink": "#8d515f",
+      "border": "#e8d4da",
+      "swatch": "#d2a1af"
+    }
+  },
+  "dark": {
+    "butter": {
+      "surface": "#343020",
+      "ink": "#e3d394",
+      "border": "#514831",
+      "swatch": "#d7c788"
+    },
+    "sage": {
+      "surface": "#293127",
+      "ink": "#bfd0ac",
+      "border": "#424f3b",
+      "swatch": "#a7b997"
+    },
+    "apricot": {
+      "surface": "#382c25",
+      "ink": "#e2b998",
+      "border": "#574235",
+      "swatch": "#d8ab89"
+    },
+    "teal": {
+      "surface": "#253231",
+      "ink": "#afd3cd",
+      "border": "#3b5150",
+      "swatch": "#91b7b2"
+    },
+    "lilac": {
+      "surface": "#302b38",
+      "ink": "#d0bfe4",
+      "border": "#4c4259",
+      "swatch": "#baabcf"
+    },
+    "rose": {
+      "surface": "#382a30",
+      "ink": "#e2b5c1",
+      "border": "#57404a",
+      "swatch": "#d2a1af"
+    }
+  }
+}

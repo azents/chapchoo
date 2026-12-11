@@ -63,6 +63,17 @@ def main():
         "selected",
         "secondary",
         "border",
+        "navigation",
+        "surface",
+        "overlay",
+        "onAccent",
+        "accentSoft",
+        "borderStrong",
+        "muted",
+        "warning",
+        "warningSoft",
+        "danger",
+        "dangerSoft",
     )
     for role in roles:
         light = color_entry(tokens["colors"][role])
@@ -72,6 +83,16 @@ def main():
             CATALOG / f"Chapchoo{role[0].upper()}{role[1:]}.colorset",
             {"colors": [light, dark]},
         )
+
+    profile_colors = json.loads((ASSETS.parent / "src/profileColors.json").read_text())
+    for key, colors in profile_colors["light"].items():
+        for role, value in colors.items():
+            dark = color_entry(profile_colors["dark"][key][role])
+            dark["appearances"] = [{"appearance": "luminosity", "value": "dark"}]
+            catalog_entry(
+                CATALOG / f"AgentPalette-{key}-{role}.colorset",
+                {"colors": [color_entry(value), dark]},
+            )
 
     app_icon = CATALOG / "AppIcon.appiconset"
     catalog_entry(
@@ -102,6 +123,10 @@ def main():
         "enum ChapchooMetrics {\n"
         f"  static let largeSpacing: CGFloat = {points(tokens['spacing']['lg'])}\n"
         f"  static let extraLargeSpacing: CGFloat = {points(tokens['spacing']['xl'])}\n"
+        f"  static let controlRadius: CGFloat = {points(tokens['rounded']['control'])}\n"
+        f"  static let surfaceRadius: CGFloat = {points(tokens['rounded']['surface'])}\n"
+        f"  static let touchTarget: CGFloat = {tokens['layout']['touchTarget']}\n"
+        f"  static let readingMeasure: CGFloat = {tokens['layout']['readingMeasure']}\n"
         "}\n",
         encoding="utf-8",
     )

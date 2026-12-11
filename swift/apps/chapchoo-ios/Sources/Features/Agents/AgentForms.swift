@@ -51,7 +51,7 @@ struct AgentProfileFields: View {
 @MainActor
 @Observable
 private final class AgentCreationModel {
-  enum Step {
+  enum Step: CaseIterable {
     case environment
     case model
     case profile
@@ -192,16 +192,15 @@ struct CreateAgentView: View {
     NavigationStack {
       Form {
         Section {
-          HStack {
-            Text("Environment").fontWeight(flow.step == .environment ? .bold : .regular)
-            Spacer()
-            Text("Model connection").fontWeight(flow.step == .model ? .bold : .regular)
-            Spacer()
-            Text("Profile").fontWeight(flow.step == .profile ? .bold : .regular)
+          HStack(alignment: .top, spacing: 8) {
+            ForEach(Array(AgentCreationModel.Step.allCases.enumerated()), id: \.offset) {
+              index, step in
+              wizardStep(index, step: step)
+            }
           }
-          .font(.footnote)
+          .listRowBackground(Color.clear)
         }
-        if let error = flow.error { Text(error).foregroundStyle(.secondary) }
+        if let error = flow.error { ChapchooNotice(message: error) }
         if let catalog = flow.catalog {
           switch flow.step {
           case .environment:
@@ -221,6 +220,7 @@ struct CreateAgentView: View {
       }
       .chapchooCanvas()
       .navigationTitle("New Agent")
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
       }
@@ -237,6 +237,37 @@ struct CreateAgentView: View {
     }
   }
 
+  private func wizardStep(_ index: Int, step: AgentCreationModel.Step) -> some View {
+    let steps = AgentCreationModel.Step.allCases
+    let current = steps.firstIndex(of: flow.step) ?? 0
+    let title: LocalizedStringKey =
+      switch step {
+      case .environment: "Environment"
+      case .model: "Model connection"
+      case .profile: "Profile"
+      }
+    return VStack(spacing: 5) {
+      Group {
+        if index < current {
+          Image(systemName: "checkmark").accessibilityHidden(true)
+        } else {
+          Text(index + 1, format: .number)
+        }
+      }
+      .font(.subheadline.weight(.semibold))
+      .foregroundStyle(index < current ? ChapchooTheme.onAccent : ChapchooTheme.ink)
+      .frame(width: 34, height: 34)
+      .background(index < current ? ChapchooTheme.accent : ChapchooTheme.selected, in: .circle)
+      .overlay {
+        if index == current { Circle().strokeBorder(ChapchooTheme.accent, lineWidth: 2) }
+      }
+      Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
+    }
+    .frame(maxWidth: .infinity)
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(index == current ? .isSelected : [])
+  }
+
   private func environments(_ catalog: AgentCatalog) -> some View {
     Section("Choose where your Agent runs") {
       if catalog.environments.isEmpty {
@@ -247,11 +278,16 @@ struct CreateAgentView: View {
           flow.providerID = option.id
         } label: {
           HStack {
-            Label(option.name, systemImage: "server.rack")
+            Label(option.name, systemImage: "hexagon")
             Spacer()
             if flow.providerID == option.id { Image(systemName: "checkmark") }
           }
         }
+        .listRowBackground(
+          flow.providerID == option.id ? ChapchooTheme.accentSoft : ChapchooTheme.surface
+        )
+        .accessibilityLabel(option.name)
+        .accessibilityAddTraits(flow.providerID == option.id ? .isSelected : [])
       }
     }
   }
@@ -273,6 +309,11 @@ struct CreateAgentView: View {
             if flow.authenticationID == connection.id { Image(systemName: "checkmark") }
           }
         }
+        .listRowBackground(
+          flow.authenticationID == connection.id ? ChapchooTheme.accentSoft : ChapchooTheme.surface
+        )
+        .accessibilityLabel(connection.name)
+        .accessibilityAddTraits(flow.authenticationID == connection.id ? .isSelected : [])
       }
       Button("Connect Model", systemImage: "plus") { modelSheet = true }
     }
@@ -282,9 +323,11 @@ struct CreateAgentView: View {
     Section {
       switch flow.step {
       case .environment:
-        Button("Continue") { flow.step = .model }.disabled(flow.providerID.isEmpty)
+        Button("Continue") { flow.step = .model }.buttonStyle(ChapchooActionStyle()).disabled(
+          flow.providerID.isEmpty)
       case .model:
-        Button("Continue") { flow.step = .profile }.disabled(flow.authenticationID.isEmpty)
+        Button("Continue") { flow.step = .profile }.buttonStyle(ChapchooActionStyle()).disabled(
+          flow.authenticationID.isEmpty)
         Button("Back") { flow.step = .environment }
       case .profile:
         if flow.creating {
@@ -294,6 +337,7 @@ struct CreateAgentView: View {
           Button("Retry This Creation") { request(.recover(creation, retry: true)) }
         } else {
           Button("Create Agent") { request(.create) }
+            .buttonStyle(ChapchooActionStyle())
             .disabled(
               flow.draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || flow.draft.handle.isEmpty

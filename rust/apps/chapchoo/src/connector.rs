@@ -25,7 +25,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tonic::{
-    Request, Status,
+    Code, Request, Status,
     transport::{Channel, Endpoint},
 };
 
@@ -336,11 +336,33 @@ async fn reconnect(
     let mut authentication = ConnectorAuthenticationClient::new(channel.clone())
         .max_decoding_message_size(64 * 1024)
         .max_encoding_message_size(64 * 1024);
-    // Credential mutation retries, if the caller starts a new process, use the
-    // execution bootstrap recovery contract. Never replay a machine effect here.
-    let exchanged = tokio::select! {
-        _=stop.cancelled()=>return Ok(()),
-        result=authentication.exchange(request(wire::ConnectorKeyRequest{session_id:session_id.clone(),request_id:mutation_id()?},&initial_key)?)=>result?.into_inner(),
+    // The server can recover a committed bootstrap response by its exact request ID.
+    // Losing the connection after commit must not retire the execution or rotate the key.
+    let exchange = wire::ConnectorKeyRequest {
+        session_id: session_id.clone(),
+        request_id: mutation_id()?,
+    };
+    let mut attempts = 0;
+    let exchanged = loop {
+        attempts += 1;
+        let request = request(exchange.clone(), &initial_key)?;
+        let result = check_while_running(&stop, authentication.exchange(request)).await;
+        match result {
+            Some(Ok(response)) => break response.into_inner(),
+            Some(Err(status))
+                if attempts < 3
+                    && matches!(status.code(), Code::Unavailable | Code::DeadlineExceeded) =>
+            {
+                if check_while_running(&stop, tokio::time::sleep(Duration::from_secs(1)))
+                    .await
+                    .is_none()
+                {
+                    return Ok(());
+                }
+            }
+            Some(Err(status)) => return Err(status.into()),
+            None => return Ok(()),
+        }
     };
     let mut key = BearerSecret::parse(exchanged.token)?;
     let mut proactive =

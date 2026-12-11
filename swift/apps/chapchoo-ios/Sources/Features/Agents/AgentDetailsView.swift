@@ -95,7 +95,7 @@ struct AgentDetailsView: View {
       Form {
         Section {
           HStack {
-            AgentMascot(assetKey: details.observed.agent.mascot, size: 58)
+            AgentMascot(assetKey: details.observed.agent.mascot, size: 76)
             VStack(alignment: .leading) {
               Text(details.observed.agent.name).font(.headline)
               Text("@\(details.observed.agent.handle)").foregroundStyle(.secondary)
@@ -105,10 +105,12 @@ struct AgentDetailsView: View {
             LabeledContent("Model connection", value: connection)
           }
         }
-        if let error = details.error { Text(error).foregroundStyle(.secondary) }
+        .listRowBackground(AgentColors(details.observed.agent.palette).surface)
+        if let error = details.error { ChapchooNotice(message: error) }
         AgentProfileFields(draft: $details.draft, mascots: details.mascots, allowsHandle: false)
           .disabled(details.busy)
         Button("Save Profile") { Task { if await details.save() { didEdit() } } }
+          .buttonStyle(ChapchooActionStyle(palette: AgentColors(details.draft.palette)))
           .disabled(
             details.busy
               || details.draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

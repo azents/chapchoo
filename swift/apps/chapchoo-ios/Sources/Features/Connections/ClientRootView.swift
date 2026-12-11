@@ -61,42 +61,57 @@ private struct AddServerView: View {
   @State private var address = ""
 
   var body: some View {
-    Form {
-      Section {
-        TextField("https://chapchoo.example.com", text: $address)
-          .textContentType(.URL)
-          .keyboardType(.URL)
-          .autocorrectionDisabled()
-          .textInputAutocapitalization(.never)
-          .accessibilityLabel("Server address")
-          .accessibilityIdentifier("server-address")
-          .onSubmit(verify)
-      } header: {
-        Text("Server address")
-      } footer: {
-        if address.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("http://") {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 6) {
+          Text("Server address").font(.subheadline.weight(.semibold))
+          TextField("https://chapchoo.example.com", text: $address)
+            .textContentType(.URL)
+            .keyboardType(.URL)
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .accessibilityLabel("Server address")
+            .accessibilityIdentifier("server-address")
+            .onSubmit(verify)
+            .chapchooField()
+        }
+        if usesHTTP {
           Label("HTTP connections are not recommended.", systemImage: "exclamationmark.triangle")
             .font(.footnote)
+            .foregroundStyle(ChapchooTheme.warning)
             .accessibilityIdentifier("http-warning")
         }
-      }
-
-      if let notice = model.notice {
-        Text(notice).foregroundStyle(.secondary)
-        if address.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("http://") {
-          LocalNetworkSettingsLink()
+        if let notice = model.notice {
+          ChapchooNotice(message: notice)
+          if usesHTTP { LocalNetworkSettingsLink() }
+        }
+        HStack {
+          if !model.registry.servers.isEmpty {
+            Button("Cancel", action: model.showServers)
+              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+          }
+          Spacer()
+          Button(action: verify) {
+            if model.isWorking { ProgressView() } else { Text("Verify Server") }
+          }
+          .buttonStyle(ChapchooActionStyle())
+          .disabled(
+            model.isWorking || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
       }
-      Button(action: verify) {
-        if model.isWorking { ProgressView() } else { Text("Verify Server") }
-      }
-      .disabled(model.isWorking || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      .padding(ChapchooTheme.contentPadding)
+      .frame(maxWidth: 420)
+      .chapchooCard(fill: ChapchooTheme.overlay)
+      .padding(ChapchooTheme.contentPadding)
+      .frame(maxWidth: .infinity)
     }
     .chapchooCanvas()
     .navigationTitle("Add Server")
-    .toolbar {
-      if !model.registry.servers.isEmpty { Button("Servers", action: model.showServers) }
-    }
+    .navigationBarTitleDisplayMode(.inline)
+  }
+
+  private var usesHTTP: Bool {
+    address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://")
   }
 
   private func verify() {
@@ -112,32 +127,51 @@ private struct ServerSignInView: View {
   @State private var password = ""
 
   var body: some View {
-    Form {
-      Section {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
         Label(target.destination.address.absoluteString, systemImage: "checkmark.circle")
-          .foregroundStyle(.secondary)
-        TextField("Email", text: $email)
-          .textContentType(.username)
-          .keyboardType(.emailAddress)
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-          .disabled(target.expectedAccount != nil)
-        SecureField("Password", text: $password)
-          .textContentType(.password)
-          .onSubmit(signIn)
+          .foregroundStyle(ChapchooTheme.quiet)
+        VStack(alignment: .leading, spacing: 6) {
+          Text("Email").font(.subheadline.weight(.semibold))
+          TextField("Email", text: $email)
+            .textContentType(.username)
+            .keyboardType(.emailAddress)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .disabled(target.expectedAccount != nil)
+            .chapchooField()
+        }
+        VStack(alignment: .leading, spacing: 6) {
+          Text("Password").font(.subheadline.weight(.semibold))
+          SecureField("Password", text: $password)
+            .textContentType(.password)
+            .onSubmit(signIn)
+            .chapchooField()
+        }
+        if let notice = model.notice { ChapchooNotice(message: notice) }
+        HStack {
+          Button("Cancel", action: model.showServers)
+            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+          Spacer()
+          Button(action: signIn) {
+            if model.isWorking { ProgressView() } else { Text("Sign In") }
+          }
+          .buttonStyle(ChapchooActionStyle())
+          .disabled(model.isWorking || email.isEmpty || password.isEmpty)
+        }
       }
-      if let notice = model.notice { Text(notice).foregroundStyle(.secondary) }
-      Button(action: signIn) {
-        if model.isWorking { ProgressView() } else { Text("Sign In") }
-      }
-      .disabled(model.isWorking || email.isEmpty || password.isEmpty)
+      .padding(ChapchooTheme.contentPadding)
+      .frame(maxWidth: 420)
+      .chapchooCard(fill: ChapchooTheme.overlay)
+      .padding(ChapchooTheme.contentPadding)
+      .frame(maxWidth: .infinity)
     }
     .onAppear {
       if let expected = target.expectedAccount { email = expected.email }
     }
     .chapchooCanvas()
     .navigationTitle("Sign In")
-    .toolbar { Button("Cancel", action: model.showServers) }
+    .navigationBarTitleDisplayMode(.inline)
   }
 
   private func signIn() {
@@ -185,8 +219,8 @@ private struct ServerListView: View {
             model.select(server)
           } label: {
             VStack(alignment: .leading) {
-              Text(server.name)
-              Text(server.id.absoluteString).font(.caption).foregroundStyle(.secondary)
+              Text(server.name).font(.headline)
+              Text(server.id.absoluteString).font(.caption).foregroundStyle(ChapchooTheme.quiet)
             }
           }
           Spacer()
@@ -195,12 +229,14 @@ private struct ServerListView: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
         }
+        .listRowBackground(ChapchooTheme.surface)
       }
     }
     .sheet(item: $editing) { server in
       NavigationStack {
         ServerEditor(model: model, initial: server, onSelect: onSelect)
       }
+      .chapchooSheet()
     }
     .chapchooCanvas()
     .navigationTitle("Servers")
@@ -280,6 +316,7 @@ private struct ServerEditor: View {
 private struct ClientWorkspaceView: View {
   let model: ClientModel
   let active: ActiveClient
+  @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var agentList: WorkspaceAgentRead
   @State private var selected: ClientAgent?
   @State private var restoring: String?
@@ -297,6 +334,39 @@ private struct ClientWorkspaceView: View {
   }
 
   var body: some View {
+    HStack(spacing: 0) {
+      if sizeClass == .regular {
+        serverSwitcher(vertical: true)
+          .frame(width: ChapchooMetrics.touchTarget + 8)
+      }
+      workspace
+    }
+    .sheet(isPresented: $servers) {
+      NavigationStack {
+        ServerListView(model: model, selected: active.scope.destination) { servers = false }
+          .toolbar { Button("Done") { servers = false } }
+      }
+      .chapchooSheet()
+    }
+    .sheet(isPresented: $creating) {
+      CreateAgentView(active: active) { id in
+        Task { await load(selecting: id) }
+      }
+      .chapchooSheet()
+    }
+    .onChange(of: selected?.id) {
+      if let selected, restoring != selected.id { restoring = nil }
+      if selected != nil || restoring == nil {
+        model.rememberChat(selected?.id, in: active)
+      }
+    }
+    .task { await load() }
+    .task {
+      if let restoring { await restore(restoring) }
+    }
+  }
+
+  private var workspace: some View {
     NavigationSplitView(preferredCompactColumn: $compactColumn) {
       Group {
         switch agentList.state {
@@ -312,14 +382,16 @@ private struct ClientWorkspaceView: View {
           if agents.isEmpty {
             ContentUnavailableView("No Agents", systemImage: "person.crop.circle.badge.plus")
           } else {
-            List(agents, selection: $selected) { agent in
-              NavigationLink(value: agent) {
-                Label {
-                  Text(agent.name)
-                } icon: {
-                  AgentMascot(assetKey: agent.mascot, size: 32)
+            ScrollView {
+              LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 16)], spacing: 16) {
+                ForEach(agents) { agent in
+                  AgentListCard(agent: agent) {
+                    selected = agent
+                    compactColumn = .detail
+                  }
                 }
               }
+              .padding(ChapchooTheme.contentPadding)
             }
             .refreshable { await load() }
           }
@@ -328,7 +400,11 @@ private struct ClientWorkspaceView: View {
         }
       }
       .chapchooCanvas()
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if sizeClass == .compact { serverSwitcher(vertical: false) }
+      }
       .navigationTitle("Agents")
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button("Servers", systemImage: "server.rack") { servers = true }
@@ -377,26 +453,56 @@ private struct ClientWorkspaceView: View {
         ContentUnavailableView("Select an Agent", systemImage: "person.crop.circle")
       }
     }
-    .sheet(isPresented: $servers) {
-      NavigationStack {
-        ServerListView(model: model, selected: active.scope.destination) { servers = false }
-          .toolbar { Button("Done") { servers = false } }
+  }
+
+  private func serverSwitcher(vertical: Bool) -> some View {
+    let layout =
+      vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+    return ScrollView(vertical ? .vertical : .horizontal) {
+      layout {
+        ForEach(model.registry.servers) { server in
+          ForEach(server.accounts) { account in
+            let selected =
+              server.destination == active.scope.destination && account.id == active.scope.accountID
+            Button {
+              model.select(server, account: account)
+            } label: {
+              Text((String(server.name.prefix(1)) + String(account.email.prefix(1))).uppercased())
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 28, height: 28)
+                .background(ChapchooTheme.surface, in: .rect(cornerRadius: 8))
+                .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
+                .background(
+                  selected ? ChapchooTheme.selected : .clear,
+                  in: .rect(cornerRadius: ChapchooMetrics.controlRadius))
+            }
+            .accessibilityLabel("\(server.name) · \(account.email)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .help("\(server.name) · \(account.email)")
+          }
+        }
+        Button {
+          model.showAddServer()
+        } label: {
+          Image(systemName: "plus")
+            .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
+        }
+        .accessibilityLabel("Add Server")
+        .help("Add Server")
       }
+      .buttonStyle(.plain)
+      .padding(4)
     }
-    .sheet(isPresented: $creating) {
-      CreateAgentView(active: active) { id in
-        Task { await load(selecting: id) }
-      }
-    }
-    .onChange(of: selected?.id) {
-      if let selected, restoring != selected.id { restoring = nil }
-      if selected != nil || restoring == nil {
-        model.rememberChat(selected?.id, in: active)
-      }
-    }
-    .task { await load() }
-    .task {
-      if let restoring { await restore(restoring) }
+    .scrollIndicators(.hidden)
+    .background(ChapchooTheme.navigation)
+    .overlay(alignment: vertical ? .trailing : .bottom) {
+      LinearGradient(
+        colors: [.clear, ChapchooTheme.border, ChapchooTheme.border, .clear],
+        startPoint: vertical ? .top : .leading, endPoint: vertical ? .bottom : .trailing
+      )
+      .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+      .padding(vertical ? .vertical : .horizontal, 4)
+      .allowsHitTesting(false)
     }
   }
 
@@ -404,7 +510,10 @@ private struct ClientWorkspaceView: View {
     guard let results = await agentList.refresh() else { return }
     if let id = selectedID ?? selected?.id, let agent = results.first(where: { $0.id == id }) {
       selected = agent
-      if selectedID != nil { restoring = nil }
+      if selectedID != nil {
+        restoring = nil
+        compactColumn = .detail
+      }
     }
   }
 
@@ -427,6 +536,34 @@ private struct ClientWorkspaceView: View {
     selected = nil
     compactColumn = .sidebar
     model.rememberChat(nil, in: active)
+  }
+}
+
+private struct AgentListCard: View {
+  let agent: ClientAgent
+  let open: () -> Void
+
+  var body: some View {
+    let palette = AgentColors(agent.palette)
+    Button(action: open) {
+      HStack(spacing: 16) {
+        AgentMascot(assetKey: agent.mascot, size: 88)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(agent.name).font(.title3.weight(.semibold))
+          Text("@\(agent.handle)").font(.subheadline)
+          Label("Open", systemImage: "chevron.right")
+            .labelStyle(.titleAndIcon)
+            .font(.subheadline)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .foregroundStyle(palette.ink)
+      .padding(16)
+      .chapchooCard(fill: palette.surface, border: palette.border)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(agent.name)
   }
 }
 

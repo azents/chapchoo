@@ -16,6 +16,9 @@ struct AgentChatView: View {
   @State private var question: LiveChatQuestion?
   @State private var visibleID: String?
   @State private var fileError: String?
+  @FocusState private var composerFocused: Bool
+
+  private var palette: AgentColors { AgentColors(model.agent.palette) }
 
   init(
     active: ActiveClient, agent: ClientAgent, session: ClientModel,
@@ -59,26 +62,39 @@ struct AgentChatView: View {
     .onAppear { visibleID = model.initialAnchor }
     .onDisappear { model.stopForeground() }
     .sheet(isPresented: $details) {
-      if let snapshot = model.current {
-        AgentDetailsView(active: active, initial: snapshot) {
-          didRefreshAgent()
-          Task { await model.refreshStatus() }
+      Group {
+        if let snapshot = model.current {
+          AgentDetailsView(active: active, initial: snapshot) {
+            didRefreshAgent()
+            Task { await model.refreshStatus() }
+          }
         }
       }
+      .chapchooSheet()
     }
     .sheet(isPresented: $settings) {
-      if let snapshot = model.current { ChatSettingsView(active: active, snapshot: snapshot) }
+      Group {
+        if let snapshot = model.current { ChatSettingsView(active: active, snapshot: snapshot) }
+      }
+      .chapchooSheet()
     }
     .sheet(isPresented: $activity) {
-      if let snapshot = model.current {
-        ChatWorkView(active: active, snapshot: snapshot)
+      Group {
+        if let snapshot = model.current {
+          ChatWorkView(active: active, snapshot: snapshot) {
+            didRefreshAgent()
+            Task { await model.refreshStatus() }
+          }
           .id(snapshot.capture.snapshotID)
+        }
       }
+      .chapchooSheet()
     }
     .sheet(item: $question) { request in
       ChatQuestionView(
         question: request, busy: model.working, failure: model.operationError,
-        canRespond: model.connected && model.questions.contains { $0.id == request.id }
+        canRespond: model.connected && !model.activityReadFailed
+          && model.questions.contains { $0.id == request.id }
       ) { answer in
         model.answer(answer, to: request) { question = nil }
       }
@@ -97,27 +113,41 @@ struct AgentChatView: View {
   }
 
   private var status: some View {
-    HStack(spacing: 8) {
-      if let active = model.current, model.connected {
-        AgentMascot(assetKey: active.record.agent.mascot, size: 32)
-        Text(activityLabel(active))
-          .font(.subheadline.weight(.medium))
-          .foregroundStyle(ChapchooTheme.quiet)
-        if [.starting, .retiring, .accepted].contains(active.record.computer.phase)
-          || active.conversation.observedNative.foreground == .running
-        {
-          ProgressView().controlSize(.small).accessibilityHidden(true)
+    Button {
+      activity = true
+    } label: {
+      VStack(spacing: 0) {
+        AgentMascot(assetKey: model.agent.mascot, size: 42)
+          .padding(3)
+          .background(palette.surface, in: .circle)
+          .overlay { Circle().strokeBorder(palette.border) }
+        HStack(spacing: 7) {
+          Text(model.agent.name).fontWeight(.semibold)
+          if let active = model.current, model.connected {
+            let indicator = active.activityPresentation
+            if let label = indicator.label { Text(label) }
+            if indicator.refreshing {
+              ProgressView().controlSize(.small).accessibilityLabel("Updating Agent status")
+            }
+          } else if !model.completedStart {
+            ProgressView("Loading Agent…").controlSize(.small)
+          } else {
+            Label("Connection unavailable", systemImage: "wifi.exclamationmark")
+          }
         }
-      } else if !model.completedStart {
-        ProgressView("Loading Agent…").controlSize(.small)
-      } else {
-        Label("Connection unavailable", systemImage: "wifi.exclamationmark")
-          .foregroundStyle(.secondary)
+        .font(.subheadline)
+        .foregroundStyle(palette.ink)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(palette.surface, in: .capsule)
+        .overlay { Capsule().strokeBorder(palette.border) }
       }
-      Spacer()
+      .padding(.horizontal, 16)
+      .padding(.vertical, 6)
+      .frame(maxWidth: .infinity)
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 9)
+    .buttonStyle(.plain)
+    .disabled(model.current == nil)
   }
 
   private var transcript: some View {
@@ -152,20 +182,32 @@ struct AgentChatView: View {
         } else if model.state.loaded && model.visibleMessages.isEmpty {
           Text("Start a conversation").font(.subheadline).foregroundStyle(.secondary)
         }
+        if model.connected && model.activityReadFailed {
+          HStack {
+            Text("Could not refresh work status.").font(.footnote)
+              .foregroundStyle(ChapchooTheme.quiet)
+            Spacer()
+            Button("Try Again") { Task { await model.refreshStatus() } }
+              .buttonStyle(ChapchooActionStyle(emphasis: .quiet, palette: palette))
+          }
+        }
         ForEach(model.pending) { item in
           PendingInputRow(
-            input: item, canRetry: model.canSend && !model.working,
-            canRemove: model.connected && !model.working, retry: { model.retryPending(item) },
+            input: item, canRetry: model.canSend && !model.activityReadFailed && !model.working,
+            canRemove: model.connected && !model.activityReadFailed && !model.working,
+            retry: { model.retryPending(item) },
             remove: { model.deletePending(item) }
           )
         }
         ForEach(model.questions) { item in
           Button("Respond to Request", systemImage: "questionmark.bubble") { question = item }
-            .disabled(!model.connected || model.working)
+            .disabled(!model.connected || model.activityReadFailed || model.working)
         }
       }
       .scrollTargetLayout()
       .padding(16)
+      .frame(maxWidth: ChapchooMetrics.readingMeasure)
+      .frame(maxWidth: .infinity)
     }
     .defaultScrollAnchor(.bottom)
     .scrollPosition(id: $visibleID, anchor: .top)
@@ -218,36 +260,52 @@ struct AgentChatView: View {
           if !model.connected { Button("Reconnect", action: model.reconnect) }
         }
       }
-      HStack(alignment: .bottom, spacing: 10) {
-        Menu("Attach", systemImage: "paperclip") {
-          Button("Choose File", systemImage: "folder") { importing = true }
-          PhotosPicker(selection: $photo, matching: .images) {
-            Label("Choose Photo", systemImage: "photo")
-          }
-        }
-        .labelStyle(.iconOnly)
-        .disabled(!model.canUpload || model.working)
+      VStack(alignment: .leading, spacing: 4) {
         TextField(
-          "Message \(model.agent.name)",
+          "\(model.agent.name) · Message",
           text: Binding(
             get: { model.draft }, set: { model.draft = $0 }
           ), axis: .vertical
         )
+        .textFieldStyle(.plain)
         .lineLimit(1...6)
-        .textFieldStyle(.roundedBorder)
+        .padding(.horizontal, 6)
+        .padding(.top, 5)
+        .focused($composerFocused)
         .accessibilityIdentifier("message-composer")
-        Button("Send", systemImage: "arrow.up.circle.fill", action: model.send)
+        HStack(spacing: 8) {
+          Menu("Attach", systemImage: "paperclip") {
+            Button("Choose File", systemImage: "folder") { importing = true }
+            PhotosPicker(selection: $photo, matching: .images) {
+              Label("Choose Photo", systemImage: "photo")
+            }
+          }
           .labelStyle(.iconOnly)
-          .tint(ChapchooTheme.accent)
-          .font(.title2)
+          .frame(minWidth: ChapchooMetrics.touchTarget, minHeight: ChapchooMetrics.touchTarget)
+          .tint(palette.ink)
+          .disabled(!model.canUpload || model.working)
+          Spacer()
+          Text("Codex").font(.caption).foregroundStyle(ChapchooTheme.muted)
+          Button(action: model.send) {
+            Image(systemName: "arrow.up")
+              .frame(width: 20)
+          }
+          .buttonStyle(ChapchooActionStyle(palette: palette))
+          .accessibilityLabel("Send")
           .disabled(!model.canSubmitDraft)
+        }
       }
+      .padding(7)
+      .chapchooCard(
+        fill: ChapchooTheme.surfaceWarm,
+        border: composerFocused ? palette.ink : ChapchooTheme.border,
+        radius: ChapchooMetrics.controlRadius
+      )
     }
-    .padding(12)
-    .background(ChapchooTheme.surfaceWarm.ignoresSafeArea(edges: .bottom))
-    .overlay(alignment: .top) {
-      Rectangle().fill(ChapchooTheme.border).frame(height: 1)
-    }
+    .frame(maxWidth: ChapchooMetrics.readingMeasure)
+    .padding(.horizontal, ChapchooTheme.contentPadding)
+    .padding(.bottom, 6)
+    .frame(maxWidth: .infinity)
   }
 
   private func uploadPhoto() async {
@@ -289,7 +347,10 @@ private struct MessageRow: View {
           .textSelection(.enabled)
           .padding(message.fromUser ? 10 : 0)
           .background {
-            if message.fromUser { RoundedRectangle(cornerRadius: 16).fill(ChapchooTheme.selected) }
+            if message.fromUser {
+              RoundedRectangle(cornerRadius: ChapchooMetrics.surfaceRadius)
+                .fill(ChapchooTheme.selected)
+            }
           }
       }
       ForEach(message.attachments) { attachment in
@@ -328,7 +389,7 @@ private struct AttachmentTile: View {
         Label(attachment.name, systemImage: attachment.hasPreview ? "photo" : "doc")
       }
     }
-    .buttonStyle(.bordered)
+    .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
     .task(id: attachment.id) {
       if attachment.hasPreview, let bytes = await preview(attachment), !Task.isCancelled {
         thumbnail = UIImage(data: bytes)
@@ -356,29 +417,5 @@ private struct PendingInputRow: View {
       }
     }
     .font(.footnote)
-  }
-}
-
-private func activityLabel(_ snapshot: ChatSnapshot) -> String {
-  let computer = snapshot.record.computer
-  let observed = snapshot.conversation.observedNative
-  if snapshot.conversation.codexLaunchFailure != .unspecified {
-    return String(localized: "Codex failed to start")
-  }
-  if observed.foreground == .requiresAction {
-    return String(localized: "Waiting for your response")
-  }
-  guard observed.foreground == .running, computer.connector == .connected else {
-    return computerStatus(computer)
-  }
-  switch observed.progress.kind {
-  case .thinking: return String(localized: "Thinking")
-  case .computer: return String(localized: "Using the Computer")
-  case .writing: return String(localized: "Writing")
-  case .external:
-    return observed.progress.hasDisplayName
-      ? observed.progress.displayName : String(localized: "Using an external tool")
-  case .otherBuiltin: return String(localized: "Using a tool")
-  default: return String(localized: "Working")
   }
 }
