@@ -264,7 +264,7 @@ struct ChatWorkView: View {
         .font(.caption.weight(.semibold))
         .foregroundStyle(ChapchooTheme.quiet)
     }
-    .padding(.horizontal, 12)
+    .padding(.horizontal, ChapchooMetrics.mediumSpacing)
     .frame(minHeight: ChapchooMetrics.touchTarget)
     .contentShape(.rect)
   }
@@ -350,7 +350,7 @@ private struct WorkRecordLink: View {
         }
       }
       .font(.subheadline)
-      .padding(12)
+      .padding(ChapchooMetrics.mediumSpacing)
       .frame(maxWidth: .infinity, minHeight: ChapchooMetrics.touchTarget, alignment: .leading)
       .contentShape(.rect)
       .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
@@ -384,8 +384,7 @@ private struct WorkRecordDetails: View {
       }
     }
     .listStyle(.insetGrouped)
-    .listSectionSpacing(ChapchooTheme.contentPadding)
-    .chapchooCanvas()
+    .chapchooSheetForm()
     .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
     .task(id: readAttempt) { await history.read(entry) }

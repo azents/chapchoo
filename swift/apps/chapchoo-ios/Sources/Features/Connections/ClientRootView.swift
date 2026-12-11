@@ -353,7 +353,7 @@ private struct ServerEditor: View {
         .listRowBackground(ChapchooTheme.dangerSoft)
     }
     .onAppear { name = server.name }
-    .chapchooCanvas()
+    .chapchooSheetForm()
     .navigationTitle("Manage Server")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { Button("Done") { dismiss() } }

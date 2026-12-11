@@ -133,6 +133,8 @@ def main():
         "// Generated from DESIGN.md.\n"
         "import CoreGraphics\n\n"
         "enum ChapchooMetrics {\n"
+        f"  static let smallSpacing: CGFloat = {points(tokens['spacing']['sm'])}\n"
+        f"  static let mediumSpacing: CGFloat = {points(tokens['spacing']['md'])}\n"
         f"  static let largeSpacing: CGFloat = {points(tokens['spacing']['lg'])}\n"
         f"  static let extraLargeSpacing: CGFloat = {points(tokens['spacing']['xl'])}\n"
         f"  static let controlRadius: CGFloat = {points(tokens['rounded']['control'])}\n"

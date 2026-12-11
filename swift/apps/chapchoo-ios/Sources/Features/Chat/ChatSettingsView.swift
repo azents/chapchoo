@@ -171,8 +171,7 @@ struct ChatSettingsView: View {
           ProgressView("Loading execution settings…")
         }
       }
-      .listSectionSpacing(ChapchooTheme.contentPadding)
-      .chapchooCanvas()
+      .chapchooSheetForm()
       .navigationTitle(page.title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }

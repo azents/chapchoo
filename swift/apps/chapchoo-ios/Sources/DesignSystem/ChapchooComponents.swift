@@ -31,8 +31,8 @@ struct ChapchooActionStyle: ButtonStyle {
     configuration.label
       .font(.body.weight(.medium))
       .foregroundStyle(isEnabled ? ink : ChapchooTheme.muted)
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
+      .padding(.horizontal, ChapchooMetrics.mediumSpacing)
+      .padding(.vertical, ChapchooMetrics.smallSpacing)
       .frame(minHeight: ChapchooMetrics.touchTarget)
       .background(fill, in: .rect(cornerRadius: ChapchooMetrics.controlRadius))
       .overlay {
@@ -71,7 +71,7 @@ struct ChapchooNotice: View {
       .font(.subheadline)
       .foregroundStyle(warning ? ChapchooTheme.warning : ChapchooTheme.danger)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(12)
+      .padding(ChapchooMetrics.mediumSpacing)
       .background(
         warning ? ChapchooTheme.warningSoft : ChapchooTheme.dangerSoft,
         in: .rect(cornerRadius: ChapchooMetrics.controlRadius))
@@ -91,14 +91,19 @@ extension View {
 
   func chapchooField() -> some View {
     textFieldStyle(.plain)
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
+      .padding(.horizontal, ChapchooMetrics.mediumSpacing)
+      .padding(.vertical, ChapchooMetrics.smallSpacing)
       .frame(minHeight: ChapchooMetrics.touchTarget)
       .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
   }
 
   func chapchooSheetBody() -> some View {
     contentMargins(.all, ChapchooTheme.contentPadding, for: .scrollContent)
+      .chapchooCanvas()
+  }
+
+  func chapchooSheetForm() -> some View {
+    listSectionSpacing(ChapchooTheme.contentPadding)
       .chapchooCanvas()
   }
 

@@ -711,8 +711,7 @@ private struct ModelConnectionForm: View {
           .disabled(registration.busy || (registration.useKey && registration.key.isEmpty))
         }
       }
-      .listSectionSpacing(ChapchooTheme.contentPadding)
-      .chapchooCanvas()
+      .chapchooSheetForm()
       .navigationTitle("Connect Model")
       .toolbar { Button("Close") { Task { if await registration.cancel() { dismiss() } } } }
       .task(id: scenePhase == .active ? registration.deviceID : nil) {

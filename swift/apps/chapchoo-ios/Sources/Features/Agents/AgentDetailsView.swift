@@ -103,7 +103,7 @@ struct AgentDetailsView: View {
             }
             .labelStyle(.iconOnly)
             .buttonStyle(ChapchooActionStyle(emphasis: .secondary, palette: palette))
-            .padding(ChapchooTheme.contentPadding / 2)
+            .padding(ChapchooMetrics.smallSpacing)
           }
           if let connection = details.observed.modelConnectionName {
             LabeledContent("Model connection", value: connection)
@@ -124,7 +124,9 @@ struct AgentDetailsView: View {
               .disabled(details.busy)
             }
           }
-          .padding(ChapchooTheme.contentPadding).chapchooCard(fill: ChapchooTheme.surface)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(ChapchooTheme.contentPadding)
+          .chapchooCard(fill: ChapchooTheme.surface)
         }
         .frame(maxWidth: ChapchooMetrics.readingMeasure)
         .frame(maxWidth: .infinity)
@@ -199,12 +201,12 @@ struct ComputerOverview: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
       status
       if !actions.isEmpty {
         ViewThatFits(in: .horizontal) {
-          HStack(spacing: 8) { buttons }
-          VStack(alignment: .leading, spacing: 8) { buttons }
+          HStack(spacing: ChapchooMetrics.smallSpacing) { buttons }
+          VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) { buttons }
         }
       }
     }
