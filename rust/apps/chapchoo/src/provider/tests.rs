@@ -187,7 +187,7 @@ async fn provider_stream_creates_pod_only_after_acknowledged_original_resource_u
                     let valid =
                         if let Ok(agents) = agents {
                             if let Some(agent) = agents.iter().find(|a| {
-                                body["metadata"]["annotations"]["chapchoo.io/computer"].as_str()
+                                body["metadata"]["annotations"]["chapchoo.com/computer"].as_str()
                                     == Some(&a.computer.id)
                             }) {
                                 if let Ok(snapshot) = database
@@ -763,7 +763,7 @@ async fn provider_stream_creates_pod_only_after_acknowledged_original_resource_u
     assert_eq!(recovered.computer.prepare_admitted_at, uncertain.computer.prepare_admitted_at);
     assert_eq!(recovered.computer.initial_start_dispatch_at, uncertain.computer.initial_start_dispatch_at);
     assert_eq!(substrate.lock().map_err(|_| "Substrate")?.values().filter(|object|
-        object["kind"] == "Pod" && object["metadata"]["annotations"]["chapchoo.io/computer"].as_str() == Some(&ambiguous.computer.id)).count(), 1);
+        object["kind"] == "Pod" && object["metadata"]["annotations"]["chapchoo.com/computer"].as_str() == Some(&ambiguous.computer.id)).count(), 1);
     app.request_lifecycle(&user.token.digest(), &ambiguous.id, &chapchoo_service::LifecycleRequest {
         request_id: "delete-ambiguous".into(), expected_request_id: "retry-ambiguous".into(),
         action: chapchoo_domain::LifecycleAction::Delete,

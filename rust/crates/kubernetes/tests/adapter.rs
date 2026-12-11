@@ -122,9 +122,9 @@ fn resource(kind: ResourceKind, uid: Option<&str>) -> wire::ManagedResource {
 }
 fn metadata(name: &str, uid: &str, execution: bool) -> Value {
     let mut annotations =
-        json!({"chapchoo.io/provider":"provider","chapchoo.io/computer":"computer"});
+        json!({"chapchoo.com/provider":"provider","chapchoo.com/computer":"computer"});
     if execution {
-        annotations["chapchoo.io/execution"] = json!("execution");
+        annotations["chapchoo.com/execution"] = json!("execution");
     }
     json!({"name":name,"namespace":"fixture","uid":uid,"resourceVersion":"opaque-before-delete","annotations":annotations})
 }
@@ -223,7 +223,7 @@ async fn original_storage_is_never_replaced_and_initial_allocation_creates_once(
 #[tokio::test]
 async fn foreign_same_name_and_original_uid_mismatch_are_never_adopted() -> Result<(), TestError> {
     let mut foreign = pvc("foreign");
-    foreign["metadata"]["annotations"]["chapchoo.io/computer"] = json!("another-computer");
+    foreign["metadata"]["annotations"]["chapchoo.com/computer"] = json!("another-computer");
     for (body, expected) in [(foreign, None), (pvc("foreign"), Some("original"))] {
         let (api, calls) = fixture(vec![reply(
             Method::GET,

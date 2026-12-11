@@ -17,7 +17,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::connections::Error;
 
-const KEYCHAIN_SERVICE: &str = "io.chapchoo.desktop.client-session";
+const KEYCHAIN_SERVICE: &str = "com.chapchoo.desktop.client-session";
 const MAX_REGISTRY_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
@@ -126,7 +126,7 @@ impl Keychain for MacKeychain {
     }
 }
 
-const MAC_KEYCHAIN_SERVICE: &str = "io.chapchoo.desktop.mac-host";
+const MAC_KEYCHAIN_SERVICE: &str = "com.chapchoo.desktop.mac-host";
 
 pub(super) struct MacIdentity {
     pub(super) directory: PathBuf,

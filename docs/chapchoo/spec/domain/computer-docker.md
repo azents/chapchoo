@@ -109,7 +109,7 @@ image/command, original saved-volume mount and immutable configuration anchor
 observations and effects. Collision recovery during Prepare compares the original
 Connector session/key/endpoint, not newly allocated bootstrap credentials.
 
-Container ownership checks require every expected reserved `chapchoo.io/` label
+Container ownership checks require every expected reserved `com.chapchoo.` label
 and its exact allocation-witness value, and reject unexpected reserved labels.
 Only the [predefined descriptive OCI image annotation keys](https://github.com/opencontainers/image-spec/blob/main/annotations.md)
 may be inherited as extra container labels. Operational and undefined keys,

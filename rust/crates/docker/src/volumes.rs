@@ -13,9 +13,9 @@ use std::{
     time::Duration,
 };
 
-const PROVIDER: &str = "chapchoo.io/provider";
-const COMPUTER: &str = "chapchoo.io/computer";
-pub(crate) const EXECUTION: &str = "chapchoo.io/execution";
+const PROVIDER: &str = "com.chapchoo.provider";
+const COMPUTER: &str = "com.chapchoo.computer";
+pub(crate) const EXECUTION: &str = "com.chapchoo.execution";
 const NATIVE_BUDGET: Duration = Duration::from_secs(30);
 const PROOF_BUDGET: Duration = Duration::from_secs(90);
 

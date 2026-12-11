@@ -22,9 +22,9 @@ and limits, saved mount, storage policy and ServiceAccount. It does not load
 ambient credentials merely by constructing a test fixture.
 
 Every present resource must match reserved namespace/name, original UID when
-allocated and exact Provider/Computer/applicable execution annotations. Annotations
-rather than labels carry opaque IDs that can exceed the Kubernetes label-value
-limit. A foreign same-name UID/ownership mismatch is not adoption authority.
+allocated and exact `chapchoo.com/` Provider, Computer and applicable execution
+annotations. Annotations carry opaque IDs that can exceed the Kubernetes
+label-value limit. A foreign same-name UID/ownership mismatch is not adoption authority.
 The annotation values come from the required committed
 [allocation witness](computer-storage.md), not current canonical context IDs or a
 configured Provider key. Missing, malformed or resource-role-mismatched witnesses

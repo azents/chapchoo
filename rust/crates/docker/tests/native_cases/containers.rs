@@ -394,13 +394,13 @@ async fn missing_changed_or_extra_reserved_labels_never_authorize_native_start()
                 labels.insert("org.opencontainers.image.title".into(), "Chapchoo".into());
                 match variant {
                     0 => {
-                        labels.remove("chapchoo.io/execution");
+                        labels.remove("com.chapchoo.execution");
                     }
                     1 => {
-                        labels.insert("chapchoo.io/provider".into(), "foreign".into());
+                        labels.insert("com.chapchoo.provider".into(), "foreign".into());
                     }
                     _ => {
-                        labels.insert("chapchoo.io/unknown".into(), "foreign".into());
+                        labels.insert("com.chapchoo.unknown".into(), "foreign".into());
                     }
                 }
             }
