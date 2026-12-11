@@ -1,0 +1,16 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "HTTP connections are not recommended.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTTP 연결은 권장하지 않아요."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

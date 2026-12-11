@@ -10,6 +10,25 @@ settings:
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     GENERATE_INFOPLIST_FILE: YES
+packages:
+  GRPCCore:
+    url: https://github.com/grpc/grpc-swift-2.git
+    exactVersion: 2.4.4
+  GRPCProtobuf:
+    url: https://github.com/grpc/grpc-swift-protobuf.git
+    exactVersion: 2.5.0
+  GRPCTransport:
+    url: https://github.com/grpc/grpc-swift-nio-transport.git
+    exactVersion: 2.12.0
+  SwiftProtobuf:
+    url: https://github.com/apple/swift-protobuf.git
+    exactVersion: 1.43.0
+  SwiftNIO:
+    url: https://github.com/apple/swift-nio.git
+    exactVersion: 2.106.0
+  SwiftNIOHTTP2:
+    url: https://github.com/apple/swift-nio-http2.git
+    exactVersion: 1.46.1
 targets:
   Chapchoo:
     type: application
@@ -17,20 +36,48 @@ targets:
     sources:
       - Sources
       - Generated
+    dependencies:
+      - package: GRPCCore
+        product: GRPCCore
+      - package: GRPCProtobuf
+        product: GRPCProtobuf
+      - package: GRPCTransport
+        product: GRPCNIOTransportHTTP2TransportServices
+      - package: SwiftProtobuf
+        product: SwiftProtobuf
+      - package: SwiftNIO
+        product: NIOCore
+      - package: SwiftNIO
+        product: NIOPosix
+      - package: SwiftNIOHTTP2
+        product: NIOHTTP2
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.chapchoo.ios
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": Simulator.entitlements
         MARKETING_VERSION: 0.1.0
         CURRENT_PROJECT_VERSION: 1
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: YES
         INFOPLIST_KEY_CFBundleDisplayName: Chapchoo
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to Chapchoo servers on your local network.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+  ChapchooTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: Chapchoo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chapchoo.ios.tests
+        SWIFT_TESTING_ENABLED: YES
   ChapchooUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -49,6 +96,7 @@ schemes:
         Chapchoo: all
     test:
       targets:
+        - ChapchooTests
         - ChapchooUITests
     archive:
       config: Release

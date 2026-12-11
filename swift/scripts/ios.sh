@@ -76,14 +76,44 @@ bootstrap() {
     "$SWIFTLINT_SHA256" swiftlint
 }
 
+generate_rpc() {
+  local codegen="$SWIFT_ROOT/tools/rpc-codegen"
+  local scratch="$TOOLS_ROOT/rpc-codegen"
+  local protoc_root="$TOOLS_ROOT/protoc-$PROTOC_VERSION-$PROTOC_SHA256"
+  local generated="$APP_ROOT/Generated/RPC"
+  local plugins
+  install_tool protoc "$PROTOC_VERSION" \
+    "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-osx-universal_binary.zip" \
+    "$PROTOC_SHA256" bin/protoc
+  swift build --package-path "$codegen" --scratch-path "$scratch" \
+    --disable-automatic-resolution --product protoc-gen-swift
+  swift build --package-path "$codegen" --scratch-path "$scratch" \
+    --disable-automatic-resolution --product protoc-gen-grpc-swift-2
+  plugins="$(swift build --package-path "$codegen" --scratch-path "$scratch" --show-bin-path)"
+  mkdir -p "$generated"
+  (
+    cd "$REPO_ROOT/proto/chapchoo"
+    "$protoc_root/bin/protoc" -I . -I "$protoc_root/include" \
+      --plugin="protoc-gen-swift=$plugins/protoc-gen-swift" \
+      --plugin="protoc-gen-grpc-swift-2=$plugins/protoc-gen-grpc-swift-2" \
+      --swift_out="$generated" --grpc-swift-2_out="$generated" \
+      --grpc-swift-2_opt=Client=true,Server=false \
+      accounts.proto authentication.proto computers.proto conversations.proto
+  )
+}
+
 generate() {
   python3 "$SWIFT_ROOT/scripts/generate-design-assets.py"
+  generate_rpc
   "$xcodegen" generate --spec "$APP_ROOT/project.yml" --project "$APP_ROOT"
+  local resolution="$APP_ROOT/Chapchoo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm"
+  mkdir -p "$resolution"
+  cp "$APP_ROOT/Package.resolved" "$resolution/Package.resolved"
 }
 
 format() {
   xcrun swift-format "$@" --recursive --configuration "$SWIFT_ROOT/.swift-format" \
-    "$APP_ROOT/Sources" "$APP_ROOT/UITests"
+    "$APP_ROOT/Sources" "$APP_ROOT/Tests" "$APP_ROOT/UITests"
 }
 
 lint() {
@@ -120,10 +150,11 @@ PY
 
   # XCTest owns startup and waits for an observable view on this test-owned device.
   xcodebuild test -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
     -configuration Release -parallel-testing-enabled NO \
     -destination "platform=iOS Simulator,id=$simulator" \
     -derivedDataPath "$RUN_DIR/DerivedData" -resultBundlePath "$RUN_DIR/UITests.xcresult" \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     2>&1 | tee "$RUN_DIR/test.log"
 
   xcrun xcresulttool export attachments --path "$RUN_DIR/UITests.xcresult" \
@@ -143,12 +174,14 @@ verify_app() {
 
 build_release() {
   xcodebuild build -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
     -configuration Release -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$RUN_DIR/DerivedData" \
-    ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     2>&1 | tee "$RUN_DIR/simulator-build.log"
 
   xcodebuild archive -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
     -configuration Release -destination 'generic/platform=iOS' \
     -archivePath "$RUN_DIR/Chapchoo.xcarchive" -derivedDataPath "$RUN_DIR/DerivedData" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \

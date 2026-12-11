@@ -1,0 +1,382 @@
+import SwiftUI
+import UIKit
+
+struct ClientRootView: View {
+  @State private var model = ClientModel()
+
+  var body: some View {
+    Group {
+      switch model.screen {
+      case .workspace(let active):
+        ClientWorkspaceView(model: model, active: active)
+          .id(WorkspaceIdentity(scope: active.scope, workspaceID: active.workspace.id))
+      default:
+        NavigationStack {
+          switch model.screen {
+          case .launching:
+            ProgressView().accessibilityLabel("Restoring connection")
+          case .addServer:
+            AddServerView(model: model)
+          case .serverList:
+            ServerListView(model: model, selected: nil)
+          case .signIn(let target):
+            ServerSignInView(model: model, target: target)
+              .id(target.destination)
+          case .loading(let name):
+            ProgressView("Connecting to \(name)…")
+              .navigationTitle("Chapchoo")
+              .toolbar { Button("Servers", action: model.showServers) }
+          case .unavailable(let attempt, let message):
+            ContentUnavailableView {
+              Label("Connection unavailable", systemImage: "wifi.exclamationmark")
+            } description: {
+              Text(message)
+            } actions: {
+              if let attempt {
+                Button("Try Again") { model.connect(attempt) }
+                if attempt.server.id.scheme == "http" { LocalNetworkSettingsLink() }
+              }
+              Button("Servers", action: model.showServers)
+            }
+          case .changed(let server):
+            ServerChangedView(model: model, server: server)
+          case .workspace:
+            EmptyView()
+          }
+        }
+      }
+    }
+    .task { model.start() }
+    .tint(ChapchooTheme.accent)
+  }
+}
+
+private struct WorkspaceIdentity: Hashable {
+  let scope: SessionScope
+  let workspaceID: String
+}
+
+private struct AddServerView: View {
+  let model: ClientModel
+  @State private var address = ""
+
+  var body: some View {
+    Form {
+      Section {
+        TextField("https://chapchoo.example.com", text: $address)
+          .textContentType(.URL)
+          .keyboardType(.URL)
+          .autocorrectionDisabled()
+          .textInputAutocapitalization(.never)
+          .accessibilityLabel("Server address")
+          .accessibilityIdentifier("server-address")
+          .onSubmit(verify)
+      } header: {
+        Text("Server address")
+      } footer: {
+        if address.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("http://") {
+          Label("HTTP connections are not recommended.", systemImage: "exclamationmark.triangle")
+            .font(.footnote)
+            .accessibilityIdentifier("http-warning")
+        }
+      }
+
+      if let notice = model.notice {
+        Text(notice).foregroundStyle(.secondary)
+        if address.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("http://") {
+          LocalNetworkSettingsLink()
+        }
+      }
+      Button(action: verify) {
+        if model.isWorking { ProgressView() } else { Text("Verify Server") }
+      }
+      .disabled(model.isWorking || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    .navigationTitle("Add Server")
+    .toolbar {
+      if !model.registry.servers.isEmpty { Button("Servers", action: model.showServers) }
+    }
+  }
+
+  private func verify() {
+    guard !address.isEmpty else { return }
+    model.verify(address)
+  }
+}
+
+private struct ServerSignInView: View {
+  let model: ClientModel
+  let target: ClientModel.SignIn
+  @State private var email = ""
+  @State private var password = ""
+
+  var body: some View {
+    Form {
+      Section {
+        Label(target.destination.address.absoluteString, systemImage: "checkmark.circle")
+          .foregroundStyle(.secondary)
+        TextField("Email", text: $email)
+          .textContentType(.username)
+          .keyboardType(.emailAddress)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .disabled(target.expectedAccount != nil)
+        SecureField("Password", text: $password)
+          .textContentType(.password)
+          .onSubmit(signIn)
+      }
+      if let notice = model.notice { Text(notice).foregroundStyle(.secondary) }
+      Button(action: signIn) {
+        if model.isWorking { ProgressView() } else { Text("Sign In") }
+      }
+      .disabled(model.isWorking || email.isEmpty || password.isEmpty)
+    }
+    .onAppear {
+      if let expected = target.expectedAccount { email = expected.email }
+    }
+    .navigationTitle("Sign In")
+    .toolbar { Button("Cancel", action: model.showServers) }
+  }
+
+  private func signIn() {
+    guard !email.isEmpty, !password.isEmpty, !model.isWorking else { return }
+    let submitted = password
+    password = ""
+    model.signIn(target, email: email, password: submitted)
+  }
+}
+
+private struct ServerChangedView: View {
+  let model: ClientModel
+  let server: SavedServer
+  @State private var confirm = false
+
+  var body: some View {
+    ContentUnavailableView {
+      Label("Server changed", systemImage: "exclamationmark.shield")
+    } description: {
+      Text("Verify the replacement and sign in again to continue.")
+    } actions: {
+      if let notice = model.notice { Text(notice).foregroundStyle(.secondary) }
+      Button("Replace Connection") { confirm = true }.disabled(model.isWorking)
+      Button("Servers", action: model.showServers)
+    }
+    .confirmationDialog("Replace this connection?", isPresented: $confirm) {
+      Button("Replace and Sign In", role: .destructive) { model.replace(server) }
+    }
+  }
+}
+
+private struct ServerListView: View {
+  let model: ClientModel
+  let selected: VerifiedServer?
+  var onSelect: () -> Void = {}
+  @State private var editing: SavedServer?
+
+  var body: some View {
+    List {
+      if let notice = model.notice { Text(notice).foregroundStyle(.secondary) }
+      ForEach(model.registry.servers) { server in
+        HStack {
+          Button {
+            onSelect()
+            model.select(server)
+          } label: {
+            VStack(alignment: .leading) {
+              Text(server.name)
+              Text(server.id.absoluteString).font(.caption).foregroundStyle(.secondary)
+            }
+          }
+          Spacer()
+          if server.destination == selected { Image(systemName: "checkmark") }
+          Button("Manage", systemImage: "ellipsis.circle") { editing = server }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+        }
+      }
+    }
+    .sheet(item: $editing) { server in
+      NavigationStack {
+        ServerEditor(model: model, initial: server, onSelect: onSelect)
+      }
+    }
+    .navigationTitle("Servers")
+    .toolbar {
+      Button("Add Server", systemImage: "plus") {
+        onSelect()
+        model.showAddServer()
+      }
+    }
+  }
+}
+
+private struct ServerEditor: View {
+  let model: ClientModel
+  let initial: SavedServer
+  let onSelect: () -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var name = ""
+  @State private var removeServer = false
+
+  private var server: SavedServer {
+    model.registry.servers.first(where: { $0.id == initial.id }) ?? initial
+  }
+
+  var body: some View {
+    Form {
+      Section("Connection") {
+        TextField("Name", text: $name)
+        Text(server.id.absoluteString).font(.footnote).foregroundStyle(.secondary)
+        Button("Rename") { model.rename(server, to: name) }
+          .disabled(
+            name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name == server.name)
+      }
+      Section("Accounts") {
+        ForEach(server.accounts) { account in
+          Button(account.email) {
+            dismiss()
+            onSelect()
+            model.select(server, account: account)
+          }
+          .contextMenu {
+            Button("Sign Out") {
+              dismiss()
+              onSelect()
+              model.signOut(account, of: server, removeAccount: false)
+            }
+            Button("Remove Account", role: .destructive) {
+              dismiss()
+              onSelect()
+              model.signOut(account, of: server, removeAccount: true)
+            }
+          }
+        }
+        Button("Add Account", systemImage: "person.badge.plus") {
+          dismiss()
+          onSelect()
+          model.select(server, addAccount: true)
+        }
+      }
+      Button("Remove Server", role: .destructive) { removeServer = true }
+    }
+    .onAppear { name = server.name }
+    .navigationTitle("Manage Server")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar { Button("Done") { dismiss() } }
+    .confirmationDialog("Remove this server from Chapchoo?", isPresented: $removeServer) {
+      Button("Remove Server", role: .destructive) {
+        dismiss()
+        onSelect()
+        model.remove(server)
+      }
+    }
+  }
+}
+
+private struct ClientWorkspaceView: View {
+  let model: ClientModel
+  let active: ActiveClient
+  @State private var agents: [ClientAgent]?
+  @State private var selected: ClientAgent?
+  @State private var failure: String?
+  @State private var servers = false
+
+  var body: some View {
+    NavigationSplitView {
+      Group {
+        if let failure {
+          ContentUnavailableView {
+            Label("Agents unavailable", systemImage: "exclamationmark.circle")
+          } description: {
+            Text(failure)
+          } actions: {
+            Button("Try Again") { model.reconnect(active) }
+          }
+        } else if let agents {
+          if agents.isEmpty {
+            ContentUnavailableView("No Agents", systemImage: "person.crop.circle.badge.plus")
+          } else {
+            List(agents, selection: $selected) { agent in
+              NavigationLink(value: agent) {
+                Label(agent.name, systemImage: "person.crop.circle")
+              }
+            }
+            .refreshable { await load() }
+          }
+        } else {
+          ProgressView("Loading Agents…")
+        }
+      }
+      .navigationTitle("Agents")
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button("Servers", systemImage: "server.rack") { servers = true }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          Menu("Workspace", systemImage: "person.2") {
+            Text(active.account.email)
+            Picker(
+              "Workspace",
+              selection: Binding(
+                get: { active.workspace },
+                set: { model.selectWorkspace($0, in: active) }
+              )
+            ) {
+              ForEach(active.workspaces) { workspace in
+                Text(workspace.name).tag(workspace)
+              }
+            }
+          }
+        }
+      }
+    } detail: {
+      if let selected {
+        ContentUnavailableView {
+          Label(selected.name, systemImage: "person.crop.circle")
+        } description: {
+          Text("@\(selected.handle)")
+        }
+        .navigationTitle(selected.name)
+      } else {
+        ContentUnavailableView("Select an Agent", systemImage: "person.crop.circle")
+      }
+    }
+    .sheet(isPresented: $servers) {
+      NavigationStack {
+        ServerListView(model: model, selected: active.scope.destination) { servers = false }
+          .toolbar { Button("Done") { servers = false } }
+      }
+    }
+    .task { await load() }
+  }
+
+  private func load() async {
+    failure = nil
+    do {
+      let results = try await active.agents()
+      try Task.checkCancellation()
+      agents = results
+    } catch is CancellationError {
+      return
+    } catch ClientFailure.sessionExpired {
+      model.reauthenticate(active)
+    } catch {
+      failure = ClientModel.message(error)
+    }
+  }
+}
+
+private struct LocalNetworkSettingsLink: View {
+  @Environment(\.openURL) private var openURL
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("If local network access is disabled, allow it for Chapchoo in Settings.")
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+      Button("Open Settings") {
+        if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+      }
+    }
+  }
+}

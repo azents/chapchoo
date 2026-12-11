@@ -1,0 +1,516 @@
+import Foundation
+import GRPCCore
+import Observation
+
+struct ClientAgent: Identifiable, Hashable, Sendable {
+  let id: String
+  let name: String
+  let handle: String
+  let mascot: String
+
+  init(_ agent: Chapchoo_Computers_Agent) throws {
+    guard !agent.id.isEmpty, !agent.name.isEmpty else { throw ClientFailure.invalidResponse }
+    id = agent.id
+    name = agent.name
+    handle = agent.handle
+    mascot = agent.profileImageAssetKey
+  }
+}
+
+struct ActiveClient: Sendable {
+  let scope: SessionScope
+  let account: ConnectedAccount
+  let workspaces: [ClientWorkspace]
+  let workspace: ClientWorkspace
+  let connection: VerifiedConnection
+  let credential: SessionCredential
+
+  func agents() async throws -> [ClientAgent] {
+    let workspaceID = workspace.id
+    return try await connection.call(credential) { rpc, metadata in
+      let service = Chapchoo_Computers_Agents.Client(wrapping: rpc)
+      var request = Chapchoo_Computers_AgentListRequest()
+      request.teamID = workspaceID
+      request.page.limit = 50
+      var agents: [ClientAgent] = []
+      var cursors = Set<String>()
+      while true {
+        let page: Chapchoo_Computers_AgentList = try await service.list(
+          request, metadata: metadata, options: VerifiedConnection.deadline
+        )
+        agents.append(contentsOf: try page.items.map(ClientAgent.init))
+        guard page.hasNextAfter else { return agents }
+        guard !page.nextAfter.isEmpty, cursors.insert(page.nextAfter).inserted
+        else { throw ClientFailure.invalidResponse }
+        request.page.after = page.nextAfter
+      }
+    }
+  }
+}
+
+@MainActor
+@Observable
+final class ClientModel {
+  struct SignIn {
+    let destination: VerifiedServer
+    let connection: VerifiedConnection
+    let expectedAccount: ConnectedAccount?
+  }
+
+  struct ConnectionAttempt {
+    let server: SavedServer
+    let account: ConnectedAccount?
+  }
+
+  enum Screen {
+    case launching
+    case addServer
+    case serverList
+    case loading(String)
+    case signIn(SignIn)
+    case workspace(ActiveClient)
+    case unavailable(ConnectionAttempt?, String)
+    case changed(SavedServer)
+  }
+
+  private(set) var registry = ConnectionRegistry()
+  private(set) var screen = Screen.launching
+  private(set) var isWorking = false
+  private(set) var notice: String?
+
+  private let storage: RegistryStorage
+  private let keychain: SessionKeychain
+  private var operation: Task<Void, Never>?
+  private var operationID = UUID()
+
+  init(storage: RegistryStorage = RegistryStorage(), keychain: SessionKeychain = SessionKeychain())
+  {
+    self.storage = storage
+    self.keychain = keychain
+  }
+
+  func start() {
+    guard case .launching = screen else { return }
+    do {
+      registry = try storage.read()
+      if let selection = registry.selection,
+        let server = registry.servers.first(where: { $0.destination == selection.scope.destination }
+        ),
+        let account = server.accounts.first(where: { $0.id == selection.scope.accountID })
+      {
+        select(server, account: account)
+      } else {
+        screen = registry.servers.isEmpty ? .addServer : .serverList
+      }
+    } catch {
+      screen = .unavailable(nil, String(localized: "The saved server list could not be read."))
+    }
+  }
+
+  func showAddServer() {
+    navigate(to: .addServer)
+  }
+
+  func showServers() {
+    navigate(to: registry.servers.isEmpty ? .addServer : .serverList)
+  }
+
+  func verify(_ input: String) {
+    run { [self] in
+      let address = try ServerAddress(input)
+      if let saved = registry.servers.first(where: { $0.id == address.url }) {
+        select(saved)
+        return
+      }
+      let verified = try await VerifiedConnection.open(address: input)
+      try Task.checkCancellation()
+      screen = .signIn(
+        SignIn(
+          destination: verified.destination, connection: verified.connection, expectedAccount: nil
+        ))
+    }
+  }
+
+  func select(_ server: SavedServer, account: ConnectedAccount? = nil, addAccount: Bool = false) {
+    let selected =
+      account ?? server.accounts.first(where: { $0.id == server.selectedAccountID })
+      ?? server.accounts.first
+    connect(ConnectionAttempt(server: server, account: addAccount ? nil : selected))
+  }
+
+  func connect(_ attempt: ConnectionAttempt) {
+    let server = attempt.server
+    navigate(to: .loading(server.name))
+    run { [self] in
+      do {
+        let verified = try await VerifiedConnection.open(
+          address: server.id.absoluteString, expected: server.destination
+        )
+        try Task.checkCancellation()
+        guard let desiredAccount = attempt.account else {
+          screen = .signIn(
+            SignIn(
+              destination: server.destination, connection: verified.connection, expectedAccount: nil
+            ))
+          return
+        }
+        let scope = SessionScope(destination: server.destination, accountID: desiredAccount.id)
+        guard let credential = try keychain.load(scope) else {
+          screen = .signIn(
+            SignIn(
+              destination: server.destination, connection: verified.connection,
+              expectedAccount: desiredAccount
+            ))
+          return
+        }
+        try await restore(
+          verified.connection, scope: scope, account: desiredAccount, credential: credential)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch ClientFailure.serverChanged {
+        try Task.checkCancellation()
+        screen = .changed(server)
+      } catch {
+        try Task.checkCancellation()
+        screen = .unavailable(attempt, Self.message(error))
+      }
+    }
+  }
+
+  private func restore(
+    _ connection: VerifiedConnection, scope: SessionScope, account: ConnectedAccount,
+    credential: SessionCredential
+  ) async throws {
+    do {
+      var current = credential
+      let identity: ConnectedAccount
+      if current.expiresAt.timeIntervalSinceNow < 300 {
+        let refreshed = try await connection.renew(current)
+        identity = refreshed.0
+        current = refreshed.1
+      } else {
+        identity = try await connection.identity(current)
+      }
+      guard identity.id == account.id else { throw ClientFailure.invalidResponse }
+      try Task.checkCancellation()
+      try keychain.save(current, to: scope)
+      try await showWorkspace(connection, scope: scope, account: identity, credential: current)
+    } catch ClientFailure.sessionExpired {
+      try Task.checkCancellation()
+      screen = .signIn(
+        SignIn(
+          destination: scope.destination, connection: connection, expectedAccount: account
+        ))
+    }
+  }
+
+  func signIn(_ target: SignIn, email: String, password: String) {
+    run { [self] in
+      let account: ConnectedAccount
+      let credential: SessionCredential
+      do {
+        (account, credential) = try await target.connection.login(email: email, password: password)
+      } catch let failure where Self.canReconnect(failure) {
+        try Task.checkCancellation()
+        await refreshSignIn(target)
+        return
+      }
+      if let expected = target.expectedAccount, expected.id != account.id {
+        try await target.connection.logout(credential)
+        throw ClientFailure.invalidCredentials
+      }
+      try Task.checkCancellation()
+      let scope = SessionScope(destination: target.destination, accountID: account.id)
+      try keychain.save(credential, to: scope)
+      try saveAccount(account, scope: scope)
+      do {
+        try await showWorkspace(
+          target.connection, scope: scope, account: account, credential: credential)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        try Task.checkCancellation()
+        if let saved = registry.servers.first(where: { $0.destination == scope.destination }) {
+          screen = .unavailable(
+            ConnectionAttempt(server: saved, account: account), Self.message(error))
+        } else {
+          throw error
+        }
+      }
+    }
+  }
+
+  private func refreshSignIn(_ target: SignIn) async {
+    let address = target.destination.address
+    let saved =
+      registry.servers.first(where: { $0.destination == target.destination })
+      ?? SavedServer(
+        destination: target.destination, name: address.host() ?? address.absoluteString,
+        accounts: [], selectedAccountID: nil)
+    let attempt = ConnectionAttempt(server: saved, account: target.expectedAccount)
+    do {
+      await target.connection.close()
+      let replacement = try await VerifiedConnection.open(
+        address: address.absoluteString, expected: target.destination)
+      try Task.checkCancellation()
+      screen = .signIn(
+        SignIn(
+          destination: target.destination, connection: replacement.connection,
+          expectedAccount: target.expectedAccount))
+      notice = String(localized: "The connection was restored. Enter your password again.")
+    } catch ClientFailure.serverChanged {
+      if !Task.isCancelled { screen = .changed(saved) }
+    } catch {
+      if !Task.isCancelled { screen = .unavailable(attempt, Self.message(error)) }
+    }
+  }
+
+  private static func canReconnect(_ error: any Error) -> Bool {
+    if case ClientFailure.unavailable = error { return true }
+    if let rpc = error as? RPCError {
+      return rpc.code == .unavailable || rpc.code == .failedPrecondition
+        || rpc.code == .deadlineExceeded
+    }
+    return false
+  }
+
+  private func saveAccount(_ account: ConnectedAccount, scope: SessionScope) throws {
+    var server =
+      registry.servers.first(where: { $0.destination == scope.destination })
+      ?? SavedServer(
+        destination: scope.destination,
+        name: scope.destination.address.host() ?? scope.destination.address.absoluteString,
+        accounts: [], selectedAccountID: nil
+      )
+    server.accounts.removeAll { $0.id == account.id }
+    server.accounts.append(account)
+    server.selectedAccountID = account.id
+    var next = registry
+    next.update(server)
+    if next.selection?.scope != scope { next.selection = SavedSelection(scope: scope) }
+    try persist(next)
+  }
+
+  private func showWorkspace(
+    _ connection: VerifiedConnection, scope: SessionScope, account: ConnectedAccount,
+    credential: SessionCredential
+  ) async throws {
+    let workspaces = try await connection.workspaces(credential)
+    try Task.checkCancellation()
+    let previous = registry.selection?.scope == scope ? registry.selection : nil
+    guard
+      let workspace = workspaces.first(where: { $0.id == previous?.workspaceID })
+        ?? workspaces.first(where: \.isPersonal)
+        ?? workspaces.first
+    else { throw ClientFailure.invalidResponse }
+    var next = registry
+    if var server = next.servers.first(where: { $0.destination == scope.destination }) {
+      server.selectedAccountID = account.id
+      next.update(server)
+    }
+    next.selection = SavedSelection(
+      scope: scope, workspaceID: workspace.id,
+      conversationAgentID: workspace.id == previous?.workspaceID
+        ? previous?.conversationAgentID : nil
+    )
+    try persist(next)
+    screen = .workspace(
+      ActiveClient(
+        scope: scope, account: account, workspaces: workspaces, workspace: workspace,
+        connection: connection, credential: credential
+      ))
+  }
+
+  func selectWorkspace(_ workspace: ClientWorkspace, in active: ActiveClient) {
+    guard active.workspaces.contains(workspace) else { return }
+    performLocal {
+      var next = registry
+      next.selection = SavedSelection(scope: active.scope, workspaceID: workspace.id)
+      try persist(next)
+      screen = .workspace(
+        ActiveClient(
+          scope: active.scope, account: active.account, workspaces: active.workspaces,
+          workspace: workspace,
+          connection: active.connection, credential: active.credential
+        ))
+    }
+  }
+
+  func reconnect(_ active: ActiveClient) {
+    guard case .workspace(let current) = screen, current.connection === active.connection,
+      current.workspace == active.workspace,
+      let server = registry.servers.first(where: { $0.destination == active.scope.destination })
+    else { return }
+    select(server, account: active.account)
+  }
+
+  func reauthenticate(_ active: ActiveClient) {
+    guard case .workspace(let current) = screen, current.scope == active.scope,
+      current.workspace == active.workspace, current.connection === active.connection
+    else { return }
+    screen = .signIn(
+      SignIn(
+        destination: active.scope.destination, connection: active.connection,
+        expectedAccount: active.account
+      ))
+  }
+
+  func rename(_ server: SavedServer, to requestedName: String) {
+    let name = requestedName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty else { return }
+    performLocal {
+      var changed = server
+      changed.name = name
+      var next = registry
+      next.update(changed)
+      try persist(next)
+    }
+  }
+
+  func remove(_ server: SavedServer) {
+    navigate(to: .serverList)
+    performLocal {
+      let retired = try detachAccounts(server.accounts, from: server)
+      var next = registry
+      next.servers.removeAll { $0.id == server.id }
+      if next.selection?.scope.destination == server.destination { next.selection = nil }
+      try persist(next)
+      if registry.servers.isEmpty { screen = .addServer }
+      retireRemoteSessions(retired)
+    }
+  }
+
+  func signOut(_ account: ConnectedAccount, of server: SavedServer, removeAccount: Bool) {
+    navigate(to: .serverList)
+    performLocal {
+      let retired = try detachAccounts([account], from: server)
+      let scope = SessionScope(destination: server.destination, accountID: account.id)
+      var next = registry
+      var changed = server
+      if removeAccount { changed.accounts.removeAll { $0.id == account.id } }
+      if changed.selectedAccountID == account.id {
+        changed.selectedAccountID = changed.accounts.first(where: { $0 != account })?.id
+      }
+      next.update(changed)
+      if removeAccount && next.selection?.scope == scope { next.selection = nil }
+      try persist(next)
+      retireRemoteSessions(retired)
+    }
+  }
+
+  func replace(_ server: SavedServer) {
+    run { [self] in
+      let verified = try await VerifiedConnection.open(address: server.id.absoluteString)
+      try Task.checkCancellation()
+      if verified.destination == server.destination {
+        await verified.connection.close()
+        try Task.checkCancellation()
+        select(server)
+        return
+      }
+      for account in server.accounts {
+        try keychain.remove(SessionScope(destination: server.destination, accountID: account.id))
+      }
+      var next = registry
+      next.update(
+        SavedServer(
+          destination: verified.destination, name: server.name, accounts: [], selectedAccountID: nil
+        ))
+      if next.selection?.scope.destination == server.destination { next.selection = nil }
+      try persist(next)
+      screen = .signIn(
+        SignIn(
+          destination: verified.destination, connection: verified.connection, expectedAccount: nil
+        ))
+    }
+  }
+
+  private struct RetiredSession: Sendable {
+    let scope: SessionScope
+    let credential: SessionCredential
+  }
+
+  private func detachAccounts(_ accounts: [ConnectedAccount], from server: SavedServer) throws
+    -> [RetiredSession]
+  {
+    try accounts.compactMap { account in
+      let scope = SessionScope(destination: server.destination, accountID: account.id)
+      let credential = try keychain.load(scope)
+      try keychain.remove(scope)
+      return credential.map { RetiredSession(scope: scope, credential: $0) }
+    }
+  }
+
+  private func retireRemoteSessions(_ retired: [RetiredSession]) {
+    for session in retired {
+      Task {
+        do {
+          let verified = try await VerifiedConnection.open(
+            address: session.scope.destination.address.absoluteString,
+            expected: session.scope.destination
+          )
+          do {
+            try await verified.connection.logout(session.credential)
+          } catch {
+            await verified.connection.close()
+            throw error
+          }
+          await verified.connection.close()
+        } catch {
+          // The local session is already removed. Remote retirement is best effort.
+        }
+      }
+    }
+  }
+
+  private func persist(_ next: ConnectionRegistry) throws {
+    try storage.write(next)
+    registry = next
+  }
+
+  private func navigate(to next: Screen) {
+    operation?.cancel()
+    operationID = UUID()
+    isWorking = false
+    notice = nil
+    let old = screen
+    screen = next
+    switch old {
+    case .signIn(let target): Task { await target.connection.close() }
+    case .workspace(let active): Task { await active.connection.close() }
+    default: break
+    }
+  }
+
+  private func performLocal(_ action: () throws -> Void) {
+    do { try action() } catch { notice = Self.message(error) }
+  }
+
+  private func run(_ action: @escaping @MainActor () async throws -> Void) {
+    guard !isWorking else { return }
+    notice = nil
+    isWorking = true
+    let id = UUID()
+    operationID = id
+    operation = Task { [weak self] in
+      do {
+        try await action()
+      } catch is CancellationError {
+        // The next route owns feedback after cancellation.
+      } catch {
+        if self?.operationID == id { self?.notice = Self.message(error) }
+      }
+      if self?.operationID == id {
+        self?.operation = nil
+        self?.isWorking = false
+      }
+    }
+  }
+
+  static func message(_ error: any Error) -> String {
+    if let failure = error as? ClientFailure, let description = failure.errorDescription {
+      return description
+    }
+    return ClientFailure.unavailable.localizedDescription
+  }
+}

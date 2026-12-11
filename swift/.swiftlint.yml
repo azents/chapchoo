@@ -1,5 +1,6 @@
 included:
   - apps/chapchoo-ios/Sources
+  - apps/chapchoo-ios/Tests
   - apps/chapchoo-ios/UITests
 only_rules:
   - force_cast

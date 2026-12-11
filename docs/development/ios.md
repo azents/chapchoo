@@ -1,6 +1,6 @@
 # iOS development and release artifacts
 
-The SwiftUI app in `swift/apps/chapchoo-ios` launches a native welcome screen.
+The SwiftUI app in `swift/apps/chapchoo-ios` launches server addition or the saved Client workspace.
 `project.yml` defines the app, its XCTest target, and their scheme. Source is
 organized into app composition, native design system, and features.
 The generated Xcode project and build products live in ignored directories.
@@ -8,13 +8,16 @@ The generated Xcode project and build products live in ignored directories.
 The native design system projects light and dark colors, spacing, and artwork
 from the canonical [design tokens](../../DESIGN.md) and common asset files.
 It uses semantic SwiftUI text sizes and system navigation. The app currently
-has no backend dependency and no remote or local execution capabilities.
+connects to the published Client endpoint. The application consumes generated
+Swift Protobuf definitions from the canonical repository schema. The pinned
+Swift package versions and code-generation inputs are available in the Swift
+workspace. UI integration uses an isolated simulator and the local transport
+tests use a disposable loopback RPC fixture.
 
 ## Toolchain and commands
 
 Install Xcode 27.2 (27B52) and its iOS 27.2 Simulator runtime, including the
-iPhone 17 device type. The app's deployment target is iOS 18. The smoke test
-runs on the pinned current simulator runtime. Use Python 3.11 or later for the
+iPhone 17 device type. The app's deployment target is iOS 18. The native tests run on the pinned current simulator runtime. Use Python 3.11 or later for the
 asset and artifact scripts. `swift/toolchain.sh` pins XcodeGen and SwiftLint
 with their official SHA-256 digests. The selected Xcode supplies `swift-format`.
 
@@ -63,7 +66,9 @@ xcrun simctl install booted Chapchoo.app
 xcrun simctl launch booted com.chapchoo.ios
 ```
 
-Device distribution requires separate Apple signing and provisioning. The CI
+The simulator app uses a local ad hoc signature with its application
+identifier so it can exercise the device-local Keychain. Device distribution
+requires separate Apple signing and provisioning. The CI
 archive is unsigned; exporting an installable IPA or submitting it to
 TestFlight requires a signed archive and the distribution team's credentials.
 
