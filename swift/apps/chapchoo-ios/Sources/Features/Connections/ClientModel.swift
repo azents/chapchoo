@@ -7,6 +7,8 @@ struct ClientAgent: Identifiable, Hashable, Sendable {
   let name: String
   let handle: String
   let mascot: String
+  let imageID: String
+  let palette: String
 
   init(_ agent: Chapchoo_Computers_Agent) throws {
     guard !agent.id.isEmpty, !agent.name.isEmpty else { throw ClientFailure.invalidResponse }
@@ -14,6 +16,8 @@ struct ClientAgent: Identifiable, Hashable, Sendable {
     name = agent.name
     handle = agent.handle
     mascot = agent.profileImageAssetKey
+    imageID = agent.profileImageID
+    palette = agent.paletteKey
   }
 }
 
@@ -38,6 +42,9 @@ struct ActiveClient: Sendable {
         let page: Chapchoo_Computers_AgentList = try await service.list(
           request, metadata: metadata, options: VerifiedConnection.deadline
         )
+        guard page.items.allSatisfy({ $0.teamID == workspaceID }) else {
+          throw ClientFailure.invalidResponse
+        }
         agents.append(contentsOf: try page.items.map(ClientAgent.init))
         guard page.hasNextAfter else { return agents }
         guard !page.nextAfter.isEmpty, cursors.insert(page.nextAfter).inserted
@@ -78,6 +85,7 @@ final class ClientModel {
   private(set) var isWorking = false
   private(set) var notice: String?
 
+  let reads = ClientReadStore()
   private let storage: RegistryStorage
   private let keychain: SessionKeychain
   private var operation: Task<Void, Never>?
@@ -321,6 +329,22 @@ final class ClientModel {
       ))
   }
 
+  func isCurrent(_ active: ActiveClient) -> Bool {
+    guard case .workspace(let current) = screen else { return false }
+    return current.connection === active.connection && current.workspace == active.workspace
+  }
+
+  func rememberChat(_ agentID: String?, in active: ActiveClient) {
+    guard case .workspace(let current) = screen, current.connection === active.connection,
+      current.workspace == active.workspace, registry.selection?.scope == active.scope
+    else { return }
+    performLocal {
+      var next = registry
+      next.selection?.conversationAgentID = agentID
+      try persist(next)
+    }
+  }
+
   func selectWorkspace(_ workspace: ClientWorkspace, in active: ActiveClient) {
     guard active.workspaces.contains(workspace) else { return }
     performLocal {
@@ -409,7 +433,9 @@ final class ClientModel {
         return
       }
       for account in server.accounts {
-        try keychain.remove(SessionScope(destination: server.destination, accountID: account.id))
+        let scope = SessionScope(destination: server.destination, accountID: account.id)
+        try keychain.remove(scope)
+        reads.clear(scope)
       }
       var next = registry
       next.update(
@@ -437,6 +463,7 @@ final class ClientModel {
       let scope = SessionScope(destination: server.destination, accountID: account.id)
       let credential = try keychain.load(scope)
       try keychain.remove(scope)
+      reads.clear(scope)
       return credential.map { RetiredSession(scope: scope, credential: $0) }
     }
   }

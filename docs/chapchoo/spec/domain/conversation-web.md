@@ -120,6 +120,14 @@ Account, installation and workspace boundaries bind retained data. Session
 loss, access denial and explicit disconnection invalidate the affected scope.
 Connection failure does not delete the saved server connection.
 
+The [native iOS Client](ios-delivery.md) uses the same owner-scoped transcript
+reads and delivery receipts. Catch-up keeps the server's finite head separate
+from the last fully received receipt. The composer keeps an unconfirmed
+submission available for result lookup while the user can set it aside and
+edit a new draft. A native original viewer opens a temporary copy under the
+currently authorized Agent and conversation. Returns to the foreground
+refresh the selected Agent's live state and available controls.
+
 ## Conversation Work summary
 
 The [work summary](conversation-storage.md#conversation-work) appears above the
