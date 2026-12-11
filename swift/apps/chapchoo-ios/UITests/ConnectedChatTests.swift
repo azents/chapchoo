@@ -149,6 +149,7 @@ private struct ConnectedChatFixture: RegistrableRPCService {
     agent.id = "fixture-agent"
     agent.name = Self.agent
     agent.handle = "fixture"
+    agent.profileImageAssetKey = "01-retriever"
     agent.teamID = "fixture-workspace"
     agent.computer.kind = .local
     agent.computer.connector = .disconnected

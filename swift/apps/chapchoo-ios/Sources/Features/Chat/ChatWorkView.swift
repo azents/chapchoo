@@ -110,6 +110,7 @@ struct ChatWorkView: View {
           }
         }
       }
+      .chapchooCanvas()
       .navigationTitle("Work Status")
       .toolbar { Button("Done") { dismiss() } }
       .task(id: nextPage) { await history.load() }

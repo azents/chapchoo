@@ -219,6 +219,7 @@ struct CreateAgentView: View {
           ProgressView("Loading environments…")
         }
       }
+      .chapchooCanvas()
       .navigationTitle("New Agent")
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -468,6 +469,7 @@ private struct ModelConnectionForm: View {
           .disabled(registration.busy || (registration.useKey && registration.key.isEmpty))
         }
       }
+      .chapchooCanvas()
       .navigationTitle("Connect Model")
       .toolbar { Button("Close") { Task { if await registration.cancel() { dismiss() } } } }
       .task(id: scenePhase == .active ? registration.deviceID : nil) {

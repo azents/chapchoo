@@ -130,6 +130,7 @@ struct AgentDetailsView: View {
         }
         if details.busy { ProgressView() }
       }
+      .chapchooCanvas()
       .navigationTitle("Agent Details")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }

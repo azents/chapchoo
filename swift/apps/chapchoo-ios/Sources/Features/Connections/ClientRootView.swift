@@ -47,7 +47,7 @@ struct ClientRootView: View {
       }
     }
     .task { model.start() }
-    .tint(ChapchooTheme.accent)
+    .tint(ChapchooTheme.accentText)
   }
 }
 
@@ -92,6 +92,7 @@ private struct AddServerView: View {
       }
       .disabled(model.isWorking || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
+    .chapchooCanvas()
     .navigationTitle("Add Server")
     .toolbar {
       if !model.registry.servers.isEmpty { Button("Servers", action: model.showServers) }
@@ -134,6 +135,7 @@ private struct ServerSignInView: View {
     .onAppear {
       if let expected = target.expectedAccount { email = expected.email }
     }
+    .chapchooCanvas()
     .navigationTitle("Sign In")
     .toolbar { Button("Cancel", action: model.showServers) }
   }
@@ -200,6 +202,7 @@ private struct ServerListView: View {
         ServerEditor(model: model, initial: server, onSelect: onSelect)
       }
     }
+    .chapchooCanvas()
     .navigationTitle("Servers")
     .toolbar {
       Button("Add Server", systemImage: "plus") {
@@ -260,6 +263,7 @@ private struct ServerEditor: View {
       Button("Remove Server", role: .destructive) { removeServer = true }
     }
     .onAppear { name = server.name }
+    .chapchooCanvas()
     .navigationTitle("Manage Server")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { Button("Done") { dismiss() } }
@@ -323,6 +327,7 @@ private struct ClientWorkspaceView: View {
           ProgressView("Loading Agents…")
         }
       }
+      .chapchooCanvas()
       .navigationTitle("Agents")
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {

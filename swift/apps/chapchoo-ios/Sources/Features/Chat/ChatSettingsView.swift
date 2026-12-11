@@ -120,6 +120,7 @@ struct ChatSettingsView: View {
           ProgressView("Loading execution settings…")
         }
       }
+      .chapchooCanvas()
       .navigationTitle("Execution Settings")
       .toolbar { Button("Done") { dismiss() } }
       .task { await editor.load() }

@@ -34,6 +34,7 @@ struct AgentChatView: View {
       transcript
       composer
     }
+    .chapchooCanvas()
     .navigationTitle(model.agent.name)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -99,7 +100,9 @@ struct AgentChatView: View {
     HStack(spacing: 8) {
       if let active = model.current, model.connected {
         AgentMascot(assetKey: active.record.agent.mascot, size: 32)
-        Text(activityLabel(active)).font(.subheadline.weight(.medium))
+        Text(activityLabel(active))
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(ChapchooTheme.quiet)
         if [.starting, .retiring, .accepted].contains(active.record.computer.phase)
           || active.conversation.observedNative.foreground == .running
         {
@@ -234,6 +237,7 @@ struct AgentChatView: View {
         .accessibilityIdentifier("message-composer")
         Button("Send", systemImage: "arrow.up.circle.fill", action: model.send)
           .labelStyle(.iconOnly)
+          .tint(ChapchooTheme.accent)
           .font(.title2)
           .disabled(
             !model.canSend || model.working || model.unconfirmed != nil
@@ -244,7 +248,10 @@ struct AgentChatView: View {
       }
     }
     .padding(12)
-    .background(.bar)
+    .background(ChapchooTheme.surfaceWarm.ignoresSafeArea(edges: .bottom))
+    .overlay(alignment: .top) {
+      Rectangle().fill(ChapchooTheme.border).frame(height: 1)
+    }
   }
 
   private func uploadPhoto() async {
@@ -285,7 +292,7 @@ private struct MessageRow: View {
           .textSelection(.enabled)
           .padding(message.fromUser ? 10 : 0)
           .background {
-            if message.fromUser { RoundedRectangle(cornerRadius: 16).fill(.regularMaterial) }
+            if message.fromUser { RoundedRectangle(cornerRadius: 16).fill(ChapchooTheme.selected) }
           }
       }
       ForEach(message.attachments) { attachment in
