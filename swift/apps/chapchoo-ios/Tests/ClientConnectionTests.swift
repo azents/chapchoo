@@ -82,6 +82,9 @@ private struct ClientFixture: RegistrableRPCService {
       let request = try await ServerRequest(stream: stream)
       #expect(request.message.scope.agentID == "agent-fixture")
       #expect(request.message.teamID == "team")
+      guard (1...25).contains(request.message.limit) else {
+        throw RPCError(code: .invalidArgument, message: "Invalid transcript page size")
+      }
       return StreamingServerResponse(metadata: [:]) { writer in
         for frame in chatFrames { try await writer.write(frame) }
         return [:]

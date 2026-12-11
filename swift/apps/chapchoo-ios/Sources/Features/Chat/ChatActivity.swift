@@ -121,7 +121,12 @@ struct LiveChatQuestion: Identifiable, Sendable {
 
   struct Property: Decodable, Sendable {
     enum Kind: String, Decodable, Sendable {
-      case string, boolean, number, integer, array
+      case string, boolean, number, integer, array, unsupported
+
+      init(from decoder: any Swift.Decoder) throws {
+        let name = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: name) ?? .unsupported
+      }
     }
 
     let type: Kind?
@@ -450,7 +455,8 @@ private func decodeQuestion(
     let value = try decoder.decode(LiveChatQuestion.Form.self, from: Data(first))
     guard value.sessionId == session, value.requestedSchema.properties.count <= 64,
       (value.requestedSchema.required ?? []).allSatisfy({
-        value.requestedSchema.properties[$0]?.type != nil
+        guard let kind = value.requestedSchema.properties[$0]?.type else { return false }
+        return kind != .unsupported
       })
     else { throw ClientFailure.invalidResponse }
     return .form(value)

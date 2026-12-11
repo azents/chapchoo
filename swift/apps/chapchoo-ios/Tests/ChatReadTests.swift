@@ -99,3 +99,26 @@ func messageFrames(for body: String) -> [Chapchoo_Conversations_MessagePageFrame
   #expect(checkpoint.messages.last?.id == "message-60")
   #expect(response.head == 109)
 }
+
+@Test func decodesSupportedInputsAlongsideAnUnknownOptionalFormField() throws {
+  let data = Data(
+    """
+    {
+      "mode": "form",
+      "sessionId": "fixture-session",
+      "message": "Choose a label",
+      "requestedSchema": {
+        "type": "object",
+        "required": ["label"],
+        "properties": {
+          "label": { "type": "string", "title": "Label" },
+          "metadata": { "type": "object", "properties": {} }
+        }
+      }
+    }
+    """.utf8)
+  let form = try JSONDecoder().decode(LiveChatQuestion.Form.self, from: data)
+  #expect(form.requestedSchema.required == ["label"])
+  #expect(form.requestedSchema.properties["label"]?.type == .string)
+  #expect(form.requestedSchema.properties["metadata"]?.type == .unsupported)
+}

@@ -24,6 +24,8 @@ struct ChatMessage: Codable, Hashable, Identifiable, Sendable {
 }
 
 struct ChatMessagePage: Codable, Sendable {
+  static let batchSize = 25
+
   let conversationID: String?
   let head: Int64
   let matchesCache: Bool
@@ -165,7 +167,7 @@ extension ActiveClient {
       request.scope.agentID = agent.id
       if let conversationID { request.scope.conversationID = conversationID }
       request.teamID = team
-      request.limit = 40
+      request.limit = UInt32(ChatMessagePage.batchSize)
       if let before { request.window = .before(before) }
       if let cache, let scope = cache.conversationID,
         let last = cache.messages.last, last.order == cache.head

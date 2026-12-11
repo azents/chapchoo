@@ -91,6 +91,9 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       guard input.scope.agentID == "fixture-agent", input.teamID == "fixture-workspace" else {
         throw RPCError(code: .permissionDenied, message: "Wrong transcript scope")
       }
+      guard (1...25).contains(input.limit) else {
+        throw RPCError(code: .invalidArgument, message: "Invalid transcript page size")
+      }
       let messageBody = Data(Self.body.utf8)
       let cacheVerified =
         input.hasCachedHead && input.cachedHead.order == 1

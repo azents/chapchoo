@@ -18,7 +18,7 @@ private final class WorkHistoryModel {
 
   let snapshot: ChatSnapshot
   private let active: ActiveClient
-  private let pageSize: UInt32 = 30
+  private let pageSize: UInt32 = 25
   private(set) var records: [AgentWorkRecord] = []
   private(set) var state = LoadState.loading
   private(set) var details: [AgentWorkRecord.ID: DetailState] = [:]

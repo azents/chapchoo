@@ -152,7 +152,7 @@ struct ChatQuestionView: View {
       } else {
         TextField(field.title ?? name, text: value)
       }
-    case nil:
+    case .unsupported, nil:
       Text("This optional field is unavailable.").foregroundStyle(.secondary)
     }
   }
@@ -217,7 +217,7 @@ struct ChatQuestionView: View {
       if let number = Double(scalar), validNumber(number, field: field) {
         return .value(.number(number))
       }
-    case .array, nil:
+    case .array, .unsupported, nil:
       break
     }
     return scalar.isEmpty && !required ? .absent : .invalid

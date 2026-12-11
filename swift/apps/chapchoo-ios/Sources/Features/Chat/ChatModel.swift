@@ -61,7 +61,7 @@ final class ChatModel {
     if let last = state.messages.last, state.conversationID != nil {
       latestPage = ChatMessagePage(
         conversationID: state.conversationID, head: last.order, matchesCache: false,
-        reset: false, messages: Array(state.messages.suffix(40)))
+        reset: false, messages: Array(state.messages.suffix(ChatMessagePage.batchSize)))
     }
   }
 
@@ -115,7 +115,7 @@ final class ChatModel {
         state.setAside.removeAll { acknowledged.contains($0.requestID) }
         headlineError = nil
         retain()
-        let recent = Array(state.messages.suffix(40))
+        let recent = Array(state.messages.suffix(ChatMessagePage.batchSize))
         let newPage = page.checkpoint(retaining: recent)
         latestPage = newPage
         if let last = recent.last, last.order < page.head, !updates.isEmpty {
