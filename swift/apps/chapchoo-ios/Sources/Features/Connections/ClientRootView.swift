@@ -56,13 +56,35 @@ private struct WorkspaceIdentity: Hashable {
   let workspaceID: String
 }
 
+private struct ClientAuthPanel<Content: View>: View {
+  let title: LocalizedStringKey
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    ScrollView {
+      VStack(spacing: 16) {
+        AgentMascot(assetKey: "01-retriever", size: 88)
+        Text(title).font(.title2.weight(.semibold))
+          .accessibilityAddTraits(.isHeader)
+        content
+      }
+      .padding(20)
+      .frame(maxWidth: 420)
+      .chapchooCard(fill: ChapchooTheme.surface, border: ChapchooTheme.border, radius: 18)
+      .padding(ChapchooTheme.contentPadding)
+      .frame(maxWidth: .infinity)
+    }
+    .chapchooCanvas()
+  }
+}
+
 private struct AddServerView: View {
   let model: ClientModel
   @State private var address = ""
   @FocusState private var addressFocused: Bool
 
   var body: some View {
-    ScrollView {
+    ClientAuthPanel(title: "Add Server") {
       VStack(alignment: .leading, spacing: 16) {
         VStack(alignment: .leading, spacing: 6) {
           Text("Server address").font(.subheadline.weight(.semibold))
@@ -101,15 +123,7 @@ private struct AddServerView: View {
             model.isWorking || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
       }
-      .padding(ChapchooTheme.contentPadding)
-      .frame(maxWidth: 420)
-      .chapchooCard(fill: ChapchooTheme.overlay)
-      .padding(ChapchooTheme.contentPadding)
-      .frame(maxWidth: .infinity)
     }
-    .chapchooCanvas()
-    .navigationTitle("Add Server")
-    .navigationBarTitleDisplayMode(.inline)
   }
 
   private var usesHTTP: Bool {
@@ -136,7 +150,7 @@ private struct ServerSignInView: View {
   @FocusState private var focusedField: Field?
 
   var body: some View {
-    ScrollView {
+    ClientAuthPanel(title: "Sign In") {
       VStack(alignment: .leading, spacing: 16) {
         Label(target.destination.address.absoluteString, systemImage: "checkmark.circle")
           .foregroundStyle(ChapchooTheme.quiet)
@@ -181,11 +195,7 @@ private struct ServerSignInView: View {
           .disabled(model.isWorking || email.isEmpty || password.isEmpty)
         }
       }
-      .padding(ChapchooTheme.contentPadding)
-      .frame(maxWidth: 420)
-      .chapchooCard(fill: ChapchooTheme.overlay)
-      .padding(ChapchooTheme.contentPadding)
-      .frame(maxWidth: .infinity)
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .onAppear {
       if let expected = target.expectedAccount {
@@ -195,9 +205,6 @@ private struct ServerSignInView: View {
         focusedField = .email
       }
     }
-    .chapchooCanvas()
-    .navigationTitle("Sign In")
-    .navigationBarTitleDisplayMode(.inline)
   }
 
   private func signIn() {
@@ -237,27 +244,44 @@ private struct ServerListView: View {
   @State private var editing: SavedServer?
 
   var body: some View {
-    List {
-      if let notice = model.notice { Text(notice).foregroundStyle(.secondary) }
-      ForEach(model.registry.servers) { server in
-        HStack {
-          Button {
-            onSelect()
-            model.select(server)
-          } label: {
-            VStack(alignment: .leading) {
-              Text(server.name).font(.headline)
-              Text(server.id.absoluteString).font(.caption).foregroundStyle(ChapchooTheme.quiet)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 12) {
+        if let notice = model.notice { ChapchooNotice(message: notice) }
+        ForEach(model.registry.servers) { server in
+          HStack(spacing: 8) {
+            Button {
+              onSelect()
+              model.select(server)
+            } label: {
+              HStack(spacing: 12) {
+                Image(systemName: "server.rack")
+                  .frame(width: 40, height: 40)
+                  .background(ChapchooTheme.surface, in: .rect(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(server.name).font(.subheadline.weight(.semibold))
+                  Text(server.id.absoluteString).font(.caption).foregroundStyle(ChapchooTheme.quiet)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if server.destination == selected { Image(systemName: "checkmark") }
+              }
+              .frame(minHeight: 44)
+              .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            Button("Manage", systemImage: "ellipsis") { editing = server }
+              .labelStyle(.iconOnly)
+              .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
           }
-          Spacer()
-          if server.destination == selected { Image(systemName: "checkmark") }
-          Button("Manage", systemImage: "ellipsis.circle") { editing = server }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
+          .padding(12)
+          .chapchooCard(
+            fill: server.destination == selected ? ChapchooTheme.selected : ChapchooTheme.canvas
+          )
         }
-        .listRowBackground(ChapchooTheme.surface)
       }
+      .padding(ChapchooTheme.contentPadding)
+      .frame(maxWidth: 600)
+      .frame(maxWidth: .infinity)
     }
     .sheet(item: $editing) { server in
       NavigationStack {
@@ -294,9 +318,11 @@ private struct ServerEditor: View {
         TextField("Name", text: $name)
         Text(server.id.absoluteString).font(.footnote).foregroundStyle(.secondary)
         Button("Rename") { model.rename(server, to: name) }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           .disabled(
             name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name == server.name)
       }
+      .listRowBackground(ChapchooTheme.surface)
       Section("Accounts") {
         ForEach(server.accounts) { account in
           Button(account.email) {
@@ -323,7 +349,9 @@ private struct ServerEditor: View {
           model.select(server, addAccount: true)
         }
       }
+      .listRowBackground(ChapchooTheme.surface)
       Button("Remove Server", role: .destructive) { removeServer = true }
+        .listRowBackground(ChapchooTheme.dangerSoft)
     }
     .onAppear { name = server.name }
     .chapchooCanvas()
@@ -406,22 +434,34 @@ private struct ClientWorkspaceView: View {
             Button("Try Again") { Task { await load() } }
           }
         case .loaded(let agents):
-          if agents.isEmpty {
-            ContentUnavailableView("No Agents", systemImage: "person.crop.circle.badge.plus")
-          } else {
-            ScrollView {
-              LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 16)], spacing: 16) {
-                ForEach(agents) { agent in
-                  AgentListCard(agent: agent) {
-                    selected = agent
-                    compactColumn = .detail
+          ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+              listHeading(isEmpty: agents.isEmpty)
+              if agents.isEmpty {
+                emptyAgents
+              } else {
+                Text("• Agent companions")
+                  .font(.caption).foregroundStyle(ChapchooTheme.quiet)
+                LazyVGrid(
+                  columns: sizeClass == .compact
+                    ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 270), spacing: 16)],
+                  spacing: 16
+                ) {
+                  ForEach(agents) { agent in
+                    AgentListCard(agent: agent) {
+                      selected = agent
+                      compactColumn = .detail
+                    }
                   }
                 }
+                Divider().padding(.top, 12)
+                Button("Add a companion", systemImage: "plus") { creating = true }
+                  .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
               }
-              .padding(ChapchooTheme.contentPadding)
             }
-            .refreshable { await load() }
+            .padding(ChapchooTheme.contentPadding)
           }
+          .refreshable { await load() }
         case .loading:
           ProgressView("Loading Agents…")
         }
@@ -430,14 +470,11 @@ private struct ClientWorkspaceView: View {
       .safeAreaInset(edge: .top, spacing: 0) {
         if sizeClass == .compact { serverSwitcher(vertical: false) }
       }
-      .navigationTitle("Agents")
+      .navigationTitle("Chapchoo")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button("Servers", systemImage: "server.rack") { servers = true }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button("New Agent", systemImage: "plus") { creating = true }
         }
         ToolbarItem(placement: .topBarTrailing) {
           Menu("Workspace", systemImage: "person.2") {
@@ -460,7 +497,8 @@ private struct ClientWorkspaceView: View {
       if let selected {
         AgentChatView(
           active: active, agent: selected, session: model,
-          didRefreshAgent: { Task { await load() } }, leaveChat: closeChat
+          didRefreshAgent: { Task { await load() } }, leaveChat: closeChat,
+          agents: workspaceAgents, chooseAgent: { self.selected = $0 }
         )
         .id(selected.id)
       } else if let restoring {
@@ -480,6 +518,35 @@ private struct ClientWorkspaceView: View {
         ContentUnavailableView("Select an Agent", systemImage: "person.crop.circle")
       }
     }
+  }
+
+  private func listHeading(isEmpty: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(active.workspace.name).font(.subheadline).foregroundStyle(ChapchooTheme.quiet)
+      HStack {
+        Text("Agents").font(.title.weight(.semibold))
+        Spacer(minLength: 8)
+        if !isEmpty {
+          Button("New Agent", systemImage: "plus") { creating = true }
+            .buttonStyle(ChapchooActionStyle())
+        }
+      }
+    }
+  }
+
+  private var emptyAgents: some View {
+    VStack(spacing: 12) {
+      AgentMascot(assetKey: "01-retriever", size: 112)
+      Text("No Agents").font(.title2.weight(.semibold))
+      Text("Create your first Agent to start a conversation.")
+        .font(.subheadline).foregroundStyle(ChapchooTheme.quiet)
+      Button("New Agent", systemImage: "plus") { creating = true }
+        .buttonStyle(ChapchooActionStyle())
+        .padding(.top, 8)
+    }
+    .multilineTextAlignment(.center)
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 40)
   }
 
   private func serverSwitcher(vertical: Bool) -> some View {
@@ -558,6 +625,11 @@ private struct ClientWorkspaceView: View {
     }
   }
 
+  private var workspaceAgents: [ClientAgent] {
+    if case .loaded(let agents) = agentList.state { return agents }
+    return []
+  }
+
   private func closeChat() {
     restoring = nil
     selected = nil
@@ -574,20 +646,36 @@ private struct AgentListCard: View {
     let palette = AgentColors(agent.palette)
     Button(action: open) {
       HStack(spacing: 16) {
-        AgentMascot(assetKey: agent.mascot, size: 88)
+        AgentMascot(assetKey: agent.mascot, size: 120)
         VStack(alignment: .leading, spacing: 4) {
-          Text(agent.name).font(.title3.weight(.semibold))
-          Text("@\(agent.handle)").font(.subheadline)
-          Label("Open", systemImage: "chevron.right")
-            .labelStyle(.titleAndIcon)
-            .font(.subheadline)
-            .padding(.top, 4)
+          Text(agent.name).font(.title2.weight(.semibold))
+          Text("@\(agent.handle)").font(.subheadline).opacity(0.8)
+          if let computer = agent.computer {
+            if computer.connector == .connected || computer.connector == .disconnected {
+              HStack(spacing: 6) {
+                Circle().frame(width: 6, height: 6)
+                Text(computer.connector == .connected ? "Connected" : "Disconnected")
+              }
+              .font(.caption)
+              .padding(.top, 4)
+            }
+            Text(computerStatus(computer)).font(.caption2).opacity(0.8)
+          }
+          HStack(spacing: 6) {
+            Text("Open").font(.subheadline)
+            Image(systemName: "chevron.right")
+              .font(.caption2).frame(width: 24, height: 24)
+              .foregroundStyle(palette.surface)
+              .background(palette.ink, in: .circle)
+          }
+          .padding(.top, 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .foregroundStyle(palette.ink)
       .padding(16)
-      .chapchooCard(fill: palette.surface, border: palette.border)
+      .frame(minHeight: 176)
+      .chapchooCard(fill: palette.surface, border: palette.border, radius: 28)
     }
     .buttonStyle(.plain)
     .accessibilityLabel(agent.name)

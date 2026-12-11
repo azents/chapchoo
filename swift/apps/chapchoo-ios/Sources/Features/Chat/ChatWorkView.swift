@@ -18,16 +18,17 @@ private final class WorkHistoryModel {
 
   let snapshot: ChatSnapshot
   private let active: ActiveClient
-  private let pageSize: UInt32 = 25
+  private let pageSize: UInt32
   private(set) var records: [AgentWorkRecord] = []
   private(set) var state = LoadState.loading
   private(set) var details: [AgentWorkRecord.ID: DetailState] = [:]
   private(set) var hasOlder = true
   private var reading = false
 
-  init(active: ActiveClient, snapshot: ChatSnapshot) {
+  init(active: ActiveClient, snapshot: ChatSnapshot, pageSize: UInt32 = 25) {
     self.active = active
     self.snapshot = snapshot
+    self.pageSize = pageSize
   }
 
   func load() async {
@@ -77,9 +78,25 @@ struct ChatWorkView: View {
 
   let active: ActiveClient
   let snapshot: ChatSnapshot
-  var didEdit: () -> Void
+  let didEdit: () -> Void
+  let stop: (() -> Void)?
   @Environment(\.dismiss) private var dismiss
   @State private var editor: Editor?
+  @State private var preview: WorkHistoryModel
+  @State private var computerAction: Chapchoo_Computers_Action?
+  @State private var changingComputer = false
+  @State private var computerError: String?
+
+  init(
+    active: ActiveClient, snapshot: ChatSnapshot, stop: (() -> Void)?, didEdit: @escaping () -> Void
+  ) {
+    self.active = active
+    self.snapshot = snapshot
+    self.stop = stop
+    self.didEdit = didEdit
+    _preview = State(
+      initialValue: WorkHistoryModel(active: active, snapshot: snapshot, pageSize: 5))
+  }
 
   var body: some View {
     NavigationStack {
@@ -100,6 +117,14 @@ struct ChatWorkView: View {
             .contentShape(.rect)
           }
           .buttonStyle(.plain)
+          ComputerOverview(computer: snapshot.record.computer, busy: changingComputer) {
+            computerAction = $0
+          }
+          if let computerError { ChapchooNotice(message: computerError) }
+          if case .issue(let label) = snapshot.activityPresentation {
+            ChapchooNotice(message: label)
+          }
+          Divider()
           VStack(spacing: 0) {
             settingsRow(.model)
             Divider()
@@ -112,6 +137,8 @@ struct ChatWorkView: View {
           .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
 
           VStack(alignment: .leading, spacing: 12) {
+            Text("\(snapshot.record.agent.name) · Codex")
+              .font(.caption).foregroundStyle(AgentColors(snapshot.record.agent.palette).ink)
             Text("Agent Work").font(.title2.weight(.semibold))
             if snapshot.conversation.hasWork {
               let work = snapshot.conversation.work
@@ -122,6 +149,10 @@ struct ChatWorkView: View {
                   systemImage: task.status == .completed ? "checkmark.circle" : "circle")
               }
             }
+            if let stop {
+              Button("Stop Work", systemImage: "stop", action: stop)
+                .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+            }
             NavigationLink {
               WorkHistoryView(active: active, snapshot: snapshot)
             } label: {
@@ -130,6 +161,29 @@ struct ChatWorkView: View {
                   fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
             }
             .buttonStyle(.plain)
+            switch preview.state {
+            case .loading:
+              ProgressView("Loading conversation records…")
+            case .failed(let message):
+              ChapchooNotice(message: message)
+              Button("Try Again") { Task { await preview.load() } }
+                .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
+            case .ready:
+              ForEach(preview.records.reversed()) { entry in
+                NavigationLink {
+                  WorkRecordDetails(history: preview, entry: entry)
+                } label: {
+                  HStack {
+                    Image(systemName: "chevron.right").font(.caption)
+                    Text(entry.title).font(.subheadline)
+                    Spacer()
+                  }
+                  .frame(minHeight: 38)
+                  .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+              }
+            }
           }
         }
         .padding(ChapchooTheme.contentPadding)
@@ -140,6 +194,19 @@ struct ChatWorkView: View {
       .navigationTitle("Work Status")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
+      .task { await preview.load() }
+      .confirmationDialog(
+        "Change Computer State?",
+        isPresented: Binding(
+          get: { computerAction != nil }, set: { if !$0 { computerAction = nil } }),
+        titleVisibility: .visible
+      ) {
+        if let action = computerAction {
+          Button(lifecycleTitle(action), role: action == .stop ? .destructive : nil) {
+            Task { await changeComputer(action) }
+          }
+        }
+      }
       .sheet(item: $editor) { selection in
         Group {
           switch selection {
@@ -151,6 +218,22 @@ struct ChatWorkView: View {
         }
         .chapchooSheet()
       }
+    }
+  }
+
+  private func changeComputer(_ action: Chapchoo_Computers_Action) async {
+    guard !changingComputer else { return }
+    changingComputer = true
+    computerError = nil
+    defer { changingComputer = false }
+    do {
+      _ = try await active.computerAction(action, current: snapshot.record)
+      try Task.checkCancellation()
+      didEdit()
+    } catch is CancellationError {
+      return
+    } catch {
+      if !Task.isCancelled { computerError = ClientModel.message(error) }
     }
   }
 
@@ -188,8 +271,14 @@ private struct WorkHistoryView: View {
   var body: some View {
     List {
       ForEach(history.records) { entry in
-        NavigationLink(entry.title) { WorkRecordDetails(history: history, entry: entry) }
-          .listRowBackground(ChapchooTheme.surfaceWarm)
+        NavigationLink {
+          WorkRecordDetails(history: history, entry: entry)
+        } label: {
+          Label(entry.title, systemImage: "text.alignleft")
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 36)
+        }
+        .listRowBackground(ChapchooTheme.surfaceWarm)
       }
       switch history.state {
       case .loading:
@@ -205,6 +294,7 @@ private struct WorkHistoryView: View {
         }
       }
     }
+    .listStyle(.plain)
     .chapchooCanvas()
     .navigationTitle("Full History")
     .navigationBarTitleDisplayMode(.inline)
@@ -234,6 +324,7 @@ private struct WorkRecordDetails: View {
         }
       }
     }
+    .listStyle(.plain)
     .chapchooCanvas()
     .navigationTitle(entry.title)
     .navigationBarTitleDisplayMode(.inline)

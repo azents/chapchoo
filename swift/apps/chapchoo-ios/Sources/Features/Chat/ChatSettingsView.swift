@@ -147,9 +147,15 @@ struct ChatSettingsView: View {
       Form {
         if let error = editor.error { ChapchooNotice(message: error) }
         if let settings = editor.settings {
-          if page == .all || page == .model { modelSection(settings) }
-          if page == .all || page == .permission { permissionSection(settings) }
-          if page == .all || page == .runtime { supplySection(settings) }
+          if page == .all || page == .model {
+            modelSection(settings).listRowBackground(ChapchooTheme.surfaceWarm)
+          }
+          if page == .all || page == .permission {
+            permissionSection(settings).listRowBackground(ChapchooTheme.surfaceWarm)
+          }
+          if page == .all || page == .runtime {
+            supplySection(settings).listRowBackground(ChapchooTheme.surfaceWarm)
+          }
           if page == .all || page == .prompt {
             Section("Applied System Prompt") {
               if let instructions = settings.instructions {
@@ -165,6 +171,7 @@ struct ChatSettingsView: View {
           ProgressView("Loading execution settings…")
         }
       }
+      .listSectionSpacing(16)
       .chapchooCanvas()
       .navigationTitle(page.title)
       .navigationBarTitleDisplayMode(.inline)

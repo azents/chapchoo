@@ -110,6 +110,18 @@ def main():
     )
     shutil.copyfile(ASSETS / "icons/01-retriever/icon-1024.png", app_icon / "Icon.png")
 
+    codex = ASSETS / "icons/codex"
+    codex_image = CATALOG / "CodexMark.imageset"
+    catalog_entry(
+        codex_image,
+        {
+            "images": [{"filename": "logo.svg", "idiom": "universal"}],
+            "properties": {"preserves-vector-representation": True},
+        },
+    )
+    shutil.copyfile(codex / "logo.svg", codex_image / "logo.svg")
+    shutil.copyfile(codex / "LICENSE", GENERATED / "CodexArtworkLicense.txt")
+
     for source in sorted((ASSETS / "mascots/transparent").glob("*.png")):
         mascot = CATALOG / f"Agent-{source.stem}.imageset"
         catalog_entry(

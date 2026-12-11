@@ -16,33 +16,133 @@ struct AgentMascot: View {
 
 private let profilePalettes = ["butter", "sage", "apricot", "teal", "lilac", "rose"]
 
+struct AgentProfilePreview: View {
+  let mascot: String
+  let name: String
+  let handle: String
+  let palette: AgentColors
+  var size: CGFloat = 136
+
+  var body: some View {
+    HStack(spacing: 16) {
+      AgentMascot(assetKey: mascot, size: size)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(name.isEmpty ? String(localized: "Agent name") : name)
+          .font(.title2.weight(.semibold))
+          .fixedSize(horizontal: false, vertical: true)
+        if !handle.isEmpty { Text("@\(handle)").font(.subheadline).opacity(0.8) }
+      }
+      Spacer(minLength: 0)
+    }
+    .foregroundStyle(palette.ink)
+    .padding(16)
+    .chapchooCard(fill: palette.surface, border: palette.border, radius: 28)
+  }
+}
+
 struct AgentProfileFields: View {
   @Binding var draft: AgentProfileDraft
   let mascots: [Chapchoo_Computers_AgentProfileImage]
   let allowsHandle: Bool
 
   var body: some View {
-    Section("Profile") {
-      TextField("Name", text: $draft.name)
-      if allowsHandle {
-        TextField("Handle", text: $draft.handle)
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-      }
-      HStack(spacing: 8) {
-        if let selected = mascots.first(where: { $0.id == draft.mascot }) {
-          AgentMascot(assetKey: selected.assetKey, size: 32)
-        }
-        Picker("Mascot", selection: $draft.mascot) {
-          if draft.mascot.isEmpty { Text("Choose").tag("") }
+    VStack(alignment: .leading, spacing: 20) {
+      AgentProfilePreview(
+        mascot: mascots.first(where: { $0.id == draft.mascot })?.assetKey ?? "01-retriever",
+        name: draft.name, handle: draft.handle, palette: AgentColors(draft.palette),
+        size: allowsHandle ? 144 : 112
+      )
+      VStack(alignment: .leading, spacing: 8) {
+        Text("Profile image").font(.subheadline.weight(.medium))
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 50), spacing: 4)], spacing: 4) {
           ForEach(mascots, id: \.id) { option in
-            Text(option.internalName).tag(option.id)
+            Button {
+              draft.mascot = option.id
+            } label: {
+              AgentMascot(assetKey: option.assetKey, size: 44)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .chapchooCard(
+                  fill: draft.mascot == option.id
+                    ? AgentColors("butter").surface : ChapchooTheme.navigation,
+                  border: draft.mascot == option.id
+                    ? ChapchooTheme.accentText : ChapchooTheme.border,
+                  radius: 8
+                )
+                .overlay(alignment: .bottomTrailing) {
+                  if draft.mascot == option.id {
+                    Image(systemName: "checkmark.circle.fill")
+                      .font(.caption)
+                      .foregroundStyle(ChapchooTheme.accentText)
+                      .padding(2)
+                  }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(option.internalName)
+            .accessibilityAddTraits(draft.mascot == option.id ? .isSelected : [])
           }
         }
       }
-      Picker("Palette", selection: $draft.palette) {
-        ForEach(profilePalettes, id: \.self) { palette in
-          Text(palette.capitalized).tag(palette)
+      VStack(alignment: .leading, spacing: 6) {
+        Text("Agent name").font(.subheadline.weight(.medium))
+        TextField("Name", text: $draft.name).chapchooField()
+      }
+      if allowsHandle {
+        VStack(alignment: .leading, spacing: 6) {
+          Text("Handle").font(.subheadline.weight(.medium))
+          TextField("Handle", text: $draft.handle)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .chapchooField()
+          Text("The handle stays with this Agent.")
+            .font(.caption).foregroundStyle(ChapchooTheme.quiet)
+        }
+      }
+      paletteChoices
+    }
+  }
+
+  private var paletteChoices: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("Agent color").font(.subheadline.weight(.medium))
+        Spacer()
+        Button("Random", systemImage: "shuffle") {
+          if let next = profilePalettes.filter({ $0 != draft.palette }).randomElement() {
+            draft.palette = next
+          }
+        }
+        .font(.caption)
+        .buttonStyle(.plain)
+        .foregroundStyle(ChapchooTheme.accentText)
+        .frame(minHeight: 44)
+      }
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 50), spacing: 4)], spacing: 4) {
+        ForEach(profilePalettes, id: \.self) { color in
+          Button {
+            draft.palette = color
+          } label: {
+            Circle()
+              .fill(AgentColors(color).swatch)
+              .frame(width: 30, height: 30)
+              .overlay {
+                if draft.palette == color {
+                  Image(systemName: "checkmark").foregroundStyle(AgentColors(color).ink)
+                }
+              }
+              .padding(4)
+              .background(ChapchooTheme.surface, in: .circle)
+              .overlay { Circle().strokeBorder(ChapchooTheme.border) }
+              .frame(width: 44, height: 44)
+              .overlay {
+                if draft.palette == color {
+                  Circle().strokeBorder(AgentColors(color).ink, lineWidth: 2)
+                }
+              }
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(color.capitalized)
+          .accessibilityAddTraits(draft.palette == color ? .isSelected : [])
         }
       }
     }
@@ -191,39 +291,53 @@ struct CreateAgentView: View {
 
   var body: some View {
     NavigationStack {
-      Form {
-        Section {
-          HStack(alignment: .top, spacing: 8) {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 24) {
+          Button("Agents", systemImage: "chevron.left") { dismiss() }
+            .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
+          HStack(spacing: 6) {
             ForEach(Array(AgentCreationModel.Step.allCases.enumerated()), id: \.offset) {
               index, step in
+              if index != 0 {
+                Rectangle()
+                  .fill(index <= stepIndex ? ChapchooTheme.accent : ChapchooTheme.border)
+                  .frame(height: 1)
+                  .frame(minWidth: 4)
+              }
               wizardStep(index, step: step)
             }
           }
-          .listRowBackground(Color.clear)
-        }
-        if let error = flow.error { ChapchooNotice(message: error) }
-        if let catalog = flow.catalog {
-          switch flow.step {
-          case .environment:
-            environments(catalog)
-          case .model:
-            models
-          case .profile:
-            AgentProfileFields(draft: $flow.draft, mascots: catalog.mascots, allowsHandle: true)
-              .disabled(flow.creating || flow.pendingCreation != nil)
+          stepHeading
+          if let error = flow.error { ChapchooNotice(message: error) }
+          if let catalog = flow.catalog {
+            switch flow.step {
+            case .environment:
+              environments(catalog)
+            case .model:
+              models
+            case .profile:
+              AgentProfileFields(draft: $flow.draft, mascots: catalog.mascots, allowsHandle: true)
+                .disabled(flow.creating || flow.pendingCreation != nil)
+            }
+            Divider().padding(.top, 12)
+            bottomActions
+          } else if flow.error != nil {
+            Button("Try Again") { Task { await flow.load() } }
+          } else {
+            ProgressView("Loading environments…")
           }
-          bottomActions
-        } else if flow.error != nil {
-          Button("Try Again") { Task { await flow.load() } }
-        } else {
-          ProgressView("Loading environments…")
         }
+        .padding(ChapchooTheme.contentPadding)
+        .frame(maxWidth: 600)
+        .frame(maxWidth: .infinity)
       }
       .chapchooCanvas()
       .navigationTitle("New Agent")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+        }
       }
       .sheet(isPresented: $modelSheet, onDismiss: { Task { await flow.loadConnections() } }) {
         ModelConnectionForm(active: active)
@@ -238,115 +352,198 @@ struct CreateAgentView: View {
     }
   }
 
+  private var stepIndex: Int { AgentCreationModel.Step.allCases.firstIndex(of: flow.step) ?? 0 }
+
+  private var stepHeading: some View {
+    let title: LocalizedStringKey
+    let hint: LocalizedStringKey
+    switch flow.step {
+    case .environment:
+      title = "Choose a computer."
+      hint = "Choose a computer for your Agent."
+    case .model:
+      title = "Connect a model."
+      hint = "Choose a connection for Codex."
+    case .profile:
+      title = "Name your Agent."
+      hint = "Choose its profile image and color."
+    }
+    return VStack(alignment: .leading, spacing: 8) {
+      Text(title).font(.title2.weight(.semibold))
+      Text(hint).font(.subheadline).foregroundStyle(ChapchooTheme.quiet)
+    }
+  }
+
   private func wizardStep(_ index: Int, step: AgentCreationModel.Step) -> some View {
-    let steps = AgentCreationModel.Step.allCases
-    let current = steps.firstIndex(of: flow.step) ?? 0
     let title: LocalizedStringKey =
       switch step {
       case .environment: "Environment"
-      case .model: "Model connection"
+      case .model: "Model"
       case .profile: "Profile"
       }
-    return VStack(spacing: 5) {
+    return HStack(spacing: 5) {
       Group {
-        if index < current {
+        if index < stepIndex {
           Image(systemName: "checkmark").accessibilityHidden(true)
         } else {
           Text(index + 1, format: .number)
         }
       }
       .font(.subheadline.weight(.semibold))
-      .foregroundStyle(index < current ? ChapchooTheme.onAccent : ChapchooTheme.ink)
+      .foregroundStyle(index < stepIndex ? ChapchooTheme.onAccent : ChapchooTheme.ink)
       .frame(width: 34, height: 34)
-      .background(index < current ? ChapchooTheme.accent : ChapchooTheme.selected, in: .circle)
+      .background(index < stepIndex ? ChapchooTheme.accent : ChapchooTheme.selected, in: .circle)
       .overlay {
-        if index == current { Circle().strokeBorder(ChapchooTheme.accent, lineWidth: 2) }
+        if index == stepIndex { Circle().strokeBorder(ChapchooTheme.accent, lineWidth: 2) }
       }
-      Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
+      Text(title).font(.caption2.weight(.semibold))
     }
-    .frame(maxWidth: .infinity)
+    .fixedSize(horizontal: true, vertical: false)
     .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(index == current ? .isSelected : [])
+    .accessibilityAddTraits(index == stepIndex ? .isSelected : [])
   }
 
   private func environments(_ catalog: AgentCatalog) -> some View {
-    Section("Choose where your Agent runs") {
+    VStack(alignment: .leading, spacing: 16) {
+      Label("Cloud", systemImage: "cloud").font(.subheadline)
       if catalog.environments.isEmpty {
-        Text("No Cloud computers are available.").foregroundStyle(.secondary)
+        Text("No Cloud computers are available.").foregroundStyle(ChapchooTheme.quiet)
       }
       ForEach(catalog.environments, id: \.id) { option in
         Button {
           flow.providerID = option.id
         } label: {
-          HStack {
-            Label(option.name, systemImage: "hexagon")
-            Spacer()
-            if flow.providerID == option.id { Image(systemName: "checkmark") }
+          HStack(spacing: 16) {
+            Image(systemName: option.kind == .docker ? "shippingbox" : "hexagon")
+              .frame(width: 48, height: 48)
+              .background(ChapchooTheme.surface, in: .rect(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 4) {
+              Text(providerTitle(option)).font(.body.weight(.semibold))
+              Text(option.name).font(.subheadline).foregroundStyle(ChapchooTheme.quiet)
+            }
+            Spacer(minLength: 0)
           }
+          .padding(24)
+          .chapchooCard(
+            fill: flow.providerID == option.id ? ChapchooTheme.accentSoft : ChapchooTheme.canvas,
+            border: ChapchooTheme.border
+          )
         }
-        .listRowBackground(
-          flow.providerID == option.id ? ChapchooTheme.accentSoft : ChapchooTheme.surface
-        )
+        .buttonStyle(.plain)
         .accessibilityLabel(option.name)
         .accessibilityAddTraits(flow.providerID == option.id ? .isSelected : [])
       }
     }
   }
 
+  private func providerTitle(_ option: Chapchoo_Computers_ProviderChoice) -> String {
+    switch option.kind {
+    case .docker: "Docker"
+    case .kubernetes: "Kubernetes"
+    default: String(localized: "Cloud Computer")
+    }
+  }
+
   private var models: some View {
-    Section("Connect a model") {
+    VStack(alignment: .leading, spacing: 16) {
+      if let provider = flow.catalog?.environments.first(where: { $0.id == flow.providerID }) {
+        Label(provider.name, systemImage: "hexagon").font(.subheadline)
+          .foregroundStyle(ChapchooTheme.quiet)
+      }
+      HStack {
+        Spacer()
+        Button("Connect Model", systemImage: "plus") { modelSheet = true }
+          .buttonStyle(ChapchooActionStyle())
+      }
       ForEach(flow.connections) { connection in
         Button {
           flow.authenticationID = connection.id
         } label: {
-          HStack {
-            VStack(alignment: .leading) {
-              Text(connection.name)
-              if let email = connection.email {
-                Text(email).font(.caption).foregroundStyle(.secondary)
-              }
+          VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+              Image(.codexMark).resizable().scaledToFit().frame(width: 36, height: 36)
+                .accessibilityHidden(true)
+              Text(connection.kind == .openaiApiKey ? "Codex · API" : "Codex")
+                .font(.subheadline).foregroundStyle(ChapchooTheme.quiet)
             }
-            Spacer()
-            if flow.authenticationID == connection.id { Image(systemName: "checkmark") }
+            Text(connection.name).font(.title3.weight(.semibold))
+            if let createdAt = connection.createdAt {
+              Text("Created: \(createdAt, format: .dateTime.year().month().day())")
+                .font(.caption).foregroundStyle(ChapchooTheme.quiet)
+            }
+            Text(
+              connection.email
+                ?? (connection.kind == .openaiApiKey
+                  ? String(localized: "OpenAI API key") : String(localized: "ChatGPT"))
+            )
+            .font(.subheadline).foregroundStyle(ChapchooTheme.quiet)
+            Text(connection.kind == .openaiApiKey ? "Unverified" : "Registered")
+              .font(.caption.weight(.semibold))
+              .padding(.horizontal, 8).padding(.vertical, 3)
+              .foregroundStyle(
+                connection.kind == .openaiApiKey ? ChapchooTheme.warning : AgentColors("sage").ink
+              )
+              .background(
+                connection.kind == .openaiApiKey
+                  ? ChapchooTheme.warningSoft : AgentColors("sage").surface, in: .capsule)
+            if flow.authenticationID == connection.id {
+              Label("Selected", systemImage: "checkmark")
+                .font(.subheadline)
+                .foregroundStyle(ChapchooTheme.quiet)
+            }
           }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(24)
+          .chapchooCard(
+            fill: ChapchooTheme.surface,
+            border: flow.authenticationID == connection.id
+              ? ChapchooTheme.accentText : ChapchooTheme.border
+          )
         }
-        .listRowBackground(
-          flow.authenticationID == connection.id ? ChapchooTheme.accentSoft : ChapchooTheme.surface
-        )
+        .buttonStyle(.plain)
         .accessibilityLabel(connection.name)
         .accessibilityAddTraits(flow.authenticationID == connection.id ? .isSelected : [])
       }
-      Button("Connect Model", systemImage: "plus") { modelSheet = true }
     }
   }
 
   @ViewBuilder private var bottomActions: some View {
-    Section {
+    HStack(spacing: 12) {
+      Button(flow.step == .environment ? "Cancel" : "Back") {
+        switch flow.step {
+        case .environment: dismiss()
+        case .model: flow.step = .environment
+        case .profile: flow.step = .model
+        }
+      }
+      .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
+      Spacer(minLength: 0)
       switch flow.step {
       case .environment:
-        Button("Continue") { flow.step = .model }.buttonStyle(ChapchooActionStyle()).disabled(
-          flow.providerID.isEmpty)
+        Button("Continue", systemImage: "chevron.right") { flow.step = .model }
+          .buttonStyle(ChapchooActionStyle()).disabled(flow.providerID.isEmpty)
       case .model:
-        Button("Continue") { flow.step = .profile }.buttonStyle(ChapchooActionStyle()).disabled(
-          flow.authenticationID.isEmpty)
-        Button("Back") { flow.step = .environment }
+        Button("Continue", systemImage: "chevron.right") { flow.step = .profile }
+          .buttonStyle(ChapchooActionStyle()).disabled(flow.authenticationID.isEmpty)
       case .profile:
         if flow.creating {
           ProgressView("Creating Agent…")
         } else if let creation = flow.pendingCreation {
-          Button("Check Creation Result") { request(.recover(creation, retry: false)) }
-          Button("Retry This Creation") { request(.recover(creation, retry: true)) }
+          VStack {
+            Button("Check Creation Result") { request(.recover(creation, retry: false)) }
+            Button("Retry This Creation") { request(.recover(creation, retry: true)) }
+          }
         } else {
-          Button("Create Agent") { request(.create) }
+          Button("Create Agent", systemImage: "chevron.right") { request(.create) }
             .buttonStyle(ChapchooActionStyle())
             .disabled(
               flow.draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || flow.draft.handle.isEmpty
                 || flow.draft.mascot.isEmpty)
-          Button("Back") { flow.step = .model }
         }
       }
     }
+    .disabled(flow.creating)
   }
 
   private func request(_ submission: Submission) {

@@ -9,7 +9,7 @@ final class ServerEntryTests: XCTestCase {
 
     let address = app.textFields["server-address"]
     XCTAssertTrue(address.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.navigationBars["Add Server"].exists)
+    XCTAssertTrue(app.staticTexts["Add Server"].exists)
     XCTAssertFalse(app.staticTexts["http-warning"].exists)
     XCTAssertFalse(app.buttons["Verify Server"].isEnabled)
 

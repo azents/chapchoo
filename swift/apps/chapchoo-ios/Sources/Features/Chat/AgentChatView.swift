@@ -6,8 +6,15 @@ struct AgentChatView: View {
   let active: ActiveClient
   let didRefreshAgent: () -> Void
   let leaveChat: () -> Void
+  let chooseAgent: (ClientAgent) -> Void
+  let agents: [ClientAgent]
   @State private var model: ChatModel
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.horizontalSizeClass) private var sizeClass
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var atLatest = true
+  @State private var hasNewMessages = false
+  @State private var navigation = false
   @State private var details = false
   @State private var settings = false
   @State private var activity = false
@@ -23,37 +30,39 @@ struct AgentChatView: View {
   init(
     active: ActiveClient, agent: ClientAgent, session: ClientModel,
     didRefreshAgent: @escaping () -> Void,
-    leaveChat: @escaping () -> Void
+    leaveChat: @escaping () -> Void, agents: [ClientAgent],
+    chooseAgent: @escaping (ClientAgent) -> Void
   ) {
     self.active = active
     self.didRefreshAgent = didRefreshAgent
     self.leaveChat = leaveChat
+    self.agents = agents
+    self.chooseAgent = chooseAgent
     _model = State(initialValue: ChatModel(active: active, agent: agent, session: session))
   }
 
   var body: some View {
     VStack(spacing: 0) {
-      transcript
+      if isCompact { compactHeader }
+      if showsEmptyConversation {
+        emptyConversation
+      } else {
+        transcript
+      }
       composer
     }
     .chapchooCanvas()
     .navigationBarTitleDisplayMode(.inline)
+    .toolbar(isCompact ? .hidden : .visible, for: .navigationBar)
     .toolbar {
-      ToolbarItem(placement: .principal) { status }
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu("Agent Actions", systemImage: "ellipsis.circle") {
-          Button("Agent Details", systemImage: "person.crop.circle") { details = true }
-          Button("Execution Settings", systemImage: "slider.horizontal.3") { settings = true }
-          Button("Work Status", systemImage: "list.bullet.rectangle") { activity = true }
-          if model.current?.conversation.observedNative.hasWorkID == true {
-            Button("Stop Agent Work", systemImage: "stop.circle", role: .destructive) {
-              model.stop()
-            }
-            .disabled(model.working || !model.connected)
-          }
-        }
-        .disabled(model.current == nil)
+      if !isCompact {
+        ToolbarItem(placement: .principal) { presence }
+        ToolbarItem(placement: .topBarTrailing) { agentActions }
       }
+    }
+    .sheet(isPresented: $navigation) {
+      navigationSheet
+        .chapchooSheet()
     }
     .task(id: scenePhase) {
       if scenePhase == .active { await model.showWhileActive() }
@@ -84,13 +93,17 @@ struct AgentChatView: View {
     .sheet(isPresented: $activity) {
       Group {
         if let snapshot = model.current {
-          ChatWorkView(active: active, snapshot: snapshot) {
+          ChatWorkView(
+            active: active, snapshot: snapshot,
+            stop: model.canStop ? { model.stop() } : nil
+          ) {
             didRefreshAgent()
             Task { await model.refreshStatus() }
           }
           .id(snapshot.capture.snapshotID)
         }
       }
+      .presentationDetents([.fraction(0.78)])
       .chapchooSheet()
     }
     .sheet(item: $question) { request in
@@ -115,52 +128,116 @@ struct AgentChatView: View {
     .task(id: photo) { await uploadPhoto() }
   }
 
-  private var status: some View {
-    Button {
-      activity = true
-    } label: {
-      HStack(spacing: 7) {
-        AgentMascot(assetKey: model.agent.mascot, size: 30)
-          .padding(2)
-          .background(palette.surface, in: .circle)
-          .overlay { Circle().strokeBorder(palette.border) }
-          .accessibilityHidden(true)
-        HStack(spacing: 7) {
-          Text(model.agent.name).fontWeight(.semibold)
-          statusLabel
-            .layoutPriority(1)
+  private var isCompact: Bool { sizeClass == .compact }
+
+  private var presence: some View {
+    ChatPresenceView(
+      agent: model.agent, presentation: model.activityPresentation, compact: isCompact,
+      open: { activity = true },
+      start: model.showsStart ? { model.startComputer() } : nil,
+      canStart: model.canStart, enabled: model.current != nil
+    )
+  }
+
+  private var compactHeader: some View {
+    ZStack(alignment: .top) {
+      presence
+        .padding(.horizontal, 4)
+      HStack {
+        Button {
+          navigation = true
+        } label: {
+          Image(systemName: "line.3.horizontal")
+            .frame(width: 44, height: 44)
+            .chapchooCard(fill: palette.surface.opacity(0.34), border: palette.border, radius: 22)
         }
-        .font(.subheadline)
-        .lineLimit(1)
+        .buttonStyle(.plain)
         .foregroundStyle(palette.ink)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(palette.surface, in: .capsule)
-        .overlay { Capsule().strokeBorder(palette.border) }
+        .accessibilityLabel("Agents and conversations")
+        Spacer()
+        agentActions
+          .frame(width: 44, height: 44)
+          .chapchooCard(fill: palette.surface.opacity(0.34), border: palette.border, radius: 22)
       }
-      .padding(.horizontal, 4)
-      .frame(minHeight: 44)
-      .contentShape(.rect)
     }
-    .buttonStyle(.plain)
-    .accessibilityIdentifier("chat-profile-status")
-    .accessibilityHint("Opens work status")
+    .padding(.horizontal, 16)
+    .padding(.top, 8)
+  }
+
+  private var agentActions: some View {
+    Menu {
+      Button("Agent Details", systemImage: "person.crop.circle") { details = true }
+      Button("Execution Settings", systemImage: "slider.horizontal.3") { settings = true }
+      Button("Work Status", systemImage: "list.bullet.rectangle") { activity = true }
+      if model.canStop {
+        Button("Stop Agent Work", systemImage: "stop.circle", role: .destructive) { model.stop() }
+      }
+    } label: {
+      Image(systemName: "person")
+        .frame(width: 44, height: 44)
+        .contentShape(.circle)
+    }
+    .foregroundStyle(palette.ink)
+    .accessibilityLabel("Agent Actions")
     .disabled(model.current == nil)
   }
 
-  @ViewBuilder
-  private var statusLabel: some View {
-    if let active = model.current, model.connected {
-      let indicator = active.activityPresentation
-      if let label = indicator.label { Text(label) }
-      if indicator.refreshing {
-        ProgressView().controlSize(.small).accessibilityLabel("Updating Agent status")
+  private var navigationSheet: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: 4) {
+          Button {
+            navigation = false
+            leaveChat()
+          } label: {
+            Label("All Agents", systemImage: "square.grid.2x2")
+              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              .padding(.horizontal, 8)
+          }
+          ForEach(agents) { agent in
+            Button {
+              navigation = false
+              chooseAgent(agent)
+            } label: {
+              HStack(spacing: 8) {
+                AgentMascot(assetKey: agent.mascot, size: 28)
+                Text(agent.name).lineLimit(1)
+              }
+              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              .padding(.horizontal, 8)
+              .background(
+                agent.id == model.agent.id ? ChapchooTheme.selected : .clear,
+                in: .rect(cornerRadius: ChapchooMetrics.controlRadius))
+            }
+            .accessibilityAddTraits(agent.id == model.agent.id ? .isSelected : [])
+          }
+        }
+        .buttonStyle(.plain)
+        .padding(ChapchooTheme.contentPadding)
       }
-    } else if !model.completedStart {
-      ProgressView("Loading Agent…").controlSize(.small)
-    } else {
-      Label("Connection unavailable", systemImage: "wifi.exclamationmark")
+      .chapchooCanvas()
+      .navigationTitle("Agents")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("Close") { navigation = false } }
     }
+  }
+
+  private var showsEmptyConversation: Bool {
+    model.state.loaded && model.visibleMessages.isEmpty && model.headlineError == nil
+      && model.pending.isEmpty && model.questions.isEmpty && !model.activityReadFailed
+  }
+
+  private var emptyConversation: some View {
+    VStack(spacing: 16) {
+      AgentMascot(assetKey: model.agent.mascot, size: 112)
+      Text(model.agent.name).font(.title2.weight(.semibold))
+      Text("What shall we work on today?")
+        .font(.subheadline)
+        .foregroundStyle(ChapchooTheme.quiet)
+    }
+    .multilineTextAlignment(.center)
+    .padding(16)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   private var transcript: some View {
@@ -192,8 +269,6 @@ struct AgentChatView: View {
             Button("Try Again") { Task { await model.refreshMessages() } }
             if model.visibleMessages.isEmpty { Button("Agents", action: leaveChat) }
           }
-        } else if model.state.loaded && model.visibleMessages.isEmpty {
-          Text("Start a conversation").font(.subheadline).foregroundStyle(.secondary)
         }
         if model.connected && model.activityReadFailed {
           HStack {
@@ -227,6 +302,24 @@ struct AgentChatView: View {
     .onChange(of: visibleID) { model.visibleAnchorChanged(visibleID) }
     .onChange(of: model.scrollingTo) {
       if let id = model.scrollingTo { visibleID = id }
+    }
+    .onScrollGeometryChange(for: Bool.self) { geometry in
+      geometry.visibleRect.maxY + 16 >= geometry.contentSize.height
+    } action: { _, atBottom in
+      atLatest = atBottom
+      if atBottom { hasNewMessages = false }
+    }
+    .onChange(of: model.visibleMessages.last?.id) { previous, current in
+      if previous != nil, current != nil, !atLatest { hasNewMessages = true }
+    }
+    .overlay(alignment: .bottomTrailing) {
+      if !atLatest, let latest = model.visibleMessages.last {
+        Button(hasNewMessages ? "View new messages" : "Scroll down", systemImage: "arrow.down") {
+          withAnimation(reduceMotion ? nil : .easeInOut) { visibleID = latest.id }
+        }
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary, palette: palette))
+        .padding(12)
+      }
     }
   }
 
@@ -308,7 +401,7 @@ struct AgentChatView: View {
           .disabled(!model.canSubmitDraft)
         }
       }
-      .padding(7)
+      .padding(8)
       .chapchooCard(
         fill: ChapchooTheme.surfaceWarm,
         border: composerFocused ? palette.ink : ChapchooTheme.border,

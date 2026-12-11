@@ -47,6 +47,36 @@ final class ChatModel {
   }
 
   var agent: ClientAgent { current?.record.agent ?? initialAgent }
+  var activityPresentation: ChatActivityPresentation {
+    guard let current, connected else {
+      return completedStart ? .status(String(localized: "Connection unavailable")) : .refreshing()
+    }
+    return current.activityPresentation
+  }
+
+  var canStop: Bool {
+    guard let observed = current?.conversation.observedNative else { return false }
+    return connected && !working && observed.hasTarget && observed.hasWorkID
+  }
+
+  var showsStart: Bool {
+    guard let computer = current?.record.computer else { return false }
+    return computer.kind == .cloud && computer.power == .stopped
+  }
+
+  var canStart: Bool {
+    showsStart && connected && !working
+      && current?.record.computer.actions.contains { $0.action == .start && $0.available } == true
+  }
+
+  func startComputer() {
+    guard canStart, let record = current?.record else { return }
+    perform {
+      _ = try await self.active.computerAction(.start, current: record)
+      await self.refreshStatus()
+    }
+  }
+
   var canSend: Bool { !lostAccess && connected && current?.canSend == true }
   var canSubmitDraft: Bool {
     canSend && !working && unconfirmed == nil && !draftMatchesUnconfirmed

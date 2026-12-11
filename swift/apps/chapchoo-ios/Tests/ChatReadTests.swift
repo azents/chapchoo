@@ -99,18 +99,24 @@ func usesSameIdleAndWorkLabelsForMacAndCloud(kind: Chapchoo_Computers_ComputerKi
   let record = try AgentRecord(wire, workspaceID: "workspace")
   var conversation = Chapchoo_Conversations_OwnerConversation()
   conversation.observedNative.foreground = .idle
-  #expect(ChatSnapshot(record: record, conversation: conversation).activityPresentation == .init())
+  #expect(ChatSnapshot(record: record, conversation: conversation).activityPresentation == .idle)
+  conversation.clearObservedNative()
+  conversation.conversation.status = .notStarted
+  #expect(
+    ChatSnapshot(record: record, conversation: conversation).activityPresentation
+      == .issue(String(localized: "Codex authentication required")))
   conversation.observedNative.foreground = .running
   conversation.observedNative.workID = "active-work"
-  #expect(ChatSnapshot(record: record, conversation: conversation).activityPresentation.refreshing)
+  #expect(
+    ChatSnapshot(record: record, conversation: conversation).activityPresentation == .refreshing())
   conversation.observedNative.progress.kind = .thinking
   #expect(
     ChatSnapshot(record: record, conversation: conversation).activityPresentation
-      == .init(label: String(localized: "Thinking")))
+      == .working(String(localized: "Thinking")))
   conversation.waitingForInput = true
   #expect(
     ChatSnapshot(record: record, conversation: conversation).activityPresentation
-      == .init(label: String(localized: "Waiting for your answer")))
+      == .status(String(localized: "Waiting for your answer")))
 }
 
 @Test func aMultiPageCatchUpContinuesFromTheFetchedReceipt() throws {

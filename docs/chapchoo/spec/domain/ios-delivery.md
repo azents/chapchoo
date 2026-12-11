@@ -26,6 +26,14 @@ actions authorized by the current server observation. Chat also shows work,
 record pages, permission requests and forms, and the current execution settings.
 The Agent continues running on its assigned Computer when the app closes.
 
+On iPhone, the Agent cards, three-step creation flow, profile editor and Chat
+follow the mobile web presentation. Chat places the portrait above the
+Activity chip and keeps Agent navigation and available actions beside it.
+Current native work pulses the chip unless Reduce Motion is enabled. The
+Activity sheet shows Computer controls, execution settings, a work summary
+and five recent records. The original attachment viewer uses native image
+zoom or system preview.
+
 The [connected Client transcript contract](conversation-web.md#connected-desktop-chat)
 also applies to iOS. Eligible in-memory reads and drafts survive navigation.
 An encrypted recent page is restored after the server confirms its receipt

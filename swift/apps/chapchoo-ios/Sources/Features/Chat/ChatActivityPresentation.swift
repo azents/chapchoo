@@ -1,8 +1,24 @@
 import Foundation
 
-struct ChatActivityPresentation: Equatable {
-  var label: String? = nil
-  var refreshing = false
+enum ChatActivityPresentation: Equatable {
+  case idle
+  case refreshing(String? = nil)
+  case status(String)
+  case working(String)
+  case issue(String)
+
+  var label: String? {
+    switch self {
+    case .idle: nil
+    case .refreshing(let label): label
+    case .status(let label), .working(let label), .issue(let label): label
+    }
+  }
+
+  var isWorking: Bool {
+    if case .working = self { return true }
+    return false
+  }
 }
 
 extension ChatSnapshot {
@@ -10,53 +26,53 @@ extension ChatSnapshot {
   var activityPresentation: ChatActivityPresentation {
     let computer = record.computer
     if computer.kind == .local && computer.connector != .connected {
-      return .init(label: String(localized: "Mac is offline"))
+      return .status(String(localized: "Mac is offline"))
     }
     if computer.phase != .completed {
-      return .init(label: lifecycleActivityLabel(computer))
+      return lifecycleActivityLabel(computer).map(ChatActivityPresentation.status) ?? .idle
     }
     if computer.kind == .cloud && computer.power == .stopped {
-      return .init(label: String(localized: "Stopped"))
+      return .status(String(localized: "Stopped"))
     }
     if computer.connector != .connected || (computer.kind == .cloud && computer.power != .running) {
-      return .init(refreshing: true)
+      return .refreshing()
     }
     if conversation.waitingForInput {
-      return .init(label: String(localized: "Waiting for your answer"))
+      return .status(String(localized: "Waiting for your answer"))
     }
     if conversation.hasObservedNative {
       let observed = conversation.observedNative
       switch observed.foreground {
       case .idle:
-        return .init()
+        return .idle
       case .requiresAction:
-        return .init(label: String(localized: "Waiting for your answer"))
+        return .status(String(localized: "Waiting for your answer"))
       case .running where observed.hasWorkID:
         let canWork = computer.kind == .local || computer.desired == .running
-        return canWork ? nativeActivity(observed.progress) : .init()
+        return canWork ? nativeActivity(observed.progress) : .idle
       default:
-        return .init(refreshing: true)
+        return .refreshing()
       }
     }
     if capture.status == .notStarted && !conversation.hasSavedAuthenticationID {
-      return .init(label: String(localized: "Codex authentication required"))
+      return .issue(String(localized: "Codex authentication required"))
     }
     if conversation.codexLaunchFailure != .unspecified {
-      return .init(label: String(localized: "Codex failed to start"))
+      return .issue(String(localized: "Codex failed to start"))
     }
     if case .failed = conversation.startup.observation {
-      return .init()
+      return .idle
     }
     if case .possibleForwarding = conversation.startup.observation {
-      return .init(label: String(localized: "Codex running"), refreshing: true)
+      return .refreshing(String(localized: "Codex running"))
     }
     switch capture.status {
     case .loading:
-      return .init(label: String(localized: "Codex running"), refreshing: true)
+      return .refreshing(String(localized: "Codex running"))
     case .notStarted:
-      return .init(label: String(localized: "Send a message to start"))
+      return .status(String(localized: "Send a message to start"))
     default:
-      return .init(refreshing: true)
+      return .refreshing()
     }
   }
 
@@ -65,20 +81,20 @@ extension ChatSnapshot {
   {
     switch progress.kind {
     case .thinking:
-      return .init(label: String(localized: "Thinking"))
+      return .working(String(localized: "Thinking"))
     case .computer:
-      return .init(label: String(localized: "Using computer"))
+      return .working(String(localized: "Using computer"))
     case .writing:
-      return .init(label: String(localized: "Writing"))
+      return .working(String(localized: "Writing"))
     case .external:
       if progress.hasDisplayName && !progress.displayName.isEmpty {
-        return .init(label: String(localized: "Using \(progress.displayName)"))
+        return .working(String(localized: "Using \(progress.displayName)"))
       }
-      return .init(label: String(localized: "Using external tool"))
+      return .working(String(localized: "Using external tool"))
     case .otherBuiltin:
-      return .init(label: String(localized: "Working"))
+      return .working(String(localized: "Working"))
     default:
-      return .init(refreshing: true)
+      return .refreshing()
     }
   }
 

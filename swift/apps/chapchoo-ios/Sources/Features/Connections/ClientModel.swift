@@ -9,6 +9,7 @@ struct ClientAgent: Identifiable, Hashable, Sendable {
   let mascot: String
   let imageID: String
   let palette: String
+  let computer: Chapchoo_Computers_Computer?
 
   init(_ agent: Chapchoo_Computers_Agent) throws {
     guard !agent.id.isEmpty, !agent.name.isEmpty else { throw ClientFailure.invalidResponse }
@@ -18,6 +19,7 @@ struct ClientAgent: Identifiable, Hashable, Sendable {
     mascot = agent.profileImageAssetKey
     imageID = agent.profileImageID
     palette = agent.paletteKey
+    computer = agent.hasComputer ? agent.computer : nil
   }
 }
 

@@ -19,12 +19,6 @@ private final class AgentDetailsModel {
       name: agent.name, handle: agent.handle, mascot: agent.imageID, palette: agent.palette)
   }
 
-  var availableActions: [Chapchoo_Computers_Action] {
-    observed.computer.actions.filter {
-      $0.available && [.start, .stop, .restart].contains($0.action)
-    }.map(\.action)
-  }
-
   func load() async {
     do {
       let choices = try await active.agentMascots()
@@ -84,6 +78,7 @@ struct AgentDetailsView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var details: AgentDetailsModel
   @State private var lifecycle: Chapchoo_Computers_Action?
+  @State private var editing = false
 
   init(active: ActiveClient, initial: ChatSnapshot, didEdit: @escaping () -> Void) {
     self.didEdit = didEdit
@@ -92,45 +87,48 @@ struct AgentDetailsView: View {
 
   var body: some View {
     NavigationStack {
-      Form {
-        Section {
-          HStack {
-            AgentMascot(assetKey: details.observed.agent.mascot, size: 76)
-            VStack(alignment: .leading) {
-              Text(details.observed.agent.name).font(.headline)
-              Text("@\(details.observed.agent.handle)").foregroundStyle(.secondary)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
+          let agent = details.observed.agent
+          let palette = AgentColors(agent.palette)
+          AgentProfilePreview(
+            mascot: agent.mascot, name: agent.name, handle: agent.handle, palette: palette
+          )
+          .overlay(alignment: .topTrailing) {
+            Button("Edit Profile", systemImage: "pencil") {
+              details.draft = AgentProfileDraft(
+                name: agent.name, handle: agent.handle, mascot: agent.imageID,
+                palette: agent.palette)
+              editing = true
             }
+            .labelStyle(.iconOnly)
+            .buttonStyle(ChapchooActionStyle(emphasis: .secondary, palette: palette))
+            .padding(4)
           }
           if let connection = details.observed.modelConnectionName {
             LabeledContent("Model connection", value: connection)
+              .padding(12).chapchooCard()
           }
+          if let error = details.error { ChapchooNotice(message: error) }
+          VStack(alignment: .leading, spacing: 12) {
+            Text("Computer").font(.title3.weight(.semibold))
+            ComputerOverview(
+              computer: details.observed.computer, busy: details.busy,
+              onAction: { lifecycle = $0 }
+            )
+            if details.observed.computer.preparationRetryAvailable {
+              Button("Retry Preparation") {
+                Task { if await details.changeComputer(nil) { didEdit() } }
+              }
+              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+              .disabled(details.busy)
+            }
+          }
+          .padding(16).chapchooCard(fill: ChapchooTheme.surface)
         }
-        .listRowBackground(AgentColors(details.observed.agent.palette).surface)
-        if let error = details.error { ChapchooNotice(message: error) }
-        AgentProfileFields(draft: $details.draft, mascots: details.mascots, allowsHandle: false)
-          .disabled(details.busy)
-        Button("Save Profile") { Task { if await details.save() { didEdit() } } }
-          .buttonStyle(ChapchooActionStyle(palette: AgentColors(details.draft.palette)))
-          .disabled(
-            details.busy
-              || details.draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-              || details.draft.mascot.isEmpty
-              || (details.draft.name == details.observed.agent.name
-                && details.draft.mascot == details.observed.agent.imageID
-                && details.draft.palette == details.observed.agent.palette)
-          )
-        Section("Computer") {
-          LabeledContent("Status", value: computerStatus(details.observed.computer))
-          ForEach(details.availableActions, id: \.rawValue) { action in
-            Button(lifecycleTitle(action)) { lifecycle = action }.disabled(details.busy)
-          }
-          if details.observed.computer.preparationRetryAvailable {
-            Button("Retry Preparation") {
-              Task { if await details.changeComputer(nil) { didEdit() } }
-            }.disabled(details.busy)
-          }
-        }
-        if details.busy { ProgressView() }
+        .padding(ChapchooTheme.contentPadding)
+        .frame(maxWidth: ChapchooMetrics.readingMeasure)
+        .frame(maxWidth: .infinity)
       }
       .chapchooCanvas()
       .navigationTitle("Agent Details")
@@ -149,10 +147,109 @@ struct AgentDetailsView: View {
           }
         }
       }
+      .sheet(isPresented: $editing) {
+        NavigationStack {
+          ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+              AgentProfileFields(
+                draft: $details.draft, mascots: details.mascots, allowsHandle: false
+              )
+              .disabled(details.busy)
+              if let error = details.error { ChapchooNotice(message: error) }
+              Button("Save Profile") {
+                Task {
+                  if await details.save() {
+                    didEdit()
+                    editing = false
+                  }
+                }
+              }
+              .buttonStyle(ChapchooActionStyle(palette: AgentColors(details.draft.palette)))
+              .disabled(
+                details.busy
+                  || details.draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  || details.draft.mascot.isEmpty
+              )
+            }
+            .padding(ChapchooTheme.contentPadding)
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
+          }
+          .chapchooCanvas()
+          .navigationTitle("Edit Profile")
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar { Button("Cancel") { editing = false }.disabled(details.busy) }
+        }
+        .interactiveDismissDisabled(details.busy)
+        .chapchooSheet()
+      }
       .task { await details.load() }
     }
   }
 
+}
+
+struct ComputerOverview: View {
+  let computer: Chapchoo_Computers_Computer
+  let busy: Bool
+  let onAction: (Chapchoo_Computers_Action) -> Void
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 8) {
+        status
+        Spacer(minLength: 8)
+        actions
+      }
+      VStack(alignment: .leading, spacing: 8) {
+        status
+        actions
+      }
+    }
+  }
+
+  private var status: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(computerStatus(computer)).font(.subheadline.weight(.semibold))
+      if computer.connector == .connected || computer.connector == .disconnected {
+        HStack(spacing: 6) {
+          Circle().frame(width: 6, height: 6)
+          Text(computer.connector == .connected ? "Connected" : "Disconnected")
+        }
+        .font(.caption).foregroundStyle(ChapchooTheme.quiet)
+      }
+    }
+  }
+
+  private var actions: some View {
+    HStack(spacing: 8) {
+      ForEach(
+        computer.actions.filter { [.start, .stop, .restart].contains($0.action) },
+        id: \.action.rawValue
+      ) { item in
+        Button {
+          onAction(item.action)
+        } label: {
+          if item.action == .restart {
+            Label(lifecycleTitle(item.action), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+          } else {
+            Label(lifecycleTitle(item.action), systemImage: actionSymbol(item.action))
+          }
+        }
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+        .disabled(busy || !item.available)
+      }
+    }
+    .fixedSize()
+  }
+
+  private func actionSymbol(_ action: Chapchoo_Computers_Action) -> String {
+    switch action {
+    case .start: "play"
+    case .stop: "stop"
+    default: "arrow.clockwise"
+    }
+  }
 }
 
 func lifecycleTitle(_ action: Chapchoo_Computers_Action) -> String {
