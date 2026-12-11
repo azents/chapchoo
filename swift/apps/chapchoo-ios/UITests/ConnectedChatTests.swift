@@ -4,7 +4,6 @@ import GRPCNIOTransportHTTP2TransportServices
 import GRPCProtobuf
 import SwiftProtobuf
 import Synchronization
-import UIKit
 import XCTest
 
 private final class ActivityAvailability: Sendable {
@@ -427,7 +426,7 @@ final class ConnectedChatTests: XCTestCase {
     password.typeText("synthetic-test")
     app.buttons["Sign In"].tap()
 
-    let agent = app.buttons[ConnectedChatFixture.agent]
+    let agent = app.buttons["home-agent-fixture-agent"]
     guard agent.waitForExistence(timeout: 20) else {
       XCTFail("The verified workspace did not list the fixture Agent.")
       return
@@ -493,10 +492,37 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["conversation-loading"].exists)
 
     capture("Restored Chapchoo conversation", in: app)
-    if UIDevice.current.userInterfaceIdiom == .phone {
+    if app.buttons["Open Navigation"].exists {
       exerciseDrawer(app, studioPort: studioPort, availability: availability)
+    } else {
+      exerciseSplitNavigation(app)
     }
   }
+
+  @MainActor
+  private static func exerciseSplitNavigation(_ app: XCUIApplication) {
+    let home = app.buttons["Home"]
+    guard home.waitForExistence(timeout: 10) else {
+      XCTFail("Expected the navigation drawer or the system sidebar.")
+      return
+    }
+    let corgi = app.buttons[ConnectedChatFixture.otherAgent]
+    XCTAssertTrue(corgi.exists)
+    corgi.tap()
+    let corgiPresence = app.buttons.matching(
+      NSPredicate(
+        format: "identifier == %@ AND label CONTAINS %@",
+        "chat-profile-status", ConnectedChatFixture.otherAgent)
+    ).firstMatch
+    XCTAssertTrue(corgiPresence.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Servers"].exists)
+    XCTAssertTrue(app.buttons["Workspace"].exists)
+    capture("System sidebar with Agent Chat", in: app)
+    home.tap()
+    XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))
+    capture("System sidebar with Home", in: app)
+  }
+
   @MainActor
   private static func exerciseDrawer(
     _ app: XCUIApplication, studioPort: Int, availability: ActivityAvailability

@@ -18,22 +18,19 @@ struct ClientDrawerFrame<Content: View>: View {
     GeometryReader { geometry in
       ZStack(alignment: .leading) {
         Button(action: close) {
-          Color.black.opacity(0.27)
+          Color.black.opacity(0.45)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityHidden(true)
-        .ignoresSafeArea(.container, edges: .bottom)
+        .ignoresSafeArea(.container, edges: .vertical)
 
         content
-          .frame(width: min(324, max(0, geometry.size.width - 56)))
+          .frame(width: min(290, max(0, geometry.size.width - ChapchooMetrics.touchTarget)))
           .frame(maxHeight: .infinity, alignment: .topLeading)
-          .background(ChapchooTheme.navigation)
-          .clipShape(
-            .rect(
-              bottomTrailingRadius: ChapchooTheme.contentSpacing,
-              topTrailingRadius: ChapchooTheme.contentSpacing)
-          )
+          .background {
+            ChapchooTheme.canvas.ignoresSafeArea(.container, edges: .vertical)
+          }
           .shadow(color: .black.opacity(0.16), radius: 16, x: 6)
           .accessibilityAddTraits(.isModal)
           .accessibilityAction(.escape, close)
@@ -82,10 +79,9 @@ struct WorkspaceNavigationDrawer: View {
   private var header: some View {
     HStack(spacing: ChapchooMetrics.smallSpacing) {
       if page == .connections {
-        Button("Back to Navigation", systemImage: "chevron.backward") { page = .navigation }
-          .labelStyle(.iconOnly)
-          .buttonStyle(.borderless)
-          .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
+        DrawerIconButton(title: "Back to Navigation", symbol: "chevron.backward") {
+          page = .navigation
+        }
         Text("Connections").font(.headline)
           .accessibilityAddTraits(.isHeader)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -96,6 +92,7 @@ struct WorkspaceNavigationDrawer: View {
           HStack(spacing: ChapchooMetrics.smallSpacing) {
             Image(systemName: "server.rack")
               .frame(width: 28)
+              .foregroundStyle(ChapchooTheme.quiet)
               .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
               Text(currentServerName).font(.headline)
@@ -114,17 +111,12 @@ struct WorkspaceNavigationDrawer: View {
         .accessibilityLabel("Switch Connection")
         .accessibilityValue("\(currentServerName), \(account.email)")
       }
-      Button("Close Navigation", systemImage: "xmark", action: close)
-        .labelStyle(.iconOnly)
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.circle)
-        .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
+      DrawerIconButton(title: "Close Navigation", symbol: "xmark", action: close)
         .keyboardShortcut(.cancelAction)
         .accessibilityFocused($closeFocused)
     }
     .padding(.horizontal, ChapchooTheme.contentPadding)
-    .padding(.top, ChapchooMetrics.smallSpacing)
-    .padding(.bottom, ChapchooTheme.contentSpacing)
+    .padding(.vertical, ChapchooMetrics.smallSpacing)
   }
 
   private var destinations: some View {
@@ -134,7 +126,7 @@ struct WorkspaceNavigationDrawer: View {
         showHome()
       } label: {
         Label {
-          Text("Home")
+          Text("Home").fontWeight(currentAgentID == nil ? .semibold : .regular)
         } icon: {
           Image(systemName: "house")
             .frame(width: 28)
@@ -158,7 +150,7 @@ struct WorkspaceNavigationDrawer: View {
             if !selected { openAgent(agent) }
           } label: {
             Label {
-              Text(agent.name)
+              Text(agent.name).fontWeight(selected ? .semibold : .regular)
             } icon: {
               AgentMascot(assetKey: agent.mascot, size: 28)
             }
@@ -187,6 +179,7 @@ struct WorkspaceNavigationDrawer: View {
             } label: {
               HStack {
                 Label(entry.email, systemImage: "person")
+                  .fontWeight(selected ? .semibold : .regular)
                 Spacer(minLength: ChapchooMetrics.smallSpacing)
                 if selected {
                   Image(systemName: "checkmark")
@@ -235,29 +228,45 @@ struct WorkspaceNavigationDrawer: View {
 
   private var addServer: some View {
     VStack(spacing: ChapchooMetrics.mediumSpacing) {
-      Divider()
+      Rectangle()
+        .fill(ChapchooTheme.border)
+        .frame(height: 1)
+        .accessibilityHidden(true)
       HStack(spacing: ChapchooMetrics.smallSpacing) {
         Button {
           connectionAction(.addServer)
         } label: {
           Label("Add Server", systemImage: "plus")
-            .frame(maxWidth: .infinity, minHeight: ChapchooMetrics.touchTarget)
-            .contentShape(.rect)
+            .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.bordered)
-        Button("Manage Servers", systemImage: "ellipsis", action: manageServers)
-          .labelStyle(.iconOnly)
-          .buttonStyle(.bordered)
-          .buttonBorderShape(.circle)
-          .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+        DrawerIconButton(title: "Manage Servers", symbol: "ellipsis", action: manageServers)
       }
     }
     .padding(.horizontal, ChapchooTheme.contentPadding)
-    .padding(.bottom, ChapchooMetrics.smallSpacing)
+    .padding(.bottom, ChapchooMetrics.mediumSpacing)
   }
 
   private func close() {
     page = nil
+  }
+}
+
+struct DrawerIconButton: View {
+  let title: LocalizedStringKey
+  let symbol: String
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Label(title, systemImage: symbol)
+        .labelStyle(.iconOnly)
+        .font(.body)
+        .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .foregroundStyle(ChapchooTheme.ink)
   }
 }
 
@@ -267,10 +276,11 @@ extension View {
       .scrollContentBackground(.hidden)
       .environment(\.defaultMinListRowHeight, 0)
       .contentMargins(.horizontal, ChapchooTheme.contentPadding, for: .scrollContent)
+      .contentMargins(.top, ChapchooTheme.contentSpacing, for: .scrollContent)
   }
 
   fileprivate func drawerListRow() -> some View {
-    listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+    listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
       .listRowSeparator(.hidden)
       .listRowBackground(Color.clear)
       .buttonStyle(.plain)
@@ -279,7 +289,7 @@ extension View {
   fileprivate func drawerRow(selected: Bool = false) -> some View {
     padding(.horizontal, ChapchooMetrics.mediumSpacing)
       .padding(.vertical, ChapchooMetrics.smallSpacing)
-      .frame(maxWidth: .infinity, minHeight: ChapchooMetrics.touchTarget + 4, alignment: .leading)
+      .frame(maxWidth: .infinity, minHeight: ChapchooMetrics.touchTarget, alignment: .leading)
       .background(
         selected ? ChapchooTheme.selected : .clear,
         in: .rect(cornerRadius: ChapchooMetrics.controlRadius)

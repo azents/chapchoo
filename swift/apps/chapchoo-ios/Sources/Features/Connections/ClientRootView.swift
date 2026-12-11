@@ -16,6 +16,7 @@ struct ClientRootView: View {
   @State private var drawer: WorkspaceDrawerPage?
   @State private var connectionReturn: ConnectionReturn?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.horizontalSizeClass) private var sizeClass
 
   var body: some View {
     Group {
@@ -72,12 +73,10 @@ struct ClientRootView: View {
             HStack {
               Text("Connections").font(.headline)
               Spacer()
-              Button("Close Navigation", systemImage: "xmark", action: closeConnectingDrawer)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-                .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
-                .keyboardShortcut(.cancelAction)
+              DrawerIconButton(
+                title: "Close Navigation", symbol: "xmark", action: closeConnectingDrawer
+              )
+              .keyboardShortcut(.cancelAction)
             }
             ProgressView("Connecting to \(connecting)…")
           }
@@ -91,8 +90,14 @@ struct ClientRootView: View {
     }
     .onChange(of: activeScope) {
       if activeScope != nil, let connectionReturn {
-        drawer = connectionReturn.successPage
+        drawer = sizeClass == .compact ? connectionReturn.successPage : nil
         self.connectionReturn = nil
+      }
+    }
+    .onChange(of: sizeClass) {
+      if sizeClass == .regular {
+        drawer = nil
+        connectionReturn?.successPage = nil
       }
     }
     .task { model.start() }
@@ -112,7 +117,9 @@ struct ClientRootView: View {
   }
 
   private var connectionInProgress: String? {
-    if drawer != nil, case .loading(let name) = model.screen { return name }
+    if sizeClass == .compact, drawer != nil, case .loading(let name) = model.screen {
+      return name
+    }
     return nil
   }
 
@@ -528,7 +535,9 @@ private struct ClientWorkspaceView: View {
       }
     }
     .onChange(of: sizeClass) {
-      if sizeClass == .regular { drawer = nil }
+      if sizeClass == .compact {
+        compactColumn = selected != nil || restoring != nil ? .detail : .sidebar
+      }
     }
     .sheet(isPresented: $servers) {
       NavigationStack {
@@ -557,74 +566,10 @@ private struct ClientWorkspaceView: View {
 
   private var workspace: some View {
     NavigationSplitView(preferredCompactColumn: $compactColumn) {
-      Group {
-        switch agentList.state {
-        case .failed(let failure):
-          ContentUnavailableView {
-            Label("Agents unavailable", systemImage: "exclamationmark.circle")
-          } description: {
-            Text(failure)
-          } actions: {
-            Button("Try Again") { Task { await load() } }
-          }
-        case .loaded(let agents):
-          ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-              listHeading(isEmpty: agents.isEmpty)
-              if agents.isEmpty {
-                emptyAgents
-              } else {
-                Text("• Agent companions")
-                  .font(.caption).foregroundStyle(ChapchooTheme.quiet)
-                LazyVGrid(
-                  columns: sizeClass == .compact
-                    ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 270), spacing: 16)],
-                  spacing: 16
-                ) {
-                  ForEach(agents) { agent in
-                    AgentListCard(agent: agent) { openAgent(agent) }
-                  }
-                }
-                Divider().padding(.top, 12)
-                Button("Add a companion", systemImage: "plus") { creating = true }
-                  .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
-              }
-            }
-            .padding(ChapchooTheme.contentPadding)
-          }
-          .refreshable { await load() }
-        case .loading:
-          ProgressView("Loading Agents…")
-        }
-      }
-      .chapchooCanvas()
-      .navigationTitle("Chapchoo")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          if sizeClass == .compact {
-            Button("Open Navigation", systemImage: "line.3.horizontal") { drawer = .navigation }
-              .labelStyle(.iconOnly)
-          } else {
-            Button("Servers", systemImage: "server.rack") { servers = true }
-          }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-          Menu("Workspace", systemImage: "person.2") {
-            Text(active.account.email)
-            Picker(
-              "Workspace",
-              selection: Binding(
-                get: { active.workspace },
-                set: { model.selectWorkspace($0, in: active) }
-              )
-            ) {
-              ForEach(active.workspaces) { workspace in
-                Text(workspace.name).tag(workspace)
-              }
-            }
-          }
-        }
+      if sizeClass == .regular {
+        regularNavigation
+      } else {
+        home
       }
     } detail: {
       if let selected {
@@ -647,8 +592,124 @@ private struct ClientWorkspaceView: View {
         } else {
           ProgressView("Opening conversation…")
         }
+      } else if sizeClass == .regular {
+        home
       } else {
         ContentUnavailableView("Select an Agent", systemImage: "person.crop.circle")
+      }
+    }
+  }
+
+  private var regularNavigation: some View {
+    List {
+      Button(action: closeChat) {
+        Label("Home", systemImage: "house")
+      }
+      .accessibilityAddTraits(selected == nil && restoring == nil ? .isSelected : [])
+      .listRowBackground(selected == nil && restoring == nil ? ChapchooTheme.selected : nil)
+
+      switch agentList.state {
+      case .loading:
+        ProgressView("Loading Agents…")
+      case .failed(let message):
+        ChapchooNotice(message: message)
+        Button("Try Again") { Task { await load() } }
+      case .loaded(let agents):
+        ForEach(agents) { agent in
+          let isSelected = (selected?.id ?? restoring) == agent.id
+          Button {
+            if !isSelected { openAgent(agent) }
+          } label: {
+            Label {
+              Text(agent.name)
+            } icon: {
+              AgentMascot(assetKey: agent.mascot, size: 28)
+            }
+          }
+          .accessibilityAddTraits(isSelected ? .isSelected : [])
+          .listRowBackground(isSelected ? ChapchooTheme.selected : nil)
+        }
+      }
+    }
+    .listStyle(.sidebar)
+    .navigationTitle("Chapchoo")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .topBarLeading) {
+        Button("Servers", systemImage: "server.rack") { servers = true }
+      }
+      ToolbarItem(placement: .topBarTrailing) { workspaceMenu }
+    }
+  }
+
+  private var home: some View {
+    Group {
+      switch agentList.state {
+      case .failed(let failure):
+        ContentUnavailableView {
+          Label("Agents unavailable", systemImage: "exclamationmark.circle")
+        } description: {
+          Text(failure)
+        } actions: {
+          Button("Try Again") { Task { await load() } }
+        }
+      case .loaded(let agents):
+        ScrollView {
+          VStack(alignment: .leading, spacing: 20) {
+            listHeading(isEmpty: agents.isEmpty)
+            if agents.isEmpty {
+              emptyAgents
+            } else {
+              Text("• Agent companions")
+                .font(.caption).foregroundStyle(ChapchooTheme.quiet)
+              LazyVGrid(
+                columns: sizeClass == .compact
+                  ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 270), spacing: 16)],
+                spacing: 16
+              ) {
+                ForEach(agents) { agent in
+                  AgentListCard(agent: agent) { openAgent(agent) }
+                }
+              }
+              Divider().padding(.top, 12)
+              Button("Add a companion", systemImage: "plus") { creating = true }
+                .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
+            }
+          }
+          .padding(ChapchooTheme.contentPadding)
+        }
+        .refreshable { await load() }
+      case .loading:
+        ProgressView("Loading Agents…")
+      }
+    }
+    .chapchooCanvas()
+    .navigationTitle("Chapchoo")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if sizeClass == .compact {
+        ToolbarItem(placement: .topBarLeading) {
+          Button("Open Navigation", systemImage: "line.3.horizontal") { drawer = .navigation }
+            .labelStyle(.iconOnly)
+        }
+        ToolbarItem(placement: .topBarTrailing) { workspaceMenu }
+      }
+    }
+  }
+
+  private var workspaceMenu: some View {
+    Menu("Workspace", systemImage: "person.2") {
+      Text(active.account.email)
+      Picker(
+        "Workspace",
+        selection: Binding(
+          get: { active.workspace },
+          set: { model.selectWorkspace($0, in: active) }
+        )
+      ) {
+        ForEach(active.workspaces) { workspace in
+          Text(workspace.name).tag(workspace)
+        }
       }
     }
   }
@@ -813,6 +874,7 @@ private struct AgentListCard: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(agent.name)
+    .accessibilityIdentifier("home-agent-\(agent.id)")
   }
 }
 

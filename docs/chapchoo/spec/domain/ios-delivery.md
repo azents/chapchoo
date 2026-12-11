@@ -30,14 +30,18 @@ On iPhone, the Agent cards, three-step creation flow, profile editor and Chat
 follow the mobile web presentation. Chat places the portrait above the
 Activity chip and keeps Agent navigation and available actions beside it.
 
-On iPhone, the leading navigation button opens a drawer from Home and Chat.
-Home and the current workspace's Agents are peer destinations. The header shows
-the active server and account. Its Connections page groups saved accounts by
-server and selects the exact verified endpoint and account pair. Switching
-connection returns to Home and displays the new account's Agent list in the
-drawer. Add Server, per-server Add Account and Manage Servers reuse the existing
-verification, sign-in and server-management screens. Canceling an addition
-returns to the previous connection when it can be restored.
+At compact widths, the leading navigation button opens a full-height drawer
+from Home and Chat. At regular widths, a system split view places Home and
+Agents in its sidebar. Folding or unfolding iPhone Duo changes the navigation
+layout while preserving the current destination. Home and the current
+workspace's Agents are peer destinations. The drawer header shows the active
+server and account. Its Connections page groups saved accounts by server and
+selects the exact verified endpoint and account pair. Switching connection
+returns to Home and displays the new account's Agents in the drawer at compact
+widths or the system sidebar at regular widths. Add Server, per-server Add
+Account and Manage Servers reuse the existing verification, sign-in and
+server-management screens. Canceling an addition returns to the previous
+connection when it can be restored.
 
 Current native work pulses the chip unless Reduce Motion is enabled. The
 native Activity sheet uses the common content inset and shows Computer
