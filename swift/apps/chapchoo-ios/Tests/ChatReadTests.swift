@@ -136,3 +136,41 @@ func messageFrames(for body: String) -> [Chapchoo_Conversations_MessagePageFrame
   #expect(!PreparedInput.acceptsText("draft\0"))
   #expect(PreparedInput.acceptsText("  보낼 메시지  "))
 }
+
+@Test func modelAndPermissionWritesAdvanceSeparateServerRevisions() throws {
+  var live = Chapchoo_Conversations_OwnerConversationModel()
+  live.target.conversationID = "conversation"
+  var offered = Chapchoo_Conversations_ModelChoice()
+  offered.id = "fixture-model"
+  live.options.choices = [offered]
+  live.savedRequestID = "original-save"
+  live.savedTuning.permissionMode = .approveForMe
+
+  let model = ExecutionModelEdit.model(id: offered.id, effort: "high", speed: .fast)
+  let request = try model.request(agentID: "agent", current: live, requestID: "model-save")
+  #expect(request.modelID == offered.id)
+  #expect(!request.tuning.hasPermissionMode)
+  #expect(request.expectedRequestID == "original-save")
+  var modelReceipt = Chapchoo_Conversations_ModelSaveReceipt()
+  modelReceipt.requestID = request.requestID
+  modelReceipt.model = offered
+  modelReceipt.tuning = request.tuning
+  let afterModel = try model.apply(modelReceipt, to: live)
+  #expect(afterModel.savedTuning.permissionMode == .approveForMe)
+
+  let permissions = ExecutionModelEdit.permission(.askForApproval)
+  let next = try permissions.request(agentID: "agent", current: afterModel, requestID: "mode-save")
+  #expect(!next.hasModelID)
+  #expect(!next.tuning.hasEffort)
+  #expect(!next.tuning.hasSpeed)
+  #expect(next.tuning.permissionMode == .askForApproval)
+  #expect(next.expectedRequestID == request.requestID)
+  var permissionReceipt = Chapchoo_Conversations_ModelSaveReceipt()
+  permissionReceipt.requestID = next.requestID
+  permissionReceipt.tuning = next.tuning
+  let saved = try permissions.apply(permissionReceipt, to: afterModel)
+  #expect(saved.current.id == offered.id)
+  #expect(saved.savedTuning.effort == "high")
+  #expect(saved.savedTuning.speed == .fast)
+  #expect(saved.savedRequestID == next.requestID)
+}

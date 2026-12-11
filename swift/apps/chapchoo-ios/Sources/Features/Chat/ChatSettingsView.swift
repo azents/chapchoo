@@ -61,17 +61,43 @@ private final class ExecutionSettingsModel {
     }
   }
 
+  func canSaveModel(_ settings: AgentExecutionSettings) -> Bool {
+    let current = settings.model
+    let tuning = current.savedTuning
+    return !busy && current.hasTarget
+      && current.options.choices.contains(where: { $0.id == modelID })
+      && (modelID != current.current.id || effort != tuning.effort || speed != tuning.speed)
+  }
+
+  func canSavePermission(_ settings: AgentExecutionSettings) -> Bool {
+    !busy && settings.model.hasTarget && availablePermissions(settings).contains(permission)
+      && permission != settings.model.savedTuning.permissionMode
+  }
+
   func saveModel(_ settings: AgentExecutionSettings) async {
+    guard canSaveModel(settings) else { return }
+    await save(
+      .model(
+        id: modelID, effort: effort.isEmpty ? nil : effort,
+        speed: speed == .unspecified ? nil : speed), settings: settings)
+  }
+
+  func savePermission(_ settings: AgentExecutionSettings) async {
+    guard canSavePermission(settings) else { return }
+    await save(.permission(permission), settings: settings)
+  }
+
+  private func save(_ edit: ExecutionModelEdit, settings: AgentExecutionSettings) async {
     busy = true
+    error = nil
     defer { busy = false }
     do {
-      var tuning = Chapchoo_Conversations_ModelTuning()
-      if !effort.isEmpty { tuning.effort = effort }
-      if speed != .unspecified { tuning.speed = speed }
-      if availablePermissions(settings).contains(permission) { tuning.permissionMode = permission }
-      try await active.saveExecutionModel(
-        agent: snapshot.record.agent, settings: settings, modelID: modelID, tuning: tuning)
-      await load()
+      let model = try await active.saveExecutionModel(
+        agent: snapshot.record.agent, model: settings.model, edit: edit)
+      try Task.checkCancellation()
+      self.settings = AgentExecutionSettings(
+        model: model, supply: settings.supply, appliedSupply: settings.appliedSupply,
+        instructions: settings.instructions)
     } catch {
       if !Task.isCancelled { self.error = ClientModel.message(error) }
     }
@@ -106,6 +132,7 @@ struct ChatSettingsView: View {
         if let error = editor.error { Text(error).foregroundStyle(.secondary) }
         if let settings = editor.settings {
           modelSection(settings)
+          permissionSection(settings)
           supplySection(settings)
           Section("Applied System Prompt") {
             if let instructions = settings.instructions {
@@ -156,17 +183,27 @@ struct ChatSettingsView: View {
           }
         }
       }
-      if !editor.availablePermissions(settings).isEmpty {
+      Button("Save Model Settings") { Task { await editor.saveModel(settings) } }
+        .disabled(!editor.canSaveModel(settings))
+    }
+    .disabled(editor.busy)
+  }
+
+  @ViewBuilder
+  private func permissionSection(_ settings: AgentExecutionSettings) -> some View {
+    let permissions = editor.availablePermissions(settings)
+    if !permissions.isEmpty {
+      Section("Permissions") {
         Picker("Permission Mode", selection: $editor.permission) {
-          ForEach(editor.availablePermissions(settings), id: \.rawValue) { value in
+          ForEach(permissions, id: \.rawValue) { value in
             Text(permissionTitle(value)).tag(value)
           }
         }
+        Button("Save Permission Mode") { Task { await editor.savePermission(settings) } }
+          .disabled(!editor.canSavePermission(settings))
       }
-      Button("Save Model Settings") { Task { await editor.saveModel(settings) } }
-        .disabled(editor.busy || !settings.model.hasTarget)
+      .disabled(editor.busy)
     }
-    .disabled(editor.busy)
   }
 
   private func supplySection(_ settings: AgentExecutionSettings) -> some View {

@@ -124,7 +124,9 @@ The [native iOS Client](ios-delivery.md) uses the same owner-scoped transcript
 reads and delivery receipts. Catch-up keeps the server's finite head separate
 from the last fully received receipt. The composer keeps an unconfirmed
 submission available for result lookup while the user can set it aside and
-edit a new draft. A native original viewer opens a temporary copy under the
+edit a new draft. Waiting inputs show their delivery status. Failed inputs
+offer removal and eligible retries through the server. A native original
+viewer opens a temporary copy under the
 currently authorized Agent and conversation. Returns to the foreground
 refresh the selected Agent's live state and available controls.
 

@@ -180,6 +180,62 @@ struct AgentExecutionSettings: Sendable {
   let instructions: String?
 }
 
+enum ExecutionModelEdit: Sendable {
+  case model(id: String, effort: String?, speed: Chapchoo_Conversations_ModelSpeed?)
+  case permission(Chapchoo_Conversations_PermissionMode)
+
+  func request(
+    agentID: String, current: Chapchoo_Conversations_OwnerConversationModel, requestID: String
+  ) throws -> Chapchoo_Conversations_OwnerModelSave {
+    guard current.hasTarget else { throw ClientFailure.unavailable }
+    var request = Chapchoo_Conversations_OwnerModelSave()
+    request.agentID = agentID
+    request.requestID = requestID
+    request.target = current.target
+    if current.hasSavedRequestID { request.expectedRequestID = current.savedRequestID }
+    switch self {
+    case .model(let id, let effort, let speed):
+      request.modelID = id
+      if let effort { request.tuning.effort = effort }
+      if let speed { request.tuning.speed = speed }
+    case .permission(let mode):
+      request.tuning.permissionMode = mode
+    }
+    return request
+  }
+
+  func apply(
+    _ receipt: Chapchoo_Conversations_ModelSaveReceipt,
+    to current: Chapchoo_Conversations_OwnerConversationModel
+  ) throws -> Chapchoo_Conversations_OwnerConversationModel {
+    var result = current
+    result.savedRequestID = receipt.requestID
+    switch self {
+    case .model(let id, _, _):
+      guard receipt.hasModel, receipt.model.id == id,
+        let choice = current.options.choices.first(where: { $0.id == id })
+      else { throw ClientFailure.invalidResponse }
+      result.current = choice
+      result.clearRecovery()
+      if receipt.tuning.hasEffort {
+        result.savedTuning.effort = receipt.tuning.effort
+      } else {
+        result.savedTuning.clearEffort()
+      }
+      if receipt.tuning.hasSpeed {
+        result.savedTuning.speed = receipt.tuning.speed
+      } else {
+        result.savedTuning.clearSpeed()
+      }
+    case .permission(let mode):
+      guard receipt.tuning.hasPermissionMode, receipt.tuning.permissionMode == mode
+      else { throw ClientFailure.invalidResponse }
+      result.savedTuning.permissionMode = mode
+    }
+    return result
+  }
+}
+
 extension ActiveClient {
   func liveQuestions(_ snapshot: ChatSnapshot) async throws -> [LiveChatQuestion] {
     let observed = snapshot.conversation.observedNative
@@ -350,23 +406,16 @@ extension ActiveClient {
   }
 
   func saveExecutionModel(
-    agent: ClientAgent, settings: AgentExecutionSettings, modelID: String,
-    tuning: Chapchoo_Conversations_ModelTuning
-  ) async throws {
-    guard settings.model.hasTarget else { throw ClientFailure.unavailable }
-    try await connection.call(credential) { rpc, headers in
+    agent: ClientAgent, model: Chapchoo_Conversations_OwnerConversationModel,
+    edit: ExecutionModelEdit
+  ) async throws -> Chapchoo_Conversations_OwnerConversationModel {
+    let request = try edit.request(
+      agentID: agent.id, current: model, requestID: UUID().uuidString)
+    let receipt: Chapchoo_Conversations_ModelSaveReceipt = try await connection.call(credential) {
+      rpc, headers in
       let api = Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
-      var request = Chapchoo_Conversations_OwnerModelSave()
-      request.agentID = agent.id
-      request.requestID = UUID().uuidString
-      request.target = settings.model.target
-      if settings.model.hasSavedRequestID {
-        request.expectedRequestID = settings.model.savedRequestID
-      }
-      if !modelID.isEmpty { request.modelID = modelID }
-      request.tuning = tuning
       do {
-        let _: Chapchoo_Conversations_ModelSaveReceipt = try await api.saveModel(
+        return try await api.saveModel(
           request, metadata: headers, options: VerifiedConnection.deadline)
       } catch let error where uncertainClientResult(error) {
         var lookup = Chapchoo_Conversations_OwnerModelSaveResult()
@@ -376,8 +425,11 @@ extension ActiveClient {
           try await api.modelSaveResult(
             lookup, metadata: headers, options: VerifiedConnection.deadline)
         guard outcome.hasReceipt else { throw error }
+        return outcome.receipt
       }
     }
+    guard receipt.requestID == request.requestID else { throw ClientFailure.invalidResponse }
+    return try edit.apply(receipt, to: model)
   }
 
   func saveExecutionSupply(
