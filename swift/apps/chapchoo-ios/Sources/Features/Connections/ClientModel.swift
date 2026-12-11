@@ -478,7 +478,8 @@ final class ClientModel {
     switch old {
     case .signIn(let target): Task { await target.connection.close() }
     case .workspace(let active): Task { await active.connection.close() }
-    default: break
+    case .launching, .addServer, .serverList, .loading, .unavailable, .changed:
+      break
     }
   }
 

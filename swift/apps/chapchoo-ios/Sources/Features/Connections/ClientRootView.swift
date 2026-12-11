@@ -10,7 +10,7 @@ struct ClientRootView: View {
       case .workspace(let active):
         ClientWorkspaceView(model: model, active: active)
           .id(WorkspaceIdentity(scope: active.scope, workspaceID: active.workspace.id))
-      default:
+      case .launching, .addServer, .serverList, .loading, .signIn, .unavailable, .changed:
         NavigationStack {
           switch model.screen {
           case .launching:
