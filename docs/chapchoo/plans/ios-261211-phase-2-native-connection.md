@@ -9,7 +9,7 @@ tags: [ios, client, planning]
 ## Phase Execution Plan
 
 - Phase: 2, Native connection and workspace navigation
-- Branch/base: `codex/ios-native-client-connection` → `codex/ios-client-parity`
+- Branch/base: `codex/ios-native-client-connection` → `main` after the Phase 1 merge
 - PR boundary: Native connection, session and workspace ownership.
 - Inputs: Phase 1 Client fingerprint and the approved app identifiers.
 - Deliverables: Swift bindings, validated HTTPS and LAN HTTP, verified sign-in,
