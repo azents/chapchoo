@@ -18,6 +18,8 @@ mod admin_workspaces;
 use admin_workspaces::AdminWorkspacesAdapter;
 mod invitations;
 use invitations::InvitationsAdapter;
+mod client_installation;
+use client_installation::ClientInstallationAdapter;
 mod installation;
 use installation::InstallationAdapter;
 mod account_grants;
@@ -76,6 +78,14 @@ impl AccountServices {
             },
         )
         .max_decoding_message_size(64 * 1024)
+    }
+    pub fn client_installation_server(
+        &self,
+    ) -> wire::client_installation_server::ClientInstallationServer<ClientInstallationAdapter> {
+        wire::client_installation_server::ClientInstallationServer::new(ClientInstallationAdapter {
+            context: self.context.clone(),
+        })
+        .max_decoding_message_size(1024)
     }
     pub fn account_lifecycle_server(
         &self,

@@ -22,6 +22,16 @@ service PersonalPreferences {
   rpc UpdateDisplay(DisplayPatch) returns (User);
 }
 
+// Public installation identifier advertised by Client deployments.
+service ClientInstallation {
+  rpc GetFingerprint(google.protobuf.Empty) returns (InstallationFingerprint);
+}
+
+message InstallationFingerprint {
+  // Exactly 16 opaque bytes. The same installation database preserves this value.
+  bytes fingerprint = 1;
+}
+
 service AccountLifecycle {
   rpc RequestSignupEmail(SignupEmailRequest) returns (DeliveryAccepted);
   rpc PreviewSignup(ProofRequest) returns (ProofPreview);

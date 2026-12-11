@@ -19,6 +19,7 @@ mod entity_id;
 mod external_auth;
 mod identity;
 mod identity_transition;
+mod installation_identity;
 mod kubernetes_mounts;
 mod models;
 mod native_resources;
