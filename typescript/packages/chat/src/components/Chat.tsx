@@ -250,7 +250,10 @@ export function Chat(props: ChatProps): ReactElement {
     <>
       <AgentTheme palette={agent.paletteKey}>
         <main className={classes.workspace} aria-label={agent.name}>
-          <header className={classes.presenceHeader}>
+          <header
+            className={classes.presenceHeader}
+            data-placement={props.headerPlacement}
+          >
             <div className={classes.left}>{props.windowControls}</div>
             <div className={classes.presence} ref={f.profileRef}>
               <button

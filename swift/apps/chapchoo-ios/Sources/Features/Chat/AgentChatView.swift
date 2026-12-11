@@ -33,24 +33,27 @@ struct AgentChatView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      status
       transcript
       composer
     }
     .chapchooCanvas()
-    .navigationTitle(model.agent.name)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      Menu("Agent Actions", systemImage: "ellipsis.circle") {
-        Button("Agent Details", systemImage: "person.crop.circle") { details = true }
-        Button("Execution Settings", systemImage: "slider.horizontal.3") { settings = true }
-        Button("Work Status", systemImage: "list.bullet.rectangle") { activity = true }
-        if model.current?.conversation.observedNative.hasWorkID == true {
-          Button("Stop Agent Work", systemImage: "stop.circle", role: .destructive) { model.stop() }
+      ToolbarItem(placement: .principal) { status }
+      ToolbarItem(placement: .topBarTrailing) {
+        Menu("Agent Actions", systemImage: "ellipsis.circle") {
+          Button("Agent Details", systemImage: "person.crop.circle") { details = true }
+          Button("Execution Settings", systemImage: "slider.horizontal.3") { settings = true }
+          Button("Work Status", systemImage: "list.bullet.rectangle") { activity = true }
+          if model.current?.conversation.observedNative.hasWorkID == true {
+            Button("Stop Agent Work", systemImage: "stop.circle", role: .destructive) {
+              model.stop()
+            }
             .disabled(model.working || !model.connected)
+          }
         }
+        .disabled(model.current == nil)
       }
-      .disabled(model.current == nil)
     }
     .task(id: scenePhase) {
       if scenePhase == .active { await model.showWhileActive() }
@@ -116,38 +119,43 @@ struct AgentChatView: View {
     Button {
       activity = true
     } label: {
-      VStack(spacing: 0) {
-        AgentMascot(assetKey: model.agent.mascot, size: 42)
-          .padding(3)
+      HStack(spacing: 7) {
+        AgentMascot(assetKey: model.agent.mascot, size: 30)
+          .padding(2)
           .background(palette.surface, in: .circle)
           .overlay { Circle().strokeBorder(palette.border) }
-        HStack(spacing: 7) {
-          Text(model.agent.name).fontWeight(.semibold)
-          if let active = model.current, model.connected {
-            let indicator = active.activityPresentation
-            if let label = indicator.label { Text(label) }
-            if indicator.refreshing {
-              ProgressView().controlSize(.small).accessibilityLabel("Updating Agent status")
-            }
-          } else if !model.completedStart {
-            ProgressView("Loading Agent…").controlSize(.small)
-          } else {
-            Label("Connection unavailable", systemImage: "wifi.exclamationmark")
-          }
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 0) {
+          Text(model.agent.name).font(.subheadline.weight(.semibold))
+          statusLabel
+            .font(.caption)
         }
-        .font(.subheadline)
+        .lineLimit(1)
         .foregroundStyle(palette.ink)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(palette.surface, in: .capsule)
-        .overlay { Capsule().strokeBorder(palette.border) }
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 6)
-      .frame(maxWidth: .infinity)
+      .padding(.horizontal, 4)
+      .frame(minHeight: 44)
+      .contentShape(.rect)
     }
     .buttonStyle(.plain)
+    .accessibilityIdentifier("chat-profile-status")
+    .accessibilityHint("Opens work status")
     .disabled(model.current == nil)
+  }
+
+  @ViewBuilder
+  private var statusLabel: some View {
+    if let active = model.current, model.connected {
+      let indicator = active.activityPresentation
+      if let label = indicator.label { Text(label) }
+      if indicator.refreshing {
+        ProgressView().controlSize(.mini).accessibilityLabel("Updating Agent status")
+      }
+    } else if !model.completedStart {
+      ProgressView("Loading Agent…").controlSize(.mini)
+    } else {
+      Label("Connection unavailable", systemImage: "wifi.exclamationmark")
+    }
   }
 
   private var transcript: some View {

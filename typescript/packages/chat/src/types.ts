@@ -95,6 +95,7 @@ export interface ChatProps {
   basePath: string;
   detailLink: { href: string; onClick?: MouseEventHandler<HTMLAnchorElement> };
   attachmentAccess?: AttachmentAccess;
+  headerPlacement?: "window";
   windowControls?: ReactNode;
   headerControls?: ReactNode;
   statusAction?: ReactNode;

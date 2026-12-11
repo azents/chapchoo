@@ -407,14 +407,30 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       .getByRole("navigation", { name: "Agents on Fixture Server" })
       .getByRole("button", { name: "Remote first" })
       .click();
-    await expect(title).toHaveText("Remote first");
     const editor = page.getByRole("textbox", { name: "Message" });
-    await expect(
-      page.getByRole("button", {
-        name: "Remote first · Mac is offline · Activity",
-        exact: true,
-      }),
-    ).toBeVisible();
+    const portrait = page.getByRole("button", {
+      name: "Activity: Remote first",
+    });
+    const indicator = page.getByRole("button", {
+      name: "Remote first · Mac is offline · Activity",
+      exact: true,
+    });
+    await expect(indicator).toBeVisible();
+    await expect
+      .poll(() =>
+        portrait.evaluate((element) => {
+          const { top, height } = element.getBoundingClientRect();
+          const toggle = document.querySelector(
+            '[aria-controls="desktop-sidebar"]',
+          );
+          const bounds = toggle?.getBoundingClientRect();
+          return (
+            bounds &&
+            Math.abs(top + height / 2 - (bounds.top + bounds.height / 2))
+          );
+        }),
+      )
+      .toBeLessThan(1);
     await editor.fill("First account only");
     const send = page.getByRole("button", { name: "Send" });
     await expect(send).toBeDisabled();
@@ -444,6 +460,21 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     releaseFirstRevisit();
 
     await sidebarToggle.click();
+    const showSidebar = page.getByRole("button", { name: "Show sidebar" });
+    await expect(showSidebar).toBeVisible();
+    await expect
+      .poll(() =>
+        portrait.evaluate((element) => {
+          const toggle = document.querySelector(
+            '[aria-controls="desktop-sidebar"]',
+          );
+          return (
+            element.getBoundingClientRect().left -
+            (toggle?.getBoundingClientRect().right ?? 0)
+          );
+        }),
+      )
+      .toBe(8);
     await rail.getByRole("button", { name: "Add server", exact: true }).click();
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();

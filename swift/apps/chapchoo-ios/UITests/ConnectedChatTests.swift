@@ -280,6 +280,11 @@ final class ConnectedChatTests: XCTestCase {
     agent.tap()
     let body = app.staticTexts[ConnectedChatFixture.body]
     XCTAssertTrue(body.waitForExistence(timeout: 20))
+    let status = app.navigationBars.buttons["chat-profile-status"]
+    XCTAssertTrue(status.waitForExistence(timeout: 10))
+    status.tap()
+    XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
+    app.buttons["Done"].tap()
     XCTAssertTrue(app.staticTexts["This Computer is offline."].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["Send"].isEnabled)
 

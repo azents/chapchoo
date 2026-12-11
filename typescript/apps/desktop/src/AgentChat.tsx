@@ -958,6 +958,7 @@ export function DesktopChat({
         copy={copy}
         locale={locale}
         basePath=""
+        headerPlacement="window"
         detailLink={{ href: `#${agent.handle}`, onClick: openDetails }}
         attachmentAccess={
           attachmentConversation
