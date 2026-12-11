@@ -37,6 +37,9 @@ bash swift/scripts/ios.sh ci
 Release app in an isolated iPhone simulator through XCTest and captures a
 screenshot. `build` packages both Release destinations. `ci` runs the same
 quality, test, and packaging commands used by the GitHub iOS workflow.
+GitHub runs simulator verification and release packaging in parallel and
+requires both jobs to succeed. The simulator uses a Release build of Chapchoo
+with an unoptimized XCTest runner.
 The compiler runs in Swift 6 mode with strict concurrency and warnings as
 errors. Linux development can use the hosted macOS job for SwiftUI verification.
 

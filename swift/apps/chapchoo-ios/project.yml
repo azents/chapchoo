@@ -97,6 +97,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.chapchoo.ios.uitests
+        SWIFT_COMPILATION_MODE: singlefile
+        SWIFT_OPTIMIZATION_LEVEL: "-Onone"
         TEST_TARGET_NAME: Chapchoo
 schemes:
   Chapchoo:
