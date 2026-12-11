@@ -251,14 +251,19 @@ final class ConnectedChatTests: XCTestCase {
     address.typeText("http://127.0.0.1:\(port)")
     app.buttons["Verify Server"].tap()
     let email = app.textFields["Email"]
-    guard email.waitForExistence(timeout: 20) else {
-      XCTFail("The loopback server did not reach sign-in.")
+    guard email.wait(for: \.isHittable, toEqual: true, timeout: 20) else {
+      XCTFail("The verified server did not reach the email field.")
       return
     }
     email.tap()
+    guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
+      XCTFail("The sign-in form did not open the keyboard.")
+      return
+    }
     email.typeText(ConnectedChatFixture.email)
+    XCTAssertEqual(email.value as? String, ConnectedChatFixture.email)
+    email.typeText("\n")
     let password = app.secureTextFields["Password"]
-    password.tap()
     password.typeText("synthetic-test")
     app.buttons["Sign In"].tap()
 

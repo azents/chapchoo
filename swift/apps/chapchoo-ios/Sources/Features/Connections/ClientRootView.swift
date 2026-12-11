@@ -59,6 +59,7 @@ private struct WorkspaceIdentity: Hashable {
 private struct AddServerView: View {
   let model: ClientModel
   @State private var address = ""
+  @FocusState private var addressFocused: Bool
 
   var body: some View {
     ScrollView {
@@ -72,6 +73,7 @@ private struct AddServerView: View {
             .textInputAutocapitalization(.never)
             .accessibilityLabel("Server address")
             .accessibilityIdentifier("server-address")
+            .focused($addressFocused)
             .onSubmit(verify)
             .chapchooField()
         }
@@ -115,16 +117,23 @@ private struct AddServerView: View {
   }
 
   private func verify() {
-    guard !address.isEmpty else { return }
+    guard !model.isWorking, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return }
+    addressFocused = false
     model.verify(address)
   }
 }
 
 private struct ServerSignInView: View {
+  private enum Field {
+    case email, password
+  }
+
   let model: ClientModel
   let target: ClientModel.SignIn
   @State private var email = ""
   @State private var password = ""
+  @FocusState private var focusedField: Field?
 
   var body: some View {
     ScrollView {
@@ -139,14 +148,26 @@ private struct ServerSignInView: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .disabled(target.expectedAccount != nil)
+            .focused($focusedField, equals: .email)
+            .submitLabel(.next)
+            .onSubmit { focusedField = .password }
             .chapchooField()
+            .contentShape(.rect)
+            .simultaneousGesture(
+              TapGesture().onEnded {
+                if target.expectedAccount == nil { focusedField = .email }
+              })
         }
         VStack(alignment: .leading, spacing: 6) {
           Text("Password").font(.subheadline.weight(.semibold))
           SecureField("Password", text: $password)
             .textContentType(.password)
+            .focused($focusedField, equals: .password)
+            .submitLabel(.go)
             .onSubmit(signIn)
             .chapchooField()
+            .contentShape(.rect)
+            .simultaneousGesture(TapGesture().onEnded { focusedField = .password })
         }
         if let notice = model.notice { ChapchooNotice(message: notice) }
         HStack {
@@ -167,7 +188,12 @@ private struct ServerSignInView: View {
       .frame(maxWidth: .infinity)
     }
     .onAppear {
-      if let expected = target.expectedAccount { email = expected.email }
+      if let expected = target.expectedAccount {
+        email = expected.email
+        focusedField = .password
+      } else {
+        focusedField = .email
+      }
     }
     .chapchooCanvas()
     .navigationTitle("Sign In")
@@ -176,6 +202,7 @@ private struct ServerSignInView: View {
 
   private func signIn() {
     guard !email.isEmpty, !password.isEmpty, !model.isWorking else { return }
+    focusedField = nil
     let submitted = password
     password = ""
     model.signIn(target, email: email, password: submitted)
