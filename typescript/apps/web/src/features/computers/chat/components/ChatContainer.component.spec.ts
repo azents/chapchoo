@@ -697,6 +697,8 @@ for (const width of [390, 1280]) {
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
+    await page.clock.install();
+    await page.clock.pauseAt(new Date());
     let recovered = false;
     let reads = 0;
     const unexpected: string[] = [];
@@ -761,6 +763,7 @@ for (const width of [390, 1280]) {
     await page.getByRole("button", { name: /^Activity:/ }).click();
     const dialog = page.getByRole("dialog");
     const alert = dialog.getByRole("alert");
+    await page.clock.runFor(1000);
     await expect(alert).toHaveText(/Could not load conversation records/);
     const retry = alert.getByRole("button", {
       name: "Read again",
@@ -773,11 +776,13 @@ for (const width of [390, 1280]) {
       path: testInfo.outputPath("record-error.png"),
       animations: "disabled",
     });
-    recovered = true;
     await retry.focus();
-    await retry.press("Enter");
+    await expect(retry).toBeFocused();
+    const readsBeforeRetry = reads;
+    recovered = true;
+    await page.keyboard.press("Enter");
+    await expect.poll(() => reads).toBeGreaterThan(readsBeforeRetry);
     await expect(alert).toHaveCount(0);
-    expect(reads).toBeGreaterThanOrEqual(2);
     expect(unexpected).toEqual([]);
   });
 }
