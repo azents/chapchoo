@@ -107,7 +107,7 @@ struct ClientRootView: View {
   private var drawerAvailable: Bool {
     switch model.screen {
     case .workspace, .loading: true
-    default: false
+    case .launching, .addServer, .serverList, .signIn, .unavailable, .changed: false
     }
   }
 
