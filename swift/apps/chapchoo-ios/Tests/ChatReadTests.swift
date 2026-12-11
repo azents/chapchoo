@@ -1,0 +1,176 @@
+import Foundation
+import Testing
+
+@testable import Chapchoo
+
+func messageFrames(for body: String) -> [Chapchoo_Conversations_MessagePageFrame] {
+  let bytes = Data(body.utf8)
+  var header = Chapchoo_Conversations_MessageRegion()
+  header.conversationID = "fixture-conversation"
+  header.through = 2
+  var message = Chapchoo_Conversations_MessageMetadata()
+  message.id = "message-1"
+  message.role = .agent
+  message.receiptOrder = 1
+  message.totalBytes = Int64(bytes.count)
+  var upload = Chapchoo_Conversations_MessageAttachment()
+  upload.id = "fixture-file"
+  upload.displayName = "example.png"
+  upload.hasSavedPreview_p = true
+  var attachmentOnly = Chapchoo_Conversations_MessageMetadata()
+  attachmentOnly.id = "message-2"
+  attachmentOnly.role = .user
+  attachmentOnly.receiptOrder = 2
+  attachmentOnly.attachments = [upload]
+  attachmentOnly.sourceInputRequestID = "fixture-input"
+  header.messages = [message, attachmentOnly]
+  var initial = Chapchoo_Conversations_MessagePageFrame()
+  initial.part = .region(header)
+  return [initial]
+    + stride(from: 0, to: bytes.count, by: 32_768).map { offset in
+      var chunk = Chapchoo_Conversations_FieldChunk()
+      chunk.content = bytes.subdata(in: offset..<min(offset + 32_768, bytes.count))
+      chunk.offset = UInt32(offset)
+      chunk.totalBytes = Int64(bytes.count)
+      var frame = Chapchoo_Conversations_MessagePageFrame()
+      frame.part = .body(chunk)
+      return frame
+    }
+}
+
+@Test func emitsOnlyCompleteOrderedMessageBodies() throws {
+  let body = String(repeating: "a", count: 32_767) + "🪁\n" + String(repeating: "글", count: 900)
+  let frames = messageFrames(for: body)
+  var reader = MessagePageReader()
+  for frame in frames.dropLast() { try reader.read(frame) }
+  #expect(throws: ClientFailure.self) { try reader.finish() }
+  try reader.read(try #require(frames.last))
+  let page = try reader.finish()
+  #expect(page.messages.map(\.order) == [1, 2])
+  #expect(page.messages.first?.body == body)
+  #expect(page.messages.last?.body == "")
+  #expect(page.messages.last?.attachments.first?.hasPreview == true)
+  #expect(page.messages.last?.inputRequestID == "fixture-input")
+}
+
+@Test func rejectsUnexpectedBodyOffset() throws {
+  let frames = messageFrames(for: "full message")
+  var reader = MessagePageReader()
+  try reader.read(try #require(frames.first))
+  var body = try #require(frames.last)
+  body.body.offset = 1
+  #expect(throws: ClientFailure.self) { try reader.read(body) }
+}
+
+@Test func queuesCloudStartButDisablesAnOfflineMac() throws {
+  var wire = Chapchoo_Computers_Agent()
+  wire.id = "agent"
+  wire.name = "Agent"
+  wire.teamID = "workspace"
+  wire.computer.kind = .local
+  wire.computer.connector = .disconnected
+  let local = try AgentRecord(wire, workspaceID: "workspace")
+  #expect(!ChatSnapshot(record: local, conversation: .init()).canSend)
+  wire.computer.kind = .cloud
+  wire.computer.power = .stopped
+  let unavailable = try AgentRecord(wire, workspaceID: "workspace")
+  #expect(!ChatSnapshot(record: unavailable, conversation: .init()).canSend)
+  var start = Chapchoo_Computers_ActionAvailability()
+  start.action = .start
+  start.available = true
+  wire.computer.actions = [start]
+  let cloud = try AgentRecord(wire, workspaceID: "workspace")
+  let snapshot = ChatSnapshot(record: cloud, conversation: .init())
+  #expect(snapshot.canSend)
+  #expect(!snapshot.canUpload)
+}
+
+@Test func aMultiPageCatchUpContinuesFromTheFetchedReceipt() throws {
+  let received = (21...60).map { order in
+    ChatMessage(
+      id: "message-\(order)", order: Int64(order), fromUser: false, body: "Complete text",
+      attachments: [], inputRequestID: nil)
+  }
+  let response = ChatMessagePage(
+    conversationID: "fixture-conversation", head: 109, matchesCache: true, reset: false,
+    messages: received)
+  let checkpoint = response.checkpoint(retaining: received)
+  #expect(checkpoint.head == 60)
+  #expect(checkpoint.messages.last?.id == "message-60")
+  #expect(response.head == 109)
+}
+
+@Test func decodesSupportedInputsAlongsideAnUnknownOptionalFormField() throws {
+  let data = Data(
+    """
+    {
+      "mode": "form",
+      "sessionId": "fixture-session",
+      "message": "Choose a label",
+      "requestedSchema": {
+        "type": "object",
+        "required": ["label"],
+        "properties": {
+          "label": { "type": "string", "title": "Label" },
+          "metadata": { "type": "object", "properties": {} }
+        }
+      }
+    }
+    """.utf8)
+  let form = try JSONDecoder().decode(LiveChatQuestion.Form.self, from: data)
+  #expect(form.requestedSchema.required == ["label"])
+  #expect(form.requestedSchema.properties["label"]?.type == .string)
+  #expect(form.requestedSchema.properties["metadata"]?.type == .unsupported)
+}
+
+@Test func formBoundsCountUnicodeScalarsLikeTheServer() {
+  let composed = "e\u{301}"
+  #expect(formTextFits(composed, minimum: 2, maximum: 2))
+  #expect(!formTextFits(composed, minimum: nil, maximum: 1))
+  #expect(formTextFits("🇰🇷", minimum: 2, maximum: nil))
+}
+
+@Test func theComposerRequiresAValidMessageEvenWithAttachments() {
+  #expect(!PreparedInput.acceptsText(""))
+  #expect(!PreparedInput.acceptsText(" \n\t"))
+  #expect(!PreparedInput.acceptsText("draft\0"))
+  #expect(PreparedInput.acceptsText("  보낼 메시지  "))
+}
+
+@Test func modelAndPermissionWritesAdvanceSeparateServerRevisions() throws {
+  var live = Chapchoo_Conversations_OwnerConversationModel()
+  live.target.conversationID = "conversation"
+  var offered = Chapchoo_Conversations_ModelChoice()
+  offered.id = "fixture-model"
+  live.options.choices = [offered]
+  live.savedRequestID = "original-save"
+  live.savedTuning.permissionMode = .approveForMe
+
+  let model = ExecutionModelEdit.model(id: offered.id, effort: "high", speed: .fast)
+  let request = try model.request(agentID: "agent", current: live, requestID: "model-save")
+  #expect(request.modelID == offered.id)
+  #expect(!request.tuning.hasPermissionMode)
+  #expect(request.expectedRequestID == "original-save")
+  var modelReceipt = Chapchoo_Conversations_ModelSaveReceipt()
+  modelReceipt.requestID = request.requestID
+  modelReceipt.model = offered
+  modelReceipt.tuning = request.tuning
+  let afterModel = try model.apply(modelReceipt, to: live)
+  #expect(afterModel.savedTuning.permissionMode == .approveForMe)
+
+  let permissions = ExecutionModelEdit.permission(.askForApproval)
+  let next = try permissions.request(agentID: "agent", current: afterModel, requestID: "mode-save")
+  #expect(!next.hasModelID)
+  #expect(!next.tuning.hasEffort)
+  #expect(!next.tuning.hasSpeed)
+  #expect(next.tuning.permissionMode == .askForApproval)
+  #expect(next.expectedRequestID == request.requestID)
+  var permissionReceipt = Chapchoo_Conversations_ModelSaveReceipt()
+  permissionReceipt.requestID = next.requestID
+  permissionReceipt.tuning = next.tuning
+  let saved = try permissions.apply(permissionReceipt, to: afterModel)
+  #expect(saved.current.id == offered.id)
+  #expect(saved.savedTuning.effort == "high")
+  #expect(saved.savedTuning.speed == .fast)
+  #expect(saved.savedRequestID == next.requestID)
+}

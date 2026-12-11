@@ -8,9 +8,10 @@ The native SwiftUI application has bundle identifier `com.chapchoo.ios`.
 Its asset catalog uses Chapchoo design tokens and shared artwork. The first
 launch opens server addition. The app can verify a server, sign in with an
 existing account, switch servers and accounts, and select an authorized
-workspace. Returning launches restore the saved Client selection. Session
-credentials are device-local Keychain entries scoped to the verified endpoint
-and account.
+workspace. Returning launches restore the saved Client selection and open
+the last Agent Chat after the current workspace can read that Agent. A denied
+or missing Agent returns the user to the list. Session credentials are
+device-local Keychain entries scoped to the verified endpoint and account.
 
 The app uses the published HTTPS discovery descriptor and platform TLS. An
 explicit local HTTP origin uses one eligible socket and verifies the stored
@@ -18,12 +19,27 @@ installation fingerprint before sending credentials. The address input shows a
 local HTTP warning. The client preserves saved connections during outages
 and requires user action to remove or replace one.
 
+The Agent list opens a native Chat and Agent creation wizard. The wizard
+offers server-provided Cloud environments, an authorized model connection,
+and a profile. Agent details offer profile edits and the Computer lifecycle
+actions authorized by the current server observation. Chat also shows work,
+record pages, permission requests and forms, and the current execution settings.
+The Agent continues running on its assigned Computer when the app closes.
+
+The [connected Client transcript contract](conversation-web.md#connected-desktop-chat)
+also applies to iOS. Eligible in-memory reads and drafts survive navigation.
+An encrypted recent page is restored after the server confirms its receipt
+frontier. The app clears scoped reads on sign-out or confirmed access loss.
+An eligible Cloud Computer can accept waiting messages. An offline Mac or
+disconnected server disables submission. The composer uses Photos and Files.
+Receipt-scoped originals open with native image zoom or system preview.
+
 The iOS workflow runs Swift format and lint checks, launches the Release app
 through XCTest on an isolated simulator, and packages a simulator app and an
 unsigned device archive. An artifact manifest records the checked-out commit,
 working-tree status, Xcode build, signing disposition, and ZIP hashes. The
-screenshot and result bundle establish the simulator launch, while the archive
-establishes that the selected sources build for a device. Device installation
+result bundle records the simulator launch and connected Chat checks. The
+archive establishes that the selected sources build for a device. Device installation
 and App Store distribution require a separate signed artifact.
 
 ## Connections

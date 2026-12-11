@@ -83,11 +83,22 @@ targets:
     platform: iOS
     sources:
       - UITests
+      - Generated
     dependencies:
       - target: Chapchoo
+      - package: GRPCCore
+        product: GRPCCore
+      - package: GRPCProtobuf
+        product: GRPCProtobuf
+      - package: GRPCTransport
+        product: GRPCNIOTransportHTTP2TransportServices
+      - package: SwiftProtobuf
+        product: SwiftProtobuf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.chapchoo.ios.uitests
+        SWIFT_COMPILATION_MODE: singlefile
+        SWIFT_OPTIMIZATION_LEVEL: "-Onone"
         TEST_TARGET_NAME: Chapchoo
 schemes:
   Chapchoo:

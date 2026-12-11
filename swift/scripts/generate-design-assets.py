@@ -54,12 +54,23 @@ def points(value):
 def main():
     tokens = design_tokens()
     catalog_entry(CATALOG, {})
-    for role in ("canvas", "ink", "accent"):
+    roles = (
+        "canvas",
+        "ink",
+        "accent",
+        "accentText",
+        "surfaceWarm",
+        "selected",
+        "secondary",
+        "border",
+    )
+    for role in roles:
         light = color_entry(tokens["colors"][role])
         dark = color_entry(tokens["darkColors"][role])
         dark["appearances"] = [{"appearance": "luminosity", "value": "dark"}]
         catalog_entry(
-            CATALOG / f"Chapchoo{role.title()}.colorset", {"colors": [light, dark]}
+            CATALOG / f"Chapchoo{role[0].upper()}{role[1:]}.colorset",
+            {"colors": [light, dark]},
         )
 
     app_icon = CATALOG / "AppIcon.appiconset"
@@ -78,13 +89,12 @@ def main():
     )
     shutil.copyfile(ASSETS / "icons/01-retriever/icon-1024.png", app_icon / "Icon.png")
 
-    mascot = CATALOG / "ChapchooMascot.imageset"
-    catalog_entry(
-        mascot, {"images": [{"filename": "Mascot.png", "idiom": "universal"}]}
-    )
-    shutil.copyfile(
-        ASSETS / "mascots/transparent/01-retriever.png", mascot / "Mascot.png"
-    )
+    for source in sorted((ASSETS / "mascots/transparent").glob("*.png")):
+        mascot = CATALOG / f"Agent-{source.stem}.imageset"
+        catalog_entry(
+            mascot, {"images": [{"filename": source.name, "idiom": "universal"}]}
+        )
+        shutil.copyfile(source, mascot / source.name)
 
     (GENERATED / "ChapchooMetrics.swift").write_text(
         "// Generated from DESIGN.md.\n"

@@ -23,6 +23,7 @@ private actor ObservedRequests {
 private struct ClientFixture: RegistrableRPCService {
   let fingerprint: Data
   let observed: ObservedRequests
+  var chatFrames: [Chapchoo_Conversations_MessagePageFrame]?
 
   func registerMethods<Transport: GRPCCore.ServerTransport>(with router: inout RPCRouter<Transport>)
   {
@@ -74,8 +75,36 @@ private struct ClientFixture: RegistrableRPCService {
       forMethod: Chapchoo_Conversations_Conversations.Method.ReadMessagePage.descriptor,
       deserializer: ProtobufDeserializer<Chapchoo_Conversations_OwnerMessagesRequest>(),
       serializer: ProtobufSerializer<Chapchoo_Conversations_MessagePageFrame>()
-    ) { _, _ in
-      throw Self.protectedRPC
+    ) { stream, _ in
+      guard stream.metadata[stringValues: "authorization"].contains("Bearer fixture-session"),
+        let chatFrames
+      else { throw Self.protectedRPC }
+      let request = try await ServerRequest(stream: stream)
+      #expect(request.message.scope.agentID == "agent-fixture")
+      #expect(request.message.teamID == "team")
+      guard (1...25).contains(request.message.limit) else {
+        throw RPCError(code: .invalidArgument, message: "Invalid transcript page size")
+      }
+      return StreamingServerResponse(metadata: [:]) { writer in
+        for frame in chatFrames { try await writer.write(frame) }
+        return [:]
+      }
+    }
+    router.registerHandler(
+      forMethod: Chapchoo_Computers_Agents.Method.Get.descriptor,
+      deserializer: ProtobufDeserializer<Chapchoo_Computers_AgentRequest>(),
+      serializer: ProtobufSerializer<Chapchoo_Computers_Agent>()
+    ) { stream, _ in
+      guard stream.metadata[stringValues: "authorization"].contains("Bearer fixture-session")
+      else { throw Self.protectedRPC }
+      let request = try await ServerRequest(stream: stream)
+      #expect(request.message.agentID == "agent-fixture")
+      var agent = Chapchoo_Computers_Agent()
+      agent.id = "agent-fixture"
+      agent.name = "Agent"
+      agent.teamID = "team"
+      agent.computer.kind = .local
+      return StreamingServerResponse(single: ServerResponse(message: agent))
     }
     router.registerHandler(
       forMethod: Chapchoo_Accounts_ClientInstallation.Method.GetFingerprint.descriptor,
@@ -272,10 +301,14 @@ func localFingerprintAndPasswordUseSamePeer(matches: Bool) async throws {
   let keychain = SessionKeychain()
   let identity = Data(repeating: 1, count: 16)
   let observed = ObservedRequests()
+  let completeBody = "First paragraph.\n" + String(repeating: "메시지🙂", count: 5000)
   try await withGRPCServer(
     transport: .http2NIOTS(
       address: .ipv4(host: "127.0.0.1", port: 0), transportSecurity: .plaintext),
-    services: [ClientFixture(fingerprint: identity, observed: observed)]
+    services: [
+      ClientFixture(
+        fingerprint: identity, observed: observed, chatFrames: messageFrames(for: completeBody))
+    ]
   ) { server in
     let listener = try await server.listeningAddress
     let port = try #require(listener?.ipv4?.port)
@@ -297,7 +330,8 @@ func localFingerprintAndPasswordUseSamePeer(matches: Bool) async throws {
             destination: destination, name: "Local test", accounts: [account],
             selectedAccountID: account.id)
         ],
-        selection: SavedSelection(scope: scope, workspaceID: "team")
+        selection: SavedSelection(
+          scope: scope, workspaceID: "team", conversationAgentID: "agent-fixture")
       ))
     do {
       let model = ClientModel(storage: storage, keychain: keychain)
@@ -305,6 +339,16 @@ func localFingerprintAndPasswordUseSamePeer(matches: Bool) async throws {
       let active = try await awaitRestoredWorkspace(model)
       #expect(active.account == account)
       #expect(active.workspace.id == "team")
+      let saved = try #require(model.registry.selection?.conversationAgentID)
+      let reader = WorkspaceAgentRead(active: active, session: model)
+      await reader.restore(saved)
+      guard case .found(let agent) = reader.restoration else {
+        Issue.record("The verified session did not restore the selected Agent.")
+        throw ClientFailure.unavailable
+      }
+      let page = try await active.readMessages(agent: agent)
+      #expect(page.messages.first?.body == completeBody)
+      #expect(page.messages.last?.attachments.first?.name == "example.png")
       #expect(await observed.login.isEmpty)
       #expect(await observed.verification.count == 1)
       await active.connection.close()

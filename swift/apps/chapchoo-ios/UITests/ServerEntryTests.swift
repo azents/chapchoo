@@ -4,6 +4,7 @@ final class ServerEntryTests: XCTestCase {
   @MainActor
   func testFreshLaunchShowsServerFieldAndHTTPWarning() {
     let app = XCUIApplication()
+    app.launchArguments = ["-chapchoo.client.server-registry.v1", ""]
     app.launch()
 
     let address = app.textFields["server-address"]

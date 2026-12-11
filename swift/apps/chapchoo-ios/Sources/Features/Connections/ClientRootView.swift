@@ -47,7 +47,7 @@ struct ClientRootView: View {
       }
     }
     .task { model.start() }
-    .tint(ChapchooTheme.accent)
+    .tint(ChapchooTheme.accentText)
   }
 }
 
@@ -92,6 +92,7 @@ private struct AddServerView: View {
       }
       .disabled(model.isWorking || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
+    .chapchooCanvas()
     .navigationTitle("Add Server")
     .toolbar {
       if !model.registry.servers.isEmpty { Button("Servers", action: model.showServers) }
@@ -134,6 +135,7 @@ private struct ServerSignInView: View {
     .onAppear {
       if let expected = target.expectedAccount { email = expected.email }
     }
+    .chapchooCanvas()
     .navigationTitle("Sign In")
     .toolbar { Button("Cancel", action: model.showServers) }
   }
@@ -200,6 +202,7 @@ private struct ServerListView: View {
         ServerEditor(model: model, initial: server, onSelect: onSelect)
       }
     }
+    .chapchooCanvas()
     .navigationTitle("Servers")
     .toolbar {
       Button("Add Server", systemImage: "plus") {
@@ -260,6 +263,7 @@ private struct ServerEditor: View {
       Button("Remove Server", role: .destructive) { removeServer = true }
     }
     .onAppear { name = server.name }
+    .chapchooCanvas()
     .navigationTitle("Manage Server")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { Button("Done") { dismiss() } }
@@ -278,16 +282,22 @@ private struct ClientWorkspaceView: View {
   let active: ActiveClient
   @State private var agentList: WorkspaceAgentRead
   @State private var selected: ClientAgent?
+  @State private var restoring: String?
+  @State private var compactColumn = NavigationSplitViewColumn.sidebar
   @State private var servers = false
+  @State private var creating = false
 
   init(model: ClientModel, active: ActiveClient) {
     self.model = model
     self.active = active
     _agentList = State(initialValue: WorkspaceAgentRead(active: active, session: model))
+    let saved = model.registry.selection?.conversationAgentID
+    _restoring = State(initialValue: saved)
+    if saved != nil { _compactColumn = State(initialValue: .detail) }
   }
 
   var body: some View {
-    NavigationSplitView {
+    NavigationSplitView(preferredCompactColumn: $compactColumn) {
       Group {
         switch agentList.state {
         case .failed(let failure):
@@ -296,7 +306,7 @@ private struct ClientWorkspaceView: View {
           } description: {
             Text(failure)
           } actions: {
-            Button("Try Again") { model.reconnect(active) }
+            Button("Try Again") { Task { await load() } }
           }
         case .loaded(let agents):
           if agents.isEmpty {
@@ -304,19 +314,27 @@ private struct ClientWorkspaceView: View {
           } else {
             List(agents, selection: $selected) { agent in
               NavigationLink(value: agent) {
-                Label(agent.name, systemImage: "person.crop.circle")
+                Label {
+                  Text(agent.name)
+                } icon: {
+                  AgentMascot(assetKey: agent.mascot, size: 32)
+                }
               }
             }
-            .refreshable { await agentList.refresh() }
+            .refreshable { await load() }
           }
         case .loading:
           ProgressView("Loading Agents…")
         }
       }
+      .chapchooCanvas()
       .navigationTitle("Agents")
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button("Servers", systemImage: "server.rack") { servers = true }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("New Agent", systemImage: "plus") { creating = true }
         }
         ToolbarItem(placement: .topBarTrailing) {
           Menu("Workspace", systemImage: "person.2") {
@@ -337,12 +355,24 @@ private struct ClientWorkspaceView: View {
       }
     } detail: {
       if let selected {
-        ContentUnavailableView {
-          Label(selected.name, systemImage: "person.crop.circle")
-        } description: {
-          Text("@\(selected.handle)")
+        AgentChatView(
+          active: active, agent: selected, session: model,
+          didRefreshAgent: { Task { await load() } }, leaveChat: closeChat
+        )
+        .id(selected.id)
+      } else if let restoring {
+        if case .failed(let message) = agentList.restoration {
+          ContentUnavailableView {
+            Label("Conversation unavailable", systemImage: "exclamationmark.circle")
+          } description: {
+            Text(message)
+          } actions: {
+            Button("Try Again") { Task { await restore(restoring) } }
+            Button("Agents", action: closeChat)
+          }
+        } else {
+          ProgressView("Opening conversation…")
         }
-        .navigationTitle(selected.name)
       } else {
         ContentUnavailableView("Select an Agent", systemImage: "person.crop.circle")
       }
@@ -353,9 +383,51 @@ private struct ClientWorkspaceView: View {
           .toolbar { Button("Done") { servers = false } }
       }
     }
-    .task { await agentList.refresh() }
+    .sheet(isPresented: $creating) {
+      CreateAgentView(active: active) { id in
+        Task { await load(selecting: id) }
+      }
+    }
+    .onChange(of: selected?.id) {
+      if let selected, restoring != selected.id { restoring = nil }
+      if selected != nil || restoring == nil {
+        model.rememberChat(selected?.id, in: active)
+      }
+    }
+    .task { await load() }
+    .task {
+      if let restoring { await restore(restoring) }
+    }
   }
 
+  private func load(selecting selectedID: String? = nil) async {
+    guard let results = await agentList.refresh() else { return }
+    if let id = selectedID ?? selected?.id, let agent = results.first(where: { $0.id == id }) {
+      selected = agent
+      if selectedID != nil { restoring = nil }
+    }
+  }
+
+  private func restore(_ id: String) async {
+    await agentList.restore(id)
+    guard !Task.isCancelled, restoring == id else { return }
+    switch agentList.restoration {
+    case .found(let agent):
+      selected = agent
+      restoring = nil
+    case .none:
+      closeChat()
+    case .opening, .failed:
+      break
+    }
+  }
+
+  private func closeChat() {
+    restoring = nil
+    selected = nil
+    compactColumn = .sidebar
+    model.rememberChat(nil, in: active)
+  }
 }
 
 private struct LocalNetworkSettingsLink: View {

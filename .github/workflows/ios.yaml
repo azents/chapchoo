@@ -7,7 +7,7 @@ on:
       - 'proto/chapchoo/**'
       - 'DESIGN.md'
       - 'typescript/packages/ui/assets/icons/01-retriever/icon-1024.png'
-      - 'typescript/packages/ui/assets/mascots/transparent/01-retriever.png'
+      - 'typescript/packages/ui/assets/mascots/transparent/*.png'
       - '.github/workflows/ios.yaml'
   push:
     branches: [main]
@@ -16,7 +16,7 @@ on:
       - 'proto/chapchoo/**'
       - 'DESIGN.md'
       - 'typescript/packages/ui/assets/icons/01-retriever/icon-1024.png'
-      - 'typescript/packages/ui/assets/mascots/transparent/01-retriever.png'
+      - 'typescript/packages/ui/assets/mascots/transparent/*.png'
       - '.github/workflows/ios.yaml'
   workflow_dispatch:
 
@@ -28,26 +28,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: Swift quality, simulator, and release
+  native-tests:
+    name: Swift quality and simulator tests
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify and package
+      - name: Verify Swift and the Release simulator app
         env:
           IOS_BUILD_DIR: ${{ runner.temp }}/chapchoo-ios
-        run: bash swift/scripts/ios.sh ci
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: chapchoo-ios-release-${{ github.sha }}
-          path: ${{ runner.temp }}/chapchoo-ios/ios-run.*/artifacts/*
-          if-no-files-found: error
-          retention-days: 14
+        run: |
+          bash swift/scripts/ios.sh quality
+          bash swift/scripts/ios.sh test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -57,5 +53,46 @@ jobs:
             ${{ runner.temp }}/chapchoo-ios/ios-run.*/simulator-runtimes.json
             ${{ runner.temp }}/chapchoo-ios/ios-run.*/*.xcresult/
             ${{ runner.temp }}/chapchoo-ios/ios-run.*/screenshots/
-          if-no-files-found: ignore
-          retention-days: 7
+          if-no-files-found: warn
+          retention-days: 14
+
+  release:
+    name: Package simulator and device builds
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and verify release packages
+        env:
+          IOS_BUILD_DIR: ${{ runner.temp }}/chapchoo-ios
+        run: bash swift/scripts/ios.sh build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chapchoo-ios-release-${{ github.sha }}
+          path: ${{ runner.temp }}/chapchoo-ios/ios-run.*/artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: chapchoo-ios-package-diagnostics-${{ github.sha }}
+          path: ${{ runner.temp }}/chapchoo-ios/ios-run.*/*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  verify:
+    name: Swift quality, simulator, and release
+    if: always()
+    needs: [native-tests, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    env:
+      TESTS: ${{ needs.native-tests.result }}
+      RELEASE: ${{ needs.release.result }}
+    steps:
+      - name: Require both simulator verification and release packages
+        run: test "$TESTS" = success && test "$RELEASE" = success
