@@ -133,7 +133,7 @@ PY
 verify_app() {
   local app="$1" platform="$2" executable
   test -d "$app"
-  test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = io.chapchoo.ios
+  test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.chapchoo.ios
   executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
   test "$(lipo -archs "$app/$executable")" = arm64
   xcrun vtool -show-build "$app/$executable" |

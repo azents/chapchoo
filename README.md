@@ -44,7 +44,9 @@ Keep fixed keys, first-admin proof and scoped Provider owner credentials out of
 tracked files, arguments, logs and chat. Preserve the original installation key
 with its data.
 The [development guides](DEVELOPMENT.md) cover tooling, component setup,
-desktop packaging and verification.
+desktop packaging and verification. The [native iOS guide](docs/development/ios.md)
+covers Xcode setup, Swift checks, simulator tests and release artifacts. iOS
+contributors and coding agents start with the [Swift workspace rules](swift/AGENTS.md).
 
 [The Helm chart](infra/charts/chapchoo/README.md) packages reusable explicit
 configuration, not private infrastructure. Source/synthetic acceptance and live

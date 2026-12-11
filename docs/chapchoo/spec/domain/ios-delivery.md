@@ -4,8 +4,9 @@ title: "iOS application and build evidence"
 
 # iOS application and build evidence
 
-The native SwiftUI application launches to a welcome screen. Its asset catalog
-uses the Chapchoo design tokens and shared artwork. The prototype has no account
+The native SwiftUI application has bundle identifier `com.chapchoo.ios` and
+launches to a welcome screen. Its asset catalog uses the Chapchoo design tokens
+and shared artwork. The prototype has no account
 or server connection, and supplies no Computer execution environment.
 
 The iOS workflow runs Swift format and lint checks, launches the Release app
