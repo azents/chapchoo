@@ -276,20 +276,20 @@ private struct ServerEditor: View {
 private struct ClientWorkspaceView: View {
   let model: ClientModel
   let active: ActiveClient
-  @State private var read: WorkspaceAgentRead
+  @State private var agentList: WorkspaceAgentRead
   @State private var selected: ClientAgent?
   @State private var servers = false
 
   init(model: ClientModel, active: ActiveClient) {
     self.model = model
     self.active = active
-    _read = State(initialValue: WorkspaceAgentRead(active: active, session: model))
+    _agentList = State(initialValue: WorkspaceAgentRead(active: active, session: model))
   }
 
   var body: some View {
     NavigationSplitView {
       Group {
-        switch read.state {
+        switch agentList.state {
         case .failed(let failure):
           ContentUnavailableView {
             Label("Agents unavailable", systemImage: "exclamationmark.circle")
@@ -307,7 +307,7 @@ private struct ClientWorkspaceView: View {
                 Label(agent.name, systemImage: "person.crop.circle")
               }
             }
-            .refreshable { await read.refresh() }
+            .refreshable { await agentList.refresh() }
           }
         case .loading:
           ProgressView("Loading Agents…")
@@ -353,7 +353,7 @@ private struct ClientWorkspaceView: View {
           .toolbar { Button("Done") { servers = false } }
       }
     }
-    .task { await read.refresh() }
+    .task { await agentList.refresh() }
   }
 
 }
