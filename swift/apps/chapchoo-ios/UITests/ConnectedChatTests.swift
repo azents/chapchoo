@@ -56,11 +56,48 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       return response
     }
     Self.unary(&router, Agents.List.descriptor, Chapchoo_Computers_AgentListRequest.self) { input in
+      try Self.validateComputerPage(input.page)
       guard input.teamID == "fixture-workspace" else {
         throw RPCError(code: .permissionDenied, message: "Wrong workspace")
       }
       var response = Chapchoo_Computers_AgentList()
       response.items = [Self.agentRecord]
+      return response
+    }
+    Self.unary(
+      &router, Chapchoo_Computers_ProviderCatalog.Method.List.descriptor,
+      Chapchoo_Computers_Page.self
+    ) { page in
+      try Self.validateComputerPage(page)
+      var provider = Chapchoo_Computers_ProviderChoice()
+      provider.id = "fixture-provider"
+      provider.name = "Fixture Cloud"
+      var response = Chapchoo_Computers_ProviderChoices()
+      response.items = [provider]
+      return response
+    }
+    Self.unary(&router, Agents.ListProfileImages.descriptor, Chapchoo_Computers_Page.self) { page in
+      try Self.validateComputerPage(page)
+      var profile = Chapchoo_Computers_AgentProfileImage()
+      profile.id = "fixture-profile"
+      profile.internalName = "Retriever"
+      profile.assetKey = "01-retriever"
+      var response = Chapchoo_Computers_AgentProfileImages()
+      response.items = [profile]
+      return response
+    }
+    Self.unary(
+      &router, Chapchoo_Authentication_Authentications.Method.List.descriptor,
+      Chapchoo_Authentication_ListRequest.self
+    ) { request in
+      guard case .personal = request.scope.owner else {
+        throw RPCError(code: .permissionDenied, message: "Wrong connection scope")
+      }
+      var model = Chapchoo_Authentication_Authentication()
+      model.id = "fixture-model"
+      model.name = "Fixture Connection"
+      var response = Chapchoo_Authentication_AuthenticationList()
+      response.items = [model]
       return response
     }
     Self.unary(&router, Agents.Get.descriptor, Chapchoo_Computers_AgentRequest.self) { input in
@@ -165,6 +202,12 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       metadata: ["chapchoo-domain-reason": "DOMAIN_REASON_INVALID_SESSION"])
   }
 
+  private static func validateComputerPage(_ page: Chapchoo_Computers_Page) throws {
+    guard page.limit <= 20 else {
+      throw RPCError(code: .invalidArgument, message: "Invalid Computer catalog page size")
+    }
+  }
+
   private static func authorize(_ metadata: Metadata) throws {
     guard metadata[stringValues: "authorization"].contains("Bearer ui-fixture-session") else {
       throw unauthenticated
@@ -214,6 +257,11 @@ final class ConnectedChatTests: XCTestCase {
       XCTFail("The verified workspace did not list the fixture Agent.")
       return
     }
+    app.buttons["New Agent"].tap()
+    XCTAssertTrue(app.buttons["Fixture Cloud"].waitForExistence(timeout: 15))
+    app.buttons["Continue"].tap()
+    XCTAssertTrue(app.buttons["Fixture Connection"].waitForExistence(timeout: 15))
+    app.buttons["Cancel"].tap()
     agent.tap()
     let body = app.staticTexts[ConnectedChatFixture.body]
     XCTAssertTrue(body.waitForExistence(timeout: 20))

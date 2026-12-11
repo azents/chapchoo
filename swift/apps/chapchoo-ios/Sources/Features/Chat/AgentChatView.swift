@@ -155,7 +155,8 @@ struct AgentChatView: View {
         ForEach(model.pending) { item in
           PendingInputRow(
             input: item, canRetry: model.canSend && !model.working,
-            retry: { model.retryPending(item) }, remove: { model.deletePending(item) }
+            canRemove: model.connected && !model.working, retry: { model.retryPending(item) },
+            remove: { model.deletePending(item) }
           )
         }
         ForEach(model.questions) { item in
@@ -239,12 +240,7 @@ struct AgentChatView: View {
           .labelStyle(.iconOnly)
           .tint(ChapchooTheme.accent)
           .font(.title2)
-          .disabled(
-            !model.canSend || model.working || model.unconfirmed != nil
-              || model.draftMatchesUnconfirmed
-              || (model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && model.uploads.isEmpty)
-          )
+          .disabled(!model.canSubmitDraft)
       }
     }
     .padding(12)
@@ -289,6 +285,7 @@ private struct MessageRow: View {
       }
       if !message.body.isEmpty {
         Text(renderedText)
+          .foregroundStyle(ChapchooTheme.ink)
           .textSelection(.enabled)
           .padding(message.fromUser ? 10 : 0)
           .background {
@@ -343,6 +340,7 @@ private struct AttachmentTile: View {
 private struct PendingInputRow: View {
   let input: PendingChatInput
   let canRetry: Bool
+  let canRemove: Bool
   let retry: () -> Void
   let remove: () -> Void
 
@@ -351,11 +349,11 @@ private struct PendingInputRow: View {
       if input.failed {
         Label("Delivery failed", systemImage: "exclamationmark.circle")
         Button("Retry", action: retry).disabled(!canRetry)
+        Spacer()
+        Button("Remove", role: .destructive, action: remove).disabled(!canRemove)
       } else {
         Label("Waiting to deliver", systemImage: "clock")
       }
-      Spacer()
-      Button("Remove", role: .destructive, action: remove)
     }
     .font(.footnote)
   }

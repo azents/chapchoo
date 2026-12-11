@@ -23,6 +23,7 @@ struct ChatReadState: Sendable {
   var conversationID: String?
   var messages: [ChatMessage] = []
   var draft = ""
+  var uploads: [ChatUpload] = []
   var firstVisibleID: String?
   var loaded = false
   var unconfirmed: PreparedInput?

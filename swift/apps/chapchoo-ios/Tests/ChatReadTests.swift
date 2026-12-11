@@ -122,3 +122,17 @@ func messageFrames(for body: String) -> [Chapchoo_Conversations_MessagePageFrame
   #expect(form.requestedSchema.properties["label"]?.type == .string)
   #expect(form.requestedSchema.properties["metadata"]?.type == .unsupported)
 }
+
+@Test func formBoundsCountUnicodeScalarsLikeTheServer() {
+  let composed = "e\u{301}"
+  #expect(formTextFits(composed, minimum: 2, maximum: 2))
+  #expect(!formTextFits(composed, minimum: nil, maximum: 1))
+  #expect(formTextFits("🇰🇷", minimum: 2, maximum: nil))
+}
+
+@Test func theComposerRequiresAValidMessageEvenWithAttachments() {
+  #expect(!PreparedInput.acceptsText(""))
+  #expect(!PreparedInput.acceptsText(" \n\t"))
+  #expect(!PreparedInput.acceptsText("draft\0"))
+  #expect(PreparedInput.acceptsText("  보낼 메시지  "))
+}

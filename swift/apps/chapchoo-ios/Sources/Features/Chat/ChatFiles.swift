@@ -25,6 +25,12 @@ struct ChatOriginal: Identifiable, Sendable {
 }
 
 extension ActiveClient {
+  private static var fileTransferDeadline: CallOptions {
+    var options = CallOptions.defaults
+    options.timeout = .seconds(120)
+    return options
+  }
+
   func uploadChatFile(
     _ url: URL, name: String, snapshot: ChatSnapshot, conversationID: String?,
     progress: @escaping @Sendable (Int) async -> Void
@@ -39,7 +45,7 @@ extension ActiveClient {
     return try await connection.call(credential) { rpc, headers in
       let api = Chapchoo_Conversations_ChatAttachmentUpload.Client(wrapping: rpc)
       let response: Chapchoo_Conversations_ChatUploadReceipt = try await api.upload(
-        metadata: headers, options: Self.transferDeadline
+        metadata: headers, options: Self.fileTransferDeadline
       ) { writer in
         var header = Chapchoo_Conversations_ChatUploadHeader()
         header.agentID = snapshot.record.agent.id
@@ -102,8 +108,9 @@ extension ActiveClient {
       request.messageID = message.id
       request.attachmentID = attachment.id
       let api = Chapchoo_Conversations_ChatAttachmentUpload.Client(wrapping: rpc)
-      return try await api.readOriginal(request, metadata: headers, options: Self.transferDeadline)
-      { response in
+      return try await api.readOriginal(
+        request, metadata: headers, options: Self.fileTransferDeadline
+      ) { response in
         let folder = URL.temporaryDirectory.appending(
           path: UUID().uuidString, directoryHint: .isDirectory)
         let component = URL(fileURLWithPath: attachment.name).lastPathComponent

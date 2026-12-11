@@ -200,7 +200,7 @@ struct ChatQuestionView: View {
     guard let scalar = scalars[name] else { return required ? .invalid : .absent }
     switch field.type {
     case .string:
-      guard scalar.count >= (field.minLength ?? 0), scalar.count <= (field.maxLength ?? Int.max)
+      guard formTextFits(scalar, minimum: field.minLength, maximum: field.maxLength)
       else { return .invalid }
       if let choices = field.choices ?? field.oneOf?.map(\.value), !choices.contains(scalar) {
         return scalar.isEmpty && !required ? .absent : .invalid
@@ -234,4 +234,9 @@ struct ChatQuestionView: View {
     problem = nil
     submit(value)
   }
+}
+
+func formTextFits(_ text: String, minimum: Int?, maximum: Int?) -> Bool {
+  let length = text.unicodeScalars.count
+  return length >= (minimum ?? 0) && length <= (maximum ?? Int.max)
 }

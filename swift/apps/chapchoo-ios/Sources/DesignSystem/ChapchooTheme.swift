@@ -19,6 +19,5 @@ extension View {
   func chapchooCanvas() -> some View {
     scrollContentBackground(.hidden)
       .background(ChapchooTheme.canvas.ignoresSafeArea())
-      .foregroundStyle(ChapchooTheme.ink)
   }
 }

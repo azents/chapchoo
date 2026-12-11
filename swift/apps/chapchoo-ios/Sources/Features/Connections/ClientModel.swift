@@ -35,7 +35,7 @@ struct ActiveClient: Sendable {
       let service = Chapchoo_Computers_Agents.Client(wrapping: rpc)
       var request = Chapchoo_Computers_AgentListRequest()
       request.teamID = workspaceID
-      request.page.limit = 50
+      request.page = agentCatalogPage(after: nil)
       var agents: [ClientAgent] = []
       var cursors = Set<String>()
       while true {

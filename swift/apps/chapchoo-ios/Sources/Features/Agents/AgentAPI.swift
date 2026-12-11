@@ -110,7 +110,7 @@ extension ActiveClient {
       let api = Chapchoo_Computers_ProviderCatalog.Client(wrapping: rpc)
       return try await collectClientPages { cursor in
         let page: Chapchoo_Computers_ProviderChoices = try await api.list(
-          clientPage(cursor), metadata: headers, options: VerifiedConnection.deadline)
+          agentCatalogPage(after: cursor), metadata: headers, options: VerifiedConnection.deadline)
         return (page.items, page.hasNextAfter ? page.nextAfter : nil)
       }
     }
@@ -123,7 +123,7 @@ extension ActiveClient {
       let api = Chapchoo_Computers_Agents.Client(wrapping: rpc)
       return try await collectClientPages { cursor in
         let page: Chapchoo_Computers_AgentProfileImages = try await api.listProfileImages(
-          clientPage(cursor), metadata: headers, options: VerifiedConnection.deadline)
+          agentCatalogPage(after: cursor), metadata: headers, options: VerifiedConnection.deadline)
         return (page.items, page.hasNextAfter ? page.nextAfter : nil)
       }
     }
@@ -338,9 +338,9 @@ extension ActiveClient {
   }
 }
 
-private func clientPage(_ cursor: String?) -> Chapchoo_Computers_Page {
+func agentCatalogPage(after cursor: String?) -> Chapchoo_Computers_Page {
   var query = Chapchoo_Computers_Page()
-  query.limit = 50
+  query.limit = 20
   if let cursor { query.after = cursor }
   return query
 }

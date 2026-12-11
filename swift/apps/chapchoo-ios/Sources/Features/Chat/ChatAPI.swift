@@ -142,6 +142,11 @@ struct PreparedInput: Sendable {
   let conversationID: String?
   let text: String
   let uploads: [String]
+
+  static func acceptsText(_ text: String) -> Bool {
+    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !text.utf8.contains(0) && text.utf8.count <= 16 * 1024 * 1024
+  }
 }
 
 extension ActiveClient {
@@ -181,7 +186,8 @@ extension ActiveClient {
         request.window = .after(after)
       }
       return try await Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
-        .readMessagePage(request, metadata: headers, options: Self.transferDeadline) { response in
+        .readMessagePage(request, metadata: headers, options: Self.messageReadDeadline) {
+          response in
           var reader = MessagePageReader()
           for try await frame in response.messages { try reader.read(frame) }
           return try reader.finish()
@@ -193,6 +199,7 @@ extension ActiveClient {
     -> Chapchoo_Conversations_InputAcceptance
   {
     guard snapshot.canSend else { throw ClientFailure.unavailable }
+    guard PreparedInput.acceptsText(draft.text) else { throw ClientFailure.invalidResponse }
     let bytes = Data(draft.text.utf8)
     guard let size = UInt32(exactly: bytes.count) else { throw ClientFailure.invalidResponse }
     return try await connection.call(credential) { rpc, headers in
@@ -293,6 +300,7 @@ extension ActiveClient {
   }
 
   func removeInput(_ input: PendingChatInput, snapshot: ChatSnapshot) async throws {
+    guard input.failed else { throw ClientFailure.unavailable }
     let scope = inputScope(snapshot)
     try await connection.call(credential) { rpc, headers in
       var request = Chapchoo_Conversations_OwnerDeleteInput()
@@ -320,7 +328,7 @@ extension ActiveClient {
     }
   }
 
-  static var transferDeadline: CallOptions {
+  private static var messageReadDeadline: CallOptions {
     var value = CallOptions.defaults
     value.timeout = .seconds(30)
     return value

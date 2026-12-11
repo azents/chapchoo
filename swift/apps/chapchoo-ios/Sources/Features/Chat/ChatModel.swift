@@ -19,7 +19,13 @@ final class ChatModel {
   private(set) var working = false
   private(set) var pending: [PendingChatInput] = []
   private(set) var questions: [LiveChatQuestion] = []
-  private(set) var uploads: [ChatUpload] = []
+  private(set) var uploads: [ChatUpload] {
+    get { state.uploads }
+    set {
+      state.uploads = newValue
+      retain()
+    }
+  }
   private(set) var uploadProgress: Int?
   private(set) var headlineError: String?
   private(set) var operationError: String?
@@ -40,6 +46,10 @@ final class ChatModel {
 
   var agent: ClientAgent { current?.record.agent ?? initialAgent }
   var canSend: Bool { !lostAccess && connected && current?.canSend == true }
+  var canSubmitDraft: Bool {
+    canSend && !working && unconfirmed == nil && !draftMatchesUnconfirmed
+      && PreparedInput.acceptsText(draft)
+  }
   var canUpload: Bool { !lostAccess && connected && current?.canUpload == true }
   var visibleMessages: [ChatMessage] { state.messages }
   var initialAnchor: String? { state.firstVisibleID }
@@ -230,9 +240,7 @@ final class ChatModel {
   }
 
   func send() {
-    guard let current, canSend, unconfirmed == nil, !working, !draftMatchesUnconfirmed,
-      !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploads.isEmpty
-    else { return }
+    guard let current, canSubmitDraft else { return }
     let captureID = current.capture.conversationID
     let conversationID = uploads.first?.conversationID ?? (captureID.isEmpty ? nil : captureID)
     guard uploads.allSatisfy({ $0.conversationID == conversationID }),
@@ -286,7 +294,7 @@ final class ChatModel {
   }
 
   func deletePending(_ item: PendingChatInput) {
-    guard let current else { return }
+    guard let current, connected, item.failed else { return }
     perform {
       try await self.active.removeInput(item, snapshot: current)
       await self.refreshStatus()
