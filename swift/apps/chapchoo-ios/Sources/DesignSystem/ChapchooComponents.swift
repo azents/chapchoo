@@ -97,6 +97,11 @@ extension View {
       .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
   }
 
+  func chapchooSheetBody() -> some View {
+    contentMargins(.all, ChapchooTheme.contentPadding, for: .scrollContent)
+      .chapchooCanvas()
+  }
+
   func chapchooSheet() -> some View {
     presentationBackground(ChapchooTheme.overlay)
   }

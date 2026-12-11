@@ -16,11 +16,18 @@ private final class WorkHistoryModel {
     case failed(String)
   }
 
+  enum PreviewState {
+    case loading
+    case ready(WorkRecordPresentation)
+    case failed
+  }
+
   let snapshot: ChatSnapshot
   private let active: ActiveClient
   private let pageSize: UInt32
   private(set) var records: [AgentWorkRecord] = []
   private(set) var state = LoadState.loading
+  private(set) var summaries: [AgentWorkRecord.ID: PreviewState] = [:]
   private(set) var details: [AgentWorkRecord.ID: DetailState] = [:]
   private(set) var hasOlder = true
   private var reading = false
@@ -50,6 +57,20 @@ private final class WorkHistoryModel {
       return
     } catch {
       if !Task.isCancelled { state = .failed(ClientModel.message(error)) }
+    }
+  }
+
+  func summarize(_ record: AgentWorkRecord) async {
+    if case .ready = summaries[record.id] { return }
+    summaries[record.id] = .loading
+    do {
+      let fields = try await active.workRecordFields(record, in: snapshot, preview: true)
+      try Task.checkCancellation()
+      summaries[record.id] = .ready(WorkRecordPresentation(record, fields: fields))
+    } catch is CancellationError {
+      return
+    } catch {
+      if !Task.isCancelled { summaries[record.id] = .failed }
     }
   }
 
@@ -117,6 +138,7 @@ struct ChatWorkView: View {
             .contentShape(.rect)
           }
           .buttonStyle(.plain)
+          .accessibilityIdentifier("work-agent-details")
           ComputerOverview(computer: snapshot.record.computer, busy: changingComputer) {
             computerAction = $0
           }
@@ -170,27 +192,15 @@ struct ChatWorkView: View {
                 .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
             case .ready:
               ForEach(preview.records.reversed()) { entry in
-                NavigationLink {
-                  WorkRecordDetails(history: preview, entry: entry)
-                } label: {
-                  HStack {
-                    Image(systemName: "chevron.right").font(.caption)
-                    Text(entry.title).font(.subheadline)
-                    Spacer()
-                  }
-                  .frame(minHeight: 38)
-                  .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
+                WorkRecordLink(history: preview, entry: entry)
               }
             }
           }
         }
-        .padding(ChapchooTheme.contentPadding)
         .frame(maxWidth: ChapchooMetrics.readingMeasure)
         .frame(maxWidth: .infinity)
       }
-      .chapchooCanvas()
+      .chapchooSheetBody()
       .navigationTitle("Work Status")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
@@ -269,36 +279,85 @@ private struct WorkHistoryView: View {
   }
 
   var body: some View {
-    List {
-      ForEach(history.records) { entry in
-        NavigationLink {
-          WorkRecordDetails(history: history, entry: entry)
-        } label: {
-          Label(entry.title, systemImage: "text.alignleft")
-            .font(.subheadline.weight(.medium))
-            .frame(minHeight: 36)
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 8) {
+        ForEach(history.records) { entry in
+          WorkRecordLink(history: history, entry: entry)
         }
-        .listRowBackground(ChapchooTheme.surfaceWarm)
-      }
-      switch history.state {
-      case .loading:
-        ProgressView("Loading conversation records…")
-      case .failed(let message):
-        ChapchooNotice(message: message)
-        Button("Try Again") { nextPage += 1 }
-      case .ready:
-        if history.records.isEmpty {
-          Text("No work recorded").foregroundStyle(ChapchooTheme.quiet)
-        } else if history.hasOlder {
-          Button("Load Earlier Records") { nextPage += 1 }
+        switch history.state {
+        case .loading:
+          ProgressView("Loading conversation records…")
+        case .failed(let message):
+          ChapchooNotice(message: message)
+          Button("Try Again") { nextPage += 1 }
+        case .ready:
+          if history.records.isEmpty {
+            Text("No work recorded").foregroundStyle(ChapchooTheme.quiet)
+          } else if history.hasOlder {
+            Button("Load Earlier Records") { nextPage += 1 }
+          }
         }
       }
+      .frame(maxWidth: ChapchooMetrics.readingMeasure)
+      .frame(maxWidth: .infinity)
     }
-    .listStyle(.plain)
-    .chapchooCanvas()
+    .chapchooSheetBody()
     .navigationTitle("Full History")
     .navigationBarTitleDisplayMode(.inline)
     .task(id: nextPage) { await history.load() }
+  }
+}
+
+private struct WorkRecordLink: View {
+  let history: WorkHistoryModel
+  let entry: AgentWorkRecord
+
+  var body: some View {
+    NavigationLink {
+      WorkRecordDetails(history: history, entry: entry)
+    } label: {
+      HStack(alignment: .top, spacing: 8) {
+        Image(systemName: "chevron.right")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(ChapchooTheme.quiet)
+          .accessibilityHidden(true)
+        switch history.summaries[entry.id] ?? .loading {
+        case .loading:
+          HStack {
+            Text(entry.title)
+            ProgressView().controlSize(.mini).accessibilityLabel("Loading preview")
+          }
+        case .failed:
+          Label("Preview unavailable", systemImage: "exclamationmark.circle")
+        case .ready(let summary):
+          Image(systemName: summary.symbol)
+            .frame(width: 20)
+            .foregroundStyle(ChapchooTheme.quiet)
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 4) {
+            if entry.metadata.kind != .user || summary.preview.isEmpty {
+              Text(summary.title).fontWeight(.semibold).lineLimit(1)
+            }
+            if !summary.preview.isEmpty {
+              Text(summary.preview).lineLimit(2)
+            }
+            if let status = summary.status {
+              Text(status)
+                .font(.caption)
+                .foregroundStyle(summary.failed ? ChapchooTheme.danger : ChapchooTheme.quiet)
+            }
+          }
+        }
+      }
+      .font(.subheadline)
+      .padding(12)
+      .frame(maxWidth: .infinity, minHeight: ChapchooMetrics.touchTarget, alignment: .leading)
+      .contentShape(.rect)
+      .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
+      .accessibilityElement(children: .combine)
+    }
+    .buttonStyle(.plain)
+    .task(id: entry.id) { await history.summarize(entry) }
   }
 }
 
@@ -324,11 +383,17 @@ private struct WorkRecordDetails: View {
         }
       }
     }
-    .listStyle(.plain)
+    .listStyle(.insetGrouped)
+    .listSectionSpacing(ChapchooTheme.contentPadding)
     .chapchooCanvas()
-    .navigationTitle(entry.title)
+    .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
     .task(id: readAttempt) { await history.read(entry) }
+  }
+
+  private var title: String {
+    if case .ready(let summary) = history.summaries[entry.id] { return summary.title }
+    return entry.title
   }
 
   private func fieldTitle(_ field: Chapchoo_Conversations_RecordField) -> LocalizedStringKey {

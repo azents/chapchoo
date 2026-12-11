@@ -103,7 +103,7 @@ struct AgentDetailsView: View {
             }
             .labelStyle(.iconOnly)
             .buttonStyle(ChapchooActionStyle(emphasis: .secondary, palette: palette))
-            .padding(4)
+            .padding(ChapchooTheme.contentPadding / 2)
           }
           if let connection = details.observed.modelConnectionName {
             LabeledContent("Model connection", value: connection)
@@ -124,13 +124,12 @@ struct AgentDetailsView: View {
               .disabled(details.busy)
             }
           }
-          .padding(16).chapchooCard(fill: ChapchooTheme.surface)
+          .padding(ChapchooTheme.contentPadding).chapchooCard(fill: ChapchooTheme.surface)
         }
-        .padding(ChapchooTheme.contentPadding)
         .frame(maxWidth: ChapchooMetrics.readingMeasure)
         .frame(maxWidth: .infinity)
       }
-      .chapchooCanvas()
+      .chapchooSheetBody()
       .navigationTitle("Agent Details")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
@@ -171,11 +170,10 @@ struct AgentDetailsView: View {
                   || details.draft.mascot.isEmpty
               )
             }
-            .padding(ChapchooTheme.contentPadding)
             .frame(maxWidth: 600)
             .frame(maxWidth: .infinity)
           }
-          .chapchooCanvas()
+          .chapchooSheetBody()
           .navigationTitle("Edit Profile")
           .navigationBarTitleDisplayMode(.inline)
           .toolbar { Button("Cancel") { editing = false }.disabled(details.busy) }
@@ -194,16 +192,20 @@ struct ComputerOverview: View {
   let busy: Bool
   let onAction: (Chapchoo_Computers_Action) -> Void
 
+  private var actions: [Chapchoo_Computers_ActionAvailability] {
+    computer.actions.filter {
+      [.start, .stop, .restart].contains($0.action) && (computer.kind != .local || $0.available)
+    }
+  }
+
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: 8) {
-        status
-        Spacer(minLength: 8)
-        actions
-      }
-      VStack(alignment: .leading, spacing: 8) {
-        status
-        actions
+    VStack(alignment: .leading, spacing: 8) {
+      status
+      if !actions.isEmpty {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) { buttons }
+          VStack(alignment: .leading, spacing: 8) { buttons }
+        }
       }
     }
   }
@@ -211,7 +213,9 @@ struct ComputerOverview: View {
   private var status: some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(computerStatus(computer)).font(.subheadline.weight(.semibold))
-      if computer.connector == .connected || computer.connector == .disconnected {
+      if computer.kind != .local,
+        computer.connector == .connected || computer.connector == .disconnected
+      {
         HStack(spacing: 6) {
           Circle().frame(width: 6, height: 6)
           Text(computer.connector == .connected ? "Connected" : "Disconnected")
@@ -221,26 +225,16 @@ struct ComputerOverview: View {
     }
   }
 
-  private var actions: some View {
-    HStack(spacing: 8) {
-      ForEach(
-        computer.actions.filter { [.start, .stop, .restart].contains($0.action) },
-        id: \.action.rawValue
-      ) { item in
-        Button {
-          onAction(item.action)
-        } label: {
-          if item.action == .restart {
-            Label(lifecycleTitle(item.action), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-          } else {
-            Label(lifecycleTitle(item.action), systemImage: actionSymbol(item.action))
-          }
-        }
-        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
-        .disabled(busy || !item.available)
+  private var buttons: some View {
+    ForEach(actions, id: \.action.rawValue) { item in
+      Button {
+        onAction(item.action)
+      } label: {
+        Label(lifecycleTitle(item.action), systemImage: actionSymbol(item.action))
       }
+      .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+      .disabled(busy || !item.available)
     }
-    .fixedSize()
   }
 
   private func actionSymbol(_ action: Chapchoo_Computers_Action) -> String {

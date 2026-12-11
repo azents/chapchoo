@@ -103,7 +103,6 @@ struct AgentChatView: View {
           .id(snapshot.capture.snapshotID)
         }
       }
-      .presentationDetents([.fraction(0.78)])
       .chapchooSheet()
     }
     .sheet(item: $question) { request in
@@ -114,6 +113,7 @@ struct AgentChatView: View {
       ) { answer in
         model.answer(answer, to: request) { question = nil }
       }
+      .chapchooSheet()
     }
     .sheet(item: $model.original) { file in ChatOriginalView(original: file) }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
@@ -213,9 +213,8 @@ struct AgentChatView: View {
           }
         }
         .buttonStyle(.plain)
-        .padding(ChapchooTheme.contentPadding)
       }
-      .chapchooCanvas()
+      .chapchooSheetBody()
       .navigationTitle("Agents")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Close") { navigation = false } }

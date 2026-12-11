@@ -30,8 +30,11 @@ On iPhone, the Agent cards, three-step creation flow, profile editor and Chat
 follow the mobile web presentation. Chat places the portrait above the
 Activity chip and keeps Agent navigation and available actions beside it.
 Current native work pulses the chip unless Reduce Motion is enabled. The
-Activity sheet shows Computer controls, execution settings, a work summary
-and five recent records. The original attachment viewer uses native image
+native Activity sheet uses the common content inset and shows Computer
+controls, execution settings, a work summary and up to five recent records.
+Recent records and Full History use the same row with a kind icon, a preview
+from the captured content or tool input, and any recorded status. Opening a row
+reads its complete fields. The original attachment viewer uses native image
 zoom or system preview.
 
 The [connected Client transcript contract](conversation-web.md#connected-desktop-chat)

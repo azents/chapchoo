@@ -13,6 +13,8 @@ private final class ActivityAvailability: Sendable {
 private struct ConnectedChatFixture: RegistrableRPCService {
   static let agent = "Fixture Agent"
   static let body = "The full message includes its final sentence."
+  static let historyMessage = "Fixture: check the workspace"
+  static let historyCommand = "pwd"
   static let email = "native-fixture@example.invalid"
   let availability: ActivityAvailability
 
@@ -118,7 +120,49 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       _ in
       var value = Chapchoo_Conversations_OwnerConversation()
       value.conversation.conversationID = "fixture-conversation"
+      value.conversation.snapshotID = "fixture-snapshot"
+      value.conversation.status = .ready
       return value
+    }
+    Self.unary(&router, Chat.Records.descriptor, Chapchoo_Conversations_OwnerRecordsRequest.self) {
+      request in
+      try Self.validateHistorySource(request.source)
+      var region = Chapchoo_Conversations_RecordRegion()
+      if !request.hasBefore {
+        region.records = [
+          Self.historyRecord(.tool, nativeID: "tool", ordinal: 2),
+          Self.historyRecord(.user, nativeID: "user", ordinal: 1),
+        ]
+      }
+      return region
+    }
+    Self.unary(&router, Chat.Fields.descriptor, Chapchoo_Conversations_OwnerFieldsRequest.self) {
+      request in
+      try Self.validateHistorySource(request.source)
+      var result = Chapchoo_Conversations_RecordFields()
+      result.fields = Self.historyFields(request.nativeID).map { field, bytes in
+        var metadata = Chapchoo_Conversations_FieldMetadata()
+        metadata.field = field
+        metadata.totalBytes = Int64(bytes.count)
+        metadata.updatedOrdinal = 2
+        return metadata
+      }
+      return result
+    }
+    Self.unary(&router, Chat.ReadField.descriptor, Chapchoo_Conversations_OwnerFieldRead.self) {
+      request in
+      try Self.validateHistorySource(request.record.source)
+      guard request.updatedOrdinal == 2,
+        let body = Self.historyFields(request.record.nativeID)
+          .first(where: { $0.0 == request.field })?.1,
+        request.offset <= body.count
+      else { throw RPCError(code: .invalidArgument, message: "Unknown history field") }
+      var chunk = Chapchoo_Conversations_FieldChunk()
+      chunk.offset = request.offset
+      chunk.totalBytes = Int64(body.count)
+      let start = Int(request.offset)
+      chunk.content = body.subdata(in: start..<min(start + Int(request.length), body.count))
+      return chunk
     }
     Self.unary(&router, Chat.Inputs.descriptor, Chapchoo_Conversations_OwnerInputsRequest.self) {
       _ in
@@ -211,6 +255,41 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       metadata: ["chapchoo-domain-reason": "DOMAIN_REASON_INVALID_SESSION"])
   }
 
+  private static func validateHistorySource(_ source: Chapchoo_Conversations_RecordSource) throws {
+    guard source.agentID == "fixture-agent", source.conversationID == "fixture-conversation",
+      source.snapshotID == "fixture-snapshot"
+    else { throw RPCError(code: .permissionDenied, message: "Wrong history scope") }
+  }
+
+  private static func historyRecord(
+    _ kind: Chapchoo_Conversations_RecordKind, nativeID: String, ordinal: Int64
+  ) -> Chapchoo_Conversations_RecordMetadata {
+    var entry = Chapchoo_Conversations_RecordMetadata()
+    entry.kind = kind
+    entry.nativeID = nativeID
+    entry.anchor.ordinal = ordinal
+    entry.updatedOrdinal = ordinal
+    return entry
+  }
+
+  private static func historyFields(
+    _ nativeID: String
+  ) -> [(Chapchoo_Conversations_RecordField, Data)] {
+    switch nativeID {
+    case "user":
+      return [(.content, Data("{\"type\":\"text\",\"text\":\"\(historyMessage)\"}\n".utf8))]
+    case "tool":
+      return [
+        (.kind, Data("\"execute\"\n".utf8)),
+        (.status, Data("\"completed\"\n".utf8)),
+        (.toolInput, Data("{\"command\":\"\(historyCommand)\"}\n".utf8)),
+        (.toolOutput, Data("{\"output\":\"/fixture/workspace\"}\n".utf8)),
+      ]
+    default:
+      return []
+    }
+  }
+
   private static func validateComputerPage(_ page: Chapchoo_Computers_Page) throws {
     guard page.limit <= 20 else {
       throw RPCError(code: .invalidArgument, message: "Invalid Computer catalog page size")
@@ -235,6 +314,16 @@ final class ConnectedChatTests: XCTestCase {
       let listener = try await server.listeningAddress
       let port = try XCTUnwrap(listener?.ipv4?.port)
       try await Self.exerciseChat(port: port, availability: availability)
+    }
+  }
+
+  @MainActor
+  private static func capture(_ name: String, in app: XCUIApplication) {
+    XCTContext.runActivity(named: name) { activity in
+      let screenshot = XCTAttachment(screenshot: app.screenshot())
+      screenshot.name = name
+      screenshot.lifetime = .keepAlways
+      activity.add(screenshot)
     }
   }
 
@@ -292,7 +381,32 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(status.waitForExistence(timeout: 10))
     status.tap()
     XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
-    app.buttons["Done"].tap()
+    Self.capture("Work Status", in: app)
+    app.buttons["Full History"].tap()
+    XCTAssertTrue(app.navigationBars["Full History"].waitForExistence(timeout: 10))
+    let toolRecord = app.buttons.containing(
+      NSPredicate(format: "label CONTAINS %@", ConnectedChatFixture.historyCommand)
+    ).firstMatch
+    XCTAssertTrue(toolRecord.waitForExistence(timeout: 10))
+    XCTAssertTrue(
+      app.buttons.containing(
+        NSPredicate(format: "label CONTAINS %@", ConnectedChatFixture.historyMessage)
+      ).firstMatch.waitForExistence(timeout: 10))
+    Self.capture("Full History", in: app)
+    toolRecord.tap()
+    XCTAssertTrue(app.staticTexts["Tool Output"].waitForExistence(timeout: 10))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.navigationBars["Full History"].waitForExistence(timeout: 10))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
+    let profile = app.buttons["work-agent-details"]
+    XCTAssertTrue(profile.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    profile.tap()
+    XCTAssertTrue(app.navigationBars["Agent Details"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Edit Profile"].isHittable)
+    Self.capture("Agent Details", in: app)
+    app.navigationBars["Agent Details"].buttons["Done"].tap()
+    app.navigationBars["Work Status"].buttons["Done"].tap()
     XCTAssertTrue(app.staticTexts["This Computer is offline."].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["Send"].isEnabled)
 

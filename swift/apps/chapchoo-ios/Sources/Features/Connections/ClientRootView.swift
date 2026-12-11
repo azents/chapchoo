@@ -279,17 +279,16 @@ private struct ServerListView: View {
           )
         }
       }
-      .padding(ChapchooTheme.contentPadding)
       .frame(maxWidth: 600)
       .frame(maxWidth: .infinity)
     }
+    .chapchooSheetBody()
     .sheet(item: $editing) { server in
       NavigationStack {
         ServerEditor(model: model, initial: server, onSelect: onSelect)
       }
       .chapchooSheet()
     }
-    .chapchooCanvas()
     .navigationTitle("Servers")
     .toolbar {
       Button("Add Server", systemImage: "plus") {

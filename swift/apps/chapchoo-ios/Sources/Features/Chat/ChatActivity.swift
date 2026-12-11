@@ -335,9 +335,9 @@ extension ActiveClient {
     }
   }
 
-  func workRecordFields(_ item: AgentWorkRecord, in snapshot: ChatSnapshot) async throws
-    -> [AgentWorkField]
-  {
+  func workRecordFields(
+    _ item: AgentWorkRecord, in snapshot: ChatSnapshot, preview: Bool = false
+  ) async throws -> [AgentWorkField] {
     try await connection.call(credential) { rpc, headers in
       let api = Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
       var record = Chapchoo_Conversations_OwnerFieldsRequest()
@@ -349,10 +349,16 @@ extension ActiveClient {
       guard Set(available.fields.map(\.field)).count == available.fields.count else {
         throw ClientFailure.invalidResponse
       }
+      let previewFields: Set<Chapchoo_Conversations_RecordField> = [
+        .title, .kind, .status, .content, .description_, .locations, .toolInput,
+      ]
       var fields: [AgentWorkField] = []
       for field in available.fields where field.totalBytes > 0 {
-        let bytes = try await readRecordField(record, metadata: field, api: api, headers: headers)
-        fields.append(AgentWorkField(kind: field.field, body: presentRecordField(bytes)))
+        if preview, !previewFields.contains(field.field) { continue }
+        let bytes = try await readRecordField(
+          record, metadata: field, api: api, headers: headers, limit: preview ? 32_768 : nil)
+        let content = presentRecordField(bytes, kind: field.field, preview: preview)
+        fields.append(AgentWorkField(kind: field.field, body: content))
       }
       return fields
     }
@@ -469,7 +475,8 @@ private func recordSource(_ snapshot: ChatSnapshot) -> Chapchoo_Conversations_Re
 private func readRecordField(
   _ record: Chapchoo_Conversations_OwnerFieldsRequest,
   metadata: Chapchoo_Conversations_FieldMetadata,
-  api: Chapchoo_Conversations_Conversations.Client<ServerTransport>, headers: Metadata
+  api: Chapchoo_Conversations_Conversations.Client<ServerTransport>, headers: Metadata,
+  limit: Int? = nil
 ) async throws -> Data {
   guard metadata.totalBytes >= 0, metadata.totalBytes <= UInt32.max else {
     throw ClientFailure.invalidResponse
@@ -478,16 +485,21 @@ private func readRecordField(
   request.record = record
   request.field = metadata.field
   request.updatedOrdinal = metadata.updatedOrdinal
-  request.length = 32_768
+  let extent = min(Int(metadata.totalBytes), limit ?? Int(metadata.totalBytes))
   var bytes = Data()
-  while bytes.count < metadata.totalBytes {
+  while bytes.count < extent {
     request.offset = UInt32(bytes.count)
+    request.length = UInt32(min(32_768, extent - bytes.count))
     let chunk: Chapchoo_Conversations_FieldChunk = try await api.readField(
       request, metadata: headers, options: VerifiedConnection.deadline)
     guard chunk.offset == bytes.count, chunk.totalBytes == metadata.totalBytes,
-      !chunk.content.isEmpty, bytes.count + chunk.content.count <= metadata.totalBytes
+      !chunk.content.isEmpty, bytes.count + chunk.content.count <= extent
     else { throw ClientFailure.invalidResponse }
     bytes.append(chunk.content)
+  }
+  if extent < metadata.totalBytes {
+    guard let lastLine = bytes.lastIndex(of: 10) else { return Data() }
+    bytes.removeSubrange((lastLine + 1)..<bytes.endIndex)
   }
   return bytes
 }
@@ -519,28 +531,40 @@ private func decodeQuestion(
 
 private struct RecordText: Decodable {
   let text: String?
-  let content: String?
   let title: String?
+  let path: String?
 }
 
-private func presentRecordField(_ bytes: Data) -> String {
+private func presentRecordField(
+  _ bytes: Data, kind: Chapchoo_Conversations_RecordField, preview: Bool
+) -> String {
   let decoder = JSONDecoder()
-  return bytes.split(separator: 10).compactMap { line in
-    let data = Data(line)
-    if let text = try? decoder.decode(String.self, from: data) { return text }
-    if let value = try? decoder.decode(RecordText.self, from: data),
-      let text = value.text ?? value.content ?? value.title
-    {
-      return text
-    }
-    return String(data: data, encoding: .utf8)
-  }.joined(separator: "\n")
+  let lines = bytes.split(separator: 10)
+  switch kind {
+  case .toolInput, .toolOutput, .locations:
+    return lines.last.map { String(decoding: $0, as: UTF8.self) } ?? ""
+  case .title, .status, .kind:
+    return lines.last.flatMap { try? decoder.decode(String.self, from: Data($0)) } ?? ""
+  case .content, .description_:
+    return lines.compactMap { line in
+      let data = Data(line)
+      if let text = try? decoder.decode(String.self, from: data) { return text }
+      if let value = try? decoder.decode(RecordText.self, from: data),
+        let text = value.text ?? value.title ?? value.path
+      {
+        return text
+      }
+      return preview ? nil : String(decoding: line, as: UTF8.self)
+    }.joined(separator: kind == .content ? "" : "\n")
+  default:
+    return lines.map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n")
+  }
 }
 
 private func recordTitle(_ kind: Chapchoo_Conversations_RecordKind) -> String {
   switch kind {
   case .user: String(localized: "You")
-  case .assistant: String(localized: "Agent")
+  case .assistant: String(localized: "Output")
   case .thought: String(localized: "Thinking")
   case .tool: String(localized: "Tool")
   case .plan: String(localized: "Plan")

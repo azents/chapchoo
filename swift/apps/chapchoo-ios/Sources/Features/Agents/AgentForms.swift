@@ -327,11 +327,10 @@ struct CreateAgentView: View {
             ProgressView("Loading environments…")
           }
         }
-        .padding(ChapchooTheme.contentPadding)
         .frame(maxWidth: 600)
         .frame(maxWidth: .infinity)
       }
-      .chapchooCanvas()
+      .chapchooSheetBody()
       .navigationTitle("New Agent")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -341,6 +340,7 @@ struct CreateAgentView: View {
       }
       .sheet(isPresented: $modelSheet, onDismiss: { Task { await flow.loadConnections() } }) {
         ModelConnectionForm(active: active)
+          .chapchooSheet()
       }
       .task { await flow.load() }
       .task(id: submissionRevision) {
@@ -711,6 +711,7 @@ private struct ModelConnectionForm: View {
           .disabled(registration.busy || (registration.useKey && registration.key.isEmpty))
         }
       }
+      .listSectionSpacing(ChapchooTheme.contentPadding)
       .chapchooCanvas()
       .navigationTitle("Connect Model")
       .toolbar { Button("Close") { Task { if await registration.cancel() { dismiss() } } } }
