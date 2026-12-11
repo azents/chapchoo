@@ -50,6 +50,7 @@ impl ServiceGroups {
         }
         if self.client {
             names.extend([
+                "chapchoo.accounts.ClientInstallation",
                 "chapchoo.accounts.AccountLifecycle",
                 "chapchoo.accounts.TeamManagement",
                 "chapchoo.accounts.InvitationManagement",
@@ -123,6 +124,7 @@ impl ServiceGroups {
                     routes.add_service(uploads.server());
                 }
                 routes
+                    .add_service(accounts.client_installation_server())
                     .add_service(accounts.account_lifecycle_server())
                     .add_service(accounts.teams_server())
                     .add_service(accounts.invitations_server());

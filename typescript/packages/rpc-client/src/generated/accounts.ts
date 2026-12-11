@@ -112,6 +112,11 @@ export enum DomainReason {
   UNRECOGNIZED = -1,
 }
 
+export interface InstallationFingerprint {
+  /** Exactly 16 opaque bytes. The same installation database preserves this value. */
+  fingerprint: Buffer;
+}
+
 export interface AttachmentPolicy {
   fileBytes: bigint;
   messageBytes: bigint;
@@ -441,6 +446,61 @@ export interface IssuedGrant {
   proof: string;
   url: string;
 }
+
+function createBaseInstallationFingerprint(): InstallationFingerprint {
+  return { fingerprint: Buffer.alloc(0) };
+}
+
+export const InstallationFingerprint: MessageFns<InstallationFingerprint> = {
+  encode(message: InstallationFingerprint, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.fingerprint.length !== 0) {
+      writer.uint32(10).bytes(message.fingerprint);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InstallationFingerprint {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInstallationFingerprint();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.fingerprint = Buffer.from(reader.bytes());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InstallationFingerprint>, I>>(base?: I): InstallationFingerprint {
+    return InstallationFingerprint.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InstallationFingerprint>, I>>(object: I): InstallationFingerprint {
+    const message = createBaseInstallationFingerprint();
+    message.fingerprint = object.fingerprint ?? Buffer.alloc(0);
+    return message;
+  },
+};
 
 function createBaseAttachmentPolicy(): AttachmentPolicy {
   return { fileBytes: 0n, messageBytes: 0n, count: 0n };
@@ -4677,6 +4737,52 @@ export const PersonalPreferencesClient = makeGenericClientConstructor(
 ) as unknown as {
   new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): PersonalPreferencesClient;
   service: typeof PersonalPreferencesService;
+  serviceName: string;
+};
+
+/** Public installation identifier advertised by Client deployments. */
+export type ClientInstallationService = typeof ClientInstallationService;
+export const ClientInstallationService = {
+  getFingerprint: {
+    path: "/chapchoo.accounts.ClientInstallation/GetFingerprint" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Empty => Empty.decode(value),
+    responseSerialize: (value: InstallationFingerprint): Buffer =>
+      Buffer.from(InstallationFingerprint.encode(value).finish()),
+    responseDeserialize: (value: Buffer): InstallationFingerprint => InstallationFingerprint.decode(value),
+  },
+} as const;
+
+export interface ClientInstallationServer extends UntypedServiceImplementation {
+  getFingerprint: handleUnaryCall<Empty, InstallationFingerprint>;
+}
+
+export interface ClientInstallationClient extends Client {
+  getFingerprint(
+    request: Empty,
+    callback: (error: ServiceError | null, response: InstallationFingerprint) => void,
+  ): ClientUnaryCall;
+  getFingerprint(
+    request: Empty,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: InstallationFingerprint) => void,
+  ): ClientUnaryCall;
+  getFingerprint(
+    request: Empty,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: InstallationFingerprint) => void,
+  ): ClientUnaryCall;
+}
+
+export const ClientInstallationClient = makeGenericClientConstructor(
+  ClientInstallationService,
+  "chapchoo.accounts.ClientInstallation",
+) as unknown as {
+  new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): ClientInstallationClient;
+  service: typeof ClientInstallationService;
   serviceName: string;
 };
 

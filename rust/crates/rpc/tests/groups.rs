@@ -5,8 +5,9 @@ use chapchoo_crypto::{CredentialCipher, PasswordCost, RootKey};
 use chapchoo_persistence::{Store, prepare_sqlite};
 use chapchoo_protocol::{
     accounts::{
-        authentication_client::AuthenticationClient, installation_client::InstallationClient,
-        team_management_client::TeamManagementClient,
+        authentication_client::AuthenticationClient,
+        client_installation_client::ClientInstallationClient,
+        installation_client::InstallationClient, team_management_client::TeamManagementClient,
     },
     control::{
         ProviderConnectionCheck, ProviderInvocation, peer_relay_client::PeerRelayClient,
@@ -47,6 +48,7 @@ fn selectable_group_unions_deduplicate_shared_services_and_exclude_peers() -> Re
     )?;
     tokio::runtime::Runtime::new()?.block_on(support::scope(async |fixture| {
         let store = Store::connect_sqlite(path, cipher).await?;
+        let expected_fingerprint = store.installation_fingerprint().await?;
         let account = AccountServices::new(Arc::new(AccountsService::new(
             store.clone(),
             PasswordWork::new(1, PasswordCost::new(10)?)?,
@@ -127,6 +129,17 @@ fn selectable_group_unions_deduplicate_shared_services_and_exclude_peers() -> Re
                 shared.is_ok(),
                 groups.contains(ServiceGroup::Client) || groups.contains(ServiceGroup::Admin)
             );
+            let fingerprint = ClientInstallationClient::new(channel.clone())
+                .get_fingerprint(())
+                .await;
+            if groups.contains(ServiceGroup::Client) {
+                assert_eq!(fingerprint?.into_inner().fingerprint, expected_fingerprint);
+            } else {
+                assert_eq!(
+                    fingerprint.err().ok_or("Fingerprint RPC outside Client")?.code(),
+                    Code::Unimplemented
+                );
+            }
             let admin = InstallationClient::new(channel.clone())
                 .setup_status(())
                 .await;

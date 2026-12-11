@@ -72,6 +72,16 @@ authentication, connection, capture and server tools without credentials.
 The account session stays on Client. A working Control publication enables
 This Mac in creation. PeerRelay stays on the private peer listener.
 
+### Client installation identity
+
+Database preparation creates a random 16-byte public fingerprint in SQLite
+and PostgreSQL. Readiness requires the stored value. Processes serving the
+same database return the same fingerprint through the anonymous
+`chapchoo.accounts.ClientInstallation/GetFingerprint` RPC in the Client
+service group. A database restore that retains installation metadata also
+retains the fingerprint. Client authentication and RPC authorization remain
+independent of this identifier.
+
 ### Computer component deployment
 
 The peer ingress NetworkPolicy permits only this release's backend server

@@ -80,7 +80,12 @@ async fn standalone_reopens_the_same_private_installation() -> Result<(), TestEr
     let auth_count = diesel::sql_query("SELECT count(*) AS total FROM auth_sessions")
         .get_result::<Count>(&mut database)?;
     assert_eq!(auth_count.total, 0);
-    for expected in ["00000000000051", "00000000000050", "00000000000049"] {
+    for expected in [
+        "00000000000052",
+        "00000000000051",
+        "00000000000050",
+        "00000000000049",
+    ] {
         assert_eq!(
             database
                 .revert_last_migration(SQLITE_MIGRATIONS)?
@@ -330,7 +335,12 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
         "UPDATE local_agent_executions
          SET boot_identity='previous-boot-fixture', boot_signature=zeroblob(32)",
     )?;
-    for expected in ["00000000000051", "00000000000050", "00000000000049"] {
+    for expected in [
+        "00000000000052",
+        "00000000000051",
+        "00000000000050",
+        "00000000000049",
+    ] {
         assert_eq!(
             database
                 .revert_last_migration(SQLITE_MIGRATIONS)?

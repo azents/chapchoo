@@ -354,6 +354,10 @@ impl AccountsService {
         Ok(self.store.logout_session(actor, now).await?)
     }
 
+    pub async fn installation_fingerprint(&self) -> Result<[u8; 16], ServiceError> {
+        Ok(self.store.installation_fingerprint().await?)
+    }
+
     pub async fn display_defaults(&self) -> Result<DisplaySettings, ServiceError> {
         Ok(self.store.display_defaults().await?)
     }

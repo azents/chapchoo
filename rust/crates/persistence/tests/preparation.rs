@@ -3,13 +3,13 @@ mod support;
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use chapchoo_crypto::{CredentialCipher, RootKey};
 use chapchoo_persistence::{
-    PreparationError, SQLITE_MIGRATIONS, postgres_ready, prepare_postgres, prepare_sqlite,
+    PreparationError, SQLITE_MIGRATIONS, Store, postgres_ready, prepare_postgres, prepare_sqlite,
     sqlite_ready,
 };
 use diesel::{Connection, connection::SimpleConnection};
 use diesel_async::{AsyncPgConnection, async_connection_wrapper::AsyncConnectionWrapper};
 use diesel_migrations::MigrationHarness;
-use std::{error::Error, fs::OpenOptions};
+use std::{error::Error, fs::OpenOptions, sync::Arc};
 
 fn cipher(byte: u8) -> Result<CredentialCipher, Box<dyn Error + Send + Sync>> {
     Ok(CredentialCipher::new(RootKey::parse(
@@ -21,7 +21,7 @@ fn cipher(byte: u8) -> Result<CredentialCipher, Box<dyn Error + Send + Sync>> {
 fn sqlite_preparation_and_read_only_admission() -> Result<(), Box<dyn Error + Send + Sync>> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("database?#%.sqlite");
-    let original = cipher(1)?;
+    let original = Arc::new(cipher(1)?);
     let wrong = cipher(2)?;
     assert!(matches!(
         sqlite_ready(&path, &original),
@@ -34,11 +34,31 @@ fn sqlite_preparation_and_read_only_admission() -> Result<(), Box<dyn Error + Se
         chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
     )?;
     sqlite_ready(&path, &original)?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    let load_fingerprint = |path: &std::path::Path| {
+        runtime.block_on(async {
+            Store::connect_sqlite(path.to_path_buf(), original.clone())
+                .await?
+                .installation_fingerprint()
+                .await
+        })
+    };
+    let fingerprint = load_fingerprint(&path)?;
     prepare_sqlite(
         &path,
         &original,
         chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
     )?;
+    assert_eq!(load_fingerprint(&path)?, fingerprint);
+    let separate = directory.path().join("separate.sqlite");
+    prepare_sqlite(
+        &separate,
+        &original,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
+    assert_ne!(load_fingerprint(&separate)?, fingerprint);
+    std::fs::copy(&path, &separate)?;
+    assert_eq!(load_fingerprint(&separate)?, fingerprint);
     let before = std::fs::read(&path)?;
     assert!(matches!(
         sqlite_ready(&path, &wrong),
@@ -214,7 +234,7 @@ fn postgres_preparation_requires_real_disposable_database()
 }
 
 fn postgres_preparation_in_schema(url: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
-    let original = cipher(1)?;
+    let original = Arc::new(cipher(1)?);
     let wrong = cipher(2)?;
     assert!(matches!(
         postgres_ready(url, &original),
@@ -226,11 +246,22 @@ fn postgres_preparation_in_schema(url: &str) -> Result<(), Box<dyn Error + Send 
         chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
     )?;
     postgres_ready(url, &original)?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    let load_fingerprint = || {
+        runtime.block_on(async {
+            Store::connect_postgres(url.to_owned(), original.clone())
+                .await?
+                .installation_fingerprint()
+                .await
+        })
+    };
+    let fingerprint = load_fingerprint()?;
     prepare_postgres(
         url,
         &original,
         chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
     )?;
+    assert_eq!(load_fingerprint()?, fingerprint);
     assert!(matches!(
         prepare_postgres(
             url,
@@ -267,6 +298,19 @@ fn postgres_preparation_in_schema(url: &str) -> Result<(), Box<dyn Error + Send 
             .batch_execute("UPDATE memberships SET role='OWNER'")
             .is_err()
     );
+    connection.batch_execute("DELETE FROM installation_identity")?;
+    assert!(matches!(
+        postgres_ready(url, &original),
+        Err(PreparationError::InvalidFingerprint)
+    ));
+    assert!(matches!(
+        prepare_postgres(
+            url,
+            &original,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US")
+        ),
+        Err(PreparationError::InvalidFingerprint)
+    ));
     connection.batch_execute("DELETE FROM installation_key_binding")?;
     assert!(matches!(
         prepare_postgres(

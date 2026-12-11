@@ -1,7 +1,8 @@
+use crate::installation_identity::{FingerprintRow, SELECT_FINGERPRINT};
 use chapchoo_crypto::{CredentialCipher, CryptoError, InstallationKeyCheck};
 use chapchoo_domain::{DisplaySettings, InvalidDisplaySettings};
 use diesel::{
-    Connection, RunQueryDsl,
+    Connection, OptionalExtension, RunQueryDsl,
     connection::SimpleConnection,
     sql_types::{BigInt, Binary, Text},
 };
@@ -11,7 +12,7 @@ use std::{error::Error, path::Path};
 
 pub const SQLITE_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/sqlite");
 pub const POSTGRES_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgres");
-pub(crate) const VERSIONS: [&str; 51] = [
+pub(crate) const VERSIONS: [&str; 52] = [
     "00000000000001",
     "00000000000002",
     "00000000000003",
@@ -63,6 +64,7 @@ pub(crate) const VERSIONS: [&str; 51] = [
     "00000000000049",
     "00000000000050",
     "00000000000051",
+    "00000000000052",
 ];
 const PG_LOCK: i64 = 1_960_261_029;
 #[cfg(test)]
@@ -165,6 +167,8 @@ pub enum PreparationError {
     Unprepared,
     #[error("Installation key binding is missing or malformed")]
     MissingBinding,
+    #[error("Installation fingerprint is missing or malformed")]
+    InvalidFingerprint,
     #[error("Preparation environment has no valid IANA time zone")]
     InvalidEnvironment,
 }
@@ -210,6 +214,17 @@ macro_rules! prepare_migrations {
             diesel::sql_query("SELECT version FROM __diesel_schema_migrations ORDER BY version")
                 .load($connection)?,
         )?;
+    }};
+}
+
+macro_rules! verify_installation_fingerprint {
+    ($connection:expr) => {{
+        let row = diesel::sql_query(SELECT_FINGERPRINT)
+            .get_result::<FingerprintRow>($connection)
+            .optional()?
+            .ok_or(PreparationError::InvalidFingerprint)?;
+        row.value()
+            .map_err(|_| PreparationError::InvalidFingerprint)?;
     }};
 }
 
@@ -382,6 +397,7 @@ pub fn prepare_sqlite(
         crate::profile_catalogue::seed_catalogue!(connection, false);
         crate::profile_catalogue::verify_profiles!(connection, false);
         verify_display!(connection);
+        verify_installation_fingerprint!(connection);
         sqlite_binding(connection, cipher)?;
         Ok(())
     })?;
@@ -471,6 +487,7 @@ pub fn sqlite_ready(path: &Path, cipher: &CredentialCipher) -> Result<(), Prepar
             .load(&mut connection)?,
     )?;
     verify_display!(&mut connection);
+    verify_installation_fingerprint!(&mut connection);
     crate::profile_catalogue::verify_profiles!(&mut connection, false);
     Ok(())
 }
@@ -545,6 +562,7 @@ pub fn prepare_postgres(
         crate::profile_catalogue::seed_catalogue!(connection, true);
         crate::profile_catalogue::verify_profiles!(connection, true);
         verify_display!(connection);
+        verify_installation_fingerprint!(connection);
         pg_binding(connection, cipher)?;
         Ok(())
     })?;
@@ -567,6 +585,7 @@ pub fn postgres_ready(url: &str, cipher: &CredentialCipher) -> Result<(), Prepar
             .load(&mut connection)?,
     )?;
     verify_display!(&mut connection);
+    verify_installation_fingerprint!(&mut connection);
     crate::profile_catalogue::verify_profiles!(&mut connection, true);
     connection.batch_execute("COMMIT")?;
     Ok(())
