@@ -2,30 +2,47 @@ import SwiftUI
 import UIKit
 
 struct ClientRootView: View {
+  private struct SignInIdentity: Hashable {
+    let destination: VerifiedServer
+    let expectedAccountID: String?
+  }
+
+  private struct ConnectionReturn {
+    let scope: SessionScope?
+    var successPage: WorkspaceDrawerPage?
+  }
+
   @State private var model = ClientModel()
+  @State private var drawer: WorkspaceDrawerPage?
+  @State private var connectionReturn: ConnectionReturn?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Group {
       switch model.screen {
       case .workspace(let active):
-        ClientWorkspaceView(model: model, active: active)
-          .id(WorkspaceIdentity(scope: active.scope, workspaceID: active.workspace.id))
+        ClientWorkspaceView(model: model, active: active, drawer: $drawer) { action in
+          changeConnection(action, from: active)
+        }
+        .id(WorkspaceIdentity(scope: active.scope, workspaceID: active.workspace.id))
       case .launching, .addServer, .serverList, .loading, .signIn, .unavailable, .changed:
         NavigationStack {
           switch model.screen {
           case .launching:
             ProgressView().accessibilityLabel("Restoring connection")
           case .addServer:
-            AddServerView(model: model)
+            AddServerView(model: model, cancel: backToConnections)
           case .serverList:
             ServerListView(model: model, selected: nil)
           case .signIn(let target):
-            ServerSignInView(model: model, target: target)
-              .id(target.destination)
+            ServerSignInView(model: model, target: target, cancel: backToConnections)
+              .id(
+                SignInIdentity(
+                  destination: target.destination, expectedAccountID: target.expectedAccount?.id))
           case .loading(let name):
             ProgressView("Connecting to \(name)…")
               .navigationTitle("Chapchoo")
-              .toolbar { Button("Servers", action: model.showServers) }
+              .toolbar { Button("Servers", action: backToConnections) }
           case .unavailable(let attempt, let message):
             ContentUnavailableView {
               Label("Connection unavailable", systemImage: "wifi.exclamationmark")
@@ -36,18 +53,105 @@ struct ClientRootView: View {
                 Button("Try Again") { model.connect(attempt) }
                 if attempt.server.id.scheme == "http" { LocalNetworkSettingsLink() }
               }
-              Button("Servers", action: model.showServers)
+              Button("Servers", action: backToConnections)
             }
           case .changed(let server):
-            ServerChangedView(model: model, server: server)
+            ServerChangedView(model: model, server: server, showServers: backToConnections)
           case .workspace:
             EmptyView()
           }
         }
       }
     }
+    .accessibilityHidden(connectionInProgress != nil)
+    .allowsHitTesting(connectionInProgress == nil)
+    .overlay {
+      if let connecting = connectionInProgress {
+        ClientDrawerFrame(close: closeConnectingDrawer) {
+          VStack(alignment: .leading, spacing: ChapchooTheme.contentSpacing) {
+            HStack {
+              Text("Connections").font(.headline)
+              Spacer()
+              Button("Close Navigation", systemImage: "xmark", action: closeConnectingDrawer)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+                .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
+                .keyboardShortcut(.cancelAction)
+            }
+            ProgressView("Connecting to \(connecting)…")
+          }
+          .padding(ChapchooTheme.contentPadding)
+        }
+      }
+    }
+    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: drawer != nil)
+    .onChange(of: drawerAvailable) {
+      if !drawerAvailable { drawer = nil }
+    }
+    .onChange(of: activeScope) {
+      if activeScope != nil, let connectionReturn {
+        drawer = connectionReturn.successPage
+        self.connectionReturn = nil
+      }
+    }
     .task { model.start() }
     .tint(ChapchooTheme.accentText)
+  }
+
+  private var activeScope: SessionScope? {
+    if case .workspace(let active) = model.screen { return active.scope }
+    return nil
+  }
+
+  private var drawerAvailable: Bool {
+    switch model.screen {
+    case .workspace, .loading: true
+    default: false
+    }
+  }
+
+  private var connectionInProgress: String? {
+    if drawer != nil, case .loading(let name) = model.screen { return name }
+    return nil
+  }
+
+  private func changeConnection(_ action: WorkspaceConnectionAction, from active: ActiveClient) {
+    guard model.isCurrent(active) else { return }
+    connectionReturn = ConnectionReturn(scope: active.scope)
+    switch action {
+    case .select(let server, let account):
+      drawer = .navigation
+      connectionReturn?.successPage = .navigation
+      model.select(server, account: account)
+    case .addAccount(let server):
+      drawer = nil
+      model.select(server, addAccount: true)
+    case .addServer:
+      drawer = nil
+      model.showAddServer()
+    }
+  }
+
+  private func closeConnectingDrawer() {
+    drawer = nil
+    connectionReturn?.successPage = nil
+  }
+
+  private func backToConnections() {
+    let previous = connectionReturn?.scope
+    connectionReturn = nil
+    guard let previous,
+      let server = model.registry.servers.first(where: { $0.destination == previous.destination }),
+      let account = server.accounts.first(where: { $0.id == previous.accountID })
+    else {
+      drawer = nil
+      model.showServers()
+      return
+    }
+    connectionReturn = ConnectionReturn(scope: nil, successPage: .connections)
+    drawer = .connections
+    model.select(server, account: account)
   }
 }
 
@@ -80,6 +184,7 @@ private struct ClientAuthPanel<Content: View>: View {
 
 private struct AddServerView: View {
   let model: ClientModel
+  let cancel: () -> Void
   @State private var address = ""
   @FocusState private var addressFocused: Bool
 
@@ -111,7 +216,7 @@ private struct AddServerView: View {
         }
         HStack {
           if !model.registry.servers.isEmpty {
-            Button("Cancel", action: model.showServers)
+            Button("Cancel", action: cancel)
               .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           }
           Spacer()
@@ -145,9 +250,16 @@ private struct ServerSignInView: View {
 
   let model: ClientModel
   let target: ClientModel.SignIn
+  let cancel: () -> Void
   @State private var email = ""
   @State private var password = ""
   @FocusState private var focusedField: Field?
+
+  private var signInEmail: String { target.expectedAccount?.email ?? email }
+
+  private var emailField: Binding<String> {
+    target.expectedAccount.map { .constant($0.email) } ?? $email
+  }
 
   var body: some View {
     ClientAuthPanel(title: "Sign In") {
@@ -156,7 +268,7 @@ private struct ServerSignInView: View {
           .foregroundStyle(ChapchooTheme.quiet)
         VStack(alignment: .leading, spacing: 6) {
           Text("Email").font(.subheadline.weight(.semibold))
-          TextField("Email", text: $email)
+          TextField("Email", text: emailField)
             .textContentType(.username)
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
@@ -185,40 +297,36 @@ private struct ServerSignInView: View {
         }
         if let notice = model.notice { ChapchooNotice(message: notice) }
         HStack {
-          Button("Cancel", action: model.showServers)
+          Button("Cancel", action: cancel)
             .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           Spacer()
           Button(action: signIn) {
             if model.isWorking { ProgressView() } else { Text("Sign In") }
           }
           .buttonStyle(ChapchooActionStyle())
-          .disabled(model.isWorking || email.isEmpty || password.isEmpty)
+          .disabled(model.isWorking || signInEmail.isEmpty || password.isEmpty)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .onAppear {
-      if let expected = target.expectedAccount {
-        email = expected.email
-        focusedField = .password
-      } else {
-        focusedField = .email
-      }
+      focusedField = target.expectedAccount == nil ? .email : .password
     }
   }
 
   private func signIn() {
-    guard !email.isEmpty, !password.isEmpty, !model.isWorking else { return }
+    guard !signInEmail.isEmpty, !password.isEmpty, !model.isWorking else { return }
     focusedField = nil
     let submitted = password
     password = ""
-    model.signIn(target, email: email, password: submitted)
+    model.signIn(target, email: signInEmail, password: submitted)
   }
 }
 
 private struct ServerChangedView: View {
   let model: ClientModel
   let server: SavedServer
+  let showServers: () -> Void
   @State private var confirm = false
 
   var body: some View {
@@ -229,7 +337,7 @@ private struct ServerChangedView: View {
     } actions: {
       if let notice = model.notice { Text(notice).foregroundStyle(.secondary) }
       Button("Replace Connection") { confirm = true }.disabled(model.isWorking)
-      Button("Servers", action: model.showServers)
+      Button("Servers", action: showServers)
     }
     .confirmationDialog("Replace this connection?", isPresented: $confirm) {
       Button("Replace and Sign In", role: .destructive) { model.replace(server) }
@@ -370,6 +478,8 @@ private struct ServerEditor: View {
 private struct ClientWorkspaceView: View {
   let model: ClientModel
   let active: ActiveClient
+  @Binding var drawer: WorkspaceDrawerPage?
+  let changeConnection: (WorkspaceConnectionAction) -> Void
   @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var agentList: WorkspaceAgentRead
   @State private var selected: ClientAgent?
@@ -378,9 +488,14 @@ private struct ClientWorkspaceView: View {
   @State private var servers = false
   @State private var creating = false
 
-  init(model: ClientModel, active: ActiveClient) {
+  init(
+    model: ClientModel, active: ActiveClient, drawer: Binding<WorkspaceDrawerPage?>,
+    changeConnection: @escaping (WorkspaceConnectionAction) -> Void
+  ) {
     self.model = model
     self.active = active
+    _drawer = drawer
+    self.changeConnection = changeConnection
     _agentList = State(initialValue: WorkspaceAgentRead(active: active, session: model))
     let saved = model.registry.selection?.conversationAgentID
     _restoring = State(initialValue: saved)
@@ -390,10 +505,30 @@ private struct ClientWorkspaceView: View {
   var body: some View {
     HStack(spacing: 0) {
       if sizeClass == .regular {
-        serverSwitcher(vertical: true)
+        serverSwitcher
           .frame(width: ChapchooMetrics.touchTarget + 8)
       }
       workspace
+    }
+    .accessibilityHidden(showsDrawer)
+    .allowsHitTesting(!showsDrawer)
+    .overlay {
+      if showsDrawer {
+        WorkspaceNavigationDrawer(
+          page: $drawer, scope: active.scope, account: active.account,
+          servers: model.registry.servers, state: agentList.state,
+          currentAgentID: selected?.id ?? restoring,
+          showHome: closeChat, openAgent: openAgent, connectionAction: changeConnection,
+          manageServers: {
+            drawer = nil
+            servers = true
+          },
+          reloadAgents: { Task { await load() } }
+        )
+      }
+    }
+    .onChange(of: sizeClass) {
+      if sizeClass == .regular { drawer = nil }
     }
     .sheet(isPresented: $servers) {
       NavigationStack {
@@ -447,10 +582,7 @@ private struct ClientWorkspaceView: View {
                   spacing: 16
                 ) {
                   ForEach(agents) { agent in
-                    AgentListCard(agent: agent) {
-                      selected = agent
-                      compactColumn = .detail
-                    }
+                    AgentListCard(agent: agent) { openAgent(agent) }
                   }
                 }
                 Divider().padding(.top, 12)
@@ -466,14 +598,16 @@ private struct ClientWorkspaceView: View {
         }
       }
       .chapchooCanvas()
-      .safeAreaInset(edge: .top, spacing: 0) {
-        if sizeClass == .compact { serverSwitcher(vertical: false) }
-      }
       .navigationTitle("Chapchoo")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("Servers", systemImage: "server.rack") { servers = true }
+          if sizeClass == .compact {
+            Button("Open Navigation", systemImage: "line.3.horizontal") { drawer = .navigation }
+              .labelStyle(.iconOnly)
+          } else {
+            Button("Servers", systemImage: "server.rack") { servers = true }
+          }
         }
         ToolbarItem(placement: .topBarTrailing) {
           Menu("Workspace", systemImage: "person.2") {
@@ -497,7 +631,7 @@ private struct ClientWorkspaceView: View {
         AgentChatView(
           active: active, agent: selected, session: model,
           didRefreshAgent: { Task { await load() } }, leaveChat: closeChat,
-          agents: workspaceAgents, chooseAgent: { self.selected = $0 }
+          openNavigation: { drawer = .navigation }
         )
         .id(selected.id)
       } else if let restoring {
@@ -548,11 +682,9 @@ private struct ClientWorkspaceView: View {
     .padding(.vertical, 40)
   }
 
-  private func serverSwitcher(vertical: Bool) -> some View {
-    let layout =
-      vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
-    return ScrollView(vertical ? .vertical : .horizontal) {
-      layout {
+  private var serverSwitcher: some View {
+    ScrollView {
+      VStack(spacing: 4) {
         ForEach(model.registry.servers) { server in
           ForEach(server.accounts) { account in
             let selected =
@@ -588,13 +720,13 @@ private struct ClientWorkspaceView: View {
     }
     .scrollIndicators(.hidden)
     .background(ChapchooTheme.navigation)
-    .overlay(alignment: vertical ? .trailing : .bottom) {
+    .overlay(alignment: .trailing) {
       LinearGradient(
         colors: [.clear, ChapchooTheme.border, ChapchooTheme.border, .clear],
-        startPoint: vertical ? .top : .leading, endPoint: vertical ? .bottom : .trailing
+        startPoint: .top, endPoint: .bottom
       )
-      .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
-      .padding(vertical ? .vertical : .horizontal, 4)
+      .frame(width: 1)
+      .padding(.vertical, 4)
       .allowsHitTesting(false)
     }
   }
@@ -624,9 +756,12 @@ private struct ClientWorkspaceView: View {
     }
   }
 
-  private var workspaceAgents: [ClientAgent] {
-    if case .loaded(let agents) = agentList.state { return agents }
-    return []
+  private var showsDrawer: Bool { sizeClass == .compact && drawer != nil }
+
+  private func openAgent(_ agent: ClientAgent) {
+    restoring = nil
+    selected = agent
+    compactColumn = .detail
   }
 
   private func closeChat() {

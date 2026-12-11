@@ -6,15 +6,13 @@ struct AgentChatView: View {
   let active: ActiveClient
   let didRefreshAgent: () -> Void
   let leaveChat: () -> Void
-  let chooseAgent: (ClientAgent) -> Void
-  let agents: [ClientAgent]
+  let openNavigation: () -> Void
   @State private var model: ChatModel
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var atLatest = true
   @State private var hasNewMessages = false
-  @State private var navigation = false
   @State private var details = false
   @State private var settings = false
   @State private var activity = false
@@ -30,14 +28,12 @@ struct AgentChatView: View {
   init(
     active: ActiveClient, agent: ClientAgent, session: ClientModel,
     didRefreshAgent: @escaping () -> Void,
-    leaveChat: @escaping () -> Void, agents: [ClientAgent],
-    chooseAgent: @escaping (ClientAgent) -> Void
+    leaveChat: @escaping () -> Void, openNavigation: @escaping () -> Void
   ) {
     self.active = active
     self.didRefreshAgent = didRefreshAgent
     self.leaveChat = leaveChat
-    self.agents = agents
-    self.chooseAgent = chooseAgent
+    self.openNavigation = openNavigation
     _model = State(initialValue: ChatModel(active: active, agent: agent, session: session))
   }
 
@@ -59,10 +55,6 @@ struct AgentChatView: View {
         ToolbarItem(placement: .principal) { presence }
         ToolbarItem(placement: .topBarTrailing) { agentActions }
       }
-    }
-    .sheet(isPresented: $navigation) {
-      navigationSheet
-        .chapchooSheet()
     }
     .task(id: scenePhase) {
       if scenePhase == .active { await model.showWhileActive() }
@@ -145,7 +137,8 @@ struct AgentChatView: View {
         .padding(.horizontal, 4)
       HStack {
         Button {
-          navigation = true
+          composerFocused = false
+          openNavigation()
         } label: {
           Image(systemName: "line.3.horizontal")
             .frame(width: 44, height: 44)
@@ -153,7 +146,7 @@ struct AgentChatView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(palette.ink)
-        .accessibilityLabel("Agents and conversations")
+        .accessibilityLabel("Open Navigation")
         Spacer()
         agentActions
           .frame(width: 44, height: 44)
@@ -180,45 +173,6 @@ struct AgentChatView: View {
     .foregroundStyle(palette.ink)
     .accessibilityLabel("Agent Actions")
     .disabled(model.current == nil)
-  }
-
-  private var navigationSheet: some View {
-    NavigationStack {
-      ScrollView {
-        VStack(spacing: 4) {
-          Button {
-            navigation = false
-            leaveChat()
-          } label: {
-            Label("All Agents", systemImage: "square.grid.2x2")
-              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-              .padding(.horizontal, 8)
-          }
-          ForEach(agents) { agent in
-            Button {
-              navigation = false
-              chooseAgent(agent)
-            } label: {
-              HStack(spacing: 8) {
-                AgentMascot(assetKey: agent.mascot, size: 28)
-                Text(agent.name).lineLimit(1)
-              }
-              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-              .padding(.horizontal, 8)
-              .background(
-                agent.id == model.agent.id ? ChapchooTheme.selected : .clear,
-                in: .rect(cornerRadius: ChapchooMetrics.controlRadius))
-            }
-            .accessibilityAddTraits(agent.id == model.agent.id ? .isSelected : [])
-          }
-        }
-        .buttonStyle(.plain)
-      }
-      .chapchooSheetBody()
-      .navigationTitle("Agents")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Close") { navigation = false } }
-    }
   }
 
   private var showsEmptyConversation: Bool {
