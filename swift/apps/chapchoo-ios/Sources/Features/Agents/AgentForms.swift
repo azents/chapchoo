@@ -29,14 +29,15 @@ struct AgentProfileFields: View {
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
       }
-      Picker("Mascot", selection: $draft.mascot) {
-        if draft.mascot.isEmpty { Text("Choose").tag("") }
-        ForEach(mascots, id: \.id) { option in
-          HStack {
-            AgentMascot(assetKey: option.assetKey, size: 32)
-            Text(option.internalName)
+      HStack(spacing: 8) {
+        if let selected = mascots.first(where: { $0.id == draft.mascot }) {
+          AgentMascot(assetKey: selected.assetKey, size: 32)
+        }
+        Picker("Mascot", selection: $draft.mascot) {
+          if draft.mascot.isEmpty { Text("Choose").tag("") }
+          ForEach(mascots, id: \.id) { option in
+            Text(option.internalName).tag(option.id)
           }
-          .tag(option.id)
         }
       }
       Picker("Palette", selection: $draft.palette) {

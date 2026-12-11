@@ -276,6 +276,9 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(app.buttons["Fixture Cloud"].waitForExistence(timeout: 15))
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["Fixture Connection"].waitForExistence(timeout: 15))
+    app.buttons["Fixture Connection"].tap()
+    app.buttons["Continue"].tap()
+    XCTAssertTrue(app.buttons["Create Agent"].waitForExistence(timeout: 10))
     app.buttons["Cancel"].tap()
     agent.tap()
     let body = app.staticTexts[ConnectedChatFixture.body]

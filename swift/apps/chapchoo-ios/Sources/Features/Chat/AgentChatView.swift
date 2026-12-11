@@ -125,13 +125,18 @@ struct AgentChatView: View {
           .background(palette.surface, in: .circle)
           .overlay { Circle().strokeBorder(palette.border) }
           .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 0) {
-          Text(model.agent.name).font(.subheadline.weight(.semibold))
+        HStack(spacing: 7) {
+          Text(model.agent.name).fontWeight(.semibold)
           statusLabel
-            .font(.caption)
+            .layoutPriority(1)
         }
+        .font(.subheadline)
         .lineLimit(1)
         .foregroundStyle(palette.ink)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(palette.surface, in: .capsule)
+        .overlay { Capsule().strokeBorder(palette.border) }
       }
       .padding(.horizontal, 4)
       .frame(minHeight: 44)
@@ -149,10 +154,10 @@ struct AgentChatView: View {
       let indicator = active.activityPresentation
       if let label = indicator.label { Text(label) }
       if indicator.refreshing {
-        ProgressView().controlSize(.mini).accessibilityLabel("Updating Agent status")
+        ProgressView().controlSize(.small).accessibilityLabel("Updating Agent status")
       }
     } else if !model.completedStart {
-      ProgressView("Loading Agent…").controlSize(.mini)
+      ProgressView("Loading Agent…").controlSize(.small)
     } else {
       Label("Connection unavailable", systemImage: "wifi.exclamationmark")
     }
