@@ -276,15 +276,21 @@ private struct ServerEditor: View {
 private struct ClientWorkspaceView: View {
   let model: ClientModel
   let active: ActiveClient
-  @State private var agents: [ClientAgent]?
+  @State private var read: WorkspaceAgentRead
   @State private var selected: ClientAgent?
-  @State private var failure: String?
   @State private var servers = false
+
+  init(model: ClientModel, active: ActiveClient) {
+    self.model = model
+    self.active = active
+    _read = State(initialValue: WorkspaceAgentRead(active: active, session: model))
+  }
 
   var body: some View {
     NavigationSplitView {
       Group {
-        if let failure {
+        switch read.state {
+        case .failed(let failure):
           ContentUnavailableView {
             Label("Agents unavailable", systemImage: "exclamationmark.circle")
           } description: {
@@ -292,7 +298,7 @@ private struct ClientWorkspaceView: View {
           } actions: {
             Button("Try Again") { model.reconnect(active) }
           }
-        } else if let agents {
+        case .loaded(let agents):
           if agents.isEmpty {
             ContentUnavailableView("No Agents", systemImage: "person.crop.circle.badge.plus")
           } else {
@@ -301,9 +307,9 @@ private struct ClientWorkspaceView: View {
                 Label(agent.name, systemImage: "person.crop.circle")
               }
             }
-            .refreshable { await load() }
+            .refreshable { await read.refresh() }
           }
-        } else {
+        case .loading:
           ProgressView("Loading Agents…")
         }
       }
@@ -347,23 +353,9 @@ private struct ClientWorkspaceView: View {
           .toolbar { Button("Done") { servers = false } }
       }
     }
-    .task { await load() }
+    .task { await read.refresh() }
   }
 
-  private func load() async {
-    failure = nil
-    do {
-      let results = try await active.agents()
-      try Task.checkCancellation()
-      agents = results
-    } catch is CancellationError {
-      return
-    } catch ClientFailure.sessionExpired {
-      model.reauthenticate(active)
-    } catch {
-      failure = ClientModel.message(error)
-    }
-  }
 }
 
 private struct LocalNetworkSettingsLink: View {
