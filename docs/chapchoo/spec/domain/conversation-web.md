@@ -21,6 +21,21 @@ selection or pagination.
 
 ## Standalone Chat
 
+On This Mac, [Paired devices](../../../../typescript/apps/desktop/src/PairedDevices.tsx)
+shows a two-minute invitation and the requesting phone's comparison code.
+Approval authorizes the installation's Local account, including future Agents.
+Each phone must prove its key on a fresh pinned channel. The single-use invitation
+channel cannot perform account operations. Pause retains registrations and closes
+remote sessions. Removal targets one registration and keeps evidence for a
+returning phone. Neither action stops local work.
+
+The [Mac service](../../../../rust/apps/desktop/src/standalone/remote/client.rs)
+uses the installation owner for Agent and conversation operations. A paired
+creation selects the local installation and uses the same reservation and
+dedicated workspace as desktop creation. Reading a creation result, listing
+Agents and receiving changes cannot prepare an execution. Attachment reads
+require scoped receipts. See [relay operation](deployment.md#standalone-relay-processes).
+
 General Web and macOS Standalone use the shared Chat workspace, design-system
 primitives, and transcript and record read controllers. The platform owns its
 surrounding window and navigation. Standalone fills the native content area,

@@ -198,6 +198,26 @@ impl Store {
             })
             .await
     }
+    /// Resolve an uncertain creation without reserving a new workspace.
+    pub async fn local_creation_receipt(
+        &self,
+        owner: &LocalOwner,
+        request: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let mut lease = self
+            .local_pool(owner)?
+            .get()
+            .await
+            .map_err(StoreError::pool)?;
+        let install = owner_installation(&mut lease, owner).await?;
+        let receipt=diesel::sql_query("SELECT team_id,payload_hash,assigned_agent_id FROM agent_creation_receipts WHERE owner_user_id=? AND team_id=? AND request_id=?")
+            .bind::<IdentitySql,_>(install.user_id)
+            .bind::<IdentitySql,_>(install.personal_space_id)
+            .bind::<Text,_>(request)
+            .get_result::<CreationReceiptRow>(&mut *lease).await.optional()?;
+        Ok(receipt.map(|row| row.assigned_agent_id.to_dto(EntityKind::Agent)))
+    }
+
     pub async fn reserve_local_agent(
         &self,
         owner: &LocalOwner,
@@ -365,7 +385,7 @@ impl Store {
             .get()
             .await
             .map_err(StoreError::pool)?;
-        lease.immediate_transaction::<_, StoreError, _>(async |connection| {
+        let result=lease.immediate_transaction::<_, StoreError, _>(async |connection| {
             let install = owner_installation(connection, owner).await?;
             local_agent_summary(connection, &install, agent, now).await?.require_profile(expected)?;
             diesel::sql_query("SELECT * FROM profile_images WHERE id=? AND item_type='AGENT'")
@@ -392,7 +412,9 @@ impl Store {
                 return Err(StoreError::NotFound);
             }
             local_agent_summary(connection, &install, agent, now).await
-        }).await
+        }).await?;
+        self.changes().publish(chapchoo_changes::Change::Reconcile);
+        Ok(result)
     }
 
     pub async fn pending_local_workspaces(
@@ -469,6 +491,8 @@ impl Store {
                 return Err(StoreError::NotFound);
             }
             Ok(())
-        }).await
+        }).await?;
+        self.changes().publish(chapchoo_changes::Change::Reconcile);
+        Ok(())
     }
 }

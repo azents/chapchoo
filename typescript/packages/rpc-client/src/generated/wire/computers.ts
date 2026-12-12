@@ -274,6 +274,7 @@ export interface CreateAgentRequest {
   teamId: string;
   providerId?: string | undefined;
   mac?: MacComputerProof | undefined;
+  localInstallation?: Empty | undefined;
   handle: string;
   profileImageId: string;
   paletteKey: string;
@@ -2505,6 +2506,7 @@ function createBaseCreateAgentRequest(): CreateAgentRequest {
     teamId: "",
     providerId: undefined,
     mac: undefined,
+    localInstallation: undefined,
     handle: "",
     profileImageId: "",
     paletteKey: "",
@@ -2528,6 +2530,9 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
     }
     if (message.mac !== undefined) {
       MacComputerProof.encode(message.mac, writer.uint32(74).fork()).join();
+    }
+    if (message.localInstallation !== undefined) {
+      Empty.encode(message.localInstallation, writer.uint32(82).fork()).join();
     }
     if (message.handle !== "") {
       writer.uint32(42).string(message.handle);
@@ -2597,6 +2602,14 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
             message.mac = MacComputerProof.decode(reader, reader.uint32());
             continue;
           }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.localInstallation = Empty.decode(reader, reader.uint32());
+            continue;
+          }
           case 5: {
             if (tag !== 42) {
               break;
@@ -2652,6 +2665,9 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
     message.providerId = object.providerId ?? undefined;
     message.mac = (object.mac !== undefined && object.mac !== null)
       ? MacComputerProof.fromPartial(object.mac)
+      : undefined;
+    message.localInstallation = (object.localInstallation !== undefined && object.localInstallation !== null)
+      ? Empty.fromPartial(object.localInstallation)
       : undefined;
     message.handle = object.handle ?? "";
     message.profileImageId = object.profileImageId ?? "";

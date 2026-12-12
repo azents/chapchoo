@@ -131,6 +131,7 @@ message CreateAgentRequest {
   oneof environment {
     string provider_id = 2;
     MacComputerProof mac = 9;
+    google.protobuf.Empty local_installation = 10;
   }
   string handle = 5; string profile_image_id = 6; string palette_key = 7;
   string authentication_id = 8;
@@ -254,3 +255,16 @@ message InventoryResource {
   optional string docker_volume_created_at = 7;
 }
 message ResourceInventory { repeated InventoryResource items = 1; ResourceCursor next_after = 2; }
+
+// Inner Client only. These operations have no hosted Computer lifecycle.
+service LocalAgents {
+  rpc List(AgentListRequest) returns (AgentList);
+  rpc Get(AgentRequest) returns (Agent);
+  rpc Prepare(AgentRequest) returns (Agent);
+  rpc ListConnections(Page) returns (chapchoo.authentication.AuthenticationList);
+  rpc ListProfileImages(Page) returns (AgentProfileImages);
+  rpc CheckHandle(AgentHandleRequest) returns (HandleAvailability);
+  rpc Create(CreateAgentRequest) returns (CreateAgentResult);
+  rpc CreationResult(CreationResultRequest) returns (HistoricalCreationResult);
+  rpc UpdateProfile(UpdateAgentProfileRequest) returns (Agent);
+}

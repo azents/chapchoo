@@ -1095,3 +1095,80 @@ async fn fixture_reopened_file(host: &Host, agent: &str, conversation: &str) -> 
     assert!(!host.has_execution(agent).await);
     Ok(())
 }
+
+#[tokio::test]
+async fn paired_creation_is_scoped_and_read_only_recovery_does_not_start_work() -> TestResult {
+    use crate::standalone::remote::client::Client;
+    use chapchoo_protocol::{
+        accounts::client_changes_server::ClientChanges,
+        computers::{self as wire, local_agents_server::LocalAgents},
+    };
+    use tokio_stream::StreamExt;
+    use tonic::Request;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("paired");
+    let host = Arc::new(Host::open_installation(installation(&root).await?).await?);
+    let client = Client(host.clone());
+    let mut changes = client.watch(Request::new(())).await?.into_inner();
+    assert_eq!(
+        changes.next().await.ok_or("No readiness")??.scope,
+        chapchoo_protocol::accounts::ChangeScope::Ready as i32
+    );
+    let agent = draft(&host, "paired-agent").await?;
+    let mut request = wire::CreateAgentRequest {
+        team_id: host.team.clone(),
+        request_id: agent.request_id,
+        name: agent.name,
+        handle: agent.profile.handle,
+        profile_image_id: agent.profile.image_id,
+        palette_key: agent.profile.palette_key,
+        authentication_id: agent.authentication_id,
+        environment: Some(wire::create_agent_request::Environment::ProviderId(
+            "cloud".into(),
+        )),
+    };
+    assert!(client.create(Request::new(request.clone())).await.is_err());
+    request.environment = Some(wire::create_agent_request::Environment::LocalInstallation(
+        (),
+    ));
+    let team = std::mem::take(&mut request.team_id);
+    assert!(client.create(Request::new(request.clone())).await.is_err());
+    request.team_id = team;
+    let create = || async {
+        client
+            .create(Request::new(request.clone()))
+            .await
+            .map(|r| r.into_inner().outcome)
+    };
+    let Some(wire::create_agent_result::Outcome::Agent(agent)) = create().await? else {
+        return Err("Creation missing".into());
+    };
+    assert!(
+        matches!(create().await?,Some(wire::create_agent_result::Outcome::Agent(v)) if v.id==agent.id)
+    );
+    let _change = tokio::time::timeout(Duration::from_secs(3), changes.next())
+        .await?
+        .ok_or("No change")??;
+    let history = client
+        .creation_result(Request::new(wire::CreationResultRequest {
+            request_id: request.request_id.clone(),
+        }))
+        .await?
+        .into_inner();
+    assert!(
+        matches!(history.outcome,Some(wire::historical_creation_result::Outcome::Present(v)) if v.assigned_agent_id==agent.id)
+    );
+    let listed = client
+        .list(Request::new(wire::AgentListRequest {
+            team_id: host.team.clone(),
+            page: None,
+        }))
+        .await?
+        .into_inner();
+    assert_eq!(listed.items.len(), 1);
+    assert!(!host.has_execution(&agent.id).await);
+    drop(changes);
+    drop(client);
+    host.shutdown().await;
+    Ok(())
+}

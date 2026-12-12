@@ -56,3 +56,39 @@ message Renewal {
   Grant grant = 2;
   bytes host_proof = 3;
 }
+
+// Inner services run only inside one pinned TLS connection. No bearer
+// token crosses between the placement and account planes.
+service Pairing {
+  rpc Begin(Hello) returns (Challenge);
+  rpc Prove(DeviceProof) returns (Session);
+  rpc Cancel(Hello) returns (Hello);
+}
+message Hello {}
+message Invitation {
+  string relay = 1;
+  bytes installation = 2;
+  bytes lane = 3;
+  bytes secret = 4;
+  uint64 expires_at = 5;
+}
+message Challenge {
+  bytes nonce = 1;
+  string mac_name = 2;
+}
+// For a new registration sign the invite digest and nonce using the
+// TLS exporter. For a returning phone sign its current registration.
+message DeviceProof {
+  bytes public_key = 1;
+  bytes signature = 2;
+  string name = 3;
+  bytes secret = 4;
+  bytes registration = 5;
+}
+message Session {
+  bytes registration = 1;
+  bytes lane = 2;
+  string account_id = 3;
+  string team_id = 4;
+  bool removed = 5;
+}

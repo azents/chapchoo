@@ -34,7 +34,8 @@ allowed = {
     "chapchoo-changes": {"redis", "serde", "serde_json", "getrandom", "tokio"},
     "chapchoo-relay": {
         "chapchoo-protocol", "tokio", "tokio-stream", "tonic", "rustls",
-        "zeroize", "ring", "futures-util", "base64", "prost",
+        "zeroize", "ring", "futures-util", "base64", "prost", "serde",
+        "rcgen", "tower", "hyper-util", "hyper", "tokio-rustls",
     },
     "chapchoo-domain": {"email_address", "jiff", "thiserror", "zeroize", "jsonschema", "serde", "serde_json"},
     "chapchoo-attachment-raster": {"image", "thiserror"},
@@ -99,7 +100,7 @@ allowed = {
 }
 dev_only = {
     "chapchoo-changes": {"tempfile"},
-    "chapchoo-relay": {"tempfile", "rcgen", "tower", "hyper-util", "sha2", "tokio-rustls"},
+    "chapchoo-relay": {"tempfile", "sha2"},
     # The held-response fixture starts real TLS; Store never owns runtime I/O.
     "chapchoo-persistence": {"rcgen", "rustls", "tokio-rustls"},
     # RPC fixtures exercise the real preview decoder and Hosted storage client.

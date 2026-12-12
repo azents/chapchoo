@@ -49,6 +49,7 @@ impl StandaloneCodexSource {
 }
 
 pub struct StandaloneInstallation {
+    pub user_id: String,
     pub owner: LocalOwner,
     pub personal_space_id: String,
     pub computer_id: String,
@@ -163,6 +164,7 @@ impl Store {
             })
             .await?;
         Ok(StandaloneInstallation {
+            user_id: row.user_id.to_dto(EntityKind::User),
             owner: LocalOwner {
                 user_id: row.user_id,
                 admission: Arc::clone(&self.admission),

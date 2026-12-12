@@ -44,6 +44,7 @@ pub use attachment_staging::{
 pub use attachment_transfer::ConnectorAttachmentServices;
 pub use attachment_upload::ChatAttachmentUploadServices;
 pub use authentication::AuthenticationServices;
+pub use authentication::summary as authentication_summary;
 pub use component_auth::ComponentAuthenticationServices;
 pub use computers::ComputerServices;
 pub use connection_startup::reconcile_connection_startups;

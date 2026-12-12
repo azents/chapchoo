@@ -324,3 +324,16 @@
     --chat-top-fade-start: initial;
   }
 }
+
+.pairCode {
+  align-self: center;
+  width: min(100%, 312px);
+  height: auto;
+}
+
+.pairDigits {
+  font-size: 2rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.14em;
+}

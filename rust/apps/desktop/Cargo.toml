@@ -26,6 +26,10 @@ chapchoo-harness = { path = "../../crates/harness" }
 chapchoo-openai-auth = { path = "../../crates/openai-auth" }
 chapchoo-persistence = { path = "../../crates/persistence" }
 chapchoo-protocol = { path = "../../crates/protocol" }
+chapchoo-relay = { path = "../../crates/relay" }
+chapchoo-changes = { path = "../../crates/changes" }
+base64 = "0.22.1"
+qrcode = { version = "0.14.1", default-features = false }
 chapchoo-rpc = { path = "../../crates/rpc" }
 chapchoo-service = { path = "../../crates/service" }
 jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }

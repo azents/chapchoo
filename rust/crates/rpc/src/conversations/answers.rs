@@ -4,7 +4,7 @@ pub(super) async fn historical(
     request: Request<wire::OwnerRequestAnswer>,
 ) -> Result<Response<wire::OwnerAnswerStatus>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let source = value
         .source
@@ -16,7 +16,7 @@ pub(super) async fn historical(
     let retained = service
         .conversation
         .request_answer(
-            &actor,
+            actor.admission(),
             &source.agent_id,
             &source.conversation_id,
             &snapshot,
@@ -133,7 +133,7 @@ pub(super) async fn read(
     request: Request<wire::OwnerAnswerRead>,
 ) -> Result<Response<wire::FieldChunk>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     if value.length == 0 || value.length > 32768 {
         return Err(invalid());
@@ -150,7 +150,7 @@ pub(super) async fn read(
     let answer = service
         .conversation
         .retained_answer(
-            &actor,
+            actor.admission(),
             &source.agent_id,
             &source.conversation_id,
             &snapshot,
@@ -181,7 +181,7 @@ pub(super) async fn live(
     request: Request<wire::OwnerLiveRequests>,
 ) -> Result<Response<wire::LiveRequestList>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let target = value.target.ok_or_else(invalid)?;
     let target = ConversationDeliveryTarget {
@@ -192,7 +192,7 @@ pub(super) async fn live(
     let requests = service
         .conversation
         .live_requests(
-            &actor,
+            actor.admission(),
             &value.agent_id,
             &value.conversation_id,
             &target,
@@ -250,7 +250,7 @@ pub(super) async fn submit(
     request: Request<wire::OwnerAnswerPiece>,
 ) -> Result<Response<wire::OwnerAnswerProgress>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     crate::ingress::id(&value.request_id)?;
     crate::ingress::id(&value.responder_token)?;
@@ -262,13 +262,13 @@ pub(super) async fn submit(
     };
     service
         .conversation
-        .owner_conversation(&actor, &value.agent_id, now()?)
+        .owner_conversation(actor.admission(), &value.agent_id, now()?)
         .await
         .map_err(status)?;
     let progress = service.answer_uploads.append(
         transfer::Piece {
             key: (
-                *actor.as_bytes(),
+                actor.transfer_key(),
                 value.agent_id.clone(),
                 value.request_id.clone(),
             ),
@@ -290,22 +290,31 @@ pub(super) async fn submit(
         transfer::Progress::Complete(complete) => {
             let answer =
                 wire::TypedAnswer::decode(complete.bytes.as_slice()).map_err(|_| invalid())?;
-            let accepted = service
-                .answers
-                .accept(
-                    actor,
-                    ConversationAnswerDraft {
-                        agent_id: value.agent_id,
-                        conversation_id: value.conversation_id,
-                        request_id: value.request_id,
-                        target,
-                        responder_token: value.responder_token,
-                        answer: decode(answer)?,
-                    },
-                    AcceptanceTime::System,
-                )
-                .await
-                .map_err(status)?;
+            let accepted = {
+                let draft = ConversationAnswerDraft {
+                    agent_id: value.agent_id,
+                    conversation_id: value.conversation_id,
+                    request_id: value.request_id,
+                    target,
+                    responder_token: value.responder_token,
+                    answer: decode(answer)?,
+                };
+                match actor {
+                    Caller::Session(token) => {
+                        service
+                            .answers
+                            .accept(token, draft, AcceptanceTime::System)
+                            .await
+                    }
+                    Caller::Local(owner, _) => {
+                        service
+                            .answers
+                            .accept_local(owner, draft, AcceptanceTime::System)
+                            .await
+                    }
+                }
+            }
+            .map_err(status)?;
             drop(complete);
             wire::owner_answer_progress::Outcome::Accepted(acceptance(accepted))
         }
@@ -319,12 +328,12 @@ pub(super) async fn result(
     request: Request<wire::OwnerAnswerResultRequest>,
 ) -> Result<Response<wire::OwnerAnswerStatus>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let accepted = service
         .answers
         .current(
-            &actor,
+            actor.admission(),
             &value.agent_id,
             &value.conversation_id,
             &value.request_id,

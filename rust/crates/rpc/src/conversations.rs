@@ -41,8 +41,42 @@ fn chat_progress(activity: chapchoo_service::ChatProgress) -> wire::ChatProgress
         display_name,
     }
 }
+#[derive(Clone)]
+enum Caller {
+    Session(chapchoo_crypto::SecretDigest),
+    Local(chapchoo_service::LocalOwner, [u8; 32]),
+}
+impl Caller {
+    fn admission(&self) -> chapchoo_service::OwnerAdmission<'_> {
+        match self {
+            Self::Session(token) => token.into(),
+            Self::Local(owner, _) => owner.into(),
+        }
+    }
+    fn session(&self) -> Result<&chapchoo_crypto::SecretDigest, Status> {
+        match self {
+            Self::Session(token) => Ok(token),
+            Self::Local(_, _) => Err(Status::unimplemented("Hosted supply settings")),
+        }
+    }
+    fn transfer_key(&self) -> [u8; 32] {
+        match self {
+            Self::Session(token) => *token.as_bytes(),
+            Self::Local(_, scope) => *scope,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct LocalClient {
+    owner: chapchoo_service::LocalOwner,
+    scope: chapchoo_crypto::SecretDigest,
+    uploads: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct ConversationServices {
+    local: Option<LocalClient>,
     conversation: Arc<ConversationService>,
     inputs: Arc<ConversationInputService>,
     answers: Arc<chapchoo_service::ConversationAnswerService>,
@@ -62,6 +96,7 @@ impl ConversationServices {
         admission: Arc<AtomicBool>,
     ) -> Self {
         Self {
+            local: None,
             conversation,
             inputs,
             stops,
@@ -71,6 +106,31 @@ impl ConversationServices {
             answer_uploads: Arc::default(),
             answer_readers: Arc::new(tokio::sync::Semaphore::new(1)),
             attachment_uploads: None,
+        }
+    }
+    /// Construct once per authenticated inner connection. Drop its partial
+    /// uploads with that connection. No caller metadata selects a local owner.
+    pub fn for_local_connection(
+        mut self,
+        owner: chapchoo_service::LocalOwner,
+        uploads: bool,
+    ) -> Result<Self, Status> {
+        let scope = chapchoo_crypto::BearerSecret::generate()
+            .map_err(|_| Status::unavailable("Transfer scope unavailable"))?
+            .digest();
+        self.local = Some(LocalClient {
+            owner,
+            scope,
+            uploads,
+        });
+        self.uploads = Arc::default();
+        self.answer_uploads = Arc::default();
+        Ok(self)
+    }
+    fn caller<T>(&self, request: &Request<T>) -> Result<Caller, Status> {
+        match &self.local {
+            Some(local) => Ok(Caller::Local(local.owner.clone(), *local.scope.as_bytes())),
+            None => actor(request).map(Caller::Session),
         }
     }
     /// Composition installs this only with a configured attachment byte store.
@@ -228,11 +288,11 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerConversationRequest>,
     ) -> Result<Response<wire::CurrentSystemPrompt>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let evidence = self
             .conversation
-            .latest_system_prompt(&actor, &value.agent_id, now()?)
+            .latest_system_prompt(actor.admission(), &value.agent_id, now()?)
             .await
             .map_err(status)?;
         Ok(Response::new(wire::CurrentSystemPrompt {
@@ -346,11 +406,11 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerConversationRequest>,
     ) -> Result<Response<wire::CurrentCaptureState>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let current = self
             .conversation
-            .owner_conversation(&actor, &value.agent_id, now()?)
+            .owner_conversation(actor.admission(), &value.agent_id, now()?)
             .await
             .map_err(status)?;
         Ok(Response::new(wire::CurrentCaptureState {
@@ -366,10 +426,13 @@ impl Conversations for ConversationServices {
                 position: None,
             }),
             attachment_upload_available: match self.attachment_uploads() {
-                Some(attachments) => {
-                    Some(attachments.upload_available(&actor, &value.agent_id).await)
-                }
-                None => None,
+                Some(attachments) => match &actor {
+                    Caller::Session(token) => {
+                        Some(attachments.upload_available(token, &value.agent_id).await)
+                    }
+                    Caller::Local(_, _) => None,
+                },
+                None => self.local.as_ref().map(|local| local.uploads),
             },
         }))
     }
@@ -378,40 +441,43 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerConversationRequest>,
     ) -> Result<Response<wire::OwnerConversation>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let now = now()?;
         let saved_authentication_id = self
             .conversation
-            .saved_authentication_id(&actor, &value.agent_id, now)
+            .saved_authentication_id(actor.admission(), &value.agent_id, now)
             .await
             .map_err(status)?;
         let Some(current) = self
             .conversation
-            .owner_conversation(&actor, &value.agent_id, now)
+            .owner_conversation(actor.admission(), &value.agent_id, now)
             .await
             .map_err(status)?
         else {
             return Ok(Response::new(wire::OwnerConversation {
                 saved_authentication_id,
                 attachment_upload_available: match self.attachment_uploads() {
-                    Some(attachments) => {
-                        Some(attachments.upload_available(&actor, &value.agent_id).await)
-                    }
-                    None => None,
+                    Some(attachments) => match &actor {
+                        Caller::Session(token) => {
+                            Some(attachments.upload_available(token, &value.agent_id).await)
+                        }
+                        Caller::Local(_, _) => None,
+                    },
+                    None => self.local.as_ref().map(|local| local.uploads),
                 },
                 ..Default::default()
             }));
         };
         let startup = self
             .conversation
-            .connection_startup(&actor, &value.agent_id, now)
+            .connection_startup(actor.admission(), &value.agent_id, now)
             .await
             .map_err(status)?
             .map(|observed| startup_preparation(observed.facts));
         let codex_launch_failure = match self
             .conversation
-            .codex_launch_failure(&actor, &value.agent_id, &current.id, now)
+            .codex_launch_failure(actor.admission(), &value.agent_id, &current.id, now)
             .await
             .map_err(status)?
         {
@@ -425,7 +491,7 @@ impl Conversations for ConversationServices {
         };
         let observed = self
             .conversation
-            .native_observation(&actor, &value.agent_id, &current.id, now)
+            .native_observation(actor.admission(), &value.agent_id, &current.id, now)
             .await
             .map_err(status)?;
         if observed.as_ref().is_some_and(|observed| {
@@ -469,7 +535,7 @@ impl Conversations for ConversationServices {
         let (work, waiting_for_input) = self
             .conversation
             .work_presentation(
-                &actor,
+                actor.admission(),
                 &chapchoo_service::ConversationMessageScope {
                     agent_id: &value.agent_id,
                     conversation_id: &current.id,
@@ -532,10 +598,13 @@ impl Conversations for ConversationServices {
             waiting_for_input,
             codex_launch_failure: codex_launch_failure as i32,
             attachment_upload_available: match self.attachment_uploads() {
-                Some(attachments) => {
-                    Some(attachments.upload_available(&actor, &value.agent_id).await)
-                }
-                None => None,
+                Some(attachments) => match &actor {
+                    Caller::Session(token) => {
+                        Some(attachments.upload_available(token, &value.agent_id).await)
+                    }
+                    Caller::Local(_, _) => None,
+                },
+                None => self.local.as_ref().map(|local| local.uploads),
             },
         }))
     }
@@ -544,11 +613,11 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerConversationRequest>,
     ) -> Result<Response<wire::OwnerConversationModel>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let model = self
             .conversation
-            .model(&actor, &value.agent_id, now()?)
+            .model(actor.admission(), &value.agent_id, now()?)
             .await
             .map_err(status)?;
         Ok(Response::new(crate::conversation_models::projection(model)))
@@ -558,7 +627,7 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerModelSave>,
     ) -> Result<Response<wire::ModelSaveReceipt>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let save = chapchoo_service::ConversationModelSave {
             target: crate::conversation_models::target(value.target)?,
@@ -569,7 +638,7 @@ impl Conversations for ConversationServices {
         };
         let result = self
             .conversation
-            .save_model(&actor, &value.agent_id, &save, now()?)
+            .save_model(actor.admission(), &value.agent_id, &save, now()?)
             .await
             .map_err(status)?;
         Ok(Response::new(crate::conversation_models::receipt(result)))
@@ -579,11 +648,16 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerModelSaveResult>,
     ) -> Result<Response<wire::OptionalModelSaveReceipt>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let result = self
             .conversation
-            .model_save_result(&actor, &value.agent_id, &value.request_id, now()?)
+            .model_save_result(
+                actor.admission(),
+                &value.agent_id,
+                &value.request_id,
+                now()?,
+            )
             .await
             .map_err(status)?;
         Ok(Response::new(wire::OptionalModelSaveReceipt {
@@ -595,11 +669,11 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerConversationRequest>,
     ) -> Result<Response<wire::SavedSupply>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let saved = self
             .conversation
-            .saved_supply(&actor, &value.agent_id, now()?)
+            .saved_supply(actor.session()?, &value.agent_id, now()?)
             .await
             .map_err(status)?;
         Ok(Response::new(wire::SavedSupply {
@@ -612,7 +686,7 @@ impl Conversations for ConversationServices {
         request: Request<wire::SaveSupplyRequest>,
     ) -> Result<Response<wire::SavedSupply>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let draft = SaveHarnessSupply {
             agent_id: value.agent_id,
@@ -622,7 +696,7 @@ impl Conversations for ConversationServices {
         };
         let saved = self
             .conversation
-            .save_supply(&actor, &draft, now()?)
+            .save_supply(actor.session()?, &draft, now()?)
             .await
             .map_err(status)?;
         Ok(Response::new(wire::SavedSupply {
@@ -635,11 +709,11 @@ impl Conversations for ConversationServices {
         request: Request<wire::SupplySaveResultRequest>,
     ) -> Result<Response<wire::OptionalSavedSupply>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let saved = self
             .conversation
-            .supply_save_result(&actor, &value.agent_id, &value.request_id, now()?)
+            .supply_save_result(actor.session()?, &value.agent_id, &value.request_id, now()?)
             .await
             .map_err(status)?;
         Ok(Response::new(wire::OptionalSavedSupply {
@@ -654,20 +728,35 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerStopRequest>,
     ) -> Result<Response<wire::StopReceipt>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
-        let receipt = self
-            .stops
-            .accept(
-                actor,
-                value.agent_id,
-                value.conversation_id,
-                value.request_id,
-                work(value.target)?,
-                AcceptanceTime::System,
-            )
-            .await
-            .map_err(status)?;
+        let receipt = match actor {
+            Caller::Session(token) => {
+                self.stops
+                    .accept(
+                        token,
+                        value.agent_id,
+                        value.conversation_id,
+                        value.request_id,
+                        work(value.target)?,
+                        AcceptanceTime::System,
+                    )
+                    .await
+            }
+            Caller::Local(owner, _) => {
+                self.stops
+                    .accept_local(
+                        owner,
+                        value.agent_id,
+                        value.conversation_id,
+                        value.request_id,
+                        work(value.target)?,
+                        AcceptanceTime::System,
+                    )
+                    .await
+            }
+        }
+        .map_err(status)?;
         Ok(Response::new(stop_receipt(receipt)))
     }
     async fn stop_result(
@@ -675,12 +764,12 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerStopResultRequest>,
     ) -> Result<Response<wire::OptionalStopReceipt>, Status> {
         self.admit()?;
-        let actor = actor(&request)?;
+        let actor = self.caller(&request)?;
         let value = request.into_inner();
         let receipt = self
             .stops
             .current(
-                &actor,
+                actor.admission(),
                 &value.agent_id,
                 &value.conversation_id,
                 &value.request_id,
