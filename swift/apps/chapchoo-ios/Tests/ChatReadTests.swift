@@ -85,6 +85,40 @@ func messageFrames(for body: String) -> [Chapchoo_Conversations_MessagePageFrame
   #expect(!snapshot.canUpload)
 }
 
+@Test(arguments: [Chapchoo_Computers_ComputerKind.local, .cloud])
+func usesSameIdleAndWorkLabelsForMacAndCloud(kind: Chapchoo_Computers_ComputerKind) throws {
+  var wire = Chapchoo_Computers_Agent()
+  wire.id = "agent"
+  wire.name = "Agent"
+  wire.teamID = "workspace"
+  wire.computer.kind = kind
+  wire.computer.desired = .running
+  wire.computer.power = .running
+  wire.computer.phase = .completed
+  wire.computer.connector = .connected
+  let record = try AgentRecord(wire, workspaceID: "workspace")
+  var conversation = Chapchoo_Conversations_OwnerConversation()
+  conversation.observedNative.foreground = .idle
+  #expect(ChatSnapshot(record: record, conversation: conversation).activityPresentation == .idle)
+  conversation.clearObservedNative()
+  conversation.conversation.status = .notStarted
+  #expect(
+    ChatSnapshot(record: record, conversation: conversation).activityPresentation
+      == .issue(String(localized: "Codex authentication required")))
+  conversation.observedNative.foreground = .running
+  conversation.observedNative.workID = "active-work"
+  #expect(
+    ChatSnapshot(record: record, conversation: conversation).activityPresentation == .refreshing())
+  conversation.observedNative.progress.kind = .thinking
+  #expect(
+    ChatSnapshot(record: record, conversation: conversation).activityPresentation
+      == .working(String(localized: "Thinking")))
+  conversation.waitingForInput = true
+  #expect(
+    ChatSnapshot(record: record, conversation: conversation).activityPresentation
+      == .status(String(localized: "Waiting for your answer")))
+}
+
 @Test func aMultiPageCatchUpContinuesFromTheFetchedReceipt() throws {
   let received = (21...60).map { order in
     ChatMessage(

@@ -302,6 +302,78 @@
     transparent 100%
   );
 }
+.presenceHeader[data-placement="window"] {
+  inset-block-start: 0;
+  height: var(--chat-window-top-inset);
+}
+.presenceHeader[data-placement="window"] .presence {
+  inset: var(--chat-window-center) calc(var(--chat-window-trailing) + 2.75rem)
+    auto var(--chat-window-leading);
+  flex-direction: row;
+  gap: var(--mantine-spacing-xs);
+  transform: translateY(-50%);
+  transition: inset-inline-start var(--chat-window-transition);
+}
+.presenceHeader[data-placement="window"] .portrait {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+}
+.presenceHeader[data-placement="window"] .artwork {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+.presenceHeader[data-placement="window"] .bubble {
+  min-width: 0;
+  margin: 0;
+}
+.presenceHeader[data-placement="window"] .bubbleBody {
+  flex-direction: row;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
+  max-width: calc(100cqi - 2.625rem);
+  padding: 0 var(--mantine-spacing-sm);
+}
+.presenceHeader[data-placement="window"] .status {
+  min-width: 0;
+  min-height: 1.875rem;
+}
+.presenceHeader[data-placement="window"] .statusLine {
+  flex-wrap: nowrap;
+  gap: var(--mantine-spacing-xs);
+}
+.presenceHeader[data-placement="window"] .statusLine span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.presenceHeader[data-placement="window"] .right {
+  top: var(--chat-window-center);
+  right: var(--chat-window-trailing);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.presenceHeader[data-placement="window"] .more {
+  display: inline-flex;
+  width: 2rem;
+  height: 2rem;
+  min-width: 2rem;
+  min-height: 2rem;
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .presenceHeader[data-placement="window"] .presence {
+    transition: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .presenceHeader[data-placement="window"] ~ .timelineShell {
+    margin-top: var(--chat-window-top-inset);
+  }
+  .presenceHeader[data-placement="window"] ~ .windowNotice ~ .timelineShell {
+    margin-top: 0;
+  }
+}
 .viewport::-webkit-scrollbar {
   display: none;
 }

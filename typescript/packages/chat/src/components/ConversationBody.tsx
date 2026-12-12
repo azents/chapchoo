@@ -827,7 +827,9 @@ export function ConversationBody({
           justify="space-between"
         >
           <Text size="sm" c="dimmed">
-            {copy.recordsError}
+            {surface === "transcript"
+              ? copy.activityRefreshError
+              : copy.recordsError}
           </Text>
           <Button variant="subtle" size="xs" onClick={controls.onRead}>
             {copy.retry}

@@ -533,7 +533,7 @@ function AppView({
         <div className={classes.shell} data-sidebar-open={sidebarOpen}>
           <DesktopWindowToolbar
             sidebarOpen={sidebarOpen}
-            title={title}
+            title={chatOpen ? undefined : title}
             toggleSidebar={toggleSidebar}
           />
           <div className={classes.serverRail}>

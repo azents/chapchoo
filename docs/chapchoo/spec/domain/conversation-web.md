@@ -39,9 +39,10 @@ or keyboard focus. Client mode offers **Add server** from the switcher and
 Settings using the same validation dialog. When the Agent sidebar closes,
 its upper background fades away and the switcher fades to the main canvas
 while its controls remain available.
-The screen titles are **Agents**, the opened Agent's name, **Settings**, and
-**Workspace** when the connected view needs a workspace. The window keeps
-the title and the sidebar toggle above the scrolling content. The content
+The window shows **Agents**, **Settings**, and **Workspace** titles when those
+screens are open. In Chat, the Agent portrait and Activity Indicator sit
+together in the top bar at the title position and open the Activity Sheet.
+The top bar and sidebar toggle stay above the scrolling content. The content
 fades into the canvas as it reaches the top of the window. With reduced
 transparency, the content begins below the top area. Dialogs use their own
 titles, and their backdrop extends across the full app surface, including
@@ -348,7 +349,7 @@ not count as reaching latest. The last displayed label remains unchanged through
 Reduced motion returns immediately, and preference changes preserve detached reading.
 
 When the Agent is idle, the Activity Indicator shows its name without an idle
-status label. The centered chip fits its current visible content in both
+status label. The chip fits its current visible content in both
 dimensions within the available width. It transitions to the new size when text
 or controls appear, change or disappear, including when the Start button gives
 way to the Starting status. Initial render and reduced motion settle without an

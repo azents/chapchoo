@@ -7,12 +7,14 @@ struct ModelConnection: Identifiable, Hashable, Sendable {
   let name: String
   let email: String?
   let kind: Chapchoo_Authentication_Kind
+  let createdAt: Date?
 
   init(_ value: Chapchoo_Authentication_Authentication) {
     id = value.id
     name = value.name
     email = value.hasEmail ? value.email : nil
     kind = value.kind
+    createdAt = value.hasCreatedAt ? value.createdAt.date : nil
   }
 }
 

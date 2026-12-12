@@ -119,26 +119,50 @@ private final class ExecutionSettingsModel {
 }
 
 struct ChatSettingsView: View {
+  enum Page: Hashable {
+    case all, model, permission, runtime, prompt
+
+    var title: LocalizedStringKey {
+      switch self {
+      case .all: "Execution Settings"
+      case .model: "Model"
+      case .permission: "Permission Mode"
+      case .runtime: "Codex Runtime"
+      case .prompt: "Applied System Prompt"
+      }
+    }
+  }
+
+  let page: Page
   @Environment(\.dismiss) private var dismiss
   @State private var editor: ExecutionSettingsModel
 
-  init(active: ActiveClient, snapshot: ChatSnapshot) {
+  init(active: ActiveClient, snapshot: ChatSnapshot, page: Page = .all) {
+    self.page = page
     _editor = State(initialValue: ExecutionSettingsModel(active: active, snapshot: snapshot))
   }
 
   var body: some View {
     NavigationStack {
       Form {
-        if let error = editor.error { Text(error).foregroundStyle(.secondary) }
+        if let error = editor.error { ChapchooNotice(message: error) }
         if let settings = editor.settings {
-          modelSection(settings)
-          permissionSection(settings)
-          supplySection(settings)
-          Section("Applied System Prompt") {
-            if let instructions = settings.instructions {
-              Text(instructions).textSelection(.enabled)
-            } else {
-              Text("There is no applied prompt.").foregroundStyle(.secondary)
+          if page == .all || page == .model {
+            modelSection(settings).listRowBackground(ChapchooTheme.surfaceWarm)
+          }
+          if page == .all || page == .permission {
+            permissionSection(settings).listRowBackground(ChapchooTheme.surfaceWarm)
+          }
+          if page == .all || page == .runtime {
+            supplySection(settings).listRowBackground(ChapchooTheme.surfaceWarm)
+          }
+          if page == .all || page == .prompt {
+            Section("Applied System Prompt") {
+              if let instructions = settings.instructions {
+                Text(instructions).textSelection(.enabled)
+              } else {
+                Text("There is no applied prompt.").foregroundStyle(.secondary)
+              }
             }
           }
         } else if editor.error != nil {
@@ -147,8 +171,9 @@ struct ChatSettingsView: View {
           ProgressView("Loading execution settings…")
         }
       }
-      .chapchooCanvas()
-      .navigationTitle("Execution Settings")
+      .chapchooSheetForm()
+      .navigationTitle(page.title)
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
       .task { await editor.load() }
     }
@@ -184,6 +209,7 @@ struct ChatSettingsView: View {
         }
       }
       Button("Save Model Settings") { Task { await editor.saveModel(settings) } }
+        .buttonStyle(ChapchooActionStyle())
         .disabled(!editor.canSaveModel(settings))
     }
     .disabled(editor.busy)
@@ -200,6 +226,7 @@ struct ChatSettingsView: View {
           }
         }
         Button("Save Permission Mode") { Task { await editor.savePermission(settings) } }
+          .buttonStyle(ChapchooActionStyle())
           .disabled(!editor.canSavePermission(settings))
       }
       .disabled(editor.busy)
@@ -220,6 +247,7 @@ struct ChatSettingsView: View {
           .autocorrectionDisabled()
       }
       Button("Save Runtime") { Task { await editor.saveSupply(settings) } }
+        .buttonStyle(ChapchooActionStyle())
         .disabled(editor.busy || (!editor.managed && !editor.path.hasPrefix("/")))
     }
     .disabled(editor.busy)

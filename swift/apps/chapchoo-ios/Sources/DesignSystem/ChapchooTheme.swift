@@ -9,6 +9,17 @@ enum ChapchooTheme {
   static let selected = Color(.chapchooSelected)
   static let quiet = Color(.chapchooSecondary)
   static let border = Color(.chapchooBorder)
+  static let navigation = Color(.chapchooNavigation)
+  static let surface = Color(.chapchooSurface)
+  static let overlay = Color(.chapchooOverlay)
+  static let onAccent = Color(.chapchooOnAccent)
+  static let accentSoft = Color(.chapchooAccentSoft)
+  static let borderStrong = Color(.chapchooBorderStrong)
+  static let muted = Color(.chapchooMuted)
+  static let warning = Color(.chapchooWarning)
+  static let warningSoft = Color(.chapchooWarningSoft)
+  static let danger = Color(.chapchooDanger)
+  static let dangerSoft = Color(.chapchooDangerSoft)
 
   static let contentPadding = ChapchooMetrics.largeSpacing
   static let contentSpacing = ChapchooMetrics.extraLargeSpacing
@@ -19,5 +30,7 @@ extension View {
   func chapchooCanvas() -> some View {
     scrollContentBackground(.hidden)
       .background(ChapchooTheme.canvas.ignoresSafeArea())
+      .foregroundStyle(ChapchooTheme.ink)
+      .toolbarBackground(.hidden, for: .navigationBar)
   }
 }

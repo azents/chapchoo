@@ -7,7 +7,9 @@ on:
       - 'proto/chapchoo/**'
       - 'DESIGN.md'
       - 'typescript/packages/ui/assets/icons/01-retriever/icon-1024.png'
+      - 'typescript/packages/ui/assets/icons/codex/**'
       - 'typescript/packages/ui/assets/mascots/transparent/*.png'
+      - 'typescript/packages/ui/src/profileColors.json'
       - '.github/workflows/ios.yaml'
   push:
     branches: [main]
@@ -16,7 +18,9 @@ on:
       - 'proto/chapchoo/**'
       - 'DESIGN.md'
       - 'typescript/packages/ui/assets/icons/01-retriever/icon-1024.png'
+      - 'typescript/packages/ui/assets/icons/codex/**'
       - 'typescript/packages/ui/assets/mascots/transparent/*.png'
+      - 'typescript/packages/ui/src/profileColors.json'
       - '.github/workflows/ios.yaml'
   workflow_dispatch:
 

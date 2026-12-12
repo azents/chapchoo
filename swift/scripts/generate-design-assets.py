@@ -63,6 +63,17 @@ def main():
         "selected",
         "secondary",
         "border",
+        "navigation",
+        "surface",
+        "overlay",
+        "onAccent",
+        "accentSoft",
+        "borderStrong",
+        "muted",
+        "warning",
+        "warningSoft",
+        "danger",
+        "dangerSoft",
     )
     for role in roles:
         light = color_entry(tokens["colors"][role])
@@ -72,6 +83,16 @@ def main():
             CATALOG / f"Chapchoo{role[0].upper()}{role[1:]}.colorset",
             {"colors": [light, dark]},
         )
+
+    profile_colors = json.loads((ASSETS.parent / "src/profileColors.json").read_text())
+    for key, colors in profile_colors["light"].items():
+        for role, value in colors.items():
+            dark = color_entry(profile_colors["dark"][key][role])
+            dark["appearances"] = [{"appearance": "luminosity", "value": "dark"}]
+            catalog_entry(
+                CATALOG / f"AgentPalette-{key}-{role}.colorset",
+                {"colors": [color_entry(value), dark]},
+            )
 
     app_icon = CATALOG / "AppIcon.appiconset"
     catalog_entry(
@@ -89,6 +110,18 @@ def main():
     )
     shutil.copyfile(ASSETS / "icons/01-retriever/icon-1024.png", app_icon / "Icon.png")
 
+    codex = ASSETS / "icons/codex"
+    codex_image = CATALOG / "CodexMark.imageset"
+    catalog_entry(
+        codex_image,
+        {
+            "images": [{"filename": "logo.svg", "idiom": "universal"}],
+            "properties": {"preserves-vector-representation": True},
+        },
+    )
+    shutil.copyfile(codex / "logo.svg", codex_image / "logo.svg")
+    shutil.copyfile(codex / "LICENSE", GENERATED / "CodexArtworkLicense.txt")
+
     for source in sorted((ASSETS / "mascots/transparent").glob("*.png")):
         mascot = CATALOG / f"Agent-{source.stem}.imageset"
         catalog_entry(
@@ -100,8 +133,14 @@ def main():
         "// Generated from DESIGN.md.\n"
         "import CoreGraphics\n\n"
         "enum ChapchooMetrics {\n"
+        f"  static let smallSpacing: CGFloat = {points(tokens['spacing']['sm'])}\n"
+        f"  static let mediumSpacing: CGFloat = {points(tokens['spacing']['md'])}\n"
         f"  static let largeSpacing: CGFloat = {points(tokens['spacing']['lg'])}\n"
         f"  static let extraLargeSpacing: CGFloat = {points(tokens['spacing']['xl'])}\n"
+        f"  static let controlRadius: CGFloat = {points(tokens['rounded']['control'])}\n"
+        f"  static let surfaceRadius: CGFloat = {points(tokens['rounded']['surface'])}\n"
+        f"  static let touchTarget: CGFloat = {tokens['layout']['touchTarget']}\n"
+        f"  static let readingMeasure: CGFloat = {tokens['layout']['readingMeasure']}\n"
         "}\n",
         encoding="utf-8",
     )
