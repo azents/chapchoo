@@ -47,6 +47,22 @@ writers share the lock. This barrier stores no events.
 No application history or credentials belong in change frames. There
 is no switch to process-local delivery on a Redis failure.
 
+## Standalone relay processes
+
+The independent relay binary accepts only loopback connections behind an
+HTTP/2 TLS ingress. Each placement, admission and renewal call routes by
+the same opaque identifier. A replica matches one phone stream to the
+current host binding, enforces grant validity on both directions when
+configured for official service and retires the pair on disconnect.
+The self-hosted role has no issuer. The issuer process holds signing
+authority separately. Relay placement is volatile and does not confer
+account access. The chart does not install or provision these roles.
+
+See the [operator contract](../../../../infra/relay/README.md) for inputs,
+drain sequence and the disposable ingress check. The check exercises
+local TLS termination, replacement and renewal. Production ingress and
+device behavior require separate qualification.
+
 ## Preparation
 
 A single fixed-name prepare Job uses both native Helm pre-install/pre-upgrade
@@ -265,6 +281,10 @@ credential rotation does not change representation identity.
 - [Verification layers and release evidence](acceptance.md) — Each test layer establishes a specific owned contract. Synthetic SDK bytes, real Engine acceptance, browser journeys and live cluster rollout are different evidence.
 
 ## References
+
+- [Relay service](../../../../rust/crates/relay/src/bin/chapchoo-relay.rs)
+- [Placement and transport](../../../../proto/chapchoo/relay.proto)
+- [TLS ingress acceptance](../../../../rust/crates/relay/tests/ingress.rs)
 
 - [`infra/charts/chapchoo`](../../../../infra/charts/chapchoo)
 - [`testenv/chapchoo/argocd-example.yaml`](../../../../testenv/chapchoo/argocd-example.yaml)

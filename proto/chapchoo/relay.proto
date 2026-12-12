@@ -12,3 +12,47 @@ service Relay {
 message Chunk {
   bytes data = 1;
 }
+
+// The same x-chapchoo-route value is required on all placement calls.
+// A route is a digest of an installation public key and a random lane.
+// Challenges and bindings are random, short-lived and local to one replica.
+service Placement {
+  rpc Challenge(HostRequest) returns (Ticket);
+  rpc Locate(Route) returns (Ticket);
+  rpc Renew(Renewal) returns (Ticket);
+}
+
+service Entitlements {
+  rpc Issue(Enrollment) returns (Grant);
+}
+
+message Route { bytes id = 1; }
+message Ticket { bytes binding = 1; }
+message HostRequest {
+  bytes installation = 1;
+  bytes lane = 2;
+  Grant grant = 3;
+}
+
+// Binary x-chapchoo-open-bin metadata on Relay.Open. Host proof signs the
+// challenge and route. A phone presents only a binding returned by Locate.
+message Admission {
+  bytes binding = 1;
+  bytes host_proof = 2;
+}
+message Enrollment {
+  bytes installation = 1;
+  bytes signature = 2;
+}
+message Grant {
+  bytes installation = 1;
+  bytes audience = 2;
+  uint64 issued_at = 3;
+  uint64 expires_at = 4;
+  bytes signature = 5;
+}
+message Renewal {
+  bytes binding = 1;
+  Grant grant = 2;
+  bytes host_proof = 3;
+}

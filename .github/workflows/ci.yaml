@@ -91,6 +91,12 @@ jobs:
       - run: bash scripts/check-rust.sh --ci-checks
       - name: Detect writer loss with live Redis subscribers
         run: bash scripts/check-change-loss.sh
+      - name: Exercise relay placement and renewal behind TLS ingress
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx
+          cd rust
+          cargo test --locked -p chapchoo-relay --test ingress -- --ignored
       - name: Preserve per-crate compilation timing
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
