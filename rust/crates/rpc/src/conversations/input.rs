@@ -55,7 +55,11 @@ pub(super) async fn submit_attached(
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
     service.admit()?;
     let actor = service.caller(&request)?;
-    if service.attachment_uploads().is_none() {
+    let enabled = match &actor {
+        Caller::Local(_, _) => service.local.as_ref().is_some_and(|local| local.uploads),
+        Caller::Session(_) => service.attachment_uploads().is_some(),
+    };
+    if !enabled {
         return Err(Status::unimplemented("Attachment Send is unavailable"));
     }
     let value = request.into_inner();
