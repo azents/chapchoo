@@ -92,6 +92,7 @@ final class ClientModel {
   }
 
   struct ConnectionAttempt {
+    var retryDelay = 1
     let server: SavedServer
     let account: ConnectedAccount?
   }
@@ -113,6 +114,7 @@ final class ClientModel {
   private(set) var notice: String?
 
   let reads = ClientReadStore()
+  let creations = PendingAgentCreations()
   private let storage: RegistryStorage
   private let keychain: SessionKeychain
   private var operation: Task<Void, Never>?
@@ -151,7 +153,8 @@ final class ClientModel {
   }
 
   func pairMac(
-    code: String, phone: String,
+    code: String, phone: String, retry: PendingMac?,
+    pending: @Sendable (PendingMac) async -> Void,
     display: @Sendable (PairingComparison) async -> Void
   ) async throws {
     let invitation = try MacInvitation(code: code)
@@ -163,8 +166,17 @@ final class ClientModel {
       let scope = SessionScope(destination: server.destination, accountID: account.id)
       return try keychain.load(scope)?.mac
     }
-    let login = try await VerifiedConnection.pair(
-      invite: invitation, phone: phone, existingDevice: prior?.device, display: display)
+    let login: MacLogin
+    if let retry {
+      guard retry.access.registration.installation == invitation.message.installation,
+        retry.origin.url == invitation.origin.url
+      else { throw PairingFailure.invalidCode }
+      login = try await retry.verify()
+    } else {
+      login = try await VerifiedConnection.pair(
+        invite: invitation, phone: phone, existingDevice: prior?.device, pending: pending,
+        display: display)
+    }
     do {
       try Task.checkCancellation()
       guard case .addServer = screen else { throw CancellationError() }
@@ -228,6 +240,20 @@ final class ClientModel {
       account ?? server.accounts.first(where: { $0.id == server.selectedAccountID })
       ?? server.accounts.first
     connect(ConnectionAttempt(server: server, account: addAccount ? nil : selected))
+  }
+
+  func retrySavedMac(_ attempt: ConnectionAttempt) async {
+    guard attempt.server.isMac, let account = attempt.account else { return }
+    do {
+      try await Task.sleep(for: .seconds(attempt.retryDelay))
+      try Task.checkCancellation()
+    } catch { return }
+    guard case .unavailable(let current?, _) = screen, current.server == attempt.server,
+      current.account == account
+    else { return }
+    var next = attempt
+    next.retryDelay = min(30, attempt.retryDelay * 2)
+    connect(next)
   }
 
   func connect(_ attempt: ConnectionAttempt) {
@@ -599,6 +625,7 @@ final class ClientModel {
         let scope = SessionScope(destination: server.destination, accountID: account.id)
         try keychain.remove(scope)
         reads.clear(scope)
+        creations.clear(scope)
       }
       var next = registry
       next.update(
@@ -627,6 +654,7 @@ final class ClientModel {
       let credential = try keychain.load(scope)
       try keychain.remove(scope)
       reads.clear(scope)
+      creations.clear(scope)
       if server.isMac { return nil }
       return credential.map { RetiredSession(scope: scope, credential: $0) }
     }

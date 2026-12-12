@@ -81,5 +81,42 @@ func pairsWithDisposableMac() async throws {
   #expect(!catalog.mascots.isEmpty)
   let connections = try await active.modelConnections()
   #expect(connections.count == 2)
+  let agent = try #require(agents.first)
+  try await checkAttachedAdmission(active, agent: agent)
   await login.connection.close()
+}
+
+// Admit the first piece only. Never dispatch work to a real model from a fixture.
+private func checkAttachedAdmission(_ active: ActiveClient, agent: ClientAgent) async throws {
+  try await active.connection.call(active.credential) { rpc, headers in
+    let api = Chapchoo_Conversations_ChatAttachmentUpload.Client(wrapping: rpc)
+    let bytes = Data("test".utf8)
+    let receipt: Chapchoo_Conversations_ChatUploadReceipt = try await api.upload(
+      metadata: headers, options: VerifiedConnection.deadline
+    ) { writer in
+      var header = Chapchoo_Conversations_ChatUploadHeader()
+      header.agentID = agent.id
+      header.displayName = "sample.txt"
+      header.declaredBytes = UInt64(bytes.count)
+      var frame = Chapchoo_Conversations_ChatUploadFrame()
+      frame.part = .header(header)
+      try await writer.write(frame)
+      frame.part = .content(bytes)
+      try await writer.write(frame)
+      frame.part = .complete(.init())
+      try await writer.write(frame)
+    }
+    var input = Chapchoo_Conversations_OwnerAttachedInputPiece()
+    input.uploadIds = [receipt.uploadID]
+    input.piece.agentID = agent.id
+    input.piece.conversationID = receipt.conversationID
+    input.piece.requestID = UUID().uuidString
+    input.piece.target.target = .notStarted(.init())
+    input.piece.content = Data("a".utf8)
+    input.piece.totalBytes = 2
+    let progress: Chapchoo_Conversations_OwnerInputProgress =
+      try await Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
+      .submitAttachedInput(input, metadata: headers, options: VerifiedConnection.deadline)
+    #expect(progress.uploading.nextOffset == 1)
+  }
 }

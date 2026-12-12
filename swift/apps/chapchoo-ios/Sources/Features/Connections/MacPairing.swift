@@ -95,6 +95,17 @@ struct MacInvitation: Sendable {
   }
 }
 
+// Retained only by the pairing sheet until success, cancellation or rescan.
+struct PendingMac: Sendable {
+  let origin: ServerAddress
+  let access: MacAccess
+  let name: String
+
+  func verify() async throws -> MacLogin {
+    try await VerifiedConnection.connectMac(origin: origin, access: access, name: name)
+  }
+}
+
 struct MacLogin: Sendable {
   let server: SavedServer
   let account: ConnectedAccount
@@ -105,6 +116,7 @@ struct MacLogin: Sendable {
 extension VerifiedConnection {
   static func pair(
     invite: MacInvitation, phone: String, existingDevice: Data?,
+    pending: @Sendable (PendingMac) async -> Void = { _ in },
     display: @Sendable (PairingComparison) async -> Void
   ) async throws -> MacLogin {
     let key =
@@ -142,7 +154,9 @@ extension VerifiedConnection {
     }
     pipe.close()
     let access = MacAccess(device: key.rawRepresentation, registration: expected)
-    return try await connectMac(origin: invite.origin, access: access, name: comparison.name)
+    let attempt = PendingMac(origin: invite.origin, access: access, name: comparison.name)
+    await pending(attempt)
+    return try await attempt.verify()
   }
 
   static func connectMac(origin: ServerAddress, access: MacAccess, name: String) async throws

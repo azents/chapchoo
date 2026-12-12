@@ -7,6 +7,8 @@ struct PairMacView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
   @State private var permission = AVCaptureDevice.authorizationStatus(for: .video)
+  @State private var attemptID = UUID()
+  @State private var pending: PendingMac?
   @State private var code: String?
   @State private var comparison: PairingComparison?
   @State private var failure: String?
@@ -17,12 +19,21 @@ struct PairMacView: View {
         VStack(alignment: .leading, spacing: 20) {
           if let failure {
             ChapchooNotice(message: failure)
+            if pending != nil {
+              Button("Check Connection") {
+                self.failure = nil
+                attemptID = UUID()
+              }.buttonStyle(ChapchooActionStyle())
+            }
             Button("Scan Again") {
+              pending = nil
               code = nil
               comparison = nil
               self.failure = nil
             }
             .buttonStyle(ChapchooActionStyle())
+          } else if pending != nil {
+            ProgressView("Connecting to your Mac…")
           } else if let comparison {
             Text(comparison.name).font(.title2.bold())
             Text("Check that these digits match on your Mac, then choose Allow there.")
@@ -45,7 +56,10 @@ struct PairMacView: View {
             } else if permission == .authorized {
               if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
                 MacCodeScanner { value in
-                  if code == nil { code = value }
+                  if code == nil {
+                    code = value
+                    attemptID = UUID()
+                  }
                 } failed: {
                   failure = String(localized: "The camera is unavailable.")
                 }
@@ -76,10 +90,15 @@ struct PairMacView: View {
       ) { _ in
         permission = AVCaptureDevice.authorizationStatus(for: .video)
       }
-      .task(id: code) {
+      .task(id: attemptID) {
         guard let code else { return }
         do {
-          try await model.pairMac(code: code, phone: UIDevice.current.name) { match in
+          try await model.pairMac(
+            code: code, phone: UIDevice.current.name, retry: pending,
+            pending: { value in
+              await MainActor.run { pending = value }
+            }
+          ) { match in
             await MainActor.run { comparison = match }
           }
           dismiss()
