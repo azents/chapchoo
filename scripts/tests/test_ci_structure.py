@@ -396,13 +396,22 @@ class CiStructureTests(unittest.TestCase):
         script = textwrap.dedent(step.split("run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            subprocess.run(["git", "init", "-q", root], check=True)
+            # A worktree commit hook can export an absolute GIT_INDEX_FILE.
+            # Keep all fixture repository operations inside the temporary tree.
+            fixture_env = {
+                key: value
+                for key, value in os.environ.items()
+                if not key.startswith("GIT_")
+            }
+            subprocess.run(["git", "init", "-q", root], env=fixture_env, check=True)
 
             def stage(path: str, contents: str) -> None:
                 file = root / path
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(contents)
-                subprocess.run(["git", "add", "--", path], cwd=root, check=True)
+                subprocess.run(
+                    ["git", "add", "--", path], cwd=root, env=fixture_env, check=True
+                )
 
             def cache_key(architecture: str = "x86_64") -> str:
                 output = root / "output"
@@ -411,7 +420,7 @@ class CiStructureTests(unittest.TestCase):
                     ["bash", "-c", script],
                     cwd=root,
                     env={
-                        **os.environ,
+                        **fixture_env,
                         "ARCHITECTURE": architecture,
                         "GITHUB_OUTPUT": str(output),
                     },

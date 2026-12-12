@@ -7,6 +7,17 @@
 //! use chapchoo_persistence::Store;
 //! ```
 
+/// Public carrier. Even encrypted records must remain out of diagnostics.
+pub mod relay {
+    tonic::include_proto!("chapchoo.relay");
+
+    impl std::fmt::Debug for Chunk {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("Chunk").finish_non_exhaustive()
+        }
+    }
+}
+
 /// Component tool messages contain private arguments/results and sealed scope.
 pub mod server_tools {
     tonic::include_proto!("chapchoo.server_tools");

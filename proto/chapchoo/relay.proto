@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package chapchoo.relay;
+
+// One bidirectional call carries one endpoint of an ordered TLS byte stream.
+// Placement and admission are decided before forwarding the first record.
+service Relay {
+  rpc Open(stream Chunk) returns (stream Chunk);
+}
+
+// Binary fragments have no meaning at the relay. Exactly 1..16384 octets.
+message Chunk {
+  bytes data = 1;
+}

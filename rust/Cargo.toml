@@ -5,6 +5,8 @@ members = [
     "crates/persistence",
     "crates/attachment-raster",
     "crates/protocol",
+    "crates/relay",
+    "crates/changes",
     "crates/service",
     "crates/rpc",
     "crates/mail",
