@@ -195,7 +195,7 @@ async fn apply(
             }
             normalized
         }
-        _ => saved,
+        _ => saved.clone(),
     };
     if matches!(request, Action::Read)
         && slot.is_none()
