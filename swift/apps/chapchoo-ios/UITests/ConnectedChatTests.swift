@@ -438,7 +438,7 @@ final class ConnectedChatTests: XCTestCase {
     app.buttons["Fixture Connection"].tap()
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["Create Agent"].waitForExistence(timeout: 10))
-    app.navigationBars.buttons["Close"].tap()
+    app.buttons["Close"].tap()
     agent.tap()
     let body = app.staticTexts[ConnectedChatFixture.body]
     XCTAssertTrue(body.waitForExistence(timeout: 20))
@@ -460,9 +460,9 @@ final class ConnectedChatTests: XCTestCase {
     Self.capture("Full History", in: app)
     toolRecord.tap()
     XCTAssertTrue(app.staticTexts["Tool Output"].waitForExistence(timeout: 10))
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.buttons["BackButton"].tap()
     XCTAssertTrue(app.navigationBars["Full History"].waitForExistence(timeout: 10))
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.buttons["BackButton"].tap()
     XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
     let profile = app.buttons["work-agent-details"]
     XCTAssertTrue(profile.wait(for: \.isHittable, toEqual: true, timeout: 10))
@@ -470,8 +470,9 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Agent Details"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Edit Profile"].isHittable)
     Self.capture("Agent Details", in: app)
-    app.navigationBars["Agent Details"].buttons["Done"].tap()
-    app.navigationBars["Work Status"].buttons["Done"].tap()
+    app.buttons["agent-details-done"].tap()
+    XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
+    app.buttons["work-status-done"].tap()
     XCTAssertTrue(app.staticTexts["This Computer is offline."].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["Send"].isEnabled)
 
@@ -492,10 +493,11 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["conversation-loading"].exists)
 
     capture("Restored Chapchoo conversation", in: app)
-    if app.buttons["Open Navigation"].exists {
-      exerciseDrawer(app, studioPort: studioPort, availability: availability)
-    } else {
+    // Wide simulator runs set TEST_RUNNER_CHAPCHOO_TEST_REGULAR_NAVIGATION=1.
+    if ProcessInfo.processInfo.environment["CHAPCHOO_TEST_REGULAR_NAVIGATION"] == "1" {
       exerciseSplitNavigation(app)
+    } else {
+      exerciseDrawer(app, studioPort: studioPort, availability: availability)
     }
   }
 
