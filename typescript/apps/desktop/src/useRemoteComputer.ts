@@ -57,7 +57,10 @@ export function useRemoteComputer(
     let active = true;
     let reading = false;
     let queued = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 500;
     async function read(owner: ClientScope): Promise<void> {
+      clearTimeout(retry);
       if (reading) {
         queued = true;
         return;
@@ -74,10 +77,23 @@ export function useRemoteComputer(
         );
         if (active && !busy.current && revision.current === version) {
           setState({ computer: computerFor(owner, response), stale: false });
+          delay = 500;
         }
       } catch {
         if (active && !busy.current && revision.current === version) {
           setState((previous) => ({ ...previous, stale: true }));
+          if (!queued && (!changes || changes.connected())) {
+            retry = setTimeout(() => {
+              if (
+                active &&
+                !busy.current &&
+                (!changes || changes.connected())
+              ) {
+                void read(owner);
+              }
+            }, delay);
+            delay = Math.min(15_000, delay * 2);
+          }
         }
       } finally {
         reading = false;
@@ -94,6 +110,7 @@ export function useRemoteComputer(
     void read(scope);
     return (): void => {
       active = false;
+      clearTimeout(retry);
       unsubscribe?.();
     };
   }, [changes, refreshCount, scope, visibility]);

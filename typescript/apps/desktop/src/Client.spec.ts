@@ -47,6 +47,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
   const stopped = new Set<string>();
   let macConnected = false;
   let transcriptReads = 0;
+  let computerReads = 0;
   let releasePreviousMessage = (): void => {};
   let previousMessageRequested = false;
   const previousMessageRead = new Promise<void>((resolve) => {
@@ -135,6 +136,9 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
         );
       }
       if (operation === "get_agent_in_team") {
+        computerReads++;
+        if (computerReads === 1)
+          throw new Error("Transient Computer read failure");
         const request = Computers.TeamAgentRequest.decode(
           Uint8Array.from(payload),
         );
@@ -471,10 +475,14 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await expect(editor).toHaveText("First account only");
     expect(delivered.has("first")).toBe(false);
     expect(transcriptReads).toBeGreaterThan(0);
+    // No changes arrive after the first failed Computer read.
+    await expect.poll(() => computerReads).toBeGreaterThanOrEqual(2);
+    const recovered = computerReads;
     const baseline = transcriptReads;
     await page.clock.fastForward(20_000);
     await expect(editor).toHaveText("First account only");
     expect(transcriptReads).toBe(baseline);
+    expect(computerReads).toBe(recovered);
     macConnected = true;
     await page.evaluate((id) => window.publishAgentChange(id), agentId);
     await expect(send).toBeEnabled();

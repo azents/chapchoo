@@ -105,3 +105,11 @@ test a lagging reader. The old computer fixture used a 1970 lease deadline
 and failed on both databases with the authoritative clock. Its directory
 leases now outlive the fixture, and both cases pass. The first RPC hook
 also detected edits during the run. Repeat all hooks with the diff frozen.
+
+The split browser and container jobs exposed a shutdown ordering failure.
+Keep the supervised publisher alive until producers finish their final
+writes. The four runtime tests cover the last write, and the split Redis
+Computer browser scenario passed through process cleanup. Desktop now
+retries a failed initial Computer read without waiting for an unrelated
+change. Its build and 14 browser tests passed. Connected idle reads stay
+quiet. Design delta: None.
