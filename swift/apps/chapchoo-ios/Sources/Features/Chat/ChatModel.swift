@@ -111,15 +111,26 @@ final class ChatModel {
   }
 
   func showWhileActive() async {
+    async let preparation: Void = prepareIfNeeded()
     if latestPage == nil {
       latestPage = await session.reads.cachedPage(scope)
     }
     guard !Task.isCancelled else { return }
+    await preparation
     for await _ in active.changes.updates(.agent(initialAgent.id)) {
       guard !Task.isCancelled, session.isCurrent(active), !lostAccess else { return }
       async let messages: Void = refreshMessages()
       async let status: Void = refreshStatus()
       _ = await (messages, status)
+    }
+  }
+
+  private func prepareIfNeeded() async {
+    guard active.isMac else { return }
+    do { try await active.prepareMacAgent(initialAgent) } catch {
+      if !Task.isCancelled && session.isCurrent(active) {
+        headlineError = ClientModel.message(error)
+      }
     }
   }
 
@@ -397,6 +408,14 @@ final class ChatModel {
     guard let current, connected, item.failed else { return }
     perform {
       try await self.active.removeInput(item, snapshot: current)
+      await self.refreshStatus()
+    }
+  }
+
+  func resumePending(_ item: PendingChatInput) {
+    guard let current, connected, item.needsResume else { return }
+    perform {
+      try await self.active.resumeInput(item, snapshot: current)
       await self.refreshStatus()
     }
   }

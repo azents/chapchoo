@@ -13,6 +13,30 @@ the last Agent Chat after the current workspace can read that Agent. A denied
 or missing Agent returns the user to the list. Session credentials are
 device-local Keychain entries scoped to the verified endpoint and account.
 
+## Paired Mac
+
+Add Server offers **Pair a Mac**. The [scanner](../../../../swift/apps/chapchoo-ios/Sources/Features/Connections/PairMacView.swift)
+reads the short-lived code from [Paired devices](conversation-web.md#standalone-chat).
+The phone verifies the installation key on an inner TLS channel, displays
+the comparison digits and waits for approval. Each new channel requires
+fresh proof before the app can read account data. The [relay](deployment.md#standalone-relay-processes)
+only receives encrypted records and routing metadata.
+
+The [registry](../../../../swift/apps/chapchoo-ios/Sources/Features/Connections/ConnectionRegistry.swift)
+groups the Local account under the installation identity. The name and relay
+origin can change. This connection has no Add Account action. Home lists the
+Mac's Agents. Creation uses the Mac workspace and a model connection registered
+on that Mac. Opening Chat prepares the selected Agent. Retained work that needs
+an explicit restart offers Resume. Runtime installation remains on the Mac.
+
+When a live channel closes, the phone keeps the open conversation and draft
+in scope and disables sending until reconnection. A cold launch requires a
+fresh proof. Only verified removal matching the saved registration clears
+its credentials and scoped reads automatically. A connection failure offers
+retry and switching.
+
+## Direct connections
+
 The app uses the published HTTPS discovery descriptor and platform TLS. An
 explicit local HTTP origin uses one eligible socket and verifies the stored
 installation fingerprint before sending credentials. The address input shows a

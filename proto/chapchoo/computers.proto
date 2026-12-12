@@ -257,7 +257,17 @@ message InventoryResource {
 message ResourceInventory { repeated InventoryResource items = 1; ResourceCursor next_after = 2; }
 
 // Inner Client only. These operations have no hosted Computer lifecycle.
+message LocalInputRequest {
+  string agent_id = 1;
+  string conversation_id = 2;
+  string request_id = 3;
+  string input_id = 4;
+}
+message LocalInputState { bool needs_execution = 1; }
+
 service LocalAgents {
+  rpc InputState(LocalInputRequest) returns (LocalInputState);
+  rpc ResumeInput(LocalInputRequest) returns (google.protobuf.Empty);
   rpc List(AgentListRequest) returns (AgentList);
   rpc Get(AgentRequest) returns (Agent);
   rpc Prepare(AgentRequest) returns (Agent);

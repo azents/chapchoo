@@ -5,6 +5,7 @@ import SwiftUI
 @Observable
 private final class ExecutionSettingsModel {
   private let active: ActiveClient
+  var managesRuntime: Bool { !active.isMac }
   private let snapshot: ChatSnapshot
   private(set) var settings: AgentExecutionSettings?
   var modelID = ""
@@ -193,7 +194,7 @@ struct ChatSettingsView: View {
           if page == .all || page == .permission {
             permissionSection(settings).listRowBackground(ChapchooTheme.surfaceWarm)
           }
-          if page == .all || page == .runtime {
+          if editor.managesRuntime && (page == .all || page == .runtime) {
             supplySection(settings).listRowBackground(ChapchooTheme.surfaceWarm)
           }
           if page == .all || page == .prompt {

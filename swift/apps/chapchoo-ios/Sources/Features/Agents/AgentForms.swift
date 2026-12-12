@@ -407,7 +407,7 @@ struct CreateAgentView: View {
 
   private func environments(_ catalog: AgentCatalog) -> some View {
     VStack(alignment: .leading, spacing: 16) {
-      Label("Cloud", systemImage: "cloud").font(.subheadline)
+      if !active.isMac { Label("Cloud", systemImage: "cloud").font(.subheadline) }
       if catalog.environments.isEmpty {
         Text("No Cloud computers are available.").foregroundStyle(ChapchooTheme.quiet)
       }
@@ -416,11 +416,14 @@ struct CreateAgentView: View {
           flow.providerID = option.id
         } label: {
           HStack(spacing: 16) {
-            Image(systemName: option.kind == .docker ? "shippingbox" : "hexagon")
-              .frame(width: 48, height: 48)
-              .background(ChapchooTheme.surface, in: .rect(cornerRadius: 12))
+            Image(
+              systemName: active.isMac
+                ? "desktopcomputer" : (option.kind == .docker ? "shippingbox" : "hexagon")
+            )
+            .frame(width: 48, height: 48)
+            .background(ChapchooTheme.surface, in: .rect(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 4) {
-              Text(providerTitle(option)).font(.body.weight(.semibold))
+              if !active.isMac { Text(providerTitle(option)).font(.body.weight(.semibold)) }
               Text(option.name).font(.subheadline).foregroundStyle(ChapchooTheme.quiet)
             }
             Spacer(minLength: 0)
@@ -449,13 +452,20 @@ struct CreateAgentView: View {
   private var models: some View {
     VStack(alignment: .leading, spacing: 16) {
       if let provider = flow.catalog?.environments.first(where: { $0.id == flow.providerID }) {
-        Label(provider.name, systemImage: "hexagon").font(.subheadline)
-          .foregroundStyle(ChapchooTheme.quiet)
+        Label(provider.name, systemImage: active.isMac ? "desktopcomputer" : "hexagon").font(
+          .subheadline
+        )
+        .foregroundStyle(ChapchooTheme.quiet)
       }
-      HStack {
-        Spacer()
-        Button("Connect Model", systemImage: "plus") { modelSheet = true }
-          .buttonStyle(ChapchooActionStyle())
+      if active.isMac {
+        Text("Manage model connections on your Mac.").font(.footnote).foregroundStyle(
+          ChapchooTheme.quiet)
+      } else {
+        HStack {
+          Spacer()
+          Button("Connect Model", systemImage: "plus") { modelSheet = true }
+            .buttonStyle(ChapchooActionStyle())
+        }
       }
       ForEach(flow.connections) { connection in
         Button {

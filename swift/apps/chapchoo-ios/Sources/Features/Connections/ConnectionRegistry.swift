@@ -9,6 +9,10 @@ struct SavedServer: Codable, Hashable, Identifiable, Sendable {
   var selectedAccountID: String?
 
   var id: URL { destination.address }
+  var isMac: Bool { destination.mac != nil }
+  var displayAddress: String {
+    isMac ? String(localized: "Paired Mac") : id.absoluteString
+  }
 }
 
 struct SessionScope: Codable, Hashable, Sendable {

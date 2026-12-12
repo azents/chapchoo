@@ -256,6 +256,12 @@ pub(in crate::standalone) struct InputState {
     needs_execution: bool,
 }
 
+impl InputState {
+    pub(in crate::standalone) fn needs_execution(&self, input: &str) -> bool {
+        self.receipt.id == input && self.needs_execution
+    }
+}
+
 pub(in crate::standalone) async fn chat_input_status(
     host: &Host,
     scope: MessageScope,

@@ -98,16 +98,30 @@ extension ActiveClient {
     return try await connection.call(credential) { rpc, headers in
       var request = Chapchoo_Computers_AgentRequest()
       request.agentID = id
-      let value: Chapchoo_Computers_Agent = try await Chapchoo_Computers_Agents.Client(
-        wrapping: rpc
-      )
-      .get(request, metadata: headers, options: VerifiedConnection.deadline)
+      let value: Chapchoo_Computers_Agent =
+        if self.isMac {
+          try await Chapchoo_Computers_LocalAgents.Client(
+            wrapping: rpc
+          )
+          .get(request, metadata: headers, options: VerifiedConnection.deadline)
+        } else {
+          try await Chapchoo_Computers_Agents.Client(
+            wrapping: rpc
+          )
+          .get(request, metadata: headers, options: VerifiedConnection.deadline)
+        }
       guard value.id == id, value.teamID == team else { throw ClientFailure.unavailable }
       return try AgentRecord(value, workspaceID: team)
     }
   }
 
   func agentCatalog() async throws -> AgentCatalog {
+    if isMac {
+      var local = Chapchoo_Computers_ProviderChoice()
+      local.id = "local-installation"
+      local.name = String(localized: "Use this Mac")
+      return try await AgentCatalog(environments: [local], mascots: agentMascots())
+    }
     async let environments = connection.call(credential) { rpc, headers in
       let api = Chapchoo_Computers_ProviderCatalog.Client(wrapping: rpc)
       return try await collectClientPages { cursor in
@@ -124,14 +138,33 @@ extension ActiveClient {
     try await connection.call(credential) { rpc, headers in
       let api = Chapchoo_Computers_Agents.Client(wrapping: rpc)
       return try await collectClientPages { cursor in
-        let page: Chapchoo_Computers_AgentProfileImages = try await api.listProfileImages(
-          agentCatalogPage(after: cursor), metadata: headers, options: VerifiedConnection.deadline)
+        let page: Chapchoo_Computers_AgentProfileImages =
+          if self.isMac {
+            try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc).listProfileImages(
+              agentCatalogPage(after: cursor), metadata: headers,
+              options: VerifiedConnection.deadline)
+          } else {
+            try await api.listProfileImages(
+              agentCatalogPage(after: cursor), metadata: headers,
+              options: VerifiedConnection.deadline)
+          }
         return (page.items, page.hasNextAfter ? page.nextAfter : nil)
       }
     }
   }
 
   func modelConnections() async throws -> [ModelConnection] {
+    if isMac {
+      return try await connection.call(credential) { rpc, headers in
+        let api = Chapchoo_Computers_LocalAgents.Client(wrapping: rpc)
+        return try await collectClientPages { cursor in
+          let page: Chapchoo_Authentication_AuthenticationList = try await api.listConnections(
+            agentCatalogPage(after: cursor), metadata: headers, options: VerifiedConnection.deadline
+          )
+          return (page.items.map(ModelConnection.init), page.hasNextAfter ? page.nextAfter : nil)
+        }
+      }
+    }
     let team = modelWorkspaceScope
     async let personal = modelConnections(scope: .personal(.init()))
     if let team {
@@ -223,8 +256,13 @@ extension ActiveClient {
       request.teamID = team
       request.candidate = handle
       let result: Chapchoo_Computers_HandleAvailability =
-        try await Chapchoo_Computers_Agents.Client(wrapping: rpc)
-        .checkHandle(request, metadata: headers, options: VerifiedConnection.deadline)
+        if self.isMac {
+          try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc)
+            .checkHandle(request, metadata: headers, options: VerifiedConnection.deadline)
+        } else {
+          try await Chapchoo_Computers_Agents.Client(wrapping: rpc)
+            .checkHandle(request, metadata: headers, options: VerifiedConnection.deadline)
+        }
       return result.available
     }
   }
@@ -234,7 +272,7 @@ extension ActiveClient {
     return try await connection.call(credential) { rpc, headers in
       var request = Chapchoo_Computers_CreateAgentRequest()
       request.requestID = draft.requestID
-      request.environment = .providerID(draft.providerID)
+      request.environment = self.isMac ? .localInstallation(.init()) : .providerID(draft.providerID)
       request.teamID = team
       request.name = draft.profile.name
       request.handle = draft.profile.handle
@@ -243,8 +281,13 @@ extension ActiveClient {
       request.authenticationID = draft.authenticationID
       do {
         let result: Chapchoo_Computers_CreateAgentResult =
-          try await Chapchoo_Computers_Agents.Client(wrapping: rpc)
-          .create(request, metadata: headers, options: VerifiedConnection.deadline)
+          if self.isMac {
+            try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc)
+              .create(request, metadata: headers, options: VerifiedConnection.deadline)
+          } else {
+            try await Chapchoo_Computers_Agents.Client(wrapping: rpc)
+              .create(request, metadata: headers, options: VerifiedConnection.deadline)
+          }
         guard case .agent(let agent) = result.outcome, agent.teamID == team, !agent.id.isEmpty
         else { throw ClientFailure.invalidResponse }
         return agent.id
@@ -271,8 +314,13 @@ extension ActiveClient {
       var lookup = Chapchoo_Computers_CreationResultRequest()
       lookup.requestID = requestID
       let result: Chapchoo_Computers_HistoricalCreationResult =
-        try await Chapchoo_Computers_Agents.Client(wrapping: rpc).creationResult(
-          lookup, metadata: headers, options: VerifiedConnection.deadline)
+        if self.isMac {
+          try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc).creationResult(
+            lookup, metadata: headers, options: VerifiedConnection.deadline)
+        } else {
+          try await Chapchoo_Computers_Agents.Client(wrapping: rpc).creationResult(
+            lookup, metadata: headers, options: VerifiedConnection.deadline)
+        }
       switch result.outcome {
       case .present(let value):
         guard value.teamID == team, !value.assignedAgentID.isEmpty
@@ -297,10 +345,18 @@ extension ActiveClient {
       request.expected.name = current.name
       request.expected.profileImageID = current.imageID
       request.expected.paletteKey = current.palette
-      let value: Chapchoo_Computers_Agent = try await Chapchoo_Computers_Agents.Client(
-        wrapping: rpc
-      )
-      .updateProfile(request, metadata: headers, options: VerifiedConnection.deadline)
+      let value: Chapchoo_Computers_Agent =
+        if self.isMac {
+          try await Chapchoo_Computers_LocalAgents.Client(
+            wrapping: rpc
+          )
+          .updateProfile(request, metadata: headers, options: VerifiedConnection.deadline)
+        } else {
+          try await Chapchoo_Computers_Agents.Client(
+            wrapping: rpc
+          )
+          .updateProfile(request, metadata: headers, options: VerifiedConnection.deadline)
+        }
       guard value.id == current.id else { throw ClientFailure.invalidResponse }
       return try AgentRecord(value, workspaceID: team)
     }

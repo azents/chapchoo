@@ -286,8 +286,20 @@ extension ActiveClient {
             result.requestID = input.acceptance.requestID
             let status: Chapchoo_Conversations_OwnerInputStatus = try await api.inputResult(
               result, metadata: headers, options: VerifiedConnection.deadline)
+            var resume = false
+            if self.isMac && !status.failed && status.delivery.observation == nil {
+              var query = Chapchoo_Computers_LocalInputRequest()
+              query.agentID = scope.agentID
+              query.conversationID = scope.conversationID
+              query.requestID = input.acceptance.requestID
+              query.inputID = input.acceptance.id
+              let state: Chapchoo_Computers_LocalInputState =
+                try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc)
+                .inputState(query, metadata: headers, options: VerifiedConnection.deadline)
+              resume = state.needsExecution
+            }
             return PendingChatInput(
-              receipt: input.acceptance, failed: status.failed,
+              receipt: input.acceptance, failed: status.failed, needsResume: resume,
               delivery: status.delivery.observation
             )
           }
@@ -296,6 +308,19 @@ extension ActiveClient {
         for try await value in group { values.append(value) }
         return values.sorted { $0.receipt.acceptedAt < $1.receipt.acceptedAt }
       }
+    }
+  }
+
+  func resumeInput(_ input: PendingChatInput, snapshot: ChatSnapshot) async throws {
+    guard isMac, input.needsResume else { throw ClientFailure.invalidResponse }
+    try await connection.call(credential) { rpc, headers in
+      var query = Chapchoo_Computers_LocalInputRequest()
+      query.agentID = snapshot.record.agent.id
+      query.conversationID = snapshot.capture.conversationID
+      query.requestID = input.receipt.requestID
+      query.inputID = input.receipt.id
+      let _: Google_Protobuf_Empty = try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc)
+        .resumeInput(query, metadata: headers, options: VerifiedConnection.deadline)
     }
   }
 
@@ -338,6 +363,7 @@ extension ActiveClient {
 struct PendingChatInput: Identifiable, Sendable {
   let receipt: Chapchoo_Conversations_InputAcceptance
   let failed: Bool
+  var needsResume = false
   let delivery: Chapchoo_Conversations_InputDelivery.OneOf_Observation?
   var id: String { receipt.requestID }
 }
