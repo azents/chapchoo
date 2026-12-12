@@ -1,3 +1,4 @@
+import GRPCCore
 import Observation
 import SwiftUI
 
@@ -285,10 +286,21 @@ private final class AgentCreationModel {
         return id
       case .pending:
         if retry {
-          let finished = try await active.createAgent(creation)
-          try Task.checkCancellation()
-          creations.finish(creation, in: active)
-          return finished
+          do {
+            let finished = try await active.createAgent(creation)
+            try Task.checkCancellation()
+            creations.finish(creation, in: active)
+            return finished
+          } catch let rejection as RPCError
+            where
+            [.invalidArgument, .alreadyExists, .failedPrecondition, .permissionDenied, .notFound]
+            .contains(rejection.code)
+          {
+            try Task.checkCancellation()
+            creations.finish(creation, in: active)
+            pendingCreation = nil
+            throw rejection
+          }
         }
         error = String(localized: "The server has not confirmed this creation yet.")
         return nil

@@ -157,22 +157,21 @@ final class ClientModel {
     pending: @Sendable (PendingMac) async -> Void,
     display: @Sendable (PairingComparison) async -> Void
   ) async throws {
-    let invitation = try MacInvitation(code: code)
-    let existing = registry.servers.first {
-      $0.destination.mac?.installation == invitation.message.installation
-    }
-    let prior = try existing.flatMap { server -> MacAccess? in
-      guard let account = server.accounts.first else { throw ClientFailure.invalidResponse }
-      let scope = SessionScope(destination: server.destination, accountID: account.id)
-      return try keychain.load(scope)?.mac
-    }
     let login: MacLogin
     if let retry {
-      guard retry.access.registration.installation == invitation.message.installation,
-        retry.origin.url == invitation.origin.url
-      else { throw PairingFailure.invalidCode }
+      // The one-time invitation can expire after approval. Only the pinned
+      // installation and fresh proof for the retained registration matter now.
       login = try await retry.verify()
     } else {
+      let invitation = try MacInvitation(code: code)
+      let existing = registry.servers.first {
+        $0.destination.mac?.installation == invitation.message.installation
+      }
+      let prior = try existing.flatMap { server -> MacAccess? in
+        guard let account = server.accounts.first else { throw ClientFailure.invalidResponse }
+        let scope = SessionScope(destination: server.destination, accountID: account.id)
+        return try keychain.load(scope)?.mac
+      }
       login = try await VerifiedConnection.pair(
         invite: invitation, phone: phone, existingDevice: prior?.device, pending: pending,
         display: display)
@@ -182,6 +181,7 @@ final class ClientModel {
       guard case .addServer = screen else { throw CancellationError() }
       let server = login.server
       let scope = SessionScope(destination: server.destination, accountID: login.account.id)
+      let existing = registry.servers.first { $0.id == server.id }
       if let existing, existing.accounts.first?.id != login.account.id {
         throw ClientFailure.serverChanged
       }
@@ -190,7 +190,9 @@ final class ClientModel {
       next.update(server)
       next.selection = nil
       try persist(next)
-      if let existing { _ = try detachAccounts(existing.accounts, from: existing) }
+      if let existing, existing.destination != scope.destination {
+        _ = try detachAccounts(existing.accounts, from: existing)
+      }
       try await showWorkspace(
         login.connection, scope: scope, account: login.account, credential: login.credential)
     } catch {
