@@ -12,6 +12,7 @@ struct ClientRootView: View {
     var successPage: WorkspaceDrawerPage?
   }
 
+  @Environment(\.scenePhase) private var scenePhase
   @State private var model = ClientModel()
   @State private var drawer: WorkspaceDrawerPage?
   @State private var connectionReturn: ConnectionReturn?
@@ -58,6 +59,9 @@ struct ClientRootView: View {
                 if attempt.server.id.scheme == "http" { LocalNetworkSettingsLink() }
               }
               Button("Servers", action: backToConnections)
+            }
+            .task(id: scenePhase) {
+              if scenePhase == .active, let attempt { await model.retrySavedMac(attempt) }
             }
           case .changed(let server):
             ServerChangedView(model: model, server: server, showServers: backToConnections)
@@ -443,6 +447,9 @@ private struct ServerEditor: View {
       Section("Connection") {
         TextField("Name", text: $name)
         Text(server.displayAddress).font(.footnote).foregroundStyle(.secondary)
+        if let mac = server.destination.mac {
+          LabeledContent("Device ID", value: String(mac.registration.relayText.prefix(8)))
+        }
         Button("Rename") { model.rename(server, to: name) }
           .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           .disabled(
@@ -521,6 +528,7 @@ private struct ClientWorkspaceView: View {
     _drawer = drawer
     self.changeConnection = changeConnection
     _agentList = State(initialValue: WorkspaceAgentRead(active: active, session: model))
+    _creating = State(initialValue: model.creations[active] != nil)
     let saved = model.registry.selection?.conversationAgentID
     _restoring = State(initialValue: saved)
     if saved != nil { _compactColumn = State(initialValue: .detail) }
@@ -564,7 +572,7 @@ private struct ClientWorkspaceView: View {
       .chapchooSheet()
     }
     .sheet(isPresented: $creating) {
-      CreateAgentView(active: active) { id in
+      CreateAgentView(active: active, creations: model.creations) { id in
         Task { await load(selecting: id) }
       }
       .chapchooSheet()

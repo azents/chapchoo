@@ -96,6 +96,8 @@ async fn simulator_relay_peer() -> TestResult {
         std::fs::write(directory.join("digits"), digits)?;
         registry.approve(&invitation.lane)?;
         let device = registry.devices()?.phones.pop().ok_or("No registration")?;
+        // Exercise approval arriving before the dedicated placement.
+        tokio::time::sleep(Duration::from_secs(1)).await;
         let connection = listen(device.lane)?;
         while !directory.join("finish").exists() {
             tokio::time::sleep(Duration::from_millis(100)).await;

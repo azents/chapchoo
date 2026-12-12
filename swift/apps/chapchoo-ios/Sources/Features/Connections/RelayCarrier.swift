@@ -54,8 +54,22 @@ enum RelayCarrier {
     var route = Chapchoo_Relay_Route()
     route.id = Data.relayHash(Data("chapchoo.relay.route.v1\0".utf8), installation, lane)
     var metadata: Metadata = ["x-chapchoo-route": .string(route.id.relayText)]
-    let ticket: Chapchoo_Relay_Ticket = try await Chapchoo_Relay_Placement.Client(wrapping: rpc)
-      .locate(route, metadata: metadata, options: VerifiedConnection.deadline)
+    let placement = Chapchoo_Relay_Placement.Client(wrapping: rpc)
+    // Approval may arrive before the Mac has published its new waiting lane.
+    // Only retry the read. RelayPipe owns the 20-second setup deadline.
+    let ticket: Chapchoo_Relay_Ticket
+    var delay = 100
+    while true {
+      try Task.checkCancellation()
+      do {
+        ticket = try await placement.locate(
+          route, metadata: metadata, options: VerifiedConnection.deadline)
+        break
+      } catch let error as RPCError where error.code == .unavailable {
+        try await Task.sleep(for: .milliseconds(delay))
+        delay = min(2_000, delay * 2)
+      }
+    }
     guard ticket.binding.count == 32 else { throw ClientFailure.invalidResponse }
     var admission = Chapchoo_Relay_Admission()
     admission.binding = ticket.binding

@@ -1,6 +1,8 @@
 // One retained-volume assertion inside the existing disposable Kubernetes lifecycle.
+import console from "node:console";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 const execute = promisify(execFile);
 
 export function storageReentry(kubeconfig, namespace, computerId) {
@@ -16,23 +18,51 @@ export function storageReentry(kubeconfig, namespace, computerId) {
       );
       return result.stdout;
     } catch {
+      console.info(
+        args[0] === "get"
+          ? "Provider acceptance: failed to observe Computer Pods"
+          : "Provider acceptance: failed to execute storage check",
+      );
       throw new Error(
         "Owned cluster storage verification failed; output withheld",
       );
     }
   }
   async function pod() {
-    const response = JSON.parse(await kubectl(["get", "pods", "-o", "json"]));
-    const candidates = response.items.filter(
-      (item) =>
-        item.metadata?.annotations?.["chapchoo.com/computer"] === computerId &&
-        !item.metadata?.deletionTimestamp &&
-        item.status?.phase === "Running",
-    );
-    if (candidates.length !== 1) {
-      throw new Error("Expected one owned current Computer Pod");
-    }
-    return candidates[0].metadata.name;
+    // The Connector can reach Control before the kubelet publishes the
+    // container status. Observe readiness before issuing a single exec.
+    const deadline = Date.now() + 30_000;
+    do {
+      const response = JSON.parse(await kubectl(["get", "pods", "-o", "json"]));
+      const candidates = response.items.filter(
+        (item) =>
+          item.metadata?.annotations?.["chapchoo.com/computer"] ===
+            computerId && !item.metadata?.deletionTimestamp,
+      );
+      if (candidates.length > 1) {
+        console.info("Provider acceptance: multiple current Computer Pods");
+        throw new Error("Expected one owned current Computer Pod");
+      }
+      const [current] = candidates;
+      const status = current?.status;
+      if (
+        status?.phase === "Running" &&
+        status.containerStatuses?.some(
+          (container) =>
+            container.name === "computer-connector" &&
+            container.ready &&
+            container.state?.running,
+        )
+      ) {
+        return current.metadata.name;
+      }
+      if (["Failed", "Succeeded"].includes(status?.phase)) {
+        break;
+      }
+      await delay(200);
+    } while (Date.now() < deadline);
+    console.info("Provider acceptance: Computer Pod did not become ready");
+    throw new Error("Expected a running, ready Computer Connector");
   }
   const proof =
     "/workspace/.chapchoo-native/project-source/fsGroup-reentry-proof";

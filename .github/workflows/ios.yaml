@@ -35,7 +35,8 @@ jobs:
   native-tests:
     name: Swift quality and simulator tests
     runs-on: xcode-27
-    timeout-minutes: 25
+    # A cold Release compile plus both simulator suites can exceed 25 minutes.
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:

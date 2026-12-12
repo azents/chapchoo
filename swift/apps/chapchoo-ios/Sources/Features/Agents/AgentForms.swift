@@ -149,6 +149,24 @@ struct AgentProfileFields: View {
   }
 }
 
+// The workspace view is replaced when the verified transport changes.
+// Keep only the unresolved request, scoped to the original account and team.
+@MainActor
+final class PendingAgentCreations {
+  private var values: [SessionScope: [String: AgentCreation]] = [:]
+
+  subscript(_ active: ActiveClient) -> AgentCreation? {
+    get { values[active.scope]?[active.workspace.id] }
+    set { values[active.scope, default: [:]][active.workspace.id] = newValue }
+  }
+
+  func clear(_ scope: SessionScope) { values[scope] = nil }
+
+  func finish(_ creation: AgentCreation, in active: ActiveClient) {
+    if self[active]?.requestID == creation.requestID { self[active] = nil }
+  }
+}
+
 @MainActor
 @Observable
 private final class AgentCreationModel {
@@ -169,7 +187,19 @@ private final class AgentCreationModel {
   private(set) var pendingCreation: AgentCreation?
   private(set) var error: String?
 
-  init(active: ActiveClient) { self.active = active }
+  private let creations: PendingAgentCreations
+
+  init(active: ActiveClient, creations: PendingAgentCreations) {
+    self.active = active
+    self.creations = creations
+    if let pending = creations[active] {
+      pendingCreation = pending
+      draft = pending.profile
+      authenticationID = pending.authenticationID
+      providerID = pending.providerID
+      step = .profile
+    }
+  }
 
   func load() async {
     error = nil
@@ -217,9 +247,11 @@ private final class AgentCreationModel {
         error = String(localized: "That handle is already in use.")
         return nil
       }
+      creations[active] = creation
       do {
         let created = try await active.createAgent(creation)
         try Task.checkCancellation()
+        creations.finish(creation, in: active)
         return created
       } catch is CancellationError {
         return nil
@@ -228,6 +260,9 @@ private final class AgentCreationModel {
         pendingCreation = creation
         error = String(localized: "The server has not confirmed this creation yet.")
         return nil
+      } catch {
+        if !Task.isCancelled { creations.finish(creation, in: active) }
+        throw error
       }
     } catch is CancellationError {
       return nil
@@ -246,17 +281,20 @@ private final class AgentCreationModel {
       try Task.checkCancellation()
       switch result {
       case .present(let id):
+        creations.finish(creation, in: active)
         return id
       case .pending:
         if retry {
           let finished = try await active.createAgent(creation)
           try Task.checkCancellation()
+          creations.finish(creation, in: active)
           return finished
         }
         error = String(localized: "The server has not confirmed this creation yet.")
         return nil
       case .removed:
         error = String(localized: "This Agent was created and has since been removed.")
+        creations.finish(creation, in: active)
         pendingCreation = nil
         return nil
       }
@@ -283,10 +321,12 @@ struct CreateAgentView: View {
   @State private var nextSubmission: Submission?
   @State private var submissionRevision = 0
 
-  init(active: ActiveClient, onCreated: @escaping (String) -> Void) {
+  init(
+    active: ActiveClient, creations: PendingAgentCreations, onCreated: @escaping (String) -> Void
+  ) {
     self.active = active
     self.onCreated = onCreated
-    _flow = State(initialValue: AgentCreationModel(active: active))
+    _flow = State(initialValue: AgentCreationModel(active: active, creations: creations))
   }
 
   var body: some View {
@@ -344,6 +384,11 @@ struct CreateAgentView: View {
       }
       .task {
         for await _ in active.changes.updates(.catalog) { await flow.load() }
+      }
+      .task {
+        if let pending = flow.pendingCreation {
+          await submit(.recover(pending, retry: false))
+        }
       }
       .task(id: submissionRevision) {
         if let nextSubmission {
