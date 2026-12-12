@@ -84,3 +84,24 @@ dependency in this phase. Close each obsolete owner before switching accounts.
   End-to-end evidence across deployed roles and real devices remains a
   release prerequisite. Relay admission, Mac service and iPhone pairing
   remain phases 3 through 5. Design delta: None.
+
+### Review and CI follow-up
+
+The Client sweeper now invalidates Computer projections as database deadlines
+pass, including an abrupt Control loss without withdrawal. Committed drain
+also invalidates the catalog. Both stores exercised provider, key and Control
+expiry. iOS retries failed foreground reads with capped backoff while the
+stream is healthy. The UI test restores availability without a second hint.
+
+The first hosted component run failed three Web Chat cases whose fixtures
+still assumed polling. The fixture now drives ready and changes through a
+streaming response and the application decoder. All three targeted cases
+passed without increasing timeouts or enabling retries. Design delta: None.
+
+The re-review identified two further edge cases. Recovery now remains active
+through pagination and activity detail reads. Computer projections and
+provider availability use the same database clock as expiry. Both stores
+test a lagging reader. The old computer fixture used a 1970 lease deadline
+and failed on both databases with the authoritative clock. Its directory
+leases now outlive the fixture, and both cases pass. The first RPC hook
+also detected edits during the run. Repeat all hooks with the diff frozen.

@@ -520,8 +520,8 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["This Computer is offline."].exists)
     XCTAssertFalse(app.staticTexts["The server is disconnected."].exists)
 
+    // A successful retry must not require a second change on the healthy stream.
     availability.unavailable.withLock { $0 = false }
-    availability.changed()
     XCTAssertTrue(workStatusFailure.waitForNonExistence(timeout: 10))
     XCTAssertTrue(body.exists)
 

@@ -59,6 +59,9 @@ struct AgentChatView: View {
     .task(id: scenePhase) {
       if scenePhase == .active { await model.showWhileActive() }
     }
+    .task(id: scenePhase == .active && model.recoveryActive) {
+      if scenePhase == .active { await model.recoverReads() }
+    }
     .onChange(of: scenePhase) {
       if scenePhase != .active { model.stopForeground() }
     }

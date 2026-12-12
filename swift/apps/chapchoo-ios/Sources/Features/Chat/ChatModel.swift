@@ -123,6 +123,36 @@ final class ChatModel {
     }
   }
 
+  private var recovering = false
+
+  // Keep the task identity stable through pagination, activity details and
+  // queued reads even when an intermediate response clears an error.
+  var recoveryActive: Bool { recovering || needsReadRecovery }
+
+  private var needsReadRecovery: Bool {
+    !lostAccess && active.changes.connected
+      && (headlineError != nil || (completedStart && !statusAvailable) || activityReadFailed)
+  }
+
+  func recoverReads() async {
+    guard needsReadRecovery, !Task.isCancelled else { return }
+    recovering = true
+    defer { recovering = false }
+    var delay = 500
+    while needsReadRecovery && session.isCurrent(active) {
+      do {
+        try await Task.sleep(for: .milliseconds(delay))
+      } catch {
+        return
+      }
+      guard !Task.isCancelled, needsReadRecovery, session.isCurrent(active) else { return }
+      if headlineError != nil && !readingMessages { await refreshMessages() }
+      guard !Task.isCancelled, needsReadRecovery, session.isCurrent(active) else { return }
+      if (!statusAvailable || activityReadFailed) && !readingStatus { await refreshStatus() }
+      delay = min(15_000, delay * 2)
+    }
+  }
+
   func refreshMessages() async {
     guard !lostAccess, session.isCurrent(active) else { return }
     if readingMessages {
@@ -257,7 +287,7 @@ final class ChatModel {
     } catch {
       guard !Task.isCancelled, !lostAccess, session.isCurrent(active) else { return }
       // An activity read can race a request being resolved or its capture closing.
-      // Keep the verified Computer state and renew the detail on the next poll.
+      // Keep the verified Computer state and retry only while the read is unhealthy.
       activityReadFailed = true
     }
   }

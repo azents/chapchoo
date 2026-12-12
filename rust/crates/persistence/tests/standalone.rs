@@ -569,7 +569,7 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
     ));
     let mut database = SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
     database.batch_execute("UPDATE conversation_inputs SET consumer_expires_at=1")?;
-    store.expire_conversation_input_consumers().await?;
+    store.sweep_expirations(0).await?;
     let reclaimed = store
         .claim_conversation_input(candidate, DirectoryPolicy::default())
         .await?
@@ -586,7 +586,7 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
          JOIN conversations c ON c.id=i.conversation_id JOIN local_agent_executions b ON b.agent_id=c.agent_id;
          UPDATE conversation_inputs SET consumer_expires_at=1;",
     )?;
-    store.expire_conversation_input_consumers().await?;
+    store.sweep_expirations(0).await?;
     assert_eq!(
         store
             .conversation_input_queue_state(&input.conversation_id, &input.id)

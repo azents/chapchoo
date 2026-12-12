@@ -584,6 +584,28 @@ async fn exercise(
         "UPDATE provider_keys SET revoked_at=1",
     ] {
         mutate_fixture(connection, statement)?;
+        if statement.contains("expires_at=1") {
+            let mut changes = store.changes().subscribe().map_err(|_| "subscription")?;
+            let watermark = store.sweep_expirations(0).await?;
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(2), changes.next()).await?,
+                Ok(chapchoo_changes::Change::Catalog),
+            );
+            // Even a Client host behind this fixture's deadline must read
+            // the disconnected projection on the first invalidation.
+            let agent = store.agent(&owner_digest, ids.agent("one"), 0).await?;
+            assert_eq!(
+                agent.computer.management,
+                chapchoo_domain::ConnectionStatus::Disconnected
+            );
+            assert!(
+                store
+                    .available_providers(&owner_digest, None, 100, 0)
+                    .await?
+                    .is_empty()
+            );
+            store.sweep_expirations(watermark).await?;
+        }
         assert!(matches!(
             store.managed_resources(&source, one).await,
             Err(StoreError::Unauthenticated)
