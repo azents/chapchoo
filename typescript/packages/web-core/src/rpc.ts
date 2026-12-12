@@ -1,5 +1,8 @@
 import {
   AuthenticationClient,
+  ChangeScope,
+  ClientChangesClient,
+  type ClientChange,
   PersonalPreferencesClient,
   AccountLifecycleClient,
   TeamManagementClient,
@@ -144,7 +147,64 @@ export async function openChatOriginal(
   }
 }
 
+export function watchChanges(
+  client: ClientChangesClient,
+  token: string,
+  signal: AbortSignal,
+): ReadableStream<Uint8Array> {
+  const metadata = new Metadata();
+  metadata.set("authorization", `Bearer ${token}`);
+  const upstream = client.watch({}, metadata);
+  // The request can abort before the first pull or while the queue is full.
+  // Observe errors immediately. The iterator still terminates the response.
+  upstream.on("error", () => undefined);
+  const frames: AsyncIterable<ClientChange, void, unknown> = upstream;
+  const iterator = frames[Symbol.asyncIterator]();
+  const encoder = new TextEncoder();
+  const cancel = (): void => {
+    signal.removeEventListener("abort", cancel);
+    upstream.cancel();
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  const scopes: Partial<Record<ChangeScope, string>> = {
+    [ChangeScope.CHANGE_SCOPE_READY]: "ready",
+    [ChangeScope.CHANGE_SCOPE_ACCOUNT]: "account",
+    [ChangeScope.CHANGE_SCOPE_AGENT]: "agent",
+    [ChangeScope.CHANGE_SCOPE_CHAT]: "chat",
+    [ChangeScope.CHANGE_SCOPE_CATALOG]: "catalog",
+  };
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        if (signal.aborted) throw new Error("Disconnected");
+        const frame = await iterator.next();
+        if (frame.done) {
+          cancel();
+          controller.close();
+          return;
+        }
+        const { scope, agentIds } = frame.value;
+        const kind = scopes[scope];
+        if (
+          !kind ||
+          agentIds.length > 256 ||
+          agentIds.some((id) => !id || id.length > 128)
+        )
+          throw new Error("Invalid change");
+        controller.enqueue(
+          encoder.encode(JSON.stringify({ scope: kind, agentIds }) + "\n"),
+        );
+      } catch {
+        cancel();
+        controller.close();
+      }
+    },
+    cancel,
+  });
+}
+
 export interface BackendClients {
+  changes: ClientChangesClient;
   conversations: ConversationsClient;
   chatAttachments: ChatAttachmentUploadClient;
   agents: AgentsClient;
@@ -174,6 +234,7 @@ export function createBackend(config: WebConfig): BackendClients {
     "grpc.enable_retries": 0,
     "grpc.max_receive_message_length": 4 * 1024 * 1024,
   };
+  const changes = new ClientChangesClient(endpoint.host, security, options);
   const authentication = new AuthenticationClient(
     endpoint.host,
     security,
@@ -239,6 +300,7 @@ export function createBackend(config: WebConfig): BackendClients {
   );
   return {
     conversations,
+    changes,
     chatAttachments,
     agents,
     computers,
@@ -256,6 +318,7 @@ export function createBackend(config: WebConfig): BackendClients {
     displayDefaults,
     close(): void {
       conversations.close();
+      changes.close();
       chatAttachments.close();
       agents.close();
       computers.close();

@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdtempSync,
   mkdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -11,16 +12,46 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   assemblyArtifacts,
+  buildEnvironment,
   installedPackageRoot,
   safeEnvironment,
   dockerFixtureConfig,
   integrationBinary,
 } from "./index.ts";
 
+void test("only build children inherit the Cargo profile and Apple toolchain", () => {
+  const keys = ["CARGO_BUILD_JOBS", "CARGO_PROFILE_DEV_DEBUG", "DEVELOPER_DIR"];
+  const saved = new Map(keys.map((key) => [key, process.env[key]]));
+  try {
+    process.env.CARGO_BUILD_JOBS = "2";
+    process.env.CARGO_PROFILE_DEV_DEBUG = "0";
+    process.env.DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer";
+    const build = buildEnvironment();
+    assert.equal(build.CARGO_BUILD_JOBS, "2");
+    assert.equal(build.CARGO_PROFILE_DEV_DEBUG, "0");
+    assert.equal(
+      build.DEVELOPER_DIR,
+      process.platform === "darwin" ? process.env.DEVELOPER_DIR : undefined,
+    );
+    for (const key of keys) assert.equal(safeEnvironment()[key], undefined);
+    process.env.CARGO_BUILD_JOBS = "invalid";
+    process.env.DEVELOPER_DIR = "relative";
+    assert.equal(buildEnvironment().CARGO_BUILD_JOBS, undefined);
+    assert.equal(buildEnvironment().DEVELOPER_DIR, undefined);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 void test("both browser modes reuse the package; native-only mode ignores it", () => {
   const keys = ["CHAPCHOO_E2E_PACKAGE_ROOT", "CHAPCHOO_INTEGRATION_BINARY"];
   const saved = new Map(keys.map((key) => [key, process.env[key]]));
-  const root = mkdtempSync(join(tmpdir(), "chapchoo-assembly-artifacts-"));
+  const root = mkdtempSync(
+    join(realpathSync(tmpdir()), "chapchoo-assembly-artifacts-"),
+  );
   try {
     const packaged = join(root, "chapchoo");
     const standalone = join(root, "standalone");
@@ -97,7 +128,9 @@ void test("child environments omit backend, mail and Node preload authority", ()
 
 void test("explicit package prerequisites never fall back to source execution", () => {
   const saved = process.env.CHAPCHOO_E2E_PACKAGE_ROOT;
-  const root = mkdtempSync(join(tmpdir(), "chapchoo-package-prerequisite-"));
+  const root = mkdtempSync(
+    join(realpathSync(tmpdir()), "chapchoo-package-prerequisite-"),
+  );
   try {
     delete process.env.CHAPCHOO_E2E_PACKAGE_ROOT;
     assert.equal(installedPackageRoot(), null);
@@ -126,7 +159,9 @@ void test("real Docker prerequisites cannot implicitly authorize a daemon or acc
     "CHAPCHOO_INTEGRATION_DOCKER_IMAGE",
   ];
   const saved = new Map(keys.map((key) => [key, process.env[key]]));
-  const root = mkdtempSync(join(tmpdir(), "chapchoo-docker-prerequisite-"));
+  const root = mkdtempSync(
+    join(realpathSync(tmpdir()), "chapchoo-docker-prerequisite-"),
+  );
   try {
     for (const key of keys) {
       delete process.env[key];
@@ -165,7 +200,9 @@ void test("real Docker prerequisites cannot implicitly authorize a daemon or acc
 
 void test("native integration artifact selection never borrows a web package or replaces a bad explicit binary", () => {
   const saved = process.env.CHAPCHOO_INTEGRATION_BINARY;
-  const root = mkdtempSync(join(tmpdir(), "chapchoo-native-binary-"));
+  const root = mkdtempSync(
+    join(realpathSync(tmpdir()), "chapchoo-native-binary-"),
+  );
   try {
     delete process.env.CHAPCHOO_INTEGRATION_BINARY;
     assert.equal(integrationBinary(), null);

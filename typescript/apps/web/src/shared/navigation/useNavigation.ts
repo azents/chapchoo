@@ -98,8 +98,6 @@ export function useNavigation({
     {
       enabled: identity !== null && Boolean(teamId) && visibility === "visible",
       retry: false,
-      refetchInterval: 15_000,
-      refetchIntervalInBackground: false,
       refetchOnWindowFocus: true,
     },
   );

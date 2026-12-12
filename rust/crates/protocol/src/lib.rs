@@ -416,6 +416,7 @@ pub mod accounts {
         DisplaySettings,
         DisplayPatch,
         InstallationFingerprint,
+        ClientChange,
         LoginMethods,
         AuthSession,
         PasswordLoginRequest,

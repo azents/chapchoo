@@ -67,6 +67,15 @@ unauthenticated TLS relay, not plaintext SMTP. No mail provider/Secret is create
 
 ## Computer components and peer isolation
 
+Client change delivery is process-local by default. For separate groups or
+more than one replica, set `backend.changeRedisSecret` to an existing Secret
+with key `redis-url`. All backend processes need the same private Redis endpoint
+in `CHAPCHOO_CHANGE_REDIS_URL`. Use `rediss://` for network transport. Allow
+RESP3, Pub/Sub including channel discovery and one topic namespace per
+installation. The chart neither provisions Redis nor injects this Secret into
+Web, preparation jobs or execution pods. Startup waits for a subscription.
+A break in delivery forces clients to reconcile from the authoritative store.
+
 Every Control pod binds peer 50053 separately from component/public gRPC. The
 peer Service is internal-only, with no Ingress. The default advertise address is
 `http://$(POD_IP):50053` from the Downward API, not a load-balanced ownership

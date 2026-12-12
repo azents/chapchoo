@@ -457,7 +457,7 @@ impl Store {
                 &[request_id.as_bytes(), id.unwrap_or_default().as_bytes()],
             )?
         };
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let agent = own_integration_agent!(connection, dialect, actor, agent, agent_id, now);
             if let Some(row) = diesel::sql_query(dialect.query(RECEIPT_ROW))
                 .bind::<IdentitySql, _>(agent)

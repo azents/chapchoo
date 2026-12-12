@@ -84,8 +84,6 @@ export function useAgentCreation({
     ...(!after ? initialQuery(initial.providers, initial.renderedAt) : {}),
     enabled: auth.state.type === "AUTHENTICATED" && visibility === "visible",
     retry: false,
-    refetchInterval: 15_000,
-    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
   const images = trpc.computers.images.useQuery(

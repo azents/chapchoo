@@ -840,7 +840,7 @@ impl Store {
         if !valid_name(name) {
             return Err(StoreError::InvalidInput);
         }
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Catalog, |connection, dialect| {
             let assigned = EntityId::generate(now)?;
             diesel::sql_query(dialect.query("INSERT INTO computer_providers(id,registration_key,owner_kind,system_owner_id,name,provider_kind,docker_daemon_id,can_create,can_start,can_stop,can_restart,created_at) VALUES(?,?,'SYSTEM',?,?,?,?,?,?,?,?,?) ON CONFLICT(registration_key) DO NOTHING"))
                 .bind::<IdentitySql,_>(assigned).bind::<Text,_>(proof.provider_id())
@@ -981,8 +981,9 @@ impl Store {
                 draft.authentication_id.as_bytes(),
             ],
         );
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_user owner_change, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            owner_change = Some(user.id.clone());
             admit_agent_team!(connection, dialect, draft.team_id, &user.id);
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
             if let Some(receipt) = diesel::sql_query(dialect.query("SELECT team_id,payload_hash,assigned_agent_id FROM agent_creation_receipts WHERE owner_user_id=? AND request_id=?"))
@@ -1180,7 +1181,7 @@ impl Store {
         now: i64,
     ) -> Result<AgentSummary, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
@@ -1302,7 +1303,7 @@ impl Store {
         AgentPalette::parse(&profile.palette_key).map_err(|_| StoreError::InvalidInput)?;
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let image = EntityId::from_dto(EntityKind::ProfileImage, &profile.image_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
@@ -1359,7 +1360,7 @@ impl Store {
             "computer-preparation-retry",
             &[agent_id.as_bytes(), expected_request_id.as_bytes()],
         );
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
@@ -1459,7 +1460,7 @@ impl Store {
                 request.expected_request_id.as_bytes(),
             ],
         );
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let admitted: Result<AgentSummary, StoreError> = async {
             let (queued_actor, now) = if let Some(input) = queued_input {
                 #[derive(diesel::QueryableByName)]
@@ -1692,8 +1693,9 @@ impl Store {
         if !valid_id(agent_id) || !valid_id(expected_deletion_request_id) {
             return Err(StoreError::InvalidInput);
         }
-        let removed = operation!(self, |connection, dialect| {
+        let removed = operation!(self, notify_user owner_change, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            owner_change = Some(user.id.clone());
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
             let initial = diesel::sql_query(dialect.query(&query))

@@ -342,7 +342,9 @@ struct CreateAgentView: View {
         ModelConnectionForm(active: active)
           .chapchooSheet()
       }
-      .task { await flow.load() }
+      .task {
+        for await _ in active.changes.updates(.catalog) { await flow.load() }
+      }
       .task(id: submissionRevision) {
         if let nextSubmission {
           self.nextSubmission = nil

@@ -37,7 +37,7 @@ pnpm --filter @chapchoo/integration test:unit
 pnpm --filter @chapchoo/integration test:integration
 ```
 
-A real run requires PostgreSQL tools, an explicitly authorized disposable Engine
+A real run requires PostgreSQL tools, Redis 7+ `redis-server`, an explicitly authorized disposable Engine
 and a current built Computer image. Set
 `CHAPCHOO_INTEGRATION_DOCKER_AUTHORIZED=disposable`, an absolute existing
 `CHAPCHOO_INTEGRATION_DOCKER_SOCKET`, and `CHAPCHOO_INTEGRATION_DOCKER_IMAGE`.

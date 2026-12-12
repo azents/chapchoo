@@ -87,7 +87,7 @@ impl Store {
             attachment_retry_of_request: Option<String>,
         }
         let actor = actor.into();
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
             let owner = super::authority::product_owned_agent!(
                 self, connection, dialect, actor, agent, now
             );
@@ -417,7 +417,7 @@ impl Store {
             #[diesel(sql_type=Nullable<BigInt>)]
             attachment_non_delivery_at: Option<i64>,
         }
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(scope.conversation_id), |connection, dialect| {
             let _ = super::authority::product_owned_agent!(
                 self, connection, dialect, actor, agent, now
             );

@@ -294,6 +294,8 @@ jobs:
           node-version: "24"
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+      - name: Install Redis for the isolated split backend
+        run: sudo apt-get update && sudo apt-get install -y redis-server
       - name: Expose runner PostgreSQL tools
         run: |
           echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
@@ -350,6 +352,8 @@ jobs:
           node-version: "24"
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+      - name: Install Redis for the isolated split backend
+        run: sudo apt-get update && sudo apt-get install -y redis-server
       - name: Expose runner PostgreSQL tools
         run: |
           echo "$(pg_config --bindir)" >> "$GITHUB_PATH"

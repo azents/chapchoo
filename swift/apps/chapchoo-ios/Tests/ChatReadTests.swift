@@ -208,3 +208,26 @@ func usesSameIdleAndWorkLabelsForMacAndCloud(kind: Chapchoo_Computers_ComputerKi
   #expect(saved.savedTuning.speed == .fast)
   #expect(saved.savedRequestID == next.requestID)
 }
+
+@Test @MainActor
+func changesRequireReadinessAndRejectRetiredOwners() async throws {
+  let changes = AccountChanges()
+  let first = changes.begin()
+  var hint = Chapchoo_Accounts_ClientChange()
+  hint.scope = .chat
+  hint.agentIds = ["a"]
+  #expect(throws: ClientFailure.self) { try changes.receive(hint, attempt: first) }
+  let current = changes.begin()
+  var ready = Chapchoo_Accounts_ClientChange()
+  ready.scope = .ready
+  #expect(throws: CancellationError.self) { try changes.receive(ready, attempt: first) }
+  try changes.receive(ready, attempt: current)
+  changes.end(first)
+  #expect(changes.connected)
+  #expect(throws: ClientFailure.self) { try changes.receive(ready, attempt: current) }
+  #expect(AccountChanges.Target.agent("a").matches(hint))
+  #expect(!AccountChanges.Target.agent("b").matches(hint))
+  #expect(!AccountChanges.Target.navigation.matches(hint))
+  changes.end(current)
+  #expect(!changes.connected)
+}

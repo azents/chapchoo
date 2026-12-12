@@ -55,6 +55,16 @@ export function buildEnvironment(): NodeJS.ProcessEnv {
       result[name] = value;
     }
   }
+  // Cargo's native dependencies fingerprint the selected Apple toolchain.
+  // Keep it consistent with the workspace build, never with runtime children.
+  const developer = process.env.DEVELOPER_DIR;
+  if (process.platform === "darwin" && developer && isAbsolute(developer)) {
+    result.DEVELOPER_DIR = developer;
+  }
+  for (const name of ["CARGO_BUILD_JOBS", "CARGO_PROFILE_DEV_DEBUG"]) {
+    const value = process.env[name];
+    if (value && /^\d+$/.test(value)) result[name] = value;
+  }
   return result;
 }
 

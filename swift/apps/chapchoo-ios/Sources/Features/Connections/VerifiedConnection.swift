@@ -122,6 +122,8 @@ actor VerifiedConnection {
     return verified
   }
 
+  var needsNewTransport: Bool { !transport.isOpen }
+
   func waitForLocalClosure() async {
     if case .local(_, let admission) = transport { await admission.waitForClosure() }
   }

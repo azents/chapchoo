@@ -51,6 +51,12 @@ from the captured content or tool input, and any recorded status. Opening a row
 reads its complete fields. The original attachment viewer uses native image
 zoom or system preview.
 
+The active workspace owns one [Client subscription](account-rpc.md#client-changes).
+Foregrounding establishes a new registration. Each reader keeps one pending
+refresh for matching changes. Retired stream attempts cannot establish
+connectivity for another workspace. Chat requires current activity and an
+established subscription to send.
+
 The [connected Client transcript contract](conversation-web.md#connected-desktop-chat)
 also applies to iOS. Eligible in-memory reads and drafts survive navigation.
 An encrypted recent page is restored after the server confirms its receipt

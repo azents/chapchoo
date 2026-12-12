@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./changes": "./src/changes.tsx",
     "./ChatPresence": "./src/ChatPresence.tsx",
     "./MessageEditor": "./src/MessageEditor.tsx",
     "./ReturnToLatest": "./src/ReturnToLatest.tsx",

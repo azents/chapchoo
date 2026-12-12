@@ -101,6 +101,24 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
             },
         )
         .await?;
+    let mut hints = store.changes().subscribe().map_err(|_| "subscription")?;
+    for order in [0, 1] {
+        store
+            .observe_conversation_model(
+                &source,
+                &ConversationModelObservation {
+                    target: target.clone(),
+                    order,
+                    current: None,
+                    options: Some(Vec::new()),
+                    api_key_source: Some(*material.source.as_bytes()),
+                    permission_modes: vec![mode],
+                },
+            )
+            .await?;
+    }
+    store.changes().publish(chapchoo_changes::Change::Catalog);
+    assert_eq!(hints.next().await, Ok(chapchoo_changes::Change::Catalog));
     let permission = ConversationModelSave {
         target: target.clone(),
         request_id: "save-permission-without-models".into(),
@@ -127,7 +145,7 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
             &source,
             &ConversationModelObservation {
                 target: target.clone(),
-                order: 1,
+                order: 2,
                 current: Some(first.clone()),
                 options: Some(vec![first, second.clone()]),
                 api_key_source: Some(*material.source.as_bytes()),

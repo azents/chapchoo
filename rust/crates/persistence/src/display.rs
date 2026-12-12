@@ -51,8 +51,9 @@ impl Store {
         region: Option<&str>,
         now: i64,
     ) -> Result<UserSummary, StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_user owner_change, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            owner_change = Some(user.id.clone());
             let display = user
                 .display
                 .patch(language, time_zone, region)

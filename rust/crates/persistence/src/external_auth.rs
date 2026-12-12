@@ -160,6 +160,12 @@ impl Owner {
             _ => Err(StoreError::Integrity),
         }
     }
+    fn change(self) -> Result<chapchoo_changes::Change, StoreError> {
+        Ok(match self.key()? {
+            OwnerContext::User(id) => chapchoo_changes::Change::Account(id),
+            OwnerContext::Team(id) => chapchoo_changes::Change::Team(id),
+        })
+    }
     fn key(self) -> Result<OwnerContext, StoreError> {
         match (self.user, self.team) {
             (Some(id), None) => Ok(OwnerContext::User(id.to_dto(EntityKind::User))),

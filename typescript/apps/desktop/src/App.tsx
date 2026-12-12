@@ -32,6 +32,8 @@ import {
   ServerConnections,
   ServerRail,
 } from "./ServerConnections";
+import { ChangesContext, AccountChanges } from "@chapchoo/chat/changes";
+import { accountWatch } from "./clientProtocol";
 import { remoteAgents } from "./clientAgents";
 import type { ModelAttempt } from "./clientAgents";
 import { connectionError, connectionErrorKind } from "./clientConnections";
@@ -71,6 +73,7 @@ type Startup =
   | { kind: "ready"; agents: Agent[]; refreshError?: string };
 
 interface AppViewProps {
+  changes: AccountChanges | null;
   startup: Startup;
   source: CodexSource;
   selection: Selection;
@@ -177,6 +180,20 @@ function useAppContainer(): AppViewProps {
     scopeGeneration,
   ]);
   currentScope.current = scope;
+  const changes = useMemo(() => (scope ? new AccountChanges() : null), [scope]);
+  const refreshWorkspaces = client.refreshWorkspaces;
+  useEffect(() => {
+    if (!changes || !scope) return;
+    const unsubscribe = changes.observe((change) => {
+      if (change.scope === "account" || change.scope === "ready")
+        refreshWorkspaces();
+    });
+    const finish = changes.start(accountWatch(scope));
+    return (): void => {
+      unsubscribe();
+      finish();
+    };
+  }, [changes, scope, refreshWorkspaces]);
   const selection = locations.get(contextKey) ?? allAgents;
   const agentOperations = useMemo((): AgentOperations => {
     const operations = scope
@@ -345,14 +362,34 @@ function useAppContainer(): AppViewProps {
     window.addEventListener("focus", load);
     window.addEventListener("online", load);
     const reads = listReads.current;
+    let dirty = false;
+    const reload = (): void => {
+      if (!current || dirty) return;
+      const pending = reads.get(contextKey);
+      if (pending) {
+        dirty = true;
+        const after = (): void => {
+          dirty = false;
+          reload();
+        };
+        void pending.then(after, after);
+        return;
+      }
+      retryRequested.current = contextKey;
+      load();
+    };
+    const unsubscribe = changes?.observe((change) => {
+      if (change.scope !== "chat") reload();
+    });
     return (): void => {
       current = false;
+      unsubscribe?.();
       reads.delete(contextKey);
       clearTimeout(expiry);
       window.removeEventListener("focus", load);
       window.removeEventListener("online", load);
     };
-  }, [agentOperations, attempt, cache, contextKey, local, scope]);
+  }, [agentOperations, attempt, cache, contextKey, local, scope, changes]);
 
   useEffect(() => {
     if (!local) return;
@@ -444,6 +481,7 @@ function useAppContainer(): AppViewProps {
     select({ kind: "agent", id: agent.id });
   }
   return {
+    changes,
     startup,
     source,
     selection,
@@ -475,6 +513,7 @@ function useAppContainer(): AppViewProps {
 }
 
 function AppView({
+  changes,
   startup,
   source,
   selection,
@@ -529,313 +568,323 @@ function AppView({
   return (
     <>
       <FontFaces basePath="" />
-      <AppMantineProvider defaultColorScheme="auto">
-        <div className={classes.shell} data-sidebar-open={sidebarOpen}>
-          <DesktopWindowToolbar
-            sidebarOpen={sidebarOpen}
-            title={chatOpen ? undefined : title}
-            toggleSidebar={toggleSidebar}
-          />
-          <div className={classes.serverRail}>
-            <ServerRail
-              connections={client.connections}
-              active={active?.key ?? null}
-              statuses={client.statuses}
-              onSelect={selectConnection}
-              onAdd={addServer}
+      <ChangesContext.Provider value={changes}>
+        <AppMantineProvider defaultColorScheme="auto">
+          <div className={classes.shell} data-sidebar-open={sidebarOpen}>
+            <DesktopWindowToolbar
+              sidebarOpen={sidebarOpen}
+              title={chatOpen ? undefined : title}
+              toggleSidebar={toggleSidebar}
             />
-          </div>
-          <aside
-            id="desktop-sidebar"
-            className={classes.sidebar}
-            inert={!sidebarOpen}
-            aria-hidden={!sidebarOpen}
-          >
-            <div className={classes.sidebarContents}>
-              <Group gap={8} className={classes.workspace}>
-                <NavigationIcon name="personal" />
-                <Stack miw={0} gap={0}>
-                  <Text fw={650} truncate>
-                    {active?.serverName ?? "This Mac"}
-                  </Text>
-                  {active && (
-                    <Text size="xs" c="dimmed" truncate>
-                      {active.account.email}
+            <div className={classes.serverRail}>
+              <ServerRail
+                connections={client.connections}
+                active={active?.key ?? null}
+                statuses={client.statuses}
+                onSelect={selectConnection}
+                onAdd={addServer}
+              />
+            </div>
+            <aside
+              id="desktop-sidebar"
+              className={classes.sidebar}
+              inert={!sidebarOpen}
+              aria-hidden={!sidebarOpen}
+            >
+              <div className={classes.sidebarContents}>
+                <Group gap={8} className={classes.workspace}>
+                  <NavigationIcon name="personal" />
+                  <Stack miw={0} gap={0}>
+                    <Text fw={650} truncate>
+                      {active?.serverName ?? "This Mac"}
+                    </Text>
+                    {active && (
+                      <Text size="xs" c="dimmed" truncate>
+                        {active.account.email}
+                      </Text>
+                    )}
+                  </Stack>
+                </Group>
+                <nav
+                  aria-label={
+                    active
+                      ? "Agents on " + active.serverName
+                      : "Agents on this Mac"
+                  }
+                  className={classes.navigation}
+                >
+                  <UnstyledButton
+                    className={classes.navItem}
+                    data-selected={selection.kind === "agents"}
+                    aria-current={
+                      selection.kind === "agents" ? "page" : undefined
+                    }
+                    onClick={() => select({ kind: "agents" })}
+                  >
+                    <NavigationIcon name="agents" /> All Agents
+                  </UnstyledButton>
+                  {agents?.map((agent) => (
+                    <UnstyledButton
+                      key={agent.id}
+                      className={classes.navItem}
+                      data-selected={selected?.id === agent.id}
+                      aria-current={
+                        selected?.id === agent.id ? "page" : undefined
+                      }
+                      onClick={() => select({ kind: "agent", id: agent.id })}
+                    >
+                      <CharacterArtwork
+                        assetKey={agent.imageAssetKey}
+                        className={classes.thumbnail}
+                      />
+                      <span className={classes.clip}>{agent.name}</span>
+                    </UnstyledButton>
+                  ))}
+                </nav>
+                <UnstyledButton
+                  className={classes.navItem}
+                  data-selected={selection.kind === "settings"}
+                  aria-current={
+                    selection.kind === "settings" ? "page" : undefined
+                  }
+                  onClick={() => select({ kind: "settings" })}
+                >
+                  <NavigationIcon name="settings" /> Settings
+                </UnstyledButton>
+              </div>
+            </aside>
+            <Content
+              aria-labelledby={chatOpen ? undefined : "desktop-window-title"}
+              className={classes.main}
+              data-chat={chatOpen}
+            >
+              {creating ? (
+                <Suspense fallback={<Text role="status">Opening setup…</Text>}>
+                  <AgentCreation
+                    key={contextKey}
+                    onClose={closeCreation}
+                    onSaved={saveAgent}
+                    operations={agentOperations}
+                    formatError={active ? connectionError : desktopError}
+                  />
+                </Suspense>
+              ) : selection.kind === "settings" ? (
+                <Stack className={classes.settings}>
+                  <ServerConnections
+                    connections={client.connections}
+                    error={client.connectionsError}
+                    statuses={client.statuses}
+                    onAdd={addServer}
+                    onRefresh={client.refreshConnections}
+                    onLogin={openConnection}
+                    onOpen={selectConnection}
+                    onRemove={client.remove}
+                  />
+                  {!active && agents !== null && (
+                    <Radio.Group
+                      label="Codex runtime"
+                      value={source}
+                      onChange={changeSource}
+                    >
+                      <Stack gap="sm" mt="sm">
+                        <Radio
+                          value="managed"
+                          label="Chapchoo-managed Codex"
+                          disabled={savingSource}
+                          description="Downloads the supported release when an Agent first runs."
+                        />
+                        <Radio
+                          value="local"
+                          label="Local Codex"
+                          disabled={savingSource}
+                          description="Uses a compatible Codex CLI installed on this Mac."
+                        />
+                      </Stack>
+                    </Radio.Group>
+                  )}
+                  {error && (
+                    <Alert color="red" role="alert">
+                      {error}
+                    </Alert>
+                  )}
+                </Stack>
+              ) : active && !active.workspaceId ? (
+                <Stack align="start" gap="sm">
+                  {active.state.kind === "ready" &&
+                    active.state.workspaces.length > 0 && (
+                      <Select
+                        label="Workspace"
+                        data={active.state.workspaces.map((workspace) => ({
+                          value: workspace.id,
+                          label: workspace.name,
+                        }))}
+                        value={active.workspaceId}
+                        allowDeselect={false}
+                        disabled={client.savingWorkspace}
+                        onChange={(workspaceId) => {
+                          if (workspaceId)
+                            void client.chooseWorkspace(
+                              active.key,
+                              workspaceId,
+                            );
+                        }}
+                      />
+                    )}
+                  {active.state.kind === "ready" &&
+                    active.state.workspaces.length === 0 && (
+                      <Text size="sm" c="dimmed">
+                        No workspaces are available.
+                      </Text>
+                    )}
+                  {active.state.kind === "opening" && (
+                    <Text role="status" c="dimmed">
+                      Opening workspace…
+                    </Text>
+                  )}
+                  <ConnectionRecovery
+                    key={JSON.stringify(active.key)}
+                    active={active}
+                    onRetry={client.retryWorkspaceRead}
+                    onLogin={openConnection}
+                    onRemove={client.remove}
+                    onRefresh={client.refreshConnections}
+                  />
+                </Stack>
+              ) : agents === null ? (
+                <Stack align="start" gap="sm">
+                  {startup.kind === "unavailable" ? (
+                    <>
+                      <Alert color="red" role="alert">
+                        {startup.message}
+                      </Alert>
+                      <Button onClick={retryStart}>Try again</Button>
+                    </>
+                  ) : (
+                    <Text role="status" c="dimmed">
+                      {active ? "Opening Agents…" : "Opening this Mac…"}
                     </Text>
                   )}
                 </Stack>
-              </Group>
-              <nav
-                aria-label={
-                  active
-                    ? "Agents on " + active.serverName
-                    : "Agents on this Mac"
-                }
-                className={classes.navigation}
-              >
-                <UnstyledButton
-                  className={classes.navItem}
-                  data-selected={selection.kind === "agents"}
-                  aria-current={
-                    selection.kind === "agents" ? "page" : undefined
-                  }
-                  onClick={() => select({ kind: "agents" })}
-                >
-                  <NavigationIcon name="agents" /> All Agents
-                </UnstyledButton>
-                {agents?.map((agent) => (
-                  <UnstyledButton
-                    key={agent.id}
-                    className={classes.navItem}
-                    data-selected={selected?.id === agent.id}
-                    aria-current={
-                      selected?.id === agent.id ? "page" : undefined
-                    }
-                    onClick={() => select({ kind: "agent", id: agent.id })}
-                  >
-                    <CharacterArtwork
-                      assetKey={agent.imageAssetKey}
-                      className={classes.thumbnail}
-                    />
-                    <span className={classes.clip}>{agent.name}</span>
-                  </UnstyledButton>
-                ))}
-              </nav>
-              <UnstyledButton
-                className={classes.navItem}
-                data-selected={selection.kind === "settings"}
-                aria-current={
-                  selection.kind === "settings" ? "page" : undefined
-                }
-                onClick={() => select({ kind: "settings" })}
-              >
-                <NavigationIcon name="settings" /> Settings
-              </UnstyledButton>
-            </div>
-          </aside>
-          <Content
-            aria-labelledby={chatOpen ? undefined : "desktop-window-title"}
-            className={classes.main}
-            data-chat={chatOpen}
-          >
-            {creating ? (
-              <Suspense fallback={<Text role="status">Opening setup…</Text>}>
-                <AgentCreation
-                  key={contextKey}
-                  onClose={closeCreation}
-                  onSaved={saveAgent}
-                  operations={agentOperations}
-                  formatError={active ? connectionError : desktopError}
-                />
-              </Suspense>
-            ) : selection.kind === "settings" ? (
-              <Stack className={classes.settings}>
-                <ServerConnections
-                  connections={client.connections}
-                  error={client.connectionsError}
-                  statuses={client.statuses}
-                  onAdd={addServer}
-                  onRefresh={client.refreshConnections}
-                  onLogin={openConnection}
-                  onOpen={selectConnection}
-                  onRemove={client.remove}
-                />
-                {!active && agents !== null && (
-                  <Radio.Group
-                    label="Codex runtime"
-                    value={source}
-                    onChange={changeSource}
-                  >
-                    <Stack gap="sm" mt="sm">
-                      <Radio
-                        value="managed"
-                        label="Chapchoo-managed Codex"
-                        disabled={savingSource}
-                        description="Downloads the supported release when an Agent first runs."
-                      />
-                      <Radio
-                        value="local"
-                        label="Local Codex"
-                        disabled={savingSource}
-                        description="Uses a compatible Codex CLI installed on this Mac."
-                      />
-                    </Stack>
-                  </Radio.Group>
-                )}
-                {error && (
-                  <Alert color="red" role="alert">
-                    {error}
-                  </Alert>
-                )}
-              </Stack>
-            ) : active && !active.workspaceId ? (
-              <Stack align="start" gap="sm">
-                {active.state.kind === "ready" &&
-                  active.state.workspaces.length > 0 && (
-                    <Select
-                      label="Workspace"
-                      data={active.state.workspaces.map((workspace) => ({
-                        value: workspace.id,
-                        label: workspace.name,
-                      }))}
-                      value={active.workspaceId}
-                      allowDeselect={false}
-                      disabled={client.savingWorkspace}
-                      onChange={(workspaceId) => {
-                        if (workspaceId)
-                          void client.chooseWorkspace(active.key, workspaceId);
-                      }}
-                    />
-                  )}
-                {active.state.kind === "ready" &&
-                  active.state.workspaces.length === 0 && (
-                    <Text size="sm" c="dimmed">
-                      No workspaces are available.
-                    </Text>
-                  )}
-                {active.state.kind === "opening" && (
-                  <Text role="status" c="dimmed">
-                    Opening workspace…
-                  </Text>
-                )}
-                <ConnectionRecovery
-                  key={JSON.stringify(active.key)}
-                  active={active}
-                  onRetry={client.retryWorkspaceRead}
-                  onLogin={openConnection}
-                  onRemove={client.remove}
-                  onRefresh={client.refreshConnections}
-                />
-              </Stack>
-            ) : agents === null ? (
-              <Stack align="start" gap="sm">
-                {startup.kind === "unavailable" ? (
-                  <>
-                    <Alert color="red" role="alert">
-                      {startup.message}
-                    </Alert>
-                    <Button onClick={retryStart}>Try again</Button>
-                  </>
-                ) : (
-                  <Text role="status" c="dimmed">
-                    {active ? "Opening Agents…" : "Opening this Mac…"}
-                  </Text>
-                )}
-              </Stack>
-            ) : selected && selection.kind === "details" ? (
-              <AgentDetails
-                key={JSON.stringify([contextKey, selected.id])}
-                agent={selected}
-                operations={agentOperations}
-                scope={selectedScope}
-                formatError={active ? connectionError : desktopError}
-                onOpenChat={() => select({ kind: "agent", id: selected.id })}
-                onSaved={saveProfile}
-              />
-            ) : selected && retained ? (
-              <Suspense fallback={<Text role="status">Opening Agent…</Text>}>
-                <DesktopChat
+              ) : selected && selection.kind === "details" ? (
+                <AgentDetails
                   key={JSON.stringify([contextKey, selected.id])}
                   agent={selected}
+                  operations={agentOperations}
                   scope={selectedScope}
-                  source={source}
-                  onSource={observeSource}
-                  pending={pendingSend}
-                  updateSend={updateSend}
-                  retained={retained}
-                  onDenied={onDenied}
-                  onDetails={() => select({ kind: "details", id: selected.id })}
+                  formatError={active ? connectionError : desktopError}
+                  onOpenChat={() => select({ kind: "agent", id: selected.id })}
+                  onSaved={saveProfile}
                 />
-              </Suspense>
-            ) : (
-              <Stack gap="lg">
-                {startup.kind === "ready" && startup.refreshError ? (
-                  <Group gap="xs">
-                    <Text size="sm" c="dimmed" role="status">
-                      {startup.refreshError}
-                    </Text>
-                    <Button size="xs" variant="subtle" onClick={retryStart}>
-                      Try again
+              ) : selected && retained ? (
+                <Suspense fallback={<Text role="status">Opening Agent…</Text>}>
+                  <DesktopChat
+                    key={JSON.stringify([contextKey, selected.id])}
+                    agent={selected}
+                    scope={selectedScope}
+                    source={source}
+                    onSource={observeSource}
+                    pending={pendingSend}
+                    updateSend={updateSend}
+                    retained={retained}
+                    onDenied={onDenied}
+                    onDetails={() =>
+                      select({ kind: "details", id: selected.id })
+                    }
+                  />
+                </Suspense>
+              ) : (
+                <Stack gap="lg">
+                  {startup.kind === "ready" && startup.refreshError ? (
+                    <Group gap="xs">
+                      <Text size="sm" c="dimmed" role="status">
+                        {startup.refreshError}
+                      </Text>
+                      <Button size="xs" variant="subtle" onClick={retryStart}>
+                        Try again
+                      </Button>
+                    </Group>
+                  ) : null}
+                  {active?.state.kind === "ready" &&
+                    active.state.workspaces.length > 1 && (
+                      <Select
+                        label="Workspace"
+                        data={active.state.workspaces.map(({ id, name }) => ({
+                          value: id,
+                          label: name,
+                        }))}
+                        value={active.workspaceId}
+                        allowDeselect={false}
+                        disabled={client.savingWorkspace}
+                        onChange={(workspaceId) => {
+                          if (workspaceId)
+                            void client.chooseWorkspace(
+                              active.key,
+                              workspaceId,
+                            );
+                        }}
+                      />
+                    )}
+                  <Group justify="end">
+                    <Button
+                      leftSection={<NavigationIcon name="add" size="sm" />}
+                      onClick={openCreation}
+                    >
+                      New Agent
                     </Button>
                   </Group>
-                ) : null}
-                {active?.state.kind === "ready" &&
-                  active.state.workspaces.length > 1 && (
-                    <Select
-                      label="Workspace"
-                      data={active.state.workspaces.map(({ id, name }) => ({
-                        value: id,
-                        label: name,
-                      }))}
-                      value={active.workspaceId}
-                      allowDeselect={false}
-                      disabled={client.savingWorkspace}
-                      onChange={(workspaceId) => {
-                        if (workspaceId)
-                          void client.chooseWorkspace(active.key, workspaceId);
-                      }}
-                    />
+                  {agents.length === 0 ? (
+                    <Stack align="start" className={classes.empty} gap="xs">
+                      <Title order={2}>Create your first Agent</Title>
+                      <Text c="dimmed">
+                        {active
+                          ? "Connect Codex and choose an available workspace computer."
+                          : "Connect Codex and give your Agent its own workspace on this Mac."}
+                      </Text>
+                    </Stack>
+                  ) : (
+                    <div className={classes.grid}>
+                      {agents.map((agent) => (
+                        <AgentTheme key={agent.id} palette={agent.paletteKey}>
+                          <UnstyledButton
+                            className={classes.card}
+                            onClick={() =>
+                              select({ kind: "agent", id: agent.id })
+                            }
+                          >
+                            <CharacterArtwork
+                              assetKey={agent.imageAssetKey}
+                              className={classes.cardArt}
+                            />
+                            <Stack gap={4} miw={0}>
+                              <Text fw={650} size="lg" className={classes.clip}>
+                                {agent.name}
+                              </Text>
+                              <Text size="sm" className={classes.clip}>
+                                @{agent.handle}
+                              </Text>
+                              <Group gap={6} mt={4}>
+                                <Text size="sm">Open</Text>
+                                <NavigationIcon name="forward" size="sm" />
+                              </Group>
+                            </Stack>
+                          </UnstyledButton>
+                        </AgentTheme>
+                      ))}
+                    </div>
                   )}
-                <Group justify="end">
-                  <Button
-                    leftSection={<NavigationIcon name="add" size="sm" />}
-                    onClick={openCreation}
-                  >
-                    New Agent
-                  </Button>
-                </Group>
-                {agents.length === 0 ? (
-                  <Stack align="start" className={classes.empty} gap="xs">
-                    <Title order={2}>Create your first Agent</Title>
-                    <Text c="dimmed">
-                      {active
-                        ? "Connect Codex and choose an available workspace computer."
-                        : "Connect Codex and give your Agent its own workspace on this Mac."}
-                    </Text>
-                  </Stack>
-                ) : (
-                  <div className={classes.grid}>
-                    {agents.map((agent) => (
-                      <AgentTheme key={agent.id} palette={agent.paletteKey}>
-                        <UnstyledButton
-                          className={classes.card}
-                          onClick={() =>
-                            select({ kind: "agent", id: agent.id })
-                          }
-                        >
-                          <CharacterArtwork
-                            assetKey={agent.imageAssetKey}
-                            className={classes.cardArt}
-                          />
-                          <Stack gap={4} miw={0}>
-                            <Text fw={650} size="lg" className={classes.clip}>
-                              {agent.name}
-                            </Text>
-                            <Text size="sm" className={classes.clip}>
-                              @{agent.handle}
-                            </Text>
-                            <Group gap={6} mt={4}>
-                              <Text size="sm">Open</Text>
-                              <NavigationIcon name="forward" size="sm" />
-                            </Group>
-                          </Stack>
-                        </UnstyledButton>
-                      </AgentTheme>
-                    ))}
-                  </div>
-                )}
-              </Stack>
-            )}
-          </Content>
-        </div>
-        {addingServer && (
-          <LoginDialog
-            target={{ address: "", account: null }}
-            onClose={() => setAddingServer(false)}
-            onLogin={openConnection}
-          />
-        )}
-      </AppMantineProvider>
+                </Stack>
+              )}
+            </Content>
+          </div>
+          {addingServer && (
+            <LoginDialog
+              target={{ address: "", account: null }}
+              onClose={() => setAddingServer(false)}
+              onLogin={openConnection}
+            />
+          )}
+        </AppMantineProvider>
+      </ChangesContext.Provider>
     </>
   );
 }

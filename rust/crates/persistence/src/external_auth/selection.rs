@@ -96,7 +96,7 @@ impl Store {
                 ))
             })
             .transpose()?;
-        let (user, team) = operation!(self, |connection, dialect| {
+        let (user, team) = operation!(self, notify Agent(draft.agent_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             let initial = owned_agent!(connection, dialect, agent, &user.id, false);
             let scope = AuthenticationScope::Team {

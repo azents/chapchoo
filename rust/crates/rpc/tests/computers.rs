@@ -155,6 +155,9 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
         let stopped = fixture.shutdown();
         fixture.server(
             Server::builder()
+                .add_service(
+                    chapchoo_rpc::AccountServices::new(Arc::new(accounts)).changes_server(),
+                )
                 .add_service(services.agents_server())
                 .add_service(services.computers_server())
                 .add_service(services.catalog_server())
@@ -343,6 +346,17 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
                 Code::NotFound
             );
         }
+        use chapchoo_protocol::accounts::{
+            ChangeScope, client_changes_client::ClientChangesClient,
+        };
+        let mut changes = ClientChangesClient::new(channel.clone());
+        let mut owner = changes.watch(auth((), &user)?).await?.into_inner();
+        let mut other = changes.watch(auth((), &foreign)?).await?.into_inner();
+        for listener in [&mut owner, &mut other] {
+            let first = listener.message().await?.ok_or("missing readiness")?;
+            assert_eq!(first.scope(), ChangeScope::Ready);
+            assert!(first.agent_ids.is_empty());
+        }
         let edit = wire::UpdateAgentProfileRequest {
             agent_id: created.id.clone(),
             name: "Saved profile".into(),
@@ -368,6 +382,24 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
             .await?
             .into_inner();
         assert_eq!(saved.name, "Saved profile");
+        // The catalog barrier follows the committed edit. No sleep-based absence check.
+        store.changes().publish(chapchoo_changes::Change::Catalog);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let private = owner.message().await?.ok_or("missing agent hint")?;
+            assert_eq!(private.scope(), ChangeScope::Agent);
+            assert_eq!(
+                private.agent_ids.as_slice(),
+                std::slice::from_ref(&created.id)
+            );
+            for listener in [&mut owner, &mut other] {
+                let next = listener.message().await?.ok_or("missing catalog change")?;
+                assert_eq!(next.scope(), ChangeScope::Catalog);
+                assert!(next.agent_ids.is_empty());
+            }
+            Ok::<_, Error>(())
+        })
+        .await??;
+        drop((owner, other, changes));
         assert_eq!(saved.handle, created.handle);
         assert_eq!(saved.palette_key, "rose");
         let history = wire::CreationResultRequest {

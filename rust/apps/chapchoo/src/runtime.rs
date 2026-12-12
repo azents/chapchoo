@@ -212,6 +212,35 @@ async fn start_backends(
     let mut application = ApplicationConfig::load()?;
     let store = config.connect().await?;
     let groups = ServiceGroups::new(options.groups.iter().map(|group| group.domain()));
+    let store = if let Some(url) = application.change_redis_url.take() {
+        let installation = store.installation_fingerprint().await?;
+        let (hub, driver) = chapchoo_changes::Hub::redis(&url, installation)
+            .map_err(|_| ConfigError::Variable("CHAPCHOO_CHANGE_REDIS_URL"))?;
+        let shutdown = stop.clone();
+        tasks.spawn(async move {
+            tokio::select! {
+                () = shutdown.cancelled() => Ok(()),
+                () = driver => Err(ConfigError::ComponentExit.into()),
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(15), hub.ready())
+            .await
+            .map_err(|_| ConfigError::StartupTimeout)?
+            .map_err(|_| ConfigError::ComponentExit)?;
+        store.with_changes(hub)
+    } else if options.single_backend
+        || [
+            ServiceGroup::Admin,
+            ServiceGroup::Client,
+            ServiceGroup::Control,
+        ]
+        .into_iter()
+        .all(|group| groups.contains(group))
+    {
+        store
+    } else {
+        return Err(ConfigError::MissingChangeTransport.into());
+    };
     let blob_admin_policy = if groups.contains(ServiceGroup::Admin)
         && !groups.contains(ServiceGroup::Client)
         && !groups.contains(ServiceGroup::Control)

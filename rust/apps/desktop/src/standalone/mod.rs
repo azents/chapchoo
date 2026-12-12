@@ -194,6 +194,8 @@ pub(super) fn run() -> tauri::Result<()> {
             crate::client::connections::desktop_client_select_workspace,
             crate::client::mac_host::desktop_mac_host_available,
             crate::client::mac_host::desktop_create_mac_agent,
+            crate::client::changes::desktop_client_watch,
+            crate::client::changes::desktop_client_unwatch,
             crate::client::operations::desktop_client_call,
             crate::client::operations::desktop_client_message_page,
             crate::client::files::desktop_client_begin_upload,

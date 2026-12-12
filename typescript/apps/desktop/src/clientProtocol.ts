@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import type { Change, Watch } from "@chapchoo/chat/changes";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { connectionErrorKind } from "./clientConnections";
 import type { AccountKey } from "./clientConnections";
 
@@ -53,4 +54,32 @@ export function wireTime(
 ): number {
   if (!value) throw new Error("The server returned no timestamp.");
   return Number(value.seconds) * 1_000 + Math.floor(value.nanos / 1_000_000);
+}
+
+export function accountWatch(scope: ClientScope): Watch {
+  return async (signal, accept) => {
+    const id = crypto.randomUUID();
+    const events = new Channel<Change>(accept);
+    const close = (): void => {
+      void invoke("desktop_client_unwatch", { id }).catch(() => undefined);
+    };
+    signal.addEventListener("abort", close, { once: true });
+    try {
+      const { requireSignIn, ...nativeScope } = scope;
+      await invoke("desktop_client_watch", {
+        scope: nativeScope,
+        events,
+        id,
+      }).catch((error: unknown) => {
+        if (
+          !signal.aborted &&
+          connectionErrorKind(error) === "sign_in_required"
+        )
+          requireSignIn?.();
+        throw error;
+      });
+    } finally {
+      signal.removeEventListener("abort", close);
+    }
+  };
 }

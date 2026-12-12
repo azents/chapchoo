@@ -1,3 +1,4 @@
+import { affects, useChanges } from "@chapchoo/chat/changes";
 import {
   InstructionEvidenceContent,
   InstructionEvidenceNotice,
@@ -44,11 +45,13 @@ function useScopedRead<T>(
   key: string | null,
   read: () => Promise<T>,
   interval?: number,
+  agentId?: string,
 ): {
   result: Read<T>;
   refresh: () => Promise<void>;
   update: (change: (previous: T | undefined) => T | undefined) => void;
 } {
+  const changes = useChanges();
   const [data, setData] = useState<{ key: string; result: Read<T> }>();
   const [attempt, setAttempt] = useState(0);
   const refresh = useCallback((): Promise<void> => {
@@ -59,22 +62,39 @@ function useScopedRead<T>(
     if (key === null) return;
     let active = true;
     let timer: number | undefined;
+    let reading = false;
+    let queued = false;
     async function fetch(scope: string): Promise<void> {
+      if (reading) {
+        queued = true;
+        return;
+      }
+      reading = true;
       try {
         const value = await read();
         if (active) setData({ key: scope, result: { state: "ready", value } });
       } catch {
         if (active) setData({ key: scope, result: { state: "error" } });
       }
-      if (active && interval)
+      reading = false;
+      if (active && queued) {
+        queued = false;
+        void fetch(scope);
+      } else if (active && interval && !(changes && agentId))
         timer = window.setTimeout(() => void fetch(scope), interval);
     }
+    const unsubscribe = agentId
+      ? changes?.observe((change) => {
+          if (affects(change, agentId)) void fetch(key);
+        })
+      : undefined;
     void fetch(key);
     return (): void => {
       active = false;
+      unsubscribe?.();
       window.clearTimeout(timer);
     };
-  }, [attempt, interval, key, read]);
+  }, [attempt, interval, key, read, changes, agentId]);
 
   return {
     result: data?.key === key ? data.result : { state: "loading" },
@@ -180,7 +200,7 @@ function useNativeModel(
     native?.snapshotId,
     operations,
   ]);
-  const model = useScopedRead(key, read, 5000);
+  const model = useScopedRead(key, read, 5000, agentId);
 
   function useReceipt(requestId: string | null): string | null {
     const read = useCallback(
@@ -327,6 +347,8 @@ function useRemoteSupply(
   const { result: saved, refresh: refreshSaved } = useScopedRead(
     active ? header.agentId : null,
     read,
+    undefined,
+    header.agentId,
   );
   const readReceipt = useCallback(
     () =>
@@ -464,6 +486,8 @@ export function useDesktopChatSettings(
   const prompt = useScopedRead(
     opened && page === "prompt" ? (conversationId ?? null) : null,
     readPrompt,
+    undefined,
+    agentId,
   );
   const evidence = instructionEvidenceCopy(locale);
   const supply = useNativeSupply(

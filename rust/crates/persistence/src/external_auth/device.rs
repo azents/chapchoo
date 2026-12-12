@@ -754,7 +754,7 @@ impl Store {
             &context(&owner, &dto, ExternalSecretKind::ChatGpt)?,
             &tokens.secret,
         )?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after affected, |connection, dialect| {
             let user = admit_owner!(self, connection, dialect, actor, now);
             let (mut row, target) = admitted_attempt!(connection, dialect, step.attempt, &user);
             acceptance_fence!(connection, dialect, row, target, now);
@@ -785,6 +785,7 @@ impl Store {
             }
             diesel::sql_query(dialect.query("UPDATE external_auth_attempts SET phase='REGISTERED',step_id=NULL,pending_nonce=NULL,pending_ciphertext=NULL,result_authentication_id=?,updated_at=? WHERE id=?"))
                 .bind::<IdentitySql,_>(result_id).bind::<BigInt,_>(now).bind::<IdentitySql,_>(row.id).execute(connection).await?;
+            affected.push(row.owner().change()?);
             row.phase = "REGISTERED".to_owned();
             row.result_authentication_id = Some(result_id);
             row.step_id = None;

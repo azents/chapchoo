@@ -1,4 +1,5 @@
 "use client";
+import { useChanges, affects } from "../changes";
 import { mergeConversationMessages } from "@chapchoo/web-core/conversation-message-state";
 import { useDocumentVisibility, useWindowEvent } from "@mantine/hooks";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -36,6 +37,7 @@ export class MessageReadSession {
   private fetcher: ReadMessages | undefined;
   private denied: ((error: unknown) => boolean) | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private periodic = true;
   private epoch = 0;
   private busy = false;
   private queued = false;
@@ -80,14 +82,16 @@ export class MessageReadSession {
   connect(
     fetcher: ReadMessages,
     denied?: (error: unknown) => boolean,
+    periodic = true,
   ): () => void {
+    this.periodic = periodic;
     this.fetcher = fetcher;
     this.denied = denied;
     this.expireStale();
     const epoch = ++this.epoch;
     this.scheduleExpiry(epoch);
     if (this.selectLatest && this.snapshot.read === "loading") this.refresh();
-    else this.timer = setTimeout(this.refresh, 1000);
+    else if (periodic) this.timer = setTimeout(this.refresh, 1000);
     return (): void => {
       if (this.epoch !== epoch) return;
       this.pause();
@@ -269,6 +273,9 @@ export class MessageReadSession {
       this.scheduleExpiry(epoch);
       if (
         this.snapshot.region.next ||
+        // An arrival during bounded catch-up may already have consumed
+        // the queued wakeup. Probe the live head after the final page.
+        (window.type === "after" && window.through !== undefined) ||
         this.before !== void 0 ||
         this.selectLatest
       )
@@ -294,7 +301,7 @@ export class MessageReadSession {
         this.queued = false;
         if (epoch !== this.epoch && immediate) {
           this.refresh();
-        } else {
+        } else if (immediate || this.periodic || this.headFailures > 0) {
           this.timer = setTimeout(
             this.refresh,
             immediate ? 0 : Math.min(30_000, 1000 * 2 ** this.headFailures),
@@ -319,16 +326,34 @@ export function useMessageReader(
     () => new MessageReadSession(initial, initialError, initialFetch),
   );
   const session = retained ?? owned;
+  const changes = useChanges();
   const snapshot = useSyncExternalStore(
     session.subscribe,
     session.getSnapshot,
     session.getSnapshot,
   );
   useEffect(() => {
-    if (enabled && visibility === "visible")
-      return session.connect(readMessages, denied);
-    return undefined;
-  }, [denied, enabled, readMessages, session, visibility]);
+    if (!enabled || visibility !== "visible") return;
+    const disconnect = session.connect(readMessages, denied, !changes);
+    const unsubscribe = changes?.observe((change) => {
+      if (affects(change, initial.agentId)) session.getSnapshot().refresh();
+    });
+    if (changes?.connected() && session.getSnapshot().read !== "loading") {
+      session.getSnapshot().refresh();
+    }
+    return () => {
+      unsubscribe?.();
+      disconnect();
+    };
+  }, [
+    changes,
+    initial.agentId,
+    denied,
+    enabled,
+    readMessages,
+    session,
+    visibility,
+  ]);
   useWindowEvent("focus", snapshot.refresh);
   useWindowEvent("online", snapshot.refresh);
   return snapshot;

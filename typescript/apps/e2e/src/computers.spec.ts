@@ -144,6 +144,19 @@ test("owner manages one Computer while Admin observes independent cleanup invent
     );
     await owner.goto(`${assembly.generalUrl}/teams/my/agents`);
     const listUrl = owner.url();
+    const observer = await context.newPage();
+    const subscribed = observer.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/client/changes") &&
+        response.status() === 200,
+    );
+    await observer.goto(listUrl);
+    await subscribed;
+    const created = observer.getByRole("link", {
+      name: "Acceptance companion",
+      exact: true,
+    });
+    await expect(created).toHaveCount(0);
     await owner.getByRole("link", { name: "New Agent", exact: true }).click();
     await expect(owner).toHaveURL(/\/teams\/my\/new-agent$/);
     await owner
@@ -196,9 +209,16 @@ test("owner manages one Computer while Admin observes independent cleanup invent
     await authenticationDialog
       .getByRole("button", { name: "Save", exact: true })
       .click();
+    await expect(authenticationDialog).toBeHidden();
     await expect(
       owner.getByRole("main").getByText("Acceptance key", { exact: true }),
     ).toBeVisible();
+    await expect(
+      owner.getByRole("button", { name: "Next", exact: true }),
+    ).toBeEnabled();
+    await expect(
+      owner.getByRole("button", { name: "Dismiss suggestions" }),
+    ).toHaveCount(0);
     await owner.getByRole("button", { name: "Next", exact: true }).click();
     await owner
       .getByRole("textbox", { name: "Agent name", exact: true })
@@ -242,6 +262,9 @@ test("owner manages one Computer while Admin observes independent cleanup invent
       .click();
     await expect(owner).toHaveURL(/\/teams\/my\/agents\/[a-z0-9-]+\/chat$/);
     const chatUrl = owner.url();
+    await expect(created).toBeVisible();
+    await expect(created).toHaveAttribute("href", new URL(chatUrl).pathname);
+    await observer.close();
     await owner.setViewportSize({ width: 390, height: 844 });
     await owner
       .getByRole("button", { name: "Agents and conversations", exact: true })

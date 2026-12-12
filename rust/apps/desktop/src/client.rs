@@ -1,5 +1,6 @@
 //! Credential-free discovery of the installation's published Client endpoint.
 
+pub(crate) mod changes;
 pub(crate) mod connections;
 pub(crate) mod files;
 pub(crate) mod mac_host;

@@ -436,7 +436,14 @@ async fn exercise_consumer(
         State::Absent,
         "Recovery reads must not renew an expired owner"
     );
+    let mut changes = store.changes().subscribe().map_err(|_| "subscription")?;
     store.expire_conversation_input_consumers().await?;
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), changes.next()).await?,
+        Ok(chapchoo_changes::Change::Conversation(
+            conversation.to_owned()
+        )),
+    );
     assert_eq!(
         store
             .conversation_input_queue_state(conversation, &first.id)

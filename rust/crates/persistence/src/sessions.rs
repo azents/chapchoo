@@ -360,7 +360,7 @@ impl Store {
     }
 
     pub async fn logout_session(&self, token: &SecretDigest, now: i64) -> Result<(), StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Access, |connection, dialect| {
             let user = authenticate!(connection, dialect, token, now);
             diesel::sql_query(dialect.query(
                 "UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND (current_hash=? OR previous_hash=?) AND revoked_at IS NULL",

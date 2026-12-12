@@ -381,7 +381,7 @@ impl Store {
                 return Err(StoreError::InvalidInput);
             }
         }
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Catalog, |connection, dialect| {
             let now = database_now!(connection, dialect);
             let _ = authenticate_provider!(connection, dialect, provider_id, key, now);
             let route = diesel::sql_query(dialect.query(provider_route_query(dialect)))
@@ -455,7 +455,7 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         validate_owner(owner)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Catalog, |connection, dialect| {
             let now = database_now!(connection, dialect);
             let _ = authenticate_provider!(connection, dialect, provider_id, key, now);
             let route = diesel::sql_query(dialect.query(provider_route_query(dialect)))

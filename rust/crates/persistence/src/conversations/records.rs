@@ -150,7 +150,7 @@ impl Store {
         binding: &SourceBinding,
     ) -> Result<ConversationSummary, StoreError> {
         let id = EntityId::from_dto(EntityKind::Conversation, &binding.conversation_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(binding.conversation_id), |connection, dialect| {
             let row = source_conversation!(connection, dialect, source, id);
             if row
                 .native_session_id
@@ -266,7 +266,7 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(conversation_id), |connection, dialect| {
             let row = source_conversation!(connection, dialect, source, id);
             if row.source_snapshot.as_deref() != Some(pair.snapshot.as_str()) {
                 return Err(StoreError::Conflict);
@@ -316,7 +316,7 @@ impl Store {
         through: Option<&SourcePosition>,
     ) -> Result<ConversationSummary, StoreError> {
         let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(conversation_id), |connection, dialect| {
             let row = source_conversation!(connection, dialect, source, id);
             if row.source_snapshot.as_deref() != Some(snapshot.as_str()) {
                 return Err(StoreError::Conflict);

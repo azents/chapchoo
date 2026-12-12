@@ -403,7 +403,7 @@ impl Store {
     ) -> Result<ConversationMessageReceipt, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, draft.agent_id)?;
         let conversation = EntityId::from_dto(EntityKind::Conversation, draft.conversation_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
             let row = source_conversation!(connection, dialect, source, conversation);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

@@ -241,7 +241,7 @@ impl Store {
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
         let tasks_json = prepare_send_work(action)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(scope.conversation_id), |connection, dialect| {
             let row = source_conversation!(connection, dialect, source, id);
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);

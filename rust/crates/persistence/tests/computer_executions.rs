@@ -1198,9 +1198,15 @@ async fn exercise(
             now()?,
         )
         .await?;
+    let mut changes = store.changes().subscribe().map_err(|_| "subscription")?;
+    let owner_id = store.current_identity(&owner_digest, now()?).await?.id;
     store
         .confirm_computer_cleanup(&current_source, scope(&ids, "empty", "delete-empty"))
         .await?;
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), changes.next()).await?,
+        Ok(chapchoo_changes::Change::Account(owner_id)),
+    );
     assert!(matches!(
         store.agent(&owner_digest, ids.agent("empty"), now()?).await,
         Err(StoreError::NotFound)

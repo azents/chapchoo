@@ -473,7 +473,7 @@ impl Store {
         stage: Option<&AttachmentForwardingStage<'_>>,
     ) -> Result<ConversationForwardingAdmission, StoreError> {
         let (agent, id, operation_id) = ids(draft)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
             let Some((owner, _now)) = super::authority::owned_authority!(
                 self,
                 connection,
@@ -746,7 +746,7 @@ impl Store {
             ConversationInputOutcome::Steered => ("STEERED", None),
             ConversationInputOutcome::Failed => ("FAILED", None),
         };
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
             let row = super::records::source_conversation!(connection, dialect, source, id);
             let route = connector!(connection, dialect, source);
             current(&row, agent, draft.target)?;
@@ -912,7 +912,7 @@ impl Store {
                 EntityId::from_dto(EntityKind::ChatAttachment, original.attachment_id)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
             let row =
                 super::records::source_conversation!(connection, dialect, source, conversation);
             let route = connector!(connection, dialect, source);
@@ -1053,7 +1053,7 @@ impl Store {
         draft: &ConversationOperationForwarding<'_>,
     ) -> Result<(), StoreError> {
         let (agent, id, operation) = ids(draft)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
             let row = super::records::source_conversation!(connection, dialect, source, id);
             let route = connector!(connection, dialect, source);
             current(&row, agent, draft.target)?;

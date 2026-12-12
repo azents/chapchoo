@@ -31,6 +31,8 @@ private final class WorkHistoryModel {
   private(set) var details: [AgentWorkRecord.ID: DetailState] = [:]
   private(set) var hasOlder = true
   private var reading = false
+  private var refreshPending = false
+  private var olderPending = false
 
   init(active: ActiveClient, snapshot: ChatSnapshot, pageSize: UInt32 = 25) {
     self.active = active
@@ -38,25 +40,63 @@ private final class WorkHistoryModel {
     self.pageSize = pageSize
   }
 
+  func observe() async {
+    for await _ in active.changes.updates(.agent(snapshot.record.agent.id)) {
+      await drain(refresh: true)
+    }
+  }
+
   func load() async {
-    guard !reading, hasOlder else { return }
+    await drain(refresh: records.isEmpty || !hasOlder)
+  }
+
+  private func drain(refresh: Bool) async {
+    if refresh { refreshPending = true } else { olderPending = true }
+    guard !reading else { return }
     reading = true
-    state = .loading
     defer { reading = false }
-    do {
-      let cursor = records.last?.metadata.anchor
-      let page = try await active.workRecords(snapshot, before: cursor, limit: pageSize)
-      try Task.checkCancellation()
-      let previous = Set(records.map(\.id))
-      let additions = page.filter { !previous.contains($0.id) }
-      guard page.isEmpty || !additions.isEmpty else { throw ClientFailure.invalidResponse }
-      records.append(contentsOf: additions)
-      hasOlder = page.count == pageSize
-      state = .ready
-    } catch is CancellationError {
-      return
-    } catch {
-      if !Task.isCancelled { state = .failed(ClientModel.message(error)) }
+    while !Task.isCancelled && (refreshPending || olderPending) {
+      let head = refreshPending
+      if head {
+        refreshPending = false
+      } else {
+        olderPending = false
+        guard hasOlder else { continue }
+        state = .loading
+      }
+      do {
+        let cursor = head ? nil : records.last?.metadata.anchor
+        let page = try await active.workRecords(snapshot, before: cursor, limit: pageSize)
+        try Task.checkCancellation()
+        if head {
+          reconcile(page)
+        } else {
+          let previous = Set(records.map(\.id))
+          let additions = page.filter { !previous.contains($0.id) }
+          guard page.isEmpty || !additions.isEmpty else { throw ClientFailure.invalidResponse }
+          records.append(contentsOf: additions)
+          hasOlder = page.count == pageSize
+        }
+        state = .ready
+      } catch {
+        if !Task.isCancelled { state = .failed(ClientModel.message(error)) }
+      }
+    }
+  }
+
+  private func reconcile(_ head: [AgentWorkRecord]) {
+    let identifiers = Set(head.map(\.id))
+    let overlap = records.contains(where: { identifiers.contains($0.id) })
+    for record in head
+    where records.first(where: { $0.id == record.id })?.metadata != record.metadata {
+      summaries[record.id] = nil
+      details[record.id] = nil
+    }
+    if overlap {
+      records = head + records.filter { !identifiers.contains($0.id) }
+    } else {
+      records = head
+      hasOlder = head.count == pageSize
     }
   }
 
@@ -206,7 +246,7 @@ struct ChatWorkView: View {
       .toolbar {
         Button("Done") { dismiss() }.accessibilityIdentifier("work-status-done")
       }
-      .task { await preview.load() }
+      .task { await preview.observe() }
       .confirmationDialog(
         "Change Computer State?",
         isPresented: Binding(
@@ -306,7 +346,8 @@ private struct WorkHistoryView: View {
     .chapchooSheetBody()
     .navigationTitle("Full History")
     .navigationBarTitleDisplayMode(.inline)
-    .task(id: nextPage) { await history.load() }
+    .task(id: nextPage) { if nextPage > 0 { await history.load() } }
+    .task { await history.observe() }
   }
 }
 
@@ -359,7 +400,7 @@ private struct WorkRecordLink: View {
       .accessibilityElement(children: .combine)
     }
     .buttonStyle(.plain)
-    .task(id: entry.id) { await history.summarize(entry) }
+    .task(id: entry.metadata) { await history.summarize(entry) }
   }
 }
 

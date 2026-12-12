@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { access, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdtemp,
+  mkdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -277,7 +284,9 @@ export class Assembly {
       binary,
       ["prepare"],
       repository,
-      backendEnv,
+      // Preparation persists the host locale and zone as installation defaults.
+      // Match the en-US / UTC browser fixture regardless of the runner location.
+      { ...backendEnv, LC_ALL: "C", TZ: "UTC" },
       60_000,
     );
     const bootstrapProviders = this.docker
@@ -302,6 +311,25 @@ export class Assembly {
         15_000,
       );
     }
+    const redisPort = await privatePort();
+    const broker = this.owner.start(
+      "Isolated change broker",
+      "redis-server",
+      [
+        "--bind",
+        "127.0.0.1",
+        "--port",
+        String(redisPort),
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+      ],
+      this.directory,
+      safeEnvironment(),
+    );
+    await broker.ready(/Ready to accept connections/i, 15_000);
+    backendEnv.CHAPCHOO_CHANGE_REDIS_URL = `redis://127.0.0.1:${redisPort}/`;
     const adminBackend = this.owner.start(
       "Admin-only API server",
       binary,
@@ -438,7 +466,8 @@ export class Assembly {
             CHAPCHOO_CONTROL_ENDPOINT: endpoint,
             CHAPCHOO_CONNECTOR_SESSION_ID: session,
             CHAPCHOO_CONNECTOR_INITIAL_KEY: key,
-            CHAPCHOO_COMPUTER_SAVED_ROOT: savedRoot,
+            // The Connector requires a canonical mount. macOS tmpdir uses /var.
+            CHAPCHOO_COMPUTER_SAVED_ROOT: await realpath(savedRoot),
           },
         );
       },

@@ -394,8 +394,9 @@ impl Store {
     ) -> Result<TeamSummary, StoreError> {
         required(&create.name)?;
         Handle::parse(&create.handle).map_err(|_| StoreError::InvalidInput)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_user owner_change, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            owner_change = Some(user.id.clone());
             let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
             if admin && !user.is_admin {
                 return Err(StoreError::Forbidden);
@@ -495,7 +496,7 @@ impl Store {
         if let Some(value) = &patch.name {
             required(value)?;
         }
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Team(team_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
             let mut team = team!(
@@ -666,8 +667,9 @@ impl Store {
         now: i64,
     ) -> Result<InvitationSummary, StoreError> {
         let invitation_id = EntityId::from_dto(EntityKind::Invitation, invitation_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_user owner_change, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            owner_change = Some(user.id.clone());
             let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
             // Discover the target without locking an invitation before its Team.
             let targets = diesel::sql_query(dialect.query(
@@ -739,7 +741,7 @@ impl Store {
         now: i64,
     ) -> Result<(), StoreError> {
         let target_user_id = EntityId::from_dto(EntityKind::User, target_user_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Account(target_user_id.to_dto(EntityKind::User)), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
             let team = team!(
@@ -779,7 +781,7 @@ impl Store {
         now: i64,
     ) -> Result<TeamSummary, StoreError> {
         let target_user_id = EntityId::from_dto(EntityKind::User, target_user_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Account(target_user_id.to_dto(EntityKind::User)), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
             let mut team = team!(
@@ -820,7 +822,7 @@ impl Store {
         now: i64,
     ) -> Result<(), StoreError> {
         let target_user_id = EntityId::from_dto(EntityKind::User, target_user_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Account(target_user_id.to_dto(EntityKind::User)), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
             let team = team!(
@@ -859,8 +861,9 @@ impl Store {
         team_id: &str,
         now: i64,
     ) -> Result<(), StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_user owner_change, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            owner_change = Some(user.id.clone());
             let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
             let team = team!(
                 connection,
@@ -896,7 +899,7 @@ impl Store {
         team_id: &str,
         now: i64,
     ) -> Result<(), StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after affected, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             let user_id = EntityId::from_dto(EntityKind::User, &user.id)?;
             // Only deletion can revisit a pending Team. Retained membership and
@@ -915,6 +918,9 @@ impl Store {
             .ok_or(StoreError::NotFound)?;
             require_owner(caller!(connection, dialect, team, &user_id))?;
             team.collaborative()?;
+            let members = diesel::sql_query(dialect.query("SELECT user_id AS id FROM memberships WHERE team_id=?"))
+                .bind::<IdentitySql, _>(team.id).load::<IdRow>(connection).await?;
+            affected.extend(members.into_iter().map(|row| chapchoo_changes::Change::Account(row.id.to_dto(EntityKind::User))));
             crate::agent_cleanup::delete_team_agents!(connection, dialect, &team.id, None, now);
             diesel::sql_query(dialect.query("UPDATE teams SET deletion_requested_at=COALESCE(deletion_requested_at,?) WHERE id=?"))
                 .bind::<BigInt, _>(now)

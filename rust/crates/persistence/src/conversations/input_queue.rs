@@ -124,7 +124,7 @@ impl Store {
         input: &str,
     ) -> Result<(), StoreError> {
         let (conversation, input) = queue_ids(conversation, input)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(conversation.to_dto(EntityKind::Conversation)), |connection, dialect| {
             diesel::sql_query(dialect.query(
                 "UPDATE conversation_inputs SET queue_state='ERROR' WHERE conversation_id=? AND id=? AND queue_state='PENDING'",
             ))
@@ -187,12 +187,19 @@ impl Store {
     /// Independent of browser requests; expiry never replays an input, cancels
     /// a native task or creates deleted-item history.
     pub async fn expire_conversation_input_consumers(&self) -> Result<(), StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after events, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
             #[derive(diesel::QueryableByName)]
             struct Expired {
                 #[diesel(sql_type=IdentitySql)]
                 id: EntityId,
+            }
+            // Keep the last sequence as a fence against stale samples.
+            let inactive = diesel::sql_query(dialect.query(
+                "UPDATE conversation_chat_activity SET activity=NULL,integration_id=NULL WHERE activity IS NOT NULL AND expires_at<=? RETURNING conversation_id AS id",
+            )).bind::<BigInt,_>(now).load::<Expired>(connection).await?;
+            for row in inactive {
+                events.push(chapchoo_changes::Change::Conversation(row.id.to_dto(EntityKind::Conversation)));
             }
             let query = match dialect {
                 Dialect::Postgres => {
@@ -210,7 +217,7 @@ impl Store {
             // grant committed during a lock wait must never look pre-attempt.
             for row in expired {
                 let now = crate::directory::database_now!(connection, dialect);
-                diesel::sql_query(dialect.query(
+                if let Some(expired) = diesel::sql_query(dialect.query(
                 "UPDATE conversation_inputs SET
                     readiness_waiting=CASE
                       WHEN (submitting_session_id IS NOT NULL OR submitting_local_user_id IS NOT NULL)
@@ -223,8 +230,10 @@ impl Store {
                        OR EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id)
                       THEN 'ERROR' ELSE 'PENDING' END,
                     consumer_claim_id=NULL,consumer_expires_at=0
-                 WHERE id=? AND queue_state='PENDING' AND readiness_waiting=FALSE AND consumer_expires_at<=?",
-            )).bind::<IdentitySql,_>(row.id).bind::<BigInt, _>(now).execute(connection).await?;
+                 WHERE id=? AND queue_state='PENDING' AND readiness_waiting=FALSE AND consumer_expires_at<=? RETURNING conversation_id AS id",
+            )).bind::<IdentitySql,_>(row.id).bind::<BigInt, _>(now).get_result::<Expired>(connection).await.optional()? {
+                    events.push(chapchoo_changes::Change::Conversation(expired.id.to_dto(EntityKind::Conversation)));
+                }
             }
             Ok(())
         })

@@ -189,9 +189,10 @@ impl Store {
             &context(&owner_key, &dto, ExternalSecretKind::OpenAiApiKey)?,
             &draft.key,
         )?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after affected, |connection, dialect| {
             let user = admit_owner!(self, connection, dialect, actor, now);
             let accepted_owner = admit_scope!(connection, dialect, &draft.scope, &user, true);
+            affected.push(owner.change()?);
             if accepted_owner != owner {
                 return Err(StoreError::Forbidden);
             }
@@ -253,9 +254,10 @@ impl Store {
             )?,
             &draft.key,
         )?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after affected, |connection, dialect| {
             let user = admit_owner!(self, connection, dialect, actor, now);
             let owner = admit_scope!(connection, dialect, &draft.scope, &user, true);
+            affected.push(owner.change()?);
             if let Some(receipt) = receipt!(connection, dialect, &user, &draft.request_id) {
                 return receipt.replay(owner, operation, &fingerprint);
             }
@@ -311,9 +313,10 @@ impl Store {
                 draft.name.as_bytes(),
             ],
         )?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after affected, |connection, dialect| {
             let user = admit_owner!(self, connection, dialect, actor, now);
             let owner = admit_scope!(connection, dialect, &draft.scope, &user, true);
+            affected.push(owner.change()?);
             if let Some(receipt) = receipt!(connection, dialect, &user, &draft.request_id) {
                 return receipt.replay(owner, operation, &fingerprint);
             }
@@ -370,9 +373,10 @@ impl Store {
                 draft.expected_request_id.as_bytes(),
             ],
         )?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after affected, |connection, dialect| {
             let user = admit_owner!(self, connection, dialect, actor, now);
             let owner = admit_scope!(connection, dialect, &draft.scope, &user, true);
+            affected.push(owner.change()?);
             if let Some(receipt) = receipt!(connection, dialect, &user, &draft.request_id) {
                 return Ok(DeleteAuthenticationOutcome::Accepted(receipt.replay(
                     owner,

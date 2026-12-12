@@ -8,6 +8,12 @@ import XCTest
 
 private final class ActivityAvailability: Sendable {
   let unavailable = Mutex(false)
+  let observers = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
+
+  func changed() {
+    let observers = self.observers.withLock { Array($0.values) }
+    for observer in observers { observer.yield(()) }
+  }
   let reauthenticate = Mutex<String?>(nil)
 }
 
@@ -29,6 +35,31 @@ private struct ConnectedChatFixture: RegistrableRPCService {
     typealias Accounts = Chapchoo_Accounts_Authentication.Method
     typealias Agents = Chapchoo_Computers_Agents.Method
     typealias Chat = Chapchoo_Conversations_Conversations.Method
+
+    router.registerHandler(
+      forMethod: Chapchoo_Accounts_ClientChanges.Method.Watch.descriptor,
+      deserializer: ProtobufDeserializer<Empty>(),
+      serializer: ProtobufSerializer<Chapchoo_Accounts_ClientChange>()
+    ) { stream, _ in
+      _ = try Self.authorize(stream.metadata)
+      _ = try await ServerRequest(stream: stream)
+      return StreamingServerResponse(metadata: [:]) { writer in
+        let id = UUID()
+        let pair = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        availability.observers.withLock { $0[id] = pair.continuation }
+        defer { availability.observers.withLock { $0[id] = nil } }
+        var change = Chapchoo_Accounts_ClientChange()
+        change.scope = .ready
+        try await writer.write(change)
+        change.scope = .account
+        try await withRPCCancellationHandler {
+          for await _ in pair.stream { try await writer.write(change) }
+        } onCancelRPC: {
+          pair.continuation.finish()
+        }
+        return [:]
+      }
+    }
 
     Self.unary(&router, Accounts.Methods.descriptor, Empty.self, requiresSession: false) { _ in
       var methods = Chapchoo_Accounts_LoginMethods()
@@ -380,6 +411,10 @@ final class ConnectedChatTests: XCTestCase {
       ) { studio in
         let studioAddress = try await studio.listeningAddress
         let studioPort = try XCTUnwrap(studioAddress?.ipv4?.port)
+        defer {
+          let observers = availability.observers.withLock { Array($0.values) }
+          for observer in observers { observer.finish() }
+        }
         try await Self.exerciseChat(port: port, studioPort: studioPort, availability: availability)
       }
     }
@@ -400,6 +435,7 @@ final class ConnectedChatTests: XCTestCase {
     port: Int, studioPort: Int, availability: ActivityAvailability
   ) throws {
     let app = XCUIApplication()
+    defer { app.terminate() }
     app.launch()
     let address = app.textFields["server-address"]
     guard address.waitForExistence(timeout: 10) else {
@@ -477,6 +513,7 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(app.buttons["Send"].isEnabled)
 
     availability.unavailable.withLock { $0 = true }
+    availability.changed()
     let workStatusFailure = app.staticTexts["Could not refresh work status."]
     XCTAssertTrue(workStatusFailure.waitForExistence(timeout: 10))
     XCTAssertTrue(body.exists)
@@ -484,6 +521,7 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["The server is disconnected."].exists)
 
     availability.unavailable.withLock { $0 = false }
+    availability.changed()
     XCTAssertTrue(workStatusFailure.waitForNonExistence(timeout: 10))
     XCTAssertTrue(body.exists)
 

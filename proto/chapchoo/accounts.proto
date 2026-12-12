@@ -32,6 +32,26 @@ message InstallationFingerprint {
   bytes fingerprint = 1;
 }
 
+// Authenticated notifications cover the active account, across all Agents.
+// Hints invalidate reads and never acknowledge or replay writes.
+service ClientChanges {
+  rpc Watch(google.protobuf.Empty) returns (stream ClientChange);
+}
+
+enum ChangeScope {
+  CHANGE_SCOPE_UNSPECIFIED = 0;
+  CHANGE_SCOPE_READY = 1;
+  CHANGE_SCOPE_AGENT = 2;
+  CHANGE_SCOPE_CHAT = 3;
+  CHANGE_SCOPE_ACCOUNT = 4;
+  CHANGE_SCOPE_CATALOG = 5;
+}
+
+message ClientChange {
+  ChangeScope scope = 1;
+  repeated string agent_ids = 2;
+}
+
 service AccountLifecycle {
   rpc RequestSignupEmail(SignupEmailRequest) returns (DeliveryAccepted);
   rpc PreviewSignup(ProofRequest) returns (ProofPreview);

@@ -251,7 +251,7 @@ impl Store {
             )?;
         }
         let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after events, |connection, dialect| {
             let row = super::records::source_conversation!(connection, dialect, source, id);
             let route = connector!(connection, dialect, source);
             if let Some(preparation) = &observation.preparation
@@ -265,6 +265,7 @@ impl Store {
             if pair.is_none_or(|pair| pair.ordinal != observation.position.ordinal()) {
                 return Err(StoreError::InvalidTransition);
             }
+            let mut changed = true;
             let mut preparation = observation.preparation.clone();
             let mut authentication = authentication;
             let mut supply = observation.applied_supply.clone();
@@ -296,6 +297,12 @@ impl Store {
                     {
                         return Err(StoreError::Conflict);
                     }
+                    changed = old.position != observation.position
+                        || old.work_id != observation.work_id
+                        || old.foreground != observation.foreground
+                        || preparation.as_ref().is_some_and(|v| Some(v) != old.preparation.as_ref())
+                        || authentication.is_some_and(|v| Some(v) != previous.authentication_id)
+                        || supply.as_ref().is_some_and(|v| Some(v) != old.applied_supply.as_ref());
                     preparation = preparation.or(old.preparation);
                     authentication = authentication.or(previous.authentication_id);
                     supply = supply.or(old.applied_supply);
@@ -307,9 +314,21 @@ impl Store {
             if let Some((sequence, kind, integration)) = activity {
                 let connection_id =
                     EntityId::from_dto(EntityKind::Connection, source.connection_id)?;
-                let expires =
-                    crate::directory::database_now!(connection, dialect) + CHAT_ACTIVITY_LEASE_MS;
-                diesel::sql_query(dialect.query(
+                let now = crate::directory::database_now!(connection, dialect);
+                let expires = now + CHAT_ACTIVITY_LEASE_MS;
+                #[derive(diesel::QueryableByName)]
+                struct Prior {
+                    #[diesel(sql_type=Nullable<Text>)]
+                    activity: Option<String>,
+                    #[diesel(sql_type=Nullable<IdentitySql>)]
+                    integration_id: Option<EntityId>,
+                }
+                let previous = if !changed && observation.foreground == ConversationForeground::Running {
+                    diesel::sql_query(dialect.query("SELECT activity,integration_id FROM conversation_chat_activity WHERE conversation_id=? AND connection_id=? AND expires_at>?"))
+                        .bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(connection_id).bind::<BigInt,_>(now)
+                        .get_result::<Prior>(connection).await.optional()?
+                } else { None };
+                let written = diesel::sql_query(dialect.query(
                     "INSERT INTO conversation_chat_activity(conversation_id,execution_id,connection_id,source_snapshot,native_session_id,position_ordinal,work_id,sample_sequence,expires_at,activity,integration_id)
                      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET execution_id=excluded.execution_id,connection_id=excluded.connection_id,
                      source_snapshot=excluded.source_snapshot,native_session_id=excluded.native_session_id,position_ordinal=excluded.position_ordinal,work_id=excluded.work_id,
@@ -321,6 +340,13 @@ impl Store {
                 .bind::<BigInt,_>(observation.position.ordinal()).bind::<Nullable<Text>,_>(observation.work_id.as_deref())
                 .bind::<BigInt,_>(sequence).bind::<BigInt,_>(expires).bind::<Nullable<Text>,_>(kind)
                 .bind::<Nullable<IdentitySql>,_>(integration).execute(connection).await?;
+                changed |= written > 0 && (kind, integration) != (
+                    previous.as_ref().and_then(|old| old.activity.as_deref()),
+                    previous.as_ref().and_then(|old| old.integration_id),
+                );
+            }
+            if changed {
+                events.push(chapchoo_changes::Change::Conversation(conversation_id.to_owned()));
             }
             if preparation.is_some() || authentication.is_some() {
                 let payload = preparation

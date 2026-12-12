@@ -3,6 +3,7 @@ import {
   mergeConversationRegion,
   removeConversationInput,
 } from "@chapchoo/web-core/conversation-state";
+import { useChanges, useConnected, affects } from "../changes";
 import { useDocumentVisibility, useWindowEvent } from "@mantine/hooks";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConversationReadInput } from "@chapchoo/web-core/conversation-region-projection";
@@ -50,8 +51,9 @@ export function useConversationReader(
     snapshotId?: string,
   ) => void;
 } {
+  const changes = useChanges();
+  const connected = useConnected(changes);
   const stopRef = useRef(stopLookup);
-  const checkIndex = useRef(0);
   useEffect(() => {
     stopRef.current = stopLookup;
   }, [stopLookup]);
@@ -86,14 +88,14 @@ export function useConversationReader(
       document.removeEventListener("visibilitychange", invalidateActivity);
   }, [surface, invalidateActivity]);
   useEffect(() => {
-    if (surface !== "activity" || !activityRead) {
+    if (connected || surface !== "activity" || !activityRead) {
       return;
     }
     const deadline = window.setTimeout(() => {
       setActivityRead((current) => (current === activityRead ? null : current));
     }, ACTIVITY_READ_WINDOW_MS);
     return () => window.clearTimeout(deadline);
-  }, [surface, activityRead]);
+  }, [surface, activityRead, connected]);
   const [read, setRead] = useState<"ready" | "loading" | "error">(
     initialError
       ? "error"
@@ -152,12 +154,10 @@ export function useConversationReader(
       const observed = current.current;
       const evidenceGeneration = activityGeneration.current;
       const readStarted = performance.now();
+      let failed = false;
       try {
         const known = (current.current.inputs ?? []).map((item) => item.id);
-        const offset = checkIndex.current % Math.max(known.length, 1);
-        const rotating = [...known.slice(offset), ...known.slice(0, offset)];
-        checkIndex.current = offset + 25;
-        const checkInputs = rotating.slice(0, 25);
+        const checkInputs = known.slice(0, 25);
         const input = {
           agentId: initial.header.agentId,
           inputBefore: inputAnchor
@@ -182,7 +182,7 @@ export function useConversationReader(
           checkInputs,
           stop: stopRef.current,
         };
-        const incoming = await readRegion(
+        const request =
           surface === "activity"
             ? input
             : {
@@ -198,9 +198,34 @@ export function useConversationReader(
                   )
                   .slice(-24)
                   .map(({ key, updatedOrdinal }) => ({ key, updatedOrdinal })),
-              },
-          surface,
-        );
+              };
+        const incoming = await readRegion(request, surface);
+        // Drain the finite set retained when this read started. A hint during
+        // the sweep queues a new pass without moving this pass's frontier.
+        for (let index = 25; index < known.length; index += 25) {
+          if (
+            !hasOwner() ||
+            observed !== current.current ||
+            incoming.header.conversationId !== observed.header.conversationId ||
+            incoming.header.source?.snapshotId !== snapshot
+          )
+            break;
+          const page = await readRegion(
+            { ...request, checkInputs: known.slice(index, index + 25) },
+            surface,
+          );
+          if (
+            page.header.conversationId !== incoming.header.conversationId ||
+            page.header.source?.snapshotId !== snapshot
+          ) {
+            queued.current = true;
+            return;
+          }
+          incoming.closedInputs = [
+            ...(incoming.closedInputs ?? []),
+            ...(page.closedInputs ?? []),
+          ];
+        }
         if (!hasOwner()) {
           return;
         }
@@ -215,7 +240,8 @@ export function useConversationReader(
           activityScope.available &&
           (!requiresNetwork || navigator.onLine) &&
           evidenceGeneration === activityGeneration.current &&
-          performance.now() - readStarted < ACTIVITY_READ_WINDOW_MS
+          (changes?.connected() ||
+            performance.now() - readStarted < ACTIVITY_READ_WINDOW_MS)
         ) {
           setActivityRead({ generation: activityScope.generation });
         }
@@ -281,6 +307,7 @@ export function useConversationReader(
           queued.current = true;
         }
       } catch {
+        failed = true;
         if (observed !== current.current) {
           queued.current = true;
           return;
@@ -304,10 +331,11 @@ export function useConversationReader(
         if (canRead()) {
           const immediate = queued.current;
           queued.current = false;
-          timer.current = setTimeout(
-            () => refresh.current(),
-            immediate ? 0 : 1000,
-          );
+          if (!changes || immediate || failed)
+            timer.current = setTimeout(
+              () => refresh.current(),
+              immediate ? 0 : 1000,
+            );
         } else if (owner.current && active.current) {
           // Continue with the current owner after a withdrawn read settles.
           refresh.current();
@@ -317,17 +345,18 @@ export function useConversationReader(
     refresh.current = () => {
       void run();
     };
-    // Hydrate the exact SSR region; first active continuation starts on cadence, not mount.
-    if (active.current) {
-      timer.current = setTimeout(
-        () => refresh.current(),
-        initialFetch ||
-          (activityScope.available && activityScope.generation > 0)
-          ? 0
-          : 1000,
-      );
+    const unsubscribe = changes?.observe((change) => {
+      if (affects(change, initial.header.agentId)) refresh.current();
+    });
+    const reconcile =
+      changes?.connected() ||
+      initialFetch ||
+      (activityScope.available && activityScope.generation > 0);
+    if (active.current && (!changes || reconcile)) {
+      timer.current = setTimeout(() => refresh.current(), reconcile ? 0 : 1000);
     }
     return () => {
+      unsubscribe?.();
       generation.current += 1;
       active.current = false;
       clearTimeout(timer.current ?? void 0);
@@ -336,6 +365,7 @@ export function useConversationReader(
     enabled,
     visibility,
     initial.header.agentId,
+    changes,
     readRegion,
     requiresNetwork,
     surface,

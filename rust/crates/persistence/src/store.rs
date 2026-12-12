@@ -18,6 +18,7 @@ pub(crate) enum Pools {
 
 #[derive(Clone)]
 pub struct Store {
+    changes: chapchoo_changes::Hub,
     pub(crate) pools: Pools,
     pub(crate) cipher: Arc<CredentialCipher>,
     pub(crate) admission: Arc<()>,
@@ -116,6 +117,30 @@ impl StoreError {
 }
 
 impl Store {
+    pub fn with_changes(mut self, changes: chapchoo_changes::Hub) -> Self {
+        self.changes = changes;
+        self
+    }
+
+    pub fn changes(&self) -> &chapchoo_changes::Hub {
+        &self.changes
+    }
+
+    // Called once after subscribing and before READY. A cancelled transaction
+    // may still commit after its future drops. Do not let reconciliation
+    // overtake that commit, including when another process owns the writer.
+    pub async fn await_change_commits(&self) -> Result<(), StoreError> {
+        crate::store::operation!(self, |connection, dialect| {
+            if matches!(dialect, Dialect::Postgres) {
+                connection
+                    .batch_execute("LOCK TABLE installation_identity IN EXCLUSIVE MODE")
+                    .await?;
+            }
+            // SQLite operations already acquire BEGIN IMMEDIATE.
+            Ok(())
+        })
+    }
+
     pub async fn connect_sqlite(
         path: PathBuf,
         cipher: Arc<CredentialCipher>,
@@ -144,6 +169,7 @@ impl Store {
         Ok(Self {
             pools: Pools::Sqlite(pool),
             cipher,
+            changes: chapchoo_changes::Hub::memory(),
             admission: Arc::new(()),
         })
     }
@@ -164,6 +190,7 @@ impl Store {
         Ok(Self {
             pools: Pools::Postgres(pool),
             cipher,
+            changes: chapchoo_changes::Hub::memory(),
             admission: Arc::new(()),
         })
     }
@@ -194,6 +221,21 @@ impl Dialect {
             .collect()
     }
 
+    // A shared transaction lock permits concurrent writers. Only a new
+    // watcher's readiness barrier conflicts with these locks. Ordinary
+    // identity reads and all change delivery stay independent of this lock.
+    pub(crate) async fn fence_commit(
+        self,
+        connection: &mut impl SimpleAsyncConnection,
+    ) -> Result<(), StoreError> {
+        if matches!(self, Self::Postgres) {
+            connection
+                .batch_execute("LOCK TABLE installation_identity IN ROW SHARE MODE")
+                .await?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn user_lock(self) -> &'static str {
         match self {
             Self::Postgres => {
@@ -206,7 +248,64 @@ impl Dialect {
 
 // Expanding at concrete backend types preserves Diesel's bind/result checks.
 // Each complete operation owns its lease inside its future, including cancellation.
+// Diesel may finish COMMIT after a request is cancelled. An unknown
+// outcome must invalidate readers, even when no caller receives the result.
+pub(crate) struct CommitFence<'a>(pub(crate) Option<&'a chapchoo_changes::Hub>);
+
+impl Drop for CommitFence<'_> {
+    fn drop(&mut self) {
+        if let Some(hub) = self.0 {
+            hub.publish(chapchoo_changes::Change::Reconcile);
+        }
+    }
+}
+
 macro_rules! operation {
+    ($store:expr, notify $kind:ident $(($id:expr))?, |$connection:ident, $dialect:ident| $body:block) => {{
+        let change = chapchoo_changes::Change::$kind $(($id.to_string()))?;
+        $crate::store::operation!($store, tracked true, |$connection, $dialect| $body)
+            .inspect(|_| $store.changes().publish(change))
+    }};
+    ($store:expr, notify_after $events:ident, |$connection:ident, $dialect:ident| $body:block) => {{
+        let mut $events = Vec::new();
+        $crate::store::operation!($store, tracked !$events.is_empty(), |$connection, $dialect| $body)
+            .inspect(|_| {
+                for event in $events {
+                    $store.changes().publish(event);
+                }
+            })
+    }};
+    ($store:expr, notify_user $user:ident, |$connection:ident, $dialect:ident| $body:block) => {{
+        let mut $user = None;
+        $crate::store::operation!($store, tracked $user.is_some(), |$connection, $dialect| $body)
+            .inspect(|_| {
+                if let Some(id) = $user {
+                    $store.changes().publish(chapchoo_changes::Change::Account(id));
+                }
+            })
+    }};
+    ($store:expr, tracked $changed:expr, |$connection:ident, $dialect:ident| $body:block) => {{
+        let mut fence = $crate::store::CommitFence(None);
+        let result = $crate::store::operation!($store, |$connection, $dialect| {
+            let value: Result<_, $crate::StoreError> = {
+                let $connection = &mut *$connection;
+                async { $body }.await
+            };
+            if value.is_ok() && $changed {
+                $dialect.fence_commit($connection).await?;
+                let hub = $store.changes();
+                hub.admit_write().map_err(|_| $crate::StoreError::pool(
+                    std::io::Error::other("Change publisher unavailable")
+                ))?;
+                fence.0 = Some(hub);
+            }
+            value
+        });
+        if result.is_ok() {
+            fence.0 = None;
+        }
+        result
+    }};
     ($store:expr, |$connection:ident, $dialect:ident| $body:block) => {{
         match &$store.pools {
             $crate::store::Pools::Postgres(pool) => {
@@ -252,7 +351,21 @@ mod tests {
         n: i64,
     }
 
+    #[tokio::test]
+    async fn uncertain_commit_retires_readers() -> Result<(), chapchoo_changes::Gap> {
+        let hub = chapchoo_changes::Hub::memory();
+        let mut reader = hub.subscribe()?;
+        drop(CommitFence(None));
+        hub.publish(chapchoo_changes::Change::Access);
+        assert_eq!(reader.next().await?, chapchoo_changes::Change::Access);
+        drop(CommitFence(Some(&hub)));
+        assert_eq!(reader.next().await, Err(chapchoo_changes::Gap::Lost));
+        Ok(())
+    }
+
     async fn verify_cancellation(store: Store) -> Result<(), TestError> {
+        // The marker must start on a fresh pool. The readiness test below
+        // intentionally checks out a second connection.
         use crate::entity_id::{EntityId, IdentitySql};
         let cancelled_id = EntityId::generate(1000)?;
         let subsequent_id = EntityId::generate(1001)?;
@@ -264,10 +377,14 @@ mod tests {
             .await?;
             Ok(())
         })?;
+        let mut notifications = store
+            .changes()
+            .subscribe()
+            .map_err(|_| StoreError::Integrity)?;
         let (sender, receiver) = tokio::sync::oneshot::channel();
         {
             let operation = async {
-                operation!(store, |connection, dialect| {
+                operation!(store, notify Catalog, |connection, dialect| {
                     diesel::sql_query(dialect.query(
                         "INSERT INTO login_challenges(id,email_key,binding_hash,code_verifier,issued_at,expires_at)
                          VALUES(?,'fixture@example.invalid',?,?,0,1000)",
@@ -286,6 +403,11 @@ mod tests {
                 value=&mut operation=>{return Err(format!("Transaction ended before cancellation barrier: {value:?}").into());}
             }
         } // Drops the complete operation future and its owned pool lease.
+        store.changes().publish(chapchoo_changes::Change::Access);
+        assert_eq!(
+            notifications.next().await,
+            Ok(chapchoo_changes::Change::Access)
+        );
         let count = operation!(store, |connection, dialect| {
             let marker_query = match dialect {
                 Dialect::Postgres => {
@@ -321,6 +443,30 @@ mod tests {
             Ok(count)
         })?;
         assert_eq!(count, 0);
+        verify_watch_barrier(store).await
+    }
+
+    async fn verify_watch_barrier(store: Store) -> Result<(), TestError> {
+        // Force invalidation before the underlying transaction has settled.
+        // The next subscription must not be able to start its initial read.
+        let mut early = store
+            .changes()
+            .subscribe()
+            .map_err(|_| StoreError::Integrity)?;
+        let barrier = store.await_change_commits();
+        tokio::pin!(barrier);
+        operation!(store, |connection, dialect| {
+            dialect.fence_commit(connection).await?;
+            drop(CommitFence(Some(store.changes())));
+            assert_eq!(early.next().await, Err(chapchoo_changes::Gap::Lost));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), &mut barrier)
+                    .await
+                    .is_err()
+            );
+            Ok(())
+        })?;
+        tokio::time::timeout(Duration::from_secs(5), barrier).await??;
         Ok(())
     }
 

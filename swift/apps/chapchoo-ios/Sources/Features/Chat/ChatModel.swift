@@ -12,7 +12,8 @@ final class ChatModel {
 
   private(set) var current: ChatSnapshot?
   private(set) var state: ChatReadState
-  private(set) var connected = false
+  private var statusAvailable = false
+  var connected: Bool { statusAvailable && active.changes.connected }
   private(set) var lostAccess = false
   private(set) var loadingOlder = false
   private(set) var completedStart = false
@@ -90,7 +91,9 @@ final class ChatModel {
   private var action: Task<Void, Never>?
   private var olderAction: Task<Void, Never>?
   private var readingMessages = false
+  private var queuedMessages = false
   private var readingStatus = false
+  private var queuedStatus = false
   private var latestPage: ChatMessagePage?
   private var reachedStart = false
 
@@ -112,22 +115,29 @@ final class ChatModel {
       latestPage = await session.reads.cachedPage(scope)
     }
     guard !Task.isCancelled else { return }
-    async let messages: Void = poll(refreshMessages)
-    async let status: Void = poll(refreshStatus)
-    _ = await (messages, status)
-  }
-
-  private func poll(_ refresh: @MainActor () async -> Void) async {
-    while !Task.isCancelled {
-      await refresh()
-      do { try await Task.sleep(for: .seconds(2)) } catch { return }
+    for await _ in active.changes.updates(.agent(initialAgent.id)) {
+      guard !Task.isCancelled, session.isCurrent(active), !lostAccess else { return }
+      async let messages: Void = refreshMessages()
+      async let status: Void = refreshStatus()
+      _ = await (messages, status)
     }
   }
 
   func refreshMessages() async {
-    guard !lostAccess, !readingMessages, session.isCurrent(active) else { return }
+    guard !lostAccess, session.isCurrent(active) else { return }
+    if readingMessages {
+      queuedMessages = true
+      return
+    }
     readingMessages = true
     defer { readingMessages = false }
+    repeat {
+      queuedMessages = false
+      await readMessages()
+    } while queuedMessages && !Task.isCancelled && !lostAccess && session.isCurrent(active)
+  }
+
+  private func readMessages() async {
     do {
       var previous = latestPage
       var window: Int64?
@@ -185,9 +195,20 @@ final class ChatModel {
   }
 
   func refreshStatus() async {
-    guard !lostAccess, !readingStatus, session.isCurrent(active) else { return }
+    guard !lostAccess, session.isCurrent(active) else { return }
+    if readingStatus {
+      queuedStatus = true
+      return
+    }
     readingStatus = true
     defer { readingStatus = false }
+    repeat {
+      queuedStatus = false
+      await readStatus()
+    } while queuedStatus && !Task.isCancelled && !lostAccess && session.isCurrent(active)
+  }
+
+  private func readStatus() async {
     do {
       let snapshot = try await active.chatSnapshot(agent)
       try Task.checkCancellation()
@@ -197,7 +218,7 @@ final class ChatModel {
         questions = []
       }
       current = snapshot
-      connected = true
+      statusAvailable = true
       completedStart = true
       let live = snapshot.conversation.observedNative
       questions.removeAll { !isCurrentQuestion($0, snapshot: snapshot) }
@@ -214,7 +235,7 @@ final class ChatModel {
       loseAccess()
     } catch {
       guard !Task.isCancelled, !lostAccess else { return }
-      connected = false
+      statusAvailable = false
       completedStart = true
     }
   }
@@ -454,7 +475,7 @@ final class ChatModel {
   }
 
   func stopForeground() {
-    connected = false
+    statusAvailable = false
     uploadProgress = nil
     original?.remove()
     original = nil

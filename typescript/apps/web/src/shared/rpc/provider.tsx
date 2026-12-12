@@ -7,6 +7,7 @@ import { useState } from "react";
 import superjson from "superjson";
 import { AuthProvider } from "@/shared/auth/provider";
 import { trpc } from "@/shared/rpc/client";
+import { ClientChanges } from "./ClientChanges";
 import type { InitialIdentity } from "@chapchoo/web-core/auth-context";
 import type { ReactNode } from "react";
 
@@ -43,7 +44,7 @@ export function RpcProvider({
     <trpc.Provider client={client} queryClient={queryClient}>
       <QueryClientProvider client={queryClient}>
         <AuthProvider initial={initialIdentity} navigation={navigation}>
-          {children}
+          <ClientChanges basePath={basePath}>{children}</ClientChanges>
         </AuthProvider>
       </QueryClientProvider>
     </trpc.Provider>
