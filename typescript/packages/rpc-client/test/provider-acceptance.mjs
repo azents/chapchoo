@@ -366,6 +366,9 @@ try {
     ? storageReentry(kubeconfig, computerNamespace, created.agent.computer.id)
     : undefined;
   const previousPod = await storage?.seed();
+  if (storage) {
+    console.info("Provider acceptance: seeded private storage");
+  }
   if (mountEvidenceNamespace) {
     await poll(observedSavedMount, Boolean);
     console.info("Provider acceptance: initial reports pinned the saved mount");
@@ -441,6 +444,7 @@ try {
       session.token,
     );
     await poll(read, (value) => ready(value, Power.POWER_STOPPED));
+    console.info("Provider acceptance: Computer stopped");
     await call(
       computers,
       "requestLifecycle",
@@ -458,6 +462,7 @@ try {
         ready(value, Power.POWER_RUNNING) &&
         value.computer?.connector === Connectivity.CONNECTIVITY_CONNECTED,
     );
+    console.info("Provider acceptance: replacement Connector connected");
     if (storage) {
       await storage.verify(previousPod);
       console.info(
