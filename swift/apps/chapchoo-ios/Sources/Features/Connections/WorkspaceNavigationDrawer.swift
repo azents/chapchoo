@@ -29,9 +29,10 @@ struct ClientDrawerFrame<Content: View>: View {
           .frame(width: min(290, max(0, geometry.size.width - ChapchooMetrics.touchTarget)))
           .frame(maxHeight: .infinity, alignment: .topLeading)
           .background {
-            ChapchooTheme.canvas.ignoresSafeArea(.container, edges: .vertical)
+            ChapchooTheme.canvas
+              .ignoresSafeArea(.container, edges: .vertical)
+              .shadow(color: .black.opacity(0.16), radius: 16, x: 6)
           }
-          .shadow(color: .black.opacity(0.16), radius: 16, x: 6)
           .accessibilityAddTraits(.isModal)
           .accessibilityAction(.escape, close)
       }
@@ -177,10 +178,12 @@ struct WorkspaceNavigationDrawer: View {
             Button {
               if selected { page = .navigation } else { connectionAction(.select(server, entry)) }
             } label: {
-              HStack {
+              HStack(spacing: ChapchooMetrics.smallSpacing) {
                 Label(entry.email, systemImage: "person")
-                  .fontWeight(selected ? .semibold : .regular)
-                Spacer(minLength: ChapchooMetrics.smallSpacing)
+                  .font(.subheadline.weight(selected ? .semibold : .regular))
+                  .lineLimit(1)
+                  .truncationMode(.middle)
+                  .frame(maxWidth: .infinity, alignment: .leading)
                 if selected {
                   Image(systemName: "checkmark")
                     .font(.subheadline.weight(.semibold))
