@@ -203,7 +203,9 @@ struct ChatWorkView: View {
       .chapchooSheetBody()
       .navigationTitle("Work Status")
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar {
+        Button("Done") { dismiss() }.accessibilityIdentifier("work-status-done")
+      }
       .task { await preview.load() }
       .confirmationDialog(
         "Change Computer State?",

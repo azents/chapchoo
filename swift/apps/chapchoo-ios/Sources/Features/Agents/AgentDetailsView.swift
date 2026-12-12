@@ -134,7 +134,9 @@ struct AgentDetailsView: View {
       .chapchooSheetBody()
       .navigationTitle("Agent Details")
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
+      .toolbar {
+        Button("Done") { dismiss() }.accessibilityIdentifier("agent-details-done")
+      }
       .confirmationDialog(
         "Change Computer State?",
         isPresented: Binding(

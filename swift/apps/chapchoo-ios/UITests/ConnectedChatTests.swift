@@ -8,15 +8,20 @@ import XCTest
 
 private final class ActivityAvailability: Sendable {
   let unavailable = Mutex(false)
+  let reauthenticate = Mutex<String?>(nil)
 }
 
 private struct ConnectedChatFixture: RegistrableRPCService {
-  static let agent = "Fixture Agent"
+  static let agent = "Chapchoo"
+  static let otherAgent = "Corgi"
+  static let alternateAgent = "Bichon"
   static let body = "The full message includes its final sentence."
   static let historyMessage = "Fixture: check the workspace"
   static let historyCommand = "pwd"
-  static let email = "native-fixture@example.invalid"
+  static let email = "alex@example.invalid"
+  static let otherEmail = "sam@example.invalid"
   let availability: ActivityAvailability
+  var fingerprint: UInt8 = 19
 
   func registerMethods<Transport: GRPCCore.ServerTransport>(with router: inout RPCRouter<Transport>)
   {
@@ -35,23 +40,32 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       Empty.self, requiresSession: false
     ) { _ in
       var result = Chapchoo_Accounts_InstallationFingerprint()
-      result.fingerprint = Data(repeating: 19, count: 16)
+      result.fingerprint = Data(repeating: fingerprint, count: 16)
       return result
     }
     Self.unary(
       &router, Accounts.PasswordLogin.descriptor, Chapchoo_Accounts_PasswordLoginRequest.self,
       requiresSession: false
     ) { request in
-      guard request.email == Self.email, request.password == "synthetic-test" else {
-        throw Self.unauthenticated
-      }
+      guard [Self.email, Self.otherEmail].contains(request.email),
+        request.password == "synthetic-test"
+      else { throw Self.unauthenticated }
       var result = Chapchoo_Accounts_AuthSession()
-      result.user = Self.account
-      result.token = "ui-fixture-session"
+      result.user = Self.account(email: request.email)
+      result.token = Self.token(for: request.email)
       result.expiresAt = Google_Protobuf_Timestamp(date: Date().addingTimeInterval(3600))
       return result
     }
-    Self.unary(&router, Accounts.Identity.descriptor, Empty.self) { _ in Self.account }
+    Self.unaryWithMetadata(&router, Accounts.Identity.descriptor, Empty.self) { _, metadata in
+      let email = try Self.authorize(metadata)
+      let expired = availability.reauthenticate.withLock { requested in
+        guard requested == email else { return false }
+        requested = nil
+        return true
+      }
+      if expired { throw Self.unauthenticated }
+      return Self.account(email: email)
+    }
     Self.unary(&router, Accounts.Logout.descriptor, Empty.self) { _ in Empty() }
     Self.unary(&router, Chapchoo_Accounts_TeamManagement.Method.ListTeams.descriptor, Empty.self) {
       _ in
@@ -63,13 +77,26 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       response.items = [team]
       return response
     }
-    Self.unary(&router, Agents.List.descriptor, Chapchoo_Computers_AgentListRequest.self) { input in
+    Self.unaryWithMetadata(
+      &router, Agents.List.descriptor, Chapchoo_Computers_AgentListRequest.self
+    ) { input, metadata in
+      let email = try Self.authorize(metadata)
       try Self.validateComputerPage(input.page)
       guard input.teamID == "fixture-workspace" else {
         throw RPCError(code: .permissionDenied, message: "Wrong workspace")
       }
       var response = Chapchoo_Computers_AgentList()
-      response.items = [Self.agentRecord]
+      if email == Self.otherEmail {
+        response.items = [
+          Self.fixtureAgent(
+            id: "fixture-alternate", name: Self.alternateAgent,
+            mascot: "02-bichon")
+        ]
+      } else if fingerprint != 19 {
+        response.items = [Self.otherAgentRecord]
+      } else {
+        response.items = [Self.agentRecord, Self.otherAgentRecord]
+      }
       return response
     }
     Self.unary(
@@ -109,10 +136,11 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       return response
     }
     Self.unary(&router, Agents.Get.descriptor, Chapchoo_Computers_AgentRequest.self) { input in
-      guard input.agentID == "fixture-agent" else {
-        throw RPCError(code: .notFound, message: "Unknown Agent")
+      switch input.agentID {
+      case "fixture-agent": return Self.agentRecord
+      case "fixture-corgi": return Self.otherAgentRecord
+      default: throw RPCError(code: .notFound, message: "Unknown Agent")
       }
-      return Self.agentRecord
     }
     Self.unary(
       &router, Chat.Current.descriptor, Chapchoo_Conversations_OwnerConversationRequest.self
@@ -176,9 +204,11 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       deserializer: ProtobufDeserializer<Chapchoo_Conversations_OwnerMessagesRequest>(),
       serializer: ProtobufSerializer<Chapchoo_Conversations_MessagePageFrame>()
     ) { stream, _ in
-      try Self.authorize(stream.metadata)
+      _ = try Self.authorize(stream.metadata)
       let input = try await ServerRequest(stream: stream).message
-      guard input.scope.agentID == "fixture-agent", input.teamID == "fixture-workspace" else {
+      guard ["fixture-agent", "fixture-corgi"].contains(input.scope.agentID),
+        input.teamID == "fixture-workspace"
+      else {
         throw RPCError(code: .permissionDenied, message: "Wrong transcript scope")
       }
       guard (1...25).contains(input.limit) else {
@@ -220,29 +250,51 @@ private struct ConnectedChatFixture: RegistrableRPCService {
     _ router: inout RPCRouter<Transport>, _ method: MethodDescriptor, _ input: Input.Type,
     requiresSession: Bool = true, handler: @Sendable @escaping (Input) throws -> Output
   ) {
+    unaryWithMetadata(&router, method, input) { message, metadata in
+      if requiresSession { _ = try authorize(metadata) }
+      return try handler(message)
+    }
+  }
+
+  private static func unaryWithMetadata<
+    Transport: GRPCCore.ServerTransport, Input: Message, Output: Message
+  >(
+    _ router: inout RPCRouter<Transport>, _ method: MethodDescriptor, _ input: Input.Type,
+    handler: @Sendable @escaping (Input, Metadata) throws -> Output
+  ) {
     router.registerHandler(
       forMethod: method, deserializer: ProtobufDeserializer<Input>(),
       serializer: ProtobufSerializer<Output>()
     ) { stream, _ in
-      if requiresSession { try authorize(stream.metadata) }
       let request = try await ServerRequest(stream: stream)
-      return StreamingServerResponse(single: ServerResponse(message: try handler(request.message)))
+      return StreamingServerResponse(
+        single: ServerResponse(message: try handler(request.message, stream.metadata)))
     }
   }
 
-  private static var account: Chapchoo_Accounts_User {
+  private static func account(email: String) -> Chapchoo_Accounts_User {
     var user = Chapchoo_Accounts_User()
-    user.id = "fixture-owner"
+    user.id = email == Self.email ? "fixture-owner" : "fixture-other"
     user.email = email
     return user
   }
 
   private static var agentRecord: Chapchoo_Computers_Agent {
+    fixtureAgent(id: "fixture-agent", name: Self.agent, mascot: "01-retriever")
+  }
+
+  private static var otherAgentRecord: Chapchoo_Computers_Agent {
+    fixtureAgent(id: "fixture-corgi", name: Self.otherAgent, mascot: "03-corgi")
+  }
+
+  private static func fixtureAgent(
+    id: String, name: String, mascot: String
+  ) -> Chapchoo_Computers_Agent {
     var agent = Chapchoo_Computers_Agent()
-    agent.id = "fixture-agent"
-    agent.name = Self.agent
-    agent.handle = "fixture"
-    agent.profileImageAssetKey = "01-retriever"
+    agent.id = id
+    agent.name = name
+    agent.handle = id
+    agent.profileImageAssetKey = mascot
     agent.teamID = "fixture-workspace"
     agent.computer.kind = .local
     agent.computer.connector = .disconnected
@@ -296,10 +348,18 @@ private struct ConnectedChatFixture: RegistrableRPCService {
     }
   }
 
-  private static func authorize(_ metadata: Metadata) throws {
-    guard metadata[stringValues: "authorization"].contains("Bearer ui-fixture-session") else {
-      throw unauthenticated
-    }
+  private static func token(for email: String) -> String {
+    email == Self.email ? "ui-fixture-session" : "ui-fixture-alternate-session"
+  }
+
+  private static func authorize(_ metadata: Metadata) throws -> String {
+    let values = metadata[stringValues: "authorization"]
+    guard
+      let email = [Self.email, otherEmail].first(where: {
+        values.contains("Bearer \(token(for: $0))")
+      })
+    else { throw unauthenticated }
+    return email
   }
 }
 
@@ -313,7 +373,15 @@ final class ConnectedChatTests: XCTestCase {
     ) { server in
       let listener = try await server.listeningAddress
       let port = try XCTUnwrap(listener?.ipv4?.port)
-      try await Self.exerciseChat(port: port, availability: availability)
+      try await withGRPCServer(
+        transport: .http2NIOTS(
+          address: .ipv4(host: "127.0.0.1", port: 0), transportSecurity: .plaintext),
+        services: [ConnectedChatFixture(availability: availability, fingerprint: 23)]
+      ) { studio in
+        let studioAddress = try await studio.listeningAddress
+        let studioPort = try XCTUnwrap(studioAddress?.ipv4?.port)
+        try await Self.exerciseChat(port: port, studioPort: studioPort, availability: availability)
+      }
     }
   }
 
@@ -328,7 +396,9 @@ final class ConnectedChatTests: XCTestCase {
   }
 
   @MainActor
-  private static func exerciseChat(port: Int, availability: ActivityAvailability) throws {
+  private static func exerciseChat(
+    port: Int, studioPort: Int, availability: ActivityAvailability
+  ) throws {
     let app = XCUIApplication()
     app.launch()
     let address = app.textFields["server-address"]
@@ -356,7 +426,7 @@ final class ConnectedChatTests: XCTestCase {
     password.typeText("synthetic-test")
     app.buttons["Sign In"].tap()
 
-    let agent = app.buttons[ConnectedChatFixture.agent]
+    let agent = app.buttons["home-agent-fixture-agent"]
     guard agent.waitForExistence(timeout: 20) else {
       XCTFail("The verified workspace did not list the fixture Agent.")
       return
@@ -368,15 +438,10 @@ final class ConnectedChatTests: XCTestCase {
     app.buttons["Fixture Connection"].tap()
     app.buttons["Continue"].tap()
     XCTAssertTrue(app.buttons["Create Agent"].waitForExistence(timeout: 10))
-    app.navigationBars.buttons["Close"].tap()
+    app.buttons["Close"].tap()
     agent.tap()
     let body = app.staticTexts[ConnectedChatFixture.body]
     XCTAssertTrue(body.waitForExistence(timeout: 20))
-    if app.buttons["Agents and conversations"].exists {
-      app.buttons["Agents and conversations"].tap()
-      XCTAssertTrue(app.buttons["All Agents"].waitForExistence(timeout: 10))
-      app.navigationBars.buttons["Close"].tap()
-    }
     let status = app.buttons["chat-profile-status"]
     XCTAssertTrue(status.waitForExistence(timeout: 10))
     status.tap()
@@ -395,9 +460,9 @@ final class ConnectedChatTests: XCTestCase {
     Self.capture("Full History", in: app)
     toolRecord.tap()
     XCTAssertTrue(app.staticTexts["Tool Output"].waitForExistence(timeout: 10))
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.buttons["BackButton"].tap()
     XCTAssertTrue(app.navigationBars["Full History"].waitForExistence(timeout: 10))
-    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.buttons["BackButton"].tap()
     XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
     let profile = app.buttons["work-agent-details"]
     XCTAssertTrue(profile.wait(for: \.isHittable, toEqual: true, timeout: 10))
@@ -405,8 +470,9 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Agent Details"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Edit Profile"].isHittable)
     Self.capture("Agent Details", in: app)
-    app.navigationBars["Agent Details"].buttons["Done"].tap()
-    app.navigationBars["Work Status"].buttons["Done"].tap()
+    app.buttons["agent-details-done"].tap()
+    XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
+    app.buttons["work-status-done"].tap()
     XCTAssertTrue(app.staticTexts["This Computer is offline."].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["Send"].isEnabled)
 
@@ -426,10 +492,155 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(body.waitForExistence(timeout: 20))
     XCTAssertFalse(app.staticTexts["conversation-loading"].exists)
 
-    let capture = XCTAttachment(screenshot: app.screenshot())
-    capture.name = "Restored Chapchoo conversation"
-    capture.lifetime = .keepAlways
-    XCTContext.runActivity(named: "Restored Agent chat") { $0.add(capture) }
-
+    capture("Restored Chapchoo conversation", in: app)
+    // Wide simulator runs set TEST_RUNNER_CHAPCHOO_TEST_REGULAR_NAVIGATION=1.
+    if ProcessInfo.processInfo.environment["CHAPCHOO_TEST_REGULAR_NAVIGATION"] == "1" {
+      exerciseSplitNavigation(app)
+    } else {
+      exerciseDrawer(app, studioPort: studioPort, availability: availability)
+    }
   }
+
+  @MainActor
+  private static func exerciseSplitNavigation(_ app: XCUIApplication) {
+    let home = app.buttons["Home"]
+    guard home.waitForExistence(timeout: 10) else {
+      XCTFail("Expected the navigation drawer or the system sidebar.")
+      return
+    }
+    let corgi = app.buttons[ConnectedChatFixture.otherAgent]
+    XCTAssertTrue(corgi.exists)
+    corgi.tap()
+    let corgiPresence = app.buttons.matching(
+      NSPredicate(
+        format: "identifier == %@ AND label CONTAINS %@",
+        "chat-profile-status", ConnectedChatFixture.otherAgent)
+    ).firstMatch
+    XCTAssertTrue(corgiPresence.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Servers"].exists)
+    XCTAssertTrue(app.buttons["Workspace"].exists)
+    capture("System sidebar with Agent Chat", in: app)
+    home.tap()
+    XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))
+    capture("System sidebar with Home", in: app)
+  }
+
+  @MainActor
+  private static func exerciseDrawer(
+    _ app: XCUIApplication, studioPort: Int, availability: ActivityAvailability
+  ) {
+    let open = app.buttons["Open Navigation"]
+    let chooser = app.buttons["Switch Connection"]
+    let home = app.buttons["Home"]
+    let corgi = app.buttons[ConnectedChatFixture.otherAgent]
+    let close = app.buttons["Close Navigation"]
+    let addServer = app.buttons["Add Server"]
+
+    guard open.waitForExistence(timeout: 10) else {
+      XCTFail("The iPhone Chat did not expose the navigation drawer.")
+      return
+    }
+    open.tap()
+    XCTAssertTrue(home.waitForExistence(timeout: 10))
+    XCTAssertTrue(corgi.exists)
+    capture("Navigation drawer", in: app)
+    corgi.tap()
+    let corgiPresence = app.buttons.matching(
+      NSPredicate(
+        format: "identifier == %@ AND label CONTAINS %@",
+        "chat-profile-status", ConnectedChatFixture.otherAgent)
+    ).firstMatch
+    XCTAssertTrue(corgiPresence.waitForExistence(timeout: 10))
+    open.tap()
+    home.tap()
+    XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))
+
+    open.tap()
+    chooser.tap()
+    XCTAssertTrue(addServer.waitForExistence(timeout: 10))
+    let addAccount = app.buttons["Add Account to 127.0.0.1"]
+    addAccount.tap()
+    XCTAssertTrue(app.staticTexts["Sign In"].waitForExistence(timeout: 10))
+    availability.reauthenticate.withLock { $0 = ConnectedChatFixture.email }
+    app.buttons["Cancel"].tap()
+    signIn(app, emailAddress: ConnectedChatFixture.email, reauthenticating: true)
+    XCTAssertTrue(addAccount.waitForExistence(timeout: 10))
+    addAccount.tap()
+    signIn(app, emailAddress: ConnectedChatFixture.otherEmail)
+    XCTAssertTrue(app.buttons[ConnectedChatFixture.alternateAgent].waitForExistence(timeout: 10))
+    open.tap()
+    chooser.tap()
+    XCTAssertTrue(addServer.waitForExistence(timeout: 10))
+    addServer.tap()
+    let address = app.textFields["server-address"]
+    XCTAssertTrue(address.waitForExistence(timeout: 10))
+    app.buttons["Cancel"].tap()
+    XCTAssertTrue(addServer.waitForExistence(timeout: 10))
+    addServer.tap()
+    XCTAssertTrue(address.waitForExistence(timeout: 10))
+    address.tap()
+    address.typeText("http://localhost:\(studioPort)")
+    app.buttons["Verify Server"].tap()
+    signIn(app, emailAddress: ConnectedChatFixture.email)
+    XCTAssertTrue(corgi.waitForExistence(timeout: 10))
+
+    open.tap()
+    chooser.tap()
+    let original = app.buttons["\(ConnectedChatFixture.email), 127.0.0.1"]
+    let alternate = app.buttons["\(ConnectedChatFixture.otherEmail), 127.0.0.1"]
+    let secondServer = app.buttons["\(ConnectedChatFixture.email), localhost"]
+    XCTAssertTrue(secondServer.waitForExistence(timeout: 10))
+    XCTAssertTrue(secondServer.isSelected)
+    XCTAssertFalse(original.isSelected)
+    capture("Server and account selector", in: app)
+    original.tap()
+    XCTAssertTrue(chooser.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons[ConnectedChatFixture.agent].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons[ConnectedChatFixture.alternateAgent].exists)
+    chooser.tap()
+    XCTAssertTrue(original.waitForExistence(timeout: 10))
+    XCTAssertTrue(original.isSelected)
+    XCTAssertFalse(secondServer.isSelected)
+    availability.reauthenticate.withLock { $0 = ConnectedChatFixture.otherEmail }
+    alternate.tap()
+    signIn(app, emailAddress: ConnectedChatFixture.otherEmail, reauthenticating: true)
+    XCTAssertTrue(chooser.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons[ConnectedChatFixture.alternateAgent].waitForExistence(timeout: 10))
+    XCTAssertFalse(corgi.exists)
+    capture("After switching accounts", in: app)
+    close.tap()
+    XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))
+    open.tap()
+    chooser.tap()
+    app.buttons["Manage Servers"].tap()
+    XCTAssertTrue(app.navigationBars["Servers"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Manage"].firstMatch.exists)
+  }
+
+  @MainActor
+  private static func signIn(
+    _ app: XCUIApplication, emailAddress: String, reauthenticating: Bool = false
+  ) {
+    let fields = app.textFields.matching(identifier: "Email")
+    let email =
+      reauthenticating
+      ? fields.matching(NSPredicate(format: "enabled == false AND value == %@", emailAddress))
+        .firstMatch
+      : fields.firstMatch
+    guard email.waitForExistence(timeout: 20) else {
+      XCTFail("The connection did not reach sign-in.")
+      return
+    }
+    if !reauthenticating {
+      email.tap()
+      email.typeText(emailAddress)
+      email.typeText("\n")
+    }
+    let password = app.secureTextFields["Password"]
+    XCTAssertTrue(password.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    password.tap()
+    password.typeText("synthetic-test")
+    app.buttons["Sign In"].tap()
+  }
+
 }
