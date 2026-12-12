@@ -253,11 +253,19 @@ impl LocalAgents for Client {
             .local_creation_receipt(&self.0.owner, &request.into_inner().request_id)
             .await
             .map_err(error)?;
-        let outcome = receipt.map(|assigned_agent_id| {
-            wire::historical_creation_result::Outcome::Present(wire::PresentCreation {
+        use chapchoo_persistence::AgentCreationResult;
+        use wire::historical_creation_result::Outcome;
+        let outcome = receipt.map(|result| match result {
+            AgentCreationResult::Present {
                 assigned_agent_id,
-                team_id: self.0.team.clone(),
-            })
+                team_id,
+            } => Outcome::Present(wire::PresentCreation {
+                assigned_agent_id,
+                team_id,
+            }),
+            AgentCreationResult::Removed { assigned_agent_id } => {
+                Outcome::Removed(wire::RemovedCreation { assigned_agent_id })
+            }
         });
         Ok(Response::new(wire::HistoricalCreationResult { outcome }))
     }

@@ -169,6 +169,12 @@ async fn standalone_replays_agent_save_after_interrupted_workspace_preparation()
             .await?
             .is_empty()
     );
+    assert!(
+        store
+            .local_creation_receipt(&owner, &draft.request_id)
+            .await?
+            .is_none()
+    );
     store
         .finish_local_workspace(&owner, &original, WorkspacePreparation::Failed)
         .await?;
@@ -183,6 +189,12 @@ async fn standalone_replays_agent_save_after_interrupted_workspace_preparation()
         return Err("Missing recovered workspace intent".into());
     };
     assert_eq!(intent.agent_id(), original.agent_id());
+    assert!(
+        store
+            .local_creation_receipt(&install.owner, &draft.request_id)
+            .await?
+            .is_none()
+    );
     store
         .finish_local_workspace(&install.owner, intent, WorkspacePreparation::Ready)
         .await?;
@@ -196,6 +208,10 @@ async fn standalone_replays_agent_save_after_interrupted_workspace_preparation()
         return Err("Saved request did not return its ready Agent".into());
     };
     assert_eq!(agent.id, original.agent_id());
+    assert!(matches!(
+        store.local_creation_receipt(&install.owner, &draft.request_id).await?,
+        Some(chapchoo_persistence::AgentCreationResult::Present { assigned_agent_id, .. }) if assigned_agent_id == agent.id
+    ));
     assert_eq!(agent.computer.id, install.computer_id);
     assert_eq!(
         agent
