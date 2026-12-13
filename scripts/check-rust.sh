@@ -31,6 +31,11 @@ cargo metadata --locked --format-version 1 --no-deps | python3 -c '
 import json, sys
 packages = {p["name"]: p for p in json.load(sys.stdin)["packages"]}
 allowed = {
+    "chapchoo-changes": set(),
+    "chapchoo-relay": {
+        "chapchoo-protocol", "tokio", "tokio-stream", "tonic", "rustls",
+        "zeroize", "ring",
+    },
     "chapchoo-domain": {"email_address", "jiff", "thiserror", "zeroize", "jsonschema", "serde", "serde_json"},
     "chapchoo-attachment-raster": {"image", "thiserror"},
     "chapchoo-crypto": {
@@ -89,6 +94,8 @@ allowed = {
     },
 }
 dev_only = {
+    "chapchoo-changes": {"redis", "tempfile"},
+    "chapchoo-relay": {"rcgen", "tower", "hyper-util", "sha2", "tokio-rustls", "base64"},
     # The held-response fixture starts real TLS; Store never owns runtime I/O.
     "chapchoo-persistence": {"rcgen", "rustls", "tokio-rustls"},
     # RPC fixtures exercise the real preview decoder and Hosted storage client.

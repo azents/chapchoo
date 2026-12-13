@@ -1,0 +1,28 @@
+[package]
+name = "chapchoo-relay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chapchoo-protocol.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tonic.workspace = true
+rustls.workspace = true
+zeroize.workspace = true
+ring = "0.17.14"
+
+[dev-dependencies]
+tonic = { workspace = true, features = ["tls-connect-info"] }
+base64.workspace = true
+hyper-util.workspace = true
+tower.workspace = true
+sha2.workspace = true
+rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+
+[lints]
+workspace = true

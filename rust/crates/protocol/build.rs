@@ -6,6 +6,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let protos = manifest.join("../../../proto/chapchoo");
     let sources = [
         protos.join("accounts.proto"),
+        protos.join("relay.proto"),
         protos.join("control.proto"),
         protos.join("computers.proto"),
         protos.join("authentication.proto"),
