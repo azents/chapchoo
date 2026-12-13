@@ -22,6 +22,8 @@ enum ChapchooTheme {
   static let dangerSoft = Color(.chapchooDangerSoft)
 
   static let contentPadding = ChapchooMetrics.largeSpacing
+  static let sheetInset = ChapchooMetrics.largeSpacing
+  static let sheetFormWidth: CGFloat = 600
   static let contentSpacing = ChapchooMetrics.extraLargeSpacing
   static let mascotSide: CGFloat = 96
 }

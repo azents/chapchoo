@@ -99,7 +99,7 @@ struct AgentDetailsView: View {
 
   var body: some View {
     NavigationStack {
-      ScrollView {
+      ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
         VStack(alignment: .leading, spacing: 20) {
           let agent = details.observed.agent
           let palette = AgentColors(agent.palette)
@@ -140,10 +140,7 @@ struct AgentDetailsView: View {
           .padding(ChapchooTheme.contentPadding)
           .chapchooCard(fill: ChapchooTheme.surface)
         }
-        .frame(maxWidth: ChapchooMetrics.readingMeasure)
-        .frame(maxWidth: .infinity)
       }
-      .chapchooSheetBody()
       .navigationTitle("Agent Details")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -164,7 +161,7 @@ struct AgentDetailsView: View {
       }
       .sheet(isPresented: $editing) {
         NavigationStack {
-          ScrollView {
+          ChapchooSheetBody {
             VStack(alignment: .leading, spacing: 20) {
               AgentProfileFields(
                 draft: $details.draft, mascots: details.mascots, allowsHandle: false
@@ -186,10 +183,7 @@ struct AgentDetailsView: View {
                   || details.draft.mascot.isEmpty
               )
             }
-            .frame(maxWidth: 600)
-            .frame(maxWidth: .infinity)
           }
-          .chapchooSheetBody()
           .navigationTitle("Edit Profile")
           .navigationBarTitleDisplayMode(.inline)
           .toolbar { Button("Cancel") { editing = false }.disabled(details.busy) }

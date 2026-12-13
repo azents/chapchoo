@@ -97,17 +97,33 @@ extension View {
       .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
   }
 
-  func chapchooSheetBody() -> some View {
-    contentMargins(.all, ChapchooTheme.contentPadding, for: .scrollContent)
-      .chapchooCanvas()
-  }
-
-  func chapchooSheetForm() -> some View {
-    listSectionSpacing(ChapchooTheme.contentPadding)
-      .chapchooCanvas()
-  }
-
   func chapchooSheet() -> some View {
     presentationBackground(ChapchooTheme.overlay)
+  }
+}
+
+struct ChapchooSheetBody<Content: View>: View {
+  var maxWidth: CGFloat = ChapchooTheme.sheetFormWidth
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    ScrollView {
+      content
+        .frame(maxWidth: maxWidth)
+        .frame(maxWidth: .infinity)
+        .padding(ChapchooTheme.sheetInset)
+    }
+    .chapchooCanvas()
+  }
+}
+
+struct ChapchooSheetForm<Content: View>: View {
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    Form { content }
+      .contentMargins(.horizontal, ChapchooTheme.sheetInset, for: .scrollContent)
+      .listSectionSpacing(ChapchooTheme.sheetInset)
+      .chapchooCanvas()
   }
 }

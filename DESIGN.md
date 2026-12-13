@@ -175,6 +175,16 @@ technical terms when appropriate and test long Korean/Latin content.
 
 ## Layout
 
+### Native iOS sheets
+
+Use `ChapchooSheetBody` for scrolling content and `ChapchooSheetForm` for
+grouped controls, including pushed destinations inside a sheet. The container
+owns the 16 pt (`lg`) sheet inset. Center content within 600 pt for forms or
+the reading measure for longer text. Native forms keep their system row
+insets and use the sheet inset for horizontal margins and section spacing.
+Keep headers in the navigation toolbar and avoid a second outer padding on
+individual screens. Original media previews can fill the available viewport.
+
 ### Balanced desktop density
 
 General and Admin share a balanced density from 64em on hover-capable,

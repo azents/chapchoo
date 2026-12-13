@@ -1,9 +1,11 @@
+import { useClipboard } from "@mantine/hooks";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 const official = "https://relay.chapchoo.com";
 export interface Code {
   id: string;
+  url: string;
   width: number;
   bits: boolean[];
   expires: number;
@@ -22,6 +24,27 @@ type Action =
   | { action: "pair"; address: string }
   | { action: "allow" | "cancel" | "remove"; id: string }
   | { action: "enable"; enabled: boolean };
+
+export interface PairingLinkProps {
+  url: string;
+  copied: boolean;
+  failed: boolean;
+  copy: () => void;
+}
+
+export function usePairingLinkContainer({
+  url,
+}: {
+  url: string;
+}): PairingLinkProps {
+  const clipboard = useClipboard();
+  return {
+    url,
+    copied: clipboard.copied,
+    failed: !!clipboard.error,
+    copy: () => clipboard.copy(url),
+  };
+}
 
 export interface PairedDevicesProps {
   view: RemoteView | undefined;

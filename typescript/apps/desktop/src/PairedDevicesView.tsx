@@ -9,8 +9,14 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
+import { createReactContainer } from "@chapchoo/ui/createReactContainer";
+import {
+  usePairingLinkContainer,
+  type PairingLinkProps,
+  type Code,
+  type PairedDevicesProps,
+} from "./usePairedDevicesContainer";
 import type { ReactElement } from "react";
-import type { Code, PairedDevicesProps } from "./usePairedDevicesContainer";
 import classes from "./desktop.module.css";
 
 function QR({ code }: { code: Code }): ReactElement {
@@ -35,6 +41,37 @@ function QR({ code }: { code: Code }): ReactElement {
     </svg>
   );
 }
+
+function PairingLinkView({
+  url,
+  copied,
+  failed,
+  copy,
+}: PairingLinkProps): ReactElement {
+  return (
+    <Stack gap="xs">
+      <Button variant="default" onClick={copy}>
+        {copied ? "Copied" : "Copy pairing URL"}
+      </Button>
+      {failed && (
+        <TextInput
+          label="Pairing URL"
+          description="Select and copy the URL manually."
+          value={url}
+          readOnly
+          spellCheck={false}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+      )}
+    </Stack>
+  );
+}
+
+const PairingLink = createReactContainer(
+  "PairingLink",
+  usePairingLinkContainer,
+  PairingLinkView,
+);
 
 export function PairedDevicesView({
   view,
@@ -199,9 +236,11 @@ export function PairedDevicesView({
           ) : code ? (
             <>
               <Text ta="center">
-                On your iPhone, open Add Server and choose Pair a Mac.
+                On your iPhone, open Add Server → Pair a Mac. Scan this code or
+                paste the pairing URL.
               </Text>
               <QR code={code} />
+              <PairingLink key={code.id} url={code.url} />
               <Text ta="center" c="dimmed" size="sm">
                 Expires at {new Date(code.expires * 1000).toLocaleTimeString()}
               </Text>
@@ -210,7 +249,7 @@ export function PairedDevicesView({
                   Cancel
                 </Button>
                 <Button variant="subtle" disabled={busy} onClick={pair}>
-                  New QR code
+                  New invitation
                 </Button>
               </Group>
             </>
@@ -218,7 +257,7 @@ export function PairedDevicesView({
             <>
               <Text>This pairing request has ended.</Text>
               <Button onClick={pair} loading={busy}>
-                New QR code
+                New invitation
               </Button>
             </>
           )}

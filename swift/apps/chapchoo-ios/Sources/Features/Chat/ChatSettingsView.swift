@@ -185,7 +185,7 @@ struct ChatSettingsView: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      ChapchooSheetForm {
         if let error = editor.error { ChapchooNotice(message: error) }
         if let settings = editor.settings {
           if page == .all || page == .model {
@@ -212,7 +212,6 @@ struct ChatSettingsView: View {
           ProgressView("Loading execution settings…")
         }
       }
-      .chapchooSheetForm()
       .navigationTitle(page.title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }

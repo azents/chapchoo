@@ -29,9 +29,11 @@ enum PairingFailure: LocalizedError {
 
   var errorDescription: String? {
     switch self {
-    case .invalidCode: String(localized: "Scan the code in Paired devices on your Mac.")
-    case .expired: String(localized: "This code expired. Create a new code on your Mac.")
-    case .denied: String(localized: "Pairing was not approved. Scan a new code to try again.")
+    case .invalidCode:
+      String(localized: "Use the pairing URL or QR code from Paired devices on your Mac.")
+    case .expired:
+      String(localized: "This invitation expired. Create a new invitation on your Mac.")
+    case .denied: String(localized: "Pairing was not approved. Try again with a new invitation.")
     case .removed: String(localized: "Access was removed on this Mac. Pair again to reconnect.")
     case .offline:
       String(
@@ -40,13 +42,20 @@ enum PairingFailure: LocalizedError {
   }
 }
 
+enum MacPairingRequest: Sendable {
+  case invitation(String)
+  case verify(PendingMac)
+}
+
 struct MacInvitation: Sendable {
   let message: Chapchoo_Relay_Invitation
   let origin: ServerAddress
 
   init(code: String, now: Date = Date()) throws {
     let prefix = "chapchoo://pair/v1/"
-    guard code.hasPrefix(prefix), code.utf8.count <= 4096 else { throw PairingFailure.invalidCode }
+    guard code.utf8.count <= 4096 else { throw PairingFailure.invalidCode }
+    let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard code.hasPrefix(prefix) else { throw PairingFailure.invalidCode }
     let text = String(code.dropFirst(prefix.count))
     let encoded =
       text.replacingOccurrences(of: "-", with: "+")

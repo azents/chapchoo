@@ -15,8 +15,10 @@ device-local Keychain entries scoped to the verified endpoint and account.
 
 ## Paired Mac
 
-Add Server offers **Pair a Mac**. The [scanner](../../../../swift/apps/chapchoo-ios/Sources/Features/Connections/PairMacView.swift)
-reads the short-lived code from [Paired devices](conversation-web.md#standalone-chat).
+Add Server offers **Pair a Mac**. The [pairing sheet](../../../../swift/apps/chapchoo-ios/Sources/Features/Connections/PairMacView.swift)
+accepts the same short-lived invitation from [Paired devices](conversation-web.md#standalone-chat)
+by QR scan or pasted pairing URL. The invitation includes the relay origin.
+Pasting works without camera access.
 The phone verifies the installation key on an inner TLS channel, displays
 the comparison digits and waits for approval. Each new channel requires
 fresh proof before the app can read account data. The [relay](deployment.md#standalone-relay-processes)
@@ -68,7 +70,9 @@ server-management screens. Canceling an addition returns to the previous
 connection when it can be restored.
 
 Current native work pulses the chip unless Reduce Motion is enabled. The
-native Activity sheet uses the common content inset and shows Computer
+[sheet containers](../../../../swift/apps/chapchoo-ios/Sources/DesignSystem/ChapchooComponents.swift)
+own the 16 pt content inset across pairing, server management, Agent and chat
+sheets. The Activity sheet shows Computer
 controls, execution settings, a work summary and up to five recent records.
 Recent records and Full History use the same row with a kind icon, a preview
 from the captured content or tool input, and any recorded status. Opening a row

@@ -15,7 +15,7 @@ struct ChatQuestionView: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      ChapchooSheetForm {
         if let problem = problem ?? failure { Text(problem).foregroundStyle(.secondary) }
         if !canRespond { Text("This request is no longer active.").foregroundStyle(.secondary) }
         Group {
@@ -28,7 +28,6 @@ struct ChatQuestionView: View {
         }.disabled(busy || !canRespond)
         if busy { ProgressView("Submitting response…") }
       }
-      .chapchooSheetForm()
       .navigationTitle("Agent Request")
       .toolbar { Button("Close") { dismiss() } }
     }

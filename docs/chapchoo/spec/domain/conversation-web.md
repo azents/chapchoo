@@ -22,7 +22,9 @@ selection or pagination.
 ## Standalone Chat
 
 On This Mac, [Paired devices](../../../../typescript/apps/desktop/src/PairedDevices.tsx)
-shows a two-minute invitation and the requesting phone's comparison code.
+shows a two-minute invitation as both a QR code and a copyable pairing URL.
+Both carry the same relay origin, installation key and single-use invitation.
+When a phone claims it, both options give way to the comparison digits.
 Approval authorizes the installation's Local account, including future Agents.
 Each phone must prove its key on a fresh pinned channel. The single-use invitation
 channel cannot perform account operations. Pause retains registrations and closes

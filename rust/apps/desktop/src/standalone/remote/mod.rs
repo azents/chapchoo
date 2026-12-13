@@ -42,6 +42,7 @@ pub(super) struct View {
 #[derive(Serialize)]
 struct Code {
     id: String,
+    url: String,
     width: usize,
     bits: Vec<bool>,
     expires: u64,
@@ -56,6 +57,13 @@ pub(super) enum Action {
     Enable { enabled: bool },
     Remove { id: String },
     Reconnect,
+}
+
+pub(super) fn pairing_url(invitation: &chapchoo_protocol::relay::Invitation) -> String {
+    format!(
+        "chapchoo://pair/v1/{}",
+        B64.encode(invitation.encode_to_vec())
+    )
 }
 
 fn snapshot(address: String, service: Option<&Service>) -> DesktopResult<View> {
@@ -81,13 +89,11 @@ fn snapshot(address: String, service: Option<&Service>) -> DesktopResult<View> {
         view.expires = service.expires();
         view.comparison = state.comparison().map_err(|_| DesktopError::Unavailable)?;
         if let Some(invitation) = state.invitation().map_err(|_| DesktopError::Unavailable)? {
-            let value = format!(
-                "chapchoo://pair/v1/{}",
-                B64.encode(invitation.encode_to_vec())
-            );
-            let code = QrCode::new(value).map_err(|_| DesktopError::InvalidInput)?;
+            let value = pairing_url(&invitation);
+            let code = QrCode::new(value.as_bytes()).map_err(|_| DesktopError::InvalidInput)?;
             view.invitation = Some(Code {
                 id: B64.encode(&invitation.lane),
+                url: value,
                 width: code.width(),
                 bits: code
                     .to_colors()
