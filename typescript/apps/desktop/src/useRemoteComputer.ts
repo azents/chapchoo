@@ -1,3 +1,4 @@
+import { affects, useChanges, useConnected } from "@chapchoo/chat/changes";
 import { useComputerActions } from "@chapchoo/chat/containers/useComputerActions";
 import * as Wire from "@chapchoo/rpc-client/wire/computers";
 import {
@@ -33,6 +34,8 @@ function computerFor(scope: ClientScope, response: Wire.Agent): ComputerView {
 export function useRemoteComputer(
   scope: ClientScope | undefined,
 ): RemoteComputer {
+  const changes = useChanges();
+  const connected = useConnected(changes);
   const [state, setState] = useState<State>({ stale: true });
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -52,8 +55,17 @@ export function useRemoteComputer(
       scope;
     const workspace = { account, workspaceId, clientApiUrl, requireSignIn };
     let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let reading = false;
+    let queued = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 500;
     async function read(owner: ClientScope): Promise<void> {
+      clearTimeout(retry);
+      if (reading) {
+        queued = true;
+        return;
+      }
+      reading = true;
       const version = revision.current;
       try {
         const response = await callClient(
@@ -65,21 +77,43 @@ export function useRemoteComputer(
         );
         if (active && !busy.current && revision.current === version) {
           setState({ computer: computerFor(owner, response), stale: false });
+          delay = 500;
         }
       } catch {
         if (active && !busy.current && revision.current === version) {
           setState((previous) => ({ ...previous, stale: true }));
+          if (!queued && (!changes || changes.connected())) {
+            retry = setTimeout(() => {
+              if (
+                active &&
+                !busy.current &&
+                (!changes || changes.connected())
+              ) {
+                void read(owner);
+              }
+            }, delay);
+            delay = Math.min(15_000, delay * 2);
+          }
         }
       } finally {
-        if (active) timer = setTimeout((): void => void read(owner), 2000);
+        reading = false;
+        if (active && queued) {
+          queued = false;
+          void read(owner);
+        }
       }
     }
+    const id = scope.agentId;
+    const unsubscribe = changes?.observe((change) => {
+      if (change.scope !== "chat" && affects(change, id)) void read(scope);
+    });
     void read(scope);
     return (): void => {
       active = false;
-      clearTimeout(timer);
+      clearTimeout(retry);
+      unsubscribe?.();
     };
-  }, [refreshCount, scope, visibility]);
+  }, [changes, refreshCount, scope, visibility]);
 
   async function submit(
     action: OwnerAction | "force",
@@ -137,5 +171,12 @@ export function useRemoteComputer(
     submit: (action, requestId): void => void submit(action, requestId),
     reset: () => setFailure(undefined),
   });
-  return { ...state, actions, pending, failure, refresh };
+  return {
+    ...state,
+    stale: state.stale || (!!changes && !connected),
+    actions,
+    pending,
+    failure,
+    refresh,
+  };
 }

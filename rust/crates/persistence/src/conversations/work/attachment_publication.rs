@@ -431,7 +431,7 @@ impl Store {
             .iter()
             .map(|(_, file)| file.size_bytes)
             .collect::<Vec<_>>();
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(ids.conversation.to_dto(EntityKind::Conversation)), |connection, dialect| {
             let computer = publication_owner!(connection, dialect, source, &send.target, ids);
             if send.require_live_mount {
                 check_publication_mount!(

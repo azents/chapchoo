@@ -149,6 +149,10 @@
         "enabled": {
           "type": "boolean"
         },
+        "changeRedisSecret": {
+          "type": "string",
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
         "topology": {
           "enum": [
             "combined",

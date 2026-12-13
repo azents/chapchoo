@@ -425,7 +425,7 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         let uploads = super::attachments::parse_uploads(upload_ids)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(draft.agent_id), |connection, dialect| {
             let owner = super::authority::product_owned_agent!(
                 self, connection, dialect, actor, agent, now
             );

@@ -90,6 +90,23 @@ impl fmt::Debug for AccountsService {
 }
 
 impl AccountsService {
+    pub fn changes(&self) -> &chapchoo_changes::Hub {
+        self.store.changes()
+    }
+
+    pub async fn await_change_commits(&self) -> Result<(), ServiceError> {
+        Ok(self.store.await_change_commits().await?)
+    }
+
+    pub async fn visible_agents(
+        &self,
+        actor: &SecretDigest,
+        change: &chapchoo_changes::Change,
+        now: i64,
+    ) -> Result<Vec<String>, ServiceError> {
+        Ok(self.store.visible_agents(actor, change, now).await?)
+    }
+
     pub fn new(
         store: Store,
         passwords: PasswordWork,

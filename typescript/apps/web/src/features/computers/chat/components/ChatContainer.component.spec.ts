@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import superjson from "superjson";
+import { installChatChanges, notifyChatChange } from "./chatChangeFixture";
 import {
   attachmentContainerInput,
   containerFailure,
@@ -254,6 +255,9 @@ for (const mode of ["unavailable", "omitted", "lost"] as const) {
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    if (mode === "lost") {
+      await installChatChanges(page);
+    }
     let available = mode === "omitted" ? void 0 : mode === "lost";
     const sent: unknown[] = [];
     let uploads = 0;
@@ -347,6 +351,7 @@ for (const mode of ["unavailable", "omitted", "lost"] as const) {
       const remove = page.getByRole("button", { name: "Remove retained.txt" });
       await expect(remove).toBeEnabled();
       available = false;
+      await notifyChatChange(page);
       // The same Activity update closes this retained input and changes availability.
       await expect(retainedInput).toHaveCount(0);
       await send.click();
@@ -357,6 +362,7 @@ for (const mode of ["unavailable", "omitted", "lost"] as const) {
       expect(uploads).toBe(0);
       expect(sent).toHaveLength(0);
       available = true;
+      await notifyChatChange(page);
       await expect(retainedInput).toBeVisible();
       await expect(error).toHaveCount(0);
       await expect(remove).toBeEnabled();
@@ -914,6 +920,7 @@ test("Delete removes the queue item and invalidates only the earlier in-flight r
 }) => {
   let deleted = false;
   let reads = 0;
+  await installChatChanges(page);
   const captured = Promise.withResolvers<Route>();
   const released = Promise.withResolvers<void>();
   const unexpected: string[] = [];

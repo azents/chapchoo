@@ -1,3 +1,4 @@
+import { useChanges } from "@chapchoo/chat/changes";
 import { ConnectionCard } from "@chapchoo/chat/components/ConnectionCard";
 import { CodexMark } from "@chapchoo/chat/components/CodexMark";
 import connectionClasses from "@chapchoo/chat/components/ConnectionPanel.module.css";
@@ -98,6 +99,7 @@ function useAgentCreationContainer({
   onClose,
   onSaved,
 }: AgentCreationProps): AgentCreationViewProps {
+  const changes = useChanges();
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [environments, setEnvironments] = useState<Environment[] | null>(null);
   const [environment, setEnvironment] = useState<string | null>(null);
@@ -137,27 +139,60 @@ function useAgentCreationContainer({
 
   useEffect(() => {
     let current = true;
-    void Promise.all([
-      operations.connections(),
-      operations.profiles(),
-      operations.environments?.() ?? null,
-    ])
-      .then(([available, images, choices]) => {
-        if (!current) return;
-        setConnections(available);
-        setConnection(available[0]?.id ?? null);
-        setProfiles(images);
-        setProfile(images[0]?.id ?? null);
-        setEnvironments(choices);
-        setEnvironment(choices?.[0]?.id ?? null);
-      })
-      .catch((failure: unknown) => {
-        if (current) setError(formatError(failure));
-      });
+    let loading = false;
+    let queued = false;
+    function load(): void {
+      if (loading) {
+        queued = true;
+        return;
+      }
+      loading = true;
+      void Promise.all([
+        operations.connections(),
+        operations.profiles(),
+        operations.environments?.() ?? null,
+      ])
+        .then(([available, images, choices]) => {
+          if (!current) return;
+          setConnections(available);
+          setConnection((previous) =>
+            available.some((item) => item.id === previous)
+              ? previous
+              : (available[0]?.id ?? null),
+          );
+          setProfiles(images);
+          setProfile((previous) =>
+            images.some((item) => item.id === previous)
+              ? previous
+              : (images[0]?.id ?? null),
+          );
+          setEnvironments(choices);
+          setEnvironment((previous) =>
+            choices?.some((item) => item.id === previous)
+              ? previous
+              : (choices?.[0]?.id ?? null),
+          );
+        })
+        .catch((failure: unknown) => {
+          if (current) setError(formatError(failure));
+        })
+        .finally(() => {
+          loading = false;
+          if (current && queued) {
+            queued = false;
+            load();
+          }
+        });
+    }
+    const unsubscribe = changes?.observe((change) => {
+      if (["catalog", "ready", "account"].includes(change.scope)) load();
+    });
+    load();
     return (): void => {
       current = false;
+      unsubscribe?.();
     };
-  }, [operations, formatError]);
+  }, [changes, operations, formatError]);
 
   useEffect(() => {
     if (!device) return;

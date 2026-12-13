@@ -48,6 +48,7 @@ async fn control_group_has_components_and_separate_network_peer_listener() -> Re
                     "serve",
                     "--groups",
                     "control",
+                    "--single-backend",
                     "--listen",
                     &public_addr.to_string(),
                     "--peer-listen",

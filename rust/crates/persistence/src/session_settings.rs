@@ -272,7 +272,7 @@ impl Store {
         edits: SessionPolicyEdits,
         now: i64,
     ) -> Result<SessionPolicyView, StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Access, |connection, dialect| {
             if !authenticate!(connection, dialect, actor, now).is_admin {
                 return Err(StoreError::Forbidden);
             }

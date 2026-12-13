@@ -1,4 +1,7 @@
 {{- if .Values.backend.enabled }}
+{{- if and (or (eq .Values.backend.topology "separate") (gt (int .Values.backend.replicas) 1)) (not .Values.backend.changeRedisSecret) }}
+{{- fail "backend.changeRedisSecret is required for separate groups or multiple replicas" }}
+{{- end }}
 {{- $groups := list "combined" }}
 {{- if eq .Values.backend.topology "separate" }}{{- $groups = list "client" "admin" "control" }}{{- end }}
 {{- range $group := $groups }}
@@ -59,6 +62,13 @@ spec:
               containerPort: 50053
             {{- end }}
           env:
+            {{- with $.Values.backend.changeRedisSecret }}
+            - name: CHAPCHOO_CHANGE_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: redis-url
+            {{- end }}
             {{- include "chapchoo.backendEnv" $ | fromJsonArray | toYaml | nindent 12 }}
             {{- $attachments := $.Values.chatAttachments }}
             {{- $storageConfigured := or $attachments.endpoint $attachments.admission }}

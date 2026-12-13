@@ -220,6 +220,9 @@ pub struct ServeOptions {
     /// Select a service union; use --groups with no values for web-only operation.
     #[arg(long, value_enum, value_delimiter=',', num_args=0.., default_values=["client","admin","control"])]
     pub groups: Vec<BackendGroup>,
+    /// Confirm that this restricted service union is the installation's only backend.
+    #[arg(long)]
+    pub single_backend: bool,
     #[arg(long, env = "CHAPCHOO_LISTEN", default_value = "127.0.0.1:50051")]
     pub listen: SocketAddr,
     #[arg(long, env = "CHAPCHOO_PEER_LISTEN")]
@@ -265,6 +268,10 @@ pub fn standalone_docker_options(endpoint: &str) -> Result<DockerProviderOptions
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    #[error(
+        "Partial service groups require CHAPCHOO_CHANGE_REDIS_URL or an explicit --single-backend for an isolated installation"
+    )]
+    MissingChangeTransport,
     #[error("Required configuration is missing or malformed: {0}")]
     Variable(&'static str),
     #[error("Select exactly one of CHAPCHOO_SQLITE_PATH or CHAPCHOO_POSTGRES_URL")]
@@ -747,6 +754,7 @@ fn preparation_display()
 }
 
 pub struct ApplicationConfig {
+    pub change_redis_url: Option<String>,
     pub accounts: chapchoo_service::AccountsConfig,
     pub session_overrides: SessionPolicyOverrides,
     pub computer_display_overrides: ComputerDisplayOverrides,
@@ -899,6 +907,7 @@ impl ApplicationConfig {
             })),
             blob_deployed_private_fields: env::var("CHAPCHOO_ATTACHMENT_DEPLOYED_PRIVATE_FIELDS")
                 .ok(),
+            change_redis_url: optional("CHAPCHOO_CHANGE_REDIS_URL")?,
             password_capacity,
             mail,
             provider_bootstrap,

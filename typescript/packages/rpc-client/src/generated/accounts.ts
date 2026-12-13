@@ -11,7 +11,9 @@ import {
   type ChannelCredentials,
   Client,
   type ClientOptions,
+  type ClientReadableStream,
   type ClientUnaryCall,
+  type handleServerStreamingCall,
   type handleUnaryCall,
   makeGenericClientConstructor,
   type Metadata,
@@ -24,6 +26,16 @@ import { Timestamp } from "./google/protobuf/timestamp.js";
 export const protobufPackage = "chapchoo.accounts";
 
 export const protobufFileName = "accounts.proto";
+
+export enum ChangeScope {
+  CHANGE_SCOPE_UNSPECIFIED = 0,
+  CHANGE_SCOPE_READY = 1,
+  CHANGE_SCOPE_AGENT = 2,
+  CHANGE_SCOPE_CHAT = 3,
+  CHANGE_SCOPE_ACCOUNT = 4,
+  CHANGE_SCOPE_CATALOG = 5,
+  UNRECOGNIZED = -1,
+}
 
 export enum ChatBlobSetting {
   CHAT_BLOB_SETTING_UNSPECIFIED = 0,
@@ -115,6 +127,11 @@ export enum DomainReason {
 export interface InstallationFingerprint {
   /** Exactly 16 opaque bytes. The same installation database preserves this value. */
   fingerprint: Buffer;
+}
+
+export interface ClientChange {
+  scope: ChangeScope;
+  agentIds: string[];
 }
 
 export interface AttachmentPolicy {
@@ -498,6 +515,73 @@ export const InstallationFingerprint: MessageFns<InstallationFingerprint> = {
   fromPartial<I extends Exact<DeepPartial<InstallationFingerprint>, I>>(object: I): InstallationFingerprint {
     const message = createBaseInstallationFingerprint();
     message.fingerprint = object.fingerprint ?? Buffer.alloc(0);
+    return message;
+  },
+};
+
+function createBaseClientChange(): ClientChange {
+  return { scope: 0, agentIds: [] };
+}
+
+export const ClientChange: MessageFns<ClientChange> = {
+  encode(message: ClientChange, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== 0) {
+      writer.uint32(8).int32(message.scope);
+    }
+    for (const v of message.agentIds) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ClientChange {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseClientChange();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.scope = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.agentIds.push(reader.string());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ClientChange>, I>>(base?: I): ClientChange {
+    return ClientChange.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ClientChange>, I>>(object: I): ClientChange {
+    const message = createBaseClientChange();
+    message.scope = object.scope ?? 0;
+    message.agentIds = object.agentIds?.map((e) => e) || [];
     return message;
   },
 };
@@ -4783,6 +4867,41 @@ export const ClientInstallationClient = makeGenericClientConstructor(
 ) as unknown as {
   new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): ClientInstallationClient;
   service: typeof ClientInstallationService;
+  serviceName: string;
+};
+
+/**
+ * Authenticated notifications cover the active account, across all Agents.
+ * Hints invalidate reads and never acknowledge or replay writes.
+ */
+export type ClientChangesService = typeof ClientChangesService;
+export const ClientChangesService = {
+  watch: {
+    path: "/chapchoo.accounts.ClientChanges/Watch" as const,
+    requestStream: false as const,
+    responseStream: true as const,
+    requestSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Empty => Empty.decode(value),
+    responseSerialize: (value: ClientChange): Buffer => Buffer.from(ClientChange.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ClientChange => ClientChange.decode(value),
+  },
+} as const;
+
+export interface ClientChangesServer extends UntypedServiceImplementation {
+  watch: handleServerStreamingCall<Empty, ClientChange>;
+}
+
+export interface ClientChangesClient extends Client {
+  watch(request: Empty, options?: Partial<CallOptions>): ClientReadableStream<ClientChange>;
+  watch(request: Empty, metadata?: Metadata, options?: Partial<CallOptions>): ClientReadableStream<ClientChange>;
+}
+
+export const ClientChangesClient = makeGenericClientConstructor(
+  ClientChangesService,
+  "chapchoo.accounts.ClientChanges",
+) as unknown as {
+  new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): ClientChangesClient;
+  service: typeof ClientChangesService;
   serviceName: string;
 };
 

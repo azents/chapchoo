@@ -19,7 +19,6 @@ export function useModelSelection(
     {
       enabled: !unavailable && Boolean(conversationId),
       retry: false,
-      refetchInterval: 5_000,
     },
   );
   const mutation = trpc.conversations.saveModel.useMutation({ retry: false });

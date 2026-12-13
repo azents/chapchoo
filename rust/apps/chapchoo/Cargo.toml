@@ -32,6 +32,7 @@ server = [
 ]
 
 [dependencies]
+chapchoo-changes.workspace = true
 chapchoo-crypto.workspace = true
 chapchoo-domain.workspace = true
 chapchoo-persistence = { workspace = true, optional = true }

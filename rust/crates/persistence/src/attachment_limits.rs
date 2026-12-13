@@ -76,7 +76,7 @@ impl Store {
         limits: AttachmentLimits,
         now: i64,
     ) -> Result<AttachmentLimits, StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Catalog, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             if !user.is_admin {
                 return Err(StoreError::Forbidden);

@@ -574,6 +574,7 @@ async fn partial_web_failure_releases_only_its_co_selected_backend() -> Result<(
             "serve",
             "--groups",
             "client",
+            "--single-backend",
             "--web",
             "general",
             "--listen",

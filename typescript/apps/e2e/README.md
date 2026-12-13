@@ -19,7 +19,8 @@ pnpm --filter @chapchoo/e2e exec playwright install chromium
 pnpm --filter @chapchoo/e2e test:e2e
 ```
 
-The runner requires PostgreSQL `initdb`, `pg_ctl`, `postgres`, repository Rust
+The runner requires PostgreSQL `initdb`, `pg_ctl`, `postgres`, Redis 7+
+`redis-server`, repository Rust
 and Node 24 toolchains, pnpm, and Chromium runtime libraries. Missing prerequisites
 fail. Compiler cache stays inside the private fixture. Its ancestors must be
 securely owned or protected by a trusted sticky directory. Set a suitable

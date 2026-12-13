@@ -12,6 +12,7 @@ interface Call {
 
 declare global {
   interface Window {
+    publishAgentChange: (agentId: string) => void;
     callClientFixture: (call: Call) => Promise<number[] | "sign_in_required">;
     readMacAuthentications: (payload: number[]) => Promise<number[]>;
     saveMacFixture: (call: {
@@ -45,6 +46,8 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
   const delivered = new Map<string, { text: string; requestId: string }>();
   const stopped = new Set<string>();
   let macConnected = false;
+  let transcriptReads = 0;
+  let computerReads = 0;
   let releasePreviousMessage = (): void => {};
   let previousMessageRequested = false;
   const previousMessageRead = new Promise<void>((resolve) => {
@@ -133,6 +136,9 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
         );
       }
       if (operation === "get_agent_in_team") {
+        computerReads++;
+        if (computerReads === 1)
+          throw new Error("Transient Computer read failure");
         const request = Computers.TeamAgentRequest.decode(
           Uint8Array.from(payload),
         );
@@ -170,6 +176,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
             Chat.RetainedInputs.encode(Chat.RetainedInputs.create()).finish(),
           );
         case "message_page": {
+          transcriptReads += 1;
           if (account === "first" && holdFirstRevisit) await firstRevisit;
           const request = Chat.OwnerMessagesRequest.decode(
             Uint8Array.from(payload),
@@ -246,6 +253,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
             requestId: request.requestId,
             text: new TextDecoder().decode(request.content),
           });
+          await page.evaluate((id) => window.publishAgentChange(id), agentId);
           if (account === "first") await deferred;
           return bytes(
             Chat.OwnerInputProgress.encode(
@@ -293,6 +301,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
   await page.addInitScript(
     ({ server, workspaceId }) => {
       let nextCallback = 0;
+      const watchers = new Map<string, () => void>();
       const callbacks = new Map<number, (event: unknown) => void>();
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
@@ -305,7 +314,11 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
           },
           invoke(
             command: string,
-            args: Call & { action?: string; events?: { id: number } },
+            args: Call & {
+              id: string;
+              action?: string;
+              events?: { id: number };
+            },
           ): Promise<unknown> {
             switch (command) {
               case "desktop_start":
@@ -320,6 +333,29 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
                 return Promise.resolve([
                   { id: workspaceId, name: "Fixture Workspace" },
                 ]);
+              case "desktop_client_watch": {
+                const emit = callbacks.get(args.events?.id ?? 0);
+                let index = 0;
+                window.publishAgentChange = (agentId): void =>
+                  emit?.({
+                    index: index++,
+                    message: { scope: "agent", agentIds: [agentId] },
+                  });
+                emit?.({
+                  index: index++,
+                  message: { scope: "ready", agentIds: [] },
+                });
+                return new Promise<void>((resolve) => {
+                  watchers.set(args.id, () => {
+                    watchers.delete(args.id);
+                    emit?.({ index, end: true });
+                    resolve();
+                  });
+                });
+              }
+              case "desktop_client_unwatch":
+                watchers.get(args.id)?.();
+                return Promise.resolve();
               case "desktop_client_call":
                 return window.callClientFixture(args).then((reply) =>
                   typeof reply === "string"
@@ -377,6 +413,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
   );
 
   try {
+    await page.clock.install();
     await page.goto("/");
     const title = page.locator("#desktop-window-title");
     await expect(title).toHaveText("Agents");
@@ -437,7 +474,17 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await editor.press("Enter");
     await expect(editor).toHaveText("First account only");
     expect(delivered.has("first")).toBe(false);
+    expect(transcriptReads).toBeGreaterThan(0);
+    // No changes arrive after the first failed Computer read.
+    await expect.poll(() => computerReads).toBeGreaterThanOrEqual(2);
+    const recovered = computerReads;
+    const baseline = transcriptReads;
+    await page.clock.fastForward(20_000);
+    await expect(editor).toHaveText("First account only");
+    expect(transcriptReads).toBe(baseline);
+    expect(computerReads).toBe(recovered);
     macConnected = true;
+    await page.evaluate((id) => window.publishAgentChange(id), agentId);
     await expect(send).toBeEnabled();
     await editor.press("Enter");
     await expect
@@ -544,10 +591,12 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       includeHidden: true,
     });
     stopped.add("second");
+    await page.evaluate((id) => window.publishAgentChange(id), agentId);
     await expect(startComputer).toBeVisible();
     await imageDialog.getByRole("button", { name: "Zoom in" }).click();
     await expect(imageDialog.getByText("150%")).toBeVisible();
     stopped.delete("second");
+    await page.evaluate((id) => window.publishAgentChange(id), agentId);
     await expect(startComputer).toHaveCount(0);
     await expect
       .poll(() =>
@@ -569,8 +618,9 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await editor.fill("Second account only");
     await editor.press("Enter");
     await expect(
-      page.getByText("Second account only", { exact: true }),
+      log.getByText("Second account only", { exact: true }),
     ).toBeVisible();
+    await expect(editor).toHaveText("");
     await expect(page.getByText("First account only")).toHaveCount(0);
     expect(delivered.get("second")?.text).toBe("Second account only");
     await page.getByRole("button", { name: "Activity: Remote second" }).click();
@@ -582,6 +632,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       .click();
     await expect.poll(() => [...stopped]).toEqual(["second"]);
     expireSecond = true;
+    await page.evaluate((id) => window.publishAgentChange(id), agentId);
     await expect(
       page.getByRole("button", { name: "Sign in again" }),
     ).toBeVisible();
@@ -795,4 +846,58 @@ test("offers This Mac in the shared wizard and creates a server Agent only on sa
       authenticationId: "fixture-model",
     },
   });
+});
+
+test("reconciles a new arrival beyond the bounded catch-up window", async () => {
+  const { MessageReadSession } =
+    await import("@chapchoo/chat/containers/useMessageReader");
+  const initial = {
+    agentId: "fixture",
+    conversationId: "one",
+    through: 0n,
+    messages: [],
+    renderedAt: Date.now(),
+    window: { type: "latest" as const },
+  };
+  const session = new MessageReadSession(initial, false, false);
+  const windows: unknown[] = [];
+  const disconnect = session.connect(
+    ({ window }) => {
+      windows.push(window);
+      const order = BigInt(windows.length);
+      // One wakeup occurs while the first page is still in flight. Its
+      // second page must finish the old snapshot before probing for receipt 3.
+      if (order === 1n) session.getSnapshot().refresh();
+      return Promise.resolve({
+        ...initial,
+        window,
+        through: order === 1n ? 2n : order,
+        next: order === 1n ? { order, through: 2n } : undefined,
+        messages: [
+          {
+            id: String(order),
+            role: "user" as const,
+            text: String(order),
+            order,
+            receivedAt: order,
+          },
+        ],
+      });
+    },
+    undefined,
+    false,
+  );
+  try {
+    session.getSnapshot().refresh();
+    await expect
+      .poll(() => session.getSnapshot().region.messages.map(({ text }) => text))
+      .toEqual(["1", "2", "3"]);
+    expect(windows).toEqual([
+      { type: "after", order: 0n, through: undefined },
+      { type: "after", order: 1n, through: 2n },
+      { type: "after", order: 2n, through: undefined },
+    ]);
+  } finally {
+    disconnect();
+  }
 });

@@ -18,6 +18,7 @@ mod admin_workspaces;
 use admin_workspaces::AdminWorkspacesAdapter;
 mod invitations;
 use invitations::InvitationsAdapter;
+mod changes;
 mod client_installation;
 use client_installation::ClientInstallationAdapter;
 mod installation;
@@ -78,6 +79,14 @@ impl AccountServices {
             },
         )
         .max_decoding_message_size(64 * 1024)
+    }
+    pub fn changes_server(
+        &self,
+    ) -> wire::client_changes_server::ClientChangesServer<changes::ChangesAdapter> {
+        wire::client_changes_server::ClientChangesServer::new(changes::ChangesAdapter {
+            context: self.context.clone(),
+        })
+        .max_decoding_message_size(1024)
     }
     pub fn client_installation_server(
         &self,

@@ -49,6 +49,7 @@ impl Consumer {
         let failure = Arc::new(parking_lot::Mutex::new(None));
         let failed = failure.clone();
         let task = handle.spawn(async move {
+            let mut watermark = 0;
             let mut cadence =
                 tokio::time::interval(Duration::from_millis(u64::from(policy.heartbeat_ms)));
             cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -58,9 +59,12 @@ impl Consumer {
                         if changed.is_err() || *stopped.borrow() { return Ok(()); }
                     }
                     _ = cadence.tick() => {
-                        if let Err(error) = store.expire_conversation_input_consumers().await {
-                            let mut retained = failed.lock();
-                            if retained.is_none() { *retained = Some(error.into()); }
+                        match store.sweep_expirations(watermark).await {
+                            Ok(now) => watermark = now,
+                            Err(error) => {
+                                let mut retained = failed.lock();
+                                if retained.is_none() { *retained = Some(error.into()); }
+                            }
                         }
                     }
                 }

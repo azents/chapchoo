@@ -68,6 +68,27 @@ class ChartContractsTest(unittest.TestCase):
         self.assertTrue(all(isinstance(doc, dict) for doc in documents))
         return documents
 
+    def test_distributed_delivery_requires_a_shared_broker(self) -> None:
+        for settings in ({"topology": "separate"}, {"replicas": 2}):
+            result = self.template({"backend": settings})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("backend.changeRedisSecret", result.stderr)
+            documents = self.render(
+                {"backend": {**settings, "changeRedisSecret": "fixture-live"}}
+            )
+            for deployment in self.kind(documents, "Deployment"):
+                for container in deployment["spec"]["template"]["spec"]["containers"]:
+                    env = self.environment(container)
+                    if container["name"] == "backend":
+                        self.assertEqual(
+                            env["CHAPCHOO_CHANGE_REDIS_URL"]["valueFrom"][
+                                "secretKeyRef"
+                            ],
+                            {"name": "fixture-live", "key": "redis-url"},
+                        )
+                    else:
+                        self.assertNotIn("CHAPCHOO_CHANGE_REDIS_URL", env)
+
     @staticmethod
     def kind(documents: list[Manifest], kind: str) -> list[Manifest]:
         return [document for document in documents if document["kind"] == kind]
@@ -118,7 +139,10 @@ class ChartContractsTest(unittest.TestCase):
         self.assertIn("chatAttachments.prefix is required", missing.stderr)
         documents = self.render(
             {
-                "backend": {"topology": "separate"},
+                "backend": {
+                    "changeRedisSecret": "fixture-live",
+                    "topology": "separate",
+                },
                 "chatAttachments": {**connection, "prefix": "purpose/attachments"},
             }
         )
@@ -174,7 +198,10 @@ class ChartContractsTest(unittest.TestCase):
             with self.subTest(source=source):
                 rendered = self.render(
                     {
-                        "backend": {"topology": "separate"},
+                        "backend": {
+                            "changeRedisSecret": "fixture-live",
+                            "topology": "separate",
+                        },
                         "chatAttachments": {
                             **connection,
                             "prefix": "purpose/attachments",
@@ -289,7 +316,14 @@ class ChartContractsTest(unittest.TestCase):
             ("separate", ["client", "admin", "control"]),
         ):
             with self.subTest(topology=topology):
-                documents = self.render({"backend": {"topology": topology}})
+                documents = self.render(
+                    {
+                        "backend": {
+                            "changeRedisSecret": "fixture-live",
+                            "topology": topology,
+                        }
+                    }
+                )
                 for role in roles:
                     deployment = self.component(documents, f"backend-{role}")
                     container = deployment["spec"]["template"]["spec"]["containers"][0]
@@ -697,6 +731,7 @@ class ChartContractsTest(unittest.TestCase):
         documents = self.render(
             {
                 "backend": {
+                    "changeRedisSecret": "fixture-live",
                     "topology": "separate",
                     "groupReplicas": {"client": 2, "admin": 3, "control": 4},
                 }
@@ -738,7 +773,10 @@ class ChartContractsTest(unittest.TestCase):
                 documents = self.render(
                     {
                         "kubernetesProvider": {"enabled": True},
-                        "backend": {"topology": topology},
+                        "backend": {
+                            "changeRedisSecret": "fixture-live",
+                            "topology": topology,
+                        },
                     }
                 )
                 deployment = self.component(documents, "computer-provider")

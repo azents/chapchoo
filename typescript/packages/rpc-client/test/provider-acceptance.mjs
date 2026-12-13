@@ -17,6 +17,8 @@ import {
   ConversationsClient,
 } from "../dist/generated/conversations.js";
 import {
+  ChangeScope,
+  ClientChangesClient,
   InstallationClient,
   TeamManagementClient,
   ChatBlobSetting,
@@ -321,12 +323,42 @@ try {
       value.computer?.phase === Phase.PHASE_COMPLETED
     );
   };
-  await poll(
-    read,
-    (value) =>
-      ready(value, Power.POWER_RUNNING) &&
-      value.computer?.connector === Connectivity.CONNECTIVITY_CONNECTED,
-  );
+  // In split acceptance Control owns the Connector. After readiness a
+  // missing cross-process hint must fail this journey, never pass by polling.
+  const metadata = new Metadata();
+  metadata.set("authorization", `Bearer ${session.token}`);
+  const watch = client(ClientChangesClient).watch({}, metadata, {
+    deadline: Date.now() + 120000,
+  });
+  try {
+    const hints = watch[Symbol.asyncIterator]();
+    check(
+      (await hints.next()).value?.scope === ChangeScope.CHANGE_SCOPE_READY,
+      "Client change subscription unavailable",
+    );
+    for (;;) {
+      const value = await read();
+      if (
+        ready(value, Power.POWER_RUNNING) &&
+        value.computer?.connector === Connectivity.CONNECTIVITY_CONNECTED
+      ) {
+        break;
+      }
+      let hint;
+      do {
+        hint = await hints.next();
+        check(
+          !hint.done,
+          "Change subscription ended before Connector admission",
+        );
+      } while (
+        hint.value.scope !== ChangeScope.CHANGE_SCOPE_AGENT ||
+        !hint.value.agentIds.includes(agentId)
+      );
+    }
+  } finally {
+    watch.cancel();
+  }
   console.info(
     "Provider acceptance: authenticated, created and Connector connected",
   );

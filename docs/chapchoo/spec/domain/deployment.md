@@ -20,6 +20,35 @@ peer public web navigation metadata. Public URL
 paths directly determine Ingress and health paths; images contain no selected
 deployment path. Artifact execution, not a declaration, verifies portability.
 
+## Client change delivery
+
+A single combined backend uses process memory by default. Split or replicated
+backends must share Redis for [Client changes](account-rpc.md#client-changes).
+When running a partial `serve --groups` union directly, provide
+`CHAPCHOO_CHANGE_REDIS_URL`. Only an installation with exactly one backend
+process can declare that constraint explicitly with `--single-backend` to
+use memory for a restricted service union. The chart requires `backend.changeRedisSecret` with key `redis-url` in those
+topologies. Each backend receives `CHAPCHOO_CHANGE_REDIS_URL` and must reach
+subscription readiness before startup completes. The web apps and prepare Job
+do not receive this value.
+
+Redis Pub/Sub topics are scoped to the installation fingerprint. Each live
+publisher announces a random epoch and sends sequenced hints and heartbeats.
+Subscribers register before discovering publisher channels and wait for a
+baseline from each. Gaps, lag or missing heartbeats invalidate subscriptions.
+A returning publisher also forces reconciliation. Recovery works with an empty
+broker. Writers check publisher readiness and a recent heartbeat before
+committing visible changes. An uncertain commit invalidates subscriptions.
+Fresh discovery waits out the last possible three-second writer lease while
+processing live frames. Before a new watch reports readiness, SQLite's
+immediate transaction or a PostgreSQL transaction lock on the installation
+identity table waits for already admitted writes to settle. Concurrent
+writers share the lock. This barrier stores no events.
+No application history or credentials belong in change frames. There
+is no switch to process-local delivery on a Redis failure.
+
+## Preparation
+
 A single fixed-name prepare Job uses both native Helm pre-install/pre-upgrade
 weight-10 and Argo PreSync wave-10 annotations. It depends only on preexisting
 DB/key Secrets, not later ConfigMaps, ServiceAccounts or same-app Sync Secrets.

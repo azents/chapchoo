@@ -5,6 +5,7 @@ mod agent_cleanup;
 mod attachment_limits;
 mod blob_settings;
 mod challenges;
+mod changes;
 mod component_keys;
 mod computer_display_settings;
 mod computer_executions;

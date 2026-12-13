@@ -24,6 +24,7 @@ struct ClientAgent: Identifiable, Hashable, Sendable {
 }
 
 struct ActiveClient: Sendable {
+  let changes: AccountChanges
   let scope: SessionScope
   let account: ConnectedAccount
   let workspaces: [ClientWorkspace]
@@ -326,19 +327,46 @@ final class ClientModel {
     try persist(next)
     screen = .workspace(
       ActiveClient(
-        scope: scope, account: account, workspaces: workspaces, workspace: workspace,
+        changes: AccountChanges(), scope: scope, account: account, workspaces: workspaces,
+        workspace: workspace,
         connection: connection, credential: credential
       ))
   }
 
+  func refreshMembership(_ active: ActiveClient) async {
+    for await _ in active.changes.updates(.membership, initial: active.changes.connected) {
+      do {
+        let workspaces = try await active.connection.workspaces(active.credential)
+        try Task.checkCancellation()
+        guard isCurrent(active), case .workspace(let previous) = screen else { return }
+        guard let workspace = workspaces.first(where: { $0.id == active.workspace.id }) else {
+          reconnect(active)
+          return
+        }
+        if previous.workspaces != workspaces {
+          screen = .workspace(
+            ActiveClient(
+              changes: active.changes, scope: active.scope, account: active.account,
+              workspaces: workspaces, workspace: workspace, connection: active.connection,
+              credential: active.credential))
+        }
+      } catch ClientFailure.sessionExpired {
+        if !Task.isCancelled { reauthenticate(active) }
+        return
+      } catch {
+        if !Task.isCancelled && isCurrent(active) { notice = Self.message(error) }
+      }
+    }
+  }
+
   func isCurrent(_ active: ActiveClient) -> Bool {
     guard case .workspace(let current) = screen else { return false }
-    return current.connection === active.connection && current.workspace == active.workspace
+    return current.connection === active.connection && current.changes === active.changes
   }
 
   func rememberChat(_ agentID: String?, in active: ActiveClient) {
     guard case .workspace(let current) = screen, current.connection === active.connection,
-      current.workspace == active.workspace, registry.selection?.scope == active.scope
+      current.changes === active.changes, registry.selection?.scope == active.scope
     else { return }
     performLocal {
       var next = registry
@@ -355,16 +383,36 @@ final class ClientModel {
       try persist(next)
       screen = .workspace(
         ActiveClient(
-          scope: active.scope, account: active.account, workspaces: active.workspaces,
+          changes: AccountChanges(), scope: active.scope, account: active.account,
+          workspaces: active.workspaces,
           workspace: workspace,
           connection: active.connection, credential: active.credential
         ))
     }
   }
 
+  // A local HTTP transport admits exactly one verified socket. Never send a
+  // credential on its replacement until discovery and the saved pin agree.
+  func replaceClosedTransport(_ active: ActiveClient) async throws {
+    let destination = active.scope.destination
+    let verified = try await VerifiedConnection.open(
+      address: destination.address.absoluteString, expected: destination)
+    do {
+      try Task.checkCancellation()
+      guard isCurrent(active) else { throw CancellationError() }
+      try await showWorkspace(
+        verified.connection, scope: active.scope, account: active.account,
+        credential: active.credential)
+      await active.connection.close()
+    } catch {
+      await verified.connection.close()
+      throw error
+    }
+  }
+
   func reconnect(_ active: ActiveClient) {
     guard case .workspace(let current) = screen, current.connection === active.connection,
-      current.workspace == active.workspace,
+      current.changes === active.changes,
       let server = registry.servers.first(where: { $0.destination == active.scope.destination })
     else { return }
     select(server, account: active.account)
@@ -372,7 +420,7 @@ final class ClientModel {
 
   func reauthenticate(_ active: ActiveClient) {
     guard case .workspace(let current) = screen, current.scope == active.scope,
-      current.workspace == active.workspace, current.connection === active.connection
+      current.changes === active.changes, current.connection === active.connection
     else { return }
     screen = .signIn(
       SignIn(

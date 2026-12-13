@@ -485,7 +485,7 @@ impl Store {
         password: &PasswordHash,
         now: i64,
     ) -> Result<(), StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Access, |connection, dialect| {
             // Discover the target without locking Grant first; all credential
             // transitions acquire User before any existing Session/Grant row.
             let rows = get_grant!(connection, dialect, proof, false);

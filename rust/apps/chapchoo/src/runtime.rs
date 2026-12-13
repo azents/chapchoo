@@ -31,11 +31,14 @@ use crate::{
 type BackendTasks = JoinSet<Result<(), AppError>>;
 mod attachments;
 #[derive(Default)]
-struct AuthenticationOwners {
+struct BackendOwners {
+    // Control drain and authentication shutdown can still commit changes.
+    // Keep the writer lease supervised until every producer has joined.
+    publisher: BackendTasks,
     device: Option<Arc<AuthenticationService>>,
     execution: Option<Arc<ExecutionAuthenticationService>>,
 }
-impl AuthenticationOwners {
+impl BackendOwners {
     fn close(&self) {
         if let Some(owner) = &self.device {
             owner.close();
@@ -75,7 +78,7 @@ pub async fn serve(config: Option<BackendConfig>, options: ServeOptions) -> Resu
     let mut general_web = None;
     let mut admin_web = None;
     let mut control_plane = None;
-    let mut authentication = AuthenticationOwners::default();
+    let mut owners = BackendOwners::default();
     let mut signal = Termination::new()?;
     let startup = async {
         if let Some(config) = &config {
@@ -86,7 +89,7 @@ pub async fn serve(config: Option<BackendConfig>, options: ServeOptions) -> Resu
                 &stop,
                 &mut tasks,
                 &mut control_plane,
-                &mut authentication,
+                &mut owners,
             )
             .await?;
         }
@@ -155,6 +158,10 @@ pub async fn serve(config: Option<BackendConfig>, options: ServeOptions) -> Resu
                         None => ConfigError::ComponentExit.into(),
                     })
                 }
+                result = owners.publisher.join_next(), if !owners.publisher.is_empty() => {
+                    Some(result.and_then(|r| component_result(r).err())
+                        .unwrap_or_else(|| ConfigError::ComponentExit.into()))
+                }
                 result = wait_web(&mut general_web), if general_web.is_some() => {
                     Some(web_exit(result))
                 }
@@ -183,18 +190,12 @@ pub async fn serve(config: Option<BackendConfig>, options: ServeOptions) -> Resu
         }
     };
     admission.store(false, Ordering::Release);
-    authentication.close();
+    owners.close();
     stop.cancel();
     if let Some(control) = control_plane.take() {
         tasks.spawn(control.shutdown());
     }
-    let cleanup = cleanup(
-        &mut tasks,
-        &mut general_web,
-        &mut admin_web,
-        &authentication,
-    )
-    .await;
+    let cleanup = cleanup(&mut tasks, &mut general_web, &mut admin_web, &mut owners).await;
     complete(failure.map_or(Ok(()), Err), cleanup)?;
     tracing::info!("Selected components stopped");
     Ok(())
@@ -207,11 +208,37 @@ async fn start_backends(
     stop: &CancellationToken,
     tasks: &mut BackendTasks,
     control: &mut Option<ControlPlane>,
-    authentication: &mut AuthenticationOwners,
+    owners: &mut BackendOwners,
 ) -> Result<(), AppError> {
     let mut application = ApplicationConfig::load()?;
     let store = config.connect().await?;
     let groups = ServiceGroups::new(options.groups.iter().map(|group| group.domain()));
+    let store = if let Some(url) = application.change_redis_url.take() {
+        let installation = store.installation_fingerprint().await?;
+        let (hub, driver) = chapchoo_changes::Hub::redis(&url, installation)
+            .map_err(|_| ConfigError::Variable("CHAPCHOO_CHANGE_REDIS_URL"))?;
+        owners.publisher.spawn(async move {
+            driver.await;
+            Ok(())
+        });
+        tokio::time::timeout(Duration::from_secs(15), hub.ready())
+            .await
+            .map_err(|_| ConfigError::StartupTimeout)?
+            .map_err(|_| ConfigError::ComponentExit)?;
+        store.with_changes(hub)
+    } else if options.single_backend
+        || [
+            ServiceGroup::Admin,
+            ServiceGroup::Client,
+            ServiceGroup::Control,
+        ]
+        .into_iter()
+        .all(|group| groups.contains(group))
+    {
+        store
+    } else {
+        return Err(ConfigError::MissingChangeTransport.into());
+    };
     let blob_admin_policy = if groups.contains(ServiceGroup::Admin)
         && !groups.contains(ServiceGroup::Client)
         && !groups.contains(ServiceGroup::Control)
@@ -248,7 +275,7 @@ async fn start_backends(
     if groups.contains(ServiceGroup::Client) {
         // Publish the fallible effect owner before any later startup await.
         // Partial startup failure therefore retains the same explicit drain.
-        authentication.device = Some(Arc::new(AuthenticationService::new(
+        owners.device = Some(Arc::new(AuthenticationService::new(
             store.clone(),
             Arc::new(chapchoo_openai_auth::OpenAiDeviceClient::new()?),
             16,
@@ -264,7 +291,7 @@ async fn start_backends(
     )?;
     if groups.contains(ServiceGroup::Control) {
         let client = Arc::new(chapchoo_openai_auth::OpenAiDeviceClient::new()?);
-        authentication.execution = Some(Arc::new(ExecutionAuthenticationService::new(
+        owners.execution = Some(Arc::new(ExecutionAuthenticationService::new(
             store.clone(),
             client.clone(),
             client,
@@ -299,7 +326,7 @@ async fn start_backends(
     } else {
         None
     };
-    let capture = if let Some(owner) = &authentication.execution {
+    let capture = if let Some(owner) = &owners.execution {
         let capture = chapchoo_rpc::ConversationCaptureServices::new(
             conversation_core.clone(),
             admission.clone(),
@@ -488,7 +515,7 @@ async fn start_backends(
         .map(|((plane, capture), tools)| {
             (&plane.authentication, &plane.connections, capture, tools)
         });
-    let authentication_rpc = authentication.device.as_ref().map(|service| {
+    let authentication_rpc = owners.device.as_ref().map(|service| {
         AuthenticationServices::new(service.clone()).with_admission(admission.clone())
     });
     let routes = groups.routes(
@@ -643,7 +670,7 @@ async fn join_owned(
     general: &mut Option<WebChild>,
     admin: &mut Option<WebChild>,
     failures: &mut CleanupFailures,
-    authentication: &AuthenticationOwners,
+    authentication: &BackendOwners,
 ) {
     tokio::join!(
         drain(tasks, &mut failures.backend),
@@ -672,7 +699,19 @@ async fn cleanup(
     tasks: &mut BackendTasks,
     general: &mut Option<WebChild>,
     admin: &mut Option<WebChild>,
-    authentication: &AuthenticationOwners,
+    owners: &mut BackendOwners,
+) -> Result<(), AppError> {
+    let mut result = cleanup_producers(tasks, general, admin, owners).await;
+    owners.publisher.abort_all();
+    drain(&mut owners.publisher, &mut result).await;
+    result
+}
+
+async fn cleanup_producers(
+    tasks: &mut BackendTasks,
+    general: &mut Option<WebChild>,
+    admin: &mut Option<WebChild>,
+    authentication: &BackendOwners,
 ) -> Result<(), AppError> {
     // Completed causes outlive a timed-out join future and its forced successor.
     let mut failures = CleanupFailures::new();
@@ -765,6 +804,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn publisher_outlives_the_final_control_write() -> Result<(), AppError> {
+        let mut owners = BackendOwners::default();
+        let mut tasks = BackendTasks::new();
+        let (publish, mut receive) =
+            tokio::sync::mpsc::channel::<tokio::sync::oneshot::Sender<()>>(1);
+        owners.publisher.spawn(async move {
+            if let Some(reply) = receive.recv().await {
+                let _ = reply.send(());
+            }
+            std::future::pending().await
+        });
+        tasks.spawn(async move {
+            let (ack, pending) = tokio::sync::oneshot::channel();
+            publish
+                .send(ack)
+                .await
+                .map_err(|_| ConfigError::ComponentExit)?;
+            pending.await?;
+            Ok(())
+        });
+        cleanup(&mut tasks, &mut None, &mut None, &mut owners).await?;
+        assert!(owners.publisher.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn backend_drain_keeps_every_owned_failure_until_the_combined_result_is_dropped()
     -> Result<(), AppError> {
         let dropped = Arc::new(AtomicUsize::new(0));
@@ -815,7 +880,7 @@ mod tests {
         let mut failures = CleanupFailures::new();
         let mut general = None;
         let mut admin = None;
-        let authentication = AuthenticationOwners::default();
+        let authentication = BackendOwners::default();
         {
             let mut join = Box::pin(join_owned(
                 &mut tasks,

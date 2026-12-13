@@ -172,7 +172,7 @@ impl Store {
         let native = ending.target.native_session.as_str();
         let occurrence = ending.position.occurrence().as_str();
         let ordinal = ending.position.ordinal();
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(conversation_id), |connection, dialect| {
             let row = source_conversation!(connection, dialect, source, id);
             current(&row, row.agent_id, &ending.target)?;
             if !matches!(row.source()?, ConversationSource::Ready { .. }) {

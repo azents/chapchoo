@@ -7,6 +7,8 @@ import { verifyAuthentication } from "./authentication.mjs";
 
 import {
   AuthenticationClient,
+  ClientChangesClient,
+  ChangeScope,
   PersonalPreferencesClient,
   AccountLifecycleClient,
   TeamManagementClient,
@@ -114,6 +116,7 @@ async function main() {
   const generalEndpoint = localEndpoint("CHAPCHOO_TEST_GENERAL_ENDPOINT");
   const adminEndpoint = localEndpoint("CHAPCHOO_TEST_ADMIN_ENDPOINT");
   const setupProof = required("CHAPCHOO_TEST_SETUP_PROOF");
+  const changes = client(ClientChangesClient, generalEndpoint);
   const authGeneral = client(AuthenticationClient, generalEndpoint);
   const authAdmin = client(AuthenticationClient, adminEndpoint);
   const personalPreferences = client(
@@ -509,7 +512,34 @@ async function main() {
     status.FAILED_PRECONDITION,
     "DOMAIN_REASON_MAIL_UNAVAILABLE",
   );
+  const watch = (token) =>
+    changes
+      .watch({}, metadata(token), { deadline: Date.now() + 15000 })
+      [Symbol.asyncIterator]();
+  await rejected(
+    () => watch().next(),
+    status.UNAUTHENTICATED,
+    "DOMAIN_REASON_INVALID_SESSION",
+  );
+  const subscription = watch(passwordSession.token);
+  const ready = await subscription.next();
+  check(ready.value?.scope === ChangeScope.CHANGE_SCOPE_READY);
+  check(ready.value.agentIds.length === 0);
+  await call(
+    personalPreferences,
+    "updateDisplay",
+    { language: "fr" },
+    member.token,
+  );
+  const update = await subscription.next();
+  check(update.value?.scope === ChangeScope.CHANGE_SCOPE_ACCOUNT);
+  check(update.value.agentIds.length === 0);
   await call(authAdmin, "logout", {}, passwordSession.token);
+  await rejected(
+    () => subscription.next(),
+    status.UNAUTHENTICATED,
+    "DOMAIN_REASON_INVALID_SESSION",
+  );
   for (const auth of [authGeneral, authAdmin]) {
     await rejected(
       () => call(auth, "identity", {}, passwordSession.token),

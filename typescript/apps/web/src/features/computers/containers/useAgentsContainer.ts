@@ -32,9 +32,6 @@ import type {
 } from "../types";
 import type { AgentView, OwnerAction } from "@chapchoo/web-core/computer";
 
-function pending(agent: AgentView): boolean {
-  return agent.computer.phase !== "completed";
-}
 export function useAgentsContainer({
   initial,
   basePath,
@@ -85,10 +82,7 @@ export function useAgentsContainer({
       : {}),
     enabled: enabled && initial.type === "list",
     retry: false,
-    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
-    refetchInterval: (query) =>
-      query.state.data?.items.some(pending) ? 5_000 : 15_000,
   });
   const agentId = initial.type === "detail" ? initial.agent.id : "";
   const detail = trpc.computers.get.useQuery(
@@ -99,10 +93,7 @@ export function useAgentsContainer({
         : {}),
       enabled: enabled && initial.type === "detail",
       retry: false,
-      refetchIntervalInBackground: false,
       refetchOnWindowFocus: true,
-      refetchInterval: (query) =>
-        query.state.data && pending(query.state.data) ? 5_000 : 15_000,
     },
   );
   const lifecycle = trpc.computers.lifecycle.useMutation({ retry: false });
@@ -186,11 +177,19 @@ export function useAgentsContainer({
       saving.current = false;
     }
   }
+  const failure = (initial.type === "list" ? list : detail).error?.data;
+  const revoked =
+    failure?.code === "NOT_FOUND" ||
+    failure?.code === "FORBIDDEN" ||
+    failure?.reason === "DOMAIN_REASON_NOT_FOUND" ||
+    failure?.reason === "DOMAIN_REASON_PERMISSION_DENIED";
   useEffect(() => {
-    if (detail.error?.data?.reason === "DOMAIN_REASON_NOT_FOUND") {
-      window.location.replace(agentsHref);
+    if (revoked) {
+      window.location.replace(
+        initial.type === "list" ? `${basePath}/` : agentsHref,
+      );
     }
-  }, [detail.error, agentsHref]);
+  }, [revoked, initial.type, basePath, agentsHref]);
   async function refresh(): Promise<void> {
     await utils.computers.invalidate();
   }
@@ -270,7 +269,7 @@ export function useAgentsContainer({
           })
         : null,
     access:
-      auth.state.type === "AUTHENTICATED"
+      auth.state.type === "AUTHENTICATED" && !revoked
         ? "authorized"
         : auth.state.type === "SIGNED_OUT"
           ? "signedOut"

@@ -465,7 +465,7 @@ impl Store {
             ),
             _ => payload_fingerprint("provider-key-rotation", &[provider_id.as_bytes()]),
         };
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Catalog, |connection, dialect| {
             let provider = provider_owner!(
                 connection,
                 dialect,
@@ -576,7 +576,7 @@ impl Store {
         }
         let request = provider_request(request_id, now)?;
         let fingerprint = payload_fingerprint("provider-key-revocation", &[provider_id.as_bytes()]);
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Catalog, |connection, dialect| {
             let provider = provider_owner!(
                 connection,
                 dialect,

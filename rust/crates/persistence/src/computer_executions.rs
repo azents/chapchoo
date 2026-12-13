@@ -600,7 +600,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         validate_source(source)?;
         validate_scope(scope)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Computer(scope.computer_id), |connection, dialect| {
             let (provider, _) = current_source!(connection, dialect, source);
             let current = current_computer!(connection, dialect, source, scope);
             if current.desired_state != "RUNNING"
@@ -824,7 +824,7 @@ impl Store {
         validate_scope(scope)?;
         let native_scope = draft.scope()?;
         let reservations = draft.reservations(&native_scope)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Computer(scope.computer_id), |connection, dialect| {
             let (provider, _) = current_source!(connection, dialect, source);
             let current = current_computer!(connection, dialect, source, scope);
             let now = db_now!(connection, dialect);
@@ -1056,7 +1056,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         validate_source(source)?;
         validate_scope(scope)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Computer(scope.computer_id), |connection, dialect| {
             let _ = current_source!(connection, dialect, source);
             let current = current_computer!(connection, dialect, source, scope);
             let now = db_now!(connection, dialect);
@@ -1098,7 +1098,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         validate_source(source)?;
         validate_scope(scope)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Computer(scope.computer_id), |connection, dialect| {
             let (provider, _) = current_source!(connection, dialect, source);
             let current = current_computer!(connection, dialect, source, scope);
             let now = db_now!(connection, dialect);
@@ -1148,7 +1148,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         validate_source(source)?;
         validate_scope(scope)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Computer(scope.computer_id), |connection, dialect| {
             let (provider, _) = current_source!(connection, dialect, source);
             let current = current_computer!(connection, dialect, source, scope);
             let now = db_now!(connection, dialect);
@@ -1257,7 +1257,7 @@ impl Store {
         if !matches!(phase, LifecyclePhase::Blocked | LifecyclePhase::Uncertain) {
             return Err(StoreError::InvalidInput);
         }
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Computer(scope.computer_id), |connection, dialect| {
             let (provider, _) = current_source!(connection, dialect, source);
             let current = current_computer!(connection, dialect, source, scope);
             if current.current_execution_id.as_deref() != execution_id
@@ -1337,7 +1337,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         validate_source(source)?;
         validate_scope(scope)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_user owner_change, |connection, dialect| {
             let (provider, _) = current_source!(connection, dialect, source);
             let current = current_computer!(connection, dialect, source, scope);
             let now = db_now!(connection, dialect);
@@ -1362,13 +1362,16 @@ impl Store {
             }
             diesel::sql_query(dialect.query("UPDATE computers SET removed_agent_id=COALESCE(removed_agent_id,(SELECT id FROM agents WHERE computer_id=computers.id)),agent_removed_at=COALESCE(agent_removed_at,?),cleanup_completed_at=?,current_phase='COMPLETED' WHERE id=?"))
                 .bind::<BigInt,_>(now).bind::<BigInt,_>(now).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Computer,scope.computer_id)?).execute(connection).await?;
-            diesel::sql_query(dialect.query("DELETE FROM agents WHERE computer_id=?"))
-                .bind::<IdentitySql, _>(EntityId::from_dto(
-                    EntityKind::Computer,
-                    scope.computer_id,
-                )?)
-                .execute(connection)
-                .await?;
+            // After deletion a Computer hint can no longer resolve its Agent.
+            // Invalidate only the account whose visible row was removed.
+            owner_change = diesel::sql_query(dialect.query(
+                "DELETE FROM agents WHERE computer_id=? RETURNING owner_user_id AS user_id",
+            ))
+            .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::Computer, scope.computer_id)?)
+            .get_result::<crate::models::UserId>(connection)
+            .await
+            .optional()?
+            .map(|row| row.user_id.to_dto(EntityKind::User));
             Ok(())
         })?;
         self.collect_deleted_teams().await

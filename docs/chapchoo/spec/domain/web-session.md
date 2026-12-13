@@ -14,6 +14,13 @@ metadata. General/Admin use their corresponding backend endpoint; reusable
 channels hold no mutable caller credential. Browser exports are type-only DTOs
 and safe enum constants, without runtime grpc-js or server configuration imports.
 
+General Web receives [Client changes](account-rpc.md#client-changes) on
+a same-origin POST to `/api/client/changes`. Node checks the authenticated
+cookie session and expected account before opening the upstream stream.
+The private NDJSON response carries bounded hints. Disconnecting the browser
+cancels the upstream RPC. Returning to a visible page reopens the subscription
+and reconciles active data. Inactive matching queries are invalidated.
+
 The HTTP adapter admits POST only and validates the exact configured Origin
 before constructing a backend or dispatching work. Query HTTP links override to
 POST. Browser links include the compiled public base path; Route Handlers use

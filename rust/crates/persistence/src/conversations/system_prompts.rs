@@ -284,7 +284,7 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let owner = owned_agent!(connection, dialect, actor, agent, now);
             if owner.desired_state == "DELETING" {
                 return Err(StoreError::InvalidTransition);

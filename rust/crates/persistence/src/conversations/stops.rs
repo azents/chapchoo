@@ -106,7 +106,7 @@ impl Store {
         request_id(&draft.target.work_id)?;
         let agent = EntityId::from_dto(EntityKind::Agent, draft.agent_id)?;
         let id = EntityId::from_dto(EntityKind::Conversation, draft.conversation_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
             let owner = super::authority::product_owned_agent!(
                 self, connection, dialect, actor, agent, now
             );
@@ -187,7 +187,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         let id = EntityId::from_dto(EntityKind::Conversation, conversation)?;
         let operation = EntityId::from_dto(EntityKind::ConversationOperation, operation)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(conversation), |connection, dialect| {
             let row = super::records::source_conversation!(connection, dialect, source, id);
             let route = connector!(connection, dialect, source);
             super::delivery::current(&row, row.agent_id, &target.source)?;

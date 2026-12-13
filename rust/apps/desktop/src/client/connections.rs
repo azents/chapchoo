@@ -115,6 +115,7 @@ impl Drop for LoginAttempt {
 }
 
 pub(crate) struct ClientState {
+    pub(super) watch: super::changes::Watch,
     directory: PathBuf,
     pub(super) message_cache: super::message_cache::Cache,
     attempt: Arc<Mutex<Option<Attempt>>>,
@@ -135,6 +136,7 @@ impl ClientState {
     pub(crate) fn new(directory: PathBuf, cache: PathBuf) -> Self {
         Self {
             directory,
+            watch: super::changes::Watch::default(),
             message_cache: super::message_cache::Cache::new(cache),
             attempt: Arc::new(Mutex::new(None)),
             leases: Mutex::new(BTreeMap::new()),

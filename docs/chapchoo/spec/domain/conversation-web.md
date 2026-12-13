@@ -198,8 +198,12 @@ region and actual activity controls through the request-owned server session.
 The HTML renders those values and hydrates exactly that state. Reads do not create a conversation,
 power on a Computer, prepare an installation or start native work.
 
-Message and activity read owners continue independently on a one-second cadence
-while the document is visible and the account remains authorized. Activity reads
+Message and activity read owners are independent. Connected desktop and
+General Web share one [change subscription](account-rpc.md#client-changes)
+per active account in a window. Readers refresh on readiness and affected
+hints. A hint during a read schedules a follow-up. Standalone desktop retains
+its local read cadence. Unsettled operation receipts have separate checks.
+Activity reads
 actual live request occurrences, latest plan and input operations, without scanning
 general native transcript metadata or tool fields to discover Chat messages.
 Every retained outgoing item's original text is read there for its pending
@@ -209,8 +213,8 @@ Full history mounts its own source-bound reader from an actually loaded recent
 region or an explicit initial full-record fetch; an activity-only region is not
 treated as complete history. Closing either consumer withdraws its read owner.
 Each owner coalesces refreshes, allows at most one read in flight, and rereads on
-focus/online activation. Primary hydration does not issue an immediate duplicate
-read. Hidden documents stop scheduling new reads, and withdrawn/unmounted
+focus/online activation. Hydration keeps the server content visible through
+the first reconciliation. Hidden documents stop scheduling new reads, and withdrawn/unmounted
 lifetimes discard late responses. Request authentication,
 Origin/POST and cookie disposition remain owned by the existing web boundary.
 
@@ -226,9 +230,9 @@ Full history separately preserves its native-record oldest cursor. It reads
 only actual captured records, not temporary input bodies or local drafts as
 synthetic user records. Current delivery/error recovery remains in Chat's
 explicit operation controls.
-A page admitted during an in-flight poll is queued. An unchanged cursor does not
+A page admitted during an in-flight read is queued. An unchanged cursor does not
 trigger repeated automatic page requests. Failed older reads yield to current-head
-freshness and then retry their exact cursor on the read cadence. Truthful read
+freshness and retain their cursor for retry. Truthful read
 errors do not authorize effect replay; Chat also exposes read-only recovery.
 These reads never replay Send, an answer, deletion or Stop.
 Recent-record errors in Activity and full-history errors expose a compact

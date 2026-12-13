@@ -14,11 +14,33 @@ RPC handlers do not depend on the DB implementation. `AccountServices` composes
 separate domain adapters over shared account operations and admission, without
 one transport handler implementing unrelated domain traits.
 Authentication and PersonalPreferences are shared Client/Admin dependencies.
-AccountLifecycle, TeamManagement and InvitationManagement are registered on
+AccountLifecycle, ClientChanges, TeamManagement and InvitationManagement are registered on
 the Client group; Installation, AccountGrants, DisplayDefaults and AdminWorkspaces are
 registered on Admin. Groups can run independently or as one deduplicated union
 on a single listener. Admin business calls
 recheck current server-administrator authority in the repository operation.
+
+
+## Client changes
+
+An authenticated Client opens `ClientChanges.Watch` for its account. The
+receiver registers before the ready frame. Subsequent frames identify an
+account, catalog, Agent or Chat change. Only the last two include Agent IDs.
+The server checks the session on delivery and during idle periods. Agent
+identifiers require current ownership and membership in the live team. A
+membership withdrawal can trigger an account refresh without naming a lost
+resource. The stream grants no read or write authority. Read operations
+authenticate independently.
+
+Persistent producers signal after successful transactions. The installation
+[delivery adapter](deployment.md#client-change-delivery) also carries changes
+from Control and Admin. A gap or queue overflow ends the subscription. There
+is no resume cursor or content replay. Consumers reconcile current resources
+on readiness, including after a reconnect. See [Chat reads](conversation-web.md#initial-rendering-and-active-reads),
+[Web sessions](web-session.md#node-transport-and-request-ownership) and
+[iOS](ios-delivery.md).
+
+## Team authority
 
 AdminWorkspaces exposes ListTeams, CheckHandle and CreateTeam using the ordinary Team
 messages. It lists the current administrator's accessible live Teams, not all

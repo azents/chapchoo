@@ -141,7 +141,7 @@ impl Store {
             HarnessSupply::Managed => ("MANAGED", None),
             HarnessSupply::Existing(path) => ("EXISTING", Some(path.as_str())),
         };
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(draft.agent_id), |connection, dialect| {
             let current_agent = owned_agent!(connection, dialect, actor, agent, now);
             let previous = diesel::sql_query(dialect.query(
                 "SELECT * FROM agent_harness_supply_requests WHERE agent_id=? AND request_id=?",

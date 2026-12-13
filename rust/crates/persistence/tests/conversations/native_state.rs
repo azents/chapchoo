@@ -264,6 +264,22 @@ pub(super) async fn exercise(
     store
         .observe_conversation_native(&source, conversation, &idle, None)
         .await?;
+    let mut hints = store.changes().subscribe().map_err(|_| "subscription")?;
+    for sequence in 40..43 {
+        store
+            .observe_conversation_native(
+                &source,
+                conversation,
+                &idle,
+                Some(&chapchoo_persistence::NativeActivitySample {
+                    sequence,
+                    activity: None,
+                }),
+            )
+            .await?;
+    }
+    store.changes().publish(chapchoo_changes::Change::Catalog);
+    assert_eq!(hints.next().await, Ok(chapchoo_changes::Change::Catalog));
     let changed_supply = Observation {
         applied_supply: Some(HarnessSupply::Existing(ExistingCodexPath::parse(
             "/owner/codex".into(),

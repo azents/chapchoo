@@ -762,6 +762,7 @@ impl Store {
         }
         operation!(self, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            let directory_now = crate::directory::database_now!(connection, dialect);
             if !user.is_admin {
                 return Err(StoreError::Forbidden);
             }
@@ -797,7 +798,7 @@ impl Store {
                 .get_result::<CleanupSummary>(connection)
                 .await?;
                 result.push(ComputerInventorySummary {
-                    computer: row.computer_summary(now)?,
+                    computer: row.computer_summary(directory_now)?,
                     residual: cleanup.agent_removed_at.is_some(),
                     cleanup_completed_at: cleanup.cleanup_completed_at,
                 });
@@ -840,7 +841,7 @@ impl Store {
         if !valid_name(name) {
             return Err(StoreError::InvalidInput);
         }
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Catalog, |connection, dialect| {
             let assigned = EntityId::generate(now)?;
             diesel::sql_query(dialect.query("INSERT INTO computer_providers(id,registration_key,owner_kind,system_owner_id,name,provider_kind,docker_daemon_id,can_create,can_start,can_stop,can_restart,created_at) VALUES(?,?,'SYSTEM',?,?,?,?,?,?,?,?,?) ON CONFLICT(registration_key) DO NOTHING"))
                 .bind::<IdentitySql,_>(assigned).bind::<Text,_>(proof.provider_id())
@@ -892,13 +893,14 @@ impl Store {
         }
         operation!(self, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            let directory_now = crate::directory::database_now!(connection, dialect);
             let q = dialect.query("SELECT p.* FROM computer_providers p JOIN provider_keys k ON k.provider_id=p.id JOIN provider_connections pc ON pc.provider_id=p.id JOIN control_instances ci ON ci.id=pc.control_id WHERE (p.owner_kind='SYSTEM' OR p.user_owner_id=?) AND (p.provider_kind='KUBERNETES' OR (p.owner_kind='SYSTEM' AND p.docker_daemon_id IS NOT NULL)) AND p.can_create=TRUE AND k.revoked_at IS NULL AND k.expires_at>? AND pc.expires_at>? AND ci.expires_at>? AND ci.draining=FALSE AND (pc.credential_hash=k.current_hash OR (pc.credential_hash=k.previous_hash AND k.previous_valid_until>?)) AND (? IS NULL OR p.id>?) ORDER BY p.id LIMIT ?");
             let rows = diesel::sql_query(q)
                 .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
-                .bind::<BigInt, _>(now)
-                .bind::<BigInt, _>(now)
-                .bind::<BigInt, _>(now)
-                .bind::<BigInt, _>(now)
+                .bind::<BigInt, _>(directory_now)
+                .bind::<BigInt, _>(directory_now)
+                .bind::<BigInt, _>(directory_now)
+                .bind::<BigInt, _>(directory_now)
                 .bind::<Nullable<IdentitySql>, _>(
                     after
                         .map(|id| EntityId::from_dto(EntityKind::Provider, id))
@@ -981,8 +983,10 @@ impl Store {
                 draft.authentication_id.as_bytes(),
             ],
         );
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_user owner_change, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            let directory_now = crate::directory::database_now!(connection, dialect);
+            owner_change = Some(user.id.clone());
             admit_agent_team!(connection, dialect, draft.team_id, &user.id);
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
             if let Some(receipt) = diesel::sql_query(dialect.query("SELECT team_id,payload_hash,assigned_agent_id FROM agent_creation_receipts WHERE owner_user_id=? AND request_id=?"))
@@ -1009,7 +1013,7 @@ impl Store {
                     false
                 };
                 return Ok(ServerAgentCreation {
-                    outcome: CreationOutcome::Present(Box::new(current.summary(now)?)),
+                    outcome: CreationOutcome::Present(Box::new(current.summary(directory_now)?)),
                     workspace_pending,
                 });
             }
@@ -1058,7 +1062,7 @@ impl Store {
                         return Err(StoreError::InvalidTransition);
                     }
                     let _eligible =
-                        available_provider!(connection, dialect, &provider.id, &user.id, now);
+                        available_provider!(connection, dialect, &provider.id, &user.id, directory_now);
                     let _ = provider
                         .substrate()
                         .map_err(|_| StoreError::InvalidTransition)?;
@@ -1107,7 +1111,7 @@ impl Store {
                 .get_result::<AgentComputerRow>(connection)
                 .await?;
             Ok(ServerAgentCreation {
-                outcome: CreationOutcome::Present(Box::new(row.summary(now)?)),
+                outcome: CreationOutcome::Present(Box::new(row.summary(directory_now)?)),
                 workspace_pending,
             })
         })
@@ -1180,7 +1184,7 @@ impl Store {
         now: i64,
     ) -> Result<AgentSummary, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
@@ -1225,6 +1229,7 @@ impl Store {
     ) -> Result<AgentSummary, StoreError> {
         operation!(self, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            let directory_now = crate::directory::database_now!(connection, dialect);
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
             diesel::sql_query(dialect.query(&query))
@@ -1234,7 +1239,7 @@ impl Store {
                 .await
                 .optional()?
                 .ok_or(StoreError::NotFound)?
-                .summary(now)
+                .summary(directory_now)
         })
     }
 
@@ -1271,6 +1276,7 @@ impl Store {
         let team = EntityId::from_dto(EntityKind::Team, team_id)?;
         operation!(self, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            let directory_now = crate::directory::database_now!(connection, dialect);
             admit_agent_team!(connection, dialect, team_id, &user.id);
             let query = format!(
                 "{} WHERE a.team_id=? AND a.handle=? AND a.owner_user_id=?",
@@ -1284,7 +1290,7 @@ impl Store {
                 .await
                 .optional()?
                 .ok_or(StoreError::NotFound)?
-                .summary(now)
+                .summary(directory_now)
         })
     }
 
@@ -1302,8 +1308,9 @@ impl Store {
         AgentPalette::parse(&profile.palette_key).map_err(|_| StoreError::InvalidInput)?;
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let image = EntityId::from_dto(EntityKind::ProfileImage, &profile.image_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            let directory_now = crate::directory::database_now!(connection, dialect);
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
             let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
@@ -1315,7 +1322,7 @@ impl Store {
                 .await
                 .optional()?
                 .ok_or(StoreError::NotFound)?
-                .summary(now)?;
+                .summary(directory_now)?;
             current.require_profile(expected)?;
             let image_row = diesel::sql_query(
                 dialect.query("SELECT * FROM profile_images WHERE id=? AND item_type='AGENT'"),
@@ -1334,7 +1341,7 @@ impl Store {
                 .bind::<IdentitySql, _>(owner)
                 .get_result::<AgentComputerRow>(connection)
                 .await?
-                .summary(now)
+                .summary(directory_now)
         })
     }
 
@@ -1359,8 +1366,9 @@ impl Store {
             "computer-preparation-retry",
             &[agent_id.as_bytes(), expected_request_id.as_bytes()],
         );
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            let directory_now = crate::directory::database_now!(connection, dialect);
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
             let initial = diesel::sql_query(dialect.query(&query))
@@ -1388,7 +1396,7 @@ impl Store {
                 if current.current_payload_hash != fingerprint {
                     return Err(StoreError::Conflict);
                 }
-                return current.summary(now);
+                return current.summary(directory_now);
             }
             if current.current_request_id != expected_request_id {
                 return Err(StoreError::Conflict);
@@ -1398,7 +1406,7 @@ impl Store {
                 || current.current_phase != "BLOCKED"
                 || current.prepare_admitted_at.is_some()
                 || current.current_execution_id.is_none()
-                || !current.management_active(now)
+                || !current.management_active(directory_now)
                 || (if current.current_initial_allocation == Some(true) {
                     current.can_create
                 } else {
@@ -1417,7 +1425,7 @@ impl Store {
                 .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
                 .get_result::<AgentComputerRow>(connection)
                 .await?
-                .summary(now)
+                .summary(directory_now)
         })
     }
     pub async fn request_lifecycle(
@@ -1459,7 +1467,7 @@ impl Store {
                 request.expected_request_id.as_bytes(),
             ],
         );
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let admitted: Result<AgentSummary, StoreError> = async {
             let (queued_actor, now) = if let Some(input) = queued_input {
                 #[derive(diesel::QueryableByName)]
@@ -1487,6 +1495,7 @@ impl Store {
                 _ => return Err(StoreError::Integrity),
             };
             let user = authenticate!(connection, dialect, actor, now);
+            let directory_now = crate::directory::database_now!(connection, dialect);
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
             let initial = diesel::sql_query(dialect.query(&query))
@@ -1518,7 +1527,7 @@ impl Store {
                 if current.current_payload_hash != fingerprint {
                     return Err(StoreError::Conflict);
                 }
-                return current.summary(now);
+                return current.summary(directory_now);
             }
             if current.current_request_id != request.expected_request_id {
                 return Err(StoreError::Conflict);
@@ -1553,6 +1562,7 @@ impl Store {
             } else {
                 now
             };
+            let directory_now = crate::directory::database_now!(connection, dialect);
             let action = LifecycleAction::from_str(&current.current_action)
                 .map_err(|_| StoreError::Integrity)?;
             let phase = LifecyclePhase::from_str(&current.current_phase)
@@ -1561,14 +1571,14 @@ impl Store {
                 // Target updates preserve the active Stop's receipt and native
                 // effect identity rather than enqueue another operation.
                 if current.desired_state == "RUNNING" {
-                    return current.summary(now);
+                    return current.summary(directory_now);
                 }
                 if matches!(phase, LifecyclePhase::Retiring | LifecyclePhase::Uncertain)
                     && current.current_execution_id.is_some()
                     && current.current_execution_id == current.expected_old_execution_id
                 {
                     if !provider.can_start
-                        || !current.management_active(now)
+                        || !current.management_active(directory_now)
                         || current.saved_environment != "VERIFIED"
                         || current.environment_source_connection_id.is_none()
                         || current.environment_source_connection_id
@@ -1588,15 +1598,15 @@ impl Store {
                         .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
                         .get_result::<AgentComputerRow>(connection)
                         .await?
-                        .summary(now);
+                        .summary(directory_now);
                 }
             }
             if request.action != LifecycleAction::Delete {
                 let context = ComputerActionContext {
                     desired: DesiredState::from_str(&current.desired_state)
                         .map_err(|_| StoreError::Integrity)?,
-                    power: current.current_power(now)?,
-                    management: if current.management_active(now) {
+                    power: current.current_power(directory_now)?,
+                    management: if current.management_active(directory_now) {
                         ConnectionStatus::Connected
                     } else {
                         ConnectionStatus::Disconnected
@@ -1664,7 +1674,7 @@ impl Store {
                 .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
                 .get_result::<AgentComputerRow>(connection)
                 .await?
-                .summary(now)
+                .summary(directory_now)
             }.await;
             match admitted {
                 Err(error @ (StoreError::Unauthenticated | StoreError::NotFound))
@@ -1692,8 +1702,9 @@ impl Store {
         if !valid_id(agent_id) || !valid_id(expected_deletion_request_id) {
             return Err(StoreError::InvalidInput);
         }
-        let removed = operation!(self, |connection, dialect| {
+        let removed = operation!(self, notify_user owner_change, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            owner_change = Some(user.id.clone());
             lock_owned_agent_team!(connection, dialect, agent_id, &user.id);
             let query = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
             let initial = diesel::sql_query(dialect.query(&query))
@@ -1778,6 +1789,7 @@ impl Store {
         }
         operation!(self, |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
+            let directory_now = crate::directory::database_now!(connection, dialect);
             admit_agent_team!(connection, dialect, team_id, &user.id);
             let query = format!(
                 "{} WHERE a.owner_user_id=? AND a.team_id=? AND (? IS NULL OR a.id>?)
@@ -1801,7 +1813,9 @@ impl Store {
                 .bind::<BigInt, _>(limit)
                 .load::<AgentComputerRow>(connection)
                 .await?;
-            rows.into_iter().map(|row| row.summary(now)).collect()
+            rows.into_iter()
+                .map(|row| row.summary(directory_now))
+                .collect()
         })
     }
 }

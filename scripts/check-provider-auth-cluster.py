@@ -307,6 +307,47 @@ def main() -> None:
                     },
                 },
             ]
+            if options.verify_split_settings:
+                redis_password = secrets.token_hex(32)
+                resources[1]["stringData"].update(
+                    {
+                        "redis-password": redis_password,
+                        "redis-url": f"redis://:{redis_password}@postgres.{namespace}.svc:6379/",
+                    }
+                )
+                ports = resources[2]["spec"]["ports"]
+                ports[0]["name"] = "postgres"
+                ports.append({"name": "changes", "port": 6379})
+                resources[3]["spec"]["template"]["spec"]["containers"].append(
+                    {
+                        "name": "changes",
+                        "image": "redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2",
+                        "args": [
+                            "redis-server",
+                            "--save",
+                            "",
+                            "--appendonly",
+                            "no",
+                            "--requirepass",
+                            "$(PASSWORD)",
+                        ],
+                        "env": [
+                            {
+                                "name": "PASSWORD",
+                                "valueFrom": {
+                                    "secretKeyRef": {
+                                        "name": "backend",
+                                        "key": "redis-password",
+                                    }
+                                },
+                            }
+                        ],
+                        "readinessProbe": {
+                            "tcpSocket": {"port": 6379},
+                            "periodSeconds": 2,
+                        },
+                    }
+                )
             run(
                 kubectl + ["apply", "-f", "-"],
                 stdin=json.dumps(
@@ -365,6 +406,7 @@ def main() -> None:
             if attachment_values:
                 if options.verify_split_settings:
                     values["backend"]["topology"] = "separate"
+                    values["backend"]["changeRedisSecret"] = "backend"
                     attachment_values["admission"] = False
                 values["chatAttachments"] = attachment_values
             path = private / "values.json"

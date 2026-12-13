@@ -31,6 +31,18 @@ private final class AgentDetailsModel {
     }
   }
 
+  func observe() async {
+    for await _ in active.changes.updates(.agent(observed.agent.id)) {
+      do {
+        let updated = try await active.agent(id: observed.agent.id)
+        try Task.checkCancellation()
+        if !busy { observed = updated }
+      } catch {
+        if !Task.isCancelled { self.error = ClientModel.message(error) }
+      }
+    }
+  }
+
   func save() async -> Bool {
     guard !busy else { return false }
     busy = true
@@ -186,6 +198,7 @@ struct AgentDetailsView: View {
         .chapchooSheet()
       }
       .task { await details.load() }
+      .task { await details.observe() }
     }
   }
 

@@ -8,6 +8,8 @@ terminationGracePeriodSeconds: 30
 backend:
   enabled: true
   topology: combined
+  # Required for separate groups or multiple replicas. Key: redis-url.
+  changeRedisSecret: ""
   replicas: 1
   groupReplicas: {client: 1, admin: 1, control: 1}
   # For IPv6 clusters set http://[$(POD_IP)]:50053 explicitly.

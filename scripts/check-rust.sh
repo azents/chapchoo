@@ -31,7 +31,7 @@ cargo metadata --locked --format-version 1 --no-deps | python3 -c '
 import json, sys
 packages = {p["name"]: p for p in json.load(sys.stdin)["packages"]}
 allowed = {
-    "chapchoo-changes": set(),
+    "chapchoo-changes": {"redis", "serde", "serde_json", "getrandom", "tokio"},
     "chapchoo-relay": {
         "chapchoo-protocol", "tokio", "tokio-stream", "tonic", "rustls",
         "zeroize", "ring",
@@ -43,6 +43,7 @@ allowed = {
         "hmac", "sha2", "subtle", "thiserror", "zeroize",
     },
     "chapchoo-persistence": {
+        "chapchoo-changes",
         "chapchoo-crypto", "chapchoo-domain", "diesel", "diesel-async",
         "diesel_migrations", "libsqlite3-sys", "thiserror", "zeroize", "tokio",
         "base64", "tempfile", "serde", "serde_json", "uuid", "getrandom", "any_ascii", "url", "rustix",
@@ -52,6 +53,7 @@ allowed = {
         "protoc-bin-vendored",
     },
     "chapchoo-service": {
+        "chapchoo-changes",
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "tokio",
         "chapchoo-attachment-raster",
         "zeroize", "url", "base64", "tempfile", "parking_lot", "sha2", "aws-sdk-s3",
@@ -60,6 +62,7 @@ allowed = {
         "rcgen", "tokio-rustls",
     },
     "chapchoo-rpc": {
+        "chapchoo-changes", "futures-util",
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-protocol", "chapchoo-service",
         "prost-types", "prost", "tonic", "tracing", "zeroize", "chapchoo-persistence",
         "base64", "tempfile", "tokio", "tokio-stream", "tokio-util", "tower", "hyper-util", "url", "serde", "serde_json", "sha2", "thiserror",
@@ -85,6 +88,7 @@ allowed = {
         "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff", "chapchoo-attachment-raster",
     },
     "chapchoo": {
+        "chapchoo-changes",
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "chapchoo-service",
         "chapchoo-rpc", "chapchoo-mail", "chapchoo-openai-auth", "chapchoo-kubernetes", "chapchoo-docker", "chapchoo-harness", "clap", "tokio", "tokio-stream", "tokio-util",
         "tonic", "tonic-health", "tracing", "tracing-subscriber", "thiserror", "zeroize",
@@ -94,7 +98,7 @@ allowed = {
     },
 }
 dev_only = {
-    "chapchoo-changes": {"redis", "tempfile"},
+    "chapchoo-changes": {"tempfile"},
     "chapchoo-relay": {"rcgen", "tower", "hyper-util", "sha2", "tokio-rustls", "base64"},
     # The held-response fixture starts real TLS; Store never owns runtime I/O.
     "chapchoo-persistence": {"rcgen", "rustls", "tokio-rustls"},

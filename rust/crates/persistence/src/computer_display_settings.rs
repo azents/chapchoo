@@ -170,7 +170,7 @@ impl Store {
         edit: StartDelayEdit,
         now: i64,
     ) -> Result<ComputerDisplaySettingsView, StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Catalog, |connection, dialect| {
             if !authenticate!(connection, dialect, actor, now).is_admin {
                 return Err(StoreError::Forbidden);
             }

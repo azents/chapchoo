@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // A wildcard enum attribute also reaches oneof payloads. Those carry keys
     // and trusted authority and must use the field-free policy instead.
     for name in [
+        "chapchoo.accounts.ChangeScope",
         "chapchoo.accounts.TeamKind",
         "chapchoo.accounts.TeamRole",
         "chapchoo.accounts.MembershipRole",

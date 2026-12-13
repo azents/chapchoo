@@ -663,7 +663,7 @@ impl Store {
                 return Err(StoreError::InvalidInput);
             }
         }
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Connector(session_id), |connection, dialect| {
             let session = lock_session!(connection, dialect, session_id, None);
             session.operational(key, database_now!(connection, dialect))?;
             let route = diesel::sql_query(session.route_scope().route_query(dialect))
@@ -762,7 +762,7 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         validate_owner(owner)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Connector(session_id), |connection, dialect| {
             let session = lock_session!(connection, dialect, session_id, None);
             session.operational(key, database_now!(connection, dialect))?;
             let row = diesel::sql_query(session.route_scope().route_query(dialect))
@@ -1007,7 +1007,7 @@ impl Store {
             .expected_execution_id
             .map(|id| EntityId::from_dto(EntityKind::Execution, id))
             .transpose()?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(request.agent_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
             let scope = crate::conversations::authority::owned_agent_user!(
@@ -1135,7 +1135,7 @@ impl Store {
                 .as_deref()
                 .ok_or(StoreError::InvalidInput)?,
         )?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let user = authenticate!(connection, dialect, actor, now);
             let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
             let scope = crate::conversations::authority::owned_agent_user!(
@@ -1541,7 +1541,7 @@ impl Store {
         }
         let fingerprint =
             payload_fingerprint("connector-session-revocation", &[session_id.as_bytes()]);
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Connector(session_id), |connection, dialect| {
             let now = if let SessionAuthority::Connection(source) = authority {
                 current_source!(connection, dialect, source).1
             } else {

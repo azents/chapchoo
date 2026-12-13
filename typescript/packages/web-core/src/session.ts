@@ -67,7 +67,7 @@ export class RequestSession {
   }
 
   async authenticated<Output>(
-    operation: (token: string) => Promise<Output>,
+    operation: (token: string, user: User) => Promise<Output>,
   ): Promise<Output> {
     this.#renewal ??= this.#renew();
     const authenticated = await this.#renewal;
@@ -75,7 +75,7 @@ export class RequestSession {
       throw invalidSession();
     }
     try {
-      return await operation(authenticated.token);
+      return await operation(authenticated.token, authenticated.user);
     } catch (error) {
       const failure = rpcFailure(error);
       if (failure.reason === "DOMAIN_REASON_INVALID_SESSION") {

@@ -25,6 +25,10 @@ pnpm --filter @chapchoo/testenv typecheck
 Node without Playwright or a TypeScript loader. Support tests also import every
 built public export in Node without starting infrastructure.
 
+Executable assemblies require `redis-server` (Redis 7 or later) on the fixture
+runner PATH. The split Admin and Client/Control processes share a fresh
+loopback broker with persistence disabled, owned by the assembly.
+
 The executable E2E app in `typescript/apps/e2e` supplies its Playwright worker
 wrapper and browser scenarios. `Assembly.create()` prepares only owned local
 resources; `close()` reaps tracked process groups, stops its private PostgreSQL

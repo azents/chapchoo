@@ -765,7 +765,7 @@ impl Store {
             }
             ConversationPreparationOutcome::SessionReady(_) => None,
         };
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
             // This takes the same verified team lock as integration mutation.
             let row = super::records::source_conversation!(connection, dialect, source, id);
             let route = connector!(connection, dialect, source);

@@ -36,6 +36,7 @@ interface ClientContext {
   active: ActiveConnection | null;
   savingWorkspace: boolean;
   select: (key: AccountKey | null) => void;
+  refreshWorkspaces: () => void;
   retryWorkspaceRead: () => void;
   requireSignIn: (key: AccountKey) => void;
   chooseWorkspace: (key: AccountKey, workspaceId: string) => Promise<void>;
@@ -84,7 +85,7 @@ export function useClientContext(
   const [read, setRead] = useState<WorkspaceRead | null>(null);
   const [reload, setReload] = useState(0);
   const [savingWorkspace, setSavingWorkspace] = useState(false);
-  const generations = useRef({ read: 0, list: 0 });
+  const generations = useRef({ read: 0, list: 0, selection: 0 });
   const selectedKey = useRef<AccountKey | null>(null);
 
   const refreshConnections = useCallback(async (): Promise<void> => {
@@ -107,6 +108,7 @@ export function useClientContext(
     void refreshConnections();
     return (): void => {
       ++lifetime.list;
+      ++lifetime.selection;
     };
   }, [refreshConnections]);
 
@@ -184,6 +186,7 @@ export function useClientContext(
       return;
     selectedKey.current = key;
     ++generations.current.read;
+    ++generations.current.selection;
     setSavingWorkspace(false);
     const cached = key && workspaceCache.current.get(accountIdentity(key));
     setRead(
@@ -201,6 +204,7 @@ export function useClientContext(
       if (!selectedKey.current || !sameAccount(key, selectedKey.current))
         return;
       ++generations.current.read;
+      ++generations.current.selection;
       setSavingWorkspace(false);
       setRead({
         key,
@@ -217,8 +221,13 @@ export function useClientContext(
     [invalidate],
   );
 
+  const refreshWorkspaces = useCallback(
+    () => setReload((count) => count + 1),
+    [],
+  );
   function retryWorkspaceRead(): void {
     ++generations.current.read;
+    ++generations.current.selection;
     setSavingWorkspace(false);
     setRead(null);
     setReload((count) => count + 1);
@@ -228,13 +237,14 @@ export function useClientContext(
     key: AccountKey,
     workspaceId: string,
   ): Promise<void> {
-    const generation = generations.current.read;
+    const generation = ++generations.current.selection;
     setSavingWorkspace(true);
     try {
       await clientConnections.selectWorkspace(key, workspaceId);
-      if (generation === generations.current.read) await refreshConnections();
+      if (generation === generations.current.selection)
+        await refreshConnections();
     } catch (error) {
-      if (generation === generations.current.read) {
+      if (generation === generations.current.selection) {
         setRead({
           key,
           state: {
@@ -245,7 +255,8 @@ export function useClientContext(
         });
       }
     } finally {
-      if (generation === generations.current.read) setSavingWorkspace(false);
+      if (generation === generations.current.selection)
+        setSavingWorkspace(false);
     }
   }
 
@@ -336,6 +347,7 @@ export function useClientContext(
     active,
     savingWorkspace,
     select,
+    refreshWorkspaces,
     retryWorkspaceRead,
     requireSignIn,
     chooseWorkspace,

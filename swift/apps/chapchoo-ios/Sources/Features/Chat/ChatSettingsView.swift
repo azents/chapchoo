@@ -38,26 +38,56 @@ private final class ExecutionSettingsModel {
       settings.model.options.permissionModes.contains)
   }
 
-  func load() async {
+  private func effectivePermission(_ settings: AgentExecutionSettings)
+    -> Chapchoo_Conversations_PermissionMode
+  {
+    let model = settings.model
+    return defaultPermission(
+      saved: model.savedTuning.hasPermissionMode ? model.savedTuning.permissionMode : nil,
+      options: model.options.permissionModes) ?? .approveForMe
+  }
+
+  @ObservationIgnored private var revision = 0
+  @ObservationIgnored private var pending = false
+
+  func observe() async {
+    for await _ in active.changes.updates(.agent(snapshot.record.agent.id)) {
+      if busy {
+        pending = true
+      } else {
+        await load(preservingDraft: true)
+      }
+    }
+  }
+
+  func load(preservingDraft: Bool = false) async {
+    revision += 1
+    let request = revision
     error = nil
     do {
       let result = try await active.executionSettings(snapshot)
+      guard request == revision else { return }
       try Task.checkCancellation()
+      let keepDraft =
+        preservingDraft && settings != nil
+        && (modelID != settings?.model.current.id || effort != settings?.model.savedTuning.effort
+          || speed != settings?.model.savedTuning.speed
+          || path != settings?.supply.supply.existingCodexPath
+          || managed != settings?.supply.supply.existingCodexPath.isEmpty
+          || permission != settings.map(effectivePermission))
       settings = result
+      if keepDraft { return }
       let model = result.model
       modelID = model.hasCurrent ? model.current.id : ""
       effort = model.savedTuning.effort
       speed = model.savedTuning.speed
-      permission =
-        defaultPermission(
-          saved: model.savedTuning.hasPermissionMode ? model.savedTuning.permissionMode : nil,
-          options: result.model.options.permissionModes) ?? .approveForMe
+      permission = effectivePermission(result)
       managed = result.supply.supply.existingCodexPath.isEmpty
       path = result.supply.supply.existingCodexPath
     } catch is CancellationError {
       return
     } catch {
-      self.error = ClientModel.message(error)
+      if request == revision { self.error = ClientModel.message(error) }
     }
   }
 
@@ -71,7 +101,7 @@ private final class ExecutionSettingsModel {
 
   func canSavePermission(_ settings: AgentExecutionSettings) -> Bool {
     !busy && settings.model.hasTarget && availablePermissions(settings).contains(permission)
-      && permission != settings.model.savedTuning.permissionMode
+      && permission != effectivePermission(settings)
   }
 
   func saveModel(_ settings: AgentExecutionSettings) async {
@@ -87,10 +117,18 @@ private final class ExecutionSettingsModel {
     await save(.permission(permission), settings: settings)
   }
 
+  private func finishSave() async {
+    busy = false
+    if pending && !Task.isCancelled {
+      pending = false
+      await load(preservingDraft: true)
+    }
+  }
+
   private func save(_ edit: ExecutionModelEdit, settings: AgentExecutionSettings) async {
     busy = true
     error = nil
-    defer { busy = false }
+    revision += 1
     do {
       let model = try await active.saveExecutionModel(
         agent: snapshot.record.agent, model: settings.model, edit: edit)
@@ -101,11 +139,12 @@ private final class ExecutionSettingsModel {
     } catch {
       if !Task.isCancelled { self.error = ClientModel.message(error) }
     }
+    await finishSave()
   }
 
   func saveSupply(_ settings: AgentExecutionSettings) async {
     busy = true
-    defer { busy = false }
+    revision += 1
     do {
       var supply = Chapchoo_Conversations_HarnessSupply()
       supply.choice = managed ? .managed(.init()) : .existingCodexPath(path)
@@ -115,6 +154,7 @@ private final class ExecutionSettingsModel {
     } catch {
       if !Task.isCancelled { self.error = ClientModel.message(error) }
     }
+    await finishSave()
   }
 }
 
@@ -175,7 +215,7 @@ struct ChatSettingsView: View {
       .navigationTitle(page.title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
-      .task { await editor.load() }
+      .task { await editor.observe() }
     }
   }
 

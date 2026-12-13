@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import superjson from "superjson";
+import { installChatChanges, notifyChatChange } from "./chatChangeFixture";
 import { containerInput, containerUser } from "./chatContainerFixture";
 import type {
   ChatProgress,
@@ -78,6 +79,7 @@ test("current execution controls thinking across idle, attention, read failure a
       json: { result: { data: superjson.serialize(value) } },
     });
   });
+  await installChatChanges(page);
   await page.goto(
     "/iframe.html?id=chat-container-transport--enqueue-failure&viewMode=story",
   );
@@ -90,13 +92,16 @@ test("current execution controls thinking across idle, attention, read failure a
   await expect(thinking).toHaveCount(0);
   foreground = "working";
   progress = { kind: "computer" };
+  await notifyChatChange(page);
   await expect(thinking).toBeVisible();
   await expect(usingComputer).toBeVisible();
   await expect(page.locator("[data-message-id]")).toHaveCount(0);
   for (const next of ["requiresAction", "idle"] as const) {
     foreground = next;
+    await notifyChatChange(page);
     await expect(thinking).toHaveCount(0);
     foreground = "working";
+    await notifyChatChange(page);
     await expect(thinking).toBeVisible();
   }
   requests = [
@@ -118,6 +123,7 @@ test("current execution controls thinking across idle, attention, read failure a
       },
     },
   ];
+  await notifyChatChange(page);
   await expect(
     page.getByRole("region", { name: "Approve this work" }),
   ).toBeVisible();
@@ -127,20 +133,25 @@ test("current execution controls thinking across idle, attention, read failure a
     page.getByRole("button", { name: /Waiting for your answer/ }),
   ).toBeVisible();
   requests = [];
+  await notifyChatChange(page);
   await expect(thinking).toBeVisible();
   await expect(usingComputer).toBeVisible();
   waitingForInput = true;
+  await notifyChatChange(page);
   await expect(usingComputer).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /Waiting for your answer/ }),
   ).toBeVisible();
   waitingForInput = false;
   progress = { kind: "thinking" };
+  await notifyChatChange(page);
   await expect(page.getByRole("button", { name: /Thinking/ })).toBeVisible();
   failed = true;
+  await notifyChatChange(page);
   await expect(thinking).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Thinking/ })).toHaveCount(0);
   failed = false;
+  await notifyChatChange(page);
   await expect(thinking).toBeVisible();
   expect(unexpected).toEqual([]);
 });

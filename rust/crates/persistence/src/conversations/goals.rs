@@ -231,7 +231,7 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Conversation(conversation_id), |connection, dialect| {
             let row = source_conversation!(connection, dialect, source, id);
             current(&row, row.agent_id, target)?;
             let prior = diesel::sql_query(dialect.query(

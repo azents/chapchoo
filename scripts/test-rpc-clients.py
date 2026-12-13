@@ -99,6 +99,7 @@ def run_fixture(binary: Path, database: dict[str, str]) -> None:
             "serve",
             "--groups",
             "client,admin",
+            "--single-backend",
             "--listen",
             f"127.0.0.1:{general}",
         ],

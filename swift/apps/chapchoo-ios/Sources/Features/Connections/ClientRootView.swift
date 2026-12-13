@@ -25,7 +25,10 @@ struct ClientRootView: View {
         ClientWorkspaceView(model: model, active: active, drawer: $drawer) { action in
           changeConnection(action, from: active)
         }
-        .id(WorkspaceIdentity(scope: active.scope, workspaceID: active.workspace.id))
+        .id(
+          WorkspaceIdentity(
+            scope: active.scope, workspaceID: active.workspace.id,
+            owner: ObjectIdentifier(active.changes)))
       case .launching, .addServer, .serverList, .loading, .signIn, .unavailable, .changed:
         NavigationStack {
           switch model.screen {
@@ -165,6 +168,7 @@ struct ClientRootView: View {
 private struct WorkspaceIdentity: Hashable {
   let scope: SessionScope
   let workspaceID: String
+  let owner: ObjectIdentifier
 }
 
 private struct ClientAuthPanel<Content: View>: View {
@@ -483,6 +487,7 @@ private struct ServerEditor: View {
 }
 
 private struct ClientWorkspaceView: View {
+  @Environment(\.scenePhase) private var scenePhase
   let model: ClientModel
   let active: ActiveClient
   @Binding var drawer: WorkspaceDrawerPage?
@@ -558,7 +563,13 @@ private struct ClientWorkspaceView: View {
         model.rememberChat(selected?.id, in: active)
       }
     }
-    .task { await load() }
+    .task(id: scenePhase) {
+      if scenePhase == .active { await active.changes.watch(active, session: model) }
+    }
+    .task { await model.refreshMembership(active) }
+    .task {
+      for await _ in active.changes.updates(.navigation) { await load() }
+    }
     .task {
       if let restoring { await restore(restoring) }
     }
@@ -794,6 +805,10 @@ private struct ClientWorkspaceView: View {
 
   private func load(selecting selectedID: String? = nil) async {
     guard let results = await agentList.refresh() else { return }
+    if let selected, !results.contains(where: { $0.id == selected.id }) {
+      model.reads.clear(AgentReadScope(active, agentID: selected.id))
+      closeChat()
+    }
     if let id = selectedID ?? selected?.id, let agent = results.first(where: { $0.id == id }) {
       selected = agent
       if selectedID != nil {

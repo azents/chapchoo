@@ -202,3 +202,7 @@ mod tests {
         Ok(())
     }
 }
+
+mod hub;
+mod redis;
+pub use hub::{Change, Hub, Subscription};

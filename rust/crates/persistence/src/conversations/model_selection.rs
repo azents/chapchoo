@@ -523,7 +523,7 @@ impl Store {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let (conversation, launch) = draft.target.ids()?;
         let actor = actor.into();
-        operation!(self, |connection, dialect| {
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
             let context = super::authority::product_owned_agent!(
                 self, connection, dialect, actor, agent, now
             );
@@ -681,7 +681,7 @@ impl Store {
             .as_ref()
             .map(|value| value.as_slice());
         let (conversation, launch) = observation.target.ids()?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after events, |connection, dialect| {
             let _ = super::records::source_conversation!(connection, dialect, source, conversation);
             let ctx = connector!(connection, dialect, source);
             let binding = applied_binding!(
@@ -713,6 +713,14 @@ impl Store {
                 if old.observation_order >= observation.order {
                     return Ok(());
                 }
+            }
+            if !old.as_ref().is_some_and(|row| {
+                row.matches(&observation.target, launch)
+                    && row.observed_current_id.as_deref() == current_id
+                    && row.observed_current_label.as_deref() == current_label
+                    && row.advertised_options == choices
+            }) {
+                events.push(chapchoo_changes::Change::Conversation(observation.target.conversation_id.clone()));
             }
             let prior = old.filter(|row| {
                 row.source_snapshot == observation.target.snapshot.as_str()

@@ -87,6 +87,15 @@ async fn prepare_readiness_common_auth_recovery_and_owned_shutdown() -> Result<(
     assert!(!failed.status.success());
     let prepared = command(&path).arg("prepare").output().await?;
     assert!(prepared.status.success());
+    let partial = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        command(&path)
+            .args(["serve", "--groups", "client"])
+            .output(),
+    )
+    .await??;
+    assert!(!partial.status.success());
+    assert!(String::from_utf8_lossy(&partial.stdout).contains("MissingChangeTransport"));
     let wrong_key = command(&path)
         .env("CHAPCHOO_SECRET_KEY", URL_SAFE.encode([2; 32]))
         .args(["serve", "--groups", "admin"])
