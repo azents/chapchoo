@@ -808,10 +808,17 @@ for (const width of [390, 1280]) {
   });
 }
 
-for (const outcome of ["connection", "rejected", "accepted"] as const) {
+for (const outcome of [
+  "first connection",
+  "connection",
+  "rejected",
+  "accepted",
+] as const) {
   test(`actual Chat container shows the outgoing bubble while enqueue is ${outcome}`, async ({
     page,
   }) => {
+    const first = outcome === "first connection";
+    const interrupted = first || outcome === "connection";
     const sends: unknown[] = [];
     const admitted = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -823,7 +830,7 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
         sends.push(route.request().postDataJSON());
         admitted.resolve();
         await release.promise;
-        if (outcome === "connection") {
+        if (interrupted) {
           await route.abort("failed");
         } else if (outcome === "rejected") {
           await route.fulfill({
@@ -853,8 +860,9 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
       switch (method) {
         case "conversations.inputAcceptance": {
           const query = route.request().postDataJSON() as {
-            json: { requestId: string };
+            json: { requestId: string; conversationId: string };
           };
+          expect(query.json.conversationId).toBe("conversation");
           expect(sends[0]).toMatchObject({
             json: { requestId: query.json.requestId },
           });
@@ -878,13 +886,18 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
           break;
         case "conversations.region":
         case "conversations.activity":
-          value = containerInput.initialConversation;
+          value =
+            first && !sends.length
+              ? firstAttachmentContainerInput.initialConversation
+              : containerInput.initialConversation;
           break;
         case "conversations.model":
           value = {};
           break;
         case "conversations.messages":
-          value = containerInput.initialMessages;
+          value = first
+            ? firstAttachmentContainerInput.initialMessages
+            : containerInput.initialMessages;
           break;
         default:
           unexpected.push(method ?? route.request().url());
@@ -897,7 +910,7 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
       });
     });
     await page.goto(
-      "/iframe.html?id=chat-container-transport--enqueue-failure&viewMode=story",
+      `/iframe.html?id=chat-container-transport--${first ? "first-attachments" : "enqueue-failure"}&viewMode=story`,
     );
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await expect(input).toBeEnabled();
@@ -928,9 +941,15 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
     await expect(bubble).toContainText(draft);
     await expect(bubble).toHaveCSS("opacity", "0.6");
     await input.press("Enter");
+    if (first) {
+      const request = superjson.deserialize<{ conversationId?: string }>(
+        sends[0] as ReturnType<typeof superjson.serialize>,
+      );
+      expect(request.conversationId).toBeUndefined();
+    }
     release.resolve();
     if (outcome !== "accepted") {
-      if (outcome === "connection") {
+      if (interrupted) {
         await expect(
           page
             .locator("[data-activity-indicator]")

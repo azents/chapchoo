@@ -130,7 +130,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
   } | null>(null);
   const [unsettled, setUnsettled] = useState<{
     agentId: string;
-    conversationId: string;
+    conversationId?: string;
     requestId: string;
     text: string;
     files: File[];
@@ -183,23 +183,32 @@ export function useChatContainer(props: ChatInput): ChatProps {
     region,
     messageReader.region,
   );
+  // The first text Send can create a conversation before its response is lost.
+  // Discover the ID from the normal read path, then query the original request.
+  const acceptanceConversation =
+    unsettled?.conversationId ??
+    region.header.conversationId ??
+    messageReader.region.conversationId;
+  const canCheckAcceptance =
+    unsettled != null && Boolean(acceptanceConversation);
   const exactInput = trpc.conversations.inputAcceptance.useQuery(
     {
       agentId: unsettled?.agentId ?? agent.id,
-      conversationId: unsettled?.conversationId ?? "unselected",
+      conversationId: acceptanceConversation ?? "unselected",
       requestId: unsettled?.requestId ?? "unselected",
     },
     {
-      enabled: unsettled != null,
-      refetchInterval: unsettled ? 1500 : false,
+      enabled: canCheckAcceptance,
+      refetchInterval: canCheckAcceptance ? 1500 : false,
       retry: false,
     },
   );
   useEffect(() => {
-    if (!unsettled) {
+    if (!unsettled || !acceptanceConversation) {
       return;
     }
-    const { requestId, conversationId } = unsettled;
+    const { requestId } = unsettled;
+    const conversationId = acceptanceConversation;
     const accepted =
       (exactInput.data?.requestId === requestId &&
         exactInput.data.conversationId === conversationId) ||
@@ -223,7 +232,13 @@ export function useChatContainer(props: ChatInput): ChatProps {
     );
     setInputError(void 0);
     setUnsettled(null);
-  }, [unsettled, exactInput.data, region.inputs, messageReader.region]);
+  }, [
+    unsettled,
+    acceptanceConversation,
+    exactInput.data,
+    region.inputs,
+    messageReader.region,
+  ]);
   const stopTarget = JSON.stringify([
     region.header.conversationId,
     region.header.native?.snapshotId,
@@ -499,10 +514,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
         setFileError({ key: fileDraft.key, error: limit });
         return;
       }
-      if (target.conversationId && outcome !== "rejected") {
+      if (outcome !== "rejected") {
         setUnsettled({
           ...target,
-          conversationId: target.conversationId,
           files,
           fileKey: fileDraft.key,
         });
