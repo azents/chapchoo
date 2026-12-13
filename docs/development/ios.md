@@ -38,8 +38,11 @@ Release app in an isolated iPhone simulator through XCTest and captures a
 screenshot. `build` packages both Release destinations. `ci` runs the same
 quality, test, and packaging commands used by the GitHub iOS workflow.
 GitHub runs simulator verification and release packaging in parallel and
-requires both jobs to succeed. The simulator uses a Release build of Chapchoo
-with an unoptimized XCTest runner.
+requires both to succeed. The simulator uses a Release build of Chapchoo
+with an unoptimized XCTest runner. To isolate simulator execution from the
+cold compile, CI runs `build-tests` and `run-tests <path-to-tests.zip>` on
+separate hosts with the same pinned Xcode. The archive contains the test
+plan and signed products. Both suites run once on a fresh simulator.
 The compiler runs in Swift 6 mode with strict concurrency and warnings as
 errors. Linux development can use the hosted macOS job for SwiftUI verification.
 

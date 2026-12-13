@@ -95,7 +95,9 @@ Receipt-scoped originals open with native image zoom or system preview.
 
 The iOS workflow runs Swift format and lint checks, launches the Release app
 through XCTest on an isolated simulator, and packages a simulator app and an
-unsigned device archive. An artifact manifest records the checked-out commit,
+unsigned device archive. The [workflow](../../../../.github/workflows/ios.yaml)
+transfers the compiled test plan and products to a fresh runner for both
+the unit and UI suites. An artifact manifest records the checked-out commit,
 working-tree status, Xcode build, signing disposition, and ZIP hashes. The
 result bundle records the simulator launch and connected Chat checks. The
 archive establishes that the selected sources build for a device. Device installation

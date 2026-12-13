@@ -132,7 +132,21 @@ create_run_directory() {
   printf 'iOS build and diagnostic directory: %s\n' "$RUN_DIR"
 }
 
+build_tests() {
+  xcodebuild build-for-testing -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
+    -configuration Release -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath "$RUN_DIR/DerivedData" ARCHS=arm64 \
+    ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+    2>&1 | tee "$RUN_DIR/test-build.log"
+}
+
 test_app() (
+  plans=("$1"/Chapchoo_*.xctestrun)
+  if [[ ${#plans[@]} != 1 || ! -f "${plans[0]}" ]]; then
+    printf 'Expected one Chapchoo test plan in %s\n' "$1" >&2
+    exit 1
+  fi
   xcrun simctl list runtimes --json > "$RUN_DIR/simulator-runtimes.json"
   python3 - "$RUN_DIR/simulator-runtimes.json" "$IOS_RUNTIME" <<'PY'
 import json
@@ -148,13 +162,9 @@ PY
   trap 'xcrun simctl shutdown "$simulator" >/dev/null 2>&1 || true
         xcrun simctl delete "$simulator" >/dev/null 2>&1 || true' EXIT
 
-  # XCTest owns startup and waits for an observable view on this test-owned device.
-  xcodebuild test -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
-    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
-    -configuration Release -parallel-testing-enabled NO \
-    -destination "platform=iOS Simulator,id=$simulator" \
-    -derivedDataPath "$RUN_DIR/DerivedData" -resultBundlePath "$RUN_DIR/UITests.xcresult" \
-    ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+  xcodebuild test-without-building -xctestrun "${plans[0]}" \
+    -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
+    -resultBundlePath "$RUN_DIR/UITests.xcresult" \
     2>&1 | tee "$RUN_DIR/test.log"
 
   xcrun xcresulttool export attachments --path "$RUN_DIR/UITests.xcresult" \
@@ -239,7 +249,7 @@ PY
 command="${1:-help}"
 case "$command" in
   help|-h|--help)
-    printf 'Usage: bash swift/scripts/ios.sh {bootstrap|generate|format|lint|quality|test|build|ci}\n'
+    printf 'Usage: bash swift/scripts/ios.sh {bootstrap|generate|format|lint|quality|build-tests|run-tests|test|build|ci}\n'
     exit 0
     ;;
   hook)
@@ -249,7 +259,7 @@ case "$command" in
     fi
     command=quality
     ;;
-  bootstrap|generate|format|lint|quality|test|build|ci) ;;
+  bootstrap|generate|format|lint|quality|build-tests|run-tests|test|build|ci) ;;
   *) printf 'Unknown iOS command: %s\n' "$command" >&2; exit 2 ;;
 esac
 use_xcode
@@ -260,7 +270,19 @@ case "$command" in
   format) format format --in-place ;;
   lint) bootstrap; lint ;;
   quality) bootstrap; quality ;;
-  test) bootstrap; generate; create_run_directory; test_app ;;
+  build-tests)
+    bootstrap
+    generate
+    create_run_directory
+    build_tests
+    ditto -c -k --keepParent "$RUN_DIR/DerivedData/Build/Products" "$RUN_DIR/tests.zip"
+    ;;
+  run-tests)
+    create_run_directory
+    ditto -x -k "${2:?Provide the tests.zip produced by build-tests}" "$RUN_DIR"
+    test_app "$RUN_DIR/Products"
+    ;;
+  test) bootstrap; generate; create_run_directory; build_tests; test_app "$RUN_DIR/DerivedData/Build/Products" ;;
   build) bootstrap; generate; create_run_directory; build_release ;;
-  ci) bootstrap; quality; generate; create_run_directory; test_app; build_release ;;
+  ci) bootstrap; quality; generate; create_run_directory; build_tests; test_app "$RUN_DIR/DerivedData/Build/Products"; build_release ;;
 esac
