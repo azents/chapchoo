@@ -80,9 +80,7 @@ struct PairMacView: View {
             Button("Try Again") { flow.reset() }
               .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           case .connecting, .verifying:
-            ProgressView("Connecting to your Mac…")
-              .multilineTextAlignment(.center)
-              .frame(maxWidth: .infinity)
+            ChapchooLoading("Connecting to your Mac…")
           case .comparing(let comparison):
             Text(comparison.name).font(.title2.bold())
             Text("Check that these digits match on your Mac, then choose Allow there.")
@@ -93,7 +91,7 @@ struct PairMacView: View {
               "This iPhone can access all current and future Agents on this Mac, including history, attachments, sending messages and making work decisions."
             )
             .foregroundStyle(ChapchooTheme.quiet)
-            ProgressView("Waiting for your Mac…")
+            ChapchooLoading("Waiting for your Mac…")
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -162,7 +160,7 @@ private struct PairingEntry: View {
           if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
         }.buttonStyle(ChapchooActionStyle())
       } else if permission == .notDetermined {
-        ProgressView("Requesting camera access…")
+        ChapchooLoading("Requesting camera access…")
       } else if !cameraFailed && DataScannerViewController.isAvailable {
         MacCodeScanner { value in
           guard scanning else { return }

@@ -65,25 +65,63 @@ actor VerifiedConnection {
     case closed
   }
 
-  private let transport: ServerTransport
-  private let rpc: RPC
-  private let task: Task<Void, any Error>
-  private var state = State.verifying
+  private final class Channel: Sendable {
+    let transport: ServerTransport
+    let rpc: RPC
+    let pipe: RelayPipe?
+    let task: Task<Void, any Error>
 
-  private let pipe: RelayPipe?
+    init(transport: ServerTransport, rpc supplied: RPC?, pipe: RelayPipe?) {
+      self.pipe = pipe
+      self.transport = transport
+      let rpc = supplied ?? RPC(transport: transport)
+      self.rpc = rpc
+      task = Task { try await rpc.runConnections() }
+    }
+
+    func close() {
+      pipe?.close()
+      task.cancel()
+    }
+
+    deinit { close() }
+  }
+
+  private var channel: Channel
+  private var rpc: RPC { channel.rpc }
+  private var transport: ServerTransport { channel.transport }
+  private var state = State.verifying
   private var localWorkspace: ClientWorkspace?
 
   init(transport: ServerTransport, rpc supplied: RPC? = nil, pipe: RelayPipe? = nil) {
-    self.pipe = pipe
-    self.transport = transport
-    let rpc = supplied ?? RPC(transport: transport)
-    self.rpc = rpc
-    task = Task { try await rpc.runConnections() }
+    channel = Channel(transport: transport, rpc: supplied, pipe: pipe)
   }
 
-  deinit {
-    task.cancel()
-    pipe?.close()
+  // Keep the workspace and presented sheets alive across carrier replacement.
+  // Only a separately authenticated channel for this exact installation may move.
+  func restoreMac(from replacement: VerifiedConnection) async throws {
+    guard case .admitted(let destination) = state, destination.mac != nil,
+      let workspace = localWorkspace, !transport.isOpen
+    else { throw ClientFailure.unavailable }
+    let next = try await replacement.takeChannel(for: destination, workspace: workspace)
+    try Task.checkCancellation()
+    guard case .admitted(destination) = state, !transport.isOpen, next.transport.isOpen else {
+      throw ClientFailure.unavailable
+    }
+    channel.close()
+    channel = next
+  }
+
+  private func takeChannel(for destination: VerifiedServer, workspace: ClientWorkspace) throws
+    -> Channel
+  {
+    try requireAdmission()
+    guard case .admitted(destination) = state, channel.pipe != nil, localWorkspace == workspace
+    else {
+      throw ClientFailure.serverChanged
+    }
+    state = .closed
+    return channel
   }
 
   func admitMac(_ destination: VerifiedServer, team: String) {
@@ -161,8 +199,7 @@ actor VerifiedConnection {
 
   func close() {
     state = .closed
-    pipe?.close()
-    task.cancel()
+    channel.close()
   }
 
   func login(email: String, password: String) async throws -> (ConnectedAccount, SessionCredential)
@@ -236,7 +273,7 @@ actor VerifiedConnection {
   ) async throws -> Result {
     try requireAdmission()
     if case .admitted(let destination) = state, let registration = destination.mac {
-      guard registration == credential.mac?.registration, pipe != nil else {
+      guard registration == credential.mac?.registration, channel.pipe != nil else {
         throw ClientFailure.unavailable
       }
       return try await body(rpc, [:])

@@ -1173,4 +1173,44 @@ async fn paired_creation_is_scoped_and_read_only_recovery_does_not_start_work() 
     Ok(())
 }
 
+#[tokio::test]
+async fn paired_chat_changes_target_the_owning_agent() -> TestResult {
+    use crate::standalone::remote::client::Client;
+    use chapchoo_protocol::accounts::{ChangeScope, client_changes_server::ClientChanges};
+    use tokio_stream::StreamExt;
+
+    let temp = tempfile::tempdir()?;
+    let host = Arc::new(
+        Host::open_installation(installation(&temp.path().join("paired-chat")).await?).await?,
+    );
+    let saved = agent(&host, "paired-chat").await?;
+    let draft = fixture_text_draft(&host, &saved.id, request_id()?, "Hello".into()).await?;
+    let receipt = host
+        .store
+        .admit_local_conversation_input(&host.owner, &draft, now()?)
+        .await?
+        .into_receipt();
+    let mut stream = Client(host.clone())
+        .watch(tonic::Request::new(()))
+        .await?
+        .into_inner();
+    assert_eq!(
+        stream.next().await.ok_or("No readiness")??.scope,
+        ChangeScope::Ready as i32
+    );
+    host.store
+        .changes()
+        .publish(chapchoo_changes::Change::Conversation(
+            receipt.conversation_id.clone(),
+        ));
+    let notification = tokio::time::timeout(Duration::from_secs(3), stream.next())
+        .await?
+        .ok_or("Missing chat change")??;
+    assert_eq!(notification.scope, ChangeScope::Chat as i32);
+    assert_eq!(notification.agent_ids, vec![saved.id]);
+    drop(stream);
+    host.shutdown().await;
+    Ok(())
+}
+
 mod relay;

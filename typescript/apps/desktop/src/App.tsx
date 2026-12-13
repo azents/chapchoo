@@ -2,6 +2,7 @@ import { createReactContainer } from "@chapchoo/ui/createReactContainer";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { FontFaces } from "@chapchoo/ui/FontFaces";
+import { LoadingFeedback } from "@chapchoo/ui/Feedback";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { AppMantineProvider } from "@chapchoo/ui/provider";
 import {
@@ -48,7 +49,7 @@ import {
   retainOnFailure,
 } from "./readCache";
 import type { RetainedChat } from "./readCache";
-import { useClientContext } from "./useClientContext";
+import { sameAccount, useClientContext } from "./useClientContext";
 import type { PendingChatSend, UpdateChatSend } from "./AgentChat";
 import type { ClientScope } from "./clientProtocol";
 import type { AccountKey } from "./clientConnections";
@@ -557,14 +558,21 @@ function AppView({
       ? "Settings"
       : (selected?.name ?? (choosingWorkspace ? "Workspace" : "Agents"));
 
+  function leaveConnection(): void {
+    if (selection.kind === "settings") select({ kind: "agents" });
+    else closeCreation();
+  }
+
   function selectConnection(key: AccountKey | null): void {
+    if (!key && !active) return;
+    if (key && active && sameAccount(key, active.key)) return;
+    leaveConnection();
     client.select(key);
-    select({ kind: "agents" });
   }
 
   async function openConnection(key: AccountKey): Promise<void> {
     await client.completeLogin(key);
-    select({ kind: "agents" });
+    leaveConnection();
   }
 
   const addServer = (): void => setAddingServer(true);
@@ -577,7 +585,7 @@ function AppView({
           <div className={classes.shell} data-sidebar-open={sidebarOpen}>
             <DesktopWindowToolbar
               sidebarOpen={sidebarOpen}
-              title={chatOpen ? undefined : title}
+              title={title}
               toggleSidebar={toggleSidebar}
             />
             <div className={classes.serverRail}>
@@ -663,7 +671,9 @@ function AppView({
               data-chat={chatOpen}
             >
               {creating ? (
-                <Suspense fallback={<Text role="status">Opening setup…</Text>}>
+                <Suspense
+                  fallback={<LoadingFeedback message="Opening setup…" />}
+                >
                   <AgentCreation
                     key={contextKey}
                     onClose={closeCreation}
@@ -682,7 +692,11 @@ function AppView({
                     onAdd={addServer}
                     onRefresh={client.refreshConnections}
                     onLogin={openConnection}
-                    onOpen={selectConnection}
+                    onOpen={(key) => {
+                      if (active && sameAccount(active.key, key))
+                        select({ kind: "agents" });
+                      else selectConnection(key);
+                    }}
                     onRemove={client.remove}
                   />
                   {!active && agents !== null && (
@@ -781,7 +795,9 @@ function AppView({
                   onSaved={saveProfile}
                 />
               ) : selected && retained ? (
-                <Suspense fallback={<Text role="status">Opening Agent…</Text>}>
+                <Suspense
+                  fallback={<LoadingFeedback message="Opening Agent…" />}
+                >
                   <DesktopChat
                     key={JSON.stringify([contextKey, selected.id])}
                     agent={selected}

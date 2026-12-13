@@ -18,7 +18,12 @@ final class ChatModel {
   private(set) var loadingOlder = false
   private(set) var completedStart = false
   private(set) var working = false
-  private(set) var pending: [PendingChatInput] = []
+  var pending: [OutgoingMessage] {
+    state.outgoing.filter {
+      $0.conversationID == nil || state.conversationID == nil
+        || $0.conversationID == state.conversationID
+    }
+  }
   private(set) var questions: [LiveChatQuestion] = []
   private(set) var uploads: [ChatUpload] {
     get { state.uploads }
@@ -28,6 +33,7 @@ final class ChatModel {
     }
   }
   private(set) var uploadProgress: Int?
+  private var transcriptInterrupted = false
   private(set) var headlineError: String?
   private(set) var operationError: String?
   private(set) var activityReadFailed = false
@@ -49,9 +55,15 @@ final class ChatModel {
 
   var agent: ClientAgent { current?.record.agent ?? initialAgent }
   var activityPresentation: ChatActivityPresentation {
-    guard let current, connected else {
-      return completedStart ? .status(String(localized: "Connection unavailable")) : .refreshing()
+    if transcriptInterrupted || (completedStart && !active.changes.connected) {
+      return .status(String(localized: "Connection unavailable"))
     }
+    guard completedStart else { return .refreshing() }
+    guard let current, statusAvailable, !activityReadFailed else {
+      return .status(String(localized: "Could not refresh work status."))
+    }
+    if let headlineError { return .issue(headlineError) }
+    if state.unconfirmed != nil && !working { return .refreshing() }
     return current.activityPresentation
   }
 
@@ -94,6 +106,7 @@ final class ChatModel {
   private var queuedMessages = false
   private var readingStatus = false
   private var queuedStatus = false
+  private var inputRevision = 0
   private var latestPage: ChatMessagePage?
   private var reachedStart = false
 
@@ -116,8 +129,14 @@ final class ChatModel {
       latestPage = await session.reads.cachedPage(scope)
     }
     guard !Task.isCancelled else { return }
+    let changes = active.changes.updates(.agent(initialAgent.id), initial: false)
+    // The transcript belongs to the account and can load while the Mac prepares Codex.
+    async let initialMessages: Void = refreshMessages()
     await preparation
-    for await _ in active.changes.updates(.agent(initialAgent.id)) {
+    guard !Task.isCancelled, session.isCurrent(active), !lostAccess else { return }
+    await refreshStatus()
+    await initialMessages
+    for await _ in changes {
       guard !Task.isCancelled, session.isCurrent(active), !lostAccess else { return }
       async let messages: Void = refreshMessages()
       async let status: Void = refreshStatus()
@@ -129,9 +148,15 @@ final class ChatModel {
     guard active.isMac else { return }
     do { try await active.prepareMacAgent(initialAgent) } catch {
       if !Task.isCancelled && session.isCurrent(active) {
-        headlineError = ClientModel.message(error)
+        recordReadError(error)
       }
     }
+  }
+
+  private func recordReadError(_ error: any Error) {
+    transcriptInterrupted =
+      !active.changes.connected || ClientModel.canReconnect(error) || uncertainClientResult(error)
+    headlineError = transcriptInterrupted ? nil : ClientModel.message(error)
   }
 
   private var recovering = false
@@ -142,7 +167,8 @@ final class ChatModel {
 
   private var needsReadRecovery: Bool {
     !lostAccess && active.changes.connected
-      && (headlineError != nil || (completedStart && !statusAvailable) || activityReadFailed)
+      && (transcriptInterrupted || headlineError != nil || (completedStart && !statusAvailable)
+        || activityReadFailed)
   }
 
   func recoverReads() async {
@@ -157,7 +183,9 @@ final class ChatModel {
         return
       }
       guard !Task.isCancelled, needsReadRecovery, session.isCurrent(active) else { return }
-      if headlineError != nil && !readingMessages { await refreshMessages() }
+      if (transcriptInterrupted || headlineError != nil) && !readingMessages {
+        await refreshMessages()
+      }
       guard !Task.isCancelled, needsReadRecovery, session.isCurrent(active) else { return }
       if (!statusAvailable || activityReadFailed) && !readingStatus { await refreshStatus() }
       delay = min(15_000, delay * 2)
@@ -201,14 +229,8 @@ final class ChatModel {
         }
         state.conversationID = page.conversationID
         state.loaded = true
-        if let submission = state.unconfirmed,
-          submission.conversationID == nil || submission.conversationID == page.conversationID,
-          state.messages.contains(where: { $0.inputRequestID == submission.requestID })
-        {
-          settle(submission)
-        }
-        let acknowledged = Set(state.messages.compactMap(\.inputRequestID))
-        state.setAside.removeAll { acknowledged.contains($0.requestID) }
+        state.reconcileMessages()
+        transcriptInterrupted = false
         headlineError = nil
         retain()
         let recent = Array(state.messages.suffix(ChatMessagePage.batchSize))
@@ -231,7 +253,7 @@ final class ChatModel {
     } catch let error as RPCError where error.code == .notFound || error.code == .permissionDenied {
       loseAccess()
     } catch {
-      if !Task.isCancelled { headlineError = ClientModel.message(error) }
+      if !Task.isCancelled { recordReadError(error) }
     }
   }
 
@@ -255,7 +277,6 @@ final class ChatModel {
       try Task.checkCancellation()
       guard !lostAccess, session.isCurrent(active) else { return }
       if current?.capture.conversationID != snapshot.capture.conversationID {
-        pending = []
         questions = []
       }
       current = snapshot
@@ -283,12 +304,15 @@ final class ChatModel {
 
   private func refreshActivityDetails(_ snapshot: ChatSnapshot, needsAnswer: Bool) async {
     do {
-      async let inputs = active.pendingInputs(snapshot)
+      let revision = inputRevision
+      let cached = pending.compactMap(\.input)
+      async let inputs = active.pendingInputs(snapshot, cached: cached)
       async let requests = needsAnswer ? active.liveQuestions(snapshot) : []
       let (nextInputs, nextQuestions) = try await (inputs, requests)
       try Task.checkCancellation()
       guard !lostAccess, session.isCurrent(active) else { return }
-      pending = nextInputs
+      if revision == inputRevision { state.reconcile(nextInputs) }
+      retain()
       questions = nextQuestions
       activityReadFailed = false
     } catch is CancellationError {
@@ -313,7 +337,6 @@ final class ChatModel {
     stopForeground()
     current = nil
     questions = []
-    pending = []
     uploads = []
     state = ChatReadState()
     latestPage = nil
@@ -340,7 +363,7 @@ final class ChatModel {
         retain()
         scrollingTo = before.id
       } catch {
-        if !Task.isCancelled { operationError = ClientModel.message(error) }
+        if !Task.isCancelled { recordOperationFailure(error) }
       }
     }
   }
@@ -360,23 +383,33 @@ final class ChatModel {
     let submission = PreparedInput(
       requestID: UUID().uuidString, conversationID: conversationID,
       text: draft, uploads: uploads.map(\.id))
+    let files = uploads
+    state.enqueue(submission)
+    retain()
     perform {
       do {
-        self.state.unconfirmed = submission
-        self.retain()
-        _ = try await self.active.send(submission, snapshot: current)
+        let receipt = try await self.active.send(submission, snapshot: current)
         try Task.checkCancellation()
-        self.settle(submission)
+        self.state.accepted(receipt)
+        self.retain()
         await self.refreshMessages()
         await self.refreshStatus()
       } catch InputResultFailure.notYetConfirmed {
-        self.operationError = String(localized: "The server has not confirmed this message.")
+        // Only a receipt or a definitive rejection can settle this bubble.
+        await self.refreshMessages()
+        await self.refreshStatus()
       } catch {
         if !Task.isCancelled, let status = error as? RPCError,
           [.invalidArgument, .permissionDenied, .failedPrecondition].contains(status.code)
         {
-          self.state.unconfirmed = nil
+          if let index = self.state.outgoing.firstIndex(where: { $0.id == submission.requestID }),
+            case .submitting = self.state.outgoing[index].phase
+          {
+            self.state.outgoing[index].phase = .rejected(files)
+            self.state.unconfirmed = nil
+          }
           self.retain()
+          return
         }
         throw error
       }
@@ -386,13 +419,16 @@ final class ChatModel {
   func confirmDelivery(_ input: PreparedInput) {
     perform {
       do {
-        _ = try await self.active.findInput(input, agent: self.agent)
+        let receipt = try await self.active.findInput(input, agent: self.agent)
         try Task.checkCancellation()
-        self.settle(input)
+        self.state.accepted(receipt)
+        self.retain()
         await self.refreshMessages()
         await self.refreshStatus()
       } catch InputResultFailure.notYetConfirmed {
-        self.operationError = String(localized: "The server has not confirmed this message.")
+        // Only a receipt or a definitive rejection can settle this bubble.
+        await self.refreshMessages()
+        await self.refreshStatus()
       }
     }
   }
@@ -408,6 +444,10 @@ final class ChatModel {
     guard let current, connected, item.failed else { return }
     perform {
       try await self.active.removeInput(item, snapshot: current)
+      try Task.checkCancellation()
+      self.inputRevision += 1
+      self.state.outgoing.removeAll { $0.id == item.id }
+      self.retain()
       await self.refreshStatus()
     }
   }
@@ -423,7 +463,17 @@ final class ChatModel {
   func retryPending(_ item: PendingChatInput) {
     guard let current, canSend else { return }
     perform {
-      try await self.active.retryInput(item, snapshot: current)
+      let receipt = try await self.active.retryInput(item, snapshot: current)
+      try Task.checkCancellation()
+      self.inputRevision += 1
+      self.state.outgoing.removeAll { $0.id == item.id || $0.id == receipt.requestID }
+      self.state.outgoing.append(
+        OutgoingMessage(
+          id: receipt.requestID, text: item.text,
+          attachments: item.attachments, conversationID: receipt.conversationID,
+          phase: .accepted(receipt)))
+      self.state.reconcileMessages()
+      self.retain()
       await self.refreshMessages()
       await self.refreshStatus()
     }
@@ -536,6 +586,14 @@ final class ChatModel {
     working = false
   }
 
+  private func recordOperationFailure(_ error: any Error) {
+    if ClientModel.canReconnect(error) || uncertainClientResult(error) {
+      transcriptInterrupted = true
+    } else {
+      operationError = ClientModel.message(error)
+    }
+  }
+
   private func perform(_ body: @escaping @MainActor () async throws -> Void) {
     guard !working else { return }
     working = true
@@ -547,18 +605,19 @@ final class ChatModel {
       } catch ClientFailure.sessionExpired {
         session.reauthenticate(active)
       } catch {
-        if !Task.isCancelled { operationError = ClientModel.message(error) }
+        if !Task.isCancelled { recordOperationFailure(error) }
       }
     }
   }
 
-  private func settle(_ submission: PreparedInput) {
-    if state.unconfirmed?.requestID == submission.requestID { state.unconfirmed = nil }
-    state.setAside.removeAll { $0.requestID == submission.requestID }
-    if state.draft == submission.text && uploads.map(\.id) == submission.uploads {
-      state.draft = ""
+  func editRejected(_ item: OutgoingMessage) {
+    guard case .rejected(let files) = item.phase, draft.isEmpty, uploads.isEmpty, !working else {
+      return
     }
-    uploads.removeAll { submission.uploads.contains($0.id) }
+    state.outgoing.removeAll { $0.id == item.id }
+    state.draft = item.text
+    state.uploads = files
+    operationError = nil
     retain()
   }
 

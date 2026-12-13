@@ -921,8 +921,11 @@ test("stops only the work displayed for the selected Agent", async ({
       ).toBeVisible();
     } else {
       await expect(
-        page.getByText("Conversation could not be updated", { exact: true }),
+        page.getByRole("button", {
+          name: /Nova · Conversation could not be updated · Activity/,
+        }),
       ).toBeVisible();
+      await expect(page.getByRole("log").getByRole("alert")).toHaveCount(0);
     }
   }
   const activity = (agent: string): Locator =>
@@ -952,9 +955,11 @@ test("recovers the accepted Send after a lost acknowledgement and an Agent switc
   await navigation.getByRole("button", { name: "Nova" }).click();
   await navigation.getByRole("button", { name: "Atlas" }).click();
   await expect(page.getByText("Run a command?", { exact: true })).toBeVisible();
-  await expect(page.getByText("Send only once.", { exact: true })).toHaveCount(
-    0,
-  );
+  const pending = page
+    .getByRole("log")
+    .getByText("Send only once.", { exact: true });
+  await expect(pending).toHaveCount(1);
+  await expect(pending).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveText("");
   await expect(
     page.getByRole("button", { name: "Retry submission" }),

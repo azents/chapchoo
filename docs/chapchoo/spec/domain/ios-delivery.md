@@ -54,7 +54,10 @@ The Agent continues running on its assigned Computer when the app closes.
 
 On iPhone, the Agent cards, three-step creation flow, profile editor and Chat
 follow the mobile web presentation. Chat places the portrait above the
-Activity chip and keeps Agent navigation and available actions beside it.
+Activity chip at both compact and regular widths. Compact Chat keeps Agent
+navigation and available actions beside it. Temporary connectivity and read
+failures update only this indicator. The transcript and composer keep their
+positions. Agent actions offer reconnection and delivery checks.
 
 At compact widths, the leading navigation button opens a full-height drawer
 from Home and Chat. At regular widths, a system split view places Home and
@@ -72,18 +75,24 @@ connection when it can be restored.
 Current native work pulses the chip unless Reduce Motion is enabled. The
 [sheet containers](../../../../swift/apps/chapchoo-ios/Sources/DesignSystem/ChapchooComponents.swift)
 own the 16 pt content inset across pairing, server management, Agent and chat
-sheets. The Activity sheet shows Computer
-controls, execution settings, a work summary and up to five recent records.
+sheets. Shared loading indicators center the label and spinner across
+the content width, including while waiting for Mac approval. The Activity
+sheet shows eligible Computer controls, execution settings, a work summary and up to five recent records.
 Recent records and Full History use the same row with a kind icon, a preview
-from the captured content or tool input, and any recorded status. Opening a row
-reads its complete fields. The original attachment viewer uses native image
+from the captured content or tool input, and any recorded status. A recent row opens
+Full History with the selected record expanded. History reads oldest to newest
+and opens at the latest record by default. Details expand inline. Messages
+have an Agent-colored leading rule. Empty records have no disclosure control. The original attachment viewer uses native image
 zoom or system preview.
 
 The active workspace owns one [Client subscription](account-rpc.md#client-changes).
 Foregrounding establishes a new registration. Each reader keeps one pending
 refresh for matching changes. Retired stream attempts cannot establish
 connectivity for another workspace. Chat requires current activity and an
-established subscription to send.
+established subscription to send. After a relay disconnect, the app verifies
+a replacement connection against the paired Mac and local workspace before
+resuming the subscription in place. The selected chat and open sheets survive
+this transport change. A removed pairing ends access.
 
 The [connected Client transcript contract](conversation-web.md#connected-desktop-chat)
 also applies to iOS. Eligible in-memory reads and drafts survive navigation.

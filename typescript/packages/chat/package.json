@@ -39,6 +39,7 @@
     "./containers/useConversationReader": "./src/containers/useConversationReader.ts",
     "./containers/useFloatingChat": "./src/containers/useFloatingChat.ts",
     "./containers/useHistoryScroll": "./src/containers/useHistoryScroll.ts",
+    "./containers/useChatSubmissions": "./src/containers/useChatSubmissions.ts",
     "./containers/useMessageReader": "./src/containers/useMessageReader.ts",
     "./containers/useModelSelection": "./src/containers/useModelSelection.ts",
     "./computerDetailCopy": "./src/computerDetailCopy.ts",

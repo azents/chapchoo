@@ -249,12 +249,13 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
             notStarted: {},
             snapshotId: undefined,
           });
+          if (account === "first") await deferred;
           delivered.set(account, {
             requestId: request.requestId,
             text: new TextDecoder().decode(request.content),
           });
           await page.evaluate((id) => window.publishAgentChange(id), agentId);
-          if (account === "first") await deferred;
+
           return bytes(
             Chat.OwnerInputProgress.encode(
               Chat.OwnerInputProgress.create({
@@ -465,21 +466,24 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       exact: true,
     });
     await expect(indicator).toBeVisible();
-    await expect
-      .poll(() =>
-        portrait.evaluate((element) => {
-          const { top, height } = element.getBoundingClientRect();
-          const toggle = document.querySelector(
-            '[aria-controls="desktop-sidebar"]',
-          );
-          const bounds = toggle?.getBoundingClientRect();
-          return (
-            bounds &&
-            Math.abs(top + height / 2 - (bounds.top + bounds.height / 2))
-          );
-        }),
-      )
-      .toBeLessThan(1);
+    await expect(title).toHaveText("Remote first");
+    const centeredProfile = async (): Promise<boolean> => {
+      const main = await page
+        .getByRole("main", { name: "Remote first" })
+        .boundingBox();
+      const avatar = await portrait.boundingBox();
+      const pill = await page
+        .getByRole("button", { name: /^Remote first · .*Activity$/ })
+        .boundingBox();
+      if (!main || !avatar || !pill) return false;
+      const center = main.x + main.width / 2;
+      return (
+        Math.abs(avatar.x + avatar.width / 2 - center) < 1 &&
+        Math.abs(pill.x + pill.width / 2 - center) < 1 &&
+        avatar.y + avatar.height <= pill.y + 2
+      );
+    };
+    await expect.poll(centeredProfile).toBe(true);
     await editor.fill("First account only");
     const send = page.getByRole("button", { name: "Send" });
     await expect(send).toBeDisabled();
@@ -499,6 +503,18 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await page.evaluate((id) => window.publishAgentChange(id), agentId);
     await expect(send).toBeEnabled();
     await editor.press("Enter");
+    const sending = page
+      .getByRole("log")
+      .locator('[data-input-state="sending"] [data-user-bubble]');
+    await expect(sending).toContainText("First account only");
+    await expect(sending).toHaveCSS("opacity", "0.6");
+    await expect(editor).toHaveText("");
+    expect(delivered.has("first")).toBe(false);
+    await rail
+      .getByRole("button", { name: "Fixture Server · first@example.invalid" })
+      .click();
+    await expect(sending).toBeVisible();
+    resumeFirst();
     await expect
       .poll(() => delivered.get("first")?.text)
       .toBe("First account only");
@@ -509,6 +525,10 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await expect(
       log.getByText("First account only", { exact: true }),
     ).toBeVisible();
+    await expect(sending).toHaveCount(0);
+    await expect(
+      log.getByText("First account only", { exact: true }),
+    ).toHaveCount(1);
     holdFirstRevisit = true;
     await firstAgentNav.getByRole("button", { name: "All Agents" }).click();
     await firstAgentNav.getByRole("button", { name: "Remote first" }).click();
@@ -521,19 +541,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await sidebarToggle.click();
     const showSidebar = page.getByRole("button", { name: "Show sidebar" });
     await expect(showSidebar).toBeVisible();
-    await expect
-      .poll(() =>
-        portrait.evaluate((element) => {
-          const toggle = document.querySelector(
-            '[aria-controls="desktop-sidebar"]',
-          );
-          return (
-            element.getBoundingClientRect().left -
-            (toggle?.getBoundingClientRect().right ?? 0)
-          );
-        }),
-      )
-      .toBe(8);
+    await expect.poll(centeredProfile).toBe(true);
     await rail.getByRole("button", { name: "Add server", exact: true }).click();
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -626,7 +634,19 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await expect(attachment).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(attachment).toBeHidden();
-    resumeFirst();
+    await rail
+      .getByRole("button", { name: "Fixture Server · first@example.invalid" })
+      .click();
+    await expect(
+      log.getByText("First account only", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      log.getByText("Previous conversation", { exact: true }),
+    ).toHaveCount(0);
+    await secondAccount.click();
+    await expect(
+      log.getByText("Previous conversation", { exact: true }),
+    ).toBeVisible();
     await editor.fill("Second account only");
     await editor.press("Enter");
     await expect(
@@ -634,7 +654,10 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     ).toBeVisible();
     await expect(editor).toHaveText("");
     await expect(page.getByText("First account only")).toHaveCount(0);
-    expect(delivered.get("second")?.text).toBe("Second account only");
+    await expect
+      .poll(() => delivered.get("second")?.text)
+      .toBe("Second account only");
+
     await page.getByRole("button", { name: "Activity: Remote second" }).click();
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     expect(stopped.size).toBe(0);

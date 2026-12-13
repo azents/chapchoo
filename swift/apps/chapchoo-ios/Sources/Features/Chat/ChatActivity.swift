@@ -337,7 +337,7 @@ extension ActiveClient {
 
   func workRecordFields(
     _ item: AgentWorkRecord, in snapshot: ChatSnapshot, preview: Bool = false
-  ) async throws -> [AgentWorkField] {
+  ) async throws -> (fields: [AgentWorkField], hasDetails: Bool) {
     try await connection.call(credential) { rpc, headers in
       let api = Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
       var record = Chapchoo_Conversations_OwnerFieldsRequest()
@@ -358,9 +358,14 @@ extension ActiveClient {
         let bytes = try await readRecordField(
           record, metadata: field, api: api, headers: headers, limit: preview ? 32_768 : nil)
         let content = presentRecordField(bytes, kind: field.field, preview: preview)
-        fields.append(AgentWorkField(kind: field.field, body: content))
+        if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          fields.append(AgentWorkField(kind: field.field, body: content))
+        }
       }
-      return fields
+      let unread = available.fields.contains {
+        $0.totalBytes > 0 && !previewFields.contains($0.field)
+      }
+      return (fields, !fields.isEmpty || (preview && unread))
     }
   }
 

@@ -26,6 +26,9 @@ recheck current server-administrator authority in the repository operation.
 An authenticated Client opens `ClientChanges.Watch` for its account. The
 receiver registers before the ready frame. Subsequent frames identify an
 account, catalog, Agent or Chat change. Only the last two include Agent IDs.
+The [standalone Mac](../../../../rust/apps/desktop/src/standalone/remote/client.rs)
+resolves conversation changes to visible Agent IDs for the local owner
+before forwarding them to paired clients.
 The server checks the session on delivery and during idle periods. Agent
 identifiers require current ownership and membership in the live team. A
 membership withdrawal can trigger an account refresh without naming a lost

@@ -26,7 +26,7 @@ struct ChatQuestionView: View {
             requestForm(question)
           }
         }.disabled(busy || !canRespond)
-        if busy { ProgressView("Submitting response…") }
+        if busy { ChapchooLoading("Submitting response…") }
       }
       .navigationTitle("Agent Request")
       .toolbar { Button("Close") { dismiss() } }

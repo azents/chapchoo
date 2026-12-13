@@ -37,8 +37,12 @@ struct WorkRecordPresentation {
   let preview: String
   let status: String?
   let failed: Bool
+  let publication: String?
+  let command: String?
+  let running: Bool
+  let hasDetails: Bool
 
-  init(_ record: AgentWorkRecord, fields: [AgentWorkField]) {
+  init(_ record: AgentWorkRecord, fields: [AgentWorkField], hasDetails: Bool = true) {
     func field(_ kind: Chapchoo_Conversations_RecordField) -> String? {
       fields.first { $0.kind == kind && !$0.body.isEmpty }?.body
     }
@@ -47,6 +51,12 @@ struct WorkRecordPresentation {
     let input = field(.toolInput).flatMap {
       try? decoder.decode(ToolInput.self, from: Data($0.utf8))
     }
+    self.hasDetails = hasDetails
+    publication =
+      record.metadata.kind == .tool && input?.server == "chapchoo" && input?.tool == "send"
+      ? input?.arguments?.message : nil
+    command = field(.kind) == "execute" ? (input?.command ?? input?.cmd) : nil
+    running = field(.status) == "in_progress"
     let path = field(.locations).flatMap {
       (try? decoder.decode([Location].self, from: Data($0.utf8)))?.first?.path
     }
@@ -61,17 +71,15 @@ struct WorkRecordPresentation {
       title = record.title
       symbol = "text.alignleft"
     case .tool:
-      if let input, input.server == "chapchoo", input.tool == "send",
-        let message = input.arguments?.message
-      {
+      if let message = publication {
         title = String(localized: "Published message")
         symbol = "paperplane"
         text = message
       } else {
         let tool = Self.tool(field(.kind))
-        title = capturedTitle ?? tool.title
+        title = field(.kind) == nil ? capturedTitle ?? tool.title : tool.title
         symbol = tool.symbol
-        text = path ?? input?.subject ?? content
+        text = command ?? path ?? input?.subject ?? content
       }
     case .thought:
       title = capturedTitle ?? record.title

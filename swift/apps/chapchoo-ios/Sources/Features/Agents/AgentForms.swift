@@ -376,7 +376,7 @@ struct CreateAgentView: View {
           } else if flow.error != nil {
             Button("Try Again") { Task { await flow.load() } }
           } else {
-            ProgressView("Loading environments…")
+            ChapchooLoading("Loading environments…")
           }
         }
       }
@@ -765,7 +765,7 @@ private struct ModelConnectionForm: View {
           Button("Check Sign-In") { Task { await registration.poll() } }
             .disabled(registration.busy)
         case .waiting:
-          ProgressView("Waiting for sign-in…")
+          ChapchooLoading("Waiting for sign-in…")
         case .registered:
           Text("Model connected")
         case .ended:

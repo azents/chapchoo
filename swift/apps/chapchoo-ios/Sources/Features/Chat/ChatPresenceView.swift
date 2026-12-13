@@ -17,30 +17,15 @@ struct ChatPresenceView: View {
   private var shape: RoundedRectangle { .rect(cornerRadius: compact ? 20 : 28) }
 
   var body: some View {
-    Group {
-      if compact {
-        VStack(spacing: -1) {
-          portrait
-          pill
-        }
-      } else {
-        HStack(spacing: 4) {
-          portrait
-          pill
-          if let start {
-            Button("Start", action: start)
-              .buttonStyle(ChapchooActionStyle(emphasis: .quiet, palette: palette))
-              .disabled(!canStart)
-          }
-        }
-      }
+    VStack(spacing: -1) {
+      portrait
+      pill
     }
-    .frame(minHeight: 44)
   }
 
   private var portrait: some View {
     Button(action: open) {
-      AgentMascot(assetKey: agent.mascot, size: compact ? 44 : 28)
+      AgentMascot(assetKey: agent.mascot, size: compact ? 44 : 60)
         .padding(2)
         .background { surface(in: Circle()) }
         .contentShape(.circle)
@@ -86,15 +71,15 @@ struct ChatPresenceView: View {
           }
         }
         .foregroundStyle(isIssue ? ChapchooTheme.danger : palette.ink)
-        .padding(.horizontal, compact ? 12 : 8)
-        .frame(minHeight: compact ? 40 : 30)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 40)
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("chat-profile-status")
       .accessibilityHint("Opens work status")
       .disabled(!enabled)
-      if compact, let start {
+      if let start {
         Rectangle()
           .fill(palette.border)
           .frame(height: 1)

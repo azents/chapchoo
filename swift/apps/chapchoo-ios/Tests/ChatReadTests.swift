@@ -231,3 +231,55 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   changes.end(current)
   #expect(!changes.connected)
 }
+
+@Test func outgoingBodySurvivesAcceptanceAndReorderedReadsUntilRecorded() {
+  var state = ChatReadState()
+  state.draft = "Hello"
+  state.uploads = [ChatUpload(id: "upload", name: "photo.png", conversationID: "chat")]
+  let input = PreparedInput(
+    requestID: "send", conversationID: "chat", text: state.draft, uploads: ["upload"])
+  state.enqueue(input)
+  #expect(state.draft.isEmpty)
+  #expect(state.outgoing.first?.text == "Hello")
+  #expect(state.outgoing.first?.attachments == ["photo.png"])
+  state.draft = "Next"
+  var receipt = Chapchoo_Conversations_InputAcceptance()
+  receipt.id = "operation"
+  receipt.requestID = "send"
+  receipt.conversationID = "chat"
+  state.accepted(receipt)
+  state.reconcile(PendingPage())
+  #expect(state.outgoing.count == 1)
+  let pending = PendingChatInput(
+    text: "Hello", attachments: ["photo.png"], receipt: receipt, failed: false, delivery: nil)
+  let page = PendingPage(inputs: [pending])
+  state.reconcile(page)
+  state.reconcile(PendingPage(closed: ["operation"]))
+  #expect(state.outgoing.count == 1)
+  state.conversationID = "chat"
+  state.messages = [
+    ChatMessage(
+      id: "receipt", order: 1, fromUser: true, body: "Hello", attachments: [],
+      inputRequestID: "send")
+  ]
+  state.reconcileMessages()
+  state.reconcile(page)
+  #expect(state.outgoing.isEmpty)
+  #expect(state.draft == "Next")
+}
+
+@Test func failedInputRetainsOriginalTextUntilExplicitRemoval() {
+  var state = ChatReadState()
+  var receipt = Chapchoo_Conversations_InputAcceptance()
+  receipt.id = "operation"
+  receipt.requestID = "send"
+  receipt.conversationID = "chat"
+  let failed = PendingChatInput(
+    text: "Retain me", attachments: [], receipt: receipt, failed: true, delivery: nil)
+  state.reconcile(PendingPage(inputs: [failed]))
+  state.reconcile(PendingPage())
+  #expect(state.outgoing.first?.text == "Retain me")
+  #expect(state.outgoing.first?.failed == true)
+  state.reconcile(PendingPage(closed: ["operation"]))
+  #expect(state.outgoing.isEmpty)
+}

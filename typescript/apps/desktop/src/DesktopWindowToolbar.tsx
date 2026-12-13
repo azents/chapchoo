@@ -17,7 +17,7 @@ export function DesktopWindowToolbar({
   toggleSidebar,
 }: {
   sidebarOpen: boolean;
-  title?: string;
+  title: string;
   toggleSidebar: () => void;
 }): ReactElement {
   const header = useRef<HTMLDivElement>(null);
@@ -74,11 +74,9 @@ export function DesktopWindowToolbar({
           aria-hidden="true"
         />
       </div>
-      {title && (
-        <h1 id="desktop-window-title" className={styles.windowTitle}>
-          {title}
-        </h1>
-      )}
+      <h1 id="desktop-window-title" className={styles.windowTitle}>
+        {title}
+      </h1>
     </>
   );
 }

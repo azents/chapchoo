@@ -8,6 +8,7 @@ import { useChatFocus } from "@chapchoo/chat/containers/useChatFocus";
 import { useConversationReader } from "@chapchoo/chat/containers/useConversationReader";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
 import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
+import { useChatSubmissions } from "@chapchoo/chat/containers/useChatSubmissions";
 import { useMessageReader } from "@chapchoo/chat/containers/useMessageReader";
 import {
   activityStatus,
@@ -316,6 +317,12 @@ export function DesktopChat({
     false,
   );
   const region = reader.region;
+  const { submissions, enqueue, reject } = useChatSubmissions(
+    region,
+    messages.region,
+    pending?.request,
+    retained,
+  );
   const header = region.header;
   const activity = conversationActivity(header);
   const { conversationId, native, workId } = header;
@@ -406,22 +413,23 @@ export function DesktopChat({
       acknowledge();
       return;
     }
-    const failure = "failure" in pending ? pending.failure : undefined;
-    const limit = attachmentError(failure);
-    if (limit) setFileError(limit);
-    else if (
-      failure === "local_codex_missing" ||
-      failure === "local_codex_incompatible" ||
-      failure === "runtime" ||
-      failure === "keychain" ||
-      failure === "already_open" ||
-      failure === "storage" ||
-      failure === "workspace" ||
-      failure === "input_not_admitted"
-    ) {
-      setNativeError(desktopError(failure));
-    } else setError(errorKind(failure));
     if (pending.state === "rejected") {
+      const failure = "failure" in pending ? pending.failure : undefined;
+      const limit = attachmentError(failure);
+      if (limit) setFileError(limit);
+      else if (
+        failure === "local_codex_missing" ||
+        failure === "local_codex_incompatible" ||
+        failure === "runtime" ||
+        failure === "keychain" ||
+        failure === "already_open" ||
+        failure === "storage" ||
+        failure === "workspace" ||
+        failure === "input_not_admitted"
+      ) {
+        setNativeError(desktopError(failure));
+      } else setError(errorKind(failure));
+      reject(request.requestId);
       acknowledge();
       refreshChat.current();
       return;
@@ -451,7 +459,7 @@ export function DesktopChat({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [operations, pending, updateSend]);
+  }, [operations, pending, reject, updateSend]);
 
   async function send(): Promise<void> {
     if (!canSend || inputBusy.current || unsettled || !input.trim()) return;
@@ -476,6 +484,8 @@ export function DesktopChat({
         current?.request.requestId === request.requestId ? next : current,
       );
     };
+    enqueue(request);
+    floating.followLatest();
     updateSend(agent.id, () => ({ request, state: "sending" }));
     const uploadIds: string[] = [];
     try {
@@ -813,6 +823,7 @@ export function DesktopChat({
     }
   }
   const controls: ConversationControls = {
+    submissions,
     region,
     read: reader.read,
     olderRead: reader.olderRead,
@@ -958,7 +969,6 @@ export function DesktopChat({
         copy={copy}
         locale={locale}
         basePath=""
-        headerPlacement="window"
         detailLink={{ href: `#${agent.handle}`, onClick: openDetails }}
         attachmentAccess={
           attachmentConversation
@@ -1058,7 +1068,7 @@ export function DesktopChat({
         recentRecords={recent.region}
         recentRead={recent.read}
         onReadRecent={recent.refresh}
-        input={input}
+        input={unsettled ? "" : input}
         files={{
           selected,
           uploadProgress,
@@ -1136,7 +1146,7 @@ export function DesktopChat({
         sendable={canSend && !sending && !unsettled && Boolean(input.trim())}
         status={status.label}
         statusWorking={status.working}
-        statusLoading={status.refreshing}
+        statusLoading={status.refreshing || pending?.state === "unknown"}
         activityError={
           status.issue
             ? {

@@ -86,8 +86,10 @@ final class AccountChanges {
       do {
         if await active.connection.needsNewTransport {
           try await session.replaceClosedTransport(active)
-          end(attempt)
-          return
+          guard active.isMac, session.isCurrent(active), owner == attempt else {
+            end(attempt)
+            return
+          }
         }
         try await active.connection.call(active.credential) { rpc, headers in
           try await Chapchoo_Accounts_ClientChanges.Client(wrapping: rpc)

@@ -16,7 +16,6 @@
   --desktop-control-center: calc(var(--desktop-header-height) / 2);
   --desktop-toggle-size: 28px;
   --desktop-content-inset: var(--mantine-spacing-xl);
-  --desktop-heading-leading: var(--desktop-content-inset);
   --desktop-server-rail-width: calc(3.75rem * var(--mantine-scale));
   --desktop-sidebar-transition: 180ms ease-in-out;
   display: grid;
@@ -28,10 +27,6 @@
 }
 
 .shell[data-sidebar-open="false"] {
-  --desktop-heading-leading: calc(
-    var(--desktop-control-leading) + var(--desktop-toggle-size) +
-    var(--mantine-spacing-sm) - var(--desktop-server-rail-width)
-  );
   grid-template-columns: var(--desktop-server-rail-width) 0px minmax(0, 1fr);
 }
 
@@ -101,7 +96,6 @@
   align-self: start;
   min-width: 0;
   margin: calc(var(--desktop-control-center) - 0.75rem) var(--desktop-content-inset) 0;
-  margin-inline-start: var(--desktop-heading-leading);
   color: var(--chapchoo-color-ink);
   font-size: var(--mantine-font-size-sm);
   font-weight: 600;
@@ -111,6 +105,13 @@
   white-space: nowrap;
   pointer-events: none;
   transition: margin-inline-start var(--desktop-sidebar-transition);
+}
+
+.shell[data-sidebar-open="false"] .windowTitle {
+  margin-inline-start: calc(
+    var(--desktop-control-leading) + var(--desktop-toggle-size) +
+    var(--mantine-spacing-sm) - var(--desktop-server-rail-width)
+  );
 }
 
 .sidebarToggle {
@@ -220,10 +221,6 @@
 
 .main[data-chat="true"] {
   --chat-window-top-inset: var(--desktop-header-height);
-  --chat-window-center: var(--desktop-control-center);
-  --chat-window-leading: var(--desktop-heading-leading);
-  --chat-window-trailing: var(--desktop-content-inset);
-  --chat-window-transition: var(--desktop-sidebar-transition);
   --chat-top-fade-start: var(--desktop-top-fade-start);
   display: grid;
   padding: 0;
@@ -319,8 +316,7 @@
   }
 
   .main[data-chat="true"] {
-    grid-row: 1 / -1;
-    padding-block-start: 0;
+    --chat-window-top-inset: 0px;
     --chat-top-fade-start: initial;
   }
 }

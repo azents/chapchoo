@@ -382,7 +382,8 @@ async fn fixture_reply(
     socket.shutdown().await
 }
 
-#[tokio::test]
+// Cancelling an in-flight SQLite operation can call Diesel's block_in_place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelled_user_upload_retires_only_its_settled_original() -> Result<(), TestError> {
     for during_readback in [false, true] {
         timeout(

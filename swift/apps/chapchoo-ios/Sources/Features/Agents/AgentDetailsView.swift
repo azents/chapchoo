@@ -277,7 +277,7 @@ func computerStatus(_ computer: Chapchoo_Computers_Computer) -> String {
   }
   if computer.kind == .local {
     return computer.connector == .connected
-      ? String(localized: "Mac online") : String(localized: "Mac offline")
+      ? String(localized: "Connected") : String(localized: "Disconnected")
   }
   switch computer.power {
   case .running:

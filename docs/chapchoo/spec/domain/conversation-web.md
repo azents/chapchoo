@@ -56,10 +56,9 @@ or keyboard focus. Client mode offers **Add server** from the switcher and
 Settings using the same validation dialog. When the Agent sidebar closes,
 its upper background fades away and the switcher fades to the main canvas
 while its controls remain available.
-The window shows **Agents**, **Settings**, and **Workspace** titles when those
-screens are open. In Chat, the Agent portrait and Activity Indicator sit
-together in the top bar at the title position and open the Activity Sheet.
-The top bar and sidebar toggle stay above the scrolling content. The content
+The screen titles are **Agents**, the opened Agent's name, **Settings**, and
+**Workspace** when the connected view needs a workspace. The window keeps
+the title and the sidebar toggle above the scrolling content. The content
 fades into the canvas as it reaches the top of the window. With reduced
 transparency, the content begins below the top area. Dialogs use their own
 titles, and their backdrop extends across the full app surface, including
@@ -119,6 +118,9 @@ Agent and checks the retained APFS file identity. The returned original opens
 in the image modal. Saved previews and upload availability have independent
 authorization and storage.
 
+Desktop preserves the last Agent view per installation, account and workspace
+when switching connections. Selecting the active connection keeps that view.
+Leaving Settings returns that connection to its Agent list.
 Desktop starts the first transcript read immediately and retains confirmed
 messages and the reading position in app memory across route changes. Loading
 ends when the initial complete page is visible. The first batch does not use
@@ -142,7 +144,9 @@ The [native iOS Client](ios-delivery.md) uses the same owner-scoped transcript
 reads and delivery receipts. Catch-up keeps the server's finite head separate
 from the last fully received receipt. The composer keeps an unconfirmed
 submission available for result lookup while the user can set it aside and
-edit a new draft. Waiting inputs show their delivery status. Failed inputs
+edit a new draft. The [iOS outbox](../../../../swift/apps/chapchoo-ios/Sources/Features/Chat/ChatOutbox.swift)
+keeps the body visible in a dimmed bubble from Send until a matching user
+message or failure arrives. VoiceOver announces queued status. Failed inputs
 offer removal and eligible retries through the server. A native original
 viewer opens a temporary copy under the
 currently authorized Agent and conversation. Returns to the foreground
@@ -370,7 +374,7 @@ not count as reaching latest. The last displayed label remains unchanged through
 Reduced motion returns immediately, and preference changes preserve detached reading.
 
 When the Agent is idle, the Activity Indicator shows its name without an idle
-status label. The chip fits its current visible content in both
+status label. The centered chip fits its current visible content in both
 dimensions within the available width. It transitions to the new size when text
 or controls appear, change or disappear, including when the Start button gives
 way to the Starting status. Initial render and reduced motion settle without an
@@ -410,9 +414,9 @@ The header and composer stay available while conversation content
 scrolls internally. Activating Send keeps focus in the composer, including pointer
 and touch activation, rather than transferring it to the button. An in-flight Send
 keeps the editor focusable but noneditable until acceptance or failure,
-preserving the submitted draft while disabling further Send activation; the container's
-synchronous admission guard also rejects repeated Enter submission. A failed
-request retains the draft and focus. On mobile web, Enter inserts a plain-text
+holding the draft in memory and showing the text in the transcript. A synchronous
+guard prevents repeated Enter submission. A definitive rejection restores
+the editable draft and keeps focus. On mobile web, Enter inserts a plain-text
 newline and sending requires the explicit Send action. On desktop web,
 Enter sends and Shift+Enter inserts a plain-text newline. Enter used by an
 active IME composition does not send. Viewport width does not select the
@@ -430,9 +434,12 @@ keyboard predictions remain platform behavior, separate from DOM focus checks. T
 necessary questions or permission input. Tool, reasoning, plan, terminal, notice
 and state records belong to the recent preview and full history, not duplicate
 transcript disclosures. A successfully delivered user receipt remains the main
-message after input cleanup or source replacement. Pending messages come
-exclusively from queried server queue rows. The browser does not manufacture
-sending/uncertain bubbles or clear drafts through receipt-nonce correlation.
+message after input cleanup or source replacement. Send immediately displays the text and attachment names in one dimmed user
+bubble, including during upload. Web and desktop use the
+[submission request ID](../../../../typescript/packages/chat/src/containers/useChatSubmissions.ts)
+to match the local submission, retained input and recorded user message.
+A missing queue row alone cannot remove a local submission. The same text in
+two requests represents two distinct messages.
 A historical receipt that still has a matching queued operation is rendered
 once, with pending styling and recovery attached to that exact input ID.
 The return action distinguishes reading above latest from unread arrivals through
@@ -449,7 +456,10 @@ inside the Sheet. The authentication action still leads to Agent settings.
 Generic preparation and input-delivery failures are not Codex launch evidence.
 Computer action errors are shown with the Computer operation, not in the
 Indicator. Known Computer off/start/stop/restart states take precedence;
-replacement is restart to the user. During temporary read errors,
+replacement is restart to the user. Temporary transcript and activity read
+failures appear in the Activity Indicator with retry available in its sheet.
+The transcript and composer retain their layout while reads recover.
+During temporary read errors,
 stale reads, unknown current power or Connector disconnection, running labels
 are cleared; retained non-running statuses may remain with a spinner. Returning
 to a visible or connected browser requires a fresh read before progress resumes.
@@ -514,10 +524,10 @@ Text plans render their own typed text rather than assuming generic content.
 Send uploads exact UTF-8 pieces through the generated owner client. Acceptance,
 preparation, possible forwarding, known failure and missing evidence remain
 different pending observations. Queue acceptance clears only an unchanged
-submitted draft. A failed enqueue request leaves the draft and an adjacent
-composer error notice, without an optimistic bubble. If its response was lost,
-later server queries may still discover the accepted item; the browser does
-not infer nonexecution. Original input text survives until actual Inserted/Steered
+submitted draft. An upload failure or definitive enqueue rejection returns
+the draft to the composer with an adjacent error notice. A lost response
+keeps the outgoing bubble visible. Clients check for acceptance by request ID
+without automatically resending the message. Original input text survives until actual Inserted/Steered
 pickup commits the ordinary user message and removes the queue item, or explicit
 deletion removes a failed item. Native history is not fabricated from queue rows.
 Steering does not manufacture a native message ID.

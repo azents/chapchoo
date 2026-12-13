@@ -8,7 +8,8 @@ enum Held {
     Complete,
 }
 
-#[tokio::test]
+// Cancelling an in-flight SQLite operation can call Diesel's block_in_place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn multipart_part_abort_and_complete_hold_capacity_without_follow_on_requests()
 -> Result<(), TestError> {
     for held in [Held::Part, Held::Abort, Held::Complete] {

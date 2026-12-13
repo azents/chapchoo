@@ -12,6 +12,7 @@ import { computerDetailCopy } from "@chapchoo/chat/computerDetailCopy";
 import { profileStyle } from "@chapchoo/chat/profilePalette";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { ConfirmationDialog } from "@chapchoo/ui/ConfirmationDialog";
+import { LoadingFeedback } from "@chapchoo/ui/Feedback";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { agentPaletteKeys } from "@chapchoo/web-core/agent-profile";
 import { computerCopy } from "@chapchoo/web-core/computer-messages";
@@ -20,7 +21,6 @@ import {
   Box,
   Button,
   Group,
-  Loader,
   Modal,
   Stack,
   Text,
@@ -208,8 +208,12 @@ export function AgentDetails({
                 }).format(value)
               }
             />
+          ) : remote.failure ? (
+            <Button variant="subtle" onClick={remote.refresh}>
+              {powerCopy.retryRead}
+            </Button>
           ) : (
-            <Loader size="sm" aria-label="Loading Computer" />
+            <LoadingFeedback message={powerCopy.refreshing} />
           )
         ) : (
           <Group gap="xs">

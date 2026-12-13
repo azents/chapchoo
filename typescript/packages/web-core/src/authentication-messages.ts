@@ -6,6 +6,7 @@ export interface AuthenticationCopy {
   team: string;
   emptyTitle: string;
   emptyHint: string;
+  loading: string;
   manage: string;
   choose: string;
   change: string;
@@ -83,6 +84,7 @@ const english: AuthenticationCopy = {
   team: "Team",
   emptyTitle: "Add AI authentication",
   emptyHint: "Connect ChatGPT or register an OpenAI API key.",
+  loading: "Loading connections…",
   manage: "Manage",
   choose: "Choose AI authentication",
   change: "Change",
@@ -157,6 +159,7 @@ const korean: AuthenticationCopy = {
   team: "팀",
   emptyTitle: "AI 인증을 추가하세요",
   emptyHint: "ChatGPT 계정을 연결하거나 OpenAI API 키를 등록하세요.",
+  loading: "모델 연결 목록을 불러오는 중…",
   manage: "관리",
   choose: "AI 인증 선택",
   change: "변경",
@@ -230,6 +233,7 @@ const japanese: AuthenticationCopy = {
   emptyTitle: "AI認証を追加",
   emptyHint:
     "ChatGPTアカウントを接続するか、OpenAI APIキーを登録してください。",
+  loading: "接続を読み込み中…",
   manage: "管理",
   choose: "AI認証を選択",
   change: "変更",
@@ -302,6 +306,7 @@ const french: AuthenticationCopy = {
   team: "Équipe",
   emptyTitle: "Ajoutez une authentification IA",
   emptyHint: "Connectez ChatGPT ou enregistrez une clé API OpenAI.",
+  loading: "Chargement des connexions…",
   manage: "Gérer",
   choose: "Choisir l’authentification IA",
   change: "Modifier",

@@ -267,18 +267,26 @@ extension ActiveClient {
     }
   }
 
-  func pendingInputs(_ snapshot: ChatSnapshot) async throws -> [PendingChatInput] {
+  func pendingInputs(_ snapshot: ChatSnapshot, cached: [PendingChatInput]) async throws
+    -> PendingPage
+  {
     let scope = inputScope(snapshot)
-    guard !scope.conversationID.isEmpty else { return [] }
+    guard !scope.conversationID.isEmpty else { return PendingPage() }
     return try await connection.call(credential) { rpc, headers in
       let api = Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
       var query = Chapchoo_Conversations_OwnerInputsRequest()
       query.scope = scope
       query.limit = 20
+      query.knownIds = Array(
+        cached.filter { $0.receipt.conversationID == scope.conversationID }.map(\.receipt.id)
+          .prefix(25))
       let retained: Chapchoo_Conversations_RetainedInputs = try await api.inputs(
         query, metadata: headers, options: VerifiedConnection.deadline)
       return try await withThrowingTaskGroup(of: PendingChatInput.self) { group in
         for input in retained.inputs {
+          guard input.hasAcceptance, !input.acceptance.requestID.isEmpty,
+            !input.acceptance.id.isEmpty, input.acceptance.conversationID == scope.conversationID
+          else { throw ClientFailure.invalidResponse }
           group.addTask {
             var result = Chapchoo_Conversations_OwnerInputResultRequest()
             result.agentID = scope.agentID
@@ -298,7 +306,15 @@ extension ActiveClient {
                 .inputState(query, metadata: headers, options: VerifiedConnection.deadline)
               resume = state.needsExecution
             }
+
+            let text: String
+            if let previous = cached.first(where: { $0.receipt == input.acceptance }) {
+              text = previous.text
+            } else {
+              text = try await retainedText(input, scope: scope, api: api, headers: headers)
+            }
             return PendingChatInput(
+              text: text, attachments: input.attachments.map(\.displayName),
               receipt: input.acceptance, failed: status.failed, needsResume: resume,
               delivery: status.delivery.observation
             )
@@ -306,7 +322,9 @@ extension ActiveClient {
         }
         var values: [PendingChatInput] = []
         for try await value in group { values.append(value) }
-        return values.sorted { $0.receipt.acceptedAt < $1.receipt.acceptedAt }
+        return PendingPage(
+          inputs: values.sorted { $0.receipt.acceptedAt < $1.receipt.acceptedAt },
+          closed: Set(retained.closedIds))
       }
     }
   }
@@ -338,18 +356,25 @@ extension ActiveClient {
     }
   }
 
-  func retryInput(_ input: PendingChatInput, snapshot: ChatSnapshot) async throws {
+  func retryInput(_ input: PendingChatInput, snapshot: ChatSnapshot) async throws
+    -> Chapchoo_Conversations_InputAcceptance
+  {
     guard snapshot.canSend, input.failed else { throw ClientFailure.unavailable }
     let scope = inputScope(snapshot)
-    try await connection.call(credential) { rpc, headers in
+    return try await connection.call(credential) { rpc, headers in
       var request = Chapchoo_Conversations_OwnerRetryInput()
       request.scope = scope
       request.originalInputID = input.receipt.id
       request.originalRequestID = input.receipt.requestID
       request.requestID = UUID().uuidString
-      let _: Chapchoo_Conversations_InputAcceptance =
+      let receipt: Chapchoo_Conversations_InputAcceptance =
         try await Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
         .retryInput(request, metadata: headers, options: VerifiedConnection.deadline)
+      guard receipt.requestID == request.requestID, receipt.conversationID == scope.conversationID
+      else {
+        throw ClientFailure.invalidResponse
+      }
+      return receipt
     }
   }
 
@@ -361,6 +386,8 @@ extension ActiveClient {
 }
 
 struct PendingChatInput: Identifiable, Sendable {
+  let text: String
+  let attachments: [String]
   let receipt: Chapchoo_Conversations_InputAcceptance
   let failed: Bool
   var needsResume = false
