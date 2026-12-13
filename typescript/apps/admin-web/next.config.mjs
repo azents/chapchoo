@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   PHASE_DEVELOPMENT_SERVER,
   PHASE_PRODUCTION_SERVER,
@@ -17,6 +18,11 @@ export default async function nextConfig(phase) {
     return { ...shared, assetPrefix: getConfig().basePath };
   }
   const { default: createNextIntlPlugin } = await import("next-intl/plugin");
+  // Copy files into the physical package. Writing below the pnpm link can
+  // create a directory before the standalone tracer installs the link.
+  const nextRoot = dirname(
+    fileURLToPath(import.meta.resolve("next/package.json")),
+  );
   const development = {};
   if (phase === PHASE_DEVELOPMENT_SERVER) {
     const { getConfig } = await import("./src/config/index.ts");
@@ -40,7 +46,7 @@ export default async function nextConfig(phase) {
         "./src/config/index.ts",
         "./node_modules/@chapchoo/web-core/package.json",
         "./node_modules/@chapchoo/web-core/dist/config.js",
-        "./node_modules/next/**/*",
+        `${relative(import.meta.dirname, nextRoot)}/**/*`,
       ],
     },
   });
