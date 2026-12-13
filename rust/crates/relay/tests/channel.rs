@@ -1,3 +1,4 @@
+mod pool;
 mod support;
 use chapchoo_protocol::relay::Chunk;
 use chapchoo_relay::carrier::{CHUNK_LIMIT, channel, pump};
@@ -301,7 +302,7 @@ async fn pairing_then_fresh_channel_proof_and_revocation() -> Result<(), Failure
 
 const SEGMENT: &str = "x-chapchoo-segment-bin";
 
-async fn resume_phone(
+async fn resume_leg(
     channel: Channel,
     id: &Id,
     token: &Id,
@@ -394,8 +395,8 @@ async fn lost_ack_and_interrupted_delivery_preserve_one_ordered_lane() -> Result
         // must report acceptance without sending that byte a second time.
         drop(response);
         drop(tx);
-        assert!(resume_phone(ch.clone(), &id, &binding, 0, 1).await.is_err());
-        let (tx, mut rx, accepted) = resume_phone(ch.clone(), &id, &token, 0, 1).await?;
+        assert!(resume_leg(ch.clone(), &id, &binding, 0, 1).await.is_err());
+        let (tx, mut rx, accepted) = resume_leg(ch.clone(), &id, &token, 0, 1).await?;
         assert_eq!(accepted, 1);
         mac.write_all(&[31]).await?;
         assert_eq!(rx.message().await?.ok_or("closed")?.data, [31]);
@@ -403,9 +404,9 @@ async fn lost_ack_and_interrupted_delivery_preserve_one_ordered_lane() -> Result
         assert_eq!(rx.message().await?.ok_or("closed")?.data, [32]);
         // Only 31 reached the consumer. Fence the first attempt while
         // it is still alive and resume at 32. Reject an obsolete attempt.
-        let (new_tx, mut new_rx, accepted) = resume_phone(ch.clone(), &id, &token, 1, 2).await?;
+        let (new_tx, mut new_rx, accepted) = resume_leg(ch.clone(), &id, &token, 1, 2).await?;
         assert_eq!(accepted, 1);
-        assert!(resume_phone(ch.clone(), &id, &token, 1, 1).await.is_err());
+        assert!(resume_leg(ch.clone(), &id, &token, 1, 1).await.is_err());
         assert_eq!(new_rx.message().await?.ok_or("lost record")?.data, [32]);
         let _ = tx.send(Chunk { data: vec![99] }).await;
         new_tx.send(Chunk::default()).await?;
@@ -413,7 +414,7 @@ async fn lost_ack_and_interrupted_delivery_preserve_one_ordered_lane() -> Result
         assert_eq!(mac.read_u8().await?, 24);
         assert_eq!(broker.counts()?.matches, 1);
         broker.drain()?;
-        assert!(resume_phone(ch, &id, &token, 2, 3).await.is_err());
+        assert!(resume_leg(ch, &id, &token, 2, 3).await.is_err());
         Ok::<_, Failure>(())
     })
     .await?

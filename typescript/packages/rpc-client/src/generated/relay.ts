@@ -1118,7 +1118,7 @@ export const Session: MessageFns<Session> = {
  * An accepting broker returns a private 32-byte endpoint key followed by
  * its received data frame count (uint64 big endian). To resume, send that
  * key, the caller's received count and an increasing uint64 generation
- * instead of x-chapchoo-open-bin. Reattach to the same replica and route.
+ * instead of x-chapchoo-open-bin. Keep the same route across replicas.
  * Without the response header the original one-call channel applies.
  * Placement and admission are decided before forwarding the first record.
  */
@@ -1154,7 +1154,7 @@ export const RelayClient = makeGenericClientConstructor(RelayService, "chapchoo.
 /**
  * The same x-chapchoo-route value is required on all placement calls.
  * A route is a digest of an installation public key and a random lane.
- * Challenges and bindings are random, short-lived and local to one replica.
+ * Challenges and bindings are ephemeral and scoped to the placement store.
  */
 export type PlacementService = typeof PlacementService;
 export const PlacementService = {

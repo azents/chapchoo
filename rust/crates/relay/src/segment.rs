@@ -23,7 +23,6 @@ use tonic::{
 pub(crate) const HEADER: &str = "x-chapchoo-segment-bin";
 pub(crate) const WINDOW: usize = 8;
 pub(crate) const GRACE: Duration = Duration::from_secs(10);
-pub(crate) const ROTATE: Duration = Duration::from_secs(35);
 
 pub(crate) fn header(headers: &MetadataMap) -> Result<Option<Vec<u8>>, Status> {
     let mut values = headers.get_all_bin(HEADER).iter();

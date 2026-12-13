@@ -23,36 +23,43 @@ private key under that prefix as tls.crt and tls.key. Render
 [the template](nginx.conf.template) by replacing @LISTEN@ with the TLS
 listener address and @MEMBERS@ with one line per local backend such as
 `server 127.0.0.1:7041 max_fails=0;`. Validate with nginx -t using that
-prefix. Share one membership view across every worker. Do not balance
-independent sets of loopback backends behind a second load balancer.
-The proxy hashes each RPC by opaque route, including discovery and
-renewal. It never retries a stream on a different member.
+prefix. The template preserves the route header and disables transparent
+proxy retries. Ordinary HTTP/2 load balancing works with a shared pool.
 
-Before changing membership, stop new traffic to the previous view, send
-SIGTERM to drain its brokers, then activate the new view. Retire previous
-connections before releasing the replacement. Endpoints must register
-again, discover a fresh binding and repeat inner authentication. Each
-member admits at most 1024 pending challenges and 1024 live lanes. Each
-direction forwards at most 16 KiB per data frame. Updated endpoints and
-brokers negotiate replacement of individual Relay.Open calls every 35
-seconds. They can also resume after a shorter proxy cutoff. Keep the
-opaque route and binary gRPC metadata intact across calls, including
-x-chapchoo-segment-bin. Treat this header as sensitive and exclude it
-from access logs. No special long-lived request timeout is required
-for this mechanism.
+## Choose the placement store
 
-The same replica must retain the binding. Each side can reattach within
-ten seconds. Bounded, in-memory windows hold up to eight unconfirmed
-encrypted frames per direction per hop. A restarted broker cannot restore
-them. Upgrade the broker and both endpoints for continuity on both legs.
-Older peers still work with one call per endpoint and fall back to normal
-channel recovery when that call ends.
+- One process needs no external service. Its memory holds all route state.
+  For independent memory workers keep the template's consistent hash and
+  stable membership. Replacing a memory worker loses its sessions.
+- To allow any replica to take over, set `CHAPCHOO_RELAY_REDIS_URL` on
+  every broker to the same private Redis service. Use a dedicated volatile
+  store without persistence or eviction. Keep its URL secret and use TLS
+  over untrusted networks. The pool uses RESP3, Lua scripts and Pub/Sub.
+  Budget one connection per live leg plus short-lived placement requests.
+  Use the same role and verification policy on all pool members.
+  No session affinity, extra proxy or special timeout setting is required.
+  The template's hash directive is optional in this mode.
+- Drain existing sessions when changing stores. Do not mix independent
+  memory workers with a shared pool. A store outage can interrupt service.
+  After state loss endpoints register again and verify a new channel.
 
-Each minute, brokers report aggregate admission, expiry, binding
-miss, disconnect and match wait counters on stderr. Backend HTTP/2
-keepalive uses a 30-second interval with a 10-second timeout. Ingress
-stream inactivity limits are one hour. Exercise edge-specific idle and
-drain limits before releasing an installation.
+## Recovery
+
+Keep `x-chapchoo-route` and binary gRPC metadata intact. Exclude admission
+headers and `x-chapchoo-segment-bin` from logs. Healthy streaming calls
+remain open. Upgrade both endpoints and the broker to resume either leg.
+Legacy endpoints retain single-call behavior. After an interruption each
+upgraded endpoint can reattach for ten seconds. A crash without a detach
+leaves a twelve-second lease refreshed once per second. Grants still expire
+on schedule. Send SIGTERM to drain a pool member before stopping it.
+
+Each store admits up to 1024 pending challenges and 1024 routes.
+Each hop retains up to eight unconfirmed 16 KiB encrypted frames per
+direction. The broker uses HTTP/2 keepalive every 30 seconds with a
+ten-second timeout. The sample ingress uses one-hour inactivity limits.
+
+Run `bash scripts/check-change-loss.sh` with Docker available to exercise
+cross-replica recovery using disposable Redis.
 
 With nginx on PATH, run
 `cargo test --locked -p chapchoo-relay --test ingress -- --include-ignored`

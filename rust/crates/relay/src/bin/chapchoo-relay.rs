@@ -79,6 +79,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "self-hosted" => Broker::default(),
             _ => return Err(invalid().into()),
         };
+        let broker = match env::var("CHAPCHOO_RELAY_REDIS_URL") {
+            Ok(url) => broker.with_redis(&url).map_err(|_| invalid())?,
+            Err(env::VarError::NotPresent) => broker,
+            Err(env::VarError::NotUnicode(_)) => return Err(invalid().into()),
+        };
         let router = server
             .add_service(PlacementServer::new(broker.clone()).max_decoding_message_size(1024))
             .add_service(

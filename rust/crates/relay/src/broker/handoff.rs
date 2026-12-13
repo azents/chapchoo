@@ -4,13 +4,13 @@ use super::{Broker, Incoming, Lane, Output, expired, opened, output, random};
 use crate::{
     grant::{Id, denied, unavailable},
     placement::{OPEN, routing},
-    segment::{self, End, GRACE, HEADER, ROTATE, WINDOW, Window},
+    segment::{self, End, GRACE, HEADER, WINDOW, Window},
 };
 use chapchoo_protocol::relay::Chunk;
 use std::sync::Arc;
 use tokio::{
     sync::{Semaphore, mpsc, oneshot},
-    time::{sleep, sleep_until, timeout},
+    time::{sleep_until, timeout},
 };
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use tonic::{Request, Response, Status, Streaming, metadata::MetadataValue};
@@ -151,7 +151,6 @@ async fn serve(
             biased;
             () = &mut monitor => return,
             next = &mut replacement => match next { Some(value) => Some(value), None => return },
-            () = sleep(ROTATE) => None,
             end = window.drive(&mut source, &sink, call.incoming, wire) => match end {
                 Ok(End::Replace) => None,
                 _ => return,
