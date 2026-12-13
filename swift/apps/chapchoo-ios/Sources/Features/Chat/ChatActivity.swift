@@ -397,8 +397,11 @@ extension ActiveClient {
       let options = VerifiedConnection.deadline
       async let model: Chapchoo_Conversations_OwnerConversationModel = api.model(
         request, metadata: headers, options: options)
-      async let supply: Chapchoo_Conversations_SavedSupply = api.getSupply(
-        request, metadata: headers, options: options)
+      async let supply: Chapchoo_Conversations_SavedSupply =
+        self.isMac
+        ? .init()
+        : api.getSupply(
+          request, metadata: headers, options: options)
       async let prompt: Chapchoo_Conversations_CurrentSystemPrompt = api.systemPrompt(
         request, metadata: headers, options: options)
       let (selection, saved, applied) = try await (model, supply, prompt)

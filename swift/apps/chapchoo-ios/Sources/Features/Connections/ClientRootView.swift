@@ -12,6 +12,7 @@ struct ClientRootView: View {
     var successPage: WorkspaceDrawerPage?
   }
 
+  @Environment(\.scenePhase) private var scenePhase
   @State private var model = ClientModel()
   @State private var drawer: WorkspaceDrawerPage?
   @State private var connectionReturn: ConnectionReturn?
@@ -58,6 +59,9 @@ struct ClientRootView: View {
                 if attempt.server.id.scheme == "http" { LocalNetworkSettingsLink() }
               }
               Button("Servers", action: backToConnections)
+            }
+            .task(id: scenePhase) {
+              if scenePhase == .active, let attempt { await model.retrySavedMac(attempt) }
             }
           case .changed(let server):
             ServerChangedView(model: model, server: server, showServers: backToConnections)
@@ -197,11 +201,19 @@ private struct AddServerView: View {
   let model: ClientModel
   let cancel: () -> Void
   @State private var address = ""
+  @State private var pairing = false
   @FocusState private var addressFocused: Bool
 
   var body: some View {
     ClientAuthPanel(title: "Add Server") {
       VStack(alignment: .leading, spacing: 16) {
+        Button("Pair a Mac", systemImage: "qrcode.viewfinder") {
+          addressFocused = false
+          pairing = true
+        }
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+        .disabled(model.isWorking)
+        .sheet(isPresented: $pairing) { PairMacView(model: model).chapchooSheet() }
         VStack(alignment: .leading, spacing: 6) {
           Text("Server address").font(.subheadline.weight(.semibold))
           TextField("https://chapchoo.example.com", text: $address)
@@ -373,12 +385,12 @@ private struct ServerListView: View {
               model.select(server)
             } label: {
               HStack(spacing: 12) {
-                Image(systemName: "server.rack")
+                Image(systemName: server.isMac ? "desktopcomputer" : "server.rack")
                   .frame(width: 40, height: 40)
                   .background(ChapchooTheme.surface, in: .rect(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 4) {
                   Text(server.name).font(.subheadline.weight(.semibold))
-                  Text(server.id.absoluteString).font(.caption).foregroundStyle(ChapchooTheme.quiet)
+                  Text(server.displayAddress).font(.caption).foregroundStyle(ChapchooTheme.quiet)
                     .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -434,7 +446,10 @@ private struct ServerEditor: View {
     Form {
       Section("Connection") {
         TextField("Name", text: $name)
-        Text(server.id.absoluteString).font(.footnote).foregroundStyle(.secondary)
+        Text(server.displayAddress).font(.footnote).foregroundStyle(.secondary)
+        if let mac = server.destination.mac {
+          LabeledContent("Device ID", value: String(mac.registration.relayText.prefix(8)))
+        }
         Button("Rename") { model.rename(server, to: name) }
           .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           .disabled(
@@ -449,22 +464,26 @@ private struct ServerEditor: View {
             model.select(server, account: account)
           }
           .contextMenu {
-            Button("Sign Out") {
-              dismiss()
-              onSelect()
-              model.signOut(account, of: server, removeAccount: false)
-            }
-            Button("Remove Account", role: .destructive) {
-              dismiss()
-              onSelect()
-              model.signOut(account, of: server, removeAccount: true)
+            if !server.isMac {
+              Button("Sign Out") {
+                dismiss()
+                onSelect()
+                model.signOut(account, of: server, removeAccount: false)
+              }
+              Button("Remove Account", role: .destructive) {
+                dismiss()
+                onSelect()
+                model.signOut(account, of: server, removeAccount: true)
+              }
             }
           }
         }
-        Button("Add Account", systemImage: "person.badge.plus") {
-          dismiss()
-          onSelect()
-          model.select(server, addAccount: true)
+        if !server.isMac {
+          Button("Add Account", systemImage: "person.badge.plus") {
+            dismiss()
+            onSelect()
+            model.select(server, addAccount: true)
+          }
         }
       }
       .listRowBackground(ChapchooTheme.surface)
@@ -509,6 +528,7 @@ private struct ClientWorkspaceView: View {
     _drawer = drawer
     self.changeConnection = changeConnection
     _agentList = State(initialValue: WorkspaceAgentRead(active: active, session: model))
+    _creating = State(initialValue: model.creations[active] != nil)
     let saved = model.registry.selection?.conversationAgentID
     _restoring = State(initialValue: saved)
     if saved != nil { _compactColumn = State(initialValue: .detail) }
@@ -552,7 +572,7 @@ private struct ClientWorkspaceView: View {
       .chapchooSheet()
     }
     .sheet(isPresented: $creating) {
-      CreateAgentView(active: active) { id in
+      CreateAgentView(active: active, creations: model.creations) { id in
         Task { await load(selecting: id) }
       }
       .chapchooSheet()

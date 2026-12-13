@@ -350,6 +350,8 @@ pub mod computers {
         PresentCreation,
         historical_creation_result::Outcome,
         AgentListRequest,
+        LocalInputRequest,
+        LocalInputState,
         CreateAgentRequest,
         create_agent_request::Environment,
         CreateAgentResult,

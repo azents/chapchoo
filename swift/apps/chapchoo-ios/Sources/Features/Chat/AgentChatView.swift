@@ -239,6 +239,7 @@ struct AgentChatView: View {
           PendingInputRow(
             input: item, canRetry: model.canSend && !model.activityReadFailed && !model.working,
             canRemove: model.connected && !model.activityReadFailed && !model.working,
+            resume: { model.resumePending(item) },
             retry: { model.retryPending(item) },
             remove: { model.deletePending(item) }
           )
@@ -464,6 +465,7 @@ private struct PendingInputRow: View {
   let input: PendingChatInput
   let canRetry: Bool
   let canRemove: Bool
+  let resume: () -> Void
   let retry: () -> Void
   let remove: () -> Void
 
@@ -476,6 +478,7 @@ private struct PendingInputRow: View {
         Button("Remove", role: .destructive, action: remove).disabled(!canRemove)
       } else {
         Label("Waiting to deliver", systemImage: "clock")
+        if input.needsResume { Button("Resume", action: resume).disabled(!canRemove) }
       }
     }
     .font(.footnote)

@@ -1172,3 +1172,5 @@ async fn paired_creation_is_scoped_and_read_only_recovery_does_not_start_work() 
     host.shutdown().await;
     Ok(())
 }
+
+mod relay;

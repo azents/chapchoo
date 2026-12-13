@@ -91,7 +91,7 @@ struct WorkspaceNavigationDrawer: View {
           page = .connections
         } label: {
           HStack(spacing: ChapchooMetrics.smallSpacing) {
-            Image(systemName: "server.rack")
+            Image(systemName: scope.destination.mac != nil ? "desktopcomputer" : "server.rack")
               .frame(width: 28)
               .foregroundStyle(ChapchooTheme.quiet)
               .accessibilityHidden(true)
@@ -194,30 +194,32 @@ struct WorkspaceNavigationDrawer: View {
               .drawerRow(selected: selected)
             }
             .accessibilityLabel("\(entry.email), \(server.name)")
-            .accessibilityHint(server.id.absoluteString)
+            .accessibilityHint(server.displayAddress)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .drawerListRow()
           }
-          Button {
-            connectionAction(.addAccount(server))
-          } label: {
-            Label("Add Account", systemImage: "plus")
-              .foregroundStyle(ChapchooTheme.quiet)
-              .drawerRow()
+          if !server.isMac {
+            Button {
+              connectionAction(.addAccount(server))
+            } label: {
+              Label("Add Account", systemImage: "plus")
+                .foregroundStyle(ChapchooTheme.quiet)
+                .drawerRow()
+            }
+            .accessibilityLabel("Add Account to \(server.name)")
+            .drawerListRow()
           }
-          .accessibilityLabel("Add Account to \(server.name)")
-          .drawerListRow()
         } header: {
           Label {
             VStack(alignment: .leading, spacing: 3) {
               Text(server.name).font(.subheadline.weight(.semibold))
                 .foregroundStyle(ChapchooTheme.ink)
-              Text(server.id.absoluteString).lineLimit(2)
+              Text(server.displayAddress).lineLimit(2)
                 .font(.caption).foregroundStyle(ChapchooTheme.quiet)
             }
             .textCase(nil)
           } icon: {
-            Image(systemName: "server.rack")
+            Image(systemName: server.isMac ? "desktopcomputer" : "server.rack")
               .foregroundStyle(ChapchooTheme.quiet)
           }
           .padding(.vertical, ChapchooMetrics.smallSpacing)

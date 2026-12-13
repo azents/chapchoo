@@ -32,6 +32,24 @@ struct ActiveClient: Sendable {
   let connection: VerifiedConnection
   let credential: SessionCredential
 
+  var isMac: Bool { scope.destination.mac != nil }
+
+  func prepareMacAgent(_ agent: ClientAgent) async throws {
+    guard isMac else { return }
+    let team = workspace.id
+    try await connection.call(credential) { rpc, headers in
+      var request = Chapchoo_Computers_AgentRequest()
+      request.agentID = agent.id
+      let result: Chapchoo_Computers_Agent = try await Chapchoo_Computers_LocalAgents.Client(
+        wrapping: rpc
+      )
+      .prepare(request, metadata: headers, options: VerifiedConnection.deadline)
+      guard result.id == agent.id, result.teamID == team else {
+        throw ClientFailure.invalidResponse
+      }
+    }
+  }
+
   func agents() async throws -> [ClientAgent] {
     let workspaceID = workspace.id
     return try await connection.call(credential) { rpc, metadata in
@@ -42,9 +60,15 @@ struct ActiveClient: Sendable {
       var agents: [ClientAgent] = []
       var cursors = Set<String>()
       while true {
-        let page: Chapchoo_Computers_AgentList = try await service.list(
-          request, metadata: metadata, options: VerifiedConnection.deadline
-        )
+        let page: Chapchoo_Computers_AgentList =
+          if self.isMac {
+            try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc).list(
+              request, metadata: metadata, options: VerifiedConnection.deadline)
+          } else {
+            try await service.list(
+              request, metadata: metadata, options: VerifiedConnection.deadline
+            )
+          }
         guard page.items.allSatisfy({ $0.teamID == workspaceID }) else {
           throw ClientFailure.invalidResponse
         }
@@ -68,6 +92,7 @@ final class ClientModel {
   }
 
   struct ConnectionAttempt {
+    var retryDelay = 1
     let server: SavedServer
     let account: ConnectedAccount?
   }
@@ -89,6 +114,7 @@ final class ClientModel {
   private(set) var notice: String?
 
   let reads = ClientReadStore()
+  let creations = PendingAgentCreations()
   private let storage: RegistryStorage
   private let keychain: SessionKeychain
   private var operation: Task<Void, Never>?
@@ -126,6 +152,75 @@ final class ClientModel {
     navigate(to: registry.servers.isEmpty ? .addServer : .serverList)
   }
 
+  func pairMac(
+    code: String, phone: String, retry: PendingMac?,
+    pending: @Sendable (PendingMac) async -> Void,
+    display: @Sendable (PairingComparison) async -> Void
+  ) async throws {
+    let login: MacLogin
+    if let retry {
+      // The one-time invitation can expire after approval. Only the pinned
+      // installation and fresh proof for the retained registration matter now.
+      login = try await retry.verify()
+    } else {
+      let invitation = try MacInvitation(code: code)
+      let existing = registry.servers.first {
+        $0.destination.mac?.installation == invitation.message.installation
+      }
+      let prior = try existing.flatMap { server -> MacAccess? in
+        guard let account = server.accounts.first else { throw ClientFailure.invalidResponse }
+        let scope = SessionScope(destination: server.destination, accountID: account.id)
+        return try keychain.load(scope)?.mac
+      }
+      login = try await VerifiedConnection.pair(
+        invite: invitation, phone: phone, existingDevice: prior?.device, pending: pending,
+        display: display)
+    }
+    do {
+      try Task.checkCancellation()
+      guard case .addServer = screen else { throw CancellationError() }
+      let server = login.server
+      let scope = SessionScope(destination: server.destination, accountID: login.account.id)
+      let existing = registry.servers.first { $0.id == server.id }
+      if let existing, existing.accounts.first?.id != login.account.id {
+        throw ClientFailure.serverChanged
+      }
+      try keychain.save(login.credential, to: scope)
+      var next = registry
+      next.update(server)
+      next.selection = nil
+      try persist(next)
+      if let existing, existing.destination != scope.destination {
+        _ = try detachAccounts(existing.accounts, from: existing)
+      }
+      try await showWorkspace(
+        login.connection, scope: scope, account: login.account, credential: login.credential)
+    } catch {
+      await login.connection.close()
+      throw error
+    }
+  }
+
+  private func openMac(_ scope: SessionScope, name: String) async throws -> MacLogin {
+    guard let access = try keychain.load(scope)?.mac, access.registration == scope.destination.mac
+    else {
+      throw PairingFailure.offline
+    }
+    let origin = try ServerAddress(scope.destination.clientOrigin.absoluteString, originOnly: true)
+    let login = try await VerifiedConnection.connectMac(origin: origin, access: access, name: name)
+    guard login.server.destination == scope.destination, login.account.id == scope.accountID else {
+      await login.connection.close()
+      throw ClientFailure.serverChanged
+    }
+    return login
+  }
+
+  private func macRemoved(_ server: SavedServer) {
+    guard registry.servers.contains(where: { $0.destination == server.destination }) else { return }
+    remove(server)
+    notice = PairingFailure.removed.errorDescription
+  }
+
   func verify(_ input: String) {
     run { [self] in
       let address = try ServerAddress(input)
@@ -149,11 +244,34 @@ final class ClientModel {
     connect(ConnectionAttempt(server: server, account: addAccount ? nil : selected))
   }
 
+  func retrySavedMac(_ attempt: ConnectionAttempt) async {
+    guard attempt.server.isMac, let account = attempt.account else { return }
+    do {
+      try await Task.sleep(for: .seconds(attempt.retryDelay))
+      try Task.checkCancellation()
+    } catch { return }
+    guard case .unavailable(let current?, _) = screen, current.server == attempt.server,
+      current.account == account
+    else { return }
+    var next = attempt
+    next.retryDelay = min(30, attempt.retryDelay * 2)
+    connect(next)
+  }
+
   func connect(_ attempt: ConnectionAttempt) {
     let server = attempt.server
     navigate(to: .loading(server.name))
     run { [self] in
       do {
+        if server.isMac {
+          guard let account = attempt.account else { throw PairingFailure.offline }
+          let scope = SessionScope(destination: server.destination, accountID: account.id)
+          let login = try await openMac(scope, name: server.name)
+          try Task.checkCancellation()
+          try await showWorkspace(
+            login.connection, scope: scope, account: login.account, credential: login.credential)
+          return
+        }
         let verified = try await VerifiedConnection.open(
           address: server.id.absoluteString, expected: server.destination
         )
@@ -178,12 +296,15 @@ final class ClientModel {
           verified.connection, scope: scope, account: desiredAccount, credential: credential)
       } catch is CancellationError {
         throw CancellationError()
+      } catch PairingFailure.removed {
+        try Task.checkCancellation()
+        macRemoved(server)
       } catch ClientFailure.serverChanged {
         try Task.checkCancellation()
         screen = .changed(server)
       } catch {
         try Task.checkCancellation()
-        screen = .unavailable(attempt, Self.message(error))
+        screen = .unavailable(attempt, Self.message(server.isMac ? PairingFailure.offline : error))
       }
     }
   }
@@ -395,6 +516,26 @@ final class ClientModel {
   // credential on its replacement until discovery and the saved pin agree.
   func replaceClosedTransport(_ active: ActiveClient) async throws {
     let destination = active.scope.destination
+    if destination.mac != nil {
+      guard let server = registry.servers.first(where: { $0.destination == destination }) else {
+        throw CancellationError()
+      }
+      do {
+        let login = try await openMac(active.scope, name: server.name)
+        guard isCurrent(active), !Task.isCancelled else {
+          await login.connection.close()
+          throw CancellationError()
+        }
+        try await showWorkspace(
+          login.connection, scope: active.scope, account: login.account,
+          credential: login.credential)
+        await active.connection.close()
+      } catch PairingFailure.removed {
+        guard isCurrent(active), !Task.isCancelled else { throw CancellationError() }
+        macRemoved(server)
+      }
+      return
+    }
     let verified = try await VerifiedConnection.open(
       address: destination.address.absoluteString, expected: destination)
     do {
@@ -486,6 +627,7 @@ final class ClientModel {
         let scope = SessionScope(destination: server.destination, accountID: account.id)
         try keychain.remove(scope)
         reads.clear(scope)
+        creations.clear(scope)
       }
       var next = registry
       next.update(
@@ -514,6 +656,8 @@ final class ClientModel {
       let credential = try keychain.load(scope)
       try keychain.remove(scope)
       reads.clear(scope)
+      creations.clear(scope)
+      if server.isMac { return nil }
       return credential.map { RetiredSession(scope: scope, credential: $0) }
     }
   }
@@ -586,6 +730,9 @@ final class ClientModel {
   }
 
   static func message(_ error: any Error) -> String {
+    if let failure = error as? PairingFailure, let description = failure.errorDescription {
+      return description
+    }
     if let failure = error as? ClientFailure, let description = failure.errorDescription {
       return description
     }

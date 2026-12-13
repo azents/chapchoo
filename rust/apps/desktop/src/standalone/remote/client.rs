@@ -103,6 +103,40 @@ impl Client {
 
 #[tonic::async_trait]
 impl LocalAgents for Client {
+    async fn input_state(
+        &self,
+        request: Request<wire::LocalInputRequest>,
+    ) -> Result<Response<wire::LocalInputState>, Status> {
+        let q = request.into_inner();
+        self.0.check().map_err(error)?;
+        let scope = chat::MessageScope {
+            agent_id: q.agent_id,
+            conversation_id: q.conversation_id,
+        };
+        let current = chat::inputs::chat_input_status(&self.0, scope, q.request_id)
+            .await
+            .map_err(error)?;
+        Ok(Response::new(wire::LocalInputState {
+            needs_execution: current.is_some_and(|state| state.needs_execution(&q.input_id)),
+        }))
+    }
+
+    async fn resume_input(
+        &self,
+        request: Request<wire::LocalInputRequest>,
+    ) -> Result<Response<()>, Status> {
+        let q = request.into_inner();
+        self.0.check().map_err(error)?;
+        let scope = chat::MessageScope {
+            agent_id: q.agent_id,
+            conversation_id: q.conversation_id,
+        };
+        chat::inputs::chat_resume_input(&self.0, scope, q.request_id, q.input_id)
+            .await
+            .map_err(error)?;
+        Ok(Response::new(()))
+    }
+
     async fn list(
         &self,
         request: Request<wire::AgentListRequest>,

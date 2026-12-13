@@ -71,8 +71,8 @@ impl TryFrom<NativeTarget> for ConversationDeliveryTarget {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct MessageScope {
-    agent_id: String,
-    conversation_id: String,
+    pub(super) agent_id: String,
+    pub(super) conversation_id: String,
 }
 
 impl MessageScope {

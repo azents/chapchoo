@@ -80,6 +80,7 @@ struct VerifiedServer: Codable, Hashable, Sendable {
   let address: URL
   let clientOrigin: URL
   let fingerprint: Data?
+  var mac: MacRegistration? = nil
 }
 
 private struct ConnectionDescriptor: Decodable {

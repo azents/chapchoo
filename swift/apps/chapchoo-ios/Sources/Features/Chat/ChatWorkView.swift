@@ -192,8 +192,10 @@ struct ChatWorkView: View {
             Divider()
             settingsRow(.permission)
             Divider()
-            settingsRow(.runtime)
-            Divider()
+            if !active.isMac {
+              settingsRow(.runtime)
+              Divider()
+            }
             settingsRow(.prompt)
           }
           .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)

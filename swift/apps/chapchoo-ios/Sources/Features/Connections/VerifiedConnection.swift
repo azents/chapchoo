@@ -6,6 +6,11 @@ struct ConnectedAccount: Codable, Hashable, Identifiable, Sendable {
   let id: String
   let email: String
 
+  init(localID: String) {
+    id = localID
+    email = String(localized: "Local")
+  }
+
   init(_ user: Chapchoo_Accounts_User) throws {
     guard !user.id.isEmpty, !user.email.isEmpty else { throw ClientFailure.invalidResponse }
     id = user.id
@@ -16,6 +21,14 @@ struct ConnectedAccount: Codable, Hashable, Identifiable, Sendable {
 struct SessionCredential: Codable, Sendable {
   let token: String
   let expiresAt: Date
+
+  var mac: MacAccess? = nil
+
+  init(mac: MacAccess) {
+    self.mac = mac
+    token = ""
+    expiresAt = .distantFuture
+  }
 
   init(_ session: Chapchoo_Accounts_AuthSession) throws {
     guard !session.token.isEmpty, session.hasExpiresAt else { throw ClientFailure.invalidResponse }
@@ -28,6 +41,12 @@ struct ClientWorkspace: Hashable, Identifiable, Sendable {
   let id: String
   let name: String
   let isPersonal: Bool
+
+  init(localID: String) {
+    id = localID
+    name = String(localized: "Local")
+    isPersonal = true
+  }
 
   init(_ team: Chapchoo_Accounts_Team) throws {
     guard !team.id.isEmpty, !team.name.isEmpty else { throw ClientFailure.invalidResponse }
@@ -51,14 +70,26 @@ actor VerifiedConnection {
   private let task: Task<Void, any Error>
   private var state = State.verifying
 
-  private init(transport: ServerTransport) {
+  private let pipe: RelayPipe?
+  private var localWorkspace: ClientWorkspace?
+
+  init(transport: ServerTransport, rpc supplied: RPC? = nil, pipe: RelayPipe? = nil) {
+    self.pipe = pipe
     self.transport = transport
-    let rpc = RPC(transport: transport)
+    let rpc = supplied ?? RPC(transport: transport)
     self.rpc = rpc
     task = Task { try await rpc.runConnections() }
   }
 
-  deinit { task.cancel() }
+  deinit {
+    task.cancel()
+    pipe?.close()
+  }
+
+  func admitMac(_ destination: VerifiedServer, team: String) {
+    localWorkspace = ClientWorkspace(localID: team)
+    state = .admitted(destination)
+  }
 
   static func open(
     address: String, expected: VerifiedServer? = nil,
@@ -130,6 +161,7 @@ actor VerifiedConnection {
 
   func close() {
     state = .closed
+    pipe?.close()
     task.cancel()
   }
 
@@ -176,7 +208,11 @@ actor VerifiedConnection {
   }
 
   func workspaces(_ credential: SessionCredential) async throws -> [ClientWorkspace] {
-    try await call(credential) { client, metadata in
+    if let localWorkspace {
+      try requireAdmission()
+      return [localWorkspace]
+    }
+    return try await call(credential) { client, metadata in
       let result: Chapchoo_Accounts_Teams = try await Chapchoo_Accounts_TeamManagement.Client(
         wrapping: client
       )
@@ -199,6 +235,13 @@ actor VerifiedConnection {
     _ body: @Sendable (RPC, Metadata) async throws -> Result
   ) async throws -> Result {
     try requireAdmission()
+    if case .admitted(let destination) = state, let registration = destination.mac {
+      guard registration == credential.mac?.registration, pipe != nil else {
+        throw ClientFailure.unavailable
+      }
+      return try await body(rpc, [:])
+    }
+    guard credential.mac == nil else { throw ClientFailure.unavailable }
     do {
       return try await body(rpc, ["authorization": "Bearer \(credential.token)"])
     } catch let error as RPCError where Self.isInvalidSession(error) {

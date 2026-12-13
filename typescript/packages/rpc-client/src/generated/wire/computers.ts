@@ -497,6 +497,18 @@ export interface ResourceInventory {
   nextAfter: ResourceCursor | undefined;
 }
 
+/** Inner Client only. These operations have no hosted Computer lifecycle. */
+export interface LocalInputRequest {
+  agentId: string;
+  conversationId: string;
+  requestId: string;
+  inputId: string;
+}
+
+export interface LocalInputState {
+  needsExecution: boolean;
+}
+
 function createBasePage(): Page {
   return { after: undefined, limit: 0 };
 }
@@ -5449,6 +5461,152 @@ export const ResourceInventory: MessageFns<ResourceInventory> = {
     message.nextAfter = (object.nextAfter !== undefined && object.nextAfter !== null)
       ? ResourceCursor.fromPartial(object.nextAfter)
       : undefined;
+    return message;
+  },
+};
+
+function createBaseLocalInputRequest(): LocalInputRequest {
+  return { agentId: "", conversationId: "", requestId: "", inputId: "" };
+}
+
+export const LocalInputRequest: MessageFns<LocalInputRequest> = {
+  encode(message: LocalInputRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(18).string(message.conversationId);
+    }
+    if (message.requestId !== "") {
+      writer.uint32(26).string(message.requestId);
+    }
+    if (message.inputId !== "") {
+      writer.uint32(34).string(message.inputId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LocalInputRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseLocalInputRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.inputId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<LocalInputRequest>, I>>(base?: I): LocalInputRequest {
+    return LocalInputRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LocalInputRequest>, I>>(object: I): LocalInputRequest {
+    const message = createBaseLocalInputRequest();
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.requestId = object.requestId ?? "";
+    message.inputId = object.inputId ?? "";
+    return message;
+  },
+};
+
+function createBaseLocalInputState(): LocalInputState {
+  return { needsExecution: false };
+}
+
+export const LocalInputState: MessageFns<LocalInputState> = {
+  encode(message: LocalInputState, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.needsExecution !== false) {
+      writer.uint32(8).bool(message.needsExecution);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LocalInputState {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseLocalInputState();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.needsExecution = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<LocalInputState>, I>>(base?: I): LocalInputState {
+    return LocalInputState.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LocalInputState>, I>>(object: I): LocalInputState {
+    const message = createBaseLocalInputState();
+    message.needsExecution = object.needsExecution ?? false;
     return message;
   },
 };
