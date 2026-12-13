@@ -11,11 +11,25 @@
 pub mod relay {
     tonic::include_proto!("chapchoo.relay");
 
-    impl std::fmt::Debug for Chunk {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("Chunk").finish_non_exhaustive()
-        }
+    macro_rules! redacted_debug {
+        ($($message:ty),+ $(,)?) => {$(
+            impl std::fmt::Debug for $message {
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.debug_struct(stringify!($message)).finish_non_exhaustive()
+                }
+            }
+        )+};
     }
+    redacted_debug!(
+        Chunk,
+        Route,
+        Ticket,
+        HostRequest,
+        Admission,
+        Enrollment,
+        Grant,
+        Renewal
+    );
 }
 
 /// Component tool messages contain private arguments/results and sealed scope.

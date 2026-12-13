@@ -98,7 +98,7 @@ generate_rpc() {
       --plugin="protoc-gen-grpc-swift-2=$plugins/protoc-gen-grpc-swift-2" \
       --swift_out="$generated" --grpc-swift-2_out="$generated" \
       --grpc-swift-2_opt=Client=true,Server=false \
-      accounts.proto authentication.proto computers.proto conversations.proto
+      accounts.proto authentication.proto computers.proto conversations.proto relay.proto
   )
 }
 

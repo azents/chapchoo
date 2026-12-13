@@ -9,6 +9,7 @@ use std::{
 
 const NODE_FILES: &[&str] = &[
     "accounts.proto",
+    "relay.proto",
     "control.proto",
     "computers.proto",
     "authentication.proto",

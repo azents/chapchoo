@@ -491,6 +491,10 @@ test.describe("Assembled account and team acceptance", () => {
       ),
       "Reset does not authenticate the recipient",
     ).toBe(false);
+    // The open tab already observes revocation. Wait for its own redirect
+    // before separately exercising navigation with the revoked session.
+    await member.bringToFront();
+    await expect(member).toHaveURL(`${assembly.generalUrl}/login`);
     await member.goto(`${assembly.generalUrl}/`);
     await expect(member).toHaveURL(`${assembly.generalUrl}/login`);
     await login(member, assembly.generalUrl, {
@@ -517,6 +521,8 @@ test.describe("Assembled account and team acceptance", () => {
     await administrator.goto(`${assembly.adminUrl}/`);
     await logout(administrator);
     await expect(administrator).toHaveURL(`${assembly.adminUrl}/login`);
+    await sharedGeneral.bringToFront();
+    await expect(sharedGeneral).toHaveURL(`${assembly.generalUrl}/login`);
     await sharedGeneral.reload();
     await expect(sharedGeneral).toHaveURL(`${assembly.generalUrl}/login`);
     await member.goto(`${assembly.generalUrl}/`);

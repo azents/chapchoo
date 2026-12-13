@@ -1,13 +1,11 @@
-//! An isolated single pair. No product enrollment or routing.
+//! Isolated endpoints through the same routing and forwarding service as production.
 use chapchoo_protocol::accounts::{
     InstallationFingerprint,
     client_installation_client::ClientInstallationClient,
     client_installation_server::{ClientInstallation, ClientInstallationServer},
 };
 use chapchoo_protocol::relay::{
-    Chunk,
-    relay_client::RelayClient,
-    relay_server::{Relay, RelayServer},
+    placement_server::PlacementServer, relay_client::RelayClient, relay_server::RelayServer,
 };
 use chapchoo_relay::carrier::{MESSAGE_LIMIT, channel, pump};
 use hyper_util::rt::TokioIo;
@@ -16,43 +14,32 @@ use std::{error::Error, sync::Arc};
 use tokio::{
     io::{AsyncRead, AsyncWrite, DuplexStream, duplex},
     net::TcpListener,
-    sync::{Mutex, oneshot},
     task::JoinSet,
 };
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{
-    Request, Response, Status, Streaming,
+    Request, Response, Status,
     transport::{Endpoint, Server},
 };
 
 pub type Failure = Box<dyn Error + Send + Sync>;
-type Waiting = (Streaming<Chunk>, oneshot::Sender<Streaming<Chunk>>);
-#[derive(Default)]
-struct Pair(Mutex<Option<Waiting>>);
+use chapchoo_relay::{
+    broker::Broker,
+    grant::{installation, route},
+    placement,
+};
+use ring::{
+    rand::SystemRandom,
+    signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair},
+};
 
-#[tonic::async_trait]
-impl Relay for Pair {
-    type OpenStream = Streaming<Chunk>;
-
-    async fn open(
-        &self,
-        request: Request<Streaming<Chunk>>,
-    ) -> Result<Response<Self::OpenStream>, Status> {
-        let mut slot = self.0.lock().await;
-        let input = request.into_inner();
-        if let Some((other, peer)) = slot.take() {
-            peer.send(input)
-                .map_err(|_| Status::cancelled("peer left"))?;
-            return Ok(Response::new(other));
-        }
-        let (tx, rx) = oneshot::channel();
-        *slot = Some((input, tx));
-        drop(slot);
-        rx.await
-            .map(Response::new)
-            .map_err(|_| Status::cancelled("peer left"))
-    }
+pub fn test_key() -> Result<EcdsaKeyPair, Failure> {
+    let rng = SystemRandom::new();
+    let der = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
+        .map_err(|_| "fixture key")?;
+    EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, der.as_ref(), &rng)
+        .map_err(|_| "fixture key".into())
 }
 
 pub async fn tunnel(
@@ -62,9 +49,11 @@ pub async fn tunnel(
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let endpoint = Endpoint::from_shared(format!("http://{}", listener.local_addr()?))?;
     tasks.spawn(async move {
+        let broker = Broker::default();
         Server::builder()
+            .add_service(PlacementServer::new(broker.clone()))
             .add_service(
-                RelayServer::new(Pair::default())
+                RelayServer::new(broker)
                     .max_decoding_message_size(MESSAGE_LIMIT)
                     .max_encoding_message_size(MESSAGE_LIMIT),
             )
@@ -74,11 +63,21 @@ pub async fn tunnel(
     });
     let (apple, apple_rx) = channel();
     let (host, host_rx) = channel();
-    let mut left =
-        RelayClient::new(endpoint.connect().await?).max_decoding_message_size(MESSAGE_LIMIT);
-    let mut right =
-        RelayClient::new(endpoint.connect().await?).max_decoding_message_size(MESSAGE_LIMIT);
-    let (a, b) = tokio::try_join!(left.open(apple_rx), right.open(host_rx))?;
+    let left = endpoint.connect().await?;
+    let right = endpoint.connect().await?;
+    let key = test_key()?;
+    let lane = [9; 32];
+    let id = route(&installation(&key)?, &lane);
+    let request = placement::host(right.clone(), &key, lane, None, host_rx).await?;
+    let b = RelayClient::new(right)
+        .max_decoding_message_size(MESSAGE_LIMIT)
+        .open(request)
+        .await?;
+    let binding = placement::locate(left.clone(), &id).await?;
+    let a = RelayClient::new(left)
+        .max_decoding_message_size(MESSAGE_LIMIT)
+        .open(placement::open_request(&id, binding, Vec::new(), apple_rx)?)
+        .await?;
     let (transport, app) = duplex(64 * 1024);
     tasks.spawn(async move { Ok(pump(phone, a.into_inner(), apple).await?) });
     tasks.spawn(async move { Ok(pump(transport, b.into_inner(), host).await?) });
