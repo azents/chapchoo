@@ -25,6 +25,7 @@ async function installFixture(
   mode:
     | "standard"
     | "lost_ack"
+    | "not_received"
     | "queued"
     | "working"
     | "rejected"
@@ -468,6 +469,8 @@ async function installFixture(
                   args.offset,
                 );
               case "chat_send": {
+                if (mode === "not_received")
+                  throw new Error("Send never arrived");
                 if (mode === "rejected" && !rejected) {
                   rejected = true;
                   return { type: "rejected", error: "input_not_admitted" };
@@ -967,6 +970,30 @@ test("recovers the accepted Send after a lost acknowledgement and an Agent switc
   await expect(
     page.getByRole("button", { name: "Send", exact: true }),
   ).toBeDisabled();
+});
+
+test("can set aside an unconfirmed Send without losing the original bubble", async ({
+  page,
+}) => {
+  await installFixture(page, [first], "not_received");
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  const editor = page.getByRole("textbox", { name: "Message" });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await editor.fill("Keep my message");
+  await send.click();
+  await expect(editor).toHaveAttribute("aria-readonly", "true");
+  await page.getByRole("button", { name: "Activity: Atlas" }).click();
+  await page.getByRole("button", { name: "Set aside" }).click();
+  await expect(editor).toHaveAttribute("aria-readonly", "false");
+  await editor.fill("A new draft");
+  await expect(send).toBeEnabled();
+  await expect(
+    page.getByRole("log").getByText("Keep my message", { exact: true }),
+  ).toHaveCount(1);
 });
 
 test("keeps a rejected draft editable and allows a fresh explicit Send", async ({

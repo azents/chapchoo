@@ -1100,6 +1100,20 @@ export function DesktopChat({
           },
         }}
         enqueuePending={sending || Boolean(unsettled)}
+        onSetAside={
+          pending?.state === "unknown"
+            ? (): void => {
+                const { request } = pending;
+                setInput((value) => (value === request.text ? "" : value));
+                setSelected((value) => (value === request.files ? [] : value));
+                updateSend(request.agentId, (current) =>
+                  current?.request.requestId === request.requestId
+                    ? undefined
+                    : current,
+                );
+              }
+            : undefined
+        }
         inputError={
           nativeError ?? (error ? requestErrorLabel(copy, error) : undefined)
         }

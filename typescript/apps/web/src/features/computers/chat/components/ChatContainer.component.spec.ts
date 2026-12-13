@@ -810,6 +810,7 @@ for (const width of [390, 1280]) {
 
 for (const outcome of [
   "first connection",
+  "no delivery",
   "connection",
   "rejected",
   "accepted",
@@ -817,7 +818,8 @@ for (const outcome of [
   test(`actual Chat container shows the outgoing bubble while enqueue is ${outcome}`, async ({
     page,
   }) => {
-    const first = outcome === "first connection";
+    const missing = outcome === "no delivery";
+    const first = missing || outcome === "first connection";
     const interrupted = first || outcome === "connection";
     const sends: unknown[] = [];
     const admitted = Promise.withResolvers<void>();
@@ -887,7 +889,7 @@ for (const outcome of [
         case "conversations.region":
         case "conversations.activity":
           value =
-            first && !sends.length
+            missing || (first && !sends.length)
               ? firstAttachmentContainerInput.initialConversation
               : containerInput.initialConversation;
           break;
@@ -959,6 +961,22 @@ for (const outcome of [
         await expect(bubble).toContainText(draft);
         await expect(input).toHaveText("");
         await expect(input).toHaveAttribute("aria-readonly", "true");
+        if (missing) {
+          await page
+            .getByRole("button", { name: "Activity", exact: true })
+            .click();
+          await page.getByRole("button", { name: "Set aside" }).click();
+          await expect(input).toHaveAttribute("aria-readonly", "false");
+          await input.fill("A different message");
+          await expect(
+            page.getByRole("button", { name: "Send", exact: true }),
+          ).toBeEnabled();
+          await expect(bubble).toHaveCount(1);
+          await expect(bubble).toContainText(draft);
+          expect(sends).toHaveLength(1);
+          expect(unexpected).toEqual([]);
+          return;
+        }
         confirmed = true;
         await expect(input).toHaveAttribute("aria-readonly", "false");
       } else {

@@ -131,6 +131,7 @@ export interface ChatProps {
     remove: (index: number) => void;
   };
   enqueuePending: boolean;
+  onSetAside?: () => void;
   inputError?: string;
   activity: ConversationActivity;
   thinking: boolean;

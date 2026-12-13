@@ -27,7 +27,14 @@ import {
 } from "@chapchoo/web-core/conversation-form";
 import { useDisplay } from "@chapchoo/web-core/display-context";
 import { useLocale } from "next-intl";
-import { createElement, useContext, useEffect, useRef, useState } from "react";
+import {
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { trpc } from "@/shared/rpc/client";
 import {
   requestCode,
@@ -203,6 +210,20 @@ export function useChatContainer(props: ChatInput): ChatProps {
       retry: false,
     },
   );
+  // Releasing the editor never removes the submission or retries its effect.
+  const releaseComposer = useCallback(() => {
+    if (!unsettled) {
+      return;
+    }
+    setInput((current) => (current === unsettled.text ? "" : current));
+    setFileDraft((current) =>
+      current.key === unsettled.fileKey && current.files === unsettled.files
+        ? { key: unsettled.fileKey, files: [] }
+        : current,
+    );
+    setInputError(void 0);
+    setUnsettled(null);
+  }, [unsettled]);
   useEffect(() => {
     if (!unsettled || !acceptanceConversation) {
       return;
@@ -224,15 +245,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
     if (!accepted) {
       return;
     }
-    setInput((current) => (current === unsettled.text ? "" : current));
-    setFileDraft((current) =>
-      current.key === unsettled.fileKey && current.files === unsettled.files
-        ? { key: unsettled.fileKey, files: [] }
-        : current,
-    );
-    setInputError(void 0);
-    setUnsettled(null);
+    releaseComposer();
   }, [
+    releaseComposer,
     unsettled,
     acceptanceConversation,
     exactInput.data,
@@ -936,6 +951,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
         setFileError(null);
       },
     },
+    onSetAside: unsettled ? releaseComposer : void 0,
     enqueuePending:
       attachmentSendPending || sendMutation.isPending || unsettled != null,
     inputError:

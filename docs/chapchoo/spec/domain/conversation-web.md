@@ -527,7 +527,10 @@ different pending observations. Queue acceptance clears only an unchanged
 submitted draft. An upload failure or definitive enqueue rejection returns
 the draft to the composer with an adjacent error notice. A lost response
 keeps the outgoing bubble visible. Clients check for acceptance by request ID
-without automatically resending the message. Original input text survives until actual Inserted/Steered
+without automatically resending the message. **Set aside** in Activity releases
+the composer when no receipt arrives. The original bubble and request identity
+remain available for reconciliation with a later server read.
+Original input text survives until actual Inserted/Steered
 pickup commits the ordinary user message and removes the queue item, or explicit
 deletion removes a failed item. Native history is not fabricated from queue rows.
 Steering does not manufacture a native message ID.

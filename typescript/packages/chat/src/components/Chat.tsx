@@ -16,6 +16,7 @@ import {
   Group,
   Loader,
   ScrollArea,
+  Stack,
   Text,
 } from "@mantine/core";
 import { useLayoutEffect, useRef } from "react";
@@ -568,6 +569,21 @@ export function Chat(props: ChatProps): ReactElement {
                   <ChatIcon name="chevron" />
                 </a>
                 {props.activityNotice}
+                {props.onSetAside ? (
+                  <Stack gap="xs" align="start">
+                    <Text size="sm">{c.deliveryUnconfirmed}</Text>
+                    <Button
+                      variant="subtle"
+                      size="xs"
+                      onClick={() => {
+                        props.onSetAside?.();
+                        props.onClose();
+                      }}
+                    >
+                      {c.setAside}
+                    </Button>
+                  </Stack>
+                ) : null}
                 {refreshIssue ? (
                   <Group justify="space-between">
                     <Text size="sm">{refreshIssue}</Text>
