@@ -12,6 +12,7 @@ import { ProfilePreview } from "@chapchoo/chat/components/ProfilePreview";
 import { profileStyle } from "@chapchoo/chat/profilePalette";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { ApplicationShell } from "@chapchoo/ui/ApplicationShell";
+import { LoadingFeedback } from "@chapchoo/ui/Feedback";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { PageFailure } from "@chapchoo/ui/PageFailure";
 import { ProviderIcon } from "@chapchoo/ui/ProviderIcon";
@@ -22,7 +23,6 @@ import {
   Box,
   Button,
   Group,
-  Loader,
   Stack,
   Text,
   TextInput,
@@ -165,7 +165,9 @@ export function AgentCreation(props: AgentCreationProps): ReactElement {
                   onSelect={props.onProvider}
                 />
               ) : null}
-              {props.providers.type === "loading" ? <Loader size="sm" /> : null}
+              {props.providers.type === "loading" ? (
+                <LoadingFeedback message={c.refreshing} />
+              ) : null}
               {props.providers.type === "loaded" &&
               props.providers.items.length === 0 ? (
                 <Text c="dimmed">{c.noProviders}</Text>

@@ -40,9 +40,16 @@ export interface FeedbackProps {
 
 export function LoadingFeedback({ message }: LoadingFeedbackProps): ReactNode {
   return (
-    <Group gap="sm" role="status" aria-live="polite" py="lg">
+    <Group
+      gap="sm"
+      justify="center"
+      w="100%"
+      role="status"
+      aria-live="polite"
+      py="lg"
+    >
       <Loader size="sm" aria-hidden="true" />
-      <Text size="sm" c="dimmed">
+      <Text size="sm" c="dimmed" ta="center">
         {message}
       </Text>
     </Group>

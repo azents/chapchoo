@@ -740,6 +740,10 @@ for (const story of [
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await expect(input).toBeEnabled();
     if (story === "reader-error-with-active-work") {
+      await expect(page.getByRole("log").getByRole("alert")).toHaveCount(0);
+      await expect(page.locator("[data-activity-indicator]")).toContainText(
+        "Conversation could not be updated",
+      );
       await input.fill("Recorded history is unavailable, but I can write.");
       await expect(
         page.getByRole("button", { name: "Send", exact: true }),

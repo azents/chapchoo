@@ -16,6 +16,7 @@ import {
   Group,
   Loader,
   ScrollArea,
+  Stack,
   Text,
 } from "@mantine/core";
 import { useLayoutEffect, useRef } from "react";
@@ -245,15 +246,23 @@ export function Chat(props: ChatProps): ReactElement {
     startup.reason === "sourceUnavailable" &&
     Boolean(props.conversation.region.header.native);
   const motionSource = `${agent.id}:${props.conversation.region.header.conversationId}:${props.conversation.region.header.source?.snapshotId ?? ""}`;
-  const indicatorStatus = props.activityError?.title ?? props.status;
+  const messagesFailed =
+    props.messages.read === "error" || props.messages.olderRead === "error";
+  const activityFailed =
+    props.conversation.read === "error" ||
+    props.conversation.olderRead === "error";
+  const refreshIssue = messagesFailed
+    ? c.error
+    : activityFailed
+      ? c.activityRefreshError
+      : undefined;
+  const indicatorStatus =
+    props.activityError?.title ?? refreshIssue ?? props.status;
   return (
     <>
       <AgentTheme palette={agent.paletteKey}>
         <main className={classes.workspace} aria-label={agent.name}>
-          <header
-            className={classes.presenceHeader}
-            data-placement={props.headerPlacement}
-          >
+          <header className={classes.presenceHeader}>
             <div className={classes.left}>{props.windowControls}</div>
             <div className={classes.presence} ref={f.profileRef}>
               <button
@@ -277,7 +286,10 @@ export function Chat(props: ChatProps): ReactElement {
                 loadingLabel={c.loading}
                 onOpen={props.onOpen}
                 status={indicatorStatus}
-                statusLoading={!props.activityError && props.statusLoading}
+                statusLoading={
+                  !props.activityError &&
+                  (Boolean(refreshIssue) || props.statusLoading)
+                }
                 statusWorking={props.statusWorking}
                 working={working}
               >
@@ -380,6 +392,7 @@ export function Chat(props: ChatProps): ReactElement {
                   props.conversation.region.header.state !== "loading" &&
                   props.messages.region.messages.length === 0 &&
                   props.conversation.region.records.length === 0 &&
+                  !props.conversation.submissions?.length &&
                   !props.conversation.region.inputs?.length ? (
                     <div key="empty" className={classes.empty}>
                       <CharacterArtwork
@@ -556,6 +569,36 @@ export function Chat(props: ChatProps): ReactElement {
                   <ChatIcon name="chevron" />
                 </a>
                 {props.activityNotice}
+                {props.onSetAside ? (
+                  <Stack gap="xs" align="start">
+                    <Text size="sm">{c.deliveryUnconfirmed}</Text>
+                    <Button
+                      variant="subtle"
+                      size="xs"
+                      onClick={() => {
+                        props.onSetAside?.();
+                        props.onClose();
+                      }}
+                    >
+                      {c.setAside}
+                    </Button>
+                  </Stack>
+                ) : null}
+                {refreshIssue ? (
+                  <Group justify="space-between">
+                    <Text size="sm">{refreshIssue}</Text>
+                    <Button
+                      variant="subtle"
+                      size="xs"
+                      onClick={() => {
+                        if (messagesFailed) props.messages.onRead();
+                        if (activityFailed) props.conversation.onRead();
+                      }}
+                    >
+                      {c.retry}
+                    </Button>
+                  </Group>
+                ) : null}
                 {props.activityError ? (
                   <section
                     className={classes.activityError}

@@ -93,15 +93,15 @@ test("a secondary coarse pointer keeps the larger shell and control frames", asy
 });
 
 for (const width of [1280, 390]) {
-  test(`shared form sizes align at ${width}px and preserve enlarged text`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    for (const story of [
-      "control-sizes",
-      "disabled-control-sizes",
-      "invalid-control-sizes",
-    ]) {
+  for (const story of [
+    "control-sizes",
+    "disabled-control-sizes",
+    "invalid-control-sizes",
+  ]) {
+    test(`shared form ${story} align at ${width}px and preserve enlarged text`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
       await page.goto(
         `/iframe.html?id=shared-ui-fields--${story}&viewMode=story`,
       );
@@ -127,37 +127,40 @@ for (const width of [1280, 390]) {
         await page.evaluate((value) => {
           document.documentElement.style.fontSize = value;
         }, scale);
-        for (const pair of await page.locator("[data-control-pair]").all()) {
-          const frame = pair.locator(".mantine-Input-input").first();
-          const button = pair.locator(".mantine-Button-root");
-          const inputBox = await frame.boundingBox();
-          const buttonBox = await button.boundingBox();
-          expect(inputBox).not.toBeNull();
-          expect(buttonBox).not.toBeNull();
-          // Multi-value controls may wrap when text enlarges or space narrows.
-          if (
-            width === 390 &&
-            (await pair.locator(".mantine-MultiSelect-root").count())
-          ) {
-            expect(inputBox?.height ?? 0).toBeGreaterThanOrEqual(
-              (buttonBox?.height ?? 0) - 1,
-            );
+        // Measure each pair in the same layout pass at this scale.
+        const measurements = await page
+          .locator("[data-control-pair]")
+          .evaluateAll((pairs) =>
+            pairs.map((pair) => {
+              const input = pair.querySelector(".mantine-Input-input");
+              const buttons = pair.querySelectorAll(".mantine-Button-root");
+              const editor = pair.querySelector(
+                'input:not([type="hidden"]),select',
+              );
+              if (!input || buttons.length !== 1 || !buttons[0]) {
+                throw new Error("Missing or ambiguous form control");
+              }
+              return {
+                field: input.getBoundingClientRect().height,
+                button: buttons[0].getBoundingClientRect().height,
+                wraps: Boolean(pair.querySelector(".mantine-MultiSelect-root")),
+                font: editor
+                  ? parseFloat(getComputedStyle(editor).fontSize)
+                  : null,
+              };
+            }),
+          );
+        expect(measurements).toHaveLength(35);
+        for (const { field, button, wraps, font } of measurements) {
+          expect(field).toBeGreaterThan(0);
+          expect(button).toBeGreaterThan(0);
+          if (width === 390 && wraps) {
+            expect(field).toBeGreaterThanOrEqual(button - 1);
           } else {
-            expect(
-              Math.abs((inputBox?.height ?? 0) - (buttonBox?.height ?? 0)),
-            ).toBeLessThanOrEqual(1);
+            expect(Math.abs(field - button)).toBeLessThanOrEqual(1);
           }
-          if (width === 390) {
-            const editor = pair
-              .locator('input:not([type="hidden"]),select')
-              .first();
-            if (await editor.count()) {
-              expect(
-                await editor.evaluate((element) =>
-                  parseFloat(getComputedStyle(element).fontSize),
-                ),
-              ).toBeGreaterThanOrEqual(16);
-            }
+          if (width === 390 && font !== null) {
+            expect(font).toBeGreaterThanOrEqual(16);
           }
         }
         expect(
@@ -166,8 +169,8 @@ for (const width of [1280, 390]) {
             .evaluate((element) => element.getBoundingClientRect().height),
         ).toBeGreaterThan(44);
       }
-    }
-  });
+    });
+  }
 }
 
 test("desktop sidebar and workspace scroll independently, including short windows", async ({

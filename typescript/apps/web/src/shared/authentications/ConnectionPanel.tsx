@@ -2,6 +2,7 @@ import { CodexMark } from "@chapchoo/chat/components/CodexMark";
 import { ConnectionCard } from "@chapchoo/chat/components/ConnectionCard";
 import classes from "@chapchoo/chat/components/ConnectionPanel.module.css";
 import { formatDisplayDate } from "@chapchoo/ui/displayFormatting";
+import { LoadingFeedback } from "@chapchoo/ui/Feedback";
 import { InteractiveSurface } from "@chapchoo/ui/InteractiveSurface";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { ResponsiveDialog } from "@chapchoo/ui/ResponsiveDialog";
@@ -14,7 +15,6 @@ import {
   CopyButton,
   Divider,
   Group,
-  Loader,
   PasswordInput,
   SegmentedControl,
   SimpleGrid,
@@ -103,7 +103,7 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
           </Stack>
         </Alert>
       ) : props.loading ? (
-        <Loader size="sm" />
+        <LoadingFeedback message={c.loading} />
       ) : props.items.length === 0 ? (
         <Stack className={classes.empty} align="center" gap="md">
           <CodexMark basePath={props.basePath} />
@@ -391,18 +391,12 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
                   >
                     {c.openDevice}
                   </Button>
-                  <Group gap="sm" role="status">
-                    <Loader size="sm" />
-                    <Text>{c.checking}</Text>
-                  </Group>
+                  <LoadingFeedback message={c.checking} />
                 </>
               ) : state.type === "starting" ||
                 state.type === "checking" ||
                 state.type === "exchanging" ? (
-                <Group>
-                  <Loader size="sm" />
-                  <Text role="status">{c.checking}</Text>
-                </Group>
+                <LoadingFeedback message={c.checking} />
               ) : state.type === "expired" ||
                 state.type === "cancelled" ||
                 state.type === "failed" ||

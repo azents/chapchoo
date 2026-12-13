@@ -735,21 +735,15 @@ export function ConversationBody({
       }
       surface={surface}
     >
-      {messages?.read === "error" || messages?.olderRead === "error" ? (
-        <Group key="message-error" role="alert">
-          <Text>{copy.error}</Text>
-          <Button variant="subtle" onClick={messages.onRead}>
-            {copy.retry}
-          </Button>
-        </Group>
-      ) : null}
       {surface === "transcript"
         ? messages?.region.messages.map((message) => (
             <article
               key={
-                message.sourceInputId
-                  ? `input:${message.sourceInputId}`
-                  : `message:${message.id}`
+                message.sourceInputRequestId
+                  ? `request:${message.sourceInputRequestId}`
+                  : message.sourceInputId
+                    ? `input:${message.sourceInputId}`
+                    : `message:${message.id}`
               }
               id={`message-${encodeURIComponent(message.id)}`}
               data-kind={message.role}
@@ -819,7 +813,8 @@ export function ConversationBody({
             </article>
           ))
         : null}
-      {controls.read === "error" || controls.olderRead === "error" ? (
+      {surface === "history" &&
+      (controls.read === "error" || controls.olderRead === "error") ? (
         <Group
           key="activity-error"
           role="alert"
@@ -827,9 +822,7 @@ export function ConversationBody({
           justify="space-between"
         >
           <Text size="sm" c="dimmed">
-            {surface === "transcript"
-              ? copy.activityRefreshError
-              : copy.recordsError}
+            {copy.recordsError}
           </Text>
           <Button variant="subtle" size="xs" onClick={controls.onRead}>
             {copy.retry}
@@ -837,12 +830,12 @@ export function ConversationBody({
         </Group>
       ) : surface === "history" &&
         (controls.read === "loading" || controls.olderRead === "loading") ? (
-        <Text key="activity-loading" role="status">
+        <Text key="activity-loading" role="status" ta="center">
           {copy.loading}
         </Text>
       ) : null}
       {messages?.read === "loading" ? (
-        <Text key="message-loading" role="status">
+        <Text key="message-loading" role="status" ta="center">
           {copy.loading}
         </Text>
       ) : null}
@@ -999,14 +992,16 @@ export function ConversationBody({
           (input) =>
             surface !== "history" &&
             !messages?.region.messages.some(
-              (message) => message.sourceInputId === input.id,
+              (message) =>
+                message.sourceInputId === input.id ||
+                message.sourceInputRequestId === input.requestId,
             ),
         )
         .map((input) => (
           <section
             className={`${classes.record} ${classes.pendingInput}`}
             aria-label={copy.you}
-            key={`input:${input.id}`}
+            key={`request:${input.requestId}`}
             data-input-operation={input.id}
             data-input-state={input.observation}
             data-kind="user"
@@ -1036,6 +1031,26 @@ export function ConversationBody({
             />
           </section>
         ))}
+      {surface === "transcript"
+        ? controls.submissions?.map((draft) => (
+            <section
+              key={`request:${draft.requestId}`}
+              className={`${classes.record} ${classes.pendingInput}`}
+              aria-label={copy.you}
+              data-input-state="sending"
+              data-kind="user"
+            >
+              <UserMessageBody copy={copy}>
+                <Markdown text={draft.text} preserveLineBreaks />
+                {draft.fileNames.map((name, index) => (
+                  <Text key={`${index}:${name}`} size="sm">
+                    {name}
+                  </Text>
+                ))}
+              </UserMessageBody>
+            </section>
+          ))
+        : null}
     </ConversationItems>
   );
 }

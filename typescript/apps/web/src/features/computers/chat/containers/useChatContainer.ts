@@ -4,6 +4,7 @@ import {
   InstructionEvidenceNotice,
 } from "@chapchoo/chat/components/InstructionEvidence";
 import { SupplyContent } from "@chapchoo/chat/components/Supply";
+import { useChatSubmissions } from "@chapchoo/chat/containers/useChatSubmissions";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
 import {
   activityStatus,
@@ -26,7 +27,14 @@ import {
 } from "@chapchoo/web-core/conversation-form";
 import { useDisplay } from "@chapchoo/web-core/display-context";
 import { useLocale } from "next-intl";
-import { createElement, useContext, useEffect, useRef, useState } from "react";
+import {
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { trpc } from "@/shared/rpc/client";
 import {
   requestCode,
@@ -129,11 +137,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
   } | null>(null);
   const [unsettled, setUnsettled] = useState<{
     agentId: string;
-    conversationId: string;
+    conversationId?: string;
     requestId: string;
     text: string;
-    snapshotId?: string;
-    uploadIds: readonly string[];
     files: File[];
     fileKey: string;
   } | null>(null);
@@ -174,24 +180,39 @@ export function useChatContainer(props: ChatInput): ChatProps {
     fileDraft.key === fileKey || fileDraft.key === `${agent.id}:`
       ? fileDraft.files
       : [];
+  const messageReader = useMessageReader(
+    props.initialMessages,
+    props.initial.teamId,
+    product.access === "authorized",
+    props.initialReadErrors?.messages,
+  );
+  const { submissions, enqueue, reject } = useChatSubmissions(
+    region,
+    messageReader.region,
+  );
+  // The first text Send can create a conversation before its response is lost.
+  // Discover the ID from the normal read path, then query the original request.
+  const acceptanceConversation =
+    unsettled?.conversationId ??
+    region.header.conversationId ??
+    messageReader.region.conversationId;
+  const canCheckAcceptance =
+    unsettled != null && Boolean(acceptanceConversation);
   const exactInput = trpc.conversations.inputAcceptance.useQuery(
     {
       agentId: unsettled?.agentId ?? agent.id,
-      conversationId: unsettled?.conversationId ?? "unselected",
+      conversationId: acceptanceConversation ?? "unselected",
       requestId: unsettled?.requestId ?? "unselected",
     },
     {
-      enabled: unsettled != null,
-      refetchInterval: unsettled ? 1500 : false,
+      enabled: canCheckAcceptance,
+      refetchInterval: canCheckAcceptance ? 1500 : false,
       retry: false,
     },
   );
-  useEffect(() => {
-    if (
-      !unsettled ||
-      exactInput.data?.requestId !== unsettled.requestId ||
-      exactInput.data.conversationId !== unsettled.conversationId
-    ) {
+  // Releasing the editor never removes the submission or retries its effect.
+  const releaseComposer = useCallback(() => {
+    if (!unsettled) {
       return;
     }
     setInput((current) => (current === unsettled.text ? "" : current));
@@ -202,7 +223,37 @@ export function useChatContainer(props: ChatInput): ChatProps {
     );
     setInputError(void 0);
     setUnsettled(null);
-  }, [unsettled, exactInput.data]);
+  }, [unsettled]);
+  useEffect(() => {
+    if (!unsettled || !acceptanceConversation) {
+      return;
+    }
+    const { requestId } = unsettled;
+    const conversationId = acceptanceConversation;
+    const accepted =
+      (exactInput.data?.requestId === requestId &&
+        exactInput.data.conversationId === conversationId) ||
+      region.inputs?.some(
+        (item) =>
+          item.requestId === requestId &&
+          item.conversationId === conversationId,
+      ) ||
+      (messageReader.region.conversationId === conversationId &&
+        messageReader.region.messages.some(
+          (item) => item.sourceInputRequestId === requestId,
+        ));
+    if (!accepted) {
+      return;
+    }
+    releaseComposer();
+  }, [
+    releaseComposer,
+    unsettled,
+    acceptanceConversation,
+    exactInput.data,
+    region.inputs,
+    messageReader.region,
+  ]);
   const stopTarget = JSON.stringify([
     region.header.conversationId,
     region.header.native?.snapshotId,
@@ -215,12 +266,6 @@ export function useChatContainer(props: ChatInput): ChatProps {
     stop?.conversationId === region.header.conversationId
       ? stop
       : null;
-  const messageReader = useMessageReader(
-    props.initialMessages,
-    props.initial.teamId,
-    product.access === "authorized",
-    props.initialReadErrors?.messages,
-  );
   // Full records have their own lazy read owner; activity is not a history seed.
   const recentInitial = useRef<ConversationRegion>({
     ...props.initialConversation,
@@ -378,6 +423,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
       requestId,
       text,
     };
+    enqueue({ ...target, files });
+    floating.followLatest();
+    let submitted = false;
     const uploadIds: string[] = [];
     try {
       if (files.length > 0) {
@@ -453,6 +501,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
           return;
         }
       }
+      submitted = true;
       await sendMutation.mutateAsync({
         ...target,
         ...(uploadIds.length ? { uploadIds } : {}),
@@ -463,9 +512,10 @@ export function useChatContainer(props: ChatInput): ChatProps {
       );
       floating.followLatest();
     } catch (error) {
-      // Keep the draft. Only the server queue can introduce a pending bubble,
-      // including when acceptance succeeded but its response was lost.
       const outcome = requestError(error);
+      if (outcome === "rejected") {
+        reject(requestId);
+      }
       const reason = requestReason(error);
       const limit =
         reason === "DOMAIN_REASON_ATTACHMENT_FILE_BYTES"
@@ -479,22 +529,24 @@ export function useChatContainer(props: ChatInput): ChatProps {
         setFileError({ key: fileDraft.key, error: limit });
         return;
       }
-      if (uploadIds.length && target.conversationId && outcome !== "rejected") {
+      if (outcome !== "rejected") {
         setUnsettled({
           ...target,
-          conversationId: target.conversationId,
-          uploadIds,
           files,
           fileKey: fileDraft.key,
         });
+      } else {
+        setInputError({
+          agentId: target.agentId,
+          conversationId: target.conversationId,
+          requestId,
+          error: outcome,
+        });
       }
-      setInputError({
-        agentId: target.agentId,
-        conversationId: target.conversationId,
-        requestId,
-        error: outcome,
-      });
     } finally {
+      if (!submitted) {
+        reject(requestId);
+      }
       setUploadProgress(null);
       inputBusy.current = false;
     }
@@ -711,6 +763,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
       ? region.stop
       : void 0;
   const conversation: ConversationControls = {
+    submissions,
     region,
     read: reader.read,
     readingOlder: reader.readingOlder,
@@ -846,7 +899,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
     recentRecords: recentReader.region,
     recentRead: recentReader.read,
     onReadRecent: recentReader.refresh,
-    input,
+    input:
+      attachmentSendPending || sendMutation.isPending || unsettled ? "" : input,
     files: {
       selected: files,
       uploadProgress: uploadProgress ?? void 0,
@@ -897,6 +951,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
         setFileError(null);
       },
     },
+    onSetAside: unsettled ? releaseComposer : void 0,
     enqueuePending:
       attachmentSendPending || sendMutation.isPending || unsettled != null,
     inputError:
@@ -931,7 +986,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
       !sendMutation.isPending &&
       Boolean(input.trim()),
     status: presentation.label,
-    statusLoading: presentation.refreshing,
+    statusLoading: presentation.refreshing || unsettled != null,
     statusWorking: presentation.working,
     activityError: presentation.issue
       ? {

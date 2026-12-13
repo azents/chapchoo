@@ -350,12 +350,23 @@ impl ClientChanges for Client {
             agent_ids: vec![],
         }))
         .map_err(|_| unavailable())?;
+        let host = self.0.clone();
         tokio::spawn(async move {
             loop {
                 let change = tokio::select! {()=tx.closed()=>break,result=changes.next()=>result};
                 let Ok(change) = change else { break };
                 let (scope, agent_ids) = match change {
-                    chapchoo_changes::Change::Conversation(id) => (ChangeScope::Chat, vec![id]),
+                    chapchoo_changes::Change::Conversation(_) => {
+                        let Ok(time) = now() else { break };
+                        let Ok(ids) = host.store.visible_agents(&host.owner, &change, time).await
+                        else {
+                            break;
+                        };
+                        if ids.is_empty() {
+                            continue;
+                        }
+                        (ChangeScope::Chat, ids)
+                    }
                     chapchoo_changes::Change::Agent(id) => (ChangeScope::Agent, vec![id]),
                     _ => (ChangeScope::Account, vec![]),
                 };

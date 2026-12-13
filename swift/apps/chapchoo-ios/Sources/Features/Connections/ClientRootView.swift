@@ -45,7 +45,7 @@ struct ClientRootView: View {
                 SignInIdentity(
                   destination: target.destination, expectedAccountID: target.expectedAccount?.id))
           case .loading(let name):
-            ProgressView("Connecting to \(name)…")
+            ChapchooLoading("Connecting to \(name)…")
               .navigationTitle("Chapchoo")
               .toolbar { Button("Servers", action: backToConnections) }
           case .unavailable(let attempt, let message):
@@ -85,7 +85,7 @@ struct ClientRootView: View {
               )
               .keyboardShortcut(.cancelAction)
             }
-            ProgressView("Connecting to \(connecting)…")
+            ChapchooLoading("Connecting to \(connecting)…")
           }
           .padding(ChapchooTheme.contentPadding)
         }
@@ -132,6 +132,12 @@ struct ClientRootView: View {
 
   private func changeConnection(_ action: WorkspaceConnectionAction, from active: ActiveClient) {
     guard model.isCurrent(active) else { return }
+    if case .select(let server, let account) = action,
+      server.destination == active.scope.destination, account.id == active.account.id
+    {
+      drawer = .navigation
+      return
+    }
     connectionReturn = ConnectionReturn(scope: active.scope)
     switch action {
     case .select(let server, let account):
@@ -382,7 +388,7 @@ private struct ServerListView: View {
           HStack(spacing: 8) {
             Button {
               onSelect()
-              model.select(server)
+              if server.destination != selected { model.select(server) }
             } label: {
               HStack(spacing: 12) {
                 Image(systemName: server.isMac ? "desktopcomputer" : "server.rack")
@@ -617,7 +623,7 @@ private struct ClientWorkspaceView: View {
             Button("Agents", action: closeChat)
           }
         } else {
-          ProgressView("Opening conversation…")
+          ChapchooLoading("Opening conversation…")
         }
       } else if sizeClass == .regular {
         home
@@ -637,7 +643,7 @@ private struct ClientWorkspaceView: View {
 
       switch agentList.state {
       case .loading:
-        ProgressView("Loading Agents…")
+        ChapchooLoading("Loading Agents…")
       case .failed(let message):
         ChapchooNotice(message: message)
         Button("Try Again") { Task { await load() } }
@@ -707,7 +713,7 @@ private struct ClientWorkspaceView: View {
         }
         .refreshable { await load() }
       case .loading:
-        ProgressView("Loading Agents…")
+        ChapchooLoading("Loading Agents…")
       }
     }
     .chapchooCanvas()
@@ -778,7 +784,7 @@ private struct ClientWorkspaceView: View {
             let selected =
               server.destination == active.scope.destination && account.id == active.scope.accountID
             Button {
-              model.select(server, account: account)
+              if !selected { model.select(server, account: account) }
             } label: {
               Text((String(server.name.prefix(1)) + String(account.email.prefix(1))).uppercased())
                 .font(.subheadline.weight(.semibold))

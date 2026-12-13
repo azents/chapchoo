@@ -39,7 +39,7 @@ struct AgentChatView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      if isCompact { compactHeader }
+      if isCompact { compactHeader } else { presence.padding(.top, 8) }
       if showsEmptyConversation {
         emptyConversation
       } else {
@@ -52,7 +52,6 @@ struct AgentChatView: View {
     .toolbar(isCompact ? .hidden : .visible, for: .navigationBar)
     .toolbar {
       if !isCompact {
-        ToolbarItem(placement: .principal) { presence }
         ToolbarItem(placement: .topBarTrailing) { agentActions }
       }
     }
@@ -162,9 +161,26 @@ struct AgentChatView: View {
 
   private var agentActions: some View {
     Menu {
-      Button("Agent Details", systemImage: "person.crop.circle") { details = true }
-      Button("Execution Settings", systemImage: "slider.horizontal.3") { settings = true }
-      Button("Work Status", systemImage: "list.bullet.rectangle") { activity = true }
+      if model.completedStart && !model.connected {
+        Button("Reconnect", systemImage: "arrow.clockwise", action: model.reconnect)
+      }
+      if model.headlineError != nil {
+        Button("Try Again") { Task { await model.refreshMessages() } }
+      }
+      if let unconfirmed = model.unconfirmed, !model.working {
+        Button("Check Message Delivery") { model.confirmDelivery(unconfirmed) }
+          .disabled(!model.connected)
+        Button("Set Aside", action: model.setAsideUnconfirmed)
+      }
+      if let last = model.setAside.last {
+        Button("Check Delivery") { model.confirmDelivery(last) }
+          .disabled(model.working || !model.connected)
+      }
+      if model.current != nil {
+        Button("Agent Details", systemImage: "person.crop.circle") { details = true }
+        Button("Execution Settings", systemImage: "slider.horizontal.3") { settings = true }
+        Button("Work Status", systemImage: "list.bullet.rectangle") { activity = true }
+      }
       if model.canStop {
         Button("Stop Agent Work", systemImage: "stop.circle", role: .destructive) { model.stop() }
       }
@@ -175,12 +191,12 @@ struct AgentChatView: View {
     }
     .foregroundStyle(palette.ink)
     .accessibilityLabel("Agent Actions")
-    .disabled(model.current == nil)
+    .disabled(model.current == nil && !model.completedStart)
   }
 
   private var showsEmptyConversation: Bool {
-    model.state.loaded && model.visibleMessages.isEmpty && model.headlineError == nil
-      && model.pending.isEmpty && model.questions.isEmpty && !model.activityReadFailed
+    model.state.loaded && model.visibleMessages.isEmpty
+      && model.pending.isEmpty && model.questions.isEmpty
   }
 
   private var emptyConversation: some View {
@@ -217,32 +233,10 @@ struct AgentChatView: View {
           .id(message.id)
         }
         if !model.state.loaded, model.headlineError == nil {
-          ProgressView("Loading conversation…").accessibilityIdentifier("conversation-loading")
-        }
-        if let failure = model.headlineError {
-          VStack(alignment: .leading, spacing: 8) {
-            Text(failure).foregroundStyle(.secondary)
-            Button("Try Again") { Task { await model.refreshMessages() } }
-            if model.visibleMessages.isEmpty { Button("Agents", action: leaveChat) }
-          }
-        }
-        if model.connected && model.activityReadFailed {
-          HStack {
-            Text("Could not refresh work status.").font(.footnote)
-              .foregroundStyle(ChapchooTheme.quiet)
-            Spacer()
-            Button("Try Again") { Task { await model.refreshStatus() } }
-              .buttonStyle(ChapchooActionStyle(emphasis: .quiet, palette: palette))
-          }
+          ChapchooLoading("Loading conversation…").accessibilityIdentifier("conversation-loading")
         }
         ForEach(model.pending) { item in
-          PendingInputRow(
-            input: item, canRetry: model.canSend && !model.activityReadFailed && !model.working,
-            canRemove: model.connected && !model.activityReadFailed && !model.working,
-            resume: { model.resumePending(item) },
-            retry: { model.retryPending(item) },
-            remove: { model.deletePending(item) }
-          )
+          OutgoingRow(item: item, model: model).id(item.id)
         }
         ForEach(model.questions) { item in
           Button("Respond to Request", systemImage: "questionmark.bubble") { question = item }
@@ -270,9 +264,9 @@ struct AgentChatView: View {
       if previous != nil, current != nil, !atLatest { hasNewMessages = true }
     }
     .overlay(alignment: .bottomTrailing) {
-      if !atLatest, let latest = model.visibleMessages.last {
+      if !atLatest, let latest = model.pending.last?.id ?? model.visibleMessages.last?.id {
         Button(hasNewMessages ? "View new messages" : "Scroll down", systemImage: "arrow.down") {
-          withAnimation(reduceMotion ? nil : .easeInOut) { visibleID = latest.id }
+          withAnimation(reduceMotion ? nil : .easeInOut) { visibleID = latest }
         }
         .buttonStyle(ChapchooActionStyle(emphasis: .secondary, palette: palette))
         .padding(12)
@@ -288,20 +282,6 @@ struct AgentChatView: View {
       if let percent = model.uploadProgress {
         ProgressView("Uploading attachment…", value: Double(percent), total: 100)
       }
-      if let unconfirmed = model.unconfirmed {
-        HStack {
-          Button("Check Message Delivery") { model.confirmDelivery(unconfirmed) }
-            .disabled(model.working || !model.connected)
-          Button("Set Aside", action: model.setAsideUnconfirmed).disabled(model.working)
-        }
-      }
-      if let last = model.setAside.last {
-        HStack {
-          Text("Unconfirmed message retained").font(.footnote)
-          Button("Check Delivery") { model.confirmDelivery(last) }
-            .disabled(model.working || !model.connected)
-        }
-      }
       if model.draftMatchesUnconfirmed {
         Text("Edit the draft to send a new message.").font(.footnote).foregroundStyle(.secondary)
       }
@@ -314,14 +294,6 @@ struct AgentChatView: View {
             .disabled(model.working)
         }
         .font(.footnote)
-      }
-      if model.completedStart && !model.canSend {
-        HStack {
-          Text(model.connected ? "This Computer is offline." : "The server is disconnected.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-          if !model.connected { Button("Reconnect", action: model.reconnect) }
-        }
       }
       VStack(alignment: .leading, spacing: 4) {
         TextField(
@@ -349,7 +321,10 @@ struct AgentChatView: View {
           .disabled(!model.canUpload || model.working)
           Spacer()
           Text("Codex").font(.caption).foregroundStyle(ChapchooTheme.muted)
-          Button(action: model.send) {
+          Button {
+            model.send()
+            if let submission = model.unconfirmed { visibleID = submission.requestID }
+          } label: {
             Image(systemName: "arrow.up")
               .frame(width: 20)
           }
@@ -405,16 +380,7 @@ private struct MessageRow: View {
         }
       }
       if !message.body.isEmpty {
-        Text(renderedText)
-          .foregroundStyle(ChapchooTheme.ink)
-          .textSelection(.enabled)
-          .padding(message.fromUser ? 10 : 0)
-          .background {
-            if message.fromUser {
-              RoundedRectangle(cornerRadius: ChapchooMetrics.surfaceRadius)
-                .fill(ChapchooTheme.selected)
-            }
-          }
+        MessageBody(text: message.body, fromUser: message.fromUser)
       }
       ForEach(message.attachments) { attachment in
         AttachmentTile(attachment: attachment, preview: preview) { open(attachment) }
@@ -423,12 +389,30 @@ private struct MessageRow: View {
     .frame(maxWidth: .infinity, alignment: message.fromUser ? .trailing : .leading)
   }
 
+}
+
+private struct MessageBody: View {
+  let text: String
+  let fromUser: Bool
+
+  var body: some View {
+    Text(renderedText)
+      .foregroundStyle(ChapchooTheme.ink)
+      .textSelection(.enabled)
+      .padding(fromUser ? 10 : 0)
+      .background {
+        if fromUser {
+          RoundedRectangle(cornerRadius: ChapchooMetrics.surfaceRadius).fill(ChapchooTheme.selected)
+        }
+      }
+  }
+
   private var renderedText: AttributedString {
     do {
       return try AttributedString(
-        markdown: message.body, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
     } catch {
-      return AttributedString(message.body)
+      return AttributedString(text)
     }
   }
 }
@@ -461,26 +445,44 @@ private struct AttachmentTile: View {
   }
 }
 
-private struct PendingInputRow: View {
-  let input: PendingChatInput
-  let canRetry: Bool
-  let canRemove: Bool
-  let resume: () -> Void
-  let retry: () -> Void
-  let remove: () -> Void
+private struct OutgoingRow: View {
+  let item: OutgoingMessage
+  let model: ChatModel
 
   var body: some View {
-    HStack {
-      if input.failed {
-        Label("Delivery failed", systemImage: "exclamationmark.circle")
-        Button("Retry", action: retry).disabled(!canRetry)
-        Spacer()
-        Button("Remove", role: .destructive, action: remove).disabled(!canRemove)
-      } else {
-        Label("Waiting to deliver", systemImage: "clock")
-        if input.needsResume { Button("Resume", action: resume).disabled(!canRemove) }
+    VStack(alignment: .trailing, spacing: 7) {
+      Text("You").font(.caption).foregroundStyle(.secondary)
+      VStack(alignment: .trailing, spacing: 7) {
+        if !item.text.isEmpty { MessageBody(text: item.text, fromUser: true) }
+        ForEach(item.attachments.indices, id: \.self) { index in
+          Label(item.attachments[index], systemImage: "paperclip")
+        }
       }
+      .opacity(0.6)
+      .accessibilityElement(children: .combine)
+      .accessibilityValue(item.failed ? Text("Delivery failed") : Text("Queued"))
+      HStack {
+        switch item.phase {
+        case .submitting, .accepted:
+          EmptyView()
+        case .rejected:
+          Label("Delivery failed", systemImage: "exclamationmark.circle")
+          Button("Edit") { model.editRejected(item) }
+            .disabled(!model.draft.isEmpty || !model.uploads.isEmpty || model.working)
+        case .retained(let input):
+          if input.failed {
+            Label("Delivery failed", systemImage: "exclamationmark.circle")
+            Button("Retry") { model.retryPending(input) }.disabled(!model.canSend)
+            Button("Remove", role: .destructive) { model.deletePending(input) }
+          } else if input.needsResume {
+            Button("Resume") { model.resumePending(input) }
+          }
+        }
+      }
+      .font(.footnote)
+      .disabled(
+        model.working || (item.input != nil && (!model.connected || model.activityReadFailed)))
     }
-    .font(.footnote)
+    .frame(maxWidth: .infinity, alignment: .trailing)
   }
 }

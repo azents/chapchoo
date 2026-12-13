@@ -38,7 +38,15 @@ export interface MessageControls {
   onOlder: () => void;
   onLatest: () => void;
 }
+export interface ChatSubmission {
+  agentId: string;
+  conversationId?: string;
+  requestId: string;
+  text: string;
+  fileNames: string[];
+}
 export interface ConversationControls {
+  submissions?: readonly ChatSubmission[];
   region: ConversationRegion;
   read: "ready" | "loading" | "error";
   readingOlder: boolean;
@@ -95,7 +103,6 @@ export interface ChatProps {
   basePath: string;
   detailLink: { href: string; onClick?: MouseEventHandler<HTMLAnchorElement> };
   attachmentAccess?: AttachmentAccess;
-  headerPlacement?: "window";
   windowControls?: ReactNode;
   headerControls?: ReactNode;
   statusAction?: ReactNode;
@@ -124,6 +131,7 @@ export interface ChatProps {
     remove: (index: number) => void;
   };
   enqueuePending: boolean;
+  onSetAside?: () => void;
   inputError?: string;
   activity: ConversationActivity;
   thinking: boolean;

@@ -46,8 +46,15 @@ private final class WorkHistoryModel {
     }
   }
 
-  func load() async {
-    await drain(refresh: records.isEmpty || !hasOlder)
+  private var failedHead = true
+
+  func loadOlder() async {
+    await drain(refresh: false)
+  }
+
+  func retry() async {
+    state = .loading
+    await drain(refresh: failedHead)
   }
 
   private func drain(refresh: Bool) async {
@@ -79,7 +86,10 @@ private final class WorkHistoryModel {
         }
         state = .ready
       } catch {
-        if !Task.isCancelled { state = .failed(ClientModel.message(error)) }
+        if !Task.isCancelled {
+          failedHead = head
+          state = .failed(ClientModel.message(error))
+        }
       }
     }
   }
@@ -106,7 +116,9 @@ private final class WorkHistoryModel {
     do {
       let fields = try await active.workRecordFields(record, in: snapshot, preview: true)
       try Task.checkCancellation()
-      summaries[record.id] = .ready(WorkRecordPresentation(record, fields: fields))
+      guard records.contains(where: { $0.metadata == record.metadata }) else { return }
+      summaries[record.id] = .ready(
+        WorkRecordPresentation(record, fields: fields.fields, hasDetails: fields.hasDetails))
     } catch is CancellationError {
       return
     } catch {
@@ -120,7 +132,8 @@ private final class WorkHistoryModel {
     do {
       let result = try await active.workRecordFields(record, in: snapshot)
       try Task.checkCancellation()
-      details[record.id] = .ready(result)
+      guard records.contains(where: { $0.metadata == record.metadata }) else { return }
+      details[record.id] = .ready(result.fields)
     } catch is CancellationError {
       return
     } catch {
@@ -156,7 +169,7 @@ struct ChatWorkView: View {
     self.stop = stop
     self.didEdit = didEdit
     _preview = State(
-      initialValue: WorkHistoryModel(active: active, snapshot: snapshot, pageSize: 5))
+      initialValue: WorkHistoryModel(active: active, snapshot: snapshot))
   }
 
   var body: some View {
@@ -179,8 +192,10 @@ struct ChatWorkView: View {
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("work-agent-details")
-          ComputerOverview(computer: snapshot.record.computer, busy: changingComputer) {
-            computerAction = $0
+          if !active.isMac {
+            ComputerOverview(computer: snapshot.record.computer, busy: changingComputer) {
+              computerAction = $0
+            }
           }
           if let computerError { ChapchooNotice(message: computerError) }
           if case .issue(let label) = snapshot.activityPresentation {
@@ -218,23 +233,22 @@ struct ChatWorkView: View {
                 .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
             }
             NavigationLink {
-              WorkHistoryView(active: active, snapshot: snapshot)
+              WorkHistoryView(history: preview)
             } label: {
               actionRow("Full History")
                 .chapchooCard(
                   fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
             }
             .buttonStyle(.plain)
-            switch preview.state {
-            case .loading:
-              ProgressView("Loading conversation records…")
-            case .failed(let message):
-              ChapchooNotice(message: message)
-              Button("Try Again") { Task { await preview.load() } }
-                .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
-            case .ready:
-              ForEach(preview.records.reversed()) { entry in
-                WorkRecordLink(history: preview, entry: entry)
+            WorkReadStatus(history: preview, showOlder: false)
+            VStack(spacing: 0) {
+              ForEach(preview.records.prefix(5).reversed()) { entry in
+                NavigationLink {
+                  WorkHistoryView(history: preview, selected: entry.id)
+                } label: {
+                  WorkRecordSummary(history: preview, entry: entry, expanded: false)
+                }
+                .buttonStyle(.plain)
               }
             }
           }
@@ -245,7 +259,6 @@ struct ChatWorkView: View {
       .toolbar {
         Button("Done") { dismiss() }.accessibilityIdentifier("work-status-done")
       }
-      .task { await preview.observe() }
       .confirmationDialog(
         "Change Computer State?",
         isPresented: Binding(
@@ -270,6 +283,7 @@ struct ChatWorkView: View {
         .chapchooSheet()
       }
     }
+    .task { await preview.observe() }
   }
 
   private func changeComputer(_ action: Chapchoo_Computers_Action) async {
@@ -311,91 +325,177 @@ struct ChatWorkView: View {
   }
 }
 
-private struct WorkHistoryView: View {
-  @State private var history: WorkHistoryModel
-  @State private var nextPage = 0
+private struct WorkReadStatus: View {
+  let history: WorkHistoryModel
+  let showOlder: Bool
 
-  init(active: ActiveClient, snapshot: ChatSnapshot) {
-    _history = State(initialValue: WorkHistoryModel(active: active, snapshot: snapshot))
+  var body: some View {
+    switch history.state {
+    case .loading:
+      ChapchooLoading("Loading conversation records…")
+    case .failed(let message):
+      ChapchooNotice(message: message)
+      Button("Try Again") { Task { await history.retry() } }
+        .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
+    case .ready:
+      if history.records.isEmpty {
+        Text("No work recorded").foregroundStyle(ChapchooTheme.quiet)
+      } else if showOlder && history.hasOlder {
+        Button("Load Earlier Records") { Task { await history.loadOlder() } }
+          .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
+      }
+    }
+  }
+}
+
+private struct WorkHistoryView: View {
+  let history: WorkHistoryModel
+  @State private var expanded: Set<String>
+  @State private var position: String?
+  @State private var following: Bool
+  @State private var unseen = false
+
+  init(history: WorkHistoryModel, selected: String? = nil) {
+    self.history = history
+    _expanded = State(initialValue: Set([selected].compactMap { $0 }))
+    _position = State(initialValue: selected)
+    _following = State(initialValue: selected == nil)
   }
 
   var body: some View {
     ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
-      LazyVStack(alignment: .leading, spacing: 8) {
-        ForEach(history.records) { entry in
-          WorkRecordLink(history: history, entry: entry)
+      LazyVStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+        WorkReadStatus(history: history, showOlder: true)
+        ForEach(history.records.reversed()) { entry in
+          record(entry).id(entry.id)
         }
-        switch history.state {
-        case .loading:
-          ProgressView("Loading conversation records…")
-        case .failed(let message):
-          ChapchooNotice(message: message)
-          Button("Try Again") { nextPage += 1 }
-        case .ready:
-          if history.records.isEmpty {
-            Text("No work recorded").foregroundStyle(ChapchooTheme.quiet)
-          } else if history.hasOlder {
-            Button("Load Earlier Records") { nextPage += 1 }
-          }
+      }
+      .scrollTargetLayout()
+    }
+    .defaultScrollAnchor(.bottom, for: .initialOffset)
+    .scrollPosition(id: $position, anchor: .top)
+    .onScrollGeometryChange(for: Bool.self) { geometry in
+      geometry.contentSize.height - geometry.visibleRect.maxY <= ChapchooMetrics.touchTarget
+    } action: { _, latest in
+      following = latest
+      if latest { unseen = false }
+    }
+    .onChange(of: history.records.first?.id) { _, latest in
+      if following { position = latest } else { unseen = true }
+    }
+    .overlay(alignment: .bottom) {
+      if unseen {
+        Button("New events") {
+          position = history.records.first?.id
+          unseen = false
         }
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+        .padding(.bottom, ChapchooTheme.sheetInset)
       }
     }
     .navigationTitle("Full History")
     .navigationBarTitleDisplayMode(.inline)
-    .task(id: nextPage) { if nextPage > 0 { await history.load() } }
-    .task { await history.observe() }
+  }
+
+  private func record(_ entry: AgentWorkRecord) -> some View {
+    let opened = expanded.contains(entry.id)
+    let summary = history.presentation(entry)
+    let message = entry.metadata.kind == .user || summary?.publication != nil
+    return VStack(alignment: .leading, spacing: 0) {
+      if summary?.hasDetails == false {
+        WorkRecordSummary(history: history, entry: entry, expanded: false)
+      } else {
+        Button {
+          if opened { expanded.remove(entry.id) } else { expanded.insert(entry.id) }
+        } label: {
+          WorkRecordSummary(history: history, entry: entry, expanded: opened)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(opened ? Text("Expanded") : Text("Collapsed"))
+        if opened {
+          HStack(alignment: .top, spacing: 0) {
+            Button {
+              expanded.remove(entry.id)
+            } label: {
+              Rectangle().fill(ChapchooTheme.border).frame(width: 1)
+                .frame(width: ChapchooMetrics.touchTarget, alignment: .leading)
+                .padding(.leading, 7)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Collapse record")
+            WorkRecordDetails(history: history, entry: entry)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .padding(.bottom, ChapchooMetrics.mediumSpacing)
+        }
+      }
+    }
+    .padding(.horizontal, ChapchooMetrics.smallSpacing)
+    .overlay(alignment: .leading) {
+      if message {
+        Rectangle().fill(AgentColors(history.snapshot.record.agent.palette).ink).frame(width: 3)
+      }
+    }
   }
 }
 
-private struct WorkRecordLink: View {
+extension WorkHistoryModel {
+  fileprivate func presentation(_ entry: AgentWorkRecord) -> WorkRecordPresentation? {
+    if case .ready(let result) = summaries[entry.id] { return result }
+    return nil
+  }
+}
+
+private struct WorkRecordSummary: View {
   let history: WorkHistoryModel
   let entry: AgentWorkRecord
+  let expanded: Bool
 
   var body: some View {
-    NavigationLink {
-      WorkRecordDetails(history: history, entry: entry)
-    } label: {
-      HStack(alignment: .top, spacing: 8) {
-        Image(systemName: "chevron.right")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(ChapchooTheme.quiet)
+    HStack(spacing: ChapchooMetrics.smallSpacing) {
+      Image(systemName: "chevron.right")
+        .font(.caption.weight(.semibold))
+        .rotationEffect(.degrees(expanded ? 90 : 0))
+        .opacity(history.presentation(entry)?.hasDetails == false ? 0 : 1)
+        .frame(width: 14)
+        .accessibilityHidden(true)
+      switch history.summaries[entry.id] ?? .loading {
+      case .loading:
+        Text(entry.title)
+        ProgressView().controlSize(.mini).accessibilityLabel("Loading preview")
+      case .failed:
+        Label("Preview unavailable", systemImage: "exclamationmark.circle")
+      case .ready(let summary):
+        Image(systemName: summary.symbol)
+          .frame(width: 18)
           .accessibilityHidden(true)
-        switch history.summaries[entry.id] ?? .loading {
-        case .loading:
-          HStack {
-            Text(entry.title)
-            ProgressView().controlSize(.mini).accessibilityLabel("Loading preview")
+        if (entry.metadata.kind != .user && summary.publication == nil) || summary.preview.isEmpty {
+          Text(summary.title).fontWeight(.medium).foregroundStyle(ChapchooTheme.ink)
+        }
+        if !summary.preview.isEmpty {
+          Text(summary.preview)
+            .font(summary.command == nil ? .footnote : .caption.monospaced())
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let status = summary.status {
+          Spacer(minLength: 0)
+          HStack(spacing: 4) {
+            Circle().fill(summary.running ? ChapchooTheme.accent : ChapchooTheme.muted)
+              .frame(width: 5, height: 5).accessibilityHidden(true)
+            Text(status).font(.caption2)
           }
-        case .failed:
-          Label("Preview unavailable", systemImage: "exclamationmark.circle")
-        case .ready(let summary):
-          Image(systemName: summary.symbol)
-            .frame(width: 20)
-            .foregroundStyle(ChapchooTheme.quiet)
-            .accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 4) {
-            if entry.metadata.kind != .user || summary.preview.isEmpty {
-              Text(summary.title).fontWeight(.semibold).lineLimit(1)
-            }
-            if !summary.preview.isEmpty {
-              Text(summary.preview).lineLimit(2)
-            }
-            if let status = summary.status {
-              Text(status)
-                .font(.caption)
-                .foregroundStyle(summary.failed ? ChapchooTheme.danger : ChapchooTheme.quiet)
-            }
-          }
+          .foregroundStyle(summary.failed ? ChapchooTheme.danger : ChapchooTheme.quiet)
+          .layoutPriority(1)
         }
       }
-      .font(.subheadline)
-      .padding(ChapchooMetrics.mediumSpacing)
-      .frame(maxWidth: .infinity, minHeight: ChapchooMetrics.touchTarget, alignment: .leading)
-      .contentShape(.rect)
-      .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
-      .accessibilityElement(children: .combine)
     }
-    .buttonStyle(.plain)
+    .font(.footnote)
+    .lineLimit(1)
+    .foregroundStyle(ChapchooTheme.quiet)
+    .frame(maxWidth: .infinity, minHeight: ChapchooMetrics.touchTarget, alignment: .leading)
+    .contentShape(.rect)
+    .accessibilityElement(children: .combine)
     .task(id: entry.metadata) { await history.summarize(entry) }
   }
 }
@@ -403,33 +503,47 @@ private struct WorkRecordLink: View {
 private struct WorkRecordDetails: View {
   let history: WorkHistoryModel
   let entry: AgentWorkRecord
-  @State private var readAttempt = 0
 
   var body: some View {
-    ChapchooSheetForm {
+    VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
       switch history.details[entry.id] ?? .loading {
       case .loading:
-        ProgressView("Loading record…")
+        ChapchooLoading("Loading record…")
       case .failed(let message):
-        Text(message).foregroundStyle(.secondary)
-        Button("Try Again") { readAttempt += 1 }
+        ChapchooNotice(message: message)
+        Button("Try Again") { Task { await history.read(entry) } }
       case .ready(let fields):
-        if fields.isEmpty {
-          Text("No details available").foregroundStyle(.secondary)
-        }
-        ForEach(fields) { field in
-          Section(fieldTitle(field.kind)) { Text(field.body).textSelection(.enabled) }
+        let summary = WorkRecordPresentation(entry, fields: fields)
+        if let text = summary.publication {
+          Text(text).textSelection(.enabled)
+          DisclosureGroup("Publication details") { fieldList(fields) }
+        } else if let command = summary.command {
+          Text(command).font(.caption.monospaced()).textSelection(.enabled)
+          fieldList(fields.filter { $0.kind == .toolOutput })
+          DisclosureGroup("Tool details") { fieldList(fields.filter { $0.kind != .toolOutput }) }
+        } else {
+          fieldList(fields)
         }
       }
     }
-    .navigationTitle(title)
-    .navigationBarTitleDisplayMode(.inline)
-    .task(id: readAttempt) { await history.read(entry) }
+    .font(.footnote)
+    .task(id: entry.metadata) { await history.read(entry) }
   }
 
-  private var title: String {
-    if case .ready(let summary) = history.summaries[entry.id] { return summary.title }
-    return entry.title
+  private func fieldList(_ fields: [AgentWorkField]) -> some View {
+    ForEach(fields) { field in
+      VStack(alignment: .leading, spacing: 4) {
+        if field.kind != .content {
+          Text(fieldTitle(field.kind)).font(.caption).foregroundStyle(ChapchooTheme.quiet)
+        }
+        Text(field.body)
+          .font(
+            field.kind == .toolInput || field.kind == .toolOutput
+              ? .caption.monospaced() : .footnote
+          )
+          .textSelection(.enabled)
+      }
+    }
   }
 
   private func fieldTitle(_ field: Chapchoo_Conversations_RecordField) -> LocalizedStringKey {

@@ -209,7 +209,7 @@ struct ChatSettingsView: View {
         } else if editor.error != nil {
           Button("Try Again") { Task { await editor.load() } }
         } else {
-          ProgressView("Loading execution settings…")
+          ChapchooLoading("Loading execution settings…")
         }
       }
       .navigationTitle(page.title)

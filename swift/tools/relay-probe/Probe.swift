@@ -18,20 +18,7 @@ enum Probe {
     connection.stateUpdateHandler = { state in
       switch state {
       case .ready:
-        do {
-          let binding = try RelayBinding(inner: connection)
-          let key = P256.Signing.PrivateKey()
-          // Both runs deliberately share a fixture challenge and registration.
-          let signature = try binding.proof(
-            key: key, registration: Data(repeating: 26, count: 32),
-            challenge: Data(repeating: 18, count: 32))
-          try FileHandle.standardOutput.write(
-            contentsOf: key.publicKey.x963Representation + signature)
-          receive(connection)
-          send(connection)
-        } catch {
-          exit(5)
-        }
+        DispatchQueue.global().async { prove(connection) }
       case .waiting, .failed, .cancelled:
         exit(6)
       default:
@@ -41,6 +28,33 @@ enum Probe {
     queue.asyncAfter(deadline: .now() + 15) { exit(7) }
     connection.start(queue: queue)
     dispatchMain()
+  }
+
+  // Wait for the server's fixed-size challenge off the connection queue.
+  // HTTP/2 forwarding starts only once the complete proof has been written.
+  private static func prove(_ connection: NWConnection) {
+    do {
+      var challenge = Data()
+      while challenge.count < 32 {
+        guard let part = try FileHandle.standardInput.read(upToCount: 32 - challenge.count),
+          !part.isEmpty
+        else { exit(8) }
+        challenge.append(part)
+      }
+      let binding = try RelayBinding(inner: connection)
+      let key = P256.Signing.PrivateKey()
+      let signature = try binding.proof(
+        key: key, registration: Data(repeating: 26, count: 32), challenge: challenge)
+      try FileHandle.standardOutput.write(contentsOf: key.publicKey.x963Representation + signature)
+      receive(connection)
+      send(connection)
+    } catch is RelayBinding.Failure {
+      exit(5)
+    } catch is CryptoKitError {
+      exit(9)
+    } catch {
+      exit(10)
+    }
   }
 
   // The generated tonic client owns the HTTP/2 codec. Its anonymous pipes

@@ -215,6 +215,13 @@ for (const first of [false, true]) {
         page.getByText("Uploading attachments · 1 / 2"),
       ).toBeVisible();
       expect(submitted).toBeUndefined();
+      const bubble = page
+        .getByRole("log")
+        .locator('[data-input-state="sending"] [data-user-bubble]');
+      await expect(bubble).toContainText("Use both files");
+      await expect(bubble).toContainText("second.bin");
+      await expect(bubble).toHaveCSS("opacity", "0.6");
+      await expect(editor).toHaveText("");
     } finally {
       secondUpload.resolve();
     }
@@ -244,7 +251,15 @@ for (const first of [false, true]) {
     await expect(page.getByText(/Waiting for message acceptance/)).toHaveCount(
       0,
     );
-    await expect(page.getByText("second.bin", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Remove second.bin" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("log").getByText("second.bin", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("log").getByText("Use both files", { exact: true }),
+    ).toHaveCount(1);
     expect(sends).toBe(1);
     expect(selected).toEqual(["first.bin", "second.bin"]);
   });
@@ -793,21 +808,31 @@ for (const width of [390, 1280]) {
   });
 }
 
-for (const outcome of ["connection", "rejected", "accepted"] as const) {
-  test(`actual Chat container preserves an in-flight draft until enqueue is ${outcome}`, async ({
+for (const outcome of [
+  "first connection",
+  "no delivery",
+  "connection",
+  "rejected",
+  "accepted",
+] as const) {
+  test(`actual Chat container shows the outgoing bubble while enqueue is ${outcome}`, async ({
     page,
   }) => {
+    const missing = outcome === "no delivery";
+    const first = missing || outcome === "first connection";
+    const interrupted = first || outcome === "connection";
     const sends: unknown[] = [];
     const admitted = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const unexpected: string[] = [];
+    let confirmed = false;
     await page.route("**/api/trpc/**", async (route) => {
       const method = new URL(route.request().url()).pathname.split("/").at(-1);
       if (method === "conversations.send") {
         sends.push(route.request().postDataJSON());
         admitted.resolve();
         await release.promise;
-        if (outcome === "connection") {
+        if (interrupted) {
           await route.abort("failed");
         } else if (outcome === "rejected") {
           await route.fulfill({
@@ -835,6 +860,23 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
       }
       let value: unknown;
       switch (method) {
+        case "conversations.inputAcceptance": {
+          const query = route.request().postDataJSON() as {
+            json: { requestId: string; conversationId: string };
+          };
+          expect(query.json.conversationId).toBe("conversation");
+          expect(sends[0]).toMatchObject({
+            json: { requestId: query.json.requestId },
+          });
+          value = confirmed
+            ? {
+                id: "confirmed",
+                conversationId: "conversation",
+                requestId: query.json.requestId,
+              }
+            : null;
+          break;
+        }
         case "auth.identity":
           value = containerUser;
           break;
@@ -846,13 +888,18 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
           break;
         case "conversations.region":
         case "conversations.activity":
-          value = containerInput.initialConversation;
+          value =
+            missing || (first && !sends.length)
+              ? firstAttachmentContainerInput.initialConversation
+              : containerInput.initialConversation;
           break;
         case "conversations.model":
           value = {};
           break;
         case "conversations.messages":
-          value = containerInput.initialMessages;
+          value = first
+            ? firstAttachmentContainerInput.initialMessages
+            : containerInput.initialMessages;
           break;
         default:
           unexpected.push(method ?? route.request().url());
@@ -865,7 +912,7 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
       });
     });
     await page.goto(
-      "/iframe.html?id=chat-container-transport--enqueue-failure&viewMode=story",
+      `/iframe.html?id=chat-container-transport--${first ? "first-attachments" : "enqueue-failure"}&viewMode=story`,
     );
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await expect(input).toBeEnabled();
@@ -891,16 +938,53 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
     ).toBeDisabled();
     await input.press("End");
     await input.pressSequentially(" must not alter the pending draft");
-    await expect(input).toHaveText(draft);
+    const bubble = page.locator("[data-user-bubble]");
+    await expect(input).toHaveText("");
+    await expect(bubble).toContainText(draft);
+    await expect(bubble).toHaveCSS("opacity", "0.6");
     await input.press("Enter");
+    if (first) {
+      const request = superjson.deserialize<{ conversationId?: string }>(
+        sends[0] as ReturnType<typeof superjson.serialize>,
+      );
+      expect(request.conversationId).toBeUndefined();
+    }
     release.resolve();
     if (outcome !== "accepted") {
-      await expect(page.locator("#chat-input-error")).toHaveText(
-        outcome === "connection"
-          ? "A connection error interrupted the request."
-          : "The server rejected the request.",
-      );
-      await expect(input).toHaveText(draft);
+      if (interrupted) {
+        await expect(
+          page
+            .locator("[data-activity-indicator]")
+            .getByLabel("Loading conversation…"),
+        ).toBeVisible();
+        await expect(page.locator("#chat-input-error")).toHaveCount(0);
+        await expect(bubble).toContainText(draft);
+        await expect(input).toHaveText("");
+        await expect(input).toHaveAttribute("aria-readonly", "true");
+        if (missing) {
+          await page
+            .getByRole("button", { name: "Activity", exact: true })
+            .click();
+          await page.getByRole("button", { name: "Set aside" }).click();
+          await expect(input).toHaveAttribute("aria-readonly", "false");
+          await input.fill("A different message");
+          await expect(
+            page.getByRole("button", { name: "Send", exact: true }),
+          ).toBeEnabled();
+          await expect(bubble).toHaveCount(1);
+          await expect(bubble).toContainText(draft);
+          expect(sends).toHaveLength(1);
+          expect(unexpected).toEqual([]);
+          return;
+        }
+        confirmed = true;
+        await expect(input).toHaveAttribute("aria-readonly", "false");
+      } else {
+        await expect(page.locator("#chat-input-error")).toHaveText(
+          "The server rejected the request.",
+        );
+        await expect(input).toHaveText(draft);
+      }
     } else {
       await expect(page.locator("#chat-input-error")).toHaveCount(0);
       await expect(input).toHaveText("");
@@ -909,7 +993,7 @@ for (const outcome of ["connection", "rejected", "accepted"] as const) {
     await expect(input).toHaveAttribute("aria-readonly", "false");
     await expect(input).toHaveAttribute("data-blurs", "0");
     await expect(page.locator("[data-input-operation]")).toHaveCount(0);
-    await expect(page.locator("[data-user-bubble]")).toHaveCount(0);
+    await expect(bubble).toHaveCount(outcome === "rejected" ? 0 : 1);
     expect(sends).toHaveLength(1);
     expect(unexpected).toEqual([]);
   });

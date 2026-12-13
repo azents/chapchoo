@@ -1,4 +1,5 @@
 import { MessageReadSession } from "@chapchoo/chat/containers/useMessageReader";
+import type { ChatSubmission } from "@chapchoo/chat/types";
 import type { ChatReadingPosition } from "@chapchoo/chat/containers/useFloatingChat";
 import type { Agent, Profile } from "./desktop";
 
@@ -14,6 +15,7 @@ export interface RetainedChat {
   messages: MessageReadSession;
   position: ChatReadingPosition | undefined;
   draft: string;
+  submissions: ChatSubmission[];
 }
 
 export function desktopContextKey(
@@ -78,6 +80,7 @@ export class DesktopReadCache {
       ),
       position: undefined,
       draft: "",
+      submissions: [],
     };
     this.chats.set(key, { context, value });
     let size = 0;
@@ -160,6 +163,7 @@ export class DesktopReadCache {
       ) {
         this.chats.delete(key);
         entry.value.draft = "";
+        entry.value.submissions = [];
         entry.value.position = undefined;
         entry.value.messages.clear();
       }

@@ -139,7 +139,7 @@ struct WorkspaceNavigationDrawer: View {
 
       switch state {
       case .loading:
-        ProgressView("Loading Agents…").drawerListRow()
+        ChapchooLoading("Loading Agents…").drawerListRow()
       case .failed(let message):
         ChapchooNotice(message: message).drawerListRow()
         Button("Try Again", action: reloadAgents).drawerListRow()

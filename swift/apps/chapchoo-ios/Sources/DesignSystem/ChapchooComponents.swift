@@ -62,6 +62,20 @@ struct ChapchooActionStyle: ButtonStyle {
   }
 }
 
+struct ChapchooLoading: View {
+  private let title: LocalizedStringKey
+
+  init(_ title: LocalizedStringKey) {
+    self.title = title
+  }
+
+  var body: some View {
+    ProgressView(title)
+      .multilineTextAlignment(.center)
+      .frame(maxWidth: .infinity)
+  }
+}
+
 struct ChapchooNotice: View {
   let message: String
   var warning = false

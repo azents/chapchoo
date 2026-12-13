@@ -57,6 +57,13 @@ struct PairMacView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var flow = PairingFlow()
 
+  private var contentAnchor: UnitPoint {
+    switch flow.phase {
+    case .connecting, .verifying: .center
+    case .entry, .failed, .comparing: .top
+    }
+  }
+
   var body: some View {
     NavigationStack {
       ChapchooSheetBody {
@@ -73,7 +80,7 @@ struct PairMacView: View {
             Button("Try Again") { flow.reset() }
               .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           case .connecting, .verifying:
-            ProgressView("Connecting to your Mac…")
+            ChapchooLoading("Connecting to your Mac…")
           case .comparing(let comparison):
             Text(comparison.name).font(.title2.bold())
             Text("Check that these digits match on your Mac, then choose Allow there.")
@@ -84,11 +91,12 @@ struct PairMacView: View {
               "This iPhone can access all current and future Agents on this Mac, including history, attachments, sending messages and making work decisions."
             )
             .foregroundStyle(ChapchooTheme.quiet)
-            ProgressView("Waiting for your Mac…")
+            ChapchooLoading("Waiting for your Mac…")
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .defaultScrollAnchor(contentAnchor, for: .alignment)
       .navigationTitle("Pair a Mac")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
@@ -152,7 +160,7 @@ private struct PairingEntry: View {
           if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
         }.buttonStyle(ChapchooActionStyle())
       } else if permission == .notDetermined {
-        ProgressView("Requesting camera access…")
+        ChapchooLoading("Requesting camera access…")
       } else if !cameraFailed && DataScannerViewController.isAvailable {
         MacCodeScanner { value in
           guard scanning else { return }

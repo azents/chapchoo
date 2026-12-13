@@ -398,7 +398,7 @@ final class ClientModel {
     }
   }
 
-  private static func canReconnect(_ error: any Error) -> Bool {
+  static func canReconnect(_ error: any Error) -> Bool {
     if case ClientFailure.unavailable = error { return true }
     if let rpc = error as? RPCError {
       return rpc.code == .unavailable || rpc.code == .failedPrecondition
@@ -527,10 +527,7 @@ final class ClientModel {
           await login.connection.close()
           throw CancellationError()
         }
-        try await showWorkspace(
-          login.connection, scope: active.scope, account: login.account,
-          credential: login.credential)
-        await active.connection.close()
+        try await active.connection.restoreMac(from: login.connection)
       } catch PairingFailure.removed {
         guard isCurrent(active), !Task.isCancelled else { throw CancellationError() }
         macRemoved(server)

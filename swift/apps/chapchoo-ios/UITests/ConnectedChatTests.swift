@@ -496,8 +496,10 @@ final class ConnectedChatTests: XCTestCase {
     Self.capture("Full History", in: app)
     toolRecord.tap()
     XCTAssertTrue(app.staticTexts["Tool Output"].waitForExistence(timeout: 10))
-    app.buttons["BackButton"].tap()
-    XCTAssertTrue(app.navigationBars["Full History"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Full History"].exists)
+    Self.capture("Expanded Full History", in: app)
+    toolRecord.tap()
+    XCTAssertTrue(app.staticTexts["Tool Output"].waitForNonExistence(timeout: 10))
     app.buttons["BackButton"].tap()
     XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
     let profile = app.buttons["work-agent-details"]
@@ -509,21 +511,37 @@ final class ConnectedChatTests: XCTestCase {
     app.buttons["agent-details-done"].tap()
     XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
     app.buttons["work-status-done"].tap()
-    XCTAssertTrue(app.staticTexts["This Computer is offline."].waitForExistence(timeout: 10))
+    XCTAssertTrue(status.waitForExistence(timeout: 10))
+    XCTAssertTrue(status.label.contains("Mac is offline"))
     XCTAssertFalse(app.buttons["Send"].isEnabled)
+    let sendFrame = app.buttons["Send"].frame
+    let portrait = app.buttons["Activity: " + ConnectedChatFixture.agent]
+    XCTAssertEqual(portrait.frame.midX, status.frame.midX, accuracy: 1)
+    XCTAssertLessThanOrEqual(portrait.frame.maxY, status.frame.minY + 2)
 
     availability.unavailable.withLock { $0 = true }
     availability.changed()
-    let workStatusFailure = app.staticTexts["Could not refresh work status."]
-    XCTAssertTrue(workStatusFailure.waitForExistence(timeout: 10))
+    let failure = app.buttons.matching(
+      NSPredicate(
+        format: "identifier == %@ AND label CONTAINS %@", "chat-profile-status",
+        "Could not refresh work status.")
+    ).firstMatch
+    XCTAssertTrue(failure.waitForExistence(timeout: 10))
     XCTAssertTrue(body.exists)
-    XCTAssertTrue(app.staticTexts["This Computer is offline."].exists)
+    XCTAssertEqual(app.buttons["Send"].frame, sendFrame)
+    let warnings = app.staticTexts.matching(identifier: "Could not refresh work status.")
+    XCTAssertEqual(warnings.count, 1)
+    XCTAssertTrue(failure.frame.contains(warnings.firstMatch.frame))
+    Self.capture("Chat during status recovery", in: app)
     XCTAssertFalse(app.staticTexts["The server is disconnected."].exists)
+    XCTAssertFalse(app.staticTexts["This Computer is offline."].exists)
+    XCTAssertFalse(app.buttons["Reconnect"].exists)
 
     // A successful retry must not require a second change on the healthy stream.
     availability.unavailable.withLock { $0 = false }
-    XCTAssertTrue(workStatusFailure.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(failure.waitForNonExistence(timeout: 10))
     XCTAssertTrue(body.exists)
+    XCTAssertEqual(app.buttons["Send"].frame, sendFrame)
 
     app.terminate()
     app.launch()

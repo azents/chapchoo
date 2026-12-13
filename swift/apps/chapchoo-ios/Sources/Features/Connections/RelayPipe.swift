@@ -89,10 +89,11 @@ final class RelayPipe: Sendable {
     listener.start(queue: queue)
     var inner: NWConnection?
     var pipe: RelayPipe?
-    var wrapped: HTTP2ClientTransport.WrappedChannel?
+    var pendingDescriptor: Int32?
     var success = false
     defer {
       if !success {
+        if let pendingDescriptor { Darwin.close(pendingDescriptor) }
         inner?.cancel()
         pipe?.close()
       }
@@ -129,6 +130,7 @@ final class RelayPipe: Sendable {
         }
         _ = fcntl(sockets[0], F_SETNOSIGPIPE, 1)
         _ = fcntl(sockets[1], F_SETNOSIGPIPE, 1)
+        pendingDescriptor = sockets[1]
         let bridge = RelayPipe(inner: inner, peer: peer, socket: sockets[0])
         pipe = bridge
         try bridge.admission.didConnect()
@@ -136,24 +138,22 @@ final class RelayPipe: Sendable {
           try await RelayCarrier.forward(
             peer: peer, origin: origin, installation: installation, lane: lane)
         }
-        let descriptor = sockets[1]
-        do {
-          wrapped = try await HTTP2ClientTransport.WrappedChannel.wrapping(
-            config: .defaults { $0.http2.authority = "mac.chapchoo.com" }
-          ) { configure in
-            try await NIOPipeBootstrap(group: .singletonMultiThreadedEventLoopGroup)
-              .takingOwnershipOfDescriptor(inputOutput: descriptor, channelInitializer: configure)
-          }
-          bridge.run { try await bridge.send() }
-          bridge.run { try await bridge.receive() }
-        } catch {
-          Darwin.close(descriptor)
-          throw error
-        }
       case .secure:
-        guard let pipe, let inner, let wrapped else { throw ClientFailure.unavailable }
+        guard let pipe, let inner, let descriptor = pendingDescriptor else {
+          throw ClientFailure.unavailable
+        }
         let binding = try RelayBinding(inner: inner)
         try Task.checkCancellation()
+        // Only create the HTTP/2 writer once the pinned handshake has succeeded.
+        // The caller must run the wrapped channel even if cancellation races this return.
+        let wrapped = try await HTTP2ClientTransport.WrappedChannel.wrapping(
+          config: .defaults { $0.http2.authority = "mac.chapchoo.com" }
+        ) { configure in
+          try await NIOPipeBootstrap(group: .singletonMultiThreadedEventLoopGroup)
+            .takingOwnershipOfDescriptor(inputOutput: descriptor, channelInitializer: configure)
+        }
+        pipe.run { try await pipe.send() }
+        pipe.run { try await pipe.receive() }
         success = true
         return (.local(wrapped, pipe.admission), pipe, binding)
       }
