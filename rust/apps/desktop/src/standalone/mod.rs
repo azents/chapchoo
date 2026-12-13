@@ -3,6 +3,7 @@ mod commands;
 mod execution;
 mod installation;
 mod invoke;
+mod remote;
 
 use chapchoo_persistence::{LocalOwner, Store, StoreError};
 use chapchoo_service::{AcceptanceTime, ServiceError};
@@ -169,6 +170,8 @@ pub(super) fn run() -> tauri::Result<()> {
                 host: Mutex::new(None),
                 closing: CancellationToken::new(),
             });
+            app.manage(remote::Remote::default());
+            remote::restore(app.handle().clone());
             crate::client::mac_host::MacHost::start(app.handle().clone());
             Ok(())
         })
@@ -184,6 +187,7 @@ pub(super) fn run() -> tauri::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             crate::toolbar::desktop_toolbar,
+            remote::desktop_remote,
             crate::client::connections::desktop_validate_connection,
             crate::client::connections::desktop_client_cancel_validation,
             crate::client::connections::desktop_client_login,
@@ -269,6 +273,7 @@ pub(super) fn run() -> tauri::Result<()> {
                 let _shutdown = tauri::async_runtime::spawn(async move {
                     let mac = app.state::<crate::client::mac_host::MacHost>();
                     let local = async {
+                        remote::shutdown(&app).await;
                         let host = app.state::<DesktopState>().host.lock().await.take();
                         if let Some(host) = host {
                             host.shutdown().await;

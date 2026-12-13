@@ -4,4 +4,6 @@ pub mod broker;
 pub mod carrier;
 pub mod grant;
 pub mod host;
+pub mod inner;
+pub mod pairing;
 pub mod placement;

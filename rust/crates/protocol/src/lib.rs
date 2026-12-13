@@ -28,7 +28,12 @@ pub mod relay {
         Admission,
         Enrollment,
         Grant,
-        Renewal
+        Renewal,
+        Hello,
+        Invitation,
+        Challenge,
+        DeviceProof,
+        Session,
     );
 }
 

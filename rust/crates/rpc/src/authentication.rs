@@ -65,7 +65,7 @@ fn kind(value: app::AuthenticationKind) -> i32 {
         app::AuthenticationKind::OpenAiApiKey => wire::Kind::OpenaiApiKey,
     }) as i32
 }
-fn summary(value: app::AuthenticationSummary) -> Result<wire::Authentication, Status> {
+pub fn summary(value: app::AuthenticationSummary) -> Result<wire::Authentication, Status> {
     Ok(wire::Authentication {
         id: value.id,
         scope: Some(scope_wire(value.scope)),

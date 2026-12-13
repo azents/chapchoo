@@ -76,12 +76,12 @@ pub(super) async fn latest_plan(
     request: Request<wire::RecordSource>,
 ) -> Result<Response<wire::RecordRegion>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let (source, snapshot) = source(Some(request.into_inner()))?;
     let records = service
         .conversation
         .latest_plan(
-            &actor,
+            actor.admission(),
             &ConversationRegionRead {
                 agent_id: &source.agent_id,
                 conversation_id: &source.conversation_id,
@@ -113,13 +113,13 @@ pub(super) async fn region(
     request: Request<wire::OwnerRecordsRequest>,
 ) -> Result<Response<wire::RecordRegion>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let (source, snapshot) = source(value.source)?;
     let records = service
         .conversation
         .records(
-            &actor,
+            actor.admission(),
             &ConversationRegionRead {
                 agent_id: &source.agent_id,
                 conversation_id: &source.conversation_id,
@@ -154,13 +154,13 @@ pub(super) async fn fields(
     request: Request<wire::OwnerFieldsRequest>,
 ) -> Result<Response<wire::RecordFields>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let (source, snapshot) = source(value.source)?;
     let fields = service
         .conversation
         .fields(
-            &actor,
+            actor.admission(),
             &ConversationFieldRead {
                 agent_id: &source.agent_id,
                 conversation_id: &source.conversation_id,
@@ -188,7 +188,7 @@ pub(super) async fn read(
     request: Request<wire::OwnerFieldRead>,
 ) -> Result<Response<wire::FieldChunk>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let record = value
         .record
@@ -197,7 +197,7 @@ pub(super) async fn read(
     let chunk = service
         .conversation
         .field_chunk(
-            &actor,
+            actor.admission(),
             &ConversationFieldChunkRead {
                 record: ConversationFieldRead {
                     agent_id: &source.agent_id,

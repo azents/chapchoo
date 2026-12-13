@@ -121,6 +121,10 @@ async function installFixture(
 
       const callbacks = new Map<number, (value: unknown) => void>();
       let nextCallback = 0;
+      let device = false;
+      let enabled = false;
+      let invitation = false;
+      let comparing = false;
       Object.defineProperty(window, "__TAURI_INTERNALS__", {
         value: {
           transformCallback(callback: (value: unknown) => void) {
@@ -134,6 +138,7 @@ async function installFixture(
           invoke(
             command: string,
             args: {
+              request?: { action: string; enabled?: boolean; id?: string };
               agentId?: string;
               candidate?: string;
               scope?: {
@@ -181,6 +186,66 @@ async function installFixture(
             const chat = conversations.get(agentId);
             const conversationId = chat?.receipt.conversationId;
             switch (command) {
+              case "plugin:event|listen":
+              case "plugin:event|unlisten":
+                return Promise.resolve(1);
+              case "desktop_remote": {
+                switch (args.request?.action) {
+                  case "pair":
+                    invitation = true;
+                    comparing = false;
+                    break;
+                  case "cancel":
+                    invitation = false;
+                    comparing = false;
+                    break;
+                  case "allow":
+                    if (!comparing || args.request.id !== "attempt")
+                      throw new Error("Missing approval");
+                    invitation = false;
+                    comparing = false;
+                    device = true;
+                    enabled = true;
+                    break;
+                  case "remove":
+                    if (args.request.id !== "phone")
+                      throw new Error("Wrong registration");
+                    device = false;
+                    break;
+                  case "enable":
+                    enabled = !!args.request.enabled;
+                    break;
+                  case "read":
+                    comparing =
+                      invitation && sessionStorage.getItem("claim") === "yes";
+                    break;
+                }
+                return Promise.resolve({
+                  address: "https://relay.chapchoo.com",
+                  configured: true,
+                  devices: device ? [["phone", "Test iPhone"]] : [],
+                  enabled,
+                  invitation: invitation
+                    ? {
+                        id: "attempt",
+                        width: 3,
+                        bits: [
+                          true,
+                          false,
+                          true,
+                          false,
+                          true,
+                          false,
+                          true,
+                          false,
+                          true,
+                        ],
+                        expires: 1900000000,
+                      }
+                    : null,
+                  comparison: comparing ? ["Test iPhone", "012345"] : null,
+                });
+              }
               case "desktop_start":
                 return {
                   codexSource:
@@ -1086,4 +1151,40 @@ test("uses the shared Activity, History and settings for the local Agent", async
   await expect(activity).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
+});
+
+test("pairs only after explicit confirmation, pauses and removes the chosen device", async ({
+  page,
+}) => {
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const pair = page.getByRole("button", { name: "Pair device", exact: true });
+  const dialog = page.getByRole("dialog");
+  for (const choice of ["Deny", "Allow"]) {
+    await pair.click();
+    await expect(
+      dialog.getByRole("img", { name: "One-time pairing QR code" }),
+    ).toBeVisible();
+    await page.evaluate(() => {
+      sessionStorage.setItem("claim", "yes");
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(dialog.getByText("012345")).toBeVisible();
+    await expect(dialog.getByText(/all Agents on this Mac/)).toBeVisible();
+    await dialog.getByRole("button", { name: choice, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    if (choice === "Deny")
+      await expect(page.getByText("Test iPhone")).toHaveCount(0);
+  }
+  const toggle = page.getByRole("switch", { name: "Remote access" });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByText("Test iPhone")).toBeVisible();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await dialog
+    .getByRole("button", { name: "Remove device", exact: true })
+    .click();
+  await expect(page.getByText("Test iPhone")).toHaveCount(0);
 });

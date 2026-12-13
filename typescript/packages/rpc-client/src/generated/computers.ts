@@ -18,7 +18,7 @@ import {
   type ServiceError,
   type UntypedServiceImplementation,
 } from "@grpc/grpc-js";
-import { AgentSelection } from "./authentication.js";
+import { AgentSelection, AuthenticationList } from "./authentication.js";
 import { Empty } from "./google/protobuf/empty.js";
 import { Timestamp } from "./google/protobuf/timestamp.js";
 
@@ -286,6 +286,7 @@ export interface CreateAgentRequest {
   teamId: string;
   providerId?: string | undefined;
   mac?: MacComputerProof | undefined;
+  localInstallation?: Empty | undefined;
   handle: string;
   profileImageId: string;
   paletteKey: string;
@@ -2517,6 +2518,7 @@ function createBaseCreateAgentRequest(): CreateAgentRequest {
     teamId: "",
     providerId: undefined,
     mac: undefined,
+    localInstallation: undefined,
     handle: "",
     profileImageId: "",
     paletteKey: "",
@@ -2540,6 +2542,9 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
     }
     if (message.mac !== undefined) {
       MacComputerProof.encode(message.mac, writer.uint32(74).fork()).join();
+    }
+    if (message.localInstallation !== undefined) {
+      Empty.encode(message.localInstallation, writer.uint32(82).fork()).join();
     }
     if (message.handle !== "") {
       writer.uint32(42).string(message.handle);
@@ -2609,6 +2614,14 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
             message.mac = MacComputerProof.decode(reader, reader.uint32());
             continue;
           }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.localInstallation = Empty.decode(reader, reader.uint32());
+            continue;
+          }
           case 5: {
             if (tag !== 42) {
               break;
@@ -2664,6 +2677,9 @@ export const CreateAgentRequest: MessageFns<CreateAgentRequest> = {
     message.providerId = object.providerId ?? undefined;
     message.mac = (object.mac !== undefined && object.mac !== null)
       ? MacComputerProof.fromPartial(object.mac)
+      : undefined;
+    message.localInstallation = (object.localInstallation !== undefined && object.localInstallation !== null)
+      ? Empty.fromPartial(object.localInstallation)
       : undefined;
     message.handle = object.handle ?? "";
     message.profileImageId = object.profileImageId ?? "";
@@ -6171,6 +6187,245 @@ export const ProviderInventoryClient = makeGenericClientConstructor(
 ) as unknown as {
   new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): ProviderInventoryClient;
   service: typeof ProviderInventoryService;
+  serviceName: string;
+};
+
+/** Inner Client only. These operations have no hosted Computer lifecycle. */
+export type LocalAgentsService = typeof LocalAgentsService;
+export const LocalAgentsService = {
+  list: {
+    path: "/chapchoo.computers.LocalAgents/List" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentListRequest): Buffer => Buffer.from(AgentListRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentListRequest => AgentListRequest.decode(value),
+    responseSerialize: (value: AgentList): Buffer => Buffer.from(AgentList.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentList => AgentList.decode(value),
+  },
+  get: {
+    path: "/chapchoo.computers.LocalAgents/Get" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: Agent): Buffer => Buffer.from(Agent.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Agent => Agent.decode(value),
+  },
+  prepare: {
+    path: "/chapchoo.computers.LocalAgents/Prepare" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: Agent): Buffer => Buffer.from(Agent.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Agent => Agent.decode(value),
+  },
+  listConnections: {
+    path: "/chapchoo.computers.LocalAgents/ListConnections" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Page): Buffer => Buffer.from(Page.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Page => Page.decode(value),
+    responseSerialize: (value: AuthenticationList): Buffer => Buffer.from(AuthenticationList.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AuthenticationList => AuthenticationList.decode(value),
+  },
+  listProfileImages: {
+    path: "/chapchoo.computers.LocalAgents/ListProfileImages" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Page): Buffer => Buffer.from(Page.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Page => Page.decode(value),
+    responseSerialize: (value: AgentProfileImages): Buffer => Buffer.from(AgentProfileImages.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentProfileImages => AgentProfileImages.decode(value),
+  },
+  checkHandle: {
+    path: "/chapchoo.computers.LocalAgents/CheckHandle" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentHandleRequest): Buffer => Buffer.from(AgentHandleRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentHandleRequest => AgentHandleRequest.decode(value),
+    responseSerialize: (value: HandleAvailability): Buffer => Buffer.from(HandleAvailability.encode(value).finish()),
+    responseDeserialize: (value: Buffer): HandleAvailability => HandleAvailability.decode(value),
+  },
+  create: {
+    path: "/chapchoo.computers.LocalAgents/Create" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: CreateAgentRequest): Buffer => Buffer.from(CreateAgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): CreateAgentRequest => CreateAgentRequest.decode(value),
+    responseSerialize: (value: CreateAgentResult): Buffer => Buffer.from(CreateAgentResult.encode(value).finish()),
+    responseDeserialize: (value: Buffer): CreateAgentResult => CreateAgentResult.decode(value),
+  },
+  creationResult: {
+    path: "/chapchoo.computers.LocalAgents/CreationResult" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: CreationResultRequest): Buffer =>
+      Buffer.from(CreationResultRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): CreationResultRequest => CreationResultRequest.decode(value),
+    responseSerialize: (value: HistoricalCreationResult): Buffer =>
+      Buffer.from(HistoricalCreationResult.encode(value).finish()),
+    responseDeserialize: (value: Buffer): HistoricalCreationResult => HistoricalCreationResult.decode(value),
+  },
+  updateProfile: {
+    path: "/chapchoo.computers.LocalAgents/UpdateProfile" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: UpdateAgentProfileRequest): Buffer =>
+      Buffer.from(UpdateAgentProfileRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): UpdateAgentProfileRequest => UpdateAgentProfileRequest.decode(value),
+    responseSerialize: (value: Agent): Buffer => Buffer.from(Agent.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Agent => Agent.decode(value),
+  },
+} as const;
+
+export interface LocalAgentsServer extends UntypedServiceImplementation {
+  list: handleUnaryCall<AgentListRequest, AgentList>;
+  get: handleUnaryCall<AgentRequest, Agent>;
+  prepare: handleUnaryCall<AgentRequest, Agent>;
+  listConnections: handleUnaryCall<Page, AuthenticationList>;
+  listProfileImages: handleUnaryCall<Page, AgentProfileImages>;
+  checkHandle: handleUnaryCall<AgentHandleRequest, HandleAvailability>;
+  create: handleUnaryCall<CreateAgentRequest, CreateAgentResult>;
+  creationResult: handleUnaryCall<CreationResultRequest, HistoricalCreationResult>;
+  updateProfile: handleUnaryCall<UpdateAgentProfileRequest, Agent>;
+}
+
+export interface LocalAgentsClient extends Client {
+  list(request: AgentListRequest, callback: (error: ServiceError | null, response: AgentList) => void): ClientUnaryCall;
+  list(
+    request: AgentListRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentList) => void,
+  ): ClientUnaryCall;
+  list(
+    request: AgentListRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentList) => void,
+  ): ClientUnaryCall;
+  get(request: AgentRequest, callback: (error: ServiceError | null, response: Agent) => void): ClientUnaryCall;
+  get(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  get(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  prepare(request: AgentRequest, callback: (error: ServiceError | null, response: Agent) => void): ClientUnaryCall;
+  prepare(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  prepare(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  listConnections(
+    request: Page,
+    callback: (error: ServiceError | null, response: AuthenticationList) => void,
+  ): ClientUnaryCall;
+  listConnections(
+    request: Page,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AuthenticationList) => void,
+  ): ClientUnaryCall;
+  listConnections(
+    request: Page,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AuthenticationList) => void,
+  ): ClientUnaryCall;
+  listProfileImages(
+    request: Page,
+    callback: (error: ServiceError | null, response: AgentProfileImages) => void,
+  ): ClientUnaryCall;
+  listProfileImages(
+    request: Page,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentProfileImages) => void,
+  ): ClientUnaryCall;
+  listProfileImages(
+    request: Page,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentProfileImages) => void,
+  ): ClientUnaryCall;
+  checkHandle(
+    request: AgentHandleRequest,
+    callback: (error: ServiceError | null, response: HandleAvailability) => void,
+  ): ClientUnaryCall;
+  checkHandle(
+    request: AgentHandleRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: HandleAvailability) => void,
+  ): ClientUnaryCall;
+  checkHandle(
+    request: AgentHandleRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: HandleAvailability) => void,
+  ): ClientUnaryCall;
+  create(
+    request: CreateAgentRequest,
+    callback: (error: ServiceError | null, response: CreateAgentResult) => void,
+  ): ClientUnaryCall;
+  create(
+    request: CreateAgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: CreateAgentResult) => void,
+  ): ClientUnaryCall;
+  create(
+    request: CreateAgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: CreateAgentResult) => void,
+  ): ClientUnaryCall;
+  creationResult(
+    request: CreationResultRequest,
+    callback: (error: ServiceError | null, response: HistoricalCreationResult) => void,
+  ): ClientUnaryCall;
+  creationResult(
+    request: CreationResultRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: HistoricalCreationResult) => void,
+  ): ClientUnaryCall;
+  creationResult(
+    request: CreationResultRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: HistoricalCreationResult) => void,
+  ): ClientUnaryCall;
+  updateProfile(
+    request: UpdateAgentProfileRequest,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  updateProfile(
+    request: UpdateAgentProfileRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  updateProfile(
+    request: UpdateAgentProfileRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+}
+
+export const LocalAgentsClient = makeGenericClientConstructor(
+  LocalAgentsService,
+  "chapchoo.computers.LocalAgents",
+) as unknown as {
+  new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): LocalAgentsClient;
+  service: typeof LocalAgentsService;
   serviceName: string;
 };
 

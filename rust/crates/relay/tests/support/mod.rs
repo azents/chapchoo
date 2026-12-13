@@ -126,7 +126,7 @@ pub async fn client_rpc(
 ) -> Result<(), Failure> {
     tasks.spawn(async move {
         Server::builder()
-            .add_service(ClientInstallationServer::new(Identity))
+            .add_routes(account_routes())
             .serve_with_incoming(
                 tokio_stream::once(Ok::<_, io::Error>(server)).chain(tokio_stream::pending()),
             )
@@ -150,4 +150,8 @@ pub async fn client_rpc(
         .into_inner();
     assert_eq!(reply.fingerprint, [41; 16]);
     Ok(())
+}
+
+pub fn account_routes() -> tonic::service::Routes {
+    tonic::service::Routes::new(ClientInstallationServer::new(Identity)).prepare()
 }

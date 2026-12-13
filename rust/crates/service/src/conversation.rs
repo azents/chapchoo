@@ -45,18 +45,34 @@ impl fmt::Debug for ConversationService {
 }
 impl ConversationService {
     /// Owner read only: selecting or inspecting authentication never acquires native credentials.
-    pub async fn saved_authentication_id(
+    pub async fn saved_authentication_id<'a>(
         &self,
-        actor: &chapchoo_crypto::SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent: &str,
+        now: i64,
+    ) -> Result<Option<String>, ServiceError> {
+        let agent = match actor.into() {
+            crate::OwnerAdmission::Session(token) => self.store.agent(token, agent, now).await?,
+            crate::OwnerAdmission::Local(owner) => {
+                self.store.local_agent(owner, agent, now).await?
+            }
+        };
+        Ok(agent
+            .authentication
+            .map(|selection| selection.authentication_id))
+    }
+    pub async fn local_input_id(
+        &self,
+        owner: &crate::LocalOwner,
+        agent: &str,
+        conversation: &str,
+        request: &str,
         now: i64,
     ) -> Result<Option<String>, ServiceError> {
         Ok(self
             .store
-            .agent(actor, agent, now)
-            .await?
-            .authentication
-            .map(|selection| selection.authentication_id))
+            .local_conversation_input_id(owner, agent, conversation, request, now)
+            .await?)
     }
     pub async fn request_answer<'a>(
         &self,

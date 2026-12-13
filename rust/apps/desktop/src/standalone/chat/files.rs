@@ -1,4 +1,5 @@
 //! Local attachment composition owns the private installation byte store.
+mod paired;
 use super::{DesktopError, DesktopResult, Host, MessageScope};
 use crate::standalone::execution::request_id;
 use chapchoo::connector::LocalAttachmentIdentity;
@@ -243,6 +244,9 @@ pub(in crate::standalone) async fn chat_preview_file(
     host: &Host,
     scope: FilePreviewScope,
 ) -> DesktopResult<tauri::ipc::Response> {
+    Ok(tauri::ipc::Response::new(preview_bytes(host, scope).await?))
+}
+async fn preview_bytes(host: &Host, scope: FilePreviewScope) -> DesktopResult<Vec<u8>> {
     let bytes = files(host)?
         .storage
         .read_local_preview(
@@ -262,7 +266,7 @@ pub(in crate::standalone) async fn chat_preview_file(
             }
             _ => DesktopError::Unavailable,
         })?;
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok(bytes)
 }
 
 #[derive(Deserialize)]

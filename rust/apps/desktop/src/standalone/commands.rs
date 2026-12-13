@@ -370,6 +370,13 @@ pub(super) async fn desktop_create_agent(host: &Host, draft: AgentDraft) -> Desk
             palette_key: draft.palette_key,
         },
     };
+    Ok(create_local(host, draft).await?.into())
+}
+
+pub(super) async fn create_local(
+    host: &Host,
+    draft: CreateLocalAgent,
+) -> DesktopResult<AgentSummary> {
     let result = host
         .store
         .reserve_local_agent(&host.owner, &draft, now()?)
@@ -384,7 +391,7 @@ pub(super) async fn desktop_create_agent(host: &Host, draft: AgentDraft) -> Desk
         ready => ready,
     };
     match result {
-        LocalAgentSave::Ready(agent) => Ok((*agent).into()),
+        LocalAgentSave::Ready(agent) => Ok(*agent),
         LocalAgentSave::Removed => Err(DesktopError::NotFound),
         LocalAgentSave::Prepare(_) => Err(DesktopError::Workspace),
     }

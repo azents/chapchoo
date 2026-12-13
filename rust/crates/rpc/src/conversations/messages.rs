@@ -66,7 +66,7 @@ pub(super) async fn page(
     use wire::message_page_frame::Part;
 
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let request = request.into_inner();
     let input = request
         .scope
@@ -75,7 +75,7 @@ pub(super) async fn page(
     let page = service
         .conversation
         .current_message_page(
-            &actor,
+            actor.admission(),
             CurrentMessagePageRequest {
                 agent_id: &input.agent_id,
                 team_id: request.team_id.as_deref(),
@@ -146,7 +146,7 @@ pub(super) async fn page(
 
 async fn body_stream(
     service: ConversationServices,
-    actor: chapchoo_service::SecretDigest,
+    actor: Caller,
     scope: Arc<wire::MessageScope>,
     page: &ConversationMessageRegion,
 ) -> Result<MessagePageStream, Status> {
@@ -154,7 +154,7 @@ async fn body_stream(
     let buffered = service
         .conversation
         .message_page_bodies(
-            &actor,
+            actor.admission(),
             &ConversationMessageScope {
                 agent_id: &scope.agent_id,
                 conversation_id: &scope.conversation_id,
@@ -214,7 +214,7 @@ async fn body_stream(
             let chunk = service
                 .conversation
                 .message_chunk(
-                    &actor,
+                    actor.admission(),
                     &ConversationMessageRead {
                         scope: ConversationMessageScope {
                             agent_id: &scope.agent_id,

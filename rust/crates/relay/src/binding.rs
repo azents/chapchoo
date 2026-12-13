@@ -49,3 +49,10 @@ impl Binding {
             .is_ok()
     }
 }
+
+#[cfg(test)]
+impl Binding {
+    pub(super) fn fixture() -> Self {
+        Self(Zeroizing::new([9; 32]))
+    }
+}

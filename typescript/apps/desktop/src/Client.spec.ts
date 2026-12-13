@@ -321,6 +321,18 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
             },
           ): Promise<unknown> {
             switch (command) {
+              case "plugin:event|listen":
+              case "plugin:event|unlisten":
+                return Promise.resolve(1);
+              case "desktop_remote":
+                return Promise.resolve({
+                  address: "https://relay.chapchoo.com",
+                  configured: true,
+                  devices: [],
+                  enabled: false,
+                  invitation: null,
+                  comparison: null,
+                });
               case "desktop_start":
                 return Promise.resolve({ codexSource: "managed" });
               case "desktop_agents":
@@ -709,6 +721,18 @@ test("offers This Mac in the shared wizard and creates a server Agent only on sa
         value: {
           invoke(command: string, args: Args): Promise<unknown> {
             switch (command) {
+              case "plugin:event|listen":
+              case "plugin:event|unlisten":
+                return Promise.resolve(1);
+              case "desktop_remote":
+                return Promise.resolve({
+                  address: "https://relay.chapchoo.com",
+                  configured: true,
+                  devices: [],
+                  enabled: false,
+                  invitation: null,
+                  comparison: null,
+                });
               case "desktop_start":
                 return Promise.resolve({ codexSource: "managed" });
               case "desktop_agents":

@@ -198,6 +198,59 @@ impl Store {
             })
             .await
     }
+    /// Resolve an uncertain creation without reserving a new workspace.
+    pub async fn local_creation_receipt(
+        &self,
+        owner: &LocalOwner,
+        request: &str,
+    ) -> Result<Option<crate::AgentCreationResult>, StoreError> {
+        use crate::AgentCreationResult;
+        #[derive(diesel::QueryableByName)]
+        struct Receipt {
+            #[diesel(sql_type = IdentitySql)]
+            assigned_agent_id: EntityId,
+            #[diesel(sql_type = Nullable<IdentitySql>)]
+            current_team_id: Option<EntityId>,
+            #[diesel(sql_type = Nullable<Text>)]
+            state: Option<String>,
+        }
+        if !valid_id(request) {
+            return Err(StoreError::InvalidInput);
+        }
+        let mut lease = self
+            .local_pool(owner)?
+            .get()
+            .await
+            .map_err(StoreError::pool)?;
+        let install = owner_installation(&mut lease, owner).await?;
+        let receipt = diesel::sql_query(
+            "SELECT r.assigned_agent_id,a.team_id AS current_team_id,w.state
+             FROM agent_creation_receipts r
+             LEFT JOIN agents a ON a.id=r.assigned_agent_id AND a.owner_user_id=r.owner_user_id
+             LEFT JOIN standalone_agent_workspaces w ON w.agent_id=a.id
+             WHERE r.owner_user_id=? AND r.team_id=? AND r.request_id=?",
+        )
+        .bind::<IdentitySql, _>(install.user_id)
+        .bind::<IdentitySql, _>(install.personal_space_id)
+        .bind::<Text, _>(request)
+        .get_result::<Receipt>(&mut *lease)
+        .await
+        .optional()?;
+        let Some(row) = receipt else { return Ok(None) };
+        let assigned_agent_id = row.assigned_agent_id.to_dto(EntityKind::Agent);
+        match (row.current_team_id, row.state.as_deref()) {
+            (None, None) => Ok(Some(AgentCreationResult::Removed { assigned_agent_id })),
+            (Some(team), Some("READY")) if team == install.personal_space_id => {
+                Ok(Some(AgentCreationResult::Present {
+                    assigned_agent_id,
+                    team_id: team.to_dto(EntityKind::Team),
+                }))
+            }
+            (Some(_), Some("PENDING" | "FAILED")) => Ok(None),
+            _ => Err(StoreError::Integrity),
+        }
+    }
+
     pub async fn reserve_local_agent(
         &self,
         owner: &LocalOwner,
@@ -365,7 +418,7 @@ impl Store {
             .get()
             .await
             .map_err(StoreError::pool)?;
-        lease.immediate_transaction::<_, StoreError, _>(async |connection| {
+        let result=lease.immediate_transaction::<_, StoreError, _>(async |connection| {
             let install = owner_installation(connection, owner).await?;
             local_agent_summary(connection, &install, agent, now).await?.require_profile(expected)?;
             diesel::sql_query("SELECT * FROM profile_images WHERE id=? AND item_type='AGENT'")
@@ -392,7 +445,9 @@ impl Store {
                 return Err(StoreError::NotFound);
             }
             local_agent_summary(connection, &install, agent, now).await
-        }).await
+        }).await?;
+        self.changes().publish(chapchoo_changes::Change::Reconcile);
+        Ok(result)
     }
 
     pub async fn pending_local_workspaces(
@@ -469,6 +524,8 @@ impl Store {
                 return Err(StoreError::NotFound);
             }
             Ok(())
-        }).await
+        }).await?;
+        self.changes().publish(chapchoo_changes::Change::Reconcile);
+        Ok(())
     }
 }

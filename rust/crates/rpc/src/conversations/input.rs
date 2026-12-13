@@ -45,7 +45,7 @@ pub(super) async fn submit(
     request: Request<wire::OwnerInputPiece>,
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     submit_piece(service, actor, request.into_inner(), Vec::new()).await
 }
 
@@ -54,8 +54,12 @@ pub(super) async fn submit_attached(
     request: Request<wire::OwnerAttachedInputPiece>,
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
-    if service.attachment_uploads().is_none() {
+    let actor = service.caller(&request)?;
+    let enabled = match &actor {
+        Caller::Local(_, _) => service.local.as_ref().is_some_and(|local| local.uploads),
+        Caller::Session(_) => service.attachment_uploads().is_some(),
+    };
+    if !enabled {
         return Err(Status::unimplemented("Attachment Send is unavailable"));
     }
     let value = request.into_inner();
@@ -88,7 +92,7 @@ pub(super) async fn submit_attached(
 
 async fn submit_piece(
     service: &ConversationServices,
-    actor: chapchoo_crypto::SecretDigest,
+    actor: Caller,
     value: wire::OwnerInputPiece,
     upload_ids: Vec<String>,
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
@@ -98,13 +102,13 @@ async fn submit_piece(
     // Acceptance revalidates all exact conversation/source authority atomically.
     service
         .conversation
-        .owner_conversation(&actor, &value.agent_id, now()?)
+        .owner_conversation(actor.admission(), &value.agent_id, now()?)
         .await
         .map_err(status)?;
     let progress = service.uploads.append(
         transfer::Piece {
             key: (
-                *actor.as_bytes(),
+                actor.transfer_key(),
                 value.agent_id.clone(),
                 value.request_id.clone(),
             ),
@@ -134,16 +138,25 @@ async fn submit_piece(
                 text: ConversationText::parse(text)
                     .map_err(|_| Status::invalid_argument("Input text is invalid"))?,
             };
-            let accepted = if upload_ids.is_empty() {
-                service
-                    .inputs
-                    .accept(actor, draft, AcceptanceTime::System)
-                    .await
-            } else {
-                service
-                    .inputs
-                    .accept_attached(actor, draft, upload_ids, AcceptanceTime::System)
-                    .await
+            let accepted = match actor {
+                Caller::Local(owner, _) => {
+                    service
+                        .inputs
+                        .accept_local_with_uploads(owner, draft, upload_ids, AcceptanceTime::System)
+                        .await
+                }
+                Caller::Session(token) if upload_ids.is_empty() => {
+                    service
+                        .inputs
+                        .accept(token, draft, AcceptanceTime::System)
+                        .await
+                }
+                Caller::Session(token) => {
+                    service
+                        .inputs
+                        .accept_attached(token, draft, upload_ids, AcceptanceTime::System)
+                        .await
+                }
             }
             .map_err(status)?;
             // `complete` retains upload capacity through the owned handoff.
@@ -160,12 +173,12 @@ pub(super) async fn result(
     request: Request<wire::OwnerInputResultRequest>,
 ) -> Result<Response<wire::OwnerInputStatus>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let query = request.into_inner();
     let Some(value) = service
         .inputs
         .input(
-            &actor,
+            actor.admission(),
             &query.agent_id,
             &query.conversation_id,
             &query.request_id,
@@ -179,7 +192,7 @@ pub(super) async fn result(
     let preparation = match service
         .conversation
         .setup_facts(
-            &actor,
+            actor.admission(),
             &chapchoo_service::ConversationInputPreparation {
                 agent_id: &query.agent_id,
                 conversation_id: &value.acceptance.conversation_id,
@@ -196,7 +209,7 @@ pub(super) async fn result(
             let current = service
                 .inputs
                 .input(
-                    &actor,
+                    actor.admission(),
                     &query.agent_id,
                     &query.conversation_id,
                     &query.request_id,
@@ -275,7 +288,7 @@ pub(super) async fn list(
     request: Request<wire::OwnerInputsRequest>,
 ) -> Result<Response<wire::RetainedInputs>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let scope = value
         .scope
@@ -290,7 +303,7 @@ pub(super) async fn list(
     let values = service
         .conversation
         .inputs(
-            &actor,
+            actor.admission(),
             &chapchoo_service::ConversationInputScope {
                 agent_id: &scope.agent_id,
                 conversation_id: &scope.conversation_id,
@@ -305,7 +318,7 @@ pub(super) async fn list(
     let latest = service
         .conversation
         .latest_input(
-            &actor,
+            actor.admission(),
             &chapchoo_service::ConversationInputScope {
                 agent_id: &scope.agent_id,
                 conversation_id: &scope.conversation_id,
@@ -328,7 +341,7 @@ pub(super) async fn list(
         closed_ids: service
             .conversation
             .closed_inputs(
-                &actor,
+                actor.admission(),
                 &chapchoo_service::ConversationInputScope {
                     agent_id: &scope.agent_id,
                     conversation_id: &scope.conversation_id,
@@ -369,26 +382,44 @@ pub(super) async fn delete(
     request: Request<wire::OwnerDeleteInput>,
 ) -> Result<Response<()>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let scope = value
         .scope
         .ok_or_else(|| Status::invalid_argument("Input scope is required"))?;
     let target = target(scope.target)?;
-    service
-        .conversation
-        .delete_input(
-            &actor,
-            &chapchoo_service::ConversationInputScope {
-                agent_id: &scope.agent_id,
-                conversation_id: &scope.conversation_id,
-                target: &target,
-            },
-            &value.request_id,
-            now()?,
-        )
-        .await
-        .map_err(status)?;
+    let read = chapchoo_service::ConversationInputScope {
+        agent_id: &scope.agent_id,
+        conversation_id: &scope.conversation_id,
+        target: &target,
+    };
+    match actor {
+        Caller::Session(token) => {
+            service
+                .conversation
+                .delete_input(&token, &read, &value.request_id, now()?)
+                .await
+        }
+        Caller::Local(owner, _) => {
+            let id = service
+                .conversation
+                .local_input_id(
+                    &owner,
+                    read.agent_id,
+                    read.conversation_id,
+                    &value.request_id,
+                    now()?,
+                )
+                .await
+                .map_err(status)?
+                .ok_or_else(|| Status::not_found("Input not found"))?;
+            service
+                .conversation
+                .delete_local_input(&owner, &read, &value.request_id, &id, now()?)
+                .await
+        }
+    }
+    .map_err(status)?;
     Ok(Response::new(()))
 }
 pub(super) async fn retry(
@@ -396,27 +427,36 @@ pub(super) async fn retry(
     request: Request<wire::OwnerRetryInput>,
 ) -> Result<Response<wire::InputAcceptance>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let scope = value
         .scope
         .ok_or_else(|| Status::invalid_argument("Input scope is required"))?;
-    let receipt = service
-        .inputs
-        .retry(
-            actor,
-            chapchoo_service::RetryConversationInput {
-                agent_id: scope.agent_id,
-                conversation_id: scope.conversation_id,
-                target: target(scope.target)?,
-                original_input_id: value.original_input_id,
-                original_request_id: value.original_request_id,
-                request_id: value.request_id,
-            },
-            AcceptanceTime::System,
-        )
-        .await
-        .map_err(status)?;
+    let receipt = {
+        let draft = chapchoo_service::RetryConversationInput {
+            agent_id: scope.agent_id,
+            conversation_id: scope.conversation_id,
+            target: target(scope.target)?,
+            original_input_id: value.original_input_id,
+            original_request_id: value.original_request_id,
+            request_id: value.request_id,
+        };
+        match actor {
+            Caller::Session(token) => {
+                service
+                    .inputs
+                    .retry(token, draft, AcceptanceTime::System)
+                    .await
+            }
+            Caller::Local(owner, _) => {
+                service
+                    .inputs
+                    .retry_local(owner, draft, AcceptanceTime::System)
+                    .await
+            }
+        }
+    }
+    .map_err(status)?;
     Ok(Response::new(acceptance(receipt)))
 }
 pub(super) async fn read(
@@ -424,7 +464,7 @@ pub(super) async fn read(
     request: Request<wire::OwnerInputRead>,
 ) -> Result<Response<wire::FieldChunk>, Status> {
     service.admit()?;
-    let actor = actor(&request)?;
+    let actor = service.caller(&request)?;
     let value = request.into_inner();
     let scope = value
         .scope
@@ -433,7 +473,7 @@ pub(super) async fn read(
     let chunk = service
         .conversation
         .input_text(
-            &actor,
+            actor.admission(),
             &chapchoo_service::ConversationInputScope {
                 agent_id: &scope.agent_id,
                 conversation_id: &scope.conversation_id,

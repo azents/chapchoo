@@ -39,26 +39,29 @@ use tonic::transport::{Channel, Server};
 pub(super) struct Host {
     pub store: Store,
     pub owner: LocalOwner,
+    pub account: String,
+    pub team: String,
     pub root: PathBuf,
     pub device: AuthenticationService,
-    pub input: ConversationInputService,
-    pub answers: ConversationAnswerService,
+    pub input: Arc<ConversationInputService>,
+    pub answers: Arc<ConversationAnswerService>,
     pub answer_readers: tokio::sync::Semaphore,
     pub attachments: Option<LocalChatFiles>,
-    pub stops: ConversationStopService,
+    pub stops: Arc<ConversationStopService>,
     pub conversation: Arc<ConversationService>,
     preparer: Arc<MacCodexPreparer>,
     codex_source: watch::Sender<StandaloneCodexSource>,
     source_update: Mutex<()>,
     _lock: Arc<File>,
     executions: Mutex<HashMap<String, Arc<ExecutionSlot>>>,
-    admission: Arc<AtomicBool>,
+    pub(super) admission: Arc<AtomicBool>,
+    pub(super) unavailable: CancellationToken,
     stop: CancellationToken,
     startup_stop: watch::Sender<bool>,
     control: Channel,
     tools: Channel,
     workers: Mutex<Vec<JoinHandle<()>>>,
-    computers: Arc<ComputersService>,
+    pub(super) computers: Arc<ComputersService>,
     control_id: String,
     streams: ComponentConnectionServices,
     credentials: Arc<ExecutionAuthenticationService>,
@@ -219,6 +222,8 @@ impl Host {
             admission.clone(),
             startup_rx,
         )));
+        let unavailable = CancellationToken::new();
+        let failure = unavailable.clone();
         let monitor_stop = stop.clone();
         let monitored = computers.clone();
         let control_id = registration.id.clone();
@@ -254,17 +259,21 @@ impl Host {
                     }
                 }
             }
+            failure.cancel();
         }));
         Ok(Self {
+            unavailable,
             store,
             owner,
+            account: installation.user_id,
+            team: installation.personal_space_id,
             root,
             device,
-            input,
-            answers,
+            input: Arc::new(input),
+            answers: Arc::new(answers),
             answer_readers: tokio::sync::Semaphore::new(1),
             attachments,
-            stops,
+            stops: Arc::new(stops),
             conversation,
             preparer,
             codex_source,
@@ -414,6 +423,7 @@ impl Host {
 
     pub async fn shutdown(&self) {
         self.admission.store(false, Ordering::Release);
+        self.unavailable.cancel();
         let _ = self.startup_stop.send(true);
         if let Some(files) = &self.attachments {
             files.close().await;

@@ -58,6 +58,16 @@ The self-hosted role has no issuer. The issuer process holds signing
 authority separately. Relay placement is volatile and does not confer
 account access. The chart does not install or provision these roles.
 
+The [Standalone host](../../../../rust/apps/desktop/src/standalone/remote/lifecycle.rs)
+uses `https://relay.chapchoo.com` and `https://entitlements.chapchoo.com` for
+official access. Build the Mac client with `CHAPCHOO_RELAY_VERIFY_KEY` and
+`CHAPCHOO_RELAY_AUDIENCE` (each 32 bytes in unpadded base64url). Only the
+public verification key belongs in the application. Without these values
+official access is unavailable. An operator-provided HTTPS relay origin
+works independently. The [pairing registry](../../../../rust/crates/relay/src/pairing.rs)
+binds registrations to the installation key and Local account. It is separate
+from the grant cache. A grant cannot authorize an account request.
+
 See the [operator contract](../../../../infra/relay/README.md) for inputs,
 drain sequence and the disposable ingress check. The check exercises
 local TLS termination, replacement and renewal. Production ingress and

@@ -72,6 +72,42 @@ export interface Renewal {
   hostProof: Buffer;
 }
 
+export interface Hello {
+}
+
+export interface Invitation {
+  relay: string;
+  installation: Buffer;
+  lane: Buffer;
+  secret: Buffer;
+  expiresAt: bigint;
+}
+
+export interface Challenge {
+  nonce: Buffer;
+  macName: string;
+}
+
+/**
+ * For a new registration sign the invite digest and nonce using the
+ * TLS exporter. For a returning phone sign its current registration.
+ */
+export interface DeviceProof {
+  publicKey: Buffer;
+  signature: Buffer;
+  name: string;
+  secret: Buffer;
+  registration: Buffer;
+}
+
+export interface Session {
+  registration: Buffer;
+  lane: Buffer;
+  accountId: string;
+  teamId: string;
+  removed: boolean;
+}
+
 function createBaseChunk(): Chunk {
   return { data: Buffer.alloc(0) };
 }
@@ -644,6 +680,434 @@ export const Renewal: MessageFns<Renewal> = {
   },
 };
 
+function createBaseHello(): Hello {
+  return {};
+}
+
+export const Hello: MessageFns<Hello> = {
+  encode(_: Hello, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Hello {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseHello();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<Hello>, I>>(base?: I): Hello {
+    return Hello.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Hello>, I>>(_: I): Hello {
+    const message = createBaseHello();
+    return message;
+  },
+};
+
+function createBaseInvitation(): Invitation {
+  return { relay: "", installation: Buffer.alloc(0), lane: Buffer.alloc(0), secret: Buffer.alloc(0), expiresAt: 0n };
+}
+
+export const Invitation: MessageFns<Invitation> = {
+  encode(message: Invitation, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.relay !== "") {
+      writer.uint32(10).string(message.relay);
+    }
+    if (message.installation.length !== 0) {
+      writer.uint32(18).bytes(message.installation);
+    }
+    if (message.lane.length !== 0) {
+      writer.uint32(26).bytes(message.lane);
+    }
+    if (message.secret.length !== 0) {
+      writer.uint32(34).bytes(message.secret);
+    }
+    if (message.expiresAt !== 0n) {
+      if (BigInt.asUintN(64, message.expiresAt) !== message.expiresAt) {
+        throw new globalThis.Error("value provided for field message.expiresAt of type uint64 too large");
+      }
+      writer.uint32(40).uint64(message.expiresAt);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Invitation {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInvitation();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.relay = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.installation = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.lane = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.secret = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.expiresAt = reader.uint64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<Invitation>, I>>(base?: I): Invitation {
+    return Invitation.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Invitation>, I>>(object: I): Invitation {
+    const message = createBaseInvitation();
+    message.relay = object.relay ?? "";
+    message.installation = object.installation ?? Buffer.alloc(0);
+    message.lane = object.lane ?? Buffer.alloc(0);
+    message.secret = object.secret ?? Buffer.alloc(0);
+    message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null) ? BigInt(object.expiresAt) : 0n;
+    return message;
+  },
+};
+
+function createBaseChallenge(): Challenge {
+  return { nonce: Buffer.alloc(0), macName: "" };
+}
+
+export const Challenge: MessageFns<Challenge> = {
+  encode(message: Challenge, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.nonce.length !== 0) {
+      writer.uint32(10).bytes(message.nonce);
+    }
+    if (message.macName !== "") {
+      writer.uint32(18).string(message.macName);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Challenge {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseChallenge();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.nonce = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.macName = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<Challenge>, I>>(base?: I): Challenge {
+    return Challenge.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Challenge>, I>>(object: I): Challenge {
+    const message = createBaseChallenge();
+    message.nonce = object.nonce ?? Buffer.alloc(0);
+    message.macName = object.macName ?? "";
+    return message;
+  },
+};
+
+function createBaseDeviceProof(): DeviceProof {
+  return {
+    publicKey: Buffer.alloc(0),
+    signature: Buffer.alloc(0),
+    name: "",
+    secret: Buffer.alloc(0),
+    registration: Buffer.alloc(0),
+  };
+}
+
+export const DeviceProof: MessageFns<DeviceProof> = {
+  encode(message: DeviceProof, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.publicKey.length !== 0) {
+      writer.uint32(10).bytes(message.publicKey);
+    }
+    if (message.signature.length !== 0) {
+      writer.uint32(18).bytes(message.signature);
+    }
+    if (message.name !== "") {
+      writer.uint32(26).string(message.name);
+    }
+    if (message.secret.length !== 0) {
+      writer.uint32(34).bytes(message.secret);
+    }
+    if (message.registration.length !== 0) {
+      writer.uint32(42).bytes(message.registration);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DeviceProof {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseDeviceProof();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.publicKey = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.signature = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.secret = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.registration = Buffer.from(reader.bytes());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<DeviceProof>, I>>(base?: I): DeviceProof {
+    return DeviceProof.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DeviceProof>, I>>(object: I): DeviceProof {
+    const message = createBaseDeviceProof();
+    message.publicKey = object.publicKey ?? Buffer.alloc(0);
+    message.signature = object.signature ?? Buffer.alloc(0);
+    message.name = object.name ?? "";
+    message.secret = object.secret ?? Buffer.alloc(0);
+    message.registration = object.registration ?? Buffer.alloc(0);
+    return message;
+  },
+};
+
+function createBaseSession(): Session {
+  return { registration: Buffer.alloc(0), lane: Buffer.alloc(0), accountId: "", teamId: "", removed: false };
+}
+
+export const Session: MessageFns<Session> = {
+  encode(message: Session, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.registration.length !== 0) {
+      writer.uint32(10).bytes(message.registration);
+    }
+    if (message.lane.length !== 0) {
+      writer.uint32(18).bytes(message.lane);
+    }
+    if (message.accountId !== "") {
+      writer.uint32(26).string(message.accountId);
+    }
+    if (message.teamId !== "") {
+      writer.uint32(34).string(message.teamId);
+    }
+    if (message.removed !== false) {
+      writer.uint32(40).bool(message.removed);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): Session {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSession();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.registration = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.lane = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.accountId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.teamId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.removed = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<Session>, I>>(base?: I): Session {
+    return Session.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<Session>, I>>(object: I): Session {
+    const message = createBaseSession();
+    message.registration = object.registration ?? Buffer.alloc(0);
+    message.lane = object.lane ?? Buffer.alloc(0);
+    message.accountId = object.accountId ?? "";
+    message.teamId = object.teamId ?? "";
+    message.removed = object.removed ?? false;
+    return message;
+  },
+};
+
 /**
  * One bidirectional call carries one endpoint of an ordered TLS byte stream.
  * Placement and admission are decided before forwarding the first record.
@@ -805,6 +1269,92 @@ export const EntitlementsClient = makeGenericClientConstructor(
 ) as unknown as {
   new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): EntitlementsClient;
   service: typeof EntitlementsService;
+  serviceName: string;
+};
+
+/**
+ * Inner services run only inside one pinned TLS connection. No bearer
+ * token crosses between the placement and account planes.
+ */
+export type PairingService = typeof PairingService;
+export const PairingService = {
+  begin: {
+    path: "/chapchoo.relay.Pairing/Begin" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Hello): Buffer => Buffer.from(Hello.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Hello => Hello.decode(value),
+    responseSerialize: (value: Challenge): Buffer => Buffer.from(Challenge.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Challenge => Challenge.decode(value),
+  },
+  prove: {
+    path: "/chapchoo.relay.Pairing/Prove" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: DeviceProof): Buffer => Buffer.from(DeviceProof.encode(value).finish()),
+    requestDeserialize: (value: Buffer): DeviceProof => DeviceProof.decode(value),
+    responseSerialize: (value: Session): Buffer => Buffer.from(Session.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Session => Session.decode(value),
+  },
+  cancel: {
+    path: "/chapchoo.relay.Pairing/Cancel" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Hello): Buffer => Buffer.from(Hello.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Hello => Hello.decode(value),
+    responseSerialize: (value: Hello): Buffer => Buffer.from(Hello.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Hello => Hello.decode(value),
+  },
+} as const;
+
+export interface PairingServer extends UntypedServiceImplementation {
+  begin: handleUnaryCall<Hello, Challenge>;
+  prove: handleUnaryCall<DeviceProof, Session>;
+  cancel: handleUnaryCall<Hello, Hello>;
+}
+
+export interface PairingClient extends Client {
+  begin(request: Hello, callback: (error: ServiceError | null, response: Challenge) => void): ClientUnaryCall;
+  begin(
+    request: Hello,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Challenge) => void,
+  ): ClientUnaryCall;
+  begin(
+    request: Hello,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Challenge) => void,
+  ): ClientUnaryCall;
+  prove(request: DeviceProof, callback: (error: ServiceError | null, response: Session) => void): ClientUnaryCall;
+  prove(
+    request: DeviceProof,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Session) => void,
+  ): ClientUnaryCall;
+  prove(
+    request: DeviceProof,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Session) => void,
+  ): ClientUnaryCall;
+  cancel(request: Hello, callback: (error: ServiceError | null, response: Hello) => void): ClientUnaryCall;
+  cancel(
+    request: Hello,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Hello) => void,
+  ): ClientUnaryCall;
+  cancel(
+    request: Hello,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Hello) => void,
+  ): ClientUnaryCall;
+}
+
+export const PairingClient = makeGenericClientConstructor(PairingService, "chapchoo.relay.Pairing") as unknown as {
+  new (address: string, credentials: ChannelCredentials, options?: Partial<ClientOptions>): PairingClient;
+  service: typeof PairingService;
   serviceName: string;
 };
 

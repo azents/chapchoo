@@ -24,6 +24,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { PairedDevices } from "./PairedDevices";
+import { listen } from "@tauri-apps/api/event";
 import { DesktopWindowToolbar } from "./DesktopWindowToolbar";
 import { AgentDetails } from "./AgentDetails";
 import {
@@ -378,12 +380,14 @@ function useAppContainer(): AppViewProps {
       retryRequested.current = contextKey;
       load();
     };
+    const paired = local ? listen("local-agent-change", reload) : undefined;
     const unsubscribe = changes?.observe((change) => {
       if (change.scope !== "chat") reload();
     });
     return (): void => {
       current = false;
       unsubscribe?.();
+      void paired?.then((stop) => stop()).catch(() => undefined);
       reads.delete(contextKey);
       clearTimeout(expiry);
       window.removeEventListener("focus", load);
@@ -670,6 +674,7 @@ function AppView({
                 </Suspense>
               ) : selection.kind === "settings" ? (
                 <Stack className={classes.settings}>
+                  {!active && <PairedDevices />}
                   <ServerConnections
                     connections={client.connections}
                     error={client.connectionsError}

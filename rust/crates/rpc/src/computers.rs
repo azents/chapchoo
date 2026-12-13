@@ -163,7 +163,7 @@ impl ComputerServices {
             },
         })
     }
-    async fn agent(&self, value: AgentSummary) -> Result<wire::Agent, Status> {
+    pub async fn agent(&self, value: AgentSummary) -> Result<wire::Agent, Status> {
         self.project_agent(value, self.start_delay_observation().await)
             .await
     }
@@ -535,6 +535,11 @@ impl wire::agents_server::Agents for AgentsAdapter {
             Some(wire::create_agent_request::Environment::Mac(proof)) => {
                 mac = mac_proof(Some(proof))?;
                 AgentEnvironment::Mac(&mac)
+            }
+            Some(wire::create_agent_request::Environment::LocalInstallation(_)) => {
+                return Err(Status::invalid_argument(
+                    "Local creation requires a paired Mac",
+                ));
             }
             None => return Err(Status::invalid_argument("Agent environment is required")),
         };
