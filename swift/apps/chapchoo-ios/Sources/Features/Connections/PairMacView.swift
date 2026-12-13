@@ -57,6 +57,13 @@ struct PairMacView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var flow = PairingFlow()
 
+  private var contentAnchor: UnitPoint {
+    switch flow.phase {
+    case .connecting, .verifying: .center
+    case .entry, .failed, .comparing: .top
+    }
+  }
+
   var body: some View {
     NavigationStack {
       ChapchooSheetBody {
@@ -74,6 +81,8 @@ struct PairMacView: View {
               .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           case .connecting, .verifying:
             ProgressView("Connecting to your Mac…")
+              .multilineTextAlignment(.center)
+              .frame(maxWidth: .infinity)
           case .comparing(let comparison):
             Text(comparison.name).font(.title2.bold())
             Text("Check that these digits match on your Mac, then choose Allow there.")
@@ -89,6 +98,7 @@ struct PairMacView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .defaultScrollAnchor(contentAnchor, for: .alignment)
       .navigationTitle("Pair a Mac")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
