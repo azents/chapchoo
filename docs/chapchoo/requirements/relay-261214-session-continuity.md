@@ -1,6 +1,7 @@
 ---
 title: "Preserve an active Mac session across relay stream changes"
 created: 2026-12-14
+implemented: 2026-12-14
 tags: [relay, continuity]
 document_role: primary
 document_type: requirements
