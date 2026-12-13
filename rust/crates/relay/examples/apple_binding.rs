@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{env, process::Stdio, time::Duration};
 use support::Failure;
 use tokio::{
-    io::{AsyncReadExt, join},
+    io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional, duplex, join},
     net::TcpListener,
     process::Command,
     task::JoinSet,
@@ -37,7 +37,7 @@ async fn run() -> Result<(), Failure> {
             .kill_on_drop(true)
             .spawn()?;
         // Polling Child::wait closes any attached stdin, including in select.
-        let input = child.stdin.take().ok_or("missing probe input")?;
+        let mut input = child.stdin.take().ok_or("missing probe input")?;
         let mut tasks = JoinSet::new();
         let (phone, _) = tokio::select! {
             result = listener.accept() => result?,
@@ -56,8 +56,18 @@ async fn run() -> Result<(), Failure> {
         let mut output = child.stdout.take().ok_or("missing probe output")?;
         let mut public = [0; 65];
         let mut signature = [0; 64];
-        output.read_exact(&mut public).await?;
-        output.read_exact(&mut signature).await?;
+        // Start the proof only after both endpoints have established TLS.
+        let exchange = async {
+            input.write_all(&challenge).await?;
+            output.read_exact(&mut public).await?;
+            output.read_exact(&mut signature).await?;
+            Ok::<_, std::io::Error>(())
+        };
+        if let Err(error) = exchange.await {
+            drop(input);
+            let status = child.wait().await;
+            return Err(format!("Apple binding proof failed: {error}; peer: {status:?}").into());
+        }
         assert!(binding.verifies(&public, &registration, &challenge, &signature));
         assert!(!binding.verifies(&public, &[0; 32], &challenge, &signature));
         assert!(!binding.verifies(&public, &registration, &[0; 32], &signature));
@@ -65,7 +75,19 @@ async fn run() -> Result<(), Failure> {
             assert!(!binding.verifies(&key, &registration, &challenge, &proof));
         }
         previous = Some((public, signature));
-        support::client_rpc(join(output, input), mac, &mut tasks).await?;
+        // Keep the pipe reader alive until the peer sees EOF on stdin. Dropping
+        // both halves with tonic can break the last write of an HTTP/2 frame.
+        let (client, mut bridge) = duplex(64 * 1024);
+        let mut pipes = join(&mut output, &mut input);
+        tokio::select! {
+            result = support::client_rpc(client, mac, &mut tasks) => result?,
+            transfer = copy_bidirectional(&mut bridge, &mut pipes) => {
+                transfer?;
+                return Err("Apple bridge closed before the fingerprint response".into());
+            }
+        }
+        drop(input);
+        tokio::io::copy(&mut output, &mut tokio::io::sink()).await?;
         let status = child.wait().await?;
         tasks.shutdown().await;
         if !status.success() {
