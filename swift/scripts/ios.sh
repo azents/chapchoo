@@ -132,19 +132,18 @@ create_run_directory() {
   printf 'iOS build and diagnostic directory: %s\n' "$RUN_DIR"
 }
 
-build_tests() {
+test_app() (
+  # Finish the cold compile before starting CoreSimulator on the test host.
   xcodebuild build-for-testing -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
     -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
     -configuration Release -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$RUN_DIR/DerivedData" ARCHS=arm64 \
     ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     2>&1 | tee "$RUN_DIR/test-build.log"
-}
 
-test_app() (
-  plans=("$1"/Chapchoo_*.xctestrun)
+  plans=("$RUN_DIR"/DerivedData/Build/Products/Chapchoo_*.xctestrun)
   if [[ ${#plans[@]} != 1 || ! -f "${plans[0]}" ]]; then
-    printf 'Expected one Chapchoo test plan in %s\n' "$1" >&2
+    printf 'Expected one Chapchoo test plan in %s\n' "$RUN_DIR" >&2
     exit 1
   fi
   xcrun simctl list runtimes --json > "$RUN_DIR/simulator-runtimes.json"
@@ -162,6 +161,8 @@ PY
   trap 'xcrun simctl shutdown "$simulator" >/dev/null 2>&1 || true
         xcrun simctl delete "$simulator" >/dev/null 2>&1 || true' EXIT
 
+  # Wait for the new device to finish setup before XCTest launches the app.
+  xcrun simctl bootstatus "$simulator" -b 2>&1 | tee "$RUN_DIR/boot.log"
   xcodebuild test-without-building -xctestrun "${plans[0]}" \
     -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
     -resultBundlePath "$RUN_DIR/UITests.xcresult" \
@@ -249,7 +250,7 @@ PY
 command="${1:-help}"
 case "$command" in
   help|-h|--help)
-    printf 'Usage: bash swift/scripts/ios.sh {bootstrap|generate|format|lint|quality|build-tests|run-tests|test|build|ci}\n'
+    printf 'Usage: bash swift/scripts/ios.sh {bootstrap|generate|format|lint|quality|test|build|ci}\n'
     exit 0
     ;;
   hook)
@@ -259,7 +260,7 @@ case "$command" in
     fi
     command=quality
     ;;
-  bootstrap|generate|format|lint|quality|build-tests|run-tests|test|build|ci) ;;
+  bootstrap|generate|format|lint|quality|test|build|ci) ;;
   *) printf 'Unknown iOS command: %s\n' "$command" >&2; exit 2 ;;
 esac
 use_xcode
@@ -270,19 +271,7 @@ case "$command" in
   format) format format --in-place ;;
   lint) bootstrap; lint ;;
   quality) bootstrap; quality ;;
-  build-tests)
-    bootstrap
-    generate
-    create_run_directory
-    build_tests
-    ditto -c -k --keepParent "$RUN_DIR/DerivedData/Build/Products" "$RUN_DIR/tests.zip"
-    ;;
-  run-tests)
-    create_run_directory
-    ditto -x -k "${2:?Provide the tests.zip produced by build-tests}" "$RUN_DIR"
-    test_app "$RUN_DIR/Products"
-    ;;
-  test) bootstrap; generate; create_run_directory; build_tests; test_app "$RUN_DIR/DerivedData/Build/Products" ;;
+  test) bootstrap; generate; create_run_directory; test_app ;;
   build) bootstrap; generate; create_run_directory; build_release ;;
-  ci) bootstrap; quality; generate; create_run_directory; build_tests; test_app "$RUN_DIR/DerivedData/Build/Products"; build_release ;;
+  ci) bootstrap; quality; generate; create_run_directory; test_app; build_release ;;
 esac

@@ -32,57 +32,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test-build:
-    name: Build Release tests
+  native-tests:
+    name: Swift quality and simulator tests
     runs-on: xcode-27
-    timeout-minutes: 20
+    # A cold Release compile plus both simulator suites can exceed 25 minutes.
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check Swift and build the Release test bundles
+      - name: Verify Swift and the Release simulator app
         env:
           IOS_BUILD_DIR: ${{ runner.temp }}/chapchoo-ios
         run: |
           bash swift/scripts/ios.sh quality
-          bash swift/scripts/ios.sh build-tests
-          mv "$IOS_BUILD_DIR"/ios-run.*/tests.zip "$IOS_BUILD_DIR/tests.zip"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: chapchoo-ios-tests-${{ github.sha }}
-          path: ${{ runner.temp }}/chapchoo-ios/tests.zip
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: chapchoo-ios-test-build-diagnostics-${{ github.sha }}
-          path: ${{ runner.temp }}/chapchoo-ios/ios-run.*/*.log
-          retention-days: 14
-
-  # Give CoreSimulator a fresh host, independent of the cold Release compilation.
-  native-tests:
-    name: Swift quality and simulator tests
-    needs: test-build
-    runs-on: xcode-27
-    timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: chapchoo-ios-tests-${{ github.sha }}
-          path: ${{ runner.temp }}/chapchoo-test-input
-      - name: Run both suites on an isolated simulator
-        env:
-          IOS_BUILD_DIR: ${{ runner.temp }}/chapchoo-ios
-        run: bash swift/scripts/ios.sh run-tests "$RUNNER_TEMP/chapchoo-test-input/tests.zip"
+          bash swift/scripts/ios.sh test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
