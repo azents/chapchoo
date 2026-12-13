@@ -133,7 +133,10 @@ separate Linux builder containers, then packages the outputs. On Apple Silicon
 it defaults to Linux ARM64; Mac node_modules never enter Linux artifacts. Local
 builder cache mounts are target-scoped. CI Cargo, web compiler/Turbo and packaging
 layer caches are separated by their real toolchain/dependency/architecture
-inputs. Linux binary jobs reuse the archive only on an exact match for the
+inputs. General and Admin export only final image layers to their runtime
+cache scopes. This keeps intermediate staging layers out of remote cache
+downloads when packaging the same-run artifacts. Snapshot reads those same
+scopes. Linux binary jobs reuse the archive only on an exact match for the
 architecture and the tracked server build inputs. CI saves the archive and
 compiler caches. Snapshot restores caches without saving them and uploads the
 binary archive for its own run. Cache restoration never replaces Rust
