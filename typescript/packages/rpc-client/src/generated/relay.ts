@@ -25,7 +25,11 @@ export const protobufPackage = "chapchoo.relay";
 
 export const protobufFileName = "relay.proto";
 
-/** Binary fragments have no meaning at the relay. Exactly 1..16384 octets. */
+/**
+ * Opaque data is 1..16384 bytes. On negotiated calls only, an empty frame
+ * acknowledges one in-order data frame. Each direction permits eight
+ * outstanding data frames. ACKs do not contribute to the received count.
+ */
 export interface Chunk {
   data: Buffer;
 }
@@ -1109,7 +1113,13 @@ export const Session: MessageFns<Session> = {
 };
 
 /**
- * One bidirectional call carries one endpoint of an ordered TLS byte stream.
+ * Each call carries a segment of one endpoint's ordered TLS byte stream.
+ * Offer x-chapchoo-segment-bin = 0x01 on the initial admitted call.
+ * An accepting broker returns a private 32-byte endpoint key followed by
+ * its received data frame count (uint64 big endian). To resume, send that
+ * key, the caller's received count and an increasing uint64 generation
+ * instead of x-chapchoo-open-bin. Reattach to the same replica and route.
+ * Without the response header the original one-call channel applies.
  * Placement and admission are decided before forwarding the first record.
  */
 export type RelayService = typeof RelayService;

@@ -7,3 +7,4 @@ pub mod host;
 pub mod inner;
 pub mod pairing;
 pub mod placement;
+mod segment;

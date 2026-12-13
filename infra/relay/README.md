@@ -33,8 +33,22 @@ SIGTERM to drain its brokers, then activate the new view. Retire previous
 connections before releasing the replacement. Endpoints must register
 again, discover a fresh binding and repeat inner authentication. Each
 member admits at most 1024 pending challenges and 1024 live lanes. Each
-direction forwards at most 16 KiB per frame without a broker replay
-queue. Each minute, brokers report aggregate admission, expiry, binding
+direction forwards at most 16 KiB per data frame. Updated endpoints and
+brokers negotiate replacement of individual Relay.Open calls every 35
+seconds. They can also resume after a shorter proxy cutoff. Keep the
+opaque route and binary gRPC metadata intact across calls, including
+x-chapchoo-segment-bin. Treat this header as sensitive and exclude it
+from access logs. No special long-lived request timeout is required
+for this mechanism.
+
+The same replica must retain the binding. Each side can reattach within
+ten seconds. Bounded, in-memory windows hold up to eight unconfirmed
+encrypted frames per direction per hop. A restarted broker cannot restore
+them. Upgrade the broker and both endpoints for continuity on both legs.
+Older peers still work with one call per endpoint and fall back to normal
+channel recovery when that call ends.
+
+Each minute, brokers report aggregate admission, expiry, binding
 miss, disconnect and match wait counters on stderr. Backend HTTP/2
 keepalive uses a 30-second interval with a 10-second timeout. Ingress
 stream inactivity limits are one hour. Exercise edge-specific idle and

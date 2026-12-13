@@ -53,10 +53,36 @@ The independent relay binary accepts only loopback connections behind an
 HTTP/2 TLS ingress. Each placement, admission and renewal call routes by
 the same opaque identifier. A replica matches one phone stream to the
 current host binding, enforces grant validity on both directions when
-configured for official service and retires the pair on disconnect.
+configured for official service and retires the pair on terminal disconnect.
 The self-hosted role has no issuer. The issuer process holds signing
 authority separately. Relay placement is volatile and does not confer
 account access. The chart does not install or provision these roles.
+
+### Replacing a relay stream
+
+The [broker](../../../../rust/crates/relay/src/broker/handoff.rs) and each
+endpoint independently negotiate segmentation on the initial Relay.Open.
+Without mutual support that endpoint uses the original single call. With
+support, the broker ends each outer call after 35 seconds. The Mac and
+[iPhone](../../../../swift/apps/chapchoo-ios/Sources/Features/Connections/RelayCarrier.swift)
+also attempt replacement after an unexpected transport interruption. An
+endpoint has a ten-second grace period to reattach to its existing binding.
+A fresh generation fences the previous reader before the broker returns its
+accepted count. The endpoint key is private to one side of that binding.
+A placement ticket alone cannot resume a stream.
+
+Each direction tracks accepted encrypted frames and keeps at most eight
+unconfirmed frames in its [send window](../../../../rust/crates/relay/src/segment.rs).
+Acknowledgements cover admission to the surviving byte stream. They do not
+establish delivery of an account operation. On replacement each sender trims
+the confirmed prefix and sends the remaining ciphertext in order. Inner
+TLS, pairing proofs, Client subscriptions and in-flight RPCs stay on the same
+socket. No account operation is submitted again by this mechanism.
+
+A mismatched binding, invalid offset, expiry, drain, replica loss or missed
+grace period requires a fresh channel. The Mac still owns device removal
+and account authorization. See [iOS recovery](ios-delivery.md) for rebuilding
+a verified connection after the inner channel ends.
 
 The [Standalone host](../../../../rust/apps/desktop/src/standalone/remote/lifecycle.rs)
 uses `https://relay.chapchoo.com` and `https://entitlements.chapchoo.com` for

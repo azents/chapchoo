@@ -1,5 +1,6 @@
 //! Replica-local rendezvous. The ingress hashes the opaque route header for
 //! every request. Tickets from another replica are never accepted here.
+mod handoff;
 use crate::{
     carrier::{CHUNK_LIMIT, MESSAGE_LIMIT},
     grant::{Authority, Id, Public, denied, route, seconds, unavailable, verify},
@@ -23,13 +24,13 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch},
     time::Instant,
 };
-use tokio_stream::Stream;
+use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status, Streaming};
 
 const CHALLENGE_LIFE: Duration = Duration::from_secs(30);
 const CAPACITY: usize = 1024;
 pub const BINDING: &str = "x-chapchoo-binding-bin";
-type Incoming = Streaming<Chunk>;
+type Incoming = Output;
 type Peer = oneshot::Receiver<Incoming>;
 type Output = Pin<Box<dyn Stream<Item = Result<Chunk, Status>> + Send>>;
 type Lifetime = Option<(u64, Instant)>;
@@ -71,6 +72,7 @@ struct Slot {
     installation: Public,
     lifetime: watch::Sender<Lifetime>,
     waiting: Option<(Peer, oneshot::Sender<Incoming>)>,
+    endpoints: HashMap<Id, handoff::Handle>,
     capacity: Arc<OwnedSemaphorePermit>,
 }
 
@@ -197,6 +199,7 @@ impl Broker {
                 installation: pending.installation,
                 lifetime,
                 waiting: Some((phone, tx)),
+                endpoints: HashMap::new(),
                 capacity: capacity.clone(),
             },
         );
@@ -315,8 +318,8 @@ impl Placement for Broker {
 #[tonic::async_trait]
 impl Relay for Broker {
     type OpenStream = Output;
-    async fn open(&self, request: Request<Incoming>) -> Result<Response<Output>, Status> {
-        let response = self.admit(request);
+    async fn open(&self, request: Request<Streaming<Chunk>>) -> Result<Response<Output>, Status> {
+        let response = self.dispatch(request).await;
         if response.is_err()
             && let Ok(mut table) = self.table.lock()
         {
@@ -327,7 +330,7 @@ impl Relay for Broker {
 }
 
 impl Broker {
-    fn admit(&self, request: Request<Incoming>) -> Result<Response<Output>, Status> {
+    fn admit(&self, request: Request<Incoming>) -> Result<Lane, Status> {
         let id = routing(&request)?;
         let mut all = request.metadata().get_all_bin(OPEN).iter();
         let bytes = all
@@ -345,18 +348,24 @@ impl Broker {
         } else {
             self.register(id, binding, &info.host_proof, request.into_inner())?
         };
-        let identity = lane.binding;
-        let output: Output = Box::pin(stream::try_unfold(lane, |mut lane| async move {
-            let frame = lane.receive().await?;
-            Ok(frame.map(|chunk| (chunk, lane)))
-        }));
-        let mut result = Response::new(output);
-        result.metadata_mut().insert_bin(
-            BINDING,
-            tonic::metadata::MetadataValue::from_bytes(&identity),
-        );
-        Ok(result)
+        Ok(lane)
     }
+}
+
+fn output(lane: Lane) -> Output {
+    Box::pin(stream::try_unfold(lane, |mut lane| async move {
+        let frame = lane.receive().await?;
+        Ok(frame.map(|chunk| (chunk, lane)))
+    }))
+}
+
+fn opened(binding: Id, output: Output) -> Response<Output> {
+    let mut response = Response::new(output);
+    response.metadata_mut().insert_bin(
+        BINDING,
+        tonic::metadata::MetadataValue::from_bytes(&binding),
+    );
+    response
 }
 
 struct Lane {
@@ -367,7 +376,7 @@ struct Lane {
     waiting: Peer,
     peer: Option<Incoming>,
     unmatched: Option<(Incoming, oneshot::Sender<Incoming>)>,
-    _capacity: Arc<OwnedSemaphorePermit>,
+    capacity: Arc<OwnedSemaphorePermit>,
 }
 impl Lane {
     fn new(
@@ -386,7 +395,7 @@ impl Lane {
             waiting,
             peer: None,
             unmatched: None,
-            _capacity: capacity,
+            capacity,
         }
     }
     async fn next_frame(&mut self) -> Result<Option<Chunk>, Status> {
@@ -397,7 +406,7 @@ impl Lane {
                 tokio::select! {
                     biased;
                     joined = &mut self.waiting => joined,
-                    _ = host.message() => return Err(unavailable()),
+                    _ = host.next() => return Err(unavailable()),
                 }
             } else {
                 (&mut self.waiting).await
@@ -411,8 +420,9 @@ impl Lane {
         self.peer
             .as_mut()
             .ok_or_else(unavailable)?
-            .message()
+            .next()
             .await
+            .transpose()
             .map_err(|_| unavailable())
     }
 
