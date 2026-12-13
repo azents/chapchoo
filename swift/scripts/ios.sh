@@ -133,6 +133,19 @@ create_run_directory() {
 }
 
 test_app() (
+  # Finish the cold compile before starting CoreSimulator on the test host.
+  xcodebuild build-for-testing -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
+    -configuration Release -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath "$RUN_DIR/DerivedData" ARCHS=arm64 \
+    ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+    2>&1 | tee "$RUN_DIR/test-build.log"
+
+  plans=("$RUN_DIR"/DerivedData/Build/Products/Chapchoo_*.xctestrun)
+  if [[ ${#plans[@]} != 1 || ! -f "${plans[0]}" ]]; then
+    printf 'Expected one Chapchoo test plan in %s\n' "$RUN_DIR" >&2
+    exit 1
+  fi
   xcrun simctl list runtimes --json > "$RUN_DIR/simulator-runtimes.json"
   python3 - "$RUN_DIR/simulator-runtimes.json" "$IOS_RUNTIME" <<'PY'
 import json
@@ -148,13 +161,11 @@ PY
   trap 'xcrun simctl shutdown "$simulator" >/dev/null 2>&1 || true
         xcrun simctl delete "$simulator" >/dev/null 2>&1 || true' EXIT
 
-  # XCTest owns startup and waits for an observable view on this test-owned device.
-  xcodebuild test -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
-    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
-    -configuration Release -parallel-testing-enabled NO \
-    -destination "platform=iOS Simulator,id=$simulator" \
-    -derivedDataPath "$RUN_DIR/DerivedData" -resultBundlePath "$RUN_DIR/UITests.xcresult" \
-    ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+  # Wait for the new device to finish setup before XCTest launches the app.
+  xcrun simctl bootstatus "$simulator" -b 2>&1 | tee "$RUN_DIR/boot.log"
+  xcodebuild test-without-building -xctestrun "${plans[0]}" \
+    -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
+    -resultBundlePath "$RUN_DIR/UITests.xcresult" \
     2>&1 | tee "$RUN_DIR/test.log"
 
   xcrun xcresulttool export attachments --path "$RUN_DIR/UITests.xcresult" \

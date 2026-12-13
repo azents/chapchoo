@@ -1,7 +1,6 @@
 //! Runs only inside the isolated Swift release test driver.
 use super::*;
 use crate::standalone::remote::client::Client;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chapchoo_protocol::relay::{placement_server::PlacementServer, relay_server::RelayServer};
 use chapchoo_relay::{
     broker::Broker,
@@ -10,7 +9,6 @@ use chapchoo_relay::{
     pairing::{Devices, Registry},
     placement,
 };
-use prost::Message;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Server, ServerTlsConfig};
 
@@ -81,10 +79,7 @@ async fn simulator_relay_peer() -> TestResult {
     .await?;
     std::fs::write(
         directory.join("scan.tmp"),
-        format!(
-            "chapchoo://pair/v1/{}",
-            URL_SAFE_NO_PAD.encode(invitation.encode_to_vec())
-        ),
+        crate::standalone::remote::pairing_url(&invitation),
     )?;
     std::fs::rename(directory.join("scan.tmp"), directory.join("scan"))?;
     tokio::time::timeout(Duration::from_secs(120), async {

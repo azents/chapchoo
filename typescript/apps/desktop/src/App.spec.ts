@@ -228,6 +228,7 @@ async function installFixture(
                   invitation: invitation
                     ? {
                         id: "attempt",
+                        url: "chapchoo://pair/v1/fixture",
                         width: 3,
                         bits: [
                           true,
@@ -1161,16 +1162,45 @@ test("pairs only after explicit confirmation, pauses and removes the chosen devi
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const pair = page.getByRole("button", { name: "Pair device", exact: true });
   const dialog = page.getByRole("dialog");
+  await page.evaluate(() => {
+    let blocked = true;
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (url: string) => {
+          if (blocked) {
+            blocked = false;
+            return Promise.reject(new Error("Clipboard unavailable"));
+          }
+          if (url !== "chapchoo://pair/v1/fixture")
+            return Promise.reject(new Error("Unexpected URL"));
+          return Promise.resolve();
+        },
+      },
+    });
+  });
   for (const choice of ["Deny", "Allow"]) {
     await pair.click();
     await expect(
       dialog.getByRole("img", { name: "One-time pairing QR code" }),
     ).toBeVisible();
+    await dialog.getByRole("button", { name: "Copy pairing URL" }).click();
+    if (choice === "Deny") {
+      await expect(
+        dialog.getByLabel("Pairing URL", { exact: true }),
+      ).toHaveValue("chapchoo://pair/v1/fixture");
+    } else {
+      await expect(
+        dialog.getByRole("button", { name: "Copied" }),
+      ).toBeVisible();
+    }
     await page.evaluate(() => {
       sessionStorage.setItem("claim", "yes");
       window.dispatchEvent(new Event("focus"));
     });
     await expect(dialog.getByText("012345")).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: /Copy pairing URL|Copied/ }),
+    ).toHaveCount(0);
     await expect(dialog.getByText(/all Agents on this Mac/)).toBeVisible();
     await dialog.getByRole("button", { name: choice, exact: true }).click();
     await expect(dialog).toHaveCount(0);

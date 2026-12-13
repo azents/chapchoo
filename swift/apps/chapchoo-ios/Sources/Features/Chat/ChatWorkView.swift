@@ -161,7 +161,7 @@ struct ChatWorkView: View {
 
   var body: some View {
     NavigationStack {
-      ScrollView {
+      ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
         VStack(alignment: .leading, spacing: 18) {
           Button {
             editor = .details
@@ -239,10 +239,7 @@ struct ChatWorkView: View {
             }
           }
         }
-        .frame(maxWidth: ChapchooMetrics.readingMeasure)
-        .frame(maxWidth: .infinity)
       }
-      .chapchooSheetBody()
       .navigationTitle("Work Status")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -323,7 +320,7 @@ private struct WorkHistoryView: View {
   }
 
   var body: some View {
-    ScrollView {
+    ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
       LazyVStack(alignment: .leading, spacing: 8) {
         ForEach(history.records) { entry in
           WorkRecordLink(history: history, entry: entry)
@@ -342,10 +339,7 @@ private struct WorkHistoryView: View {
           }
         }
       }
-      .frame(maxWidth: ChapchooMetrics.readingMeasure)
-      .frame(maxWidth: .infinity)
     }
-    .chapchooSheetBody()
     .navigationTitle("Full History")
     .navigationBarTitleDisplayMode(.inline)
     .task(id: nextPage) { if nextPage > 0 { await history.load() } }
@@ -412,7 +406,7 @@ private struct WorkRecordDetails: View {
   @State private var readAttempt = 0
 
   var body: some View {
-    List {
+    ChapchooSheetForm {
       switch history.details[entry.id] ?? .loading {
       case .loading:
         ProgressView("Loading record…")
@@ -428,8 +422,6 @@ private struct WorkRecordDetails: View {
         }
       }
     }
-    .listStyle(.insetGrouped)
-    .chapchooSheetForm()
     .navigationTitle(title)
     .navigationBarTitleDisplayMode(.inline)
     .task(id: readAttempt) { await history.read(entry) }

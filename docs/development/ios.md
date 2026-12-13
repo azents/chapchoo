@@ -39,7 +39,10 @@ screenshot. `build` packages both Release destinations. `ci` runs the same
 quality, test, and packaging commands used by the GitHub iOS workflow.
 GitHub runs simulator verification and release packaging in parallel and
 requires both jobs to succeed. The simulator uses a Release build of Chapchoo
-with an unoptimized XCTest runner.
+with an unoptimized XCTest runner. The test command first compiles both
+suites, then creates a simulator and waits for boot to finish before running
+the resulting test plan once. Inspect `test-build.log` and `boot.log` to
+distinguish compilation and device startup failures.
 The compiler runs in Swift 6 mode with strict concurrency and warnings as
 errors. Linux development can use the hosted macOS job for SwiftUI verification.
 

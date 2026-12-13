@@ -18,6 +18,15 @@ func pairingCodeRequiresAnUnexpiredPinnedInvitation() throws {
   }
   let parsed = try parse()
   #expect(parsed.origin.host == "relay.example.com")
+  let url = "chapchoo://pair/v1/" + (try value.serializedData()).relayText
+  let pasted = try MacInvitation(code: "  \(url)\r\n", now: now)
+  #expect(pasted.message == parsed.message)
+  for invalid in [
+    "012345", "https://relay.example.com", url + "?x", url + "#fragment",
+    String(repeating: " ", count: 4096) + url,
+  ] {
+    #expect(throws: PairingFailure.self) { try MacInvitation(code: invalid, now: now) }
+  }
   value.relay = "http://127.0.0.1"
   #expect(throws: PairingFailure.self) { try parse() }
   value.relay = "https://relay.example.com"

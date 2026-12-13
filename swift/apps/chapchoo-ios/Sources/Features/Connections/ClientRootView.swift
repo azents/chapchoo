@@ -375,7 +375,7 @@ private struct ServerListView: View {
   @State private var editing: SavedServer?
 
   var body: some View {
-    ScrollView {
+    ChapchooSheetBody {
       VStack(alignment: .leading, spacing: 12) {
         if let notice = model.notice { ChapchooNotice(message: notice) }
         ForEach(model.registry.servers) { server in
@@ -410,10 +410,7 @@ private struct ServerListView: View {
           )
         }
       }
-      .frame(maxWidth: 600)
-      .frame(maxWidth: .infinity)
     }
-    .chapchooSheetBody()
     .sheet(item: $editing) { server in
       NavigationStack {
         ServerEditor(model: model, initial: server, onSelect: onSelect)
@@ -443,7 +440,7 @@ private struct ServerEditor: View {
   }
 
   var body: some View {
-    Form {
+    ChapchooSheetForm {
       Section("Connection") {
         TextField("Name", text: $name)
         Text(server.displayAddress).font(.footnote).foregroundStyle(.secondary)
@@ -491,7 +488,6 @@ private struct ServerEditor: View {
         .listRowBackground(ChapchooTheme.dangerSoft)
     }
     .onAppear { name = server.name }
-    .chapchooSheetForm()
     .navigationTitle("Manage Server")
     .navigationBarTitleDisplayMode(.inline)
     .toolbar { Button("Done") { dismiss() } }

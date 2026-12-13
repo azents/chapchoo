@@ -153,16 +153,17 @@ final class ClientModel {
   }
 
   func pairMac(
-    code: String, phone: String, retry: PendingMac?,
+    request: MacPairingRequest, phone: String,
     pending: @Sendable (PendingMac) async -> Void,
     display: @Sendable (PairingComparison) async -> Void
   ) async throws {
     let login: MacLogin
-    if let retry {
+    switch request {
+    case .verify(let retry):
       // The one-time invitation can expire after approval. Only the pinned
       // installation and fresh proof for the retained registration matter now.
       login = try await retry.verify()
-    } else {
+    case .invitation(let code):
       let invitation = try MacInvitation(code: code)
       let existing = registry.servers.first {
         $0.destination.mac?.installation == invitation.message.installation

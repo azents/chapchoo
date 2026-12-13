@@ -343,7 +343,7 @@ struct CreateAgentView: View {
 
   var body: some View {
     NavigationStack {
-      ScrollView {
+      ChapchooSheetBody {
         VStack(alignment: .leading, spacing: 24) {
           Button("Agents", systemImage: "chevron.left") { dismiss() }
             .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
@@ -379,10 +379,7 @@ struct CreateAgentView: View {
             ProgressView("Loading environments…")
           }
         }
-        .frame(maxWidth: 600)
-        .frame(maxWidth: .infinity)
       }
-      .chapchooSheetBody()
       .navigationTitle("New Agent")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -750,7 +747,7 @@ private struct ModelConnectionForm: View {
 
   var body: some View {
     NavigationStack {
-      Form {
+      ChapchooSheetForm {
         Picker("Connection", selection: $registration.useKey) {
           Text("ChatGPT").tag(false)
           Text("API key").tag(true)
@@ -780,7 +777,6 @@ private struct ModelConnectionForm: View {
           .disabled(registration.busy || (registration.useKey && registration.key.isEmpty))
         }
       }
-      .chapchooSheetForm()
       .navigationTitle("Connect Model")
       .toolbar { Button("Close") { Task { if await registration.cancel() { dismiss() } } } }
       .task(id: scenePhase == .active ? registration.deviceID : nil) {
