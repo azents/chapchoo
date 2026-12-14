@@ -1,7 +1,8 @@
 # Xcode 27.2 (27B52) is available locally and on GitHub's xcode-27 runner.
 XCODE_VERSION=27.2
 XCODE_BUILD=27B52
-IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
+# Pin the simulator OS independently from the build SDK.
+IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-0
 IOS_SIMULATOR_MODEL=com.apple.CoreSimulator.SimDeviceType.iPhone-17
 XCODEGEN_VERSION=2.49.0
 XCODEGEN_SHA256=ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53

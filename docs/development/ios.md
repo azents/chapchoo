@@ -16,9 +16,10 @@ tests use a disposable loopback RPC fixture.
 
 ## Toolchain and commands
 
-Install Xcode 27.2 (27B52) and its iOS 27.2 Simulator runtime, including the
-iPhone 17 device type. The app's deployment target is iOS 18. The native tests run on the pinned current simulator runtime. Use Python 3.11 or later for the
-asset and artifact scripts. `swift/toolchain.sh` pins XcodeGen and SwiftLint
+Install Xcode 27.2 (27B52) and the iOS 27.0 Simulator runtime with the iPhone 17
+device type. Local and CI tests use that runtime; builds still use the Xcode
+27.2 SDK and the app still targets iOS 18 and later. Use Python 3.11 or later
+for the asset and artifact scripts. `swift/toolchain.sh` pins XcodeGen and SwiftLint
 with their official SHA-256 digests. The selected Xcode supplies `swift-format`.
 
 Run from the repository root:
