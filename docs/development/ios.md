@@ -48,7 +48,12 @@ errors. Linux development can use the hosted macOS job for SwiftUI verification.
 
 The script prints a fresh `swift/.build/ios-run.*` directory for every build or
 test. Set `IOS_BUILD_DIR` to put it elsewhere. Read `test.log` and
-`UITests.xcresult` for launch failures, and `simulator-build.log` or
+`UITests.xcresult` for launch failures. Hosted simulator tests also attempt to
+capture a bounded `simulator-timeline.log` during execution, including matching
+app foreground, XCTest process-state forwarding, and keyboard-service events.
+Check the companion status and stderr logs for gaps. The capture starts
+asynchronously; missing entries alone do not prove that an event did not occur.
+This capture does not determine the XCTest outcome. Use `simulator-build.log` or
 `archive.log` for packaging failures. CI retains the diagnostics and screenshot
 with the run. A custom Xcode location can be selected with `DEVELOPER_DIR`;
 the version and build are still checked.

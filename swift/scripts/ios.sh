@@ -158,11 +158,65 @@ if not any(entry["identifier"] == runtime and entry["isAvailable"] for entry in 
     sys.exit(f"The selected Xcode is missing the available simulator runtime {runtime}")
 PY
   simulator="$(xcrun simctl create Chapchoo-CI "$IOS_SIMULATOR_MODEL" "$IOS_RUNTIME")"
-  trap 'xcrun simctl shutdown "$simulator" >/dev/null 2>&1 || true
-        xcrun simctl delete "$simulator" >/dev/null 2>&1 || true' EXIT
+  timeline_pid=""
+  cleanup_test_device() {
+    local timeline_status=not-started stdout_bytes stderr_bytes at_limit=no
+    if [[ -n "$timeline_pid" ]]; then
+      if kill "$timeline_pid" 2>/dev/null; then
+        timeline_status=stop-requested
+      else
+        wait "$timeline_pid" && timeline_status=early-exit:0 || timeline_status="early-exit:$?"
+      fi
+    fi
+    xcrun simctl shutdown "$simulator" >/dev/null 2>&1 || true
+    xcrun simctl delete "$simulator" >/dev/null 2>&1 || true
+    if [[ -n "$timeline_pid" ]]; then
+      # Do not wait for a logging client that survived device teardown.
+      if kill -KILL "$timeline_pid" 2>/dev/null; then
+        timeline_status=forced-stop
+      fi
+      stdout_bytes="$(wc -c < "$RUN_DIR/simulator-timeline.log")"
+      stderr_bytes="$(wc -c < "$RUN_DIR/simulator-timeline-stderr.log")"
+      if (( stdout_bytes >= 1048576 || stderr_bytes >= 1048576 )); then
+        at_limit=yes
+      fi
+      {
+        printf 'stop_utc=%s collector=%s startup=asynchronous\n' \
+          "$(date -u +%FT%TZ)" "$timeline_status"
+        printf 'stdout_bytes=%d stderr_bytes=%d at_file_limit=%s\n' \
+          "$stdout_bytes" "$stderr_bytes" "$at_limit"
+      } >> "$RUN_DIR/simulator-timeline-status.log"
+    fi
+  }
+  trap 'test_status=$?; cleanup_test_device || true; exit "$test_status"' EXIT
 
   # Wait for the new device to finish setup before XCTest launches the app.
   xcrun simctl bootstatus "$simulator" -b 2>&1 | tee "$RUN_DIR/boot.log"
+  if [[ "${IOS_CI_SIMULATOR_TIMELINE:-0}" == 1 ]]; then
+    printf 'start_requested_utc=%s file_limit_bytes=1048576\n' "$(date -u +%FT%TZ)" \
+      > "$RUN_DIR/simulator-timeline-status.log" || true
+    (
+      # CI runs synthetic fixtures on this dedicated simulator. Keep only
+      # lifecycle and keyboard-service messages, with a bounded file size.
+      set -o posix # Use POSIX 512-byte blocks for the file limit.
+      ulimit -f 2048
+      exec xcrun simctl spawn "$simulator" log stream --style compact --level debug \
+        --predicate '(
+          process == "testmanagerd" AND subsystem == "com.apple.dt.xctest" AND
+          eventMessage CONTAINS "com.chapchoo.ios" AND
+          (eventMessage CONTAINS "Process monitor update handler" OR eventMessage CONTAINS "passing update")
+        ) OR (
+          process == "backboardd" AND subsystem == "com.apple.BackBoard" AND
+          eventMessage CONTAINS "com.chapchoo.ios" AND eventMessage CONTAINS "scene host settings"
+        ) OR (
+          process == "InputUI" AND (subsystem == "com.apple.KeyboardArbiter" OR subsystem == "com.apple.UIKit") AND
+          eventMessage CONTAINS "com.chapchoo.ios" AND
+          (eventMessage CONTAINS "setWindowContextID:" OR eventMessage CONTAINS "lostConnection" OR
+           eventMessage CONTAINS "assertions remaining")
+        )'
+    ) > "$RUN_DIR/simulator-timeline.log" 2> "$RUN_DIR/simulator-timeline-stderr.log" &
+    timeline_pid=$!
+  fi
   xcodebuild test-without-building -xctestrun "${plans[0]}" \
     -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
     -resultBundlePath "$RUN_DIR/UITests.xcresult" \
