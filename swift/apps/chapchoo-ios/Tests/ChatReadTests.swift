@@ -283,3 +283,29 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   state.reconcile(PendingPage(closed: ["operation"]))
   #expect(state.outgoing.isEmpty)
 }
+
+@Test func selectingAWorkRecordPausesFollowingUntilReturningToLatest() {
+  var scroll = TranscriptScroll(selected: "record-7")
+  #expect(scroll.readingAnchor == "record-7")
+  #expect(!scroll.unseen)
+  scroll.receivedLatest()
+  #expect(scroll.unseen)
+  #expect(scroll.readingAnchor == "record-7")
+  scroll.follow()
+  #expect(scroll.following)
+  #expect(scroll.readingAnchor == nil)
+  #expect(!scroll.unseen)
+}
+
+@Test func sendingWhileReadingResumesFollowingThroughReceiptAndReply() {
+  var scroll = TranscriptScroll()
+  scroll.beginReading()
+  scroll.receivedLatest()
+  #expect(!scroll.following)
+  #expect(scroll.unseen)
+  scroll.follow()
+  scroll.receivedLatest()
+  scroll.receivedLatest()
+  #expect(scroll.following)
+  #expect(!scroll.unseen)
+}

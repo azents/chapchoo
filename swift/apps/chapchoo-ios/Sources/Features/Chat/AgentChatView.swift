@@ -11,15 +11,13 @@ struct AgentChatView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var atLatest = true
-  @State private var hasNewMessages = false
+  @State private var scroll: TranscriptScroll
   @State private var details = false
   @State private var settings = false
   @State private var activity = false
   @State private var importing = false
   @State private var photo: PhotosPickerItem?
   @State private var question: LiveChatQuestion?
-  @State private var visibleID: String?
   @State private var fileError: String?
   @FocusState private var composerFocused: Bool
 
@@ -34,7 +32,9 @@ struct AgentChatView: View {
     self.didRefreshAgent = didRefreshAgent
     self.leaveChat = leaveChat
     self.openNavigation = openNavigation
-    _model = State(initialValue: ChatModel(active: active, agent: agent, session: session))
+    let chat = ChatModel(active: active, agent: agent, session: session)
+    _model = State(initialValue: chat)
+    _scroll = State(initialValue: TranscriptScroll(selected: chat.initialAnchor))
   }
 
   var body: some View {
@@ -65,7 +65,6 @@ struct AgentChatView: View {
       if scenePhase != .active { model.stopForeground() }
     }
     .onChange(of: model.lostAccess) { if model.lostAccess { leaveChat() } }
-    .onAppear { visibleID = model.initialAnchor }
     .onDisappear { model.stopForeground() }
     .sheet(isPresented: $details) {
       Group {
@@ -216,9 +215,12 @@ struct AgentChatView: View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 16) {
         if model.hasOlder {
-          Button("Load Earlier Messages") { model.readOlder() }
-            .disabled(model.loadingOlder)
-            .frame(maxWidth: .infinity)
+          Button("Load Earlier Messages") {
+            scroll.beginReading()
+            model.readOlder()
+          }
+          .disabled(model.loadingOlder)
+          .frame(maxWidth: .infinity)
         }
         ForEach(model.visibleMessages) { message in
           MessageRow(
@@ -248,25 +250,22 @@ struct AgentChatView: View {
       .frame(maxWidth: ChapchooMetrics.readingMeasure)
       .frame(maxWidth: .infinity)
     }
-    .defaultScrollAnchor(.bottom)
-    .scrollPosition(id: $visibleID, anchor: .top)
-    .onChange(of: visibleID) { model.visibleAnchorChanged(visibleID) }
+    .accessibilityIdentifier("chat-transcript")
+    .defaultScrollAnchor(.bottom, for: .alignment)
+    .transcriptScroll($scroll, latest: model.visibleMessages.last?.id, tolerance: 16)
+    .onChange(of: scroll.readingAnchor) { model.visibleAnchorChanged(scroll.readingAnchor) }
     .onChange(of: model.scrollingTo) {
-      if let id = model.scrollingTo { visibleID = id }
+      if !scroll.following, let id = model.scrollingTo {
+        scroll.position.scrollTo(id: id, anchor: .top)
+      }
     }
-    .onScrollGeometryChange(for: Bool.self) { geometry in
-      geometry.visibleRect.maxY + 16 >= geometry.contentSize.height
-    } action: { _, atBottom in
-      atLatest = atBottom
-      if atBottom { hasNewMessages = false }
-    }
-    .onChange(of: model.visibleMessages.last?.id) { previous, current in
-      if previous != nil, current != nil, !atLatest { hasNewMessages = true }
+    .onChange(of: Set(model.questions.map(\.id))) { previous, current in
+      if !current.isSubset(of: previous) { scroll.receivedLatest() }
     }
     .overlay(alignment: .bottomTrailing) {
-      if !atLatest, let latest = model.pending.last?.id ?? model.visibleMessages.last?.id {
-        Button(hasNewMessages ? "View new messages" : "Scroll down", systemImage: "arrow.down") {
-          withAnimation(reduceMotion ? nil : .easeInOut) { visibleID = latest }
+      if !scroll.following {
+        Button(scroll.unseen ? "View new messages" : "Scroll down", systemImage: "arrow.down") {
+          withAnimation(reduceMotion ? nil : .easeInOut) { scroll.follow() }
         }
         .buttonStyle(ChapchooActionStyle(emphasis: .secondary, palette: palette))
         .padding(12)
@@ -323,7 +322,7 @@ struct AgentChatView: View {
           Text("Codex").font(.caption).foregroundStyle(ChapchooTheme.muted)
           Button {
             model.send()
-            if let submission = model.unconfirmed { visibleID = submission.requestID }
+            if model.unconfirmed != nil { scroll.follow() }
           } label: {
             Image(systemName: "arrow.up")
               .frame(width: 20)

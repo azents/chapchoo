@@ -59,6 +59,12 @@ navigation and available actions beside it. Temporary connectivity and read
 failures update only this indicator. The transcript and composer keep their
 positions. Agent actions offer reconnection and delivery checks.
 
+Chat follows the bottom when sending a message and as replies arrive.
+While the reader browses earlier messages, new receipts and new live questions
+offer a jump to the latest content. Scrolling back to the bottom or using that
+action resumes following. Full History tracks its own reading position and
+offers New events while the reader inspects earlier records.
+
 At compact widths, the leading navigation button opens a full-height drawer
 from Home and Chat. At regular widths, a system split view places Home and
 Agents in its sidebar. Folding or unfolding iPhone Duo changes the navigation

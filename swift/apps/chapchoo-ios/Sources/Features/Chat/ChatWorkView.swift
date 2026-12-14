@@ -351,15 +351,12 @@ private struct WorkReadStatus: View {
 private struct WorkHistoryView: View {
   let history: WorkHistoryModel
   @State private var expanded: Set<String>
-  @State private var position: String?
-  @State private var following: Bool
-  @State private var unseen = false
+  @State private var scroll: TranscriptScroll
 
   init(history: WorkHistoryModel, selected: String? = nil) {
     self.history = history
     _expanded = State(initialValue: Set([selected].compactMap { $0 }))
-    _position = State(initialValue: selected)
-    _following = State(initialValue: selected == nil)
+    _scroll = State(initialValue: TranscriptScroll(selected: selected))
   }
 
   var body: some View {
@@ -372,25 +369,14 @@ private struct WorkHistoryView: View {
       }
       .scrollTargetLayout()
     }
-    .defaultScrollAnchor(.bottom, for: .initialOffset)
-    .scrollPosition(id: $position, anchor: .top)
-    .onScrollGeometryChange(for: Bool.self) { geometry in
-      geometry.contentSize.height - geometry.visibleRect.maxY <= ChapchooMetrics.touchTarget
-    } action: { _, latest in
-      following = latest
-      if latest { unseen = false }
-    }
-    .onChange(of: history.records.first?.id) { _, latest in
-      if following { position = latest } else { unseen = true }
-    }
+    .transcriptScroll(
+      $scroll, latest: history.records.first?.id, tolerance: ChapchooMetrics.touchTarget
+    )
     .overlay(alignment: .bottom) {
-      if unseen {
-        Button("New events") {
-          position = history.records.first?.id
-          unseen = false
-        }
-        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
-        .padding(.bottom, ChapchooTheme.sheetInset)
+      if scroll.unseen {
+        Button("New events") { scroll.follow() }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+          .padding(.bottom, ChapchooTheme.sheetInset)
       }
     }
     .navigationTitle("Full History")
@@ -406,7 +392,12 @@ private struct WorkHistoryView: View {
         WorkRecordSummary(history: history, entry: entry, expanded: false)
       } else {
         Button {
-          if opened { expanded.remove(entry.id) } else { expanded.insert(entry.id) }
+          if opened {
+            expanded.remove(entry.id)
+          } else {
+            scroll.beginReading()
+            expanded.insert(entry.id)
+          }
         } label: {
           WorkRecordSummary(history: history, entry: entry, expanded: opened)
         }

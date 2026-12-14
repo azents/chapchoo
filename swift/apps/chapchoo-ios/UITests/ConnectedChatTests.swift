@@ -8,6 +8,7 @@ import XCTest
 
 private final class ActivityAvailability: Sendable {
   let unavailable = Mutex(false)
+  let replies = Mutex<[String]>([])
   let observers = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
 
   func changed() {
@@ -245,30 +246,32 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       guard (1...25).contains(input.limit) else {
         throw RPCError(code: .invalidArgument, message: "Invalid transcript page size")
       }
-      let messageBody = Data(Self.body.utf8)
-      let cacheVerified =
-        input.hasCachedHead && input.cachedHead.order == 1
-        && input.cachedHead.receiptID == "fixture-message"
+      let messages = [Self.body] + availability.replies.withLock { $0 }
+      let head = input.cachedHead
+      let verified =
+        input.hasCachedHead && head.order > 0 && head.order <= Int64(messages.count)
+        && head.receiptID == "fixture-message-\(head.order)"
+      let page = messages.enumerated().dropFirst(verified ? Int(head.order) : 0)
       return StreamingServerResponse(metadata: [:]) { writer in
         var header = Chapchoo_Conversations_MessageRegion()
         header.conversationID = "fixture-conversation"
-        header.through = 1
-        header.cacheVerified = cacheVerified
-        if !cacheVerified {
+        header.through = Int64(messages.count)
+        header.cacheVerified = verified
+        header.messages = page.map { offset, text in
           var message = Chapchoo_Conversations_MessageMetadata()
-          message.id = "fixture-message"
-          message.receiptOrder = 1
+          message.receiptOrder = Int64(offset + 1)
+          message.id = "fixture-message-\(message.receiptOrder)"
           message.role = .agent
-          message.totalBytes = Int64(messageBody.count)
-          header.messages = [message]
+          message.totalBytes = Int64(text.utf8.count)
+          return message
         }
         var frame = Chapchoo_Conversations_MessagePageFrame()
         frame.region = header
         try await writer.write(frame)
-        if !cacheVerified {
+        for (_, text) in page {
           var body = Chapchoo_Conversations_FieldChunk()
-          body.totalBytes = Int64(messageBody.count)
-          body.content = messageBody
+          body.content = Data(text.utf8)
+          body.totalBytes = Int64(body.content.count)
           frame.body = body
           try await writer.write(frame)
         }
@@ -549,12 +552,57 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["conversation-loading"].exists)
 
     capture("Restored Chapchoo conversation", in: app)
+    exerciseTranscript(app, availability: availability)
     // Wide simulator runs set TEST_RUNNER_CHAPCHOO_TEST_REGULAR_NAVIGATION=1.
     if ProcessInfo.processInfo.environment["CHAPCHOO_TEST_REGULAR_NAVIGATION"] == "1" {
       exerciseSplitNavigation(app)
     } else {
       exerciseDrawer(app, studioPort: studioPort, availability: availability)
     }
+  }
+
+  @MainActor
+  private static func exerciseTranscript(_ app: XCUIApplication, availability: ActivityAvailability)
+  {
+    let transcript = app.scrollViews["chat-transcript"]
+    let jump = app.buttons["View new messages"]
+    availability.replies.withLock { $0 = (1...20).map { "Earlier reply \($0)" } }
+    availability.changed()
+    XCTAssertTrue(
+      app.staticTexts["Earlier reply 20"].wait(for: \.isHittable, toEqual: true, timeout: 10))
+
+    availability.replies.withLock { $0.append("Arrived at the bottom") }
+    availability.changed()
+    let latest = app.staticTexts["Arrived at the bottom"]
+    XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertLessThanOrEqual(latest.frame.maxY, transcript.frame.maxY)
+    XCTAssertFalse(jump.exists)
+    capture("Following replies", in: app)
+
+    transcript.swipeDown()
+    XCTAssertTrue(app.buttons["Scroll down"].waitForExistence(timeout: 5))
+    availability.replies.withLock { $0.append("Arrived while reading") }
+    availability.changed()
+    guard jump.waitForExistence(timeout: 10) else {
+      XCTFail("Expected a new message action while browsing earlier replies.")
+      return
+    }
+    let unseen = app.staticTexts["Arrived while reading"]
+    XCTAssertFalse(unseen.exists && unseen.isHittable)
+    capture("Reading earlier replies", in: app)
+    jump.tap()
+    XCTAssertTrue(unseen.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+
+    let reply = (1...85).map { "Line \($0)" }.joined(separator: "\n")
+    availability.replies.withLock { $0.append(reply) }
+    availability.changed()
+    let longReply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Line 1"))
+      .firstMatch
+    XCTAssertTrue(longReply.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertLessThanOrEqual(longReply.frame.maxY, transcript.frame.maxY + 1)
+    XCTAssertFalse(jump.exists)
+    capture("End of a long reply", in: app)
   }
 
   @MainActor
