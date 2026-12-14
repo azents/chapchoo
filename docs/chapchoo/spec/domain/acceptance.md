@@ -106,6 +106,10 @@ Public Docker SDK support supplies only prerequisites/marker IO. Existing browse
 and synthetic-Kubernetes coverage stays unchanged. Missing required native
 socket/image/route fails, never skips. Safe startup diagnostics distinguish
 static native error classification and RPC status without raw source messages.
+If Kubernetes Stop fails, acceptance reports whether the request failed,
+the state read failed, or observation was blocked or timed out. It reports
+only the last known public lifecycle enum values and whether that observation
+belonged to the Stop request, without including raw response or error text.
 
 Only this opt-in real-Docker Assembly binds ephemeral Client/Control to all
 interfaces so the existing bridge gateway (or explicit host override) can route

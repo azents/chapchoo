@@ -83,8 +83,12 @@ reserved ownership and original UID.
 resourceVersion before submitting one UID-preconditioned normal delete. It observes
 exact deleted events as API-level absence regardless of the final reported
 container phase. An already absent Pod completes without another DELETE.
-A delete acknowledgement, watch expiration, stream EOF or native failure alone
-does not establish absence; a subsequent successful current GET can do so.
+A delete acknowledgement or failed watch does not establish absence. If the
+watch stops without a definitive event and the observation budget remains, the
+same task checks the exact name once with a fresh GET, without resubmitting
+DELETE. Only confirmed absence completes retirement; a present original, a
+replacement, or a failed read does not. A mismatched watch identity does not
+authorize the fallback, and expiry of the observation budget remains uncertain.
 The native watch cursor is call-local observation support, not durable authority.
 For a still-present terminal Pod, complete terminated-container status remains
 the predicate for automatic terminal-Pod replacement; that predicate does not

@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { storageReentry } from "./storage-reentry.mjs";
 import { exchangeHostedAttachments } from "./hosted-attachment-journey.mjs";
+import { ObservationDeadline, observeStop } from "./observe-stop.mjs";
 import { AuthenticationsClient } from "../dist/generated/authentication.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { credentials, Metadata, status } from "@grpc/grpc-js";
@@ -102,7 +103,9 @@ async function poll(read, ready, label = "lifecycle or mount") {
     }
     await delay(200);
   }
-  throw new Error(`Acceptance observation deadline exceeded: ${label}`);
+  throw new ObservationDeadline(
+    `Acceptance observation deadline exceeded: ${label}`,
+  );
 }
 async function observedSavedMount() {
   // Assert ordinary authenticated reports in the disposable database.
@@ -432,18 +435,24 @@ try {
       "Provider acceptance: stopped upload, one wake, exact delivery and Agent original verified",
     );
   } else {
-    await call(
-      computers,
-      "requestLifecycle",
-      {
-        agentId,
-        requestId: "stop",
-        expectedRequestId: "create",
-        action: Action.ACTION_STOP,
-      },
-      session.token,
-    );
-    await poll(read, (value) => ready(value, Power.POWER_STOPPED));
+    await observeStop({
+      request: () =>
+        call(
+          computers,
+          "requestLifecycle",
+          {
+            agentId,
+            requestId: "stop",
+            expectedRequestId: "create",
+            action: Action.ACTION_STOP,
+          },
+          session.token,
+        ),
+      read,
+      poll,
+      ready,
+      report: console.info,
+    });
     console.info("Provider acceptance: Computer stopped");
     await call(
       computers,

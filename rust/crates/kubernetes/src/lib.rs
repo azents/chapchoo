@@ -814,29 +814,41 @@ impl Kubernetes {
             }
             Err(error) => return Err(error.into()),
         }
-        let result = tokio::time::timeout(std::time::Duration::from_secs(90), async {
-            while let Some(event) = watch.try_next().await? {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
+        let _ = tokio::time::timeout_at(deadline, async {
+            while let Ok(Some(event)) = watch.try_next().await {
+                if tokio::time::Instant::now() >= deadline {
+                    return;
+                }
                 let (pod, deleted) = match event {
                     WatchEvent::Added(pod) | WatchEvent::Modified(pod) => (pod, false),
                     WatchEvent::Deleted(pod) => (pod, true),
                     WatchEvent::Bookmark(_) => continue,
-                    WatchEvent::Error(_) => return Ok::<_, Error>(false),
+                    WatchEvent::Error(_) => break,
                 };
-                if pod.metadata.uid.as_ref() != Some(expected) {
-                    return Ok(false);
+                if self.validate(computer, resource, &pod.metadata).is_err() {
+                    return;
                 }
-                self.validate(computer, resource, &pod.metadata)?;
                 observation.terminal |= terminal_pod(&pod);
                 if deleted {
-                    return Ok(true);
+                    observation.presence = Presence::Absent;
+                    return;
                 }
             }
-            Ok(false)
+            drop(watch);
+            // A lost watch is not evidence that deletion failed or finished.
+            // Check the current exact name once, within the same budget.
+            if tokio::time::Instant::now() < deadline
+                && let Ok(fresh) = self.observe(computer, resource).await
+                && tokio::time::Instant::now() < deadline
+            {
+                observation.terminal |= fresh.terminal;
+                if fresh.presence == Presence::Absent {
+                    observation.presence = Presence::Absent;
+                }
+            }
         })
         .await;
-        if matches!(result, Ok(Ok(true))) {
-            observation.presence = Presence::Absent;
-        }
         // Native errors after delete submission retain uncertainty, not replay.
         Ok(observation)
     }
