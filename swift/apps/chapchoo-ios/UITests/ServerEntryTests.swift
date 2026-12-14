@@ -49,19 +49,15 @@ final class ServerEntryTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["http-warning"].exists)
     XCTAssertFalse(app.buttons["Verify Server"].isEnabled)
 
-    // The leading-aligned label starts at the outer edge of the decorated field.
+    // The label and control share a leading edge. Tap within the 12 pt field inset.
     let label = app.staticTexts["Server address"]
     guard label.exists else {
       XCTFail("The server address field must have a visible label.")
       return
     }
-    let leadingPadding = address.frame.minX - label.frame.minX
-    guard leadingPadding > 0 else {
-      XCTFail("The server address control must include a leading tap area outside the text.")
-      return
-    }
+    let tapX = label.frame.minX + 6
     let fieldEdge = address.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-    fieldEdge.withOffset(CGVector(dx: -leadingPadding / 2, dy: 0)).tap()
+    fieldEdge.withOffset(CGVector(dx: tapX - address.frame.minX, dy: 0)).tap()
     guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
       XCTFail("A tap inside the server address control must open the keyboard.")
       return
