@@ -309,3 +309,15 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   #expect(scroll.following)
   #expect(!scroll.unseen)
 }
+
+@Test func aSwipeEndingAboveLatestPausesFollowingWithoutAnIntermediateDrag() {
+  var scroll = TranscriptScroll()
+  scroll.finishReadingGesture(atBottom: false)
+  #expect(!scroll.following)
+  #expect(!scroll.unseen)
+  scroll.receivedLatest()
+  #expect(scroll.unseen)
+  scroll.finishReadingGesture(atBottom: true)
+  #expect(scroll.following)
+  #expect(!scroll.unseen)
+}

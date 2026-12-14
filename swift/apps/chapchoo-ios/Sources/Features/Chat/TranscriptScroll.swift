@@ -27,6 +27,15 @@ struct TranscriptScroll {
     following = false
   }
 
+  // A fast swipe can reach deceleration without a separate interaction callback.
+  mutating func finishReadingGesture(atBottom: Bool) {
+    if atBottom {
+      follow()
+    } else {
+      beginReading()
+    }
+  }
+
   mutating func receivedLatest() {
     if following {
       follow()
@@ -45,14 +54,19 @@ extension View {
       .defaultScrollAnchor(scroll.wrappedValue.following ? .bottom : nil, for: .sizeChanges)
       .scrollPosition(scroll.position, anchor: .top)
       .onScrollPhaseChange { previous, current, context in
-        if current == .interacting {
+        if current == .interacting || current == .decelerating {
           scroll.wrappedValue.beginReading()
         } else if current == .idle, previous == .interacting || previous == .decelerating {
           let geometry = context.geometry
-          if geometry.visibleRect.maxY + tolerance >= geometry.contentSize.height {
-            scroll.wrappedValue.follow()
-          }
+          scroll.wrappedValue.finishReadingGesture(
+            atBottom: geometry.visibleRect.maxY + tolerance >= geometry.contentSize.height)
         }
+      }
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.visibleRect.maxY + tolerance >= geometry.contentSize.height
+      } action: { _, atBottom in
+        guard !atBottom, scroll.wrappedValue.position.isPositionedByUser else { return }
+        scroll.wrappedValue.beginReading()
       }
       .onChange(of: latest) { previous, current in
         if current != nil, previous != nil || scroll.wrappedValue.following {
