@@ -2,7 +2,7 @@
 use chapchoo_kubernetes::{Config, Error, Kubernetes, Presence};
 use chapchoo_protocol::control::{self as wire, ResourceKind};
 use http::{Method, Request, Response};
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, StreamBody};
 use kube::{Client, client::Body};
 use serde_json::{Value, json};
 use std::{
@@ -10,6 +10,7 @@ use std::{
     convert::Infallible,
     error::Error as _,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 type TestError = Box<dyn std::error::Error + Send + Sync>;
 struct Reply {
@@ -17,6 +18,7 @@ struct Reply {
     suffix: &'static str,
     status: u16,
     body: Value,
+    body_delay: Option<Duration>,
 }
 fn reply(method: Method, suffix: &'static str, status: u16, body: Value) -> Reply {
     Reply {
@@ -24,6 +26,7 @@ fn reply(method: Method, suffix: &'static str, status: u16, body: Value) -> Repl
         suffix,
         status,
         body,
+        body_delay: None,
     }
 }
 type Requests = Arc<Mutex<Vec<(Method, String, Value)>>>;
@@ -53,22 +56,31 @@ fn fixture(replies: Vec<Reply>) -> Result<(Kubernetes, Requests), TestError> {
                 calls.push((method.clone(), uri, body.clone()));
             }
             let reply = replies.lock().ok().and_then(|mut q| q.pop_front());
-            let (status, body) = match reply {
+            let (status, body, delay) = match reply {
                 Some(reply) if reply.method == method && path.ends_with(reply.suffix) => {
                     if reply.status == 201 && reply.body.is_null() {
                         let mut created = body;
                         created["metadata"]["uid"] = json!("created");
-                        (201, created)
+                        (201, created, reply.body_delay)
                     } else {
-                        (reply.status, reply.body)
+                        (reply.status, reply.body, reply.body_delay)
                     }
                 }
                 _ => (
                     500,
                     json!({"kind":"Status","apiVersion":"v1","status":"Failure","reason":"UnexpectedRequest","code":500}),
+                    None,
                 ),
             };
-            let mut response = Response::new(Body::from(body.to_string().into_bytes()));
+            let body = Body::from(body.to_string().into_bytes());
+            let stream =
+                futures_util::stream::unfold((body, delay), |(mut body, delay)| async move {
+                    if let Some(delay) = delay {
+                        tokio::time::sleep(delay).await;
+                    }
+                    body.frame().await.map(|frame| (frame, (body, None)))
+                });
+            let mut response = Response::new(StreamBody::new(stream));
             *response.status_mut() = http::StatusCode::from_u16(status)
                 .unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
             Ok::<_, Infallible>(response)
@@ -759,6 +771,7 @@ async fn missing_pod_needs_no_delete_and_compacted_watch_does_not_prove_absence(
             200,
             json!({"apiVersion":"v1","kind":"Status","status":"Success"}),
         ),
+        reply(Method::GET, "/pods/pod", 200, pod("original", "Running")),
     ])?;
     assert_eq!(
         api.retire_pod(&context(), &resource(ResourceKind::Pod, Some("original")))
@@ -766,15 +779,118 @@ async fn missing_pod_needs_no_delete_and_compacted_watch_does_not_prove_absence(
             .presence,
         Presence::Unknown
     );
-    assert_eq!(
-        calls
-            .lock()
-            .map_err(|_| "calls")?
-            .iter()
-            .filter(|c| c.0 == Method::DELETE)
-            .count(),
-        1
-    );
+    let calls = calls.lock().map_err(|_| "calls")?;
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[2].0, Method::DELETE);
+    assert_eq!(calls[3].0, Method::GET);
+    Ok(())
+}
+
+#[tokio::test]
+async fn retirement_checks_fresh_absence_after_a_lost_watch() -> Result<(), TestError> {
+    for event in [
+        json!({"type":"ERROR","object":{"apiVersion":"v1","kind":"Status","reason":"Expired","code":410}}),
+        json!({"type":"MODIFIED","object":pod("original","Succeeded")}),
+    ] {
+        let terminal_observed = event["type"] == "MODIFIED";
+        let (api, calls) = fixture(vec![
+            reply(Method::GET, "/pods/pod", 200, pod("original", "Running")),
+            reply(Method::GET, "/pods", 200, event),
+            reply(
+                Method::DELETE,
+                "/pods/pod",
+                200,
+                json!({"apiVersion":"v1","kind":"Status","status":"Success"}),
+            ),
+            reply(Method::GET, "/pods/pod", 404, missing()),
+        ])?;
+        let observation = api
+            .retire_pod(&context(), &resource(ResourceKind::Pod, Some("original")))
+            .await?;
+        assert_eq!(observation.presence, Presence::Absent);
+        assert_eq!(observation.terminal, terminal_observed);
+        let calls = calls.lock().map_err(|_| "calls")?;
+        assert_eq!(calls.len(), 4);
+        assert_eq!(calls[2].0, Method::DELETE);
+        assert_eq!(calls[2].2["preconditions"]["uid"], "original");
+        assert_eq!(calls[3].0, Method::GET);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn retirement_does_not_accept_a_replacement_or_a_failed_read() -> Result<(), TestError> {
+    for (status, body) in [
+        (200, pod("replacement", "Running")),
+        (
+            403,
+            json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403}),
+        ),
+    ] {
+        let (api, calls) = fixture(vec![
+            reply(Method::GET, "/pods/pod", 200, pod("original", "Running")),
+            reply(
+                Method::GET,
+                "/pods",
+                200,
+                json!({"type":"MODIFIED","object":pod("original","Succeeded")}),
+            ),
+            reply(
+                Method::DELETE,
+                "/pods/pod",
+                200,
+                json!({"apiVersion":"v1","kind":"Status","status":"Success"}),
+            ),
+            reply(Method::GET, "/pods/pod", status, body),
+        ])?;
+        let observed = api
+            .retire_pod(&context(), &resource(ResourceKind::Pod, Some("original")))
+            .await?;
+        assert_eq!(observed.presence, Presence::Unknown);
+        assert_eq!(observed.resource.uid.as_deref(), Some("original"));
+        assert!(observed.terminal);
+        let calls = calls.lock().map_err(|_| "calls")?;
+        assert_eq!(calls.len(), 4);
+        assert_eq!(calls[2].0, Method::DELETE);
+        assert_eq!(calls[3].0, Method::GET);
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn retirement_does_not_use_observations_at_its_deadline() -> Result<(), TestError> {
+    for stall_watch in [true, false] {
+        let mut watch = reply(
+            Method::GET,
+            "/pods",
+            200,
+            json!({"type":"ERROR","object":{"apiVersion":"v1","kind":"Status","reason":"Expired","code":410}}),
+        );
+        let mut absent = reply(Method::GET, "/pods/pod", 404, missing());
+        if stall_watch {
+            watch.body_delay = Some(Duration::from_secs(90));
+        } else {
+            absent.body_delay = Some(Duration::from_secs(90));
+        }
+        let (api, calls) = fixture(vec![
+            reply(Method::GET, "/pods/pod", 200, pod("original", "Running")),
+            watch,
+            reply(
+                Method::DELETE,
+                "/pods/pod",
+                200,
+                json!({"apiVersion":"v1","kind":"Status","status":"Success"}),
+            ),
+            absent,
+        ])?;
+        let observed = api
+            .retire_pod(&context(), &resource(ResourceKind::Pod, Some("original")))
+            .await?;
+        assert_eq!(observed.presence, Presence::Unknown);
+        let calls = calls.lock().map_err(|_| "calls")?;
+        assert_eq!(calls.len(), if stall_watch { 3 } else { 4 });
+        assert_eq!(calls[2].0, Method::DELETE);
+    }
     Ok(())
 }
 
@@ -785,7 +901,7 @@ async fn fresh_absence_recovers_after_lost_report_without_replaying_delete() -> 
         ("DELETED", Presence::Absent),
         ("MODIFIED", Presence::Unknown),
     ] {
-        let (api, calls) = fixture(vec![
+        let mut replies = vec![
             reply(Method::GET, "/pods/pod", 200, pod("original", "Running")),
             reply(
                 Method::GET,
@@ -799,9 +915,20 @@ async fn fresh_absence_recovers_after_lost_report_without_replaying_delete() -> 
                 200,
                 json!({"apiVersion":"v1","kind":"Status","status":"Success"}),
             ),
+        ];
+        if event == "MODIFIED" {
+            replies.push(reply(
+                Method::GET,
+                "/pods/pod",
+                200,
+                pod("original", "Succeeded"),
+            ));
+        }
+        replies.extend([
             reply(Method::GET, "/pods/pod", 404, missing()),
             reply(Method::GET, "/pods/pod", 404, missing()),
-        ])?;
+        ]);
+        let (api, calls) = fixture(replies)?;
         let object = resource(ResourceKind::Pod, Some("original"));
         let retired = api.retire_pod(&context(), &object).await?;
         assert_eq!(retired.presence, expected);
