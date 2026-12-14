@@ -54,7 +54,9 @@ test. Set `IOS_BUILD_DIR` to put it elsewhere. Read `test.log` and
 capture a bounded `simulator-timeline.log` during execution, including matching
 app foreground, XCTest process-state forwarding, and keyboard-service events.
 Check the companion status and stderr logs for gaps. The capture starts
-asynchronously; missing entries alone do not prove that an event did not occur.
+asynchronously. If it exits without an event, CI attempts a bounded read of
+persisted entries into `simulator-timeline-backfill.log` before simulator
+teardown. Neither method proves that an unrecorded event did not occur.
 This capture does not determine the XCTest outcome. Use `simulator-build.log` or
 `archive.log` for packaging failures. CI retains the diagnostics and screenshot
 with the run. A custom Xcode location can be selected with `DEVELOPER_DIR`;

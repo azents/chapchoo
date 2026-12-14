@@ -132,6 +132,30 @@ create_run_directory() {
   printf 'iOS build and diagnostic directory: %s\n' "$RUN_DIR"
 }
 
+backfill_simulator_timeline() (
+  # Read only persisted records, with independent time and file-size bounds.
+  set -o posix && ulimit -f 2048 || exit 1
+  exec python3 - "$@" <<'PY'
+import subprocess
+import sys
+
+device, minutes, predicate = sys.argv[1:]
+try:
+    result = subprocess.run(
+        [
+            "xcrun", "simctl", "spawn", device, "log", "show",
+            "--style", "compact", "--info", "--debug", "--last", minutes,
+            "--predicate", predicate,
+        ],
+        timeout=10,
+        check=False,
+    )
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.exit(result.returncode)
+PY
+)
+
 test_app() (
   # Finish the cold compile before starting CoreSimulator on the test host.
   xcodebuild build-for-testing -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
@@ -160,12 +184,24 @@ PY
   simulator="$(xcrun simctl create Chapchoo-CI "$IOS_SIMULATOR_MODEL" "$IOS_RUNTIME")"
   timeline_pid=""
   cleanup_test_device() {
-    local timeline_status=not-started stdout_bytes stderr_bytes at_limit=no
+    local timeline_status=not-started stdout_bytes stderr_bytes at_limit=no backfill=not-needed
     if [[ -n "$timeline_pid" ]]; then
       if kill "$timeline_pid" 2>/dev/null; then
         timeline_status=stop-requested
       else
         wait "$timeline_pid" && timeline_status=early-exit:0 || timeline_status="early-exit:$?"
+      fi
+      # Compact output includes a header even when there are no event rows.
+      if [[ "$timeline_status" == early-exit:* ]] &&
+        ! LC_ALL=C grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} ' "$RUN_DIR/simulator-timeline.log"; then
+        local minutes="$(( (SECONDS - timeline_start) / 60 + 1 ))m"
+        if backfill_simulator_timeline "$simulator" "$minutes" "$timeline_predicate" \
+          > "$RUN_DIR/simulator-timeline-backfill.log" \
+          2> "$RUN_DIR/simulator-timeline-backfill-stderr.log"; then
+          backfill=completed
+        else
+          backfill="exit:$?"
+        fi
       fi
     fi
     xcrun simctl shutdown "$simulator" >/dev/null 2>&1 || true
@@ -185,6 +221,7 @@ PY
           "$(date -u +%FT%TZ)" "$timeline_status"
         printf 'stdout_bytes=%d stderr_bytes=%d at_file_limit=%s\n' \
           "$stdout_bytes" "$stderr_bytes" "$at_limit"
+        printf 'backfill=%s\n' "$backfill"
       } >> "$RUN_DIR/simulator-timeline-status.log"
     fi
   }
@@ -193,15 +230,9 @@ PY
   # Wait for the new device to finish setup before XCTest launches the app.
   xcrun simctl bootstatus "$simulator" -b 2>&1 | tee "$RUN_DIR/boot.log"
   if [[ "${IOS_CI_SIMULATOR_TIMELINE:-0}" == 1 ]]; then
-    printf 'start_requested_utc=%s file_limit_bytes=1048576\n' "$(date -u +%FT%TZ)" \
-      > "$RUN_DIR/simulator-timeline-status.log" || true
-    (
-      # CI runs synthetic fixtures on this dedicated simulator. Keep only
-      # lifecycle and keyboard-service messages, with a bounded file size.
-      set -o posix # Use POSIX 512-byte blocks for the file limit.
-      ulimit -f 2048
-      exec xcrun simctl spawn "$simulator" log stream --style compact --level debug \
-        --predicate '(
+    timeline_start=$SECONDS
+    # Use the same allowlist for live and persisted data on this owned device.
+    timeline_predicate='(
           process == "testmanagerd" AND subsystem == "com.apple.dt.xctest" AND
           eventMessage CONTAINS "com.chapchoo.ios" AND
           (eventMessage CONTAINS "Process monitor update handler" OR eventMessage CONTAINS "passing update")
@@ -214,6 +245,13 @@ PY
           (eventMessage CONTAINS "setWindowContextID:" OR eventMessage CONTAINS "lostConnection" OR
            eventMessage CONTAINS "assertions remaining")
         )'
+    printf 'start_requested_utc=%s file_limit_bytes=1048576\n' "$(date -u +%FT%TZ)" \
+      > "$RUN_DIR/simulator-timeline-status.log" || true
+    (
+      set -o posix # Use POSIX 512-byte blocks for the file limit.
+      ulimit -f 2048
+      exec xcrun simctl spawn "$simulator" log stream --style compact --level debug \
+        --predicate "$timeline_predicate"
     ) > "$RUN_DIR/simulator-timeline.log" 2> "$RUN_DIR/simulator-timeline-stderr.log" &
     timeline_pid=$!
   fi
