@@ -360,15 +360,27 @@ class CiStructureTests(unittest.TestCase):
         self.assertNotIn("continue-on-error:", checks)
         self.assertNotIn("needs:", checks)
         self.assertNotIn("package-desktop-macos.sh", checks)
-        for command in [
-            "cargo fmt --all -- --check",
-            "cargo clippy --locked --all-targets -- -D warnings",
-            "cargo doc --locked --no-deps --document-private-items",
-            "bash swift/tools/relay-probe/check.sh",
-            "cargo test --locked",
-            "bash scripts/check-standalone-macos.sh --managed",
+        quality = checks.split("      - name: Check desktop formatting", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        relay = checks.split("      - name: Verify Apple channel binding", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        self.assertNotIn("if:", quality)
+        self.assertNotIn("if:", relay)
+        for block, commands in [
+            (
+                quality,
+                [
+                    "cargo fmt --all -- --check",
+                    "cargo clippy --locked --all-targets -- -D warnings",
+                    "cargo doc --locked --no-deps --document-private-items",
+                ],
+            ),
+            (relay, ["run: bash swift/tools/relay-probe/check.sh"]),
         ]:
-            self.assertEqual(checks.count(f"{command}\n"), 1, command)
+            for command in commands:
+                self.assertIn(command, [line.strip() for line in block.splitlines()])
         self.assertIn("id: rust-cache\n", checks)
         self.assertIn(
             "id: test-node\n"
@@ -377,12 +389,15 @@ class CiStructureTests(unittest.TestCase):
         )
         self.assertIn(
             "id: native-tests\n"
-            "        if: ${{ !cancelled() && steps.test-node.outcome == 'success' }}",
+            "        if: ${{ !cancelled() && steps.test-node.outcome == 'success' }}\n"
+            "        working-directory: rust/apps/desktop\n"
+            "        run: cargo test --locked",
             checks,
         )
         self.assertIn(
             "name: Verify independent Agent replies and native approval\n"
-            "        if: ${{ !cancelled() && steps.native-tests.outcome == 'success' }}",
+            "        if: ${{ !cancelled() && steps.native-tests.outcome == 'success' }}\n"
+            "        run: bash scripts/check-standalone-macos.sh --managed",
             checks,
         )
 
