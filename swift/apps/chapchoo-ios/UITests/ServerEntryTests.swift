@@ -41,13 +41,34 @@ final class ServerEntryTests: XCTestCase {
     app.launch()
 
     let address = app.textFields["server-address"]
-    XCTAssertTrue(address.waitForExistence(timeout: 10))
+    guard address.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+      XCTFail("A fresh launch must show an interactive server address field.")
+      return
+    }
     XCTAssertTrue(app.staticTexts["Add Server"].exists)
     XCTAssertFalse(app.staticTexts["http-warning"].exists)
     XCTAssertFalse(app.buttons["Verify Server"].isEnabled)
 
-    address.tap()
-    address.typeText("http://127.0.0.1:50051")
+    // The leading-aligned label starts at the outer edge of the decorated field.
+    let label = app.staticTexts["Server address"]
+    guard label.exists else {
+      XCTFail("The server address field must have a visible label.")
+      return
+    }
+    let leadingPadding = address.frame.minX - label.frame.minX
+    guard leadingPadding > 0 else {
+      XCTFail("The server address control must include a leading tap area outside the text.")
+      return
+    }
+    let fieldEdge = address.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+    fieldEdge.withOffset(CGVector(dx: -leadingPadding / 2, dy: 0)).tap()
+    guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
+      XCTFail("A tap inside the server address control must open the keyboard.")
+      return
+    }
+    let serverURL = "http://127.0.0.1:50051"
+    address.typeText(serverURL)
+    XCTAssertEqual(address.value as? String, serverURL)
     XCTAssertTrue(app.staticTexts["http-warning"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Verify Server"].isEnabled)
 
