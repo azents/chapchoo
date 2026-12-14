@@ -353,12 +353,38 @@ class CiStructureTests(unittest.TestCase):
     def test_desktop_validation_is_independent_of_optional_packaging(self) -> None:
         workflows = ROOT / ".github/workflows"
         checks = (workflows / "check-desktop.yaml").read_text()
-        self.assertIn("task: [quality, native-tests]", checks)
-        self.assertIn("fail-fast: false", checks)
+        self.assertEqual(checks.count("runs-on:"), 1)
+        self.assertIn("runs-on: macos-26\n", checks)
+        self.assertIn("timeout-minutes: 25\n", checks)
+        self.assertNotIn("matrix:", checks)
+        self.assertNotIn("continue-on-error:", checks)
         self.assertNotIn("needs:", checks)
         self.assertNotIn("package-desktop-macos.sh", checks)
-        self.assertIn("cargo clippy --locked --all-targets -- -D warnings", checks)
-        self.assertIn("bash scripts/check-standalone-macos.sh --managed", checks)
+        for command in [
+            "cargo fmt --all -- --check",
+            "cargo clippy --locked --all-targets -- -D warnings",
+            "cargo doc --locked --no-deps --document-private-items",
+            "bash swift/tools/relay-probe/check.sh",
+            "cargo test --locked",
+            "bash scripts/check-standalone-macos.sh --managed",
+        ]:
+            self.assertEqual(checks.count(f"{command}\n"), 1, command)
+        self.assertIn("id: rust-cache\n", checks)
+        self.assertIn(
+            "id: test-node\n"
+            "        if: ${{ !cancelled() && steps.rust-cache.outcome == 'success' }}",
+            checks,
+        )
+        self.assertIn(
+            "id: native-tests\n"
+            "        if: ${{ !cancelled() && steps.test-node.outcome == 'success' }}",
+            checks,
+        )
+        self.assertIn(
+            "name: Verify independent Agent replies and native approval\n"
+            "        if: ${{ !cancelled() && steps.native-tests.outcome == 'success' }}",
+            checks,
+        )
 
         desktop = (workflows / "build-desktop.yaml").read_text()
         self.assertIn("workflow_dispatch:", desktop)
