@@ -8,11 +8,8 @@ permissions:
 
 jobs:
   macos-arm64:
+    # Both check groups must complete; request only one scarce macOS allocation.
     runs-on: macos-26
-    strategy:
-      fail-fast: false
-      matrix:
-        task: [quality, native-tests]
     timeout-minutes: 25
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -24,17 +21,12 @@ jobs:
           toolchain: 1.99.1
           components: clippy,rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: rust-cache
         with:
           workspaces: rust/apps/desktop
-          shared-key: desktop-macos-arm64-${{ matrix.task }}
+          shared-key: desktop-macos-arm64-native-tests
           cache-workspace-crates: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: matrix.task == 'native-tests'
-        with:
-          node-version: "24"
-          package-manager-cache: false
       - name: Check desktop formatting, Clippy and Rustdoc
-        if: matrix.task == 'quality'
         working-directory: rust/apps/desktop
         env:
           RUSTDOCFLAGS: -D warnings
@@ -43,12 +35,20 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo doc --locked --no-deps --document-private-items
       - name: Verify Apple channel binding over the gRPC relay
-        if: matrix.task == 'quality'
         run: bash swift/tools/relay-probe/check.sh
+      # Preserve matrix fail-fast: false for the test group, not a successful job
+      # result. A quality failure still fails the job and its aggregate gate.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        id: test-node
+        if: ${{ !cancelled() && steps.rust-cache.outcome == 'success' }}
+        with:
+          node-version: "24"
+          package-manager-cache: false
       - name: Test the desktop Rust crate
-        if: matrix.task == 'native-tests'
+        id: native-tests
+        if: ${{ !cancelled() && steps.test-node.outcome == 'success' }}
         working-directory: rust/apps/desktop
         run: cargo test --locked
       - name: Verify independent Agent replies and native approval
-        if: matrix.task == 'native-tests'
+        if: ${{ !cancelled() && steps.native-tests.outcome == 'success' }}
         run: bash scripts/check-standalone-macos.sh --managed

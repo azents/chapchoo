@@ -80,8 +80,11 @@ product-test lane. Snapshot checks the exact images it publishes as well.
 Workflow configuration is not an executed success; actual exact-head CI results
 must be reported separately.
 
-Required macOS CI runs formatting, Clippy and Rustdoc alongside native Rust
-and Codex tests. The frontend owner runs the desktop Vite build and browser
+Required macOS CI uses one Apple Silicon job for formatting, Clippy, Rustdoc,
+the Apple relay binding probe, native Rust tests, and managed Codex journeys.
+A quality failure fails the job but does not suppress the native test group
+if its setup succeeds and the job has not been cancelled or reached its shared
+deadline. The frontend owner runs the desktop Vite build and browser
 smoke tests on each PR. The separate packaging workflow runs on manual dispatch or
 when a repository writer requests `/package-macos` on an open PR. When PR CI is
 requested, the separate workflow posts one comment explaining how to request a
@@ -145,8 +148,9 @@ Snapshot's image execution checks.
 
 General CI runs repository checks, frontend read-only quality, and frontend
 unit/Storybook/component tests as independent jobs alongside Rust quality and
-native builds. The `validate` aggregate succeeds only when all three validation
-owners succeed; failures, cancellation and skipped owners fail the aggregate.
+native builds. The `validate` aggregate requires the repository, frontend
+quality, frontend tests and macOS desktop jobs to succeed. Failure, cancellation
+or a skipped job fails the aggregate.
 The frontend test owner explicitly builds shared RPC exports before direct unit
 tests rather than relying on the repository hooks or static checks to build them.
 The repository-hook step omits only the separately owned quality calls;
