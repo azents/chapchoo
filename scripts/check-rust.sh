@@ -35,7 +35,7 @@ allowed = {
     "chapchoo-relay": {
         "chapchoo-protocol", "tokio", "tokio-stream", "tonic", "rustls",
         "zeroize", "ring", "futures-util", "base64", "prost", "serde",
-        "rcgen", "tower", "hyper-util", "hyper", "tokio-rustls",
+        "rcgen", "tower", "hyper-util", "hyper", "tokio-rustls", "redis",
     },
     "chapchoo-domain": {"email_address", "jiff", "thiserror", "zeroize", "jsonschema", "serde", "serde_json"},
     "chapchoo-attachment-raster": {"image", "thiserror"},

@@ -215,6 +215,22 @@ class CiStructureTests(unittest.TestCase):
             if "cache-to=" in line or "cache-from=" in line:
                 self.assertIn("${{ inputs.architecture }}", line)
 
+    def test_snapshot_reads_the_native_image_cache_scopes_written_by_ci(self) -> None:
+        native = (ROOT / ".github/actions/verify-native-images/action.yaml").read_text()
+        snapshot = (ROOT / ".github/workflows/snapshot.yaml").read_text()
+        exports = {
+            line.strip().split(",mode=")[0].replace(".cache-to=", ".cache-from=")
+            for line in native.splitlines()
+            if ".cache-to=" in line
+        }
+        for reader in (native, snapshot):
+            imports = {
+                line.strip().replace("matrix.machine", "inputs.architecture")
+                for line in reader.splitlines()
+                if ".cache-from=" in line
+            }
+            self.assertEqual(imports, exports)
+
     def test_local_mac_wrapper_builds_linux_before_packaging(self) -> None:
         script = (ROOT / "scripts/build-images.sh").read_text()
         self.assertLess(

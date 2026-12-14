@@ -15,7 +15,7 @@ pub const QUEUE_DEPTH: usize = 4;
 /// Only the pump owns a strong sender. A dropped or cancelled pump fences
 /// queued records before the gRPC transport can drain them on a retired call.
 #[derive(Debug)]
-pub struct Outbound(mpsc::Sender<Chunk>);
+pub struct Outbound(pub(crate) mpsc::Sender<Chunk>);
 
 pub fn channel() -> (Outbound, impl Stream<Item = Chunk> + Unpin) {
     let (tx, rx) = mpsc::channel(QUEUE_DEPTH);

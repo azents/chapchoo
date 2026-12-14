@@ -40,10 +40,10 @@ runs:
         set: |
           backend.cache-from=type=gha,scope=backend-${{ inputs.architecture }}
           backend.cache-to=type=gha,scope=backend-${{ inputs.architecture }},mode=max
-          general-web.cache-from=type=gha,scope=general-${{ inputs.architecture }}
-          general-web.cache-to=type=gha,scope=general-${{ inputs.architecture }},mode=max
-          admin-web.cache-from=type=gha,scope=admin-${{ inputs.architecture }}
-          admin-web.cache-to=type=gha,scope=admin-${{ inputs.architecture }},mode=max
+          general-web.cache-from=type=gha,scope=general-runtime-${{ inputs.architecture }}
+          general-web.cache-to=type=gha,scope=general-runtime-${{ inputs.architecture }},mode=min
+          admin-web.cache-from=type=gha,scope=admin-runtime-${{ inputs.architecture }}
+          admin-web.cache-to=type=gha,scope=admin-runtime-${{ inputs.architecture }},mode=min
     - name: Smoke test the existing native images
       shell: bash
       run: |

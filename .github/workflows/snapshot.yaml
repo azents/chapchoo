@@ -117,8 +117,8 @@ jobs:
             *.labels.org.opencontainers.image.source=https://github.com/azents/chapchoo
             *.labels.org.opencontainers.image.revision=${{ github.sha }}
             backend.cache-from=type=gha,scope=backend-${{ matrix.machine }}
-            general-web.cache-from=type=gha,scope=general-${{ matrix.machine }}
-            admin-web.cache-from=type=gha,scope=admin-${{ matrix.machine }}
+            general-web.cache-from=type=gha,scope=general-runtime-${{ matrix.machine }}
+            admin-web.cache-from=type=gha,scope=admin-runtime-${{ matrix.machine }}
       - name: Exercise independent image deployment prefixes
         run: |
           python3 scripts/test-container-images.py \

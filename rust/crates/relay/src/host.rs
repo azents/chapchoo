@@ -4,7 +4,7 @@ use crate::{
     broker::BINDING,
     carrier::{self, MESSAGE_LIMIT},
     grant::{Authority, Id, denied, enroll, installation, route, seconds, unavailable},
-    placement,
+    placement, segment,
 };
 use chapchoo_protocol::relay::{
     Grant, entitlements_client::EntitlementsClient, relay_client::RelayClient,
@@ -95,7 +95,11 @@ pub async fn carry(
     let id = route(&installation(key)?, &lane);
     let (out, stream) = carrier::channel();
     let response = timeout(RPC_BUDGET, async {
-        let request = placement::host(channel.clone(), key, lane, grant, stream).await?;
+        let mut request = placement::host(channel.clone(), key, lane, grant, stream).await?;
+        request.metadata_mut().insert_bin(
+            segment::HEADER,
+            tonic::metadata::MetadataValue::from_bytes(&[1]),
+        );
         RelayClient::new(channel.clone())
             .max_decoding_message_size(MESSAGE_LIMIT)
             .open(request)
@@ -112,7 +116,26 @@ pub async fn carry(
         .as_ref()
         .try_into()
         .map_err(|_| unavailable())?;
-    let forward = carrier::pump(socket, response.into_inner(), out);
+    let forward = async {
+        match segment::header(response.metadata())? {
+            None => carrier::pump(socket, response.into_inner(), out).await,
+            Some(header) => {
+                let (token, offset) = segment::parse(&header)?;
+                if offset != 0 {
+                    return Err(denied());
+                }
+                segment::connect(
+                    channel.clone(),
+                    id,
+                    token,
+                    socket,
+                    response.into_inner(),
+                    out.0,
+                )
+                .await
+            }
+        }
+    };
     let Some(mut current) = grants else {
         return forward.await;
     };

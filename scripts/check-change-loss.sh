@@ -13,6 +13,7 @@ trap cleanup EXIT
 for _ in {1..50}; do
   if docker exec "$broker" redis-cli ping 2>/dev/null | grep -qx PONG; then
     port="$(docker port "$broker" 6379/tcp)"
+    CHAPCHOO_TEST_RELAY_REDIS_PORT="${port##*:}" cargo test --locked -p chapchoo-relay --test channel pool:: -- --ignored
     cargo run --locked -p chapchoo-changes --example producer_loss -- "${port##*:}"
     (
       for _ in {1..300}; do

@@ -53,10 +53,48 @@ The independent relay binary accepts only loopback connections behind an
 HTTP/2 TLS ingress. Each placement, admission and renewal call routes by
 the same opaque identifier. A replica matches one phone stream to the
 current host binding, enforces grant validity on both directions when
-configured for official service and retires the pair on disconnect.
+configured for official service and retires the pair on terminal disconnect.
 The self-hosted role has no issuer. The issuer process holds signing
 authority separately. Relay placement is volatile and does not confer
 account access. The chart does not install or provision these roles.
+
+### Replacing a relay stream
+
+The [broker](../../../../rust/crates/relay/src/broker/handoff.rs) and each
+endpoint independently negotiate recovery on the initial Relay.Open.
+A healthy call stays open. The [Mac](../../../../rust/crates/relay/src/segment.rs)
+and [iPhone](../../../../swift/apps/chapchoo-ios/Sources/Features/Connections/RelayCarrier.swift)
+retry an interrupted negotiated call for up to ten seconds. An endpoint
+proves its private key and supplies a higher generation, the same route
+and the cumulative received count. A stale call cannot advance or detach
+its successor. Legacy legs use one call and retire on disconnect.
+
+The default broker keeps state in process. With a shared volatile Redis
+service, [any broker](../../../../rust/crates/relay/src/broker/pool.rs) in
+the pool can handle each placement, renewal, initial open or reconnect.
+The two legs can live on different processes. [Atomic transitions](../../../../rust/crates/relay/src/broker/pool.lua)
+compare the current binding and generation on every transfer. Data and
+its admission count advance together. Pub/Sub wakes a peer to read its
+queue. Each leg refreshes its own twelve-second lease every second, so
+a missed notification is recoverable and a lost process leaves bounded
+state. Observed disconnects set a ten-second deadline for that leg.
+The earliest leg deadline or grant expiry ends the route. A draining
+replica gives negotiated legs the same chance to reconnect elsewhere.
+
+Each direction tracks accepted encrypted frames and keeps at most eight
+unconfirmed frames in its [send window](../../../../rust/crates/relay/src/segment.rs).
+Acknowledgements cover admission to the surviving byte stream. They do not
+establish delivery of an account operation. On replacement each sender trims
+the confirmed prefix and sends the remaining ciphertext in order. Inner
+TLS, pairing proofs, Client subscriptions and in-flight RPCs stay on the same
+socket. No account operation is submitted again by this mechanism.
+
+A mismatched binding, invalid offset, expiry, loss of the selected
+store or missed grace period requires a fresh channel. Empty Redis
+accepts new registrations. A configured pool never switches to isolated
+memory during a Redis outage. The Mac still owns device removal
+and account authorization. See [iOS recovery](ios-delivery.md) for rebuilding
+a verified connection after the inner channel ends.
 
 The [Standalone host](../../../../rust/apps/desktop/src/standalone/remote/lifecycle.rs)
 uses `https://relay.chapchoo.com` and `https://entitlements.chapchoo.com` for

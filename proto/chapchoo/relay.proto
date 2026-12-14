@@ -2,20 +2,28 @@ syntax = "proto3";
 
 package chapchoo.relay;
 
-// One bidirectional call carries one endpoint of an ordered TLS byte stream.
+// Each call carries a segment of one endpoint's ordered TLS byte stream.
+// Offer x-chapchoo-segment-bin = 0x01 on the initial admitted call.
+// An accepting broker returns a private 32-byte endpoint key followed by
+// its received data frame count (uint64 big endian). To resume, send that
+// key, the caller's received count and an increasing uint64 generation
+// instead of x-chapchoo-open-bin. Keep the same route across replicas.
+// Without the response header the original one-call channel applies.
 // Placement and admission are decided before forwarding the first record.
 service Relay {
   rpc Open(stream Chunk) returns (stream Chunk);
 }
 
-// Binary fragments have no meaning at the relay. Exactly 1..16384 octets.
+// Opaque data is 1..16384 bytes. On negotiated calls only, an empty frame
+// acknowledges one in-order data frame. Each direction permits eight
+// outstanding data frames. ACKs do not contribute to the received count.
 message Chunk {
   bytes data = 1;
 }
 
 // The same x-chapchoo-route value is required on all placement calls.
 // A route is a digest of an installation public key and a random lane.
-// Challenges and bindings are random, short-lived and local to one replica.
+// Challenges and bindings are ephemeral and scoped to the placement store.
 service Placement {
   rpc Challenge(HostRequest) returns (Ticket);
   rpc Locate(Route) returns (Ticket);

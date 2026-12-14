@@ -1,3 +1,4 @@
+mod pool;
 mod support;
 use chapchoo_protocol::relay::Chunk;
 use chapchoo_relay::carrier::{CHUNK_LIMIT, channel, pump};
@@ -294,6 +295,126 @@ async fn pairing_then_fresh_channel_proof_and_revocation() -> Result<(), Failure
             .remove(session.registration.as_slice().try_into()?)?;
         assert!(account.get_fingerprint(()).await.is_err());
         tasks.shutdown().await;
+        Ok::<_, Failure>(())
+    })
+    .await?
+}
+
+const SEGMENT: &str = "x-chapchoo-segment-bin";
+
+async fn resume_leg(
+    channel: Channel,
+    id: &Id,
+    token: &Id,
+    received: u64,
+    generation: u64,
+) -> Result<
+    (
+        tokio::sync::mpsc::Sender<Chunk>,
+        tonic::Streaming<Chunk>,
+        u64,
+    ),
+    Failure,
+> {
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    let mut request = placement::routed(id, tokio_stream::wrappers::ReceiverStream::new(rx))?;
+    let bytes = [
+        token.as_slice(),
+        &received.to_be_bytes(),
+        &generation.to_be_bytes(),
+    ]
+    .concat();
+    request
+        .metadata_mut()
+        .insert_bin(SEGMENT, tonic::metadata::MetadataValue::from_bytes(&bytes));
+    let response = RelayClient::new(channel).open(request).await?;
+    let header = response
+        .metadata()
+        .get_bin(SEGMENT)
+        .ok_or("no offset")?
+        .to_bytes()?;
+    assert_eq!(&header[..32], token);
+    Ok((
+        tx,
+        response.into_inner(),
+        u64::from_be_bytes(header[32..].try_into()?),
+    ))
+}
+
+#[tokio::test]
+async fn lost_ack_and_interrupted_delivery_preserve_one_ordered_lane() -> Result<(), Failure> {
+    timeout(Duration::from_secs(8), async {
+        let mut tasks = JoinSet::new();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let broker = Broker::default();
+        let router = Server::builder()
+            .add_service(PlacementServer::new(broker.clone()))
+            .add_service(RelayServer::new(broker.clone()));
+        tasks.spawn(router.serve_with_incoming(TcpListenerStream::new(listener)));
+        let ch = Endpoint::from_shared(url)?.connect().await?;
+        let host = support::test_key()?;
+        let lane = [34; 32];
+        let id = route(&installation(&host)?, &lane);
+        let (mut mac, socket) = duplex(32768);
+        let host_ch = ch.clone();
+        let mut pumps = JoinSet::new();
+        pumps.spawn(async move {
+            chapchoo_relay::host::carry(host_ch, &host, lane, None, socket).await
+        });
+        let binding = loop {
+            match placement::locate(ch.clone(), &id).await {
+                Ok(binding) => break binding,
+                Err(err) if err.code() == tonic::Code::Unavailable => {
+                    tokio::task::yield_now().await
+                }
+                Err(err) => return Err(err.into()),
+            }
+        };
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        let mut request = placement::open_request(
+            &id,
+            binding,
+            vec![],
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        )?;
+        request
+            .metadata_mut()
+            .insert_bin(SEGMENT, tonic::metadata::MetadataValue::from_bytes(&[1]));
+        let response = RelayClient::new(ch.clone()).open(request).await?;
+        let header = response
+            .metadata()
+            .get_bin(SEGMENT)
+            .ok_or("no token")?
+            .to_bytes()?;
+        let token: Id = header[..32].try_into()?;
+        assert_ne!(token, binding);
+        tx.send(Chunk { data: vec![23] }).await?;
+        assert_eq!(mac.read_u8().await?, 23);
+        // Drop the stream without consuming the ACK. The next handshake
+        // must report acceptance without sending that byte a second time.
+        drop(response);
+        drop(tx);
+        assert!(resume_leg(ch.clone(), &id, &binding, 0, 1).await.is_err());
+        let (tx, mut rx, accepted) = resume_leg(ch.clone(), &id, &token, 0, 1).await?;
+        assert_eq!(accepted, 1);
+        mac.write_all(&[31]).await?;
+        assert_eq!(rx.message().await?.ok_or("closed")?.data, [31]);
+        mac.write_all(&[32]).await?;
+        assert_eq!(rx.message().await?.ok_or("closed")?.data, [32]);
+        // Only 31 reached the consumer. Fence the first attempt while
+        // it is still alive and resume at 32. Reject an obsolete attempt.
+        let (new_tx, mut new_rx, accepted) = resume_leg(ch.clone(), &id, &token, 1, 2).await?;
+        assert_eq!(accepted, 1);
+        assert!(resume_leg(ch.clone(), &id, &token, 1, 1).await.is_err());
+        assert_eq!(new_rx.message().await?.ok_or("lost record")?.data, [32]);
+        let _ = tx.send(Chunk { data: vec![99] }).await;
+        new_tx.send(Chunk::default()).await?;
+        new_tx.send(Chunk { data: vec![24] }).await?;
+        assert_eq!(mac.read_u8().await?, 24);
+        assert_eq!(broker.counts()?.matches, 1);
+        broker.drain()?;
+        assert!(resume_leg(ch, &id, &token, 2, 3).await.is_err());
         Ok::<_, Failure>(())
     })
     .await?

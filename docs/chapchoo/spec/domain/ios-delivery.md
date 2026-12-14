@@ -89,7 +89,9 @@ The active workspace owns one [Client subscription](account-rpc.md#client-change
 Foregrounding establishes a new registration. Each reader keeps one pending
 refresh for matching changes. Retired stream attempts cannot establish
 connectivity for another workspace. Chat requires current activity and an
-established subscription to send. After a relay disconnect, the app verifies
+established subscription to send. A [relay stream replacement](deployment.md#replacing-a-relay-stream)
+keeps the inner connection and subscription intact. If the inner connection
+ends, the app verifies
 a replacement connection against the paired Mac and local workspace before
 resuming the subscription in place. The selected chat and open sheets survive
 this transport change. A removed pairing ends access.
