@@ -42,8 +42,9 @@ retry and switching.
 The app uses the published HTTPS discovery descriptor and platform TLS. An
 explicit local HTTP origin uses one eligible socket and verifies the stored
 installation fingerprint before sending credentials. The address input shows a
-local HTTP warning. The client preserves saved connections during outages
-and requires user action to remove or replace one.
+local HTTP warning. Tapping within the server address control, including its
+padding, focuses the native text field. The client preserves saved connections
+during outages and requires user action to remove or replace one.
 
 The Agent list opens a native Chat and Agent creation wizard. The wizard
 offers server-provided Cloud environments, an authorized model connection,

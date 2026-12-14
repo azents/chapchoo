@@ -232,6 +232,8 @@ private struct AddServerView: View {
             .focused($addressFocused)
             .onSubmit(verify)
             .chapchooField()
+            .contentShape(.rect)
+            .simultaneousGesture(TapGesture().onEnded { addressFocused = true })
         }
         if usesHTTP {
           Label("HTTP connections are not recommended.", systemImage: "exclamationmark.triangle")
