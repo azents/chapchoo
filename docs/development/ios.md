@@ -12,7 +12,9 @@ connects to the published Client endpoint. The application consumes generated
 Swift Protobuf definitions from the canonical repository schema. The pinned
 Swift package versions and code-generation inputs are available in the Swift
 workspace. UI integration uses an isolated simulator and the local transport
-tests use a disposable loopback RPC fixture.
+tests use a disposable loopback RPC fixture. Connected Chat reaches the fresh
+address form before starting its first fixture listener. The second listener is
+started only for the compact drawer's second-server journey.
 
 ## Toolchain and commands
 
