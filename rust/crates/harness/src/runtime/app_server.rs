@@ -8,6 +8,7 @@ mod permissions;
 mod questions;
 mod sandbox;
 mod tools;
+mod voice_capture;
 mod wire;
 
 use crate::{Error, ProtocolStage};
