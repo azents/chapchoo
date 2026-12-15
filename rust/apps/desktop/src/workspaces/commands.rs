@@ -69,6 +69,26 @@ pub(crate) fn allow_retirement(
     Ok(true)
 }
 impl Journal {
+    // Reservation and local process registration span two stores. If a
+    // reservation is still unaccounted for, roll back Begin without stopping
+    // any owner, so ordinary reservation recovery can finish first.
+    fn begin_retirement(&mut self, bindings: &[Binding]) -> Reply<()> {
+        for group in &self.groups {
+            for (agent, expected) in &group.members {
+                let Some(expected) = expected else { continue };
+                let recorded = bindings
+                    .iter()
+                    .find(|b| b.hosted == group.scope && &b.agent == agent)
+                    .and_then(|b| b.runtime.as_ref());
+                if recorded.is_none_or(|r| &r.execution != expected) {
+                    return Err(BUSY);
+                }
+            }
+        }
+        self.retiring = true;
+        Ok(())
+    }
+
     pub(super) fn blocks(&self, scope: &Option<Hosted>) -> bool {
         self.groups.iter().any(|group| &group.scope == scope)
     }
@@ -426,7 +446,7 @@ async fn quiesce(app: &AppHandle, j: &Journal) -> Reply<()> {
             .as_mut()
             .filter(|p| p.id == j.id)
             .ok_or(BUSY)?
-            .retiring = true;
+            .begin_retirement(&owner.state.bindings)?;
         owner.save().map_err(|_| OFFLINE)?;
     }
     for g in &j.groups {
@@ -750,7 +770,14 @@ mod tests {
             &data, &workspace, "agent", "current", true
         )?);
         let mut owner = Owner::load(&data)?;
-        journal.retiring = true;
+        assert_eq!(journal.begin_retirement(&[]), Err(BUSY));
+        let mut stale = owner.state.bindings.clone();
+        stale[0].runtime.as_mut().ok_or_else(blocked)?.execution = "predecessor".into();
+        assert_eq!(journal.begin_retirement(&stale), Err(BUSY));
+        assert!(!journal.retiring);
+        journal
+            .begin_retirement(&owner.state.bindings)
+            .map_err(Error::other)?;
         owner.state.pending = Some(journal);
         owner.save()?;
         drop(owner);
