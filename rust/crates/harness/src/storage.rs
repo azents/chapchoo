@@ -46,9 +46,14 @@ impl PrivateClass {
     }
 }
 
+#[cfg(target_os = "macos")]
+type ProcessRecorder = Arc<dyn Fn(crate::MacProcess) -> Result<(), Error> + Send + Sync>;
+
 /// Canonical, explicit existing saved storage; never inferred from HOME.
 #[derive(Clone)]
 pub struct NativeStorage {
+    #[cfg(target_os = "macos")]
+    pub(crate) record_process: Option<ProcessRecorder>,
     saved: PathBuf,
     root: PathBuf,
     pub(crate) saved_handle: Arc<fs::File>,
@@ -61,6 +66,15 @@ impl fmt::Debug for NativeStorage {
     }
 }
 impl NativeStorage {
+    #[cfg(target_os = "macos")]
+    pub fn with_process_recorder(
+        mut self,
+        record: impl Fn(crate::MacProcess) -> Result<(), Error> + Send + Sync + 'static,
+    ) -> Self {
+        self.record_process = Some(Arc::new(record));
+        self
+    }
+
     /// The Mac catalog has authorized this descriptor. Keep a shared generation
     /// lease for the lifetime of every clone, including the native session.
     pub fn placed(
@@ -98,6 +112,8 @@ impl NativeStorage {
             root: saved.join(".chapchoo-native"),
             saved,
             saved_handle,
+            #[cfg(target_os = "macos")]
+            record_process: None,
             placement: Some((path, Arc::new(lease))),
             workspace_handle: crate::AttachmentDirectory::from_authorized_directory(workspace)
                 .map_err(|_| Error::Storage)?,
@@ -140,6 +156,8 @@ impl NativeStorage {
             root: saved.join(".chapchoo-native"),
             saved,
             saved_handle,
+            #[cfg(target_os = "macos")]
+            record_process: None,
             placement: None,
             workspace_handle,
         })
@@ -160,6 +178,8 @@ impl NativeStorage {
             root: saved.join(".chapchoo-native"),
             saved,
             saved_handle,
+            #[cfg(target_os = "macos")]
+            record_process: None,
             placement: None,
             workspace_handle: workspace_descriptor(&root_handle)?,
         };

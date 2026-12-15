@@ -334,9 +334,6 @@ impl AccountHost {
     ) -> Result<Execution, Error> {
         let agent = assignment.agent_id.clone();
         let (storage, attachments, witness) = workspace(identity, &agent, None).await?;
-        let native = crate::standalone::mac_native_owner(app, storage.clone())
-            .await
-            .map_err(|_| Error::MacUnavailable)?;
         let data = identity
             .directory
             .parent()
@@ -379,6 +376,11 @@ impl AccountHost {
         .await
         .map_err(|_| Error::Storage)?
         .map_err(|_| Error::WorkspaceUnavailable)?;
+        let storage = crate::workspaces::track_runtime(&catalog, storage, &id)
+            .map_err(|_| Error::WorkspaceUnavailable)?;
+        let native = crate::standalone::mac_native_owner(app, storage.clone())
+            .await
+            .map_err(|_| Error::MacUnavailable)?;
         let result_execution_id = id.clone();
         let key = BearerSecret::parse(result.initial_key).map_err(|_| Error::UnexpectedResponse)?;
         let stop = self.stop.child_token();

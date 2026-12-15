@@ -464,6 +464,64 @@ async fn quiesce(app: &AppHandle, j: &Journal) -> Reply<()> {
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
 }
+fn confirmed_exits(data: &Path, id: &str, group: &Group) -> Reply<Vec<Exit>> {
+    let mut owner = Owner::load(data).map_err(|_| OFFLINE)?;
+    let state = &mut owner.state;
+    let pending = state
+        .pending
+        .as_mut()
+        .filter(|p| p.id == id && p.retiring)
+        .ok_or(BUSY)?;
+    let mut changed = false;
+    for (agent, execution) in &group.members {
+        let Some(execution) = execution else { continue };
+        if pending
+            .exits
+            .iter()
+            .any(|e| e.scope == group.scope && &e.agent == agent && &e.execution == execution)
+        {
+            continue;
+        }
+        let Some(binding) = state
+            .bindings
+            .iter()
+            .find(|b| b.hosted == group.scope && &b.agent == agent)
+        else {
+            return Err(BUSY);
+        };
+        // After a crash, both the launching Desktop and its last native
+        // child must be gone. Absence of an in-memory task is insufficient.
+        if binding
+            .runtime
+            .as_ref()
+            .is_some_and(|r| r.exited(execution))
+        {
+            state
+                .tree
+                .as_ref()
+                .ok_or(OFFLINE)?
+                .verified(&binding.relative)
+                .map_err(|_| OFFLINE)?;
+            pending.exits.push(Exit {
+                scope: group.scope.clone(),
+                agent: agent.clone(),
+                execution: execution.clone(),
+            });
+            changed = true;
+        }
+    }
+    let exits = pending
+        .exits
+        .iter()
+        .filter(|e| e.scope == group.scope)
+        .cloned()
+        .collect();
+    if changed {
+        owner.save().map_err(|_| OFFLINE)?;
+    }
+    Ok(exits)
+}
+
 async fn safe_to_end(app: &AppHandle, j: &Journal, group: &Group) -> Reply<bool> {
     if !j.retiring {
         // No owner was stopped. End only rolls back the admission barrier.
@@ -479,9 +537,27 @@ async fn safe_to_end(app: &AppHandle, j: &Journal, group: &Group) -> Reply<bool>
     if state.released {
         return Ok(true);
     }
+    // Resume an interrupted stop in the live Desktop. The local slot
+    // compares the original execution before taking ownership of the task.
+    if let Some(scope) = &group.scope {
+        mac_host::retire(app, scope).await.map_err(|_| BUSY)?;
+    } else {
+        let host = app
+            .state::<DesktopState>()
+            .host()
+            .await
+            .map_err(|_| OFFLINE)?;
+        for (agent, execution) in &group.members {
+            if let Some(id) = execution
+                && host.has_execution(agent).await
+            {
+                host.retire_placement(agent, id).await.map_err(|_| BUSY)?;
+            }
+        }
+    }
     // Replay only recorded exits. An unconfirmed process or an unresolved
     // receipt cannot be made safe by allocating a replacement execution.
-    for exit in j.exits.iter().filter(|exit| exit.scope == group.scope) {
+    for exit in confirmed_exits(&data(app)?, &j.id, group)? {
         if group.members.get(&exit.agent).and_then(|id| id.as_deref()) != Some(&exit.execution) {
             return Err(BUSY);
         }
@@ -656,6 +732,7 @@ mod tests {
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
         let held = resolve(&data, &data, "agent", Some("Daisy"), None)?.0;
         let workspace = held.workspace();
+        let _tracked = track_runtime(&data, held, "current")?;
         let mut owner = Owner::load(&data)?;
         let mut journal = Journal {
             id: "move".into(),
@@ -677,6 +754,10 @@ mod tests {
         owner.state.pending = Some(journal);
         owner.save()?;
         drop(owner);
+        let pending = Owner::load(&data)?.state.pending.ok_or_else(blocked)?;
+        assert!(
+            confirmed_exits(&data, "move", &pending.groups[0]).is_ok_and(|exits| exits.is_empty())
+        );
         assert!(!allow_retirement(
             &data, &workspace, "agent", "current", false
         )?);
@@ -690,6 +771,43 @@ mod tests {
         assert_eq!(recovered.exits.len(), 1);
         assert_eq!(recovered.exits[0].execution, "current");
         assert!(local(&data, "agent").is_err());
+
+        // Simulate a crash before journaling exit, followed by PID reuse.
+        let mut owner = Owner::load(&data)?;
+        owner
+            .state
+            .pending
+            .as_mut()
+            .ok_or_else(blocked)?
+            .exits
+            .clear();
+        let runtime = owner.state.bindings[0]
+            .runtime
+            .as_mut()
+            .ok_or_else(blocked)?;
+        let live = runtime.desktop;
+        let mut former = serde_json::to_value(live)?;
+        former["started_seconds"] = serde_json::json!(0);
+        runtime.desktop = serde_json::from_value(former)?;
+        runtime.child = Some(live);
+        owner.save()?;
+        drop(owner);
+        let group = &pending.groups[0];
+        assert!(confirmed_exits(&data, "move", group).is_ok_and(|exits| exits.is_empty()));
+        let mut owner = Owner::load(&data)?;
+        let runtime = owner.state.bindings[0]
+            .runtime
+            .as_mut()
+            .ok_or_else(blocked)?;
+        runtime.child = Some(runtime.desktop);
+        owner.save()?;
+        drop(owner);
+        for _ in 0..2 {
+            assert!(
+                confirmed_exits(&data, "move", group)
+                    .is_ok_and(|exits| exits.len() == 1 && exits[0].execution == "current")
+            );
+        }
         Ok(())
     }
 }

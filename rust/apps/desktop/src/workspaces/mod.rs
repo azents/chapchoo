@@ -64,6 +64,7 @@ struct Binding {
     relative: PathBuf,
     secret: String,
     reservation: Option<Reservation>,
+    runtime: Option<RuntimeOwner>,
     suspension: Option<Suspension>,
     ready: bool,
 }
@@ -283,6 +284,7 @@ impl Owner {
             relative,
             secret: random()?,
             reservation: None,
+            runtime: None,
             suspension: None,
             ready: false,
         });
@@ -448,6 +450,80 @@ impl Catalog {
         }
         Ok(path)
     }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct RuntimeOwner {
+    execution: String,
+    desktop: chapchoo_harness::MacProcess,
+    child: Option<chapchoo_harness::MacProcess>,
+}
+
+impl RuntimeOwner {
+    fn exited(&self, expected: &str) -> bool {
+        self.execution == expected
+            && self.desktop.exited()
+            && self.child.is_none_or(|child| child.exited())
+    }
+}
+
+// Bind the execution before the connector can dispatch. Each native start
+// publishes its exact process while the harness still has it stopped.
+pub(crate) fn track_runtime(
+    data: &Path,
+    storage: NativeStorage,
+    execution: &str,
+) -> Result<NativeStorage> {
+    let mut owner = Owner::load(data)?;
+    let tree = owner.tree()?;
+    let index = owner
+        .state
+        .bindings
+        .iter()
+        .position(|b| tree.path.join(&b.relative) == storage.workspace())
+        .ok_or_else(blocked)?;
+    let binding = &owner.state.bindings[index];
+    tree.verified(&binding.relative)?;
+    if owner
+        .state
+        .pending
+        .as_ref()
+        .is_some_and(|j| j.blocks(&binding.hosted))
+        || binding
+            .runtime
+            .as_ref()
+            .and_then(|r| r.child)
+            .is_some_and(|p| !p.exited())
+    {
+        return Err(blocked());
+    }
+    let reference = binding.reference;
+    let desktop = chapchoo_harness::MacProcess::current().map_err(|_| blocked())?;
+    let execution = execution.to_owned();
+    owner.state.bindings[index].runtime = Some(RuntimeOwner {
+        execution: execution.clone(),
+        desktop,
+        child: None,
+    });
+    owner.save()?;
+    let data = data.to_owned();
+    Ok(storage.with_process_recorder(move |child| {
+        let mut owner = Owner::load(&data).map_err(|_| chapchoo_harness::Error::Storage)?;
+        let runtime = owner
+            .state
+            .bindings
+            .iter_mut()
+            .find(|b| b.reference == reference)
+            .and_then(|b| b.runtime.as_mut())
+            .filter(|r| {
+                r.execution == execution
+                    && r.desktop == desktop
+                    && r.child.is_none_or(|p| p.exited())
+            })
+            .ok_or(chapchoo_harness::Error::Storage)?;
+        runtime.child = Some(child);
+        owner.save().map_err(|_| chapchoo_harness::Error::Storage)
+    }))
 }
 
 pub(crate) fn local(data: &Path, agent: &str) -> Result<NativeStorage> {

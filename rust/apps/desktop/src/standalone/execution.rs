@@ -397,6 +397,8 @@ impl Host {
                 now()?,
             )
             .await?;
+        let storage = crate::workspaces::track_runtime(&self.root, storage, &session.execution_id)
+            .map_err(|_| DesktopError::Workspace)?;
         let native = self.native_mac_owner(storage.clone())?;
         let stop = CancellationToken::new();
         let attachments = crate::workspaces::attachments(&self.root, &storage)

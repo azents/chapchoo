@@ -36,7 +36,7 @@ pub use answers::{NativeAnswerObservation, NativeAnswerOperation};
 mod activity;
 mod app_server;
 #[cfg(target_os = "macos")]
-mod macos_scope;
+pub(crate) mod macos_scope;
 pub use app_server::check_codex_attachment_prompt_budget;
 mod chat_items;
 mod continuation_route;
@@ -1443,7 +1443,9 @@ impl State {
         })?;
         #[cfg(target_os = "macos")]
         if let Some(PhysicalRuntime::Mac(scope)) = &mut self.scope {
-            scope.track(child.id().ok_or(Error::Process)?).await?;
+            scope
+                .track(child.id().ok_or(Error::Process)?, &self.storage)
+                .await?;
         }
         let stdin = child.stdin.take().ok_or(Error::Process)?;
         let stdout = child.stdout.take().ok_or(Error::Process)?;
