@@ -124,7 +124,11 @@ If the live capture has no timestamped events at cleanup, CI attempts a bounded
 read of persisted events before simulator teardown. The status log distinguishes
 records recovered, an empty read, and a failed command. A stalled first
 ConnectedChat address tap can also trigger one bounded host stack sample of
-the app on that simulator. The archive establishes that the selected sources
+the app on that simulator. Sampling requires a live foreground record from
+the current test case at the tap, a matching record at the sampling decision,
+and confirmation of the host process owner and installed executable. Post-test
+backfill cannot authorize sampling.
+The archive establishes that the selected sources
 build for a device. Device installation and App Store distribution require a
 separate signed artifact.
 

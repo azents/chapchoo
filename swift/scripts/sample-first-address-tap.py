@@ -20,11 +20,27 @@ CASE = (
 ACTION = re.compile(r"^\s*t =\s*\d+\.\d+s (\S.*)$")
 TAP = 'Tap "server-address" TextField'
 SAMPLE_AFTER = 7
+TIMELINE_LIMIT = 1024 * 1024  # Matches the live collector's file cap.
+LOG_STAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}"
+TEST_START = re.compile(rf"Start Test at ({LOG_STAMP})")
+PROCESS_UPDATE = re.compile(
+    rf"^(?P<stamp>{LOG_STAMP}) "
+    r"\S+\s+testmanagerd\[[^\]]+\] "
+    r"\[com\.apple\.dt\.xctest:Default\] <XCTDProcessMonitor: [^>]+> "
+    r"passing update com\.chapchoo\.ios@(?P<bundle>/.*?\.app)"
+    r"(?: processName: Chapchoo)? pid: (?P<pid>[0-9]{1,10}) "
+    r"state: (?P<state>.+?) to "
+)
+INSTALLED_BUNDLE = re.compile(
+    r"/.+/CoreSimulator/Devices/(?P<device>[0-9a-fA-F-]{36})/"
+    r"data/Containers/Bundle/Application/[^/\s]+/Chapchoo\.app"
+)
 
 
 @dataclass
 class FirstAddressTap:
     in_case: bool = False
+    case_start: str | None = None
     started_at: float | None = None
     finished: bool = False
 
@@ -39,6 +55,8 @@ class FirstAddressTap:
                 self.finished = True
             elif action[1] == TAP:
                 self.started_at = now
+            elif (start := TEST_START.fullmatch(action[1])) and self.case_start is None:
+                self.case_start = start[1]
 
     def needs_sample(self, now: float) -> bool:
         return (
@@ -48,49 +66,89 @@ class FirstAddressTap:
         )
 
 
-def app_path_pattern(device: UUID) -> str:
-    return (
-        rf"^/\S*/CoreSimulator/Devices/{device}/data/Containers/Bundle/Application/"
-        r"[^\s/]+/Chapchoo\.app/Chapchoo"
-    )
+@dataclass(frozen=True)
+class ForegroundApp:
+    pid: int
+    executable: str
 
 
-def simulator_app_pid(processes: str, device: UUID, uid: int) -> int | None:
-    executable = re.compile(app_path_pattern(device) + r"(?:\s|$)", re.IGNORECASE)
-    matches = []
-    for row in processes.splitlines():
-        fields = row.split(maxsplit=2)
-        if len(fields) != 3:
+def foreground_app(
+    timeline: str, device: UUID, case_start: str
+) -> ForegroundApp | None:
+    latest: ForegroundApp | None = None
+    latest_stamp = ""
+    for line in timeline.splitlines():
+        if not (event := PROCESS_UPDATE.match(line)):
             continue
-        owner, pid, command = fields
-        if owner == str(uid) and pid.isdecimal() and executable.match(command):
-            matches.append(int(pid))
-    return matches[0] if len(matches) == 1 else None
+        bundle, pid_text, state, stamp = event.group("bundle", "pid", "state", "stamp")
+        if stamp < case_start:
+            continue
+        installed = INSTALLED_BUNDLE.fullmatch(bundle)
+        if installed and installed["device"].lower() != str(device):
+            continue
+        pid = int(pid_text)
+        if not installed and not (pid == 0 and state == "not running"):
+            continue
+        # XCTest can report a build path with pid 0 between app launches.
+        candidate = None
+        if installed and state == "running foreground" and 0 < pid < 2**31:
+            candidate = ForegroundApp(pid, f"{bundle}/Chapchoo")
+        if stamp > latest_stamp:
+            latest_stamp, latest = stamp, candidate
+        elif stamp == latest_stamp and candidate != latest:
+            latest = None
+    return latest
 
 
-def confirmed_app_path(pid: int, device: UUID) -> str | None:
+def live_foreground_app(
+    directory: Path, device: UUID, case_start: str
+) -> ForegroundApp | None:
+    try:
+        with (directory / "simulator-timeline.log").open("rb") as output:
+            data = output.read(TIMELINE_LIMIT)
+    except OSError as exc:
+        print(f"observer=timeline-unavailable:{exc}", file=sys.stderr, flush=True)
+        return None
+    if len(data) == TIMELINE_LIMIT or (data and not data.endswith(b"\n")):
+        print("observer=timeline-capped-or-incomplete", flush=True)
+        return None
+    return foreground_app(data.decode("utf-8", errors="replace"), device, case_start)
+
+
+def process_executable(pid: int) -> str | None:
     pidpath = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidpath
     pidpath.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
     pidpath.restype = ctypes.c_int
     path = ctypes.create_string_buffer(4096)
     if pidpath(pid, path, len(path)) <= 0:
         return None
-    value = os.fsdecode(path.value)
-    return (
-        value if re.fullmatch(app_path_pattern(device), value, re.IGNORECASE) else None
+    return os.fsdecode(path.value)
+
+
+def process_is_owned(pid: int) -> bool:
+    owner = subprocess.check_output(
+        ["/bin/ps", "-p", str(pid), "-o", "uid="], text=True, timeout=2
     )
+    return owner.strip() == str(os.getuid())
 
 
 def sample_app(
-    device: UUID, directory: Path, still_pending: Callable[[], bool]
+    device: UUID,
+    directory: Path,
+    case_start: str,
+    candidate: ForegroundApp,
+    still_pending: Callable[[], bool],
 ) -> None:
+    if live_foreground_app(directory, device, case_start) != candidate:
+        print("sample=skipped-foreground-changed", flush=True)
+        return
     try:
-        processes = subprocess.check_output(
-            ["/bin/ps", "-axww", "-o", "uid=,pid=,command="], text=True, timeout=2
-        )
-        pid = simulator_app_pid(processes, device, os.getuid())
-        if pid is None or confirmed_app_path(pid, device) is None:
+        pid = candidate.pid
+        if not process_is_owned(pid) or process_executable(pid) != candidate.executable:
             print("sample=skipped-no-verified-app", flush=True)
+            return
+        if live_foreground_app(directory, device, case_start) != candidate:
+            print("sample=skipped-foreground-changed", flush=True)
             return
         if not still_pending():
             print("sample=skipped-test-advanced", flush=True)
@@ -113,7 +171,9 @@ def sample_app(
         print(f"sample=failed:{exc}", file=sys.stderr, flush=True)
 
 
-def drain(output: BinaryIO, tap: FirstAddressTap) -> bool:
+def drain(
+    output: BinaryIO, tap: FirstAddressTap, first_tap_seen: Callable[[], None]
+) -> bool:
     # Return true only at the current end of the log. Cap each batch so even
     # a noisy producer cannot prevent the observer from checking for shutdown.
     for _ in range(1024):
@@ -123,11 +183,11 @@ def drain(output: BinaryIO, tap: FirstAddressTap) -> bool:
         line = output.readline()
         if not line.endswith(b"\n"):
             output.seek(offset)
-            return True
+            return not line
         was_pending = tap.started_at is not None
         tap.observe(line.decode("utf-8", errors="replace"), time.monotonic())
         if not was_pending and tap.started_at is not None:
-            print("observer=first-tap-seen", flush=True)
+            first_tap_seen()
     return False
 
 
@@ -140,19 +200,36 @@ def watch(device: UUID, directory: Path) -> None:
 
     signal.signal(signal.SIGTERM, stop)
     tap = FirstAddressTap()
+    candidate: ForegroundApp | None = None
     print("observer=started", flush=True)
     with (directory / "test.log").open("rb") as output:
 
+        def first_tap_seen() -> None:
+            nonlocal candidate
+            print("observer=first-tap-seen", flush=True)
+            if tap.case_start is None:
+                return
+            candidate = live_foreground_app(directory, device, tap.case_start)
+            if candidate is not None:
+                print(f"observer=foreground-at-tap pid={candidate.pid}", flush=True)
+
         def still_pending() -> bool:
             return (
-                drain(output, tap)
+                drain(output, tap, first_tap_seen)
                 and not stopped
                 and tap.needs_sample(time.monotonic())
             )
 
         while not stopped and not tap.finished:
             if still_pending():
-                sample_app(device, directory, still_pending)
+                if tap.case_start is None:
+                    print("sample=skipped-no-test-start-timestamp", flush=True)
+                elif candidate is None:
+                    print("sample=skipped-no-live-foreground-at-tap", flush=True)
+                else:
+                    sample_app(
+                        device, directory, tap.case_start, candidate, still_pending
+                    )
                 return
             # This poll is limited to the detached observer, not an XCTest wait.
             if not stopped and not tap.finished:

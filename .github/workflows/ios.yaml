@@ -51,6 +51,9 @@ jobs:
         run: |
           bash swift/scripts/ios.sh quality
           bash swift/scripts/ios.sh test
+      - name: Verify the first-address tap observer
+        if: ${{ !cancelled() }}
+        run: python3 swift/scripts/test-sample-first-address-tap.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

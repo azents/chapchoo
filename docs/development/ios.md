@@ -61,8 +61,13 @@ distinguishes a backfill with events from an empty read or a failed command.
 Neither method proves that an unrecorded event did not occur.
 Hosted CI also attempts one short macOS stack sample of the app on the test
 simulator if the first ConnectedChat address tap has not advanced after seven
-seconds. The `first-address-tap-*.log` files report the sample or why it was
-not taken. The sample contains stacks, not a memory dump.
+seconds. The observer takes the foreground PID from a live timeline record
+from the current test case that is already present at the tap. It checks
+that the record still matches and verifies the host user and
+exact installed executable before sampling. It does not enumerate host
+processes or use the post-test backfill. The `first-address-tap-*.log` files
+report the sample or why it was not taken. The sample contains stacks, not a
+memory dump.
 This capture does not determine the XCTest outcome. Use `simulator-build.log` or
 `archive.log` for packaging failures. CI retains the diagnostics and screenshot
 with the run. A custom Xcode location can be selected with `DEVELOPER_DIR`;
