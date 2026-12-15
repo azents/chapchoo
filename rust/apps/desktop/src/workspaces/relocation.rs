@@ -148,6 +148,9 @@ pub(super) struct Review {
 }
 impl Owner {
     pub(super) fn review(&self, data: &Path, destination: PathBuf) -> Result<Review> {
+        if self.state.root_stage.is_some() || self.state.staged.is_some() {
+            return Err(blocked());
+        }
         let mut source = BTreeMap::new();
         let parent = destination.parent().ok_or_else(blocked)?;
         directory(parent)?;
@@ -458,5 +461,47 @@ impl Owner {
         }
         self.state.switching = None;
         self.save()
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn interrupted_exchange_recovers_after_parent_is_relocated() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path().canonicalize()?;
+        let data = base.join("state");
+        fs::create_dir(&data)?;
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
+        let parent = base.join("old-mount");
+        let dest = parent.join("target");
+        let stage = parent.join("stage");
+        fs::create_dir(&parent)?;
+        fs::create_dir(&dest)?;
+        fs::write(dest.join("original"), "preserve")?;
+        fs::create_dir(&stage)?;
+        let mut owner = Owner::load(&data)?;
+        owner.state.switching = Some(Switch {
+            destination: dest.clone(),
+            stage: stage.clone(),
+            volume: volume(&parent)?,
+            previous: probe(&dest)?,
+            prepared: probe(&stage)?.ok_or_else(blocked)?,
+        });
+        owner.save()?;
+        drop(owner);
+        let dir = directory(&parent)?;
+        renameat_with(&dir, "target", &dir, "stage", RenameFlags::EXCHANGE)?;
+        let new = base.join("new-mount");
+        fs::rename(parent, &new)?;
+        let mut reopened = Owner::load(&data)?;
+        assert!(reopened.reconcile().is_err());
+        reopened.locate(&data, new.join("target"))?;
+        reopened.reconcile()?;
+        reopened.reconcile()?;
+        assert_eq!(fs::read_to_string(new.join("target/original"))?, "preserve");
+        Ok(())
     }
 }

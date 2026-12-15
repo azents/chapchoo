@@ -532,7 +532,9 @@ async fn finish_execution(
             tracing::warn!("Desktop Connector shutdown timed out");
         }
     }
-    if health.was_suspended() || store.has_local_pending_input(owner, agent, now()?).await? {
+    // Preserve the binding only for an interrupted placement. An explicit
+    // application shutdown must still retire ordinary pending work.
+    if health.was_suspended() || store.workspace_maintenance(owner, agent, now()?).await? {
         return Ok(());
     }
     store

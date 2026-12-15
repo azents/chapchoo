@@ -80,6 +80,7 @@ struct Catalog {
     retained: Vec<relocation::Retained>,
     generation: u64,
     tree: Option<Tree>,
+    root_stage: Option<Tree>,
     names: BTreeMap<String, PathBuf>,
     bindings: Vec<Binding>,
     staged: Option<Staging>,
@@ -155,9 +156,41 @@ impl Owner {
         }
         let path = default_root(data)?;
         let base = directory(path.parent().ok_or_else(blocked)?)?;
-        mkdirat(&base, ".chapchoo", Mode::RWXU)?;
-        base.sync_all()?;
-        self.state.tree = Some(Tree::new(path)?);
+        // Record ownership before publishing a new default. A crash between
+        // rename and catalog commit can then resume only our own directory.
+        if self.state.root_stage.is_none() {
+            if fs::exists(&path)? {
+                return Err(blocked());
+            }
+            let temporary = format!(".chapchoo-prepare-{}", random()?);
+            mkdirat(&base, temporary.as_str(), Mode::RWXU)?;
+            base.sync_all()?;
+            self.state.root_stage = Some(Tree::new(path.with_file_name(temporary))?);
+            self.save()?;
+        }
+        let mut staged = self.state.root_stage.clone().ok_or_else(blocked)?;
+        if staged.path.parent() != path.parent() {
+            return Err(blocked());
+        }
+        match directory(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                staged.verified(Path::new(""))?;
+                renameat_with(
+                    &base,
+                    staged.path.file_name().ok_or_else(blocked)?,
+                    &base,
+                    ".chapchoo",
+                    RenameFlags::NOREPLACE,
+                )?;
+                base.sync_all()?;
+            }
+            Err(error) => return Err(error),
+        }
+        staged.path = path;
+        staged.verified(Path::new(""))?;
+        self.state.root_stage = None;
+        self.state.tree = Some(staged);
         self.state.generation = 1;
         self.save()
     }
