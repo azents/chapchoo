@@ -715,6 +715,7 @@ async fn verify_mac_assignment(
 
     let proof = BearerSecret::generate()?;
     let target = wire::MacComputerProof {
+        protocol_epoch: 2,
         continuity_proof: proof.expose().into(),
         expected_computer_id: None,
     };
@@ -761,7 +762,7 @@ async fn verify_mac_assignment(
     let finish = wire::FinishMacWorkspaceRequest {
         agent_id: first.id.clone(),
         mac: Some(target.clone()),
-        workspace_witness: Some(vec![11; 32]),
+        binding_secret: Some(vec![11; 32]),
     };
     assert_eq!(
         agents
@@ -773,6 +774,7 @@ async fn verify_mac_assignment(
         Code::NotFound,
     );
     let wrong_proof = wire::MacComputerProof {
+        protocol_epoch: 2,
         continuity_proof: BearerSecret::generate()?.expose().into(),
         ..target.clone()
     };
@@ -808,6 +810,58 @@ async fn verify_mac_assignment(
         first.id
     );
 
+    let legacy = wire::MacComputerProof {
+        protocol_epoch: 0,
+        ..target.clone()
+    };
+    assert_eq!(
+        agents
+            .list_mac_assignments(auth(
+                wire::MacAssignmentRequest {
+                    mac: Some(legacy),
+                    ..assignments.clone()
+                },
+                user
+            )?)
+            .await
+            .err()
+            .ok_or("Legacy peer admitted")?
+            .code(),
+        Code::FailedPrecondition
+    );
+    let mut maintenance = wire::MacMaintenanceRequest {
+        mac: Some(target.clone()),
+        move_id: "move-1".into(),
+        action: 1,
+        participants: vec![wire::mac_maintenance_request::Participant {
+            agent_id: first.id.clone(),
+            execution_id: None,
+        }],
+    };
+    for action in [1, 1, 2] {
+        maintenance.action = action;
+        let state = agents
+            .mac_maintenance(auth(maintenance.clone(), user)?)
+            .await?
+            .into_inner();
+        assert!(state.drained && state.released && !state.ended);
+    }
+    maintenance.action = 3;
+    assert!(
+        agents
+            .mac_maintenance(auth(maintenance.clone(), user)?)
+            .await?
+            .into_inner()
+            .ended
+    );
+    maintenance.action = 1;
+    assert!(
+        agents
+            .mac_maintenance(auth(maintenance, user)?)
+            .await?
+            .into_inner()
+            .ended
+    );
     draft.request_id = "mac-second".into();
     draft.handle = "mac-second".into();
     let Some(Outcome::PreparingWorkspace(second)) = agents
@@ -828,7 +882,7 @@ async fn verify_mac_assignment(
             wire::FinishMacWorkspaceRequest {
                 agent_id: second.id.clone(),
                 mac: Some(target.clone()),
-                workspace_witness: Some(vec![12; 32]),
+                binding_secret: Some(vec![12; 32]),
             },
             user,
         )?)
@@ -875,7 +929,7 @@ async fn verify_mac_assignment(
         let reserve = wire::ReserveMacExecutionRequest {
             agent_id: agent_id.clone(),
             mac: Some(target.clone()),
-            workspace_witness: vec![byte; 32],
+            binding_secret: vec![byte; 32],
             request_id: "first-execution".into(),
             expected_execution_id: None,
         };

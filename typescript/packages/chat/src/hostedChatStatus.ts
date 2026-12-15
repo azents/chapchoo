@@ -54,6 +54,7 @@ export function chatStatus({
   foreground,
   read,
   stale,
+  workspaceMaintenance,
   codexLaunchFailure,
   computerCopy,
   activityLabel,
@@ -67,6 +68,7 @@ export function chatStatus({
   foreground: ConversationHeader["foreground"];
   read: "ready" | "loading" | "error";
   stale: boolean;
+  workspaceMaintenance?: boolean;
   codexLaunchFailure?: ConversationHeader["codexLaunchFailure"];
   computerCopy: ComputerCopy;
   activityLabel: (value: ConversationActivity) => string;
@@ -75,6 +77,8 @@ export function chatStatus({
   waitingForInput?: boolean;
   withdrawing?: boolean;
 }): ChatStatusView {
+  if (workspaceMaintenance)
+    return { label: computerCopy.workspaceMaintenance, refreshing: false };
   if (
     computer.kind === "local" &&
     !stale &&

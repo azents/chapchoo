@@ -25,6 +25,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { WorkspaceSettings } from "./Workspace";
 import { PairedDevices } from "./PairedDevices";
 import { listen } from "@tauri-apps/api/event";
 import { DesktopWindowToolbar } from "./DesktopWindowToolbar";
@@ -676,6 +677,7 @@ function AppView({
                 >
                   <AgentCreation
                     key={contextKey}
+                    account={active?.key}
                     onClose={closeCreation}
                     onSaved={saveAgent}
                     operations={agentOperations}
@@ -685,6 +687,7 @@ function AppView({
               ) : selection.kind === "settings" ? (
                 <Stack className={classes.settings}>
                   {!active && <PairedDevices />}
+                  {!active && <WorkspaceSettings />}
                   <ServerConnections
                     connections={client.connections}
                     error={client.connectionsError}

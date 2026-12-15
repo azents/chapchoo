@@ -91,6 +91,8 @@ message AttachmentOriginal {
   bytes volume_identity = 5;
   bytes file_identity = 6;
   bool needs_preview = 7;
+  // Mutually exclusive with the path and filesystem identity fields.
+  chapchoo.conversations.MacOriginalReference mac_reference = 8;
 }
 message SubmitAttachment {
   CallerScope scope = 1;

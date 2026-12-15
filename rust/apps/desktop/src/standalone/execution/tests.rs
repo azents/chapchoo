@@ -192,7 +192,7 @@ async fn two_desktop_connectors_have_separate_routes_and_reopen_the_same_workspa
     let first = agent(&host, "first-fixture").await?;
     let second = agent(&host, "second-fixture").await?;
     assert_eq!(first.computer.id, second.computer.id);
-    let workspace = NativeStorage::open_local_agent(&host.root, &first.id)?.workspace();
+    let workspace = crate::workspaces::local(&host.root, &first.id)?.workspace();
     std::fs::write(workspace.join("draft.txt"), "persist across reopen")?;
     let interrupted = draft(&host, "pending-fixture").await?;
     let LocalAgentSave::Prepare(intent) = host
@@ -432,16 +432,16 @@ requires_openai_auth = true
         };
         host.set_codex_source(source).await?;
         for agent in [&first, &second].into_iter().chain(stop_agent.iter()) {
-            let storage = NativeStorage::open_local_agent(&host.root, &agent.id)?;
+            let storage = crate::workspaces::local(&host.root, &agent.id)?;
             std::fs::write(storage.state().join("config.toml"), &config)?;
         }
         if attachments {
-            let storage = NativeStorage::open_local_agent(&host.root, &first.id)?;
+            let storage = crate::workspaces::local(&host.root, &first.id)?;
             std::fs::write(storage.workspace().join("published.png"), fixture_png())?;
             std::fs::write(storage.workspace().join("published.txt"), b"original text")?;
         }
         if approvals && source == StandaloneCodexSource::Managed {
-            let storage = NativeStorage::open_local_agent(&host.root, &first.id)?;
+            let storage = crate::workspaces::local(&host.root, &first.id)?;
             host.preparer
                 .prepare(&storage, &HarnessSupply::Managed)
                 .await?;
@@ -1000,7 +1000,7 @@ async fn fixture_file_scopes(
     assert_eq!(probe(original(agent, reply, 0)?).await?["state"], "image");
     assert_eq!(probe(original(agent, reply, 1)?).await?["state"], "file");
 
-    let workspace = NativeStorage::open_local_agent(&host.root, agent)?.workspace();
+    let workspace = crate::workspaces::local(&host.root, agent)?.workspace();
     let path = workspace.join("published.txt");
     std::fs::write(&path, b"edited in place")?;
     assert_eq!(probe(original(agent, reply, 1)?).await?["state"], "file");
@@ -1058,12 +1058,9 @@ async fn fixture_reopened_file(host: &Host, agent: &str, conversation: &str) -> 
             },
         )
         .await?;
-    let identity = &host
-        .attachments
-        .as_ref()
-        .ok_or("Missing reopened attachment storage")?
-        .identity;
-    let file = identity.open_original(&host.root, agent, &original)?;
+    let storage = crate::workspaces::local(&host.root, agent)?;
+    let identity = crate::workspaces::attachments(&host.root, &storage)?;
+    let file = identity.open_original(&crate::workspaces::local(&host.root, agent)?, &original)?;
     assert_eq!(file.read_chunk(0, fixture_png().len())?, fixture_png());
     files::chat_preview_file(host, from_value(request.clone())?).await?;
     let stored = host

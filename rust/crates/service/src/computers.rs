@@ -670,6 +670,17 @@ impl ComputersService {
             .await?)
     }
 
+    pub async fn mac_maintenance(
+        &self,
+        actor: &SecretDigest,
+        mac: &MacComputerProof,
+        request: &crate::MacMove,
+    ) -> Result<crate::MacMoveState, ServiceError> {
+        Ok(self
+            .store
+            .mac_maintenance(actor, mac, request, AcceptanceTime::System.now()?)
+            .await?)
+    }
     pub async fn finish_mac_workspace(
         &self,
         actor: &SecretDigest,

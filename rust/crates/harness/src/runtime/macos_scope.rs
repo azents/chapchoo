@@ -16,14 +16,39 @@ use tokio::time::{Instant, timeout};
 const ZOMBIE: u32 = 5;
 const STOPPED: u32 = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Identity {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Identity {
     pid: u32,
     started_seconds: u64,
     started_microseconds: u64,
 }
 
 impl Identity {
+    pub fn current() -> Result<Self, Error> {
+        Self::for_pid(std::process::id())
+    }
+
+    fn for_pid(pid: u32) -> Result<Self, Error> {
+        process(pid)
+            .map(|info| Self::of(&info))
+            .ok_or(Error::RetirementUnknown)
+    }
+
+    /// A missing PID or a different birth time proves this particular process
+    /// is gone. A permissions or inspection failure proves nothing.
+    pub fn exited(self) -> bool {
+        let Ok(pid) = i32::try_from(self.pid) else {
+            return false;
+        };
+        if pid <= 0 {
+            return false;
+        }
+        match pidinfo::<BSDInfo>(pid, 0) {
+            Ok(info) => info.pbi_status == ZOMBIE || Self::of(&info) != self,
+            Err(_) => kill(Pid::from_raw(pid), None) == Err(Errno::ESRCH),
+        }
+    }
+
     fn of(info: &BSDInfo) -> Self {
         Self {
             pid: info.pbi_pid,
@@ -70,7 +95,7 @@ impl MacScope {
         }
     }
 
-    pub(super) async fn track(&mut self, pid: u32) -> Result<(), Error> {
+    pub(super) async fn track(&mut self, pid: u32, storage: &NativeStorage) -> Result<(), Error> {
         self.uncertain = true;
         let deadline = Instant::now() + Duration::from_secs(2);
         let root = loop {
@@ -104,6 +129,11 @@ impl MacScope {
             return Err(Error::Process);
         }
         self.child = Some((root, events));
+        // A crash before this durable write leaves only the stopped trampoline.
+        // The App Server cannot touch its workspace before registration.
+        if let Some(record) = &storage.record_process {
+            record(root)?;
+        }
         signal(root, Signal::SIGCONT)?;
         self.uncertain = false;
         Ok(())
@@ -210,7 +240,11 @@ mod tests {
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()?;
-        scope.track(child.id().ok_or("Missing process")?).await?;
+        scope
+            .track(child.id().ok_or("Missing process")?, &storage)
+            .await?;
+        let process_id = Identity::for_pid(child.id().ok_or("Missing process")?)?;
+        assert!(!process_id.exited());
         let background = timeout(Duration::from_secs(3), async {
             loop {
                 if let Some(info) = std::fs::read_to_string(&marker)
@@ -226,6 +260,7 @@ mod tests {
         .await?;
         scope.retire().await?;
         child.wait().await?;
+        assert!(process_id.exited());
         assert!(background.0.live().is_some());
         scope.retire().await?;
         Ok(())

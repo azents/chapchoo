@@ -202,6 +202,11 @@ pub struct CatalogAdapter(ComputerServices);
 pub struct InventoryAdapter(ComputerServices);
 fn mac_proof(proof: Option<wire::MacComputerProof>) -> Result<MacComputerProof, Status> {
     let proof = proof.ok_or_else(|| Status::invalid_argument("Mac proof is required"))?;
+    if proof.protocol_epoch != 2 {
+        return Err(Status::failed_precondition(
+            "Mac workspace protocol requires reprovisioning",
+        ));
+    }
     let continuity = input::bearer(
         proof.continuity_proof,
         chapchoo_service::DomainReason::InvalidInput,
@@ -593,7 +598,7 @@ impl wire::agents_server::Agents for AgentsAdapter {
         let value = request.into_inner();
         let mac = mac_proof(value.mac)?;
         let witness = value
-            .workspace_witness
+            .binding_secret
             .as_deref()
             .map(|bytes| {
                 <&[u8; 32]>::try_from(bytes)
@@ -645,6 +650,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
             .into_iter()
             .take(limit)
             .map(|row| wire::MacAssignment {
+                name: row.name,
+                handle: row.handle,
+                team_id: row.team_id,
                 agent_id: row.agent_id,
                 computer_id: row.computer_id,
                 workspace_ready: row.workspace_ready,
@@ -655,7 +663,11 @@ impl wire::agents_server::Agents for AgentsAdapter {
             .last()
             .filter(|_| has_more)
             .map(|row| row.agent_id.clone());
-        Ok(Response::new(wire::MacAssignments { items, next_after }))
+        Ok(Response::new(wire::MacAssignments {
+            protocol_epoch: 2,
+            items,
+            next_after,
+        }))
     }
 
     async fn reserve_mac_execution(
@@ -666,7 +678,7 @@ impl wire::agents_server::Agents for AgentsAdapter {
         let actor = input::actor(&request)?;
         let value = request.into_inner();
         let mac = mac_proof(value.mac)?;
-        let witness = <&[u8; 32]>::try_from(value.workspace_witness.as_slice())
+        let witness = <&[u8; 32]>::try_from(value.binding_secret.as_slice())
             .map_err(|_| Status::invalid_argument("Workspace witness is invalid"))?;
         let result = self
             .0
@@ -677,7 +689,7 @@ impl wire::agents_server::Agents for AgentsAdapter {
                     mac: &mac,
                     agent_id: &value.agent_id,
                     expected_execution_id: value.expected_execution_id.as_deref(),
-                    workspace_witness: witness,
+                    binding_secret: witness,
                 },
                 value.request_id,
                 AcceptanceTime::System,
@@ -691,6 +703,49 @@ impl wire::agents_server::Agents for AgentsAdapter {
         }))
     }
 
+    async fn mac_maintenance(
+        &self,
+        request: Request<wire::MacMaintenanceRequest>,
+    ) -> Result<Response<wire::MacMaintenanceResult>, Status> {
+        use chapchoo_service::{MacMove, MacMoveAction};
+        let actor = input::actor(&request)?;
+        let value = request.into_inner();
+        let mac = mac_proof(value.mac)?;
+        let action = match value.action {
+            1 => MacMoveAction::Begin,
+            2 => MacMoveAction::Inspect,
+            3 => MacMoveAction::End,
+            _ => return Err(Status::invalid_argument("Invalid maintenance operation")),
+        };
+        let mut participants = std::collections::BTreeMap::new();
+        for member in value.participants {
+            if participants
+                .insert(member.agent_id, member.execution_id)
+                .is_some()
+            {
+                return Err(Status::invalid_argument("Repeated participant"));
+            }
+        }
+        let state = self
+            .0
+            .service
+            .mac_maintenance(
+                &actor,
+                &mac,
+                &MacMove {
+                    id: value.move_id,
+                    action,
+                    participants,
+                },
+            )
+            .await
+            .map_err(status)?;
+        Ok(Response::new(wire::MacMaintenanceResult {
+            ended: state.ended,
+            drained: state.drained,
+            released: state.released,
+        }))
+    }
     async fn release_mac_execution(
         &self,
         request: Request<wire::ReleaseMacExecutionRequest>,

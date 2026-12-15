@@ -41,6 +41,7 @@ pub enum LocalAgentSave {
 
 #[derive(Debug)]
 pub struct LocalWorkspaceIntent {
+    pub name: String,
     agent: EntityId,
 }
 
@@ -58,6 +59,8 @@ pub enum WorkspacePreparation {
 
 #[derive(diesel::QueryableByName)]
 struct WorkspaceRow {
+    #[diesel(sql_type=Text)]
+    name: String,
     #[diesel(sql_type = IdentitySql)]
     agent_id: EntityId,
     #[diesel(sql_type = Text)]
@@ -297,10 +300,10 @@ impl Store {
                     }
                     receipt.assigned_agent_id
                 } else {
-                    install_workspace_intent(connection, &install, draft, &fingerprint, now).await?
+                    crate::computers::require_available!(connection,crate::store::Dialect::Sqlite,install.computer_id);install_workspace_intent(connection, &install, draft, &fingerprint, now).await?
                 };
                 let workspace = diesel::sql_query(
-                    "SELECT agent_id,state FROM standalone_agent_workspaces WHERE agent_id=?",
+                    "SELECT w.agent_id,w.state,a.name FROM standalone_agent_workspaces w JOIN agents a ON a.id=w.agent_id WHERE w.agent_id=?",
                 )
                 .bind::<IdentitySql, _>(agent)
                 .get_result::<WorkspaceRow>(connection)
@@ -308,7 +311,7 @@ impl Store {
                 .optional()?;
                 match workspace.as_ref().map(|row| row.state.as_str()) {
                     Some("PENDING" | "FAILED") => {
-                        Ok(LocalAgentSave::Prepare(LocalWorkspaceIntent { agent }))
+                        Ok(LocalAgentSave::Prepare(LocalWorkspaceIntent { agent,name:draft.name.clone() }))
                     }
                     Some("READY") => {
                         let sql = format!("{} WHERE a.id=? AND a.owner_user_id=?", agent_query());
@@ -471,7 +474,7 @@ impl Store {
             .transaction::<_, StoreError, _>(async |connection| {
                 let install = owner_installation(connection, owner).await?;
                 Ok(diesel::sql_query(
-                    "SELECT w.agent_id,w.state FROM standalone_agent_workspaces w
+                    "SELECT w.agent_id,w.state,a.name FROM standalone_agent_workspaces w
                  JOIN agents a ON a.id=w.agent_id AND a.owner_user_id=? AND a.computer_id=?
                  WHERE w.state<>'READY' AND (? IS NULL OR a.id>?) ORDER BY a.id LIMIT ?",
                 )
@@ -485,6 +488,7 @@ impl Store {
                 .into_iter()
                 .map(|row| LocalWorkspaceIntent {
                     agent: row.agent_id,
+                    name: row.name,
                 })
                 .collect())
             })

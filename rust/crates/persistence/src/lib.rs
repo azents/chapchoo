@@ -59,8 +59,9 @@ pub use computers::integrations::{
 pub use computers::{
     AgentEnvironment, AgentRemoval, AgentSummary, ComputerInventorySummary, ComputerSummary,
     CreateAgentProfile, CreateCloudAgent, CreateServerAgent, CreationOutcome, LifecycleRequest,
-    MacAssignment, MacComputerProof, ProviderCapabilities, ProviderChoice, ProviderIdentity,
-    ProviderInventorySummary, ResourceCursor, ServerAgentCreation, UpdateAgentProfile,
+    MacAssignment, MacComputerProof, MacMove, MacMoveAction, MacMoveState, ProviderCapabilities,
+    ProviderChoice, ProviderIdentity, ProviderInventorySummary, ResourceCursor,
+    ServerAgentCreation, UpdateAgentProfile,
 };
 pub use connector_keys::{
     ConnectorIdentity, ConnectorSessionDraft, ConnectorSessionResult, ConnectorSource,

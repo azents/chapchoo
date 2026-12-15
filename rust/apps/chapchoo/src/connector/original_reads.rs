@@ -19,6 +19,8 @@ pub(super) struct OriginalSource {
     pub workspace: PathBuf,
     pub identify: Arc<StagedOriginalIdentifier>,
     pub volume: SavedVolume,
+    #[cfg(target_os = "macos")]
+    pub references: Arc<dyn super::MacReferences>,
 }
 
 struct OriginalRead {
@@ -45,7 +47,7 @@ impl OriginalReads {
     ) -> Option<ReadSharedOriginalResult> {
         let source = source?.clone();
         self.expire();
-        let location = request.location?;
+        let location = request.location?.decode_location()?;
         let scope = request.scope?;
         if request.read_id.is_empty() || request.read_id.len() > 128 {
             return None;
@@ -63,6 +65,15 @@ impl OriginalReads {
                 {
                     return (None, None);
                 }
+                #[cfg(target_os = "macos")]
+                let relative = match source.references.lookup(&location.file_identity) {
+                    Ok(p) if location.path.is_empty() => p.to_string_lossy().into_owned(),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        return (Some(missing()), None);
+                    }
+                    _ => return (None, None),
+                };
+                #[cfg(not(target_os = "macos"))]
                 let Some(relative) = PathBuf::from(&location.path)
                     .strip_prefix(&source.workspace)
                     .ok()
@@ -78,7 +89,9 @@ impl OriginalReads {
                     }
                     Err(_) => return (None, None),
                 };
-                let Ok(identity) = (source.identify)(file.descriptor()) else {
+                let Ok(identity) =
+                    (source.identify)(file.descriptor(), std::path::Path::new(&relative))
+                else {
                     return (None, None);
                 };
                 if identity.kind != location.identity_kind

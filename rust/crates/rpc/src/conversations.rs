@@ -444,6 +444,12 @@ impl Conversations for ConversationServices {
         let actor = self.caller(&request)?;
         let value = request.into_inner();
         let now = now()?;
+        let workspace_maintenance = Some(
+            self.conversation
+                .workspace_maintenance(actor.admission(), &value.agent_id, now)
+                .await
+                .map_err(status)?,
+        );
         let saved_authentication_id = self
             .conversation
             .saved_authentication_id(actor.admission(), &value.agent_id, now)
@@ -456,6 +462,7 @@ impl Conversations for ConversationServices {
             .map_err(status)?
         else {
             return Ok(Response::new(wire::OwnerConversation {
+                workspace_maintenance,
                 saved_authentication_id,
                 attachment_upload_available: match self.attachment_uploads() {
                     Some(attachments) => match &actor {
@@ -590,6 +597,7 @@ impl Conversations for ConversationServices {
                 }),
         };
         Ok(Response::new(wire::OwnerConversation {
+            workspace_maintenance,
             conversation: Some(conversation),
             observed_native,
             saved_authentication_id,

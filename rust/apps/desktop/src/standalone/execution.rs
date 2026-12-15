@@ -36,7 +36,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tonic::transport::{Channel, Server};
 
-pub(super) struct Host {
+pub(crate) struct Host {
     pub store: Store,
     pub owner: LocalOwner,
     pub account: String,
@@ -46,7 +46,7 @@ pub(super) struct Host {
     pub input: Arc<ConversationInputService>,
     pub answers: Arc<ConversationAnswerService>,
     pub answer_readers: tokio::sync::Semaphore,
-    pub attachments: Option<LocalChatFiles>,
+    pub(super) attachments: Option<LocalChatFiles>,
     pub stops: Arc<ConversationStopService>,
     pub conversation: Arc<ConversationService>,
     preparer: Arc<MacCodexPreparer>,
@@ -69,6 +69,8 @@ pub(super) struct Host {
 }
 
 struct Execution {
+    workspace: PathBuf,
+    health: chapchoo::connector::LocalAttachmentIdentity,
     id: String,
     stop: CancellationToken,
     task: JoinHandle<Result<Retirement, chapchoo::AppError>>,
@@ -350,6 +352,12 @@ impl Host {
         };
         let mut execution = slot.current.lock().await;
         self.check()?;
+        let root = self.root.clone();
+        let id = agent.to_owned();
+        let storage = tokio::task::spawn_blocking(move || crate::workspaces::local(&root, &id))
+            .await
+            .map_err(|_| DesktopError::Workspace)?
+            .map_err(|_| DesktopError::Workspace)?;
         if execution
             .as_ref()
             .is_some_and(|execution| !execution.task.is_finished())
@@ -364,14 +372,8 @@ impl Host {
         {
             return Ok(());
         }
-        let storage = NativeStorage::open_local_agent(&self.root, agent)
-            .map_err(|_| DesktopError::Workspace)?;
         if let Some(execution) = execution.take() {
             finish_execution(&self.store, &self.owner, agent, execution).await?;
-        } else if let Some(prior) = self.store.local_execution_id(&self.owner, agent).await? {
-            self.store
-                .release_local_execution(&self.owner, agent, &prior, now()?)
-                .await?;
         }
         let source = self.codex_source.subscribe();
         let selected = *source.borrow();
@@ -395,8 +397,13 @@ impl Host {
                 now()?,
             )
             .await?;
+        let storage = crate::workspaces::track_runtime(&self.root, storage, &session.execution_id)
+            .map_err(|_| DesktopError::Workspace)?;
         let native = self.native_mac_owner(storage.clone())?;
         let stop = CancellationToken::new();
+        let attachments = crate::workspaces::attachments(&self.root, &storage)
+            .map_err(|_| DesktopError::Workspace)?;
+        let workspace = storage.workspace();
         let task = tokio::spawn(chapchoo::connector::run_standalone(
             self.control.clone(),
             self.tools.clone(),
@@ -406,18 +413,53 @@ impl Host {
             chapchoo::connector::StandaloneConnector {
                 storage,
                 native,
-                attachments: self
-                    .attachments
-                    .as_ref()
-                    .map(|files| files.identity.clone()),
+                attachments: Some(attachments.clone()),
                 retirement: None,
             },
         ));
         *execution = Some(Execution {
+            workspace,
+            health: attachments,
             id: session.execution_id,
             stop,
             task,
         });
+        Ok(())
+    }
+
+    pub(crate) async fn retire_placement(&self, agent: &str, expected: &str) -> DesktopResult<()> {
+        let slot = self
+            .executions
+            .lock()
+            .await
+            .get(agent)
+            .cloned()
+            .ok_or(DesktopError::Workspace)?;
+        let mut current = slot.current.lock().await;
+        if current.as_ref().is_none_or(|e| e.id != expected) {
+            return Err(DesktopError::Workspace);
+        }
+        let execution = current.take().ok_or(DesktopError::Workspace)?;
+        execution.stop.cancel();
+        execution
+            .task
+            .await
+            .map_err(|_| DesktopError::Workspace)?
+            .map_err(|_| DesktopError::Workspace)?;
+        if !crate::workspaces::allow_retirement(
+            &self.root,
+            &execution.workspace,
+            agent,
+            expected,
+            true,
+        )
+        .map_err(|_| DesktopError::Workspace)?
+        {
+            return Err(DesktopError::Workspace);
+        }
+        self.store
+            .release_local_execution(&self.owner, agent, expected, now()?)
+            .await?;
         Ok(())
     }
 
@@ -490,7 +532,13 @@ async fn finish_execution(
     agent: &str,
     execution: Execution,
 ) -> DesktopResult<()> {
-    let Execution { id, stop, mut task } = execution;
+    let Execution {
+        workspace: _,
+        health,
+        id,
+        stop,
+        mut task,
+    } = execution;
     stop.cancel();
     match tokio::time::timeout(Duration::from_secs(25), &mut task).await {
         Ok(Ok(Ok(_))) => {}
@@ -500,6 +548,11 @@ async fn finish_execution(
             let _ = task.await;
             tracing::warn!("Desktop Connector shutdown timed out");
         }
+    }
+    // Preserve the binding only for an interrupted placement. An explicit
+    // application shutdown must still retire ordinary pending work.
+    if health.was_suspended() || store.workspace_maintenance(owner, agent, now()?).await? {
+        return Ok(());
     }
     store
         .release_local_execution(owner, agent, &id, now()?)
@@ -541,7 +594,15 @@ async fn recover_owned_storage(
             break;
         }
         for agent in &agents {
-            if let Some(execution) = store.local_execution_id(owner, &agent.id).await? {
+            if let Some(execution) = store.local_execution_id(owner, &agent.id).await?
+                && !store
+                    .has_local_pending_input(owner, &agent.id, now()?)
+                    .await?
+                && !store
+                    .workspace_maintenance(owner, &agent.id, now()?)
+                    .await?
+                && crate::workspaces::local(root, &agent.id).is_ok()
+            {
                 let result = store
                     .release_local_execution(owner, &agent.id, &execution, now()?)
                     .await;

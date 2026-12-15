@@ -899,8 +899,9 @@ impl Store {
             .originals
             .iter()
             .map(|original| {
-                if !original.path.starts_with('/')
-                    || !(2..=4096).contains(&original.path.len())
+                if (!original.path.is_empty()
+                    && (!original.path.starts_with('/')
+                        || !(2..=4096).contains(&original.path.len())))
                     || original.path.contains('\0')
                     || !(1..=64).contains(&original.identity_kind.len())
                     || original.identity_kind.contains('\0')
@@ -917,6 +918,11 @@ impl Store {
                 super::records::source_conversation!(connection, dialect, source, conversation);
             let route = connector!(connection, dialect, source);
             current(&row, agent, draft.target)?;
+            let mac=diesel::sql_query(dialect.query("SELECT (kind='LOCAL') AS paused FROM computers WHERE id=?"))
+                .bind::<IdentitySql,_>(route.computer_id).get_result::<crate::computers::Gate>(connection).await?.paused;
+            if !report.originals.iter().all(|f| super::valid_original(mac,f.identity_kind,f.path,f.volume_identity,f.file_identity)) {
+                return Err(StoreError::InvalidInput);
+            }
             let key = pickup_key(
                 (source.session_id, source.control_id, source.connection_id),
                 draft,

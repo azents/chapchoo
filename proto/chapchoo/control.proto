@@ -359,6 +359,8 @@ message OriginalLocation {
   string identity_kind = 2;
   bytes volume_identity = 3;
   bytes file_identity = 4;
+  // Mutually exclusive with the path and filesystem identity fields.
+  chapchoo.conversations.MacOriginalReference mac_reference = 5;
 }
 message ReadSharedOriginalResult {
   bool missing = 1;

@@ -113,8 +113,13 @@ pub(super) async fn report_attachment_pickup(
         .operation
         .ok_or_else(|| Status::invalid_argument("Input operation is required"))?;
     let target = target(&command)?;
-    let originals = report
+    let locations = report
         .originals
+        .into_iter()
+        .map(|file| file.decode_location())
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| Status::invalid_argument("Invalid original reference"))?;
+    let originals = locations
         .iter()
         .map(|original| PickedUpOriginal {
             attachment_id: &original.attachment_id,

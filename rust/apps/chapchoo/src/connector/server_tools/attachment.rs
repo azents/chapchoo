@@ -117,20 +117,18 @@ async fn prepare_files(
         let directory = files.directory.clone();
         let identify = files.identify.clone();
         let charge = permit.clone();
-        let (file, identity) = tokio::task::spawn_blocking(move || {
+        let (file, identity, physical) = tokio::task::spawn_blocking(move || {
             let _charge = charge;
             let file = directory.open_regular(&path)?;
-            let identity = identify(file.descriptor())?;
-            Ok::<_, std::io::Error>((file, identity))
+            let identity = identify(file.descriptor(), std::path::Path::new(&path))?;
+            use std::os::unix::fs::MetadataExt;
+            let meta = std::fs::File::from(file.descriptor().try_clone_to_owned()?).metadata()?;
+            Ok::<_, std::io::Error>((file, identity, (meta.dev(), meta.ino())))
         })
         .await
         .map_err(|_| Error::InvalidPreparation)?
         .map_err(|_| Error::InvalidPreparation)?;
-        if !unique.insert((
-            identity.kind.clone(),
-            identity.volume.clone(),
-            identity.file.clone(),
-        )) {
+        if !unique.insert(physical) {
             return Err(Error::InvalidPreparation);
         }
         fence.while_current(target, || ())?;
@@ -142,15 +140,23 @@ async fn prepare_files(
         let preview = preview
             .map(|result| PreviewDerivative::from_prepared_png(result.into_png()))
             .transpose()?;
-        batch.originals.push(wire::AttachmentOriginal {
-            display_name: name,
-            original_path: full_path,
-            size_bytes: file.size_bytes(),
-            identity_kind: identity.kind,
-            volume_identity: identity.volume,
-            file_identity: identity.file,
-            needs_preview: preview.is_some(),
-        });
+        batch.originals.push(
+            wire::AttachmentOriginal {
+                display_name: name,
+                original_path: if identity.kind == "macos-token-v2" {
+                    String::new()
+                } else {
+                    full_path
+                },
+                size_bytes: file.size_bytes(),
+                identity_kind: identity.kind,
+                volume_identity: identity.volume,
+                file_identity: identity.file,
+                needs_preview: preview.is_some(),
+                mac_reference: None,
+            }
+            .encode_location(),
+        );
         batch.descriptors.push(file);
         batch.previews.push(preview);
     }
@@ -368,7 +374,7 @@ mod tests {
         let storage = NativeStorage::open(&temporary.path().canonicalize()?)?;
         let files = AgentFiles::new(
             &storage,
-            Arc::new(|_| Err(std::io::Error::other("Fixture does not read originals"))),
+            Arc::new(|_, _| Err(std::io::Error::other("Fixture does not read originals"))),
         )?;
         current.open(channel.clone(), first.clone(), &key, true)?;
         assert!(matches!(

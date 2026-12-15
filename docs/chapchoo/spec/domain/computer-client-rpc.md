@@ -38,7 +38,11 @@ Every generated message and outcome oneof has field-free Debug output.
 - The native app can list its assignments across the current account's
   accessible contexts, finish a workspace, reserve an exact execution and
   release it. Each operation requires the signed-in owner and the matching Mac
-  proof. Preparation and execution recovery qualify the exact Agent; replacement
+  proof and the current Mac protocol epoch. Preparation and execution use a
+  stable secret checked against a scoped digest. Mac maintenance compares
+  membership and execution IDs before blocking new work. Owner conversation
+  state reports maintenance to clients. Preparation and execution recovery
+  qualify the exact Agent. Replacement
   and stale release affect only the expected execution. A retired account session
   cannot authorize Connector admission or later component effects.
 - Computers.RequestLifecycle accepts Agent ID, Request ID, expected current

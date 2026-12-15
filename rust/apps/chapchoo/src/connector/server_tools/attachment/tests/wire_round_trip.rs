@@ -173,7 +173,7 @@ async fn card_publication_observes_one_commit_without_replaying_a_lost_result()
         std::fs::write(storage.workspace().join("damaged"), b"\x89PNG\r\n\x1a\n")?;
         let files = AgentFiles::new(
             &storage,
-            Arc::new(|_| {
+            Arc::new(|_, _| {
                 Ok(chapchoo_rpc::StagedOriginalIdentity {
                     kind: "test-only".into(),
                     volume: vec![2],

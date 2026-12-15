@@ -25,6 +25,7 @@ import {
   ChatOriginalChunk,
   ChatOriginalRequest,
   InputCommand,
+  MacOriginalReference,
   SetupCommand,
   StagedInputAttachment,
   StopCommand,
@@ -458,6 +459,8 @@ export interface OriginalLocation {
   identityKind: string;
   volumeIdentity: Buffer;
   fileIdentity: Buffer;
+  /** Mutually exclusive with the path and filesystem identity fields. */
+  macReference: MacOriginalReference | undefined;
 }
 
 export interface ReadSharedOriginalResult {
@@ -4950,7 +4953,13 @@ export const ReadSharedOriginal: MessageFns<ReadSharedOriginal> = {
 };
 
 function createBaseOriginalLocation(): OriginalLocation {
-  return { path: "", identityKind: "", volumeIdentity: Buffer.alloc(0), fileIdentity: Buffer.alloc(0) };
+  return {
+    path: "",
+    identityKind: "",
+    volumeIdentity: Buffer.alloc(0),
+    fileIdentity: Buffer.alloc(0),
+    macReference: undefined,
+  };
 }
 
 export const OriginalLocation: MessageFns<OriginalLocation> = {
@@ -4966,6 +4975,9 @@ export const OriginalLocation: MessageFns<OriginalLocation> = {
     }
     if (message.fileIdentity.length !== 0) {
       writer.uint32(34).bytes(message.fileIdentity);
+    }
+    if (message.macReference !== undefined) {
+      MacOriginalReference.encode(message.macReference, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -5015,6 +5027,14 @@ export const OriginalLocation: MessageFns<OriginalLocation> = {
             message.fileIdentity = Buffer.from(reader.bytes());
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.macReference = MacOriginalReference.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5036,6 +5056,9 @@ export const OriginalLocation: MessageFns<OriginalLocation> = {
     message.identityKind = object.identityKind ?? "";
     message.volumeIdentity = object.volumeIdentity ?? Buffer.alloc(0);
     message.fileIdentity = object.fileIdentity ?? Buffer.alloc(0);
+    message.macReference = (object.macReference !== undefined && object.macReference !== null)
+      ? MacOriginalReference.fromPartial(object.macReference)
+      : undefined;
     return message;
   },
 };

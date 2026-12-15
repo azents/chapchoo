@@ -288,9 +288,36 @@ export interface CreateAgentResult {
 }
 
 /** Continuity proof is available only to the native host. It grants no session on its own. */
+export interface MacMaintenanceRequest {
+  mac: MacComputerProof | undefined;
+  moveId: string;
+  action: MacMaintenanceRequest_Action;
+  participants: MacMaintenanceRequest_Participant[];
+}
+
+export enum MacMaintenanceRequest_Action {
+  ACTION_UNSPECIFIED = 0,
+  ACTION_BEGIN = 1,
+  ACTION_INSPECT = 2,
+  ACTION_END = 3,
+  UNRECOGNIZED = -1,
+}
+
+export interface MacMaintenanceRequest_Participant {
+  agentId: string;
+  executionId?: string | undefined;
+}
+
+export interface MacMaintenanceResult {
+  ended: boolean;
+  drained: boolean;
+  released: boolean;
+}
+
 export interface MacComputerProof {
   continuityProof: string;
   expectedComputerId?: string | undefined;
+  protocolEpoch: number;
 }
 
 export interface FinishMacWorkspaceRequest {
@@ -298,8 +325,8 @@ export interface FinishMacWorkspaceRequest {
   mac:
     | MacComputerProof
     | undefined;
-  /** Absent reports preparation failure. A ready witness is immutable. */
-  workspaceWitness?: Uint8Array | undefined;
+  /** Absent reports preparation failure. */
+  bindingSecret?: Uint8Array | undefined;
 }
 
 export interface MacAssignmentRequest {
@@ -312,9 +339,13 @@ export interface MacAssignment {
   computerId: string;
   workspaceReady: boolean;
   executionId?: string | undefined;
+  name: string;
+  handle: string;
+  teamId: string;
 }
 
 export interface MacAssignments {
+  protocolEpoch: number;
   items: MacAssignment[];
   nextAfter?: string | undefined;
 }
@@ -322,7 +353,7 @@ export interface MacAssignments {
 export interface ReserveMacExecutionRequest {
   agentId: string;
   mac: MacComputerProof | undefined;
-  workspaceWitness: Uint8Array;
+  bindingSecret: Uint8Array;
   requestId: string;
   expectedExecutionId?: string | undefined;
 }
@@ -2772,8 +2803,251 @@ export const CreateAgentResult: MessageFns<CreateAgentResult> = {
   },
 };
 
+function createBaseMacMaintenanceRequest(): MacMaintenanceRequest {
+  return { mac: undefined, moveId: "", action: 0, participants: [] };
+}
+
+export const MacMaintenanceRequest: MessageFns<MacMaintenanceRequest> = {
+  encode(message: MacMaintenanceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.mac !== undefined) {
+      MacComputerProof.encode(message.mac, writer.uint32(10).fork()).join();
+    }
+    if (message.moveId !== "") {
+      writer.uint32(18).string(message.moveId);
+    }
+    if (message.action !== 0) {
+      writer.uint32(24).int32(message.action);
+    }
+    for (const v of message.participants) {
+      MacMaintenanceRequest_Participant.encode(v!, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MacMaintenanceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMacMaintenanceRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.mac = MacComputerProof.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.moveId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.action = reader.int32() as any;
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.participants.push(MacMaintenanceRequest_Participant.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MacMaintenanceRequest>, I>>(base?: I): MacMaintenanceRequest {
+    return MacMaintenanceRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MacMaintenanceRequest>, I>>(object: I): MacMaintenanceRequest {
+    const message = createBaseMacMaintenanceRequest();
+    message.mac = (object.mac !== undefined && object.mac !== null)
+      ? MacComputerProof.fromPartial(object.mac)
+      : undefined;
+    message.moveId = object.moveId ?? "";
+    message.action = object.action ?? 0;
+    message.participants = object.participants?.map((e) => MacMaintenanceRequest_Participant.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseMacMaintenanceRequest_Participant(): MacMaintenanceRequest_Participant {
+  return { agentId: "", executionId: undefined };
+}
+
+export const MacMaintenanceRequest_Participant: MessageFns<MacMaintenanceRequest_Participant> = {
+  encode(message: MacMaintenanceRequest_Participant, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.executionId !== undefined) {
+      writer.uint32(18).string(message.executionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MacMaintenanceRequest_Participant {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMacMaintenanceRequest_Participant();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MacMaintenanceRequest_Participant>, I>>(
+    base?: I,
+  ): MacMaintenanceRequest_Participant {
+    return MacMaintenanceRequest_Participant.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MacMaintenanceRequest_Participant>, I>>(
+    object: I,
+  ): MacMaintenanceRequest_Participant {
+    const message = createBaseMacMaintenanceRequest_Participant();
+    message.agentId = object.agentId ?? "";
+    message.executionId = object.executionId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseMacMaintenanceResult(): MacMaintenanceResult {
+  return { ended: false, drained: false, released: false };
+}
+
+export const MacMaintenanceResult: MessageFns<MacMaintenanceResult> = {
+  encode(message: MacMaintenanceResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ended !== false) {
+      writer.uint32(8).bool(message.ended);
+    }
+    if (message.drained !== false) {
+      writer.uint32(16).bool(message.drained);
+    }
+    if (message.released !== false) {
+      writer.uint32(24).bool(message.released);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MacMaintenanceResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMacMaintenanceResult();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.ended = reader.bool();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.drained = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.released = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MacMaintenanceResult>, I>>(base?: I): MacMaintenanceResult {
+    return MacMaintenanceResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MacMaintenanceResult>, I>>(object: I): MacMaintenanceResult {
+    const message = createBaseMacMaintenanceResult();
+    message.ended = object.ended ?? false;
+    message.drained = object.drained ?? false;
+    message.released = object.released ?? false;
+    return message;
+  },
+};
+
 function createBaseMacComputerProof(): MacComputerProof {
-  return { continuityProof: "", expectedComputerId: undefined };
+  return { continuityProof: "", expectedComputerId: undefined, protocolEpoch: 0 };
 }
 
 export const MacComputerProof: MessageFns<MacComputerProof> = {
@@ -2783,6 +3057,9 @@ export const MacComputerProof: MessageFns<MacComputerProof> = {
     }
     if (message.expectedComputerId !== undefined) {
       writer.uint32(18).string(message.expectedComputerId);
+    }
+    if (message.protocolEpoch !== 0) {
+      writer.uint32(24).uint32(message.protocolEpoch);
     }
     return writer;
   },
@@ -2816,6 +3093,14 @@ export const MacComputerProof: MessageFns<MacComputerProof> = {
             message.expectedComputerId = reader.string();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.protocolEpoch = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2835,12 +3120,13 @@ export const MacComputerProof: MessageFns<MacComputerProof> = {
     const message = createBaseMacComputerProof();
     message.continuityProof = object.continuityProof ?? "";
     message.expectedComputerId = object.expectedComputerId ?? undefined;
+    message.protocolEpoch = object.protocolEpoch ?? 0;
     return message;
   },
 };
 
 function createBaseFinishMacWorkspaceRequest(): FinishMacWorkspaceRequest {
-  return { agentId: "", mac: undefined, workspaceWitness: undefined };
+  return { agentId: "", mac: undefined, bindingSecret: undefined };
 }
 
 export const FinishMacWorkspaceRequest: MessageFns<FinishMacWorkspaceRequest> = {
@@ -2851,8 +3137,8 @@ export const FinishMacWorkspaceRequest: MessageFns<FinishMacWorkspaceRequest> = 
     if (message.mac !== undefined) {
       MacComputerProof.encode(message.mac, writer.uint32(18).fork()).join();
     }
-    if (message.workspaceWitness !== undefined) {
-      writer.uint32(26).bytes(message.workspaceWitness);
+    if (message.bindingSecret !== undefined) {
+      writer.uint32(34).bytes(message.bindingSecret);
     }
     return writer;
   },
@@ -2886,12 +3172,12 @@ export const FinishMacWorkspaceRequest: MessageFns<FinishMacWorkspaceRequest> = 
             message.mac = MacComputerProof.decode(reader, reader.uint32());
             continue;
           }
-          case 3: {
-            if (tag !== 26) {
+          case 4: {
+            if (tag !== 34) {
               break;
             }
 
-            message.workspaceWitness = reader.bytes();
+            message.bindingSecret = reader.bytes();
             continue;
           }
         }
@@ -2915,7 +3201,7 @@ export const FinishMacWorkspaceRequest: MessageFns<FinishMacWorkspaceRequest> = 
     message.mac = (object.mac !== undefined && object.mac !== null)
       ? MacComputerProof.fromPartial(object.mac)
       : undefined;
-    message.workspaceWitness = object.workspaceWitness ?? undefined;
+    message.bindingSecret = object.bindingSecret ?? undefined;
     return message;
   },
 };
@@ -2990,7 +3276,15 @@ export const MacAssignmentRequest: MessageFns<MacAssignmentRequest> = {
 };
 
 function createBaseMacAssignment(): MacAssignment {
-  return { agentId: "", computerId: "", workspaceReady: false, executionId: undefined };
+  return {
+    agentId: "",
+    computerId: "",
+    workspaceReady: false,
+    executionId: undefined,
+    name: "",
+    handle: "",
+    teamId: "",
+  };
 }
 
 export const MacAssignment: MessageFns<MacAssignment> = {
@@ -3006,6 +3300,15 @@ export const MacAssignment: MessageFns<MacAssignment> = {
     }
     if (message.executionId !== undefined) {
       writer.uint32(34).string(message.executionId);
+    }
+    if (message.name !== "") {
+      writer.uint32(42).string(message.name);
+    }
+    if (message.handle !== "") {
+      writer.uint32(50).string(message.handle);
+    }
+    if (message.teamId !== "") {
+      writer.uint32(58).string(message.teamId);
     }
     return writer;
   },
@@ -3055,6 +3358,30 @@ export const MacAssignment: MessageFns<MacAssignment> = {
             message.executionId = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.handle = reader.string();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.teamId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3076,16 +3403,22 @@ export const MacAssignment: MessageFns<MacAssignment> = {
     message.computerId = object.computerId ?? "";
     message.workspaceReady = object.workspaceReady ?? false;
     message.executionId = object.executionId ?? undefined;
+    message.name = object.name ?? "";
+    message.handle = object.handle ?? "";
+    message.teamId = object.teamId ?? "";
     return message;
   },
 };
 
 function createBaseMacAssignments(): MacAssignments {
-  return { items: [], nextAfter: undefined };
+  return { protocolEpoch: 0, items: [], nextAfter: undefined };
 }
 
 export const MacAssignments: MessageFns<MacAssignments> = {
   encode(message: MacAssignments, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.protocolEpoch !== 0) {
+      writer.uint32(24).uint32(message.protocolEpoch);
+    }
     for (const v of message.items) {
       MacAssignment.encode(v!, writer.uint32(10).fork()).join();
     }
@@ -3108,6 +3441,14 @@ export const MacAssignments: MessageFns<MacAssignments> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.protocolEpoch = reader.uint32();
+            continue;
+          }
           case 1: {
             if (tag !== 10) {
               break;
@@ -3141,6 +3482,7 @@ export const MacAssignments: MessageFns<MacAssignments> = {
   },
   fromPartial<I extends Exact<DeepPartial<MacAssignments>, I>>(object: I): MacAssignments {
     const message = createBaseMacAssignments();
+    message.protocolEpoch = object.protocolEpoch ?? 0;
     message.items = object.items?.map((e) => MacAssignment.fromPartial(e)) || [];
     message.nextAfter = object.nextAfter ?? undefined;
     return message;
@@ -3151,7 +3493,7 @@ function createBaseReserveMacExecutionRequest(): ReserveMacExecutionRequest {
   return {
     agentId: "",
     mac: undefined,
-    workspaceWitness: new Uint8Array(0),
+    bindingSecret: new Uint8Array(0),
     requestId: "",
     expectedExecutionId: undefined,
   };
@@ -3165,8 +3507,8 @@ export const ReserveMacExecutionRequest: MessageFns<ReserveMacExecutionRequest> 
     if (message.mac !== undefined) {
       MacComputerProof.encode(message.mac, writer.uint32(18).fork()).join();
     }
-    if (message.workspaceWitness.length !== 0) {
-      writer.uint32(26).bytes(message.workspaceWitness);
+    if (message.bindingSecret.length !== 0) {
+      writer.uint32(50).bytes(message.bindingSecret);
     }
     if (message.requestId !== "") {
       writer.uint32(34).string(message.requestId);
@@ -3206,12 +3548,12 @@ export const ReserveMacExecutionRequest: MessageFns<ReserveMacExecutionRequest> 
             message.mac = MacComputerProof.decode(reader, reader.uint32());
             continue;
           }
-          case 3: {
-            if (tag !== 26) {
+          case 6: {
+            if (tag !== 50) {
               break;
             }
 
-            message.workspaceWitness = reader.bytes();
+            message.bindingSecret = reader.bytes();
             continue;
           }
           case 4: {
@@ -3251,7 +3593,7 @@ export const ReserveMacExecutionRequest: MessageFns<ReserveMacExecutionRequest> 
     message.mac = (object.mac !== undefined && object.mac !== null)
       ? MacComputerProof.fromPartial(object.mac)
       : undefined;
-    message.workspaceWitness = object.workspaceWitness ?? new Uint8Array(0);
+    message.bindingSecret = object.bindingSecret ?? new Uint8Array(0);
     message.requestId = object.requestId ?? "";
     message.expectedExecutionId = object.expectedExecutionId ?? undefined;
     return message;

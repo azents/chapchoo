@@ -123,6 +123,7 @@ impl Store {
             if owner.desired_state != "RUNNING" {
                 return Ok(None);
             }
+            crate::computers::require_available!(connection, dialect, owner.computer_id);
             let current = conversation!(connection, dialect, conversation);
             let (Some(snapshot), Some(native)) = (
                 current.source_snapshot.as_deref(),

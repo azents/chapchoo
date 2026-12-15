@@ -112,7 +112,7 @@ impl fmt::Debug for StagedOriginalIdentity {
 }
 
 pub type StagedOriginalIdentifier =
-    dyn Fn(BorrowedFd<'_>) -> io::Result<StagedOriginalIdentity> + Send + Sync;
+    dyn Fn(BorrowedFd<'_>, &std::path::Path) -> io::Result<StagedOriginalIdentity> + Send + Sync;
 
 impl fmt::Debug for StagedNativePrompt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -276,7 +276,7 @@ impl StagedInput {
             let mut originals = Vec::with_capacity(self.members.len());
             for member in &self.members {
                 window.check()?;
-                let identity = identify(member.opened.as_fd())?;
+                let identity = identify(member.opened.as_fd(), &member.path)?;
                 if identity.kind.is_empty()
                     || identity.kind.len() > 64
                     || identity.kind.contains('\0')
@@ -285,13 +285,21 @@ impl StagedInput {
                 {
                     return Err(StagingError::Integrity);
                 }
-                originals.push(chapchoo_protocol::conversations::PickedUpOriginal {
-                    attachment_id: member.attachment_id.clone(),
-                    path: member.path.to_str().ok_or(StagingError::Manifest)?.into(),
-                    identity_kind: identity.kind,
-                    volume_identity: identity.volume,
-                    file_identity: identity.file,
-                });
+                originals.push(
+                    chapchoo_protocol::conversations::PickedUpOriginal {
+                        attachment_id: member.attachment_id.clone(),
+                        path: if identity.kind == "macos-token-v2" {
+                            String::new()
+                        } else {
+                            member.path.to_str().ok_or(StagingError::Manifest)?.into()
+                        },
+                        identity_kind: identity.kind,
+                        volume_identity: identity.volume,
+                        file_identity: identity.file,
+                        mac_reference: None,
+                    }
+                    .encode_location(),
+                );
             }
             Ok::<_, StagingError>((self, originals))
         })
@@ -962,7 +970,7 @@ mod tests {
                 members: vec![staged],
             }
             .prepare_delivery(
-                Arc::new(move |_: BorrowedFd<'_>| {
+                Arc::new(move |_: BorrowedFd<'_>, _| {
                     Ok(StagedOriginalIdentity {
                         kind: "test-only".into(),
                         volume: if qualified { vec![1] } else { vec![] },

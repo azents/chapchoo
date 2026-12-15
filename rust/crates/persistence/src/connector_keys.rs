@@ -52,7 +52,7 @@ pub struct MacExecutionRequest<'a> {
     pub mac: &'a MacComputerProof,
     pub agent_id: &'a str,
     pub expected_execution_id: Option<&'a str>,
-    pub workspace_witness: &'a [u8; 32],
+    pub binding_secret: &'a [u8; 32],
 }
 
 pub struct ConnectorSessionDraft {
@@ -1027,16 +1027,18 @@ impl Store {
             .bind::<Binary,_>(actor.as_bytes().as_slice())
             .bind::<BigInt,_>(time)
             .get_result::<IdRow>(connection).await.optional()?.ok_or(StoreError::Unauthenticated)?.id;
+            let installation = diesel::sql_query(crate::installation_identity::SELECT_FINGERPRINT).get_result::<crate::installation_identity::FingerprintRow>(connection).await?.value().map_err(|_|StoreError::Integrity)?;
+            let digest=crate::computers::assignment_digest(&installation,&owner.to_dto(EntityKind::User),computer,&agent.to_dto(EntityKind::Agent),request.binding_secret);
             let current = diesel::sql_query(dialect.query(
                 "SELECT w.computer_id,l.execution_id FROM mac_agent_workspaces w
                  JOIN mac_computer_bindings m ON m.computer_id=w.computer_id
                  LEFT JOIN local_agent_executions l ON l.agent_id=w.agent_id
-                 WHERE w.agent_id=? AND w.computer_id=? AND w.state='READY' AND w.witness=?
+                 WHERE w.agent_id=? AND w.computer_id=? AND w.state='READY' AND w.binding_digest=?
                  AND m.owner_user_id=? AND m.proof_digest=?",
             ))
             .bind::<IdentitySql, _>(agent)
             .bind::<IdentitySql, _>(computer)
-            .bind::<Binary, _>(request.workspace_witness.as_slice())
+            .bind::<Binary, _>(digest.as_slice())
             .bind::<IdentitySql, _>(owner)
             .bind::<Binary, _>(request.mac.continuity.as_bytes().as_slice())
             .get_result::<LocalExecution>(connection)
@@ -1069,6 +1071,7 @@ impl Store {
                     time
                 );
             }
+            crate::computers::require_available!(connection,dialect,computer);
             if current.execution_id != expected {
                 return Err(StoreError::Conflict);
             }
@@ -1220,7 +1223,7 @@ impl Store {
                  JOIN agent_authentication_selections selection ON selection.agent_id=a.id
                  JOIN external_authentications auth ON auth.id=selection.authentication_id AND auth.owner_user_id=a.owner_user_id
                  LEFT JOIN local_agent_executions l ON l.agent_id=a.id
-                 WHERE a.id=? AND a.owner_user_id=? AND a.computer_kind='LOCAL'",
+                 WHERE a.id=? AND a.owner_user_id=? AND a.computer_kind='LOCAL' AND NOT EXISTS(SELECT 1 FROM mac_workspace_moves m WHERE m.computer_id=a.computer_id AND NOT m.ended)",
             )
             .bind::<IdentitySql, _>(agent)
             .bind::<IdentitySql, _>(owner_id)

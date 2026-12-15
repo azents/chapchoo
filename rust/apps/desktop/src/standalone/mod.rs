@@ -1,6 +1,6 @@
 pub(crate) mod chat;
 mod commands;
-mod execution;
+pub(crate) mod execution;
 mod installation;
 mod invoke;
 mod remote;
@@ -93,7 +93,7 @@ fn now() -> DesktopResult<i64> {
     Ok(AcceptanceTime::System.now()?)
 }
 
-struct DesktopState {
+pub(crate) struct DesktopState {
     path: PathBuf,
     installation: tokio::sync::OnceCell<Installation>,
     host: Mutex<Option<Arc<Host>>>,
@@ -101,7 +101,7 @@ struct DesktopState {
 }
 
 impl DesktopState {
-    async fn host(&self) -> DesktopResult<Arc<Host>> {
+    pub(crate) async fn host(&self) -> DesktopResult<Arc<Host>> {
         let mut host = self.host.lock().await;
         if self.closing.is_cancelled() {
             return Err(DesktopError::Unavailable);
@@ -164,6 +164,7 @@ pub(super) fn run() -> tauri::Result<()> {
             ));
             app.manage(crate::client::files::Transfers::default());
             app.manage(crate::client::mac_host::MacHost::default());
+            app.manage(crate::workspaces::Controls::default());
             app.manage(DesktopState {
                 path,
                 installation: tokio::sync::OnceCell::new(),
@@ -186,6 +187,13 @@ pub(super) fn run() -> tauri::Result<()> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            crate::workspaces::workspace_list,
+            crate::workspaces::workspace_preview,
+            crate::workspaces::workspace_reveal,
+            crate::workspaces::workspace_review,
+            crate::workspaces::workspace_confirm,
+            crate::workspaces::workspace_recover,
+            crate::workspaces::workspace_locate,
             crate::toolbar::desktop_toolbar,
             remote::desktop_remote,
             crate::client::connections::desktop_validate_connection,
@@ -306,8 +314,9 @@ async fn prepare_workspace(
     intent: &chapchoo_persistence::LocalWorkspaceIntent,
 ) -> DesktopResult<()> {
     let agent = intent.agent_id();
+    let name = intent.name.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        chapchoo_harness::NativeStorage::open_local_agent(&root, &agent)
+        crate::workspaces::resolve(&root, &root, &agent, Some(&name), None)
     })
     .await;
     let ready = matches!(outcome, Ok(Ok(_)));

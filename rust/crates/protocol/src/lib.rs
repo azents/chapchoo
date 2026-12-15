@@ -162,6 +162,7 @@ pub mod conversations {
         InputReport,
         AttachmentPickupReport,
         PickedUpOriginal,
+        MacOriginalReference,
         InputReportAcknowledgement,
         AnswerCommand,
         AnswerChunkRequest,
@@ -357,6 +358,10 @@ pub mod computers {
         CreateAgentResult,
         MacComputerProof,
         FinishMacWorkspaceRequest,
+        MacMaintenanceRequest,
+        MacMaintenanceResult,
+        mac_maintenance_request::Participant,
+        mac_maintenance_request::Action,
         MacAssignmentRequest,
         MacAssignment,
         MacAssignments,
@@ -590,9 +595,78 @@ pub mod control {
     );
 }
 
+// All three transports share the same exclusive location contract. An empty
+// path is the internal representation of a token-backed Mac reference.
+macro_rules! original_location {
+    ($message:ty,$path:ident) => {
+        impl $message {
+            pub fn encode_location(mut self) -> Self {
+                if self.identity_kind == "macos-token-v2" {
+                    self.$path.clear();
+                    self.identity_kind.clear();
+                    self.mac_reference = Some(conversations::MacOriginalReference {
+                        binding: std::mem::take(&mut self.volume_identity),
+                        token: std::mem::take(&mut self.file_identity),
+                    });
+                }
+                self
+            }
+            pub fn decode_location(mut self) -> Option<Self> {
+                if let Some(reference) = self.mac_reference.take() {
+                    if !self.$path.is_empty()
+                        || !self.identity_kind.is_empty()
+                        || !self.volume_identity.is_empty()
+                        || !self.file_identity.is_empty()
+                        || reference.binding.len() != 16
+                        || reference.token.len() != 16
+                    {
+                        return None;
+                    }
+                    self.identity_kind = "macos-token-v2".into();
+                    self.volume_identity = reference.binding;
+                    self.file_identity = reference.token;
+                } else if self.identity_kind == "macos-token-v2" || !self.$path.starts_with('/') {
+                    return None;
+                }
+                Some(self)
+            }
+        }
+    };
+}
+original_location!(conversations::PickedUpOriginal, path);
+original_location!(server_tools::AttachmentOriginal, original_path);
+original_location!(control::OriginalLocation, path);
+
 #[cfg(test)]
 mod tests {
     use super::accounts::*;
+    #[test]
+    fn mac_originals_have_no_file_path_and_reject_mixed_locations() {
+        let original = super::control::OriginalLocation {
+            identity_kind: "macos-token-v2".into(),
+            volume_identity: vec![1; 16],
+            file_identity: vec![2; 16],
+            ..Default::default()
+        };
+        assert!(original.clone().decode_location().is_none());
+        let wire = original.clone().encode_location();
+        assert!(
+            wire.path.is_empty()
+                && wire.file_identity.is_empty()
+                && wire.volume_identity.is_empty()
+                && wire.identity_kind.is_empty()
+        );
+        assert_eq!(wire.clone().decode_location(), Some(original));
+        let mut mixed = wire.clone();
+        mixed.path = "/private".into();
+        assert!(mixed.decode_location().is_none());
+        let mut malformed = wire;
+        if let Some(location) = &mut malformed.mac_reference {
+            location.token.pop();
+        }
+        assert!(malformed.decode_location().is_none());
+    }
+
     #[test]
     fn execution_credential_wire_debug_omits_bytes_and_nested_metadata() {
         use super::conversations as c;

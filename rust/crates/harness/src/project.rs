@@ -30,11 +30,16 @@ impl NativeStorage {
             return Err(Error::NotAdmitted);
         }
         let root = directory(self.saved_handle.as_ref(), ".chapchoo-native")?;
-        let workspace = directory(&root, "workspace")?;
+        let workspace = File::from(
+            self.attachment_workspace()?
+                .descriptor()
+                .try_clone_to_owned()
+                .map_err(|_| Error::Storage)?,
+        );
         let source = directory(&root, PrivateClass::ProjectSource.name())?;
         let check = || {
             same_directory(self.saved_handle.as_ref(), ".chapchoo-native", &root)?;
-            same_directory(&root, "workspace", &workspace)?;
+            self.attachment_workspace()?;
             same_directory(&root, PrivateClass::ProjectSource.name(), &source)
         };
         check()?;
@@ -55,9 +60,14 @@ impl NativeStorage {
     /// Read exact current project document bytes; absence is distinct from error.
     pub fn project_instructions(&self) -> Result<Option<String>, Error> {
         let root = directory(self.saved_handle.as_ref(), ".chapchoo-native")?;
-        let workspace = directory(&root, "workspace")?;
+        let workspace = File::from(
+            self.attachment_workspace()?
+                .descriptor()
+                .try_clone_to_owned()
+                .map_err(|_| Error::Storage)?,
+        );
         same_directory(self.saved_handle.as_ref(), ".chapchoo-native", &root)?;
-        same_directory(&root, "workspace", &workspace)?;
+        self.attachment_workspace()?;
         read_regular(&workspace, INSTRUCTIONS, MAX_PROJECT_INSTRUCTION_BYTES)?
             .map(|bytes| String::from_utf8(bytes).map_err(|_| Error::Storage))
             .transpose()

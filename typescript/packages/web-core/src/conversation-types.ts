@@ -186,6 +186,7 @@ export interface ConversationHeader {
   appliedSupply?: HarnessSupplyChoice;
   preparation?: NativePreparation;
   startup?: InputPreparation;
+  workspaceMaintenance?: boolean;
   codexLaunchFailure?: "spawnFailed" | "executableMissing";
   savedAuthenticationId?: string;
   appliedAuthenticationId?: string;

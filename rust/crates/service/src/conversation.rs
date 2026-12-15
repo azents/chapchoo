@@ -352,6 +352,17 @@ impl ConversationService {
             .conversation_input_preparation(actor, draft, now)
             .await?)
     }
+    pub async fn workspace_maintenance<'a>(
+        &self,
+        actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,
+        agent_id: &str,
+        now: i64,
+    ) -> Result<bool, ServiceError> {
+        Ok(self
+            .store
+            .workspace_maintenance(actor, agent_id, now)
+            .await?)
+    }
     pub async fn owner_conversation<'a>(
         &self,
         actor: impl Into<chapchoo_persistence::OwnerAdmission<'a>>,

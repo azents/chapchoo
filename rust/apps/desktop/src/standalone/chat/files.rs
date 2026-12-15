@@ -2,7 +2,7 @@
 mod paired;
 use super::{DesktopError, DesktopResult, Host, MessageScope};
 use crate::standalone::execution::request_id;
-use chapchoo::connector::LocalAttachmentIdentity;
+
 use chapchoo_persistence::{
     ChatOriginalScope, ChatPreviewScope, ChatUploadScope, FinalizedPendingUpload, Store,
 };
@@ -29,7 +29,6 @@ pub(in crate::standalone) const PREVIEW_BYTES: NonZeroU64 = NonZeroU64::new(640 
 pub(in crate::standalone) const DEADLINE: Duration = Duration::from_secs(120);
 
 pub(in crate::standalone) struct LocalChatFiles {
-    pub identity: LocalAttachmentIdentity,
     storage: FilesystemChatUploads,
     uploads: Mutex<HashMap<String, Arc<Mutex<Upload>>>>,
     readers: Arc<Semaphore>,
@@ -37,10 +36,8 @@ pub(in crate::standalone) struct LocalChatFiles {
 
 impl LocalChatFiles {
     pub fn open(store: Store, root: &Path) -> io::Result<Self> {
-        let identity = LocalAttachmentIdentity::packaged(root)?;
         let storage = FilesystemChatUploads::open(store, root, CAPACITY, OBJECT_BYTES, DEADLINE)?;
         Ok(Self {
-            identity,
             storage,
             uploads: Mutex::new(HashMap::new()),
             readers: Arc::new(Semaphore::new(CAPACITY.get())),
@@ -304,7 +301,7 @@ pub(in crate::standalone) async fn chat_probe_original(
     let Some(original) = authorized_original(host, &scope).await? else {
         return Ok(OriginalStatus::Missing);
     };
-    let identity = files.identity.clone();
+
     let root = host.root.clone();
     let agent = scope.conversation.agent_id;
     let permit = files
@@ -314,7 +311,7 @@ pub(in crate::standalone) async fn chat_probe_original(
         .map_err(|_| DesktopError::Unavailable)?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        match identity.open_original(&root, &agent, &original) {
+        match read_original(&root, &agent, &original) {
             Ok(file) => match file.raster_format() {
                 Ok(Some(_)) if file.size_bytes() <= MAX_ORIGINAL_IMAGE_BYTES => {
                     OriginalStatus::Image {
@@ -420,13 +417,11 @@ async fn original_reader(
         .clone()
         .try_acquire_owned()
         .map_err(|_| DesktopError::Unavailable)?;
-    let identity = files.identity.clone();
+
     let root = host.root.clone();
     let agent = scope.conversation.agent_id;
     tokio::task::spawn_blocking(move || {
-        let file = identity
-            .open_original(&root, &agent, &original)
-            .map_err(original_error)?;
+        let file = read_original(&root, &agent, &original).map_err(original_error)?;
         Ok((file, permit))
     })
     .await
@@ -502,4 +497,13 @@ fn save_panel(name: &str) -> DesktopResult<Option<PathBuf>> {
     let url = panel.URL().ok_or(DesktopError::Unavailable)?;
     let path = url.path().ok_or(DesktopError::Unavailable)?;
     Ok(Some(PathBuf::from(path.to_string())))
+}
+
+fn read_original(
+    root: &Path,
+    agent: &str,
+    original: &chapchoo_service::OwnedChatOriginal,
+) -> io::Result<chapchoo_harness::OpenAttachmentFile> {
+    let storage = crate::workspaces::local(root, agent)?;
+    crate::workspaces::attachments(root, &storage)?.open_original(&storage, original)
 }

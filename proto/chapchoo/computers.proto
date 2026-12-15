@@ -11,6 +11,7 @@ service Agents {
   rpc FinishMacWorkspace(FinishMacWorkspaceRequest) returns (Agent);
   rpc ListMacAssignments(MacAssignmentRequest) returns (MacAssignments);
   rpc ReserveMacExecution(ReserveMacExecutionRequest) returns (MacExecutionSession);
+  rpc MacMaintenance(MacMaintenanceRequest) returns (MacMaintenanceResult);
   rpc ReleaseMacExecution(ReleaseMacExecutionRequest) returns (google.protobuf.Empty);
   rpc List(AgentListRequest) returns (AgentList);
   rpc Get(AgentRequest) returns (Agent);
@@ -140,15 +141,38 @@ message CreateAgentResult {
   oneof outcome { Agent agent = 1; RemovedCreation removed = 2; Agent preparing_workspace = 3; }
 }
 // Continuity proof is available only to the native host. It grants no session on its own.
+message MacMaintenanceRequest {
+  MacComputerProof mac = 1;
+  string move_id = 2;
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    ACTION_BEGIN = 1;
+    ACTION_INSPECT = 2;
+    ACTION_END = 3;
+  }
+  Action action = 3;
+  repeated Participant participants = 4;
+  message Participant {
+    string agent_id = 1;
+    optional string execution_id = 2;
+  }
+}
+message MacMaintenanceResult {
+  bool ended = 1;
+  bool drained = 2;
+  bool released = 3;
+}
 message MacComputerProof {
   string continuity_proof = 1;
   optional string expected_computer_id = 2;
+  uint32 protocol_epoch = 3;
 }
 message FinishMacWorkspaceRequest {
   string agent_id = 1;
   MacComputerProof mac = 2;
-  // Absent reports preparation failure. A ready witness is immutable.
-  optional bytes workspace_witness = 3;
+  reserved 3;
+  // Absent reports preparation failure.
+  optional bytes binding_secret = 4;
 }
 message MacAssignmentRequest {
   MacComputerProof mac = 1;
@@ -159,15 +183,20 @@ message MacAssignment {
   string computer_id = 2;
   bool workspace_ready = 3;
   optional string execution_id = 4;
+  string name = 5;
+  string handle = 6;
+  string team_id = 7;
 }
 message MacAssignments {
+  uint32 protocol_epoch = 3;
   repeated MacAssignment items = 1;
   optional string next_after = 2;
 }
 message ReserveMacExecutionRequest {
   string agent_id = 1;
   MacComputerProof mac = 2;
-  bytes workspace_witness = 3;
+  reserved 3;
+  bytes binding_secret = 6;
   string request_id = 4;
   optional string expected_execution_id = 5;
 }

@@ -24,7 +24,7 @@ import {
   type ServiceError,
   type UntypedServiceImplementation,
 } from "@grpc/grpc-js";
-import { CaptureSource, NativeTarget } from "./conversations.js";
+import { CaptureSource, MacOriginalReference, NativeTarget } from "./conversations.js";
 import { Empty } from "./google/protobuf/empty.js";
 
 export const protobufPackage = "chapchoo.server_tools";
@@ -149,6 +149,8 @@ export interface AttachmentOriginal {
   volumeIdentity: Buffer;
   fileIdentity: Buffer;
   needsPreview: boolean;
+  /** Mutually exclusive with the path and filesystem identity fields. */
+  macReference: MacOriginalReference | undefined;
 }
 
 export interface SubmitAttachment {
@@ -1149,6 +1151,7 @@ function createBaseAttachmentOriginal(): AttachmentOriginal {
     volumeIdentity: Buffer.alloc(0),
     fileIdentity: Buffer.alloc(0),
     needsPreview: false,
+    macReference: undefined,
   };
 }
 
@@ -1177,6 +1180,9 @@ export const AttachmentOriginal: MessageFns<AttachmentOriginal> = {
     }
     if (message.needsPreview !== false) {
       writer.uint32(56).bool(message.needsPreview);
+    }
+    if (message.macReference !== undefined) {
+      MacOriginalReference.encode(message.macReference, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -1250,6 +1256,14 @@ export const AttachmentOriginal: MessageFns<AttachmentOriginal> = {
             message.needsPreview = reader.bool();
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.macReference = MacOriginalReference.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1274,6 +1288,9 @@ export const AttachmentOriginal: MessageFns<AttachmentOriginal> = {
     message.volumeIdentity = object.volumeIdentity ?? Buffer.alloc(0);
     message.fileIdentity = object.fileIdentity ?? Buffer.alloc(0);
     message.needsPreview = object.needsPreview ?? false;
+    message.macReference = (object.macReference !== undefined && object.macReference !== null)
+      ? MacOriginalReference.fromPartial(object.macReference)
+      : undefined;
     return message;
   },
 };

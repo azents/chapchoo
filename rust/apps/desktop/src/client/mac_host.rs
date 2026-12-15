@@ -1,7 +1,6 @@
 //! App-owned execution for Agents assigned by a connected installation.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -55,6 +54,7 @@ struct AccountHost {
     origin: String,
     stop: CancellationToken,
     changed: Notify,
+    maintenance: std::sync::atomic::AtomicBool,
     mutation: Mutex<()>,
 }
 
@@ -117,6 +117,7 @@ impl MacHost {
             origin,
             stop: self.closing.child_token(),
             changed: Notify::new(),
+            maintenance: Default::default(),
             mutation: Mutex::new(()),
         });
         let task = tokio::spawn(host.clone().run(app.clone()));
@@ -234,10 +235,15 @@ impl AccountHost {
         if self.stop.is_cancelled() {
             return Ok(());
         }
+        if self.maintenance.load(std::sync::atomic::Ordering::Acquire) {
+            stop_executions(std::mem::take(active).into_values()).await;
+            return Ok(());
+        }
         let Some(mut identity) = mac_identity(&state, &self.account, false).await? else {
             return Ok(());
         };
         let (client, credential) = state.channel_for(&self.account, &self.origin).await?;
+        identity.server = Some(fingerprint(client.clone()).await?);
         let mut agents = AgentsClient::new(client);
         let assignments = assignments(&mut agents, &credential, &identity, &self.stop).await?;
         let current: BTreeMap<_, _> = assignments
@@ -280,9 +286,16 @@ impl AccountHost {
             let ready = if item.workspace_ready {
                 Ok(())
             } else {
-                report_workspace(&mut agents, &credential, &identity, &item.agent_id, true)
-                    .await
-                    .map(|_| ())
+                report_workspace(
+                    &mut agents,
+                    &credential,
+                    &identity,
+                    &item.agent_id,
+                    &item.name,
+                    true,
+                )
+                .await
+                .map(|_| ())
             };
             let execution = match ready {
                 Ok(()) => {
@@ -320,28 +333,54 @@ impl AccountHost {
         control: Channel,
     ) -> Result<Execution, Error> {
         let agent = assignment.agent_id.clone();
-        let (storage, attachments, witness) = workspace(&identity.directory, &agent, false).await?;
-        let native = crate::standalone::mac_native_owner(app, storage.clone())
-            .await
-            .map_err(|_| Error::MacUnavailable)?;
-        let result = grpc(
-            agents.reserve_mac_execution(authorized(
-                credential,
-                wire::ReserveMacExecutionRequest {
-                    agent_id: agent.clone(),
-                    mac: Some(mac_proof(identity)),
-                    workspace_witness: witness.to_vec(),
-                    request_id: BearerSecret::generate()
-                        .map_err(|_| Error::Storage)?
-                        .expose()
-                        .to_owned(),
-                    expected_execution_id: assignment.execution_id.clone(),
-                },
-            )?),
-        )
+        let (storage, attachments, witness) = workspace(identity, &agent, None).await?;
+        let data = identity
+            .directory
+            .parent()
+            .and_then(std::path::Path::parent)
+            .ok_or(Error::Storage)?
+            .to_owned();
+        let session = credential.binding.generation;
+        let current = assignment.execution_id.clone();
+        let catalog = data.clone();
+        let root = data.clone();
+        let (request_id, expected_execution_id) = tokio::task::spawn_blocking(move || {
+            crate::workspaces::reservation(&root, witness, session, current, None)
+        })
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(|_| Error::WorkspaceUnavailable)?;
+        let result = grpc(agents.reserve_mac_execution(authorized(
+            credential,
+            wire::ReserveMacExecutionRequest {
+                agent_id: agent.clone(),
+                mac: Some(mac_proof(identity)),
+                binding_secret: witness.to_vec(),
+                request_id: request_id.clone(),
+                expected_execution_id,
+            },
+        )?))
         .await?
         .into_inner();
         let id = result.execution_id;
+        let accepted = id.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::workspaces::reservation(
+                &data,
+                witness,
+                session,
+                None,
+                Some((request_id, accepted)),
+            )
+        })
+        .await
+        .map_err(|_| Error::Storage)?
+        .map_err(|_| Error::WorkspaceUnavailable)?;
+        let storage = crate::workspaces::track_runtime(&catalog, storage, &id)
+            .map_err(|_| Error::WorkspaceUnavailable)?;
+        let native = crate::standalone::mac_native_owner(app, storage.clone())
+            .await
+            .map_err(|_| Error::MacUnavailable)?;
         let result_execution_id = id.clone();
         let key = BearerSecret::parse(result.initial_key).map_err(|_| Error::UnexpectedResponse)?;
         let stop = self.stop.child_token();
@@ -357,6 +396,8 @@ impl AccountHost {
             .await
             .insert(ownership.clone());
         let task = tokio::spawn(async move {
+            let held = storage.clone();
+            let health = attachments.clone();
             let request = wire::ReleaseMacExecutionRequest {
                 agent_id: agent,
                 mac: Some(mac),
@@ -377,16 +418,7 @@ impl AccountHost {
                     retirement: Some(retirement),
                 },
             );
-            let withdrawal = request.clone();
-            let withdrawing = async {
-                cancellation.cancelled().await;
-                release(&app, &account, &origin, withdrawal).await;
-            };
-            tokio::pin!(run, withdrawing);
-            let result = tokio::select! {
-                result = &mut run => result,
-                () = &mut withdrawing => run.await,
-            };
+            let result = run.await;
             let app_server_exited = proof.try_recv().is_ok();
             if app_server_exited {
                 app.state::<MacHost>()
@@ -397,6 +429,25 @@ impl AccountHost {
             }
             if result.is_err() {
                 tracing::warn!("A Mac Agent Connector completed with an error");
+            }
+            if health.was_suspended() || held.attachment_workspace().is_err() {
+                return;
+            }
+            let workspace = held.workspace();
+            let id = request.execution_id.clone();
+            let agent = request.agent_id.clone();
+            if !matches!(
+                tokio::task::spawn_blocking(move || crate::workspaces::allow_retirement(
+                    &catalog,
+                    &workspace,
+                    &agent,
+                    &id,
+                    app_server_exited
+                ))
+                .await,
+                Ok(Ok(true))
+            ) {
+                return;
             }
             release(
                 &app,
@@ -480,6 +531,7 @@ async fn mac_identity(
 
 fn mac_proof(identity: &MacIdentity) -> wire::MacComputerProof {
     wire::MacComputerProof {
+        protocol_epoch: 2,
         continuity_proof: identity.proof.expose().to_owned(),
         expected_computer_id: identity.computer_id.clone(),
     }
@@ -510,6 +562,9 @@ async fn assignments(
         )?))
         .await?
         .into_inner();
+        if page.protocol_epoch != 2 {
+            return Err(Error::MacUnavailable);
+        }
         items.extend(page.items);
         let Some(next) = page.next_after else {
             return Ok(items);
@@ -521,25 +576,43 @@ async fn assignments(
     }
 }
 
+async fn fingerprint(client: Channel) -> Result<[u8; 16], Error> {
+    use chapchoo_protocol::accounts::client_installation_client::ClientInstallationClient;
+    grpc(ClientInstallationClient::new(client).get_fingerprint(()))
+        .await?
+        .into_inner()
+        .fingerprint
+        .try_into()
+        .map_err(|_| Error::UnexpectedResponse)
+}
 async fn workspace(
-    directory: &std::path::Path,
+    identity: &MacIdentity,
     agent: &str,
-    prepare: bool,
+    name: Option<&str>,
 ) -> Result<(NativeStorage, LocalAttachmentIdentity, [u8; 32]), Error> {
-    let (directory, agent): (PathBuf, String) = (directory.to_owned(), agent.to_owned());
+    let scope = crate::workspaces::Hosted {
+        server: identity.server.ok_or(Error::UnexpectedResponse)?,
+        account: identity.key.account_id.clone(),
+        address: identity.key.installation_address.clone(),
+        computer: identity
+            .computer_id
+            .clone()
+            .ok_or(Error::UnexpectedResponse)?,
+    };
+    let directory = identity.directory.clone();
+    let agent = agent.to_owned();
+    let name = name.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
-        let attachments = LocalAttachmentIdentity::packaged(&directory)
+        let data = directory
+            .parent()
+            .and_then(std::path::Path::parent)
+            .ok_or(Error::Storage)?;
+        let (storage, key) =
+            crate::workspaces::resolve(data, &directory, &agent, name.as_deref(), Some(scope))
+                .map_err(|_| Error::WorkspaceUnavailable)?;
+        let attachments = crate::workspaces::attachments(data, &storage)
             .map_err(|_| Error::WorkspaceUnavailable)?;
-        let storage = if prepare {
-            NativeStorage::open_local_agent(&directory, &agent)
-        } else {
-            NativeStorage::reopen_local_agent(&directory, &agent)
-        }
-        .map_err(|_| Error::WorkspaceUnavailable)?;
-        let witness = attachments
-            .workspace_witness(&storage)
-            .map_err(|_| Error::WorkspaceUnavailable)?;
-        Ok((storage, attachments, witness))
+        Ok((storage, attachments, key))
     })
     .await
     .map_err(|_| Error::WorkspaceUnavailable)?
@@ -550,16 +623,17 @@ async fn report_workspace(
     credential: &Credential,
     identity: &MacIdentity,
     agent: &str,
+    name: &str,
     pending: bool,
 ) -> Result<wire::Agent, Error> {
-    let workspace = workspace(&identity.directory, agent, pending).await;
+    let workspace = workspace(identity, agent, pending.then_some(name)).await;
     if !pending && let Err(error) = workspace {
         return Err(error);
     }
     let requested = wire::FinishMacWorkspaceRequest {
         agent_id: agent.to_owned(),
         mac: Some(mac_proof(identity)),
-        workspace_witness: workspace
+        binding_secret: workspace
             .as_ref()
             .ok()
             .map(|(_, _, witness)| witness.to_vec()),
@@ -621,7 +695,9 @@ pub(crate) async fn desktop_create_mac_agent(
     let mut identity = mac_identity(&state, &host.account, true)
         .await?
         .ok_or(Error::Keychain)?;
+    identity.server = Some(fingerprint(channel.clone()).await?);
     let mut agents = AgentsClient::new(channel);
+    assignments(&mut agents, &credential, &identity, &host.stop).await?;
     let result = grpc(agents.create(authorized(
         &credential,
         wire::CreateAgentRequest {
@@ -646,11 +722,157 @@ pub(crate) async fn desktop_create_mac_agent(
         None => return Err(Error::UnexpectedResponse),
     };
     identity.publish_binding(&agent.computer.as_ref().ok_or(Error::UnexpectedResponse)?.id)?;
-    let saved = report_workspace(&mut agents, &credential, &identity, &agent.id, pending).await?;
+    let saved = report_workspace(
+        &mut agents,
+        &credential,
+        &identity,
+        &agent.id,
+        &agent.name,
+        pending,
+    )
+    .await?;
     host.changed.notify_one();
     Ok(saved.encode_to_vec())
 }
 
+use crate::workspaces::Hosted;
+use chapchoo_persistence::{MacMove, MacMoveAction, MacMoveState};
+
+async fn participant(
+    app: &AppHandle,
+    scope: &Hosted,
+) -> Result<
+    (
+        Arc<AccountHost>,
+        AgentsClient<Channel>,
+        Credential,
+        MacIdentity,
+    ),
+    Error,
+> {
+    let key = AccountKey {
+        installation_address: scope.address.clone(),
+        account_id: scope.account.clone(),
+    };
+    let entry = app
+        .state::<MacHost>()
+        .accounts
+        .lock()
+        .await
+        .hosts
+        .get(&key)
+        .ok_or(Error::MacUnavailable)?
+        .host
+        .clone();
+    let state = app.state::<ClientState>();
+    let mut identity = mac_identity(&state, &key, false)
+        .await?
+        .ok_or(Error::MacUnavailable)?;
+    let (channel, credential) = state.channel_for(&key, &entry.origin).await?;
+    if identity.computer_id.as_ref() != Some(&scope.computer)
+        || fingerprint(channel.clone()).await? != scope.server
+    {
+        return Err(Error::Conflict);
+    }
+    identity.server = Some(scope.server);
+    Ok((entry, AgentsClient::new(channel), credential, identity))
+}
+
+pub(crate) async fn workspace_members(
+    app: &AppHandle,
+    scope: &Hosted,
+) -> Result<BTreeMap<String, Option<String>>, Error> {
+    let (entry, mut client, credential, identity) = participant(app, scope).await?;
+    let _lock = entry.mutation.lock().await;
+    let rows = assignments(&mut client, &credential, &identity, &entry.stop).await?;
+    Ok(rows
+        .into_iter()
+        .map(|a| (a.agent_id, a.execution_id))
+        .collect())
+}
+
+pub(crate) async fn maintenance(
+    app: &AppHandle,
+    scope: &Hosted,
+    request: &MacMove,
+) -> Result<MacMoveState, Error> {
+    let (entry, mut client, credential, identity) = participant(app, scope).await?;
+    let _lock = entry.mutation.lock().await;
+    let result = grpc(
+        client.mac_maintenance(authorized(
+            &credential,
+            wire::MacMaintenanceRequest {
+                mac: Some(mac_proof(&identity)),
+                move_id: request.id.clone(),
+                action: match request.action {
+                    MacMoveAction::Begin => 1,
+                    MacMoveAction::Inspect => 2,
+                    MacMoveAction::End => 3,
+                },
+                participants: request
+                    .participants
+                    .iter()
+                    .map(
+                        |(agent, execution)| wire::mac_maintenance_request::Participant {
+                            agent_id: agent.clone(),
+                            execution_id: execution.clone(),
+                        },
+                    )
+                    .collect(),
+            },
+        )?),
+    )
+    .await?
+    .into_inner();
+    if result.ended {
+        entry
+            .maintenance
+            .store(false, std::sync::atomic::Ordering::Release);
+        entry.changed.notify_one();
+    }
+    let owned = app
+        .state::<MacHost>()
+        .execution_owners
+        .lock()
+        .await
+        .iter()
+        .any(|(key, _)| key == &entry.account);
+    Ok(MacMoveState {
+        ended: result.ended,
+        drained: result.drained,
+        released: result.released && !owned,
+    })
+}
+
+pub(crate) async fn replay_exit(
+    app: &AppHandle,
+    scope: &Hosted,
+    agent: &str,
+    execution: &str,
+) -> Result<(), Error> {
+    let (entry, mut client, credential, identity) = participant(app, scope).await?;
+    let _lock = entry.mutation.lock().await;
+    grpc(client.release_mac_execution(authorized(
+        &credential,
+        wire::ReleaseMacExecutionRequest {
+            agent_id: agent.into(),
+            mac: Some(mac_proof(&identity)),
+            execution_id: execution.into(),
+            app_server_exited: true,
+        },
+    )?))
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn retire(app: &AppHandle, scope: &Hosted) -> Result<(), Error> {
+    let (entry, _, _, _) = participant(app, scope).await?;
+    entry
+        .maintenance
+        .store(true, std::sync::atomic::Ordering::Release);
+    entry.changed.notify_one();
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -690,6 +912,7 @@ mod tests {
             origin: key.installation_address.clone(),
             stop: manager.closing.child_token(),
             changed: Notify::new(),
+            maintenance: Default::default(),
             mutation: Mutex::new(()),
         });
         let (draining, started) = tokio::sync::oneshot::channel();

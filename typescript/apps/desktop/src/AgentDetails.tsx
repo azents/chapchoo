@@ -8,6 +8,7 @@ import {
   AgentProfileHeader,
   ProfilePreview,
 } from "@chapchoo/chat/components/ProfilePreview";
+import { WorkspaceLocation } from "./Workspace";
 import { computerDetailCopy } from "@chapchoo/chat/computerDetailCopy";
 import { profileStyle } from "@chapchoo/chat/profilePalette";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
@@ -221,6 +222,11 @@ export function AgentDetails({
             <Text>This Mac</Text>
           </Group>
         )}
+        <WorkspaceLocation
+          name={agent.name}
+          agent={agent.id}
+          account={scope?.account}
+        />
         {remote.failure && !confirmation && (
           <Alert color="red" role="alert">
             {remote.failure}

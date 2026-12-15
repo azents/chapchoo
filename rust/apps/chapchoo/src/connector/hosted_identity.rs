@@ -118,7 +118,7 @@ impl SavedVolume {
     /// The helper checks that the original's descriptor belongs to this mount.
     #[cfg(target_os = "linux")]
     pub(super) fn identifier(self, saved: OwnedFd) -> Arc<StagedOriginalIdentifier> {
-        Arc::new(move |file: BorrowedFd<'_>| {
+        Arc::new(move |file: BorrowedFd<'_>, _| {
             let reply = Command::new(HELPER)
                 .env_clear()
                 .stdin(Stdio::from(file.try_clone_to_owned()?))

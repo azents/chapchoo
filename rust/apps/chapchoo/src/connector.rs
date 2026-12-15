@@ -7,7 +7,7 @@ mod hosted_identity;
 #[cfg(target_os = "macos")]
 mod mac_identity;
 #[cfg(target_os = "macos")]
-pub use mac_identity::LocalAttachmentIdentity;
+pub use mac_identity::{LocalAttachmentIdentity, MacReferences};
 mod models;
 mod operations;
 mod original_reads;
@@ -174,16 +174,45 @@ pub async fn run_standalone(
         .as_ref()
         .and_then(|identity| identity.connector_source(&runtime.storage).ok())
         .map(std::sync::Arc::new);
-    run_owned(
+    let (retirement, mut proof) = tokio::sync::oneshot::channel();
+    let storage = runtime.storage.clone();
+    let cancel = stop.child_token();
+    let running = run_owned(
         ConnectorChannels { control, tools },
         session_id,
         initial_key,
-        stop,
+        cancel.clone(),
         runtime.storage,
         runtime.native,
-        (original_source, None, runtime.retirement),
-    )
-    .await
+        (original_source, None, Some(retirement)),
+    );
+    tokio::pin!(running);
+    let outcome = loop {
+        tokio::select! {
+            result = &mut running => break result,
+            () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {
+                let held=storage.clone();
+                let valid=tokio::task::spawn_blocking(move || held.attachment_workspace().is_ok()).await;
+                if !matches!(valid,Ok(true)) {
+                    cancel.cancel();
+                    if let Some(identity)=&runtime.attachments { identity.suspend(false).await; }
+                    break running.await;
+                }
+            }
+        }
+    };
+    // Cleanup of the transport may fail independently of native process exit.
+    if let Ok(retired) = proof.try_recv() {
+        if let Some(identity) = &runtime.attachments
+            && identity.was_suspended()
+        {
+            identity.suspend(true).await;
+        }
+        if let Some(observer) = runtime.retirement {
+            let _ = observer.send(retired);
+        }
+    }
+    outcome
 }
 
 #[cfg(target_os = "macos")]

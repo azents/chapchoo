@@ -23,6 +23,8 @@ pub use preparation::{
     AppliedSupply, Freshness, NativeComponentVersions, NativePreparationObservation, Preparer,
 };
 pub use project::MAX_PROJECT_INSTRUCTION_BYTES;
+#[cfg(target_os = "macos")]
+pub use runtime::macos_scope::Identity as MacProcess;
 pub use runtime::{
     CaptureReplay, ContinuationRoute, ContinuationRouteLease, InteractiveRequest,
     InteractiveResponse, NativeAnswerObservation, NativeAnswerOperation, NativeCaptureReader,

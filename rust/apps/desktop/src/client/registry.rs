@@ -129,6 +129,8 @@ impl Keychain for MacKeychain {
 const MAC_KEYCHAIN_SERVICE: &str = "com.chapchoo.desktop.mac-host";
 
 pub(super) struct MacIdentity {
+    pub(super) key: AccountKey,
+    pub(super) server: Option<[u8; 16]>,
     pub(super) directory: PathBuf,
     pub(super) proof: BearerSecret,
     pub(super) computer_id: Option<String>,
@@ -285,6 +287,8 @@ impl Repository {
             Err(_) => return Err(Error::Storage),
         };
         Ok(Some(MacIdentity {
+            key: key.clone(),
+            server: None,
             directory: fs::canonicalize(directory).map_err(|_| Error::Storage)?,
             proof,
             computer_id,
