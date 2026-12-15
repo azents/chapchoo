@@ -347,6 +347,28 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
     )?;
     assert_ne!(first.id, second.id);
     assert_ne!(first.execution_id, second.execution_id);
+    assert!(
+        store
+            .reserve_workspace_execution(
+                &install.owner,
+                first_agent,
+                &start,
+                now,
+                Some(&second.execution_id)
+            )
+            .await
+            .is_err()
+    );
+    let resumed = store
+        .reserve_workspace_execution(
+            &install.owner,
+            first_agent,
+            &start,
+            now,
+            Some(&first.execution_id),
+        )
+        .await?;
+    assert_eq!(resumed.id, first.id);
     let mut database = SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
     database.batch_execute(
         "UPDATE local_agent_executions
@@ -646,6 +668,18 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
          SELECT i.id,b.execution_id,c.source_snapshot,c.native_session_id,'POSSIBLE' FROM conversation_inputs i
          JOIN conversations c ON c.id=i.conversation_id JOIN local_agent_executions b ON b.agent_id=c.agent_id;",
     )?;
+    assert!(matches!(
+        store
+            .reserve_workspace_execution(
+                &install.owner,
+                second_agent,
+                &other_start,
+                now,
+                Some(&second.execution_id)
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     let save = ConversationModelSave {
         target,
         request_id: "fixture-local-model-save".into(),
@@ -660,6 +694,16 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
         Err(StoreError::InvalidTransition)
     ));
     database.batch_execute("UPDATE conversation_input_delivery SET delivery_state='FAILED'")?;
+    let recovered = store
+        .reserve_workspace_execution(
+            &install.owner,
+            second_agent,
+            &other_start,
+            now,
+            Some(&second.execution_id),
+        )
+        .await?;
+    assert_eq!(recovered.execution_id, second.execution_id);
     let saved = store
         .save_conversation_model(&install.owner, second_agent, &save, now)
         .await?;

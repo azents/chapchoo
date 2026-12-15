@@ -199,6 +199,8 @@ message ReserveMacExecutionRequest {
   bytes binding_secret = 6;
   string request_id = 4;
   optional string expected_execution_id = 5;
+  // A suspended workspace may only reattach this already accepted execution.
+  optional string recovery_execution_id = 7;
 }
 message MacExecutionSession {
   string session_id = 1;

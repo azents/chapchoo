@@ -689,6 +689,7 @@ impl wire::agents_server::Agents for AgentsAdapter {
                     mac: &mac,
                     agent_id: &value.agent_id,
                     expected_execution_id: value.expected_execution_id.as_deref(),
+                    recovery_execution_id: value.recovery_execution_id.as_deref(),
                     binding_secret: witness,
                 },
                 value.request_id,

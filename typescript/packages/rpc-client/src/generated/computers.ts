@@ -367,7 +367,11 @@ export interface ReserveMacExecutionRequest {
   mac: MacComputerProof | undefined;
   bindingSecret: Buffer;
   requestId: string;
-  expectedExecutionId?: string | undefined;
+  expectedExecutionId?:
+    | string
+    | undefined;
+  /** A suspended workspace may only reattach this already accepted execution. */
+  recoveryExecutionId?: string | undefined;
 }
 
 export interface MacExecutionSession {
@@ -3502,7 +3506,14 @@ export const MacAssignments: MessageFns<MacAssignments> = {
 };
 
 function createBaseReserveMacExecutionRequest(): ReserveMacExecutionRequest {
-  return { agentId: "", mac: undefined, bindingSecret: Buffer.alloc(0), requestId: "", expectedExecutionId: undefined };
+  return {
+    agentId: "",
+    mac: undefined,
+    bindingSecret: Buffer.alloc(0),
+    requestId: "",
+    expectedExecutionId: undefined,
+    recoveryExecutionId: undefined,
+  };
 }
 
 export const ReserveMacExecutionRequest: MessageFns<ReserveMacExecutionRequest> = {
@@ -3521,6 +3532,9 @@ export const ReserveMacExecutionRequest: MessageFns<ReserveMacExecutionRequest> 
     }
     if (message.expectedExecutionId !== undefined) {
       writer.uint32(42).string(message.expectedExecutionId);
+    }
+    if (message.recoveryExecutionId !== undefined) {
+      writer.uint32(58).string(message.recoveryExecutionId);
     }
     return writer;
   },
@@ -3578,6 +3592,14 @@ export const ReserveMacExecutionRequest: MessageFns<ReserveMacExecutionRequest> 
             message.expectedExecutionId = reader.string();
             continue;
           }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.recoveryExecutionId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3602,6 +3624,7 @@ export const ReserveMacExecutionRequest: MessageFns<ReserveMacExecutionRequest> 
     message.bindingSecret = object.bindingSecret ?? Buffer.alloc(0);
     message.requestId = object.requestId ?? "";
     message.expectedExecutionId = object.expectedExecutionId ?? undefined;
+    message.recoveryExecutionId = object.recoveryExecutionId ?? undefined;
     return message;
   },
 };

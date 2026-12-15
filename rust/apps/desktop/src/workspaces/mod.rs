@@ -467,12 +467,30 @@ impl RuntimeOwner {
     }
 }
 
+impl Binding {
+    // Recovery may inspect the original storage, but it cannot grant file
+    // access or clear suspension before the exact session is reauthorized.
+    fn recovery(&self) -> Result<Option<&str>> {
+        let Some(suspension) = self.suspension else {
+            return Ok(None);
+        };
+        let prior = self.runtime.as_ref().ok_or_else(blocked)?;
+        if !self.ready
+            || (suspension == Suspension::WaitingForExit && !prior.exited(&prior.execution))
+        {
+            return Err(blocked());
+        }
+        Ok(Some(&prior.execution))
+    }
+}
+
 // Bind the execution before the connector can dispatch. Each native start
 // publishes its exact process while the harness still has it stopped.
 pub(crate) fn track_runtime(
     data: &Path,
     storage: NativeStorage,
     execution: &str,
+    recovery: Option<&str>,
 ) -> Result<NativeStorage> {
     let mut owner = Owner::load(data)?;
     let tree = owner.tree()?;
@@ -484,6 +502,9 @@ pub(crate) fn track_runtime(
         .ok_or_else(blocked)?;
     let binding = &owner.state.bindings[index];
     tree.verified(&binding.relative)?;
+    if binding.recovery()? != recovery || recovery.is_some_and(|id| id != execution) {
+        return Err(blocked());
+    }
     if owner
         .state
         .pending
@@ -500,6 +521,7 @@ pub(crate) fn track_runtime(
     let reference = binding.reference;
     let desktop = chapchoo_harness::MacProcess::current().map_err(|_| blocked())?;
     let execution = execution.to_owned();
+    owner.state.bindings[index].suspension = None;
     owner.state.bindings[index].runtime = Some(RuntimeOwner {
         execution: execution.clone(),
         desktop,
@@ -536,6 +558,38 @@ pub(crate) fn resolve(
     name: Option<&str>,
     scope: Option<Hosted>,
 ) -> Result<(NativeStorage, [u8; 32])> {
+    let placement = open_placement(
+        data,
+        private_data,
+        agent,
+        Open::Ordinary(name.map(str::to_owned)),
+        scope,
+    )?;
+    Ok((placement.storage, placement.witness))
+}
+
+pub(crate) struct Placement {
+    pub storage: NativeStorage,
+    pub witness: [u8; 32],
+    pub recovery: Option<String>,
+}
+
+pub(crate) enum Open {
+    Ordinary(Option<String>),
+    Execution,
+}
+
+pub(crate) fn open_placement(
+    data: &Path,
+    private_data: &Path,
+    agent: &str,
+    access: Open,
+    scope: Option<Hosted>,
+) -> Result<Placement> {
+    let name = match &access {
+        Open::Ordinary(name) => name.as_deref(),
+        Open::Execution => None,
+    };
     let mut owner = Owner::load(data)?;
     if owner
         .state
@@ -552,9 +606,10 @@ pub(crate) fn resolve(
     }
     let index = owner.bind(agent, name, scope)?;
     let b = owner.state.bindings[index].clone();
-    if b.suspension == Some(Suspension::WaitingForExit) {
+    if b.suspension.is_some() && matches!(access, Open::Ordinary(_)) {
         return Err(blocked());
     }
+    let recovery = b.recovery()?.map(str::to_owned);
     if !b.ready {
         owner.prepare(&b.relative)?;
     }
@@ -563,13 +618,16 @@ pub(crate) fn resolve(
     let path = tree.path.join(&b.relative);
     let storage = NativeStorage::placed(private_data, agent, path, dir, lease, !b.ready)
         .map_err(|_| blocked())?;
-    if !b.ready || b.suspension.is_some() {
-        owner.state.bindings[index].suspension = None;
+    if !b.ready {
         owner.state.bindings[index].ready = true;
         owner.save()?;
     }
     let key = BearerSecret::parse(b.secret).map_err(|_| blocked())?;
-    Ok((storage, *key.digest().as_bytes()))
+    Ok(Placement {
+        storage,
+        witness: *key.digest().as_bytes(),
+        recovery,
+    })
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -603,6 +661,20 @@ pub(crate) fn reservation(
     owner
         .tree()?
         .verified(&owner.state.bindings[index].relative)?;
+    let binding = &owner.state.bindings[index];
+    if let Some(execution) = binding.recovery()? {
+        let prior = binding
+            .reservation
+            .as_ref()
+            .filter(|p| p.session == session && p.accepted.as_deref() == Some(execution))
+            .ok_or_else(blocked)?;
+        match &ack {
+            None if current.as_deref() == Some(execution) => {}
+            Some((request, id)) if *request == prior.request && id == execution => {}
+            _ => return Err(blocked()),
+        }
+        return Ok((prior.request.clone(), prior.predecessor.clone()));
+    }
     let slot = &mut owner.state.bindings[index].reservation;
     if let Some((request, id)) = ack {
         let prior = slot
@@ -758,6 +830,69 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
     #[test]
+    fn interrupted_suspension_requires_original_storage_process_exit_and_execution() -> Result<()> {
+        use chapchoo::connector::MacReferences;
+        let tmp = tempfile::tempdir()?;
+        let data = tmp.path().canonicalize()?;
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
+        let (storage, _) = resolve(&data, &data, "agent", Some("Daisy"), None)?;
+        let path = storage.workspace();
+        drop(track_runtime(&data, storage, "current", None)?);
+        let owner = Owner::load(&data)?;
+        let references = References {
+            data: data.clone(),
+            binding: owner.state.bindings[0].reference,
+            generation: owner.state.generation,
+        };
+        drop(owner);
+        references.suspend(false)?;
+        let reopen = || open_placement(&data, &data, "agent", Open::Execution, None);
+        assert!(reopen().is_err());
+
+        // Simulate a Desktop crash with a surviving child, then PID reuse.
+        let mut owner = Owner::load(&data)?;
+        let runtime = owner.state.bindings[0]
+            .runtime
+            .as_mut()
+            .ok_or_else(blocked)?;
+        runtime.child = Some(runtime.desktop);
+        let mut former = serde_json::to_value(runtime.desktop)?;
+        former["started_seconds"] = serde_json::json!(0);
+        runtime.desktop = serde_json::from_value(former)?;
+        owner.save()?;
+        drop(owner);
+        assert!(reopen().is_err());
+        let mut owner = Owner::load(&data)?;
+        let runtime = owner.state.bindings[0]
+            .runtime
+            .as_mut()
+            .ok_or_else(blocked)?;
+        runtime.child = Some(runtime.desktop);
+        owner.save()?;
+        drop(owner);
+
+        let original = path.with_file_name("original");
+        fs::rename(&path, &original)?;
+        fs::create_dir(&path)?;
+        assert!(reopen().is_err());
+        fs::remove_dir(&path)?;
+        fs::rename(original, &path)?;
+        let recovery = reopen()?;
+        assert_eq!(recovery.recovery.as_deref(), Some("current"));
+        assert!(track_runtime(&data, recovery.storage, "other", Some("current")).is_err());
+        assert!(local(&data, "agent").is_err());
+        let recovery = reopen()?;
+        drop(track_runtime(
+            &data,
+            recovery.storage,
+            "current",
+            recovery.recovery.as_deref(),
+        )?);
+        assert_eq!(local(&data, "agent")?.workspace(), path);
+        Ok(())
+    }
+
+    #[test]
     fn moves_all_and_retains_sources() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let base = tmp.path().canonicalize()?;
@@ -765,6 +900,7 @@ mod tests {
         fs::create_dir(data)?;
         fs::set_permissions(data, fs::Permissions::from_mode(0o700))?;
         let (storage, key) = resolve(data, data, "agent", Some("Corgi"), None)?;
+        let storage = track_runtime(data, storage, "current", None)?;
         let initial = storage.workspace();
         fs::write(initial.join(".hidden"), "first")?;
         let owner = Owner::load(data)?;
@@ -781,6 +917,14 @@ mod tests {
         references.suspend(false)?;
         assert!(local(data, "agent").is_err());
         references.suspend(true)?;
+        assert!(local(data, "agent").is_err());
+        let resume = open_placement(data, data, "agent", Open::Execution, None)?;
+        drop(track_runtime(
+            data,
+            resume.storage,
+            "current",
+            resume.recovery.as_deref(),
+        )?);
         drop(local(data, "agent")?);
         let token = references.record(Path::new(".hidden"), &relocation::physical(&file_pin)?)?;
         let mut owner = Owner::load(data)?;

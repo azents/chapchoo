@@ -737,7 +737,21 @@ pub(crate) async fn workspace_recover(app: AppHandle, controls: State<'_, Contro
     if let Some(j) = j {
         finish(&app, &root, &j).await?;
     }
-    Ok(())
+    // Hosted accounts retry in their assignment loop. Standalone starts
+    // on demand, so an explicit Retry must also reopen suspended owners.
+    let bindings = Owner::load(&root).map_err(|_| OFFLINE)?.state.bindings;
+    let mut blocked = false;
+    for binding in bindings {
+        if binding.hosted.is_none() && binding.suspension.is_some() {
+            let host = app
+                .state::<DesktopState>()
+                .host()
+                .await
+                .map_err(|_| OFFLINE)?;
+            blocked |= host.ensure_execution(&binding.agent).await.is_err();
+        }
+    }
+    if blocked { Err(OFFLINE) } else { Ok(()) }
 }
 
 #[cfg(test)]
@@ -752,7 +766,7 @@ mod tests {
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
         let held = resolve(&data, &data, "agent", Some("Daisy"), None)?.0;
         let workspace = held.workspace();
-        let _tracked = track_runtime(&data, held, "current")?;
+        let _tracked = track_runtime(&data, held, "current", None)?;
         let mut owner = Owner::load(&data)?;
         let mut journal = Journal {
             id: "move".into(),

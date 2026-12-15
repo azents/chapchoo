@@ -52,6 +52,7 @@ pub struct MacExecutionRequest<'a> {
     pub mac: &'a MacComputerProof,
     pub agent_id: &'a str,
     pub expected_execution_id: Option<&'a str>,
+    pub recovery_execution_id: Option<&'a str>,
     pub binding_secret: &'a [u8; 32],
 }
 
@@ -356,6 +357,40 @@ impl ConnectorRouteRow {
             expires_at: self.expires_at,
         }
     }
+}
+
+// A queued input with no dispatch is safe to resume on the original execution.
+// An uncertain native effect must keep the workspace fenced. Never turn a
+// missing receipt into permission to deliver again or allocate a successor.
+macro_rules! require_reconciled_execution {
+    ($connection:expr, $dialect:expr, $current:expr, $expected:expr) => {{
+        let expected = EntityId::from_dto(EntityKind::Execution, $expected)?;
+        if $current != Some(expected) {
+            return Err(StoreError::Conflict);
+        }
+        #[derive(diesel::QueryableByName)]
+        struct Receipts {
+            #[diesel(sql_type = Bool)]
+            uncertain: bool,
+        }
+        let receipts = diesel::sql_query($dialect.query(
+            "SELECT (EXISTS(SELECT 1 FROM conversation_input_delivery WHERE execution_id=? AND delivery_state='POSSIBLE')
+              OR EXISTS(SELECT 1 FROM conversation_continuation_inputs WHERE execution_id=? AND delivery_state='POSSIBLE')
+              OR EXISTS(SELECT 1 FROM conversation_answers a JOIN conversation_requests r
+                 ON r.conversation_id=a.conversation_id AND r.responder_token=a.responder_token
+                 WHERE r.execution_id=? AND a.delivery_state='POSSIBLE')
+              OR EXISTS(SELECT 1 FROM conversation_stops WHERE execution_id=? AND stop_state='POSSIBLE')) AS uncertain",
+        ))
+        .bind::<IdentitySql, _>(expected)
+        .bind::<IdentitySql, _>(expected)
+        .bind::<IdentitySql, _>(expected)
+        .bind::<IdentitySql, _>(expected)
+        .get_result::<Receipts>($connection)
+        .await?;
+        if receipts.uncertain {
+            return Err(StoreError::InvalidTransition);
+        }
+    }};
 }
 
 macro_rules! issue_bound_session {
@@ -1054,6 +1089,12 @@ impl Store {
             .get_result::<AcceptedMacExecution>(connection)
             .await
             .optional()?;
+            if let Some(recovery) = request.recovery_execution_id {
+                if accepted.is_none() {
+                    return Err(StoreError::Conflict);
+                }
+                require_reconciled_execution!(connection, dialect, current.execution_id, recovery);
+            }
             if let Some(accepted) = accepted {
                 if current.execution_id != Some(accepted.execution_id)
                     || accepted.account_session_id != Some(account)
@@ -1204,6 +1245,19 @@ impl Store {
         draft: &ConnectorSessionDraft,
         now: i64,
     ) -> Result<ConnectorSessionResult, StoreError> {
+        self.reserve_workspace_execution(owner, agent_id, draft, now, None)
+            .await
+    }
+
+    /// Recovery requires an already current execution with settled dispatches.
+    pub async fn reserve_workspace_execution(
+        &self,
+        owner: &LocalOwner,
+        agent_id: &str,
+        draft: &ConnectorSessionDraft,
+        now: i64,
+        recovery_execution_id: Option<&str>,
+    ) -> Result<ConnectorSessionResult, StoreError> {
         if !valid_id(&draft.request_id) {
             return Err(StoreError::InvalidInput);
         }
@@ -1231,6 +1285,9 @@ impl Store {
             .await
             .optional()?
             .ok_or(StoreError::NotFound)?;
+            if let Some(recovery) = recovery_execution_id {
+                require_reconciled_execution!(connection, Dialect::Sqlite, target.execution_id, recovery);
+            }
             let execution = if let Some(existing) = target.execution_id {
                 existing
             } else {

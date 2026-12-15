@@ -42,7 +42,10 @@ Every generated message and outcome oneof has field-free Debug output.
   stable secret checked against a scoped digest. Mac maintenance compares
   membership and execution IDs before blocking new work. Owner conversation
   state reports maintenance to clients. Preparation and execution recovery
-  qualify the exact Agent. Replacement
+  qualify the exact Agent. Suspended Mac storage replays the original reservation
+  with its recovery execution ID. Both hosted and standalone issuance require
+  that execution to remain current and reject uncertain native deliveries.
+  Replacement
   and stale release affect only the expected execution. A retired account session
   cannot authorize Connector admission or later component effects.
 - Computers.RequestLifecycle accepts Agent ID, Request ID, expected current

@@ -932,6 +932,7 @@ async fn verify_mac_assignment(
             binding_secret: vec![byte; 32],
             request_id: "first-execution".into(),
             expected_execution_id: None,
+            recovery_execution_id: None,
         };
         let session = agents
             .reserve_mac_execution(auth(reserve.clone(), user)?)
@@ -943,6 +944,23 @@ async fn verify_mac_assignment(
                 .await?
                 .into_inner(),
             session
+        );
+        let mut recovery = reserve.clone();
+        recovery.recovery_execution_id = Some(session.execution_id.clone());
+        assert_eq!(
+            agents
+                .reserve_mac_execution(auth(recovery.clone(), user)?)
+                .await?
+                .into_inner(),
+            session
+        );
+        recovery.request_id = "unaccepted-recovery".into();
+        recovery.expected_execution_id = Some(session.execution_id.clone());
+        assert!(
+            agents
+                .reserve_mac_execution(auth(recovery, user)?)
+                .await
+                .is_err()
         );
         let initial = BearerSecret::parse(session.initial_key)?;
         let key = computers
