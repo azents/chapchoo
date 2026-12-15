@@ -188,8 +188,13 @@ if not any(entry["identifier"] == runtime and entry["isAvailable"] for entry in 
 PY
   simulator="$(xcrun simctl create Chapchoo-CI "$IOS_SIMULATOR_MODEL" "$IOS_RUNTIME")"
   timeline_pid=""
+  tap_observer_pid=""
   cleanup_test_device() {
     local timeline_status=not-started stdout_bytes stderr_bytes at_limit=no backfill=not-needed
+    if [[ -n "$tap_observer_pid" ]]; then
+      kill "$tap_observer_pid" 2>/dev/null || true
+      wait "$tap_observer_pid" || true
+    fi
     if [[ -n "$timeline_pid" ]]; then
       if kill "$timeline_pid" 2>/dev/null; then
         timeline_status=stop-requested
@@ -261,6 +266,13 @@ PY
         --predicate "$timeline_predicate"
     ) > "$RUN_DIR/simulator-timeline.log" 2> "$RUN_DIR/simulator-timeline-stderr.log" &
     timeline_pid=$!
+  fi
+  if [[ "${IOS_CI_FIRST_ADDRESS_TAP_SAMPLE:-0}" == 1 ]] && : > "$RUN_DIR/test.log"; then
+    (
+      set -o posix && ulimit -f 2048 || exit 1
+      exec python3 "$SWIFT_ROOT/scripts/sample-first-address-tap.py" "$simulator" "$RUN_DIR"
+    ) > "$RUN_DIR/first-address-tap-observer.log" 2>&1 &
+    tap_observer_pid=$!
   fi
   xcodebuild test-without-building -xctestrun "${plans[0]}" \
     -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \

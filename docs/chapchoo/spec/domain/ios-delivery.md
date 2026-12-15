@@ -122,9 +122,11 @@ simulator tests also attempt to capture selected lifecycle and keyboard-service
 events for comparing successful and failed runs, independently of the test verdict.
 If the live capture has no timestamped events at cleanup, CI attempts a bounded
 read of persisted events before simulator teardown. The status log distinguishes
-records recovered, an empty read, and a failed command. The archive establishes
-that the selected sources build for a device. Device installation and App Store
-distribution require a separate signed artifact.
+records recovered, an empty read, and a failed command. A stalled first
+ConnectedChat address tap can also trigger one bounded host stack sample of
+the app on that simulator. The archive establishes that the selected sources
+build for a device. Device installation and App Store distribution require a
+separate signed artifact.
 
 ## Connections
 

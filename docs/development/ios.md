@@ -59,6 +59,10 @@ attempts a bounded read of persisted entries into
 `simulator-timeline-backfill.log` before simulator teardown. The status log
 distinguishes a backfill with events from an empty read or a failed command.
 Neither method proves that an unrecorded event did not occur.
+Hosted CI also attempts one short macOS stack sample of the app on the test
+simulator if the first ConnectedChat address tap has not advanced after seven
+seconds. The `first-address-tap-*.log` files report the sample or why it was
+not taken. The sample contains stacks, not a memory dump.
 This capture does not determine the XCTest outcome. Use `simulator-build.log` or
 `archive.log` for packaging failures. CI retains the diagnostics and screenshot
 with the run. A custom Xcode location can be selected with `DEVELOPER_DIR`;
