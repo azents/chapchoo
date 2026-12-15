@@ -103,15 +103,17 @@ pub use chapchoo_persistence::{McpAppliedScope, McpExecutionScope, McpPreparatio
 pub use chapchoo_persistence::{
     SessionDaysEdit, SessionDaysView, SessionPolicyEdits, SessionPolicyView,
 };
+pub use chapchoo_persistence::{VoiceCallOutcome, VoiceCallScope};
 pub use computers::{ComputerPolicy, ComputersService, PreparedComponentConnection};
 pub use conversation::{
     AcceptedConversationAnswer, AcceptedConversationInput, AcceptedConversationStop,
-    ConversationAnswerAcceptance, ConversationAnswerDraft, ConversationAnswerFuture,
-    ConversationAnswerProcessor, ConversationAnswerService, ConversationInputAcceptance,
-    ConversationInputFuture, ConversationInputOwnership, ConversationInputProcessor,
-    ConversationInputService, ConversationInputStatus, ConversationService, ConversationStopFuture,
-    ConversationStopProcessor, ConversationStopService, EncodedNativeAnswer, NativeAnswerError,
-    NativeNormalizationError, NormalizedCapture, encode_native_answer, normalize_captured_event,
+    CallLeaseAction, ConversationAnswerAcceptance, ConversationAnswerDraft,
+    ConversationAnswerFuture, ConversationAnswerProcessor, ConversationAnswerService,
+    ConversationInputAcceptance, ConversationInputFuture, ConversationInputOwnership,
+    ConversationInputProcessor, ConversationInputService, ConversationInputStatus,
+    ConversationService, ConversationStopFuture, ConversationStopProcessor,
+    ConversationStopService, EncodedNativeAnswer, NativeAnswerError, NativeNormalizationError,
+    NormalizedCapture, encode_native_answer, normalize_captured_event,
     validate_conversation_answer,
 };
 pub use error::{DomainReason, InfrastructureReport, ServiceError};

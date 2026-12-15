@@ -184,6 +184,27 @@ export interface OwnerConversationRequest {
   agentId: string;
 }
 
+export interface OwnerCallLeaseRequest {
+  agentId: string;
+  conversationId: string;
+  tabId: string;
+  startAttemptId?: string | undefined;
+  renewCallId?: string | undefined;
+  endCallId?: string | undefined;
+}
+
+export interface ActiveCallLease {
+  callId: string;
+  expiresAt: bigint;
+}
+
+export interface OwnerCallLeaseResult {
+  admitted?: ActiveCallLease | undefined;
+  current?: ActiveCallLease | undefined;
+  busy?: Empty | undefined;
+  retired?: Empty | undefined;
+}
+
 export interface CurrentSystemPrompt {
   prompt: ProjectInstructionEvidence | undefined;
 }
@@ -1328,6 +1349,295 @@ export const OwnerConversationRequest: MessageFns<OwnerConversationRequest> = {
   fromPartial<I extends Exact<DeepPartial<OwnerConversationRequest>, I>>(object: I): OwnerConversationRequest {
     const message = createBaseOwnerConversationRequest();
     message.agentId = object.agentId ?? "";
+    return message;
+  },
+};
+
+function createBaseOwnerCallLeaseRequest(): OwnerCallLeaseRequest {
+  return {
+    agentId: "",
+    conversationId: "",
+    tabId: "",
+    startAttemptId: undefined,
+    renewCallId: undefined,
+    endCallId: undefined,
+  };
+}
+
+export const OwnerCallLeaseRequest: MessageFns<OwnerCallLeaseRequest> = {
+  encode(message: OwnerCallLeaseRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(18).string(message.conversationId);
+    }
+    if (message.tabId !== "") {
+      writer.uint32(26).string(message.tabId);
+    }
+    if (message.startAttemptId !== undefined) {
+      writer.uint32(34).string(message.startAttemptId);
+    }
+    if (message.renewCallId !== undefined) {
+      writer.uint32(42).string(message.renewCallId);
+    }
+    if (message.endCallId !== undefined) {
+      writer.uint32(50).string(message.endCallId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerCallLeaseRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerCallLeaseRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.tabId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.startAttemptId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.renewCallId = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.endCallId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerCallLeaseRequest>, I>>(base?: I): OwnerCallLeaseRequest {
+    return OwnerCallLeaseRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerCallLeaseRequest>, I>>(object: I): OwnerCallLeaseRequest {
+    const message = createBaseOwnerCallLeaseRequest();
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.tabId = object.tabId ?? "";
+    message.startAttemptId = object.startAttemptId ?? undefined;
+    message.renewCallId = object.renewCallId ?? undefined;
+    message.endCallId = object.endCallId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseActiveCallLease(): ActiveCallLease {
+  return { callId: "", expiresAt: 0n };
+}
+
+export const ActiveCallLease: MessageFns<ActiveCallLease> = {
+  encode(message: ActiveCallLease, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.callId !== "") {
+      writer.uint32(10).string(message.callId);
+    }
+    if (message.expiresAt !== 0n) {
+      if (BigInt.asIntN(64, message.expiresAt) !== message.expiresAt) {
+        throw new globalThis.Error("value provided for field message.expiresAt of type int64 too large");
+      }
+      writer.uint32(16).int64(message.expiresAt);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ActiveCallLease {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseActiveCallLease();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.callId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.expiresAt = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ActiveCallLease>, I>>(base?: I): ActiveCallLease {
+    return ActiveCallLease.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ActiveCallLease>, I>>(object: I): ActiveCallLease {
+    const message = createBaseActiveCallLease();
+    message.callId = object.callId ?? "";
+    message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null) ? BigInt(object.expiresAt) : 0n;
+    return message;
+  },
+};
+
+function createBaseOwnerCallLeaseResult(): OwnerCallLeaseResult {
+  return { admitted: undefined, current: undefined, busy: undefined, retired: undefined };
+}
+
+export const OwnerCallLeaseResult: MessageFns<OwnerCallLeaseResult> = {
+  encode(message: OwnerCallLeaseResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.admitted !== undefined) {
+      ActiveCallLease.encode(message.admitted, writer.uint32(10).fork()).join();
+    }
+    if (message.current !== undefined) {
+      ActiveCallLease.encode(message.current, writer.uint32(18).fork()).join();
+    }
+    if (message.busy !== undefined) {
+      Empty.encode(message.busy, writer.uint32(26).fork()).join();
+    }
+    if (message.retired !== undefined) {
+      Empty.encode(message.retired, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerCallLeaseResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerCallLeaseResult();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.admitted = ActiveCallLease.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.current = ActiveCallLease.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.busy = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.retired = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerCallLeaseResult>, I>>(base?: I): OwnerCallLeaseResult {
+    return OwnerCallLeaseResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerCallLeaseResult>, I>>(object: I): OwnerCallLeaseResult {
+    const message = createBaseOwnerCallLeaseResult();
+    message.admitted = (object.admitted !== undefined && object.admitted !== null)
+      ? ActiveCallLease.fromPartial(object.admitted)
+      : undefined;
+    message.current = (object.current !== undefined && object.current !== null)
+      ? ActiveCallLease.fromPartial(object.current)
+      : undefined;
+    message.busy = (object.busy !== undefined && object.busy !== null) ? Empty.fromPartial(object.busy) : undefined;
+    message.retired = (object.retired !== undefined && object.retired !== null)
+      ? Empty.fromPartial(object.retired)
+      : undefined;
     return message;
   },
 };

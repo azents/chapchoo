@@ -1,0 +1,66 @@
+//! Device admission only. The client cannot nominate an execution or publish speech.
+use super::*;
+use chapchoo_domain::ComputerKind;
+use chapchoo_persistence::{
+    DirectoryPolicy, OwnerAdmission, VoiceCallAction, VoiceCallOutcome, VoiceCallScope,
+};
+
+#[derive(Debug)]
+pub enum CallLeaseAction<'a> {
+    Start(&'a str),
+    Renew(&'a str),
+    End(&'a str),
+}
+
+impl ConversationService {
+    pub async fn call_lease(
+        &self,
+        actor: OwnerAdmission<'_>,
+        scope: VoiceCallScope<'_>,
+        action: CallLeaseAction<'_>,
+        now: i64,
+    ) -> Result<VoiceCallOutcome, ServiceError> {
+        let route;
+        let store_action = match action {
+            CallLeaseAction::End(call) => VoiceCallAction::End { call },
+            CallLeaseAction::Start(_) | CallLeaseAction::Renew(_) => {
+                let agent = match actor {
+                    OwnerAdmission::Session(token) => {
+                        self.store.agent(token, scope.agent_id, now).await?
+                    }
+                    OwnerAdmission::Local(owner) => {
+                        self.store.local_agent(owner, scope.agent_id, now).await?
+                    }
+                };
+                route = match agent.computer.kind {
+                    ComputerKind::Cloud => {
+                        self.store
+                            .resolve_connector_route(&agent.computer.id)
+                            .await?
+                    }
+                    ComputerKind::Local => {
+                        self.store.resolve_local_connector_route(&agent.id).await?
+                    }
+                }
+                .ok_or_else(|| ServiceError::domain(DomainReason::InvalidTransition))?;
+                if let CallLeaseAction::Start(attempt) = action {
+                    VoiceCallAction::Start {
+                        attempt,
+                        route: &route,
+                    }
+                } else if let CallLeaseAction::Renew(call) = action {
+                    VoiceCallAction::Renew {
+                        call,
+                        route: &route,
+                    }
+                } else {
+                    return Err(ServiceError::domain(DomainReason::InvalidInput));
+                }
+            }
+        };
+        Ok(self
+            .store
+            .voice_call(actor, scope, store_action, DirectoryPolicy::default())
+            .await?)
+    }
+}
