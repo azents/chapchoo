@@ -45,7 +45,7 @@ message OwnerCallOffer {
   string call_id = 4;
   string sdp = 5;
 }
-message OwnerCallAnswer { string sdp = 1; }
+message OwnerCallAnswer { string sdp = 1; bool adapter_unsupported = 2; }
 message OwnerCallLeaseRequest {
   string agent_id = 1;
   string conversation_id = 2;

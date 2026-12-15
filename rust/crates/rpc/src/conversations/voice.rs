@@ -114,15 +114,8 @@ impl Signaling {
             let result = response
                 .result
                 .filter(|r| {
-                    r.identity.as_ref() == Some(&identity)
-                        && r.execution_id == execution
-                        && r.ready
-                        && r.admitted == Some(true)
+                    r.identity.as_ref() == Some(&identity) && r.execution_id == execution && r.ready
                 })
-                .ok_or_else(failed)?;
-            let sdp = result
-                .voice_answer_sdp
-                .filter(|s| !s.is_empty() && s.len() <= 48 * 1024)
                 .ok_or_else(failed)?;
             if self
                 .computers
@@ -133,7 +126,23 @@ impl Signaling {
             {
                 return Err(failed());
             }
-            Ok(wire::OwnerCallAnswer { sdp })
+            match (
+                result.admitted,
+                result.voice_answer_sdp,
+                result.voice_adapter_unsupported,
+            ) {
+                (Some(true), Some(sdp), false) if !sdp.is_empty() && sdp.len() <= 48 * 1024 => {
+                    Ok(wire::OwnerCallAnswer {
+                        sdp,
+                        adapter_unsupported: false,
+                    })
+                }
+                (Some(false), None, true) => Ok(wire::OwnerCallAnswer {
+                    sdp: String::new(),
+                    adapter_unsupported: true,
+                }),
+                _ => Err(failed()),
+            }
         })
         .await
         .map_err(|_| Status::deadline_exceeded("Call connection timed out"))?

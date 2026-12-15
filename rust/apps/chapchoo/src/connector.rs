@@ -650,7 +650,7 @@ async fn connected(
                             },key)?),
                             None=>continue,
                         };
-                        sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Result(wire::ConnectorResult{identity:command.identity,execution_id:context.execution_id,ready:true,admitted,staged_attachments,shared_original,voice_answer_sdp:None}))})?;
+                        sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Result(wire::ConnectorResult{identity:command.identity,execution_id:context.execution_id,ready:true,admitted,staged_attachments,shared_original,voice_answer_sdp:None,voice_adapter_unsupported:false}))})?;
                     }
                     Some(wire::control_frame::Payload::Cancel(cancel))=>stages.cancel_call(cancel.identity.as_ref()),
                     _=>return Err("Unexpected Connector frame".into()),

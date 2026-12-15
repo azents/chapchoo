@@ -22,14 +22,14 @@ impl Operation {
                 !state.blocked && !l.protocol.is_finished() && l._authentication == self.owner
             })
             .and_then(|l| l.session.as_ref())
+            .ok_or(Error::NotAdmitted)
             .and_then(|s| match s {
-                Session::AppServer(t) => Some(t),
-                _ => None,
+                Session::AppServer(t) => Ok(t),
+                Session::Acp(_) => Err(Error::UnsupportedVoiceAdapter),
             });
         if !self.reply.is_closed() {
             let _ = self.reply.send(
                 thread
-                    .ok_or(Error::NotAdmitted)
                     .and_then(|t| t.offer(&self.target, self.session, &self.offer, self.lifetime)),
             );
         }

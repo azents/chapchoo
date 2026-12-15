@@ -100,7 +100,8 @@ export type RequestError = "connection" | "server" | "rejected";
 export interface ChatProps {
   voice?: {
     phase: "idle" | "connecting" | "listening" | "muted" | "resuming";
-    error?: "busy" | "microphone" | "authentication" | "connection";
+    error?:
+      "busy" | "microphone" | "authentication" | "connection" | "unsupported";
     start: () => void;
     toggleMute: () => void;
     end: () => void;

@@ -59,6 +59,19 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
       expect(req.tabId).toBe(tab);
       if (method === "conversations.exchangeCallOffer") {
         offers++;
+        if (req.callId === "call-4" || req.callId === "call-5") {
+          await route.fulfill({
+            json: {
+              result: {
+                data: superjson.serialize({
+                  adapterUnsupported: req.callId === "call-4",
+                  sdp: "",
+                }),
+              },
+            },
+          });
+          return;
+        }
         expect(req.callId).toBe("call-3");
         const sdp = await page.evaluate(async (offer: string) => {
           const peer = new RTCPeerConnection();
@@ -190,4 +203,16 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
     .toEqual(["call-1", "call-2", "call-3"]);
   await expect(button("Call")).toBeEnabled();
   expect(offers).toBe(1);
+  await button("Call").click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "doesn’t support calls" }),
+  ).toBeVisible();
+  await expect(editor).toBeFocused();
+  await button("Call").click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "could not connect" }),
+  ).toBeVisible();
+  await expect
+    .poll(() => ended.slice())
+    .toEqual(["call-1", "call-2", "call-3", "call-4", "call-5"]);
 });

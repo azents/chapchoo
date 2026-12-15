@@ -15,6 +15,9 @@ pub(in crate::connector) struct VoiceDispatch {
 }
 impl VoiceDispatch {
     fn reply(&self, answer: Option<String>) -> bool {
+        self.reply_outcome(answer, false)
+    }
+    fn reply_outcome(&self, answer: Option<String>, unsupported: bool) -> bool {
         self.sender
             .try_send(wire::ConnectorFrame {
                 payload: Some(wire::connector_frame::Payload::Result(
@@ -24,6 +27,7 @@ impl VoiceDispatch {
                         ready: true,
                         admitted: Some(answer.is_some()),
                         voice_answer_sdp: answer,
+                        voice_adapter_unsupported: unsupported,
                         ..Default::default()
                     },
                 )),
@@ -93,7 +97,7 @@ impl VoiceDispatch {
             biased;
             _=shutdown.cancelled()=>None,
             _=self.stream.cancelled()=>None,
-            result=timeout_at(self.deadline.min(expiry),native.exchange_voice_offer(target,owner,id,sdp,lifetime))=>result.ok().and_then(Result::ok),
+            result=timeout_at(self.deadline.min(expiry),native.exchange_voice_offer(target,owner,id,sdp,lifetime))=>result.ok(),
         };
         // An answer can arrive after revocation. Recheck before disclosure,
         // then keep verifying even when the browser disappears without End.
@@ -107,7 +111,20 @@ impl VoiceDispatch {
         } else {
             None
         };
-        if let Some((_, mut until)) = validated
+        // JSON-RPC method-not-found on this exact start is positive evidence.
+        // Unstructured provider messages, permission errors and timeouts are not.
+        let unsupported = matches!(
+            &answer,
+            Some(Err(chapchoo_harness::Error::UnsupportedVoiceAdapter
+                | chapchoo_harness::Error::ProtocolRejected {
+                    stage: chapchoo_harness::ProtocolStage::Session,
+                    code: -32601
+                }))
+        );
+        let answer = answer.and_then(Result::ok);
+        if validated.is_some() && unsupported {
+            self.reply_outcome(None, true);
+        } else if let Some((_, mut until)) = validated
             && let Some(answer) = answer.filter(|s| s.len() <= 48 * 1024)
             && self.reply(Some(answer.as_str().to_owned()))
         {

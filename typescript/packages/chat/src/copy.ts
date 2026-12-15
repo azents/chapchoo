@@ -40,6 +40,7 @@ export interface ChatCopy {
     | "busy"
     | "microphone"
     | "authentication"
+    | "unsupported"
     | "connection",
     string
   >;
@@ -163,6 +164,8 @@ const en: ChatCopy = {
     busy: "Another device is already in this call.",
     microphone: "Allow microphone access in your browser, then try again.",
     authentication: "Sign in again to start a call.",
+    unsupported:
+      "This connection doesn’t support calls. You can still send a message.",
     connection: "The call could not connect. Try again.",
   },
   you: "You",
@@ -301,6 +304,8 @@ const ko: ChatCopy = {
     busy: "다른 기기에서 통화 중이에요.",
     microphone: "브라우저에서 마이크 사용을 허용한 뒤 다시 시도해 주세요.",
     authentication: "다시 로그인한 뒤 통화를 시작해 주세요.",
+    unsupported:
+      "현재 연결에서는 통화를 지원하지 않아요. 메시지는 보낼 수 있어요.",
     connection: "통화에 연결하지 못했어요. 다시 시도해 주세요.",
   },
   latest: "최신 대화로 이동",
@@ -438,6 +443,7 @@ const ja: ChatCopy = {
     microphone:
       "ブラウザでマイクの使用を許可してから、もう一度お試しください。",
     authentication: "再度ログインしてから通話を開始してください。",
+    unsupported: "この接続では通話できません。メッセージは送信できます。",
     connection: "接続できませんでした。もう一度お試しください。",
   },
   latest: "最新の会話へ",
@@ -577,6 +583,8 @@ const fr: ChatCopy = {
     busy: "Un appel est en cours sur un autre appareil.",
     microphone: "Autorisez le micro dans votre navigateur, puis réessayez.",
     authentication: "Reconnectez-vous pour appeler.",
+    unsupported:
+      "Cette connexion ne permet pas les appels. Vous pouvez toujours envoyer un message.",
     connection: "Impossible de se connecter. Réessayez.",
   },
   you: "Vous",

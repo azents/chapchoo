@@ -8,7 +8,11 @@ import type { VoicePeer } from "@chapchoo/web-core/voice-peer";
 type Controls = NonNullable<ChatProps["voice"]>;
 type Display = Pick<Controls, "phase" | "error">;
 const idle: Display = { phase: "idle" };
+class UnsupportedCallAdapter extends Error {}
 function failure(error: unknown): Display["error"] {
+  if (error instanceof UnsupportedCallAdapter) {
+    return "unsupported";
+  }
   if (error instanceof DOMException && error.name === "NotAllowedError") {
     return "microphone";
   }
@@ -90,13 +94,16 @@ export function useChatCall(
               action: { type: "end", callId },
             });
           },
-          exchange: async (callId, sdp, signal) =>
-            (
-              await rpc.exchangeCallOffer.mutate(
-                { ...scope, callId, sdp },
-                { signal },
-              )
-            ).sdp,
+          exchange: async (callId, sdp, signal) => {
+            const answer = await rpc.exchangeCallOffer.mutate(
+              { ...scope, callId, sdp },
+              { signal },
+            );
+            if (answer.adapterUnsupported) {
+              throw new UnsupportedCallAdapter();
+            }
+            return answer.sdp;
+          },
         },
         () => {
           if (attempt.current === life) {

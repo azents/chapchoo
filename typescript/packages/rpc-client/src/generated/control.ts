@@ -509,7 +509,11 @@ export interface ConnectorResult {
   admitted?: boolean | undefined;
   stagedAttachments: StagedAttachmentSet | undefined;
   sharedOriginal: ReadSharedOriginalResult | undefined;
-  voiceAnswerSdp?: string | undefined;
+  voiceAnswerSdp?:
+    | string
+    | undefined;
+  /** Valid only on a correlated, non-admitted voice offer. */
+  voiceAdapterUnsupported: boolean;
 }
 
 export interface ProviderFrame {
@@ -5619,6 +5623,7 @@ function createBaseConnectorResult(): ConnectorResult {
     stagedAttachments: undefined,
     sharedOriginal: undefined,
     voiceAnswerSdp: undefined,
+    voiceAdapterUnsupported: false,
   };
 }
 
@@ -5644,6 +5649,9 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
     }
     if (message.voiceAnswerSdp !== undefined) {
       writer.uint32(58).string(message.voiceAnswerSdp);
+    }
+    if (message.voiceAdapterUnsupported !== false) {
+      writer.uint32(64).bool(message.voiceAdapterUnsupported);
     }
     return writer;
   },
@@ -5717,6 +5725,14 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
             message.voiceAnswerSdp = reader.string();
             continue;
           }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.voiceAdapterUnsupported = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5747,6 +5763,7 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
       ? ReadSharedOriginalResult.fromPartial(object.sharedOriginal)
       : undefined;
     message.voiceAnswerSdp = object.voiceAnswerSdp ?? undefined;
+    message.voiceAdapterUnsupported = object.voiceAdapterUnsupported ?? false;
     return message;
   },
 };

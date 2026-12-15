@@ -415,6 +415,8 @@ message ConnectorResult {
   StagedAttachmentSet staged_attachments = 5;
   ReadSharedOriginalResult shared_original = 6;
   optional string voice_answer_sdp = 7;
+  // Valid only on a correlated, non-admitted voice offer.
+  bool voice_adapter_unsupported = 8;
 }
 message ProviderFrame {
   oneof payload {

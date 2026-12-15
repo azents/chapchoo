@@ -194,6 +194,7 @@ export interface OwnerCallOffer {
 
 export interface OwnerCallAnswer {
   sdp: string;
+  adapterUnsupported: boolean;
 }
 
 export interface OwnerCallLeaseRequest {
@@ -1485,13 +1486,16 @@ export const OwnerCallOffer: MessageFns<OwnerCallOffer> = {
 };
 
 function createBaseOwnerCallAnswer(): OwnerCallAnswer {
-  return { sdp: "" };
+  return { sdp: "", adapterUnsupported: false };
 }
 
 export const OwnerCallAnswer: MessageFns<OwnerCallAnswer> = {
   encode(message: OwnerCallAnswer, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.sdp !== "") {
       writer.uint32(10).string(message.sdp);
+    }
+    if (message.adapterUnsupported !== false) {
+      writer.uint32(16).bool(message.adapterUnsupported);
     }
     return writer;
   },
@@ -1517,6 +1521,14 @@ export const OwnerCallAnswer: MessageFns<OwnerCallAnswer> = {
             message.sdp = reader.string();
             continue;
           }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.adapterUnsupported = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1535,6 +1547,7 @@ export const OwnerCallAnswer: MessageFns<OwnerCallAnswer> = {
   fromPartial<I extends Exact<DeepPartial<OwnerCallAnswer>, I>>(object: I): OwnerCallAnswer {
     const message = createBaseOwnerCallAnswer();
     message.sdp = object.sdp ?? "";
+    message.adapterUnsupported = object.adapterUnsupported ?? false;
     return message;
   },
 };

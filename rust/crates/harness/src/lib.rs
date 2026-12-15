@@ -71,6 +71,8 @@ pub enum Error {
     Protocol,
     #[error("Native protocol rejected {stage:?} (code {code})")]
     ProtocolRejected { stage: ProtocolStage, code: i32 },
+    #[error("This native adapter does not support realtime calls")]
+    UnsupportedVoiceAdapter,
     #[error("Native operation was not admitted")]
     NotAdmitted,
     #[error("Native authentication material is invalid or unavailable")]
