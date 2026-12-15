@@ -170,6 +170,7 @@ export const attachmentContainerInput: ChatInput = {
     ...containerInput.initialConversation,
     header: {
       ...containerInput.initialConversation.header,
+      native: { snapshotId: "snapshot", nativeSessionId: "fixture-thread" },
       attachmentUploadAvailable: true,
     },
     inputs: [

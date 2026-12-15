@@ -57,6 +57,7 @@ pub use inputs::{NativeInputObservation, NativeInputOperation, NativeTextTarget}
 mod setup;
 mod steering;
 mod stops;
+mod voice;
 use observations::Observations;
 pub use observations::{NativeForeground, NativeNormalEnding, NativeObservation, NativeWorkTarget};
 use session::Session;
@@ -214,6 +215,7 @@ impl Pending {
 }
 type Requests = Arc<Mutex<BTreeMap<String, (chapchoo_domain::SourcePosition, Pending)>>>;
 enum Command {
+    Voice(voice::Operation),
     WatchCaptions {
         target: NativeTextTarget,
         owner: NativeAuthenticationBinding,
@@ -577,6 +579,7 @@ impl NativeOwner {
                     Command::Stop(target, result) => {
                         let _ = result.send(state.stop(&target));
                     }
+                    Command::Voice(operation) => operation.apply(&state),
                     Command::WatchCaptions {
                         target,
                         owner,

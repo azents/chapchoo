@@ -98,6 +98,13 @@ export interface ChatFocus {
 }
 export type RequestError = "connection" | "server" | "rejected";
 export interface ChatProps {
+  voice?: {
+    phase: "idle" | "connecting" | "listening" | "muted" | "resuming";
+    error?: "busy" | "microphone" | "authentication" | "connection";
+    start: () => void;
+    toggleMute: () => void;
+    end: () => void;
+  };
   agent: ChatAgent;
   locale: string;
   basePath: string;

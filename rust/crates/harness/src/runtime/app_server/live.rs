@@ -57,6 +57,7 @@ struct Root {
 
 pub(in crate::runtime) struct Connection {
     client: wire::Client,
+    signaling: std::sync::Weak<SyncMutex<super::voice_signal::Gate>>,
     captions: std::sync::Weak<SyncMutex<Option<CaptionFeed>>>,
     ingress: Arc<Ingress>,
     permissions: PermissionAuthority,
@@ -94,12 +95,15 @@ impl Connection {
         let receive = ingress.clone();
         let captions = Arc::new(SyncMutex::new(None));
         let observer = Arc::downgrade(&captions);
+        let signaling = Arc::new(SyncMutex::new(super::voice_signal::Gate::default()));
+        let signal_observer = Arc::downgrade(&signaling);
         let (client, driver) = wire::connect_with_requests(read, write, done, move |raw, frame| {
-            receive.record(raw, frame, &captions)
+            receive.record(raw, frame, &captions, &signaling)
         });
         (
             Self {
                 client,
+                signaling: signal_observer,
                 captions: observer,
                 ingress,
                 permissions: PermissionAuthority::Hosted,
@@ -230,6 +234,7 @@ impl Ingress {
         raw: &str,
         frame: Value,
         captions: &SyncMutex<Option<CaptionFeed>>,
+        signaling: &SyncMutex<super::voice_signal::Gate>,
     ) -> Result<Option<wire::ServerReply>, Error> {
         let Some(root) = self.root.get() else {
             return Ok(None);
@@ -239,6 +244,12 @@ impl Ingress {
         }
         let method = frame["method"].as_str().ok_or(Error::Protocol)?;
         if method.starts_with("thread/realtime/") {
+            if frame.get("id").is_none() {
+                signaling
+                    .lock()
+                    .map_err(|_| Error::Protocol)?
+                    .observe(method, &frame["params"]);
+            }
             let mut feed = captions.lock().map_err(|_| Error::Protocol)?;
             if let Some(active) = feed.as_mut() {
                 let gap = active
@@ -400,6 +411,78 @@ impl Ingress {
 }
 
 impl LiveThread {
+    pub(in crate::runtime) fn offer(
+        &self,
+        target: &NativeTextTarget,
+        session: String,
+        offer: &str,
+    ) -> Result<super::super::voice::Pending, Error> {
+        if self
+            .connection
+            .ingress
+            .root
+            .get()
+            .is_none_or(|root| &root.target != target)
+            || offer.is_empty()
+            || offer.len() > super::voice_signal::MAX_SDP
+        {
+            return Err(Error::NotAdmitted);
+        }
+        let gate = self
+            .connection
+            .signaling
+            .upgrade()
+            .ok_or(Error::NotAdmitted)?;
+        let (reply,answer)=gate.lock().map_err(|_|Error::Protocol)?.begin(&session,||{
+            self.connection.client.enqueue("thread/realtime/start",json!({
+                "threadId":self.id(),"realtimeSessionId":session,"version":"v3","outputModality":"audio",
+                "includeStartupContext":true,"clientManagedHandoffs":false,"transport":{"type":"webrtc","sdp":offer}
+            }))
+        })?;
+        let weak = Arc::downgrade(&gate);
+        Ok(Box::pin(async move {
+            match reply.receive().await {
+                Ok(_) => answer.await.map_err(|_| Error::DeliveryUncertain),
+                Err(wire::CallFailure::Rejected(code)) => {
+                    if let Some(g) = weak.upgrade() {
+                        g.lock().map_err(|_| Error::Protocol)?.rejected(&session);
+                    }
+                    Err(Error::ProtocolRejected {
+                        stage: ProtocolStage::Session,
+                        code,
+                    })
+                }
+                Err(wire::CallFailure::Uncertain) => Err(Error::DeliveryUncertain),
+            }
+        }))
+    }
+    pub(in crate::runtime) fn end_voice(
+        &self,
+        target: &NativeTextTarget,
+        id: &str,
+    ) -> Result<(), Error> {
+        if self
+            .connection
+            .ingress
+            .root
+            .get()
+            .is_none_or(|root| &root.target != target)
+        {
+            return Err(Error::NotAdmitted);
+        }
+        let gate = self
+            .connection
+            .signaling
+            .upgrade()
+            .ok_or(Error::NotAdmitted)?;
+        gate.lock().map_err(|_| Error::Protocol)?.stop(id, || {
+            self.connection
+                .client
+                .enqueue("thread/realtime/stop", json!({"threadId":self.id()}))
+        })?;
+        Ok(())
+    }
+
     pub(in crate::runtime) fn watch_captions(
         &self,
         target: &NativeTextTarget,

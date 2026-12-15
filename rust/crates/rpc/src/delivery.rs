@@ -246,7 +246,7 @@ impl PeerDelivery {
         let pinned = invocation.command.as_ref().is_some_and(pins_connector_call);
         let exact = if pinned {
             Some(invocation.owner.clone().ok_or_else(|| {
-                Status::invalid_argument("Attachment operation requires an exact Connector route")
+                Status::invalid_argument("Operation requires an exact Connector route")
             })?)
         } else {
             None
@@ -325,6 +325,7 @@ fn pins_connector_call(command: &wire::ConnectorCommand) -> bool {
                 | Operation::ObserveStagedAttachments(_)
                 | Operation::ForwardStagedAttachments(_)
                 | Operation::ReadSharedOriginal(_)
+                | Operation::VoiceOffer(_)
         )
     )
 }

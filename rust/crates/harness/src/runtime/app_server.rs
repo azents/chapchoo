@@ -9,6 +9,7 @@ mod questions;
 mod sandbox;
 mod tools;
 mod voice_capture;
+mod voice_signal;
 mod wire;
 
 use crate::{Error, ProtocolStage};

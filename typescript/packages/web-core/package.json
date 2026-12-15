@@ -4,6 +4,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./voice-session": {
+      "types": "./dist/voice-session.d.ts",
+      "default": "./dist/voice-session.js"
+    },
+    "./voice-peer": {
+      "types": "./dist/voice-peer.d.ts",
+      "default": "./dist/voice-peer.js"
+    },
     "./instruction-evidence": {
       "types": "./dist/instruction-evidence.d.ts",
       "default": "./dist/instruction-evidence.js"

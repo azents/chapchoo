@@ -51,6 +51,40 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         setup?;
         let thread = opened?;
         let target = observed.current()?.target.ok_or("Missing root")?;
+        let answer = thread.offer(&target, "physical-first".into(), "fixture offer")?;
+        let start: Value = serde_json::from_str(&input.next().await.ok_or("Missing realtime start")??)?;
+        assert_eq!(start["method"], "thread/realtime/start");
+        assert_eq!(start["params"]["threadId"], "root");
+        assert_eq!(start["params"]["transport"], json!({"type":"webrtc","sdp":"fixture offer"}));
+        assert_eq!(start["params"]["clientManagedHandoffs"], false);
+        send(&mut write, json!({"id":start["id"],"result":{}})).await?;
+        for (method,params) in [
+            ("sdp",json!({"threadId":"root","sdp":"premature answer"})),
+            ("started",json!({"threadId":"root","realtimeSessionId":"physical-first","version":"v3"})),
+            ("sdp",json!({"threadId":"other","sdp":"foreign answer"})),
+            ("sdp",json!({"threadId":"root","sdp":"right answer"})),
+        ] {send(&mut write,notification(method,params)).await?;}
+        assert!(answer.await?.as_str()=="right answer");
+        thread.end_voice(&target,"physical-first")?;
+        let stop:Value=serde_json::from_str(&input.next().await.ok_or("Missing realtime stop")??)?;
+        assert_eq!(stop["method"],"thread/realtime/stop");
+        assert_eq!(stop["params"],json!({"threadId":"root"}));
+        send(&mut write,json!({"id":stop["id"],"result":{}})).await?;
+        assert!(thread.offer(&target,"next".into(),"fixture offer").is_err());
+        send(&mut write,notification("item/completed",json!({"threadId":"root","item":{"id":"end","type":"realtimeSessionClosed","realtimeSessionId":"physical-first"}}))).await?;
+        send(&mut write,notification("closed",json!({"threadId":"root"}))).await?;
+        // A distinct request/response traverses the same ordered reader.
+        send(&mut write,json!({"id":"barrier","method":"fixture/barrier","params":{"threadId":"root"}})).await?;
+        let fence:Value=serde_json::from_str(&input.next().await.ok_or("Missing barrier")??)?;
+        assert_eq!(fence["id"],"barrier");
+        thread.end_voice(&target,"physical-first")?;
+        let rejected=thread.offer(&target,"next".into(),"new offer")?;
+        let next:Value=serde_json::from_str(&input.next().await.ok_or("Missing successor")??)?;
+        assert_eq!(next["method"],"thread/realtime/start");
+        assert_eq!(next["params"]["realtimeSessionId"],"next");
+        send(&mut write,json!({"id":next["id"],"error":{"code":-32602,"message":"fixture"}})).await?;
+        assert!(rejected.await.is_err());
+        assert!(capture.is_empty()?);
         let mut wrong = target.clone();
         wrong.native_session = NativeConversationId::parse("different".into())?;
         assert!(thread.watch_captions(&wrong, "call".into()).is_err());

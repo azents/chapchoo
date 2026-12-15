@@ -118,7 +118,7 @@ pub use conversations::{
     ConversationModelSave, ConversationModelSaveReceipt, ConversationModelStart,
     ConversationModelStartAdmission, ConversationModelStartOutcome, ConversationModelTarget,
 };
-pub use conversations::{VoiceCallAction, VoiceCallOutcome, VoiceCallScope};
+pub use conversations::{VoiceCallAction, VoiceCallOutcome, VoiceCallScope, VoiceExecutionGrant};
 pub use creation_results::AgentCreationResult;
 pub use delivery::{DeliveryComputer, DeliveryExecution, DeliverySnapshot};
 pub use directory::{

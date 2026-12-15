@@ -96,6 +96,38 @@ async fn exercise(
         }
         _ => return Err("Expected exactly one admission".into()),
     };
+    let grant = store
+        .voice_execution_grant(&source, &f.agent.id, id, &call)
+        .await?;
+    assert_eq!(grant.native_session.as_str(), "voice-thread");
+    assert_eq!(grant.operation_id, input.id);
+    assert_eq!(grant.execution_id, f.execution);
+    let inspect = || Action::Inspect {
+        call: &call,
+        route: &route,
+    };
+    assert_eq!(
+        store
+            .voice_call((&owner).into(), scope(win), inspect(), policy)
+            .await?,
+        Outcome::Inspected {
+            execution_id: f.execution.clone(),
+            expires_at: expires
+        }
+    );
+    assert!(
+        store
+            .voice_call((&owner).into(), scope(lose), inspect(), policy)
+            .await
+            .is_err()
+    );
+    assert!(grant.remaining_ms > 0 && grant.remaining_ms <= policy.component_validity_ms);
+    assert!(
+        store
+            .voice_execution_grant(&source, &f.other_agent, id, &call)
+            .await
+            .is_err()
+    );
     assert_eq!(
         store
             .voice_call((&owner).into(), scope(win), start(), policy)
@@ -151,6 +183,12 @@ async fn exercise(
         return Err("No successor admission".into());
     };
     assert_ne!(second, call);
+    assert!(
+        store
+            .voice_execution_grant(&source, &f.agent.id, id, &call)
+            .await
+            .is_err()
+    );
     assert_eq!(
         store
             .voice_call(
@@ -219,6 +257,12 @@ async fn exercise(
         call,
         route: &route,
     };
+    assert!(
+        store
+            .voice_execution_grant(&source, &f.agent.id, id, &original)
+            .await
+            .is_err()
+    );
     assert_eq!(
         store
             .voice_call((&owner).into(), scope(win), renew(&original), policy)
@@ -248,6 +292,12 @@ async fn exercise(
         return Err("Expected a call on the replacement launch".into());
     };
     store.logout_session(&owner, now()?).await?;
+    assert!(
+        store
+            .voice_execution_grant(&source, &f.agent.id, id, &active)
+            .await
+            .is_err()
+    );
     assert!(matches!(
         store
             .voice_call((&owner).into(), scope(win), renew(&active), policy)

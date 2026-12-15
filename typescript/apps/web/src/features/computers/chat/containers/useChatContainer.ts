@@ -45,6 +45,7 @@ import { useAgentsContainer } from "../../containers/useAgentsContainer";
 import { chatStatus, chatThinking } from "../chatStatus";
 import { useModelSelection } from "../components/ModelSelection";
 import { ConversationHistoryPage } from "../ConversationHistoryPage";
+import { useChatCall } from "./useChatCall";
 import { useChatFocus } from "./useChatFocus";
 import { useChatNavigation } from "./useChatNavigation";
 import { useConversationReader } from "./useConversationReader";
@@ -354,6 +355,15 @@ export function useChatContainer(props: ChatInput): ChatProps {
     region.header.conversationId === visibleConversation &&
     region.header.state !== "loading" &&
     activity !== "authenticationRequired";
+  const voice = useChatCall(
+    agent.id,
+    nativeWritable &&
+      region.header.agentId === agent.id &&
+      !region.header.workspaceMaintenance
+      ? region.header.conversationId
+      : void 0,
+    region.header.native?.nativeSessionId,
+  );
   const scope = JSON.stringify([
     region.header.agentId,
     region.header.conversationId,
@@ -865,6 +875,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
   return {
     product,
     agent,
+    voice,
     copy,
     navigation,
     accountControls,

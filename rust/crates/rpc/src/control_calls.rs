@@ -501,6 +501,7 @@ mod tests {
             ready: true,
             admitted: None,
             shared_original: None,
+            voice_answer_sdp: None,
             staged_attachments: Some(wire::StagedAttachmentSet {
                 stage_call_id: "staging".into(),
                 originals_qualified: true,

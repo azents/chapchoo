@@ -6,6 +6,7 @@ service Conversations {
   rpc Current(OwnerConversationRequest) returns (OwnerConversation);
   // Device reservation only; no media, native input or Chat message is submitted.
   rpc CallLease(OwnerCallLeaseRequest) returns (OwnerCallLeaseResult);
+  rpc ExchangeCallOffer(OwnerCallOffer) returns (OwnerCallAnswer);
   // Read the persisted input target independently of native activity and Work.
   rpc InputTarget(OwnerConversationRequest) returns (CurrentCaptureState);
   rpc SystemPrompt(OwnerConversationRequest) returns (CurrentSystemPrompt);
@@ -37,6 +38,14 @@ service Conversations {
   rpc StopResult(OwnerStopResultRequest) returns (OptionalStopReceipt);
 }
 message OwnerConversationRequest { string agent_id = 1; }
+message OwnerCallOffer {
+  string agent_id = 1;
+  string conversation_id = 2;
+  string tab_id = 3;
+  string call_id = 4;
+  string sdp = 5;
+}
+message OwnerCallAnswer { string sdp = 1; }
 message OwnerCallLeaseRequest {
   string agent_id = 1;
   string conversation_id = 2;
@@ -406,6 +415,7 @@ service ConnectorCapture {
   rpc ReadGoalContext(GoalContextRequest) returns (GoalContext);
   rpc ReportRequest(LiveRequestReport) returns (google.protobuf.Empty);
   rpc CheckStop(StopCheck) returns (google.protobuf.Empty);
+  rpc CheckCallLease(ConnectorCallLeaseCheck) returns (ConnectorCallLeaseGrant);
   rpc ReportStop(StopReport) returns (google.protobuf.Empty);
   rpc PullAnswer(AnswerChunkRequest) returns (AnswerChunk);
   rpc ReportAnswer(AnswerReport) returns (google.protobuf.Empty);
@@ -746,6 +756,19 @@ message LiveRequestReport {
 message WorkTarget { NativeTarget source = 1; string work_id = 2; }
 message StopCommand { string conversation_id = 1; string operation_id = 2; WorkTarget target = 3; }
 message StopCheck { CaptureSource source = 1; StopCommand command = 2; }
+message ConnectorCallLeaseCheck {
+  CaptureSource source = 1;
+  string agent_id = 2;
+  string conversation_id = 3;
+  string call_id = 4;
+}
+message ConnectorCallLeaseGrant {
+  NativeTarget target = 1;
+  string launch_operation_id = 2;
+  string execution_id = 3;
+  string authentication_id = 4;
+  int64 remaining_ms = 5;
+}
 message StopReport { CaptureSource source = 1; StopCommand command = 2; bool cancel_published = 3; }
 message AnswerCommand {
   string agent_id = 1; string conversation_id = 2; string operation_id = 3; NativeTarget target = 4;

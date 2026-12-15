@@ -366,6 +366,13 @@ message ReadSharedOriginalResult {
   bool missing = 1;
   chapchoo.conversations.ChatOriginalChunk chunk = 2;
 }
+message VoiceOffer {
+  string agent_id = 1;
+  string conversation_id = 2;
+  string tab_id = 3;
+  string call_id = 4;
+  string sdp = 5;
+}
 message ConnectorCommand {
   CallIdentity identity = 1;
   ComputerContext computer = 2;
@@ -380,6 +387,7 @@ message ConnectorCommand {
     ObserveStagedAttachments observe_staged_attachments = 10;
     ForwardStagedAttachments forward_staged_attachments = 11;
     ReadSharedOriginal read_shared_original = 12;
+    VoiceOffer voice_offer = 13;
   }
 }
 enum CommandOutcome {
@@ -406,6 +414,7 @@ message ConnectorResult {
   optional bool admitted = 4;
   StagedAttachmentSet staged_attachments = 5;
   ReadSharedOriginalResult shared_original = 6;
+  optional string voice_answer_sdp = 7;
 }
 message ProviderFrame {
   oneof payload {

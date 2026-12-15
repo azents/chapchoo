@@ -30,7 +30,7 @@ mod waiting;
 mod work;
 pub use attachment_original::{ChatOriginalScope, OwnedChatOriginal};
 pub use system_prompts::{MAX_SYSTEM_PROMPT_BYTES, ProjectInstructionEvidence};
-pub use voice_calls::{VoiceCallAction, VoiceCallOutcome, VoiceCallScope};
+pub use voice_calls::{VoiceCallAction, VoiceCallOutcome, VoiceCallScope, VoiceExecutionGrant};
 pub use waiting::{
     ClaimedConversationInput, ConversationInputAuthority, ConversationInputCandidate,
     ConversationInputWake,

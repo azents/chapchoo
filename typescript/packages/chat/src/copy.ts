@@ -28,6 +28,21 @@ export interface ChatCopy {
   requestRejected: string;
   you: string;
   send: string;
+  voice: Record<
+    | "start"
+    | "end"
+    | "mute"
+    | "resume"
+    | "connecting"
+    | "listening"
+    | "muted"
+    | "resuming"
+    | "busy"
+    | "microphone"
+    | "authentication"
+    | "connection",
+    string
+  >;
   latest: string;
   scrollDown: string;
   newMessages: string;
@@ -136,6 +151,20 @@ const en: ChatCopy = {
     "The server encountered an error while processing the request.",
   requestRejected: "The server rejected the request.",
   send: "Send",
+  voice: {
+    start: "Call",
+    end: "End call",
+    mute: "Mute microphone",
+    resume: "Turn microphone on",
+    connecting: "Connecting…",
+    listening: "Listening",
+    muted: "Microphone off",
+    resuming: "Turning microphone on…",
+    busy: "Another device is already in this call.",
+    microphone: "Allow microphone access in your browser, then try again.",
+    authentication: "Sign in again to start a call.",
+    connection: "The call could not connect. Try again.",
+  },
   you: "You",
   latest: "Jump to latest",
   scrollDown: "Scroll down",
@@ -260,6 +289,20 @@ const ko: ChatCopy = {
   requestRejected: "서버가 요청을 거절했습니다.",
   you: "나",
   send: "보내기",
+  voice: {
+    start: "통화",
+    end: "통화 종료",
+    mute: "마이크 끄기",
+    resume: "마이크 켜기",
+    connecting: "연결 중…",
+    listening: "듣는 중",
+    muted: "마이크 꺼짐",
+    resuming: "마이크 켜는 중…",
+    busy: "다른 기기에서 통화 중이에요.",
+    microphone: "브라우저에서 마이크 사용을 허용한 뒤 다시 시도해 주세요.",
+    authentication: "다시 로그인한 뒤 통화를 시작해 주세요.",
+    connection: "통화에 연결하지 못했어요. 다시 시도해 주세요.",
+  },
   latest: "최신 대화로 이동",
   scrollDown: "아래로 이동",
   newMessages: "새 메시지 보기",
@@ -382,6 +425,21 @@ const ja: ChatCopy = {
   requestRejected: "サーバーがリクエストを拒否しました。",
   you: "あなた",
   send: "送信",
+  voice: {
+    start: "通話",
+    end: "通話を終了",
+    mute: "マイクをオフ",
+    resume: "マイクをオン",
+    connecting: "接続中…",
+    listening: "聞き取り中",
+    muted: "マイクはオフです",
+    resuming: "マイクをオンにしています…",
+    busy: "別の端末で通話中です。",
+    microphone:
+      "ブラウザでマイクの使用を許可してから、もう一度お試しください。",
+    authentication: "再度ログインしてから通話を開始してください。",
+    connection: "接続できませんでした。もう一度お試しください。",
+  },
   latest: "最新の会話へ",
   scrollDown: "下へ移動",
   newMessages: "新しいメッセージを見る",
@@ -507,6 +565,20 @@ const fr: ChatCopy = {
     "Le serveur a rencontré une erreur en traitant la demande.",
   requestRejected: "Le serveur a refusé la demande.",
   send: "Envoyer",
+  voice: {
+    start: "Appeler",
+    end: "Raccrocher",
+    mute: "Couper le micro",
+    resume: "Activer le micro",
+    connecting: "Connexion…",
+    listening: "À l’écoute",
+    muted: "Micro coupé",
+    resuming: "Activation du micro…",
+    busy: "Un appel est en cours sur un autre appareil.",
+    microphone: "Autorisez le micro dans votre navigateur, puis réessayez.",
+    authentication: "Reconnectez-vous pour appeler.",
+    connection: "Impossible de se connecter. Réessayez.",
+  },
   you: "Vous",
   latest: "Aller aux derniers messages",
   scrollDown: "Aller en bas",

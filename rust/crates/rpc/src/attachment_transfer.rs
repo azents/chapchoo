@@ -332,6 +332,7 @@ mod tests {
             ready: true,
             admitted: Some(true),
             shared_original: None,
+            voice_answer_sdp: None,
             staged_attachments: Some(control::StagedAttachmentSet {
                 originals_qualified: true,
                 stage_call_id: "s".repeat(128),

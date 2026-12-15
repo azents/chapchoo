@@ -468,6 +468,14 @@ export interface ReadSharedOriginalResult {
   chunk: ChatOriginalChunk | undefined;
 }
 
+export interface VoiceOffer {
+  agentId: string;
+  conversationId: string;
+  tabId: string;
+  callId: string;
+  sdp: string;
+}
+
 export interface ConnectorCommand {
   identity: CallIdentity | undefined;
   computer: ComputerContext | undefined;
@@ -481,6 +489,7 @@ export interface ConnectorCommand {
   observeStagedAttachments?: ObserveStagedAttachments | undefined;
   forwardStagedAttachments?: ForwardStagedAttachments | undefined;
   readSharedOriginal?: ReadSharedOriginal | undefined;
+  voiceOffer?: VoiceOffer | undefined;
 }
 
 export interface ProviderResult {
@@ -500,6 +509,7 @@ export interface ConnectorResult {
   admitted?: boolean | undefined;
   stagedAttachments: StagedAttachmentSet | undefined;
   sharedOriginal: ReadSharedOriginalResult | undefined;
+  voiceAnswerSdp?: string | undefined;
 }
 
 export interface ProviderFrame {
@@ -5132,6 +5142,109 @@ export const ReadSharedOriginalResult: MessageFns<ReadSharedOriginalResult> = {
   },
 };
 
+function createBaseVoiceOffer(): VoiceOffer {
+  return { agentId: "", conversationId: "", tabId: "", callId: "", sdp: "" };
+}
+
+export const VoiceOffer: MessageFns<VoiceOffer> = {
+  encode(message: VoiceOffer, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(18).string(message.conversationId);
+    }
+    if (message.tabId !== "") {
+      writer.uint32(26).string(message.tabId);
+    }
+    if (message.callId !== "") {
+      writer.uint32(34).string(message.callId);
+    }
+    if (message.sdp !== "") {
+      writer.uint32(42).string(message.sdp);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoiceOffer {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseVoiceOffer();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.tabId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.callId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.sdp = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<VoiceOffer>, I>>(base?: I): VoiceOffer {
+    return VoiceOffer.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoiceOffer>, I>>(object: I): VoiceOffer {
+    const message = createBaseVoiceOffer();
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.tabId = object.tabId ?? "";
+    message.callId = object.callId ?? "";
+    message.sdp = object.sdp ?? "";
+    return message;
+  },
+};
+
 function createBaseConnectorCommand(): ConnectorCommand {
   return {
     identity: undefined,
@@ -5146,6 +5259,7 @@ function createBaseConnectorCommand(): ConnectorCommand {
     observeStagedAttachments: undefined,
     forwardStagedAttachments: undefined,
     readSharedOriginal: undefined,
+    voiceOffer: undefined,
   };
 }
 
@@ -5186,6 +5300,9 @@ export const ConnectorCommand: MessageFns<ConnectorCommand> = {
     }
     if (message.readSharedOriginal !== undefined) {
       ReadSharedOriginal.encode(message.readSharedOriginal, writer.uint32(98).fork()).join();
+    }
+    if (message.voiceOffer !== undefined) {
+      VoiceOffer.encode(message.voiceOffer, writer.uint32(106).fork()).join();
     }
     return writer;
   },
@@ -5299,6 +5416,14 @@ export const ConnectorCommand: MessageFns<ConnectorCommand> = {
             message.readSharedOriginal = ReadSharedOriginal.decode(reader, reader.uint32());
             continue;
           }
+          case 13: {
+            if (tag !== 106) {
+              break;
+            }
+
+            message.voiceOffer = VoiceOffer.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5351,6 +5476,9 @@ export const ConnectorCommand: MessageFns<ConnectorCommand> = {
         : undefined;
     message.readSharedOriginal = (object.readSharedOriginal !== undefined && object.readSharedOriginal !== null)
       ? ReadSharedOriginal.fromPartial(object.readSharedOriginal)
+      : undefined;
+    message.voiceOffer = (object.voiceOffer !== undefined && object.voiceOffer !== null)
+      ? VoiceOffer.fromPartial(object.voiceOffer)
       : undefined;
     return message;
   },
@@ -5490,6 +5618,7 @@ function createBaseConnectorResult(): ConnectorResult {
     admitted: undefined,
     stagedAttachments: undefined,
     sharedOriginal: undefined,
+    voiceAnswerSdp: undefined,
   };
 }
 
@@ -5512,6 +5641,9 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
     }
     if (message.sharedOriginal !== undefined) {
       ReadSharedOriginalResult.encode(message.sharedOriginal, writer.uint32(50).fork()).join();
+    }
+    if (message.voiceAnswerSdp !== undefined) {
+      writer.uint32(58).string(message.voiceAnswerSdp);
     }
     return writer;
   },
@@ -5577,6 +5709,14 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
             message.sharedOriginal = ReadSharedOriginalResult.decode(reader, reader.uint32());
             continue;
           }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.voiceAnswerSdp = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5606,6 +5746,7 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
     message.sharedOriginal = (object.sharedOriginal !== undefined && object.sharedOriginal !== null)
       ? ReadSharedOriginalResult.fromPartial(object.sharedOriginal)
       : undefined;
+    message.voiceAnswerSdp = object.voiceAnswerSdp ?? undefined;
     return message;
   },
 };

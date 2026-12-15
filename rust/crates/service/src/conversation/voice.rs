@@ -13,6 +13,18 @@ pub enum CallLeaseAction<'a> {
 }
 
 impl ConversationService {
+    pub async fn voice_execution_grant(
+        &self,
+        source: &ConnectorSource<'_>,
+        agent: &str,
+        conversation: &str,
+        call: &str,
+    ) -> Result<chapchoo_persistence::VoiceExecutionGrant, ServiceError> {
+        Ok(self
+            .store
+            .voice_execution_grant(source, agent, conversation, call)
+            .await?)
+    }
     pub async fn call_lease(
         &self,
         actor: OwnerAdmission<'_>,

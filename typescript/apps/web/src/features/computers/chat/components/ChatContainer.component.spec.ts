@@ -171,7 +171,10 @@ for (const first of [false, true]) {
     await expect(attach.locator("svg")).toBeVisible();
     const [attachBox, sendBox, editorBox] = await Promise.all([
       attach.boundingBox(),
-      send.boundingBox(),
+      (first
+        ? send
+        : page.getByRole("button", { name: "Call", exact: true })
+      ).boundingBox(),
       editor.boundingBox(),
     ]);
     if (!attachBox || !sendBox || !editorBox) {

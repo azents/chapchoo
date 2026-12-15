@@ -200,6 +200,18 @@ export interface OwnerConversationRequest {
   agentId: string;
 }
 
+export interface OwnerCallOffer {
+  agentId: string;
+  conversationId: string;
+  tabId: string;
+  callId: string;
+  sdp: string;
+}
+
+export interface OwnerCallAnswer {
+  sdp: string;
+}
+
 export interface OwnerCallLeaseRequest {
   agentId: string;
   conversationId: string;
@@ -1203,6 +1215,21 @@ export interface StopCheck {
   command: StopCommand | undefined;
 }
 
+export interface ConnectorCallLeaseCheck {
+  source: CaptureSource | undefined;
+  agentId: string;
+  conversationId: string;
+  callId: string;
+}
+
+export interface ConnectorCallLeaseGrant {
+  target: NativeTarget | undefined;
+  launchOperationId: string;
+  executionId: string;
+  authenticationId: string;
+  remainingMs: bigint;
+}
+
 export interface StopReport {
   source: CaptureSource | undefined;
   command: StopCommand | undefined;
@@ -1365,6 +1392,164 @@ export const OwnerConversationRequest: MessageFns<OwnerConversationRequest> = {
   fromPartial<I extends Exact<DeepPartial<OwnerConversationRequest>, I>>(object: I): OwnerConversationRequest {
     const message = createBaseOwnerConversationRequest();
     message.agentId = object.agentId ?? "";
+    return message;
+  },
+};
+
+function createBaseOwnerCallOffer(): OwnerCallOffer {
+  return { agentId: "", conversationId: "", tabId: "", callId: "", sdp: "" };
+}
+
+export const OwnerCallOffer: MessageFns<OwnerCallOffer> = {
+  encode(message: OwnerCallOffer, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(18).string(message.conversationId);
+    }
+    if (message.tabId !== "") {
+      writer.uint32(26).string(message.tabId);
+    }
+    if (message.callId !== "") {
+      writer.uint32(34).string(message.callId);
+    }
+    if (message.sdp !== "") {
+      writer.uint32(42).string(message.sdp);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerCallOffer {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerCallOffer();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.tabId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.callId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.sdp = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerCallOffer>, I>>(base?: I): OwnerCallOffer {
+    return OwnerCallOffer.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerCallOffer>, I>>(object: I): OwnerCallOffer {
+    const message = createBaseOwnerCallOffer();
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.tabId = object.tabId ?? "";
+    message.callId = object.callId ?? "";
+    message.sdp = object.sdp ?? "";
+    return message;
+  },
+};
+
+function createBaseOwnerCallAnswer(): OwnerCallAnswer {
+  return { sdp: "" };
+}
+
+export const OwnerCallAnswer: MessageFns<OwnerCallAnswer> = {
+  encode(message: OwnerCallAnswer, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sdp !== "") {
+      writer.uint32(10).string(message.sdp);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerCallAnswer {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerCallAnswer();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.sdp = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerCallAnswer>, I>>(base?: I): OwnerCallAnswer {
+    return OwnerCallAnswer.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerCallAnswer>, I>>(object: I): OwnerCallAnswer {
+    const message = createBaseOwnerCallAnswer();
+    message.sdp = object.sdp ?? "";
     return message;
   },
 };
@@ -13990,6 +14175,209 @@ export const StopCheck: MessageFns<StopCheck> = {
   },
 };
 
+function createBaseConnectorCallLeaseCheck(): ConnectorCallLeaseCheck {
+  return { source: undefined, agentId: "", conversationId: "", callId: "" };
+}
+
+export const ConnectorCallLeaseCheck: MessageFns<ConnectorCallLeaseCheck> = {
+  encode(message: ConnectorCallLeaseCheck, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.source !== undefined) {
+      CaptureSource.encode(message.source, writer.uint32(10).fork()).join();
+    }
+    if (message.agentId !== "") {
+      writer.uint32(18).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(26).string(message.conversationId);
+    }
+    if (message.callId !== "") {
+      writer.uint32(34).string(message.callId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConnectorCallLeaseCheck {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseConnectorCallLeaseCheck();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.source = CaptureSource.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.callId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ConnectorCallLeaseCheck>, I>>(base?: I): ConnectorCallLeaseCheck {
+    return ConnectorCallLeaseCheck.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConnectorCallLeaseCheck>, I>>(object: I): ConnectorCallLeaseCheck {
+    const message = createBaseConnectorCallLeaseCheck();
+    message.source = (object.source !== undefined && object.source !== null)
+      ? CaptureSource.fromPartial(object.source)
+      : undefined;
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.callId = object.callId ?? "";
+    return message;
+  },
+};
+
+function createBaseConnectorCallLeaseGrant(): ConnectorCallLeaseGrant {
+  return { target: undefined, launchOperationId: "", executionId: "", authenticationId: "", remainingMs: 0n };
+}
+
+export const ConnectorCallLeaseGrant: MessageFns<ConnectorCallLeaseGrant> = {
+  encode(message: ConnectorCallLeaseGrant, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.target !== undefined) {
+      NativeTarget.encode(message.target, writer.uint32(10).fork()).join();
+    }
+    if (message.launchOperationId !== "") {
+      writer.uint32(18).string(message.launchOperationId);
+    }
+    if (message.executionId !== "") {
+      writer.uint32(26).string(message.executionId);
+    }
+    if (message.authenticationId !== "") {
+      writer.uint32(34).string(message.authenticationId);
+    }
+    if (message.remainingMs !== 0n) {
+      if (BigInt.asIntN(64, message.remainingMs) !== message.remainingMs) {
+        throw new globalThis.Error("value provided for field message.remainingMs of type int64 too large");
+      }
+      writer.uint32(40).int64(message.remainingMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConnectorCallLeaseGrant {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseConnectorCallLeaseGrant();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.target = NativeTarget.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.launchOperationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.authenticationId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.remainingMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ConnectorCallLeaseGrant>, I>>(base?: I): ConnectorCallLeaseGrant {
+    return ConnectorCallLeaseGrant.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConnectorCallLeaseGrant>, I>>(object: I): ConnectorCallLeaseGrant {
+    const message = createBaseConnectorCallLeaseGrant();
+    message.target = (object.target !== undefined && object.target !== null)
+      ? NativeTarget.fromPartial(object.target)
+      : undefined;
+    message.launchOperationId = object.launchOperationId ?? "";
+    message.executionId = object.executionId ?? "";
+    message.authenticationId = object.authenticationId ?? "";
+    message.remainingMs = (object.remainingMs !== undefined && object.remainingMs !== null)
+      ? BigInt(object.remainingMs)
+      : 0n;
+    return message;
+  },
+};
+
 function createBaseStopReport(): StopReport {
   return { source: undefined, command: undefined, cancelPublished: false };
 }
@@ -15432,6 +15820,15 @@ export const ConversationsService = {
       Buffer.from(OwnerCallLeaseResult.encode(value).finish()),
     responseDeserialize: (value: Buffer): OwnerCallLeaseResult => OwnerCallLeaseResult.decode(value),
   },
+  exchangeCallOffer: {
+    path: "/chapchoo.conversations.Conversations/ExchangeCallOffer" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: OwnerCallOffer): Buffer => Buffer.from(OwnerCallOffer.encode(value).finish()),
+    requestDeserialize: (value: Buffer): OwnerCallOffer => OwnerCallOffer.decode(value),
+    responseSerialize: (value: OwnerCallAnswer): Buffer => Buffer.from(OwnerCallAnswer.encode(value).finish()),
+    responseDeserialize: (value: Buffer): OwnerCallAnswer => OwnerCallAnswer.decode(value),
+  },
   /** Read the persisted input target independently of native activity and Work. */
   inputTarget: {
     path: "/chapchoo.conversations.Conversations/InputTarget" as const,
@@ -15694,6 +16091,7 @@ export interface ConversationsServer extends UntypedServiceImplementation {
   current: handleUnaryCall<OwnerConversationRequest, OwnerConversation>;
   /** Device reservation only; no media, native input or Chat message is submitted. */
   callLease: handleUnaryCall<OwnerCallLeaseRequest, OwnerCallLeaseResult>;
+  exchangeCallOffer: handleUnaryCall<OwnerCallOffer, OwnerCallAnswer>;
   /** Read the persisted input target independently of native activity and Work. */
   inputTarget: handleUnaryCall<OwnerConversationRequest, CurrentCaptureState>;
   systemPrompt: handleUnaryCall<OwnerConversationRequest, CurrentSystemPrompt>;
@@ -15756,6 +16154,21 @@ export interface ConversationsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: OwnerCallLeaseResult) => void,
+  ): ClientUnaryCall;
+  exchangeCallOffer(
+    request: OwnerCallOffer,
+    callback: (error: ServiceError | null, response: OwnerCallAnswer) => void,
+  ): ClientUnaryCall;
+  exchangeCallOffer(
+    request: OwnerCallOffer,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: OwnerCallAnswer) => void,
+  ): ClientUnaryCall;
+  exchangeCallOffer(
+    request: OwnerCallOffer,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: OwnerCallAnswer) => void,
   ): ClientUnaryCall;
   /** Read the persisted input target independently of native activity and Work. */
   inputTarget(
@@ -16372,6 +16785,17 @@ export const ConnectorCaptureService = {
     responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
     responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
   },
+  checkCallLease: {
+    path: "/chapchoo.conversations.ConnectorCapture/CheckCallLease" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ConnectorCallLeaseCheck): Buffer =>
+      Buffer.from(ConnectorCallLeaseCheck.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ConnectorCallLeaseCheck => ConnectorCallLeaseCheck.decode(value),
+    responseSerialize: (value: ConnectorCallLeaseGrant): Buffer =>
+      Buffer.from(ConnectorCallLeaseGrant.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ConnectorCallLeaseGrant => ConnectorCallLeaseGrant.decode(value),
+  },
   reportStop: {
     path: "/chapchoo.conversations.ConnectorCapture/ReportStop" as const,
     requestStream: false as const,
@@ -16484,6 +16908,7 @@ export interface ConnectorCaptureServer extends UntypedServiceImplementation {
   readGoalContext: handleUnaryCall<GoalContextRequest, GoalContext>;
   reportRequest: handleUnaryCall<LiveRequestReport, Empty>;
   checkStop: handleUnaryCall<StopCheck, Empty>;
+  checkCallLease: handleUnaryCall<ConnectorCallLeaseCheck, ConnectorCallLeaseGrant>;
   reportStop: handleUnaryCall<StopReport, Empty>;
   pullAnswer: handleUnaryCall<AnswerChunkRequest, AnswerChunk>;
   reportAnswer: handleUnaryCall<AnswerReport, Empty>;
@@ -16805,6 +17230,21 @@ export interface ConnectorCaptureClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  checkCallLease(
+    request: ConnectorCallLeaseCheck,
+    callback: (error: ServiceError | null, response: ConnectorCallLeaseGrant) => void,
+  ): ClientUnaryCall;
+  checkCallLease(
+    request: ConnectorCallLeaseCheck,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ConnectorCallLeaseGrant) => void,
+  ): ClientUnaryCall;
+  checkCallLease(
+    request: ConnectorCallLeaseCheck,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ConnectorCallLeaseGrant) => void,
   ): ClientUnaryCall;
   reportStop(request: StopReport, callback: (error: ServiceError | null, response: Empty) => void): ClientUnaryCall;
   reportStop(
