@@ -132,6 +132,11 @@ create_run_directory() {
   printf 'iOS build and diagnostic directory: %s\n' "$RUN_DIR"
 }
 
+simulator_timeline_has_events() {
+  # Compact output includes a header even when there are no event rows.
+  LC_ALL=C grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} ' "$1"
+}
+
 backfill_simulator_timeline() (
   # Read only persisted records, with independent time and file-size bounds.
   set -o posix && ulimit -f 2048 || exit 1
@@ -191,14 +196,16 @@ PY
       else
         wait "$timeline_pid" && timeline_status=early-exit:0 || timeline_status="early-exit:$?"
       fi
-      # Compact output includes a header even when there are no event rows.
-      if [[ "$timeline_status" == early-exit:* ]] &&
-        ! LC_ALL=C grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} ' "$RUN_DIR/simulator-timeline.log"; then
+      if ! simulator_timeline_has_events "$RUN_DIR/simulator-timeline.log"; then
         local minutes="$(( (SECONDS - timeline_start) / 60 + 1 ))m"
         if backfill_simulator_timeline "$simulator" "$minutes" "$timeline_predicate" \
           > "$RUN_DIR/simulator-timeline-backfill.log" \
           2> "$RUN_DIR/simulator-timeline-backfill-stderr.log"; then
-          backfill=completed
+          if simulator_timeline_has_events "$RUN_DIR/simulator-timeline-backfill.log"; then
+            backfill=completed
+          else
+            backfill=empty
+          fi
         else
           backfill="exit:$?"
         fi
