@@ -512,6 +512,7 @@ impl wire::connector_authentication_server::ConnectorAuthentication
                 Some(Operation::Input(input)) => Some(input.agent_id.as_str()),
                 Some(Operation::Answer(answer)) => Some(answer.agent_id.as_str()),
                 Some(Operation::VoiceOffer(offer)) => Some(offer.agent_id.as_str()),
+                Some(Operation::CallCaptions(read)) => Some(read.agent_id.as_str()),
                 Some(Operation::Stop(_)) => Some(bound_agent.as_str()),
                 Some(Operation::ReadSharedOriginal(read)) => {
                     let request = read.scope.as_ref().ok_or_else(|| {

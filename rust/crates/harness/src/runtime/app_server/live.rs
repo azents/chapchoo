@@ -23,7 +23,7 @@ struct Ingress {
 
 struct CaptionFeed {
     lane: crate::codex_captions::CodexCaptionLane,
-    sender: tokio::sync::mpsc::Sender<crate::SpeechUpdate>,
+    sender: tokio::sync::watch::Sender<crate::CaptionWindow>,
 }
 
 struct LiveRequest {
@@ -252,12 +252,11 @@ impl Ingress {
             }
             let mut feed = captions.lock().map_err(|_| Error::Protocol)?;
             if let Some(active) = feed.as_mut() {
-                let gap = active.lane.observe(&frame).is_some_and(|delta| {
-                    delta.text.len() > 8 * 1024
-                        || delta.item.len() > 512
-                        || active.sender.try_send(delta).is_err()
-                });
-                if gap || active.lane.ended() || active.sender.is_closed() {
+                if let Some(delta) = active.lane.observe(&frame) {
+                    active.sender.send_modify(|window| window.append(delta));
+                }
+                if active.lane.ended() || active.sender.is_closed() {
+                    active.sender.send_replace(crate::CaptionWindow::default());
                     *feed = None;
                 }
             }
@@ -517,7 +516,7 @@ impl LiveThread {
         &self,
         target: &NativeTextTarget,
         session: String,
-    ) -> Result<tokio::sync::mpsc::Receiver<crate::SpeechUpdate>, Error> {
+    ) -> Result<tokio::sync::watch::Receiver<crate::CaptionWindow>, Error> {
         let ingress = &self.connection.ingress;
         if self.is_closed() || ingress.root.get().is_none_or(|root| &root.target != target) {
             return Err(Error::NotAdmitted);
@@ -532,7 +531,7 @@ impl LiveThread {
         if feed.as_ref().is_some_and(|f| !f.sender.is_closed()) {
             return Err(Error::NotAdmitted);
         }
-        let (sender, receiver) = tokio::sync::mpsc::channel(16);
+        let (sender, receiver) = tokio::sync::watch::channel(crate::CaptionWindow::default());
         *feed = Some(CaptionFeed { lane, sender });
         Ok(receiver)
     }

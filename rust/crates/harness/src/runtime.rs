@@ -220,7 +220,7 @@ enum Command {
         target: NativeTextTarget,
         owner: NativeAuthenticationBinding,
         session: String,
-        result: oneshot::Sender<Result<mpsc::Receiver<crate::SpeechUpdate>, Error>>,
+        result: oneshot::Sender<Result<tokio::sync::watch::Receiver<crate::CaptionWindow>, Error>>,
     },
     Preparation(oneshot::Sender<Option<crate::NativePreparationObservation>>),
     AuthenticationBinding(oneshot::Sender<Result<Option<NativeAuthenticationBinding>, Error>>),
@@ -739,7 +739,7 @@ impl NativeHandle {
         target: NativeTextTarget,
         owner: NativeAuthenticationBinding,
         session: String,
-    ) -> Result<mpsc::Receiver<crate::SpeechUpdate>, Error> {
+    ) -> Result<tokio::sync::watch::Receiver<crate::CaptionWindow>, Error> {
         let (result, rx) = oneshot::channel();
         self.sender
             .try_send(Command::WatchCaptions {

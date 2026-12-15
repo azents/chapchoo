@@ -198,7 +198,7 @@ pub mod conversations {
         OwnerCallOffer,
         OwnerCallAnswer,
         CallCaptionRead,
-        CallCaptionDelta,
+        CallCaptionSegment,
         CallCaptionBatch,
         owner_call_lease_request::Action,
         ActiveCallLease,

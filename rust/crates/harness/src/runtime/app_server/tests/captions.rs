@@ -148,21 +148,25 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
                 "outputAudio/delta",
                 json!({"threadId":"root","audio":{"data":"synthetic"}}),
             ),
-            notification("closed", json!({"threadId":"root"})),
         ] {
             send(&mut write, event).await?;
         }
-        let caption = feed.recv().await.ok_or("Missing caption")?;
-        assert_eq!(caption.speaker, crate::CaptionSpeaker::User);
-        assert!(caption.item == "item" && caption.text == "volatile marker");
-        assert!(!format!("{caption:?}").contains("marker"));
-        assert!(feed.recv().await.is_none());
+        feed.changed().await?;
+        {
+            let window = feed.borrow_and_update();
+            let caption = window.segments().first().ok_or("Missing caption")?;
+            assert_eq!(caption.speaker, crate::CaptionSpeaker::User);
+            assert_eq!(caption.text, "volatile marker");
+        }
+        send(&mut write,notification("closed", json!({"threadId":"root"}))).await?;
+        while feed.changed().await.is_ok() {}
+        assert!(feed.borrow().segments().is_empty());
         assert!(capture.is_empty()?);
         assert!(observed.current()?.work.is_none());
         observed.enable_normal_endings()?;
         // Leave the receiver idle until the ordinary turn-start barrier has
-        // passed. No yield/sleep is evidence of queue overflow.
-        let mut stalled = thread.watch_captions(&target, "busy".into())?;
+        // passed. A burst before playback must not poison the caption window.
+        let stalled = thread.watch_captions(&target, "busy".into())?;
         for event in [
             notification("started", json!({"threadId":"root","realtimeSessionId":"busy","version":"v3"})),
             notification("item/started", json!({"threadId":"root","item":{
@@ -181,11 +185,9 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         while observed.current()?.work.is_none() {
             observed.wait_change().await;
         }
-        let mut buffered = 0;
-        while stalled.recv().await.is_some() {buffered+=1;}
-        assert_eq!(buffered,16);
+        assert_eq!(stalled.borrow().segments()[0].text,"x".repeat(17));
         assert!(!capture.is_empty()?);
-        // The caption feed is gone, but the work continues. Native handoff
+        // The caption feed is independent of ordinary work. Native handoff
         // can carry unfinished speech inside an ordinary user-message item.
         let delegation=json!({"id":"handoff","type":"userMessage","clientId":null,
             "content":[{"type":"text","text":"<realtime_delegation>\n  <input>read fixture</input>\n  <transcript_delta>user: unfinished-marker</transcript_delta>\n</realtime_delegation>"}]});
@@ -205,12 +207,13 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         assert!(bodies.iter().all(|b| !b.contains("unfinished-marker") && !b.contains("volatile marker")));
         assert!(bodies.iter().any(|b|b.contains("item/completed") && b.contains("ordinary typed marker")));
         assert!(bodies.iter().any(|b|b.contains("turn/completed") && b.contains("ordinary typed marker")));
+        drop(stalled);
         let mut eof = thread.watch_captions(&target,"end".into())?;
         // Keep the LiveThread and command handle alive while the wire exits.
         drop(write);
         drop(input);
         assert!(driver.await?.is_err());
-        assert!(eof.recv().await.is_none());
+        assert!(eof.changed().await.is_err());
         assert!(thread.watch_captions(&target,"retired".into()).is_err());
         Ok(())
     })

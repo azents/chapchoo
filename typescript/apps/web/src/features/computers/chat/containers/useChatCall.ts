@@ -150,28 +150,20 @@ export function useChatCall(
               setCaptions([]);
               return;
             }
-            if (result.deltas.length) {
-              setCaptions((prior) => {
-                if (life.signal.aborted) {
-                  return prior;
-                }
-                const next = new Map(prior.map((item) => [item.segment, item]));
-                for (const delta of result.deltas) {
-                  const text =
-                    (next.get(delta.segment)?.text ?? "") + delta.text;
-                  next.set(delta.segment, {
-                    ...delta,
-                    text: text.slice(-8192),
-                  });
-                }
-                return Array.from(next.values()).slice(-12);
-              });
-            }
+            setCaptions(result.segments);
             window.setTimeout(() => readCaptions(callId), 1000);
           })
-          .catch(() => {
+          .catch((error: unknown) => {
             if (!life.signal.aborted) {
               setCaptions([]);
+              const code = requestCode(error);
+              if (
+                code === null ||
+                code === "SERVICE_UNAVAILABLE" ||
+                code === "TIMEOUT"
+              ) {
+                window.setTimeout(() => readCaptions(callId), 1000);
+              }
             }
           });
       }

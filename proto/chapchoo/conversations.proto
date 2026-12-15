@@ -54,13 +54,13 @@ message CallCaptionRead {
   string tab_id = 3;
   string call_id = 4;
 }
-message CallCaptionDelta {
+message CallCaptionSegment {
   uint32 segment = 1;
   bool assistant = 2;
   string text = 3;
 }
 message CallCaptionBatch {
-  repeated CallCaptionDelta deltas = 1;
+  repeated CallCaptionSegment segments = 1;
   bool ended = 2;
 }
 message OwnerCallLeaseRequest {

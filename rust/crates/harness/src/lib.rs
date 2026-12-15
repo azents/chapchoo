@@ -18,7 +18,7 @@ pub use authentication::{
 };
 pub use capture::{CaptureBoundary, CaptureLog, CapturePass, CapturedEvent};
 pub use chapchoo_attachment_raster::AttachmentRasterFormat;
-pub use codex_captions::{CaptionSpeaker, SpeechUpdate};
+pub use codex_captions::{CaptionSegment, CaptionSpeaker, CaptionWindow, SpeechUpdate};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use preparation::macos::{MacCodexInstallation, MacCodexPreparer};
 pub use preparation::{

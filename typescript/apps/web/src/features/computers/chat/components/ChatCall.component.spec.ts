@@ -64,19 +64,31 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
       if (method === "conversations.readCallCaptions") {
         expect(req.callId).toBe("call-3");
         captionReads++;
-        if (captionReads > 1) {
+        if (captionReads === 2) {
+          await route.abort("failed");
+          return;
+        }
+        if (captionReads > 3) {
           pendingCaption.resolve();
           await releaseCaption.promise;
           value = {
-            deltas: [{ segment: 3, assistant: false, text: "Stale speech" }],
+            segments: [{ segment: 4, assistant: false, text: "Stale speech" }],
             ended: false,
           };
         } else {
           value = {
-            deltas: [
-              { segment: 1, assistant: false, text: "Provisional " },
-              { segment: 1, assistant: false, text: "user speech" },
+            segments: [
+              { segment: 1, assistant: false, text: "Provisional user speech" },
               { segment: 2, assistant: true, text: "Provisional reply" },
+              ...(captionReads === 3
+                ? [
+                    {
+                      segment: 3,
+                      assistant: false,
+                      text: "Speech after a missed response",
+                    },
+                  ]
+                : []),
             ],
             ended: false,
           };
@@ -221,6 +233,7 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   const captions = page.locator("[data-call-caption]");
   await expect(captions.nth(0)).toContainText("Provisional user speech");
   await expect(captions.nth(1)).toContainText("Provisional reply");
+  await expect(captions.nth(2)).toContainText("Speech after a missed response");
   await pendingCaption.promise;
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent("pagehide")),

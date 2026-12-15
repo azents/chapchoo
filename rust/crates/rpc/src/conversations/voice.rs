@@ -85,11 +85,10 @@ impl Signaling {
             .call_captions
             .filter(|b| {
                 result.admitted == Some(true)
-                    && b.deltas.len() <= 16
-                    && b.deltas
+                    && b.segments.len() <= 12
+                    && b.segments
                         .iter()
-                        .all(|d| d.segment != 0 && d.text.len() <= 8192)
-                    && b.deltas.iter().map(|d| d.text.len()).sum::<usize>() <= 32 * 1024
+                        .all(|d| d.segment != 0 && d.text.len() <= 2048)
             })
             .ok_or_else(|| Status::unavailable("Call captions are unavailable"))
     }

@@ -205,14 +205,14 @@ export interface CallCaptionRead {
   callId: string;
 }
 
-export interface CallCaptionDelta {
+export interface CallCaptionSegment {
   segment: number;
   assistant: boolean;
   text: string;
 }
 
 export interface CallCaptionBatch {
-  deltas: CallCaptionDelta[];
+  segments: CallCaptionSegment[];
   ended: boolean;
 }
 
@@ -1662,12 +1662,12 @@ export const CallCaptionRead: MessageFns<CallCaptionRead> = {
   },
 };
 
-function createBaseCallCaptionDelta(): CallCaptionDelta {
+function createBaseCallCaptionSegment(): CallCaptionSegment {
   return { segment: 0, assistant: false, text: "" };
 }
 
-export const CallCaptionDelta: MessageFns<CallCaptionDelta> = {
-  encode(message: CallCaptionDelta, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+export const CallCaptionSegment: MessageFns<CallCaptionSegment> = {
+  encode(message: CallCaptionSegment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.segment !== 0) {
       writer.uint32(8).uint32(message.segment);
     }
@@ -1680,7 +1680,7 @@ export const CallCaptionDelta: MessageFns<CallCaptionDelta> = {
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): CallCaptionDelta {
+  decode(input: BinaryReader | Uint8Array, length?: number): CallCaptionSegment {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
     if (previousRecursionDepth >= 100) {
@@ -1689,7 +1689,7 @@ export const CallCaptionDelta: MessageFns<CallCaptionDelta> = {
     (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
     try {
       const end = length === undefined ? reader.len : reader.pos + length;
-      const message = createBaseCallCaptionDelta();
+      const message = createBaseCallCaptionSegment();
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
@@ -1729,11 +1729,11 @@ export const CallCaptionDelta: MessageFns<CallCaptionDelta> = {
     }
   },
 
-  create<I extends Exact<DeepPartial<CallCaptionDelta>, I>>(base?: I): CallCaptionDelta {
-    return CallCaptionDelta.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<CallCaptionSegment>, I>>(base?: I): CallCaptionSegment {
+    return CallCaptionSegment.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<CallCaptionDelta>, I>>(object: I): CallCaptionDelta {
-    const message = createBaseCallCaptionDelta();
+  fromPartial<I extends Exact<DeepPartial<CallCaptionSegment>, I>>(object: I): CallCaptionSegment {
+    const message = createBaseCallCaptionSegment();
     message.segment = object.segment ?? 0;
     message.assistant = object.assistant ?? false;
     message.text = object.text ?? "";
@@ -1742,13 +1742,13 @@ export const CallCaptionDelta: MessageFns<CallCaptionDelta> = {
 };
 
 function createBaseCallCaptionBatch(): CallCaptionBatch {
-  return { deltas: [], ended: false };
+  return { segments: [], ended: false };
 }
 
 export const CallCaptionBatch: MessageFns<CallCaptionBatch> = {
   encode(message: CallCaptionBatch, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    for (const v of message.deltas) {
-      CallCaptionDelta.encode(v!, writer.uint32(10).fork()).join();
+    for (const v of message.segments) {
+      CallCaptionSegment.encode(v!, writer.uint32(10).fork()).join();
     }
     if (message.ended !== false) {
       writer.uint32(16).bool(message.ended);
@@ -1774,7 +1774,7 @@ export const CallCaptionBatch: MessageFns<CallCaptionBatch> = {
               break;
             }
 
-            message.deltas.push(CallCaptionDelta.decode(reader, reader.uint32()));
+            message.segments.push(CallCaptionSegment.decode(reader, reader.uint32()));
             continue;
           }
           case 2: {
@@ -1802,7 +1802,7 @@ export const CallCaptionBatch: MessageFns<CallCaptionBatch> = {
   },
   fromPartial<I extends Exact<DeepPartial<CallCaptionBatch>, I>>(object: I): CallCaptionBatch {
     const message = createBaseCallCaptionBatch();
-    message.deltas = object.deltas?.map((e) => CallCaptionDelta.fromPartial(e)) || [];
+    message.segments = object.segments?.map((e) => CallCaptionSegment.fromPartial(e)) || [];
     message.ended = object.ended ?? false;
     return message;
   },
