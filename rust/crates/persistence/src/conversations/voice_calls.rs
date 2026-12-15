@@ -211,13 +211,22 @@ impl Store {
                 if !authority::input_ready!(connection, dialect, context.computer_id, Some(agent)) {
                     return Err(StoreError::InvalidTransition);
                 }
-                let (route, _) = delivery::dispatch_route!(
-                    connection,
-                    dialect,
-                    route,
-                    context.computer_id,
-                    agent
-                );
+                // This dispatch check authenticates the Connector, not the
+                // caller. Only the owner checks may invalidate a Web session.
+                let (route, _) = async {
+                    Ok(delivery::dispatch_route!(
+                        connection,
+                        dialect,
+                        route,
+                        context.computer_id,
+                        agent
+                    ))
+                }
+                .await
+                .map_err(|error| match error {
+                    StoreError::Unauthenticated => StoreError::Conflict,
+                    other => other,
+                })?;
                 let execution = route._execution_id;
                 let source=diesel::sql_query(dialect.query(
                     "SELECT x.operation_id AS launch_operation_id,x.authentication_id,v.source_snapshot,v.native_session_id

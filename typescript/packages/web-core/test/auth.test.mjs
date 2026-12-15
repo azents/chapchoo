@@ -319,6 +319,18 @@ test("Admin denial publishes rotation without dispatching or destroying General 
   );
 });
 
+test("a voice host route conflict after renewal keeps the owner's cookie", async () => {
+  const context = requestSession(async () => session());
+  await assert.rejects(
+    context.authenticated(async () => {
+      throw new RpcFailure(status.ABORTED, "DOMAIN_REASON_CONFLICT");
+    }),
+    { reason: "DOMAIN_REASON_CONFLICT" },
+  );
+  assert.match(context.outgoingCookie(), new RegExp(`=${B};`));
+  assert.doesNotMatch(context.outgoingCookie(), /Max-Age=0/);
+});
+
 test("post-renewal invalidation overrides the cookie candidate", async () => {
   const context = requestSession(async () => session());
   await assert.rejects(

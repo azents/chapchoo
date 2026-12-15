@@ -306,6 +306,22 @@ async fn exercise(
     else {
         return Err("Expected a call on the replacement launch".into());
     };
+    fixture_sql("UPDATE connector_connections SET expires_at=1")?;
+    for action in [
+        for_attempt("expired-host"),
+        Action::Inspect {
+            call: &active,
+            route: &route,
+        },
+    ] {
+        assert!(matches!(
+            store
+                .voice_call((&owner).into(), scope(win), action, policy)
+                .await,
+            Err(StoreError::Conflict)
+        ));
+    }
+    assert!(store.agent(&owner, &f.agent.id, now()?).await.is_ok());
     store.logout_session(&owner, now()?).await?;
     assert!(
         store
