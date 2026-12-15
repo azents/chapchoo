@@ -178,7 +178,7 @@ impl Owner {
             }
             tree.verified(Path::new(""))?;
             for binding in &self.state.bindings {
-                if !binding.ready || binding.suspension == Some(Suspension::WaitingForExit) {
+                if !binding.ready || binding.suspension.is_some() {
                     return Err(blocked());
                 }
                 tree.verified(&binding.relative)?;

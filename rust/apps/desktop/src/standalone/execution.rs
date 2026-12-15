@@ -354,10 +354,20 @@ impl Host {
         self.check()?;
         let root = self.root.clone();
         let id = agent.to_owned();
-        let storage = tokio::task::spawn_blocking(move || crate::workspaces::local(&root, &id))
-            .await
-            .map_err(|_| DesktopError::Workspace)?
-            .map_err(|_| DesktopError::Workspace)?;
+        let crate::workspaces::Placement {
+            storage, recovery, ..
+        } = tokio::task::spawn_blocking(move || {
+            crate::workspaces::open_placement(
+                &root,
+                &root,
+                &id,
+                crate::workspaces::Open::Execution,
+                None,
+            )
+        })
+        .await
+        .map_err(|_| DesktopError::Workspace)?
+        .map_err(|_| DesktopError::Workspace)?;
         if execution
             .as_ref()
             .is_some_and(|execution| !execution.task.is_finished())
@@ -365,6 +375,7 @@ impl Host {
             return Ok(());
         }
         if start == ExecutionStart::OpenConversation
+            && recovery.is_none()
             && self
                 .store
                 .has_local_pending_input(&self.owner, agent, now()?)
@@ -387,7 +398,7 @@ impl Host {
         self.check()?;
         let session = self
             .store
-            .reserve_local_execution(
+            .reserve_workspace_execution(
                 &self.owner,
                 agent,
                 &ConnectorSessionDraft {
@@ -395,10 +406,16 @@ impl Host {
                     initial_key: BearerSecret::generate().map_err(|_| DesktopError::Runtime)?,
                 },
                 now()?,
+                recovery.as_deref(),
             )
             .await?;
-        let storage = crate::workspaces::track_runtime(&self.root, storage, &session.execution_id)
-            .map_err(|_| DesktopError::Workspace)?;
+        let storage = crate::workspaces::track_runtime(
+            &self.root,
+            storage,
+            &session.execution_id,
+            recovery.as_deref(),
+        )
+        .map_err(|_| DesktopError::Workspace)?;
         let native = self.native_mac_owner(storage.clone())?;
         let stop = CancellationToken::new();
         let attachments = crate::workspaces::attachments(&self.root, &storage)

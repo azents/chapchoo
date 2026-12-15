@@ -7,7 +7,6 @@ use std::{
 
 use chapchoo::connector::{LocalAttachmentIdentity, StandaloneConnector};
 use chapchoo_crypto::BearerSecret;
-use chapchoo_harness::NativeStorage;
 use chapchoo_protocol::computers::{self as wire, agents_client::AgentsClient};
 use prost::Message;
 use serde::Deserialize;
@@ -333,7 +332,13 @@ impl AccountHost {
         control: Channel,
     ) -> Result<Execution, Error> {
         let agent = assignment.agent_id.clone();
-        let (storage, attachments, witness) = workspace(identity, &agent, None).await?;
+        let (placement, attachments) =
+            workspace(identity, &agent, crate::workspaces::Open::Execution).await?;
+        let crate::workspaces::Placement {
+            storage,
+            witness,
+            recovery,
+        } = placement;
         let data = identity
             .directory
             .parent()
@@ -358,6 +363,7 @@ impl AccountHost {
                 binding_secret: witness.to_vec(),
                 request_id: request_id.clone(),
                 expected_execution_id,
+                recovery_execution_id: recovery.clone(),
             },
         )?))
         .await?
@@ -376,7 +382,7 @@ impl AccountHost {
         .await
         .map_err(|_| Error::Storage)?
         .map_err(|_| Error::WorkspaceUnavailable)?;
-        let storage = crate::workspaces::track_runtime(&catalog, storage, &id)
+        let storage = crate::workspaces::track_runtime(&catalog, storage, &id, recovery.as_deref())
             .map_err(|_| Error::WorkspaceUnavailable)?;
         let native = crate::standalone::mac_native_owner(app, storage.clone())
             .await
@@ -588,8 +594,8 @@ async fn fingerprint(client: Channel) -> Result<[u8; 16], Error> {
 async fn workspace(
     identity: &MacIdentity,
     agent: &str,
-    name: Option<&str>,
-) -> Result<(NativeStorage, LocalAttachmentIdentity, [u8; 32]), Error> {
+    access: crate::workspaces::Open,
+) -> Result<(crate::workspaces::Placement, LocalAttachmentIdentity), Error> {
     let scope = crate::workspaces::Hosted {
         server: identity.server.ok_or(Error::UnexpectedResponse)?,
         account: identity.key.account_id.clone(),
@@ -601,18 +607,17 @@ async fn workspace(
     };
     let directory = identity.directory.clone();
     let agent = agent.to_owned();
-    let name = name.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
         let data = directory
             .parent()
             .and_then(std::path::Path::parent)
             .ok_or(Error::Storage)?;
-        let (storage, key) =
-            crate::workspaces::resolve(data, &directory, &agent, name.as_deref(), Some(scope))
+        let placement =
+            crate::workspaces::open_placement(data, &directory, &agent, access, Some(scope))
                 .map_err(|_| Error::WorkspaceUnavailable)?;
-        let attachments = crate::workspaces::attachments(data, &storage)
+        let attachments = crate::workspaces::attachments(data, &placement.storage)
             .map_err(|_| Error::WorkspaceUnavailable)?;
-        Ok((storage, attachments, key))
+        Ok((placement, attachments))
     })
     .await
     .map_err(|_| Error::WorkspaceUnavailable)?
@@ -626,7 +631,12 @@ async fn report_workspace(
     name: &str,
     pending: bool,
 ) -> Result<wire::Agent, Error> {
-    let workspace = workspace(identity, agent, pending.then_some(name)).await;
+    let workspace = workspace(
+        identity,
+        agent,
+        crate::workspaces::Open::Ordinary(pending.then(|| name.to_owned())),
+    )
+    .await;
     if !pending && let Err(error) = workspace {
         return Err(error);
     }
@@ -636,7 +646,7 @@ async fn report_workspace(
         binding_secret: workspace
             .as_ref()
             .ok()
-            .map(|(_, _, witness)| witness.to_vec()),
+            .map(|(placement, _)| placement.witness.to_vec()),
     };
     let saved = grpc(agents.finish_mac_workspace(authorized(credential, requested)?)).await?;
     workspace?;
