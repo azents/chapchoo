@@ -38,10 +38,12 @@ pub enum VoiceCallOutcome {
     Admitted {
         call: String,
         expires_at: i64,
+        remaining_ms: i64,
     },
     Current {
         call: String,
         expires_at: i64,
+        remaining_ms: i64,
     },
     Busy,
     Retired,
@@ -298,6 +300,7 @@ impl Store {
                 return Ok(VoiceCallOutcome::Current {
                     call: row.id.to_dto(EntityKind::VoiceCall),
                     expires_at,
+                    remaining_ms: expires_at - now,
                 });
             }
             let (execution, src) = binding.ok_or(StoreError::Integrity)?;
@@ -315,6 +318,7 @@ impl Store {
                 VoiceCallOutcome::Admitted {
                     call: id.to_dto(EntityKind::VoiceCall),
                     expires_at,
+                    remaining_ms: expires_at - now,
                 }
             } else {
                 VoiceCallOutcome::Busy

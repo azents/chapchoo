@@ -13,6 +13,12 @@ function microphone() {
 }
 
 function fixture(getMic) {
+  const remote = Object.assign(new EventTarget(), {
+    kind: "audio",
+    readyState: "live",
+  });
+  const transceiver = { currentDirection: "sendrecv", sender: null };
+  const audio = { play: () => Promise.resolve(), pause() {} };
   const peer = Object.assign(new EventTarget(), {
     connectionState: "new",
     iceGatheringState: "complete",
@@ -25,17 +31,21 @@ function fixture(getMic) {
       this.localDescription = description;
     },
     addTrack() {
-      return {
+      transceiver.sender = {
         replaceTrack: async (track) => {
           this.replaced.push(track);
         },
       };
+      return transceiver.sender;
     },
+    getTransceivers: () => [transceiver],
     createDataChannel(label) {
       assert.equal(label, "oai-events");
     },
     async setRemoteDescription(description) {
       this.answers.push(description);
+      if (transceiver.currentDirection === "sendrecv")
+        this.ontrack({ track: remote, transceiver });
       this.connectionState = "connected";
       this.dispatchEvent(new Event("connectionstatechange"));
     },
@@ -45,11 +55,14 @@ function fixture(getMic) {
   });
   return {
     peer,
+    remote,
+    transceiver,
+    audio,
     env: {
       microphone: getMic,
       peer: () => peer,
-      audio: () => assert.fail("unexpected playback"),
-      stream: () => assert.fail("unexpected stream"),
+      audio: () => audio,
+      stream: (track) => ({ getTracks: () => [track] }),
     },
   };
 }
@@ -120,6 +133,54 @@ test("mute releases the microphone; explicit unmute replaces it and peer failure
   assert.equal(interruptions, 1);
   call.close();
   assert.equal(interruptions, 1);
+});
+
+test("data-only or one-way answers cannot report a connected call", async () => {
+  for (const direction of [null, "recvonly", "sendonly", "inactive"]) {
+    const mic = microphone();
+    const ctx = fixture(async () => mic);
+    ctx.transceiver.currentDirection = direction;
+    await assert.rejects(
+      openVoicePeer(
+        new AbortController().signal,
+        async () => "answer",
+        () => assert.fail(),
+        ctx.env,
+      ),
+      /Two-way audio/,
+    );
+    assert.equal(mic.track.stopped, true);
+  }
+});
+
+test("waits for playback and retires capture when the remote track ends", async () => {
+  const mic = microphone();
+  const ctx = fixture(async () => mic);
+  const entered = Promise.withResolvers();
+  const allow = Promise.withResolvers();
+  ctx.audio.play = () => {
+    entered.resolve();
+    return allow.promise;
+  };
+  let interruptions = 0;
+  const call = openVoicePeer(
+    new AbortController().signal,
+    async () => "answer",
+    () => interruptions++,
+    ctx.env,
+  );
+  await entered.promise;
+  assert.equal(
+    await Promise.race([call, Promise.resolve("pending")]),
+    "pending",
+  );
+  allow.resolve();
+  await call;
+  ctx.remote.readyState = "ended";
+  ctx.remote.dispatchEvent(new Event("ended"));
+  assert.equal(interruptions, 1);
+  assert.equal(mic.track.stopped, true);
+  assert.equal(ctx.peer.closed, true);
 });
 
 test("a failed offer exchange closes the peer and does not keep recording", async () => {

@@ -56,7 +56,7 @@ struct Root {
 }
 
 pub(in crate::runtime) struct Connection {
-    client: wire::Client,
+    client: Arc<wire::Client>,
     signaling: std::sync::Weak<SyncMutex<super::voice_signal::Gate>>,
     captions: std::sync::Weak<SyncMutex<Option<CaptionFeed>>>,
     ingress: Arc<Ingress>,
@@ -102,7 +102,7 @@ impl Connection {
         });
         (
             Self {
-                client,
+                client: Arc::new(client),
                 signaling: signal_observer,
                 captions: observer,
                 ingress,
@@ -416,6 +416,7 @@ impl LiveThread {
         target: &NativeTextTarget,
         session: String,
         offer: &str,
+        lifetime: tokio::sync::oneshot::Receiver<()>,
     ) -> Result<super::super::voice::Pending, Error> {
         if self
             .connection
@@ -440,9 +441,53 @@ impl LiveThread {
             }))
         })?;
         let weak = Arc::downgrade(&gate);
-        Ok(Box::pin(async move {
+        let cleanup_gate = weak.clone();
+        let client = Arc::downgrade(&self.connection.client);
+        let id = session.clone();
+        let thread = self.id.clone();
+        tokio::spawn(async move {
+            let _ended = lifetime.await;
+            loop {
+                let (Some(gate), Some(client)) = (cleanup_gate.upgrade(), client.upgrade()) else {
+                    return;
+                };
+                if client.is_closed() {
+                    return;
+                }
+                let stop = match gate.lock() {
+                    Ok(mut g) => g.stop(&id, || {
+                        client.enqueue("thread/realtime/stop", json!({"threadId":thread.as_str()}))
+                    }),
+                    Err(_) => return,
+                };
+                match stop {
+                    // Recheck this generation after known non-dispatch or
+                    // explicit rejection. Never replay an uncertain stop.
+                    Ok(Some(reply)) => match reply.receive().await {
+                        Err(wire::CallFailure::Rejected(_)) => {
+                            if let Ok(mut g) = gate.lock() {
+                                g.stop_rejected(&id);
+                            }
+                        }
+                        _ => return,
+                    },
+                    Err(Error::NotAdmitted) => {}
+                    _ => return,
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+        // Consume the start reply even if the external waiter disappears.
+        let start = tokio::spawn(async move {
             match reply.receive().await {
-                Ok(_) => answer.await.map_err(|_| Error::DeliveryUncertain),
+                Ok(_) => {
+                    if let Some(g) = weak.upgrade() {
+                        g.lock()
+                            .map_err(|_| Error::Protocol)?
+                            .acknowledged(&session);
+                    }
+                    Ok(())
+                }
                 Err(wire::CallFailure::Rejected(code)) => {
                     if let Some(g) = weak.upgrade() {
                         g.lock().map_err(|_| Error::Protocol)?.rejected(&session);
@@ -454,33 +499,11 @@ impl LiveThread {
                 }
                 Err(wire::CallFailure::Uncertain) => Err(Error::DeliveryUncertain),
             }
+        });
+        Ok(Box::pin(async move {
+            start.await.map_err(|_| Error::DeliveryUncertain)??;
+            answer.await.map_err(|_| Error::DeliveryUncertain)
         }))
-    }
-    pub(in crate::runtime) fn end_voice(
-        &self,
-        target: &NativeTextTarget,
-        id: &str,
-    ) -> Result<(), Error> {
-        if self
-            .connection
-            .ingress
-            .root
-            .get()
-            .is_none_or(|root| &root.target != target)
-        {
-            return Err(Error::NotAdmitted);
-        }
-        let gate = self
-            .connection
-            .signaling
-            .upgrade()
-            .ok_or(Error::NotAdmitted)?;
-        gate.lock().map_err(|_| Error::Protocol)?.stop(id, || {
-            self.connection
-                .client
-                .enqueue("thread/realtime/stop", json!({"threadId":self.id()}))
-        })?;
-        Ok(())
     }
 
     pub(in crate::runtime) fn watch_captions(

@@ -51,7 +51,8 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         setup?;
         let thread = opened?;
         let target = observed.current()?.target.ok_or("Missing root")?;
-        let answer = thread.offer(&target, "physical-first".into(), "fixture offer")?;
+        let (held, lifetime) = tokio::sync::oneshot::channel();
+        let answer = thread.offer(&target, "physical-first".into(), "fixture offer", lifetime)?;
         let start: Value = serde_json::from_str(&input.next().await.ok_or("Missing realtime start")??)?;
         assert_eq!(start["method"], "thread/realtime/start");
         assert_eq!(start["params"]["threadId"], "root");
@@ -65,20 +66,24 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
             ("sdp",json!({"threadId":"root","sdp":"right answer"})),
         ] {send(&mut write,notification(method,params)).await?;}
         assert!(answer.await?.as_str()=="right answer");
-        thread.end_voice(&target,"physical-first")?;
+        drop(held);
         let stop:Value=serde_json::from_str(&input.next().await.ok_or("Missing realtime stop")??)?;
         assert_eq!(stop["method"],"thread/realtime/stop");
         assert_eq!(stop["params"],json!({"threadId":"root"}));
-        send(&mut write,json!({"id":stop["id"],"result":{}})).await?;
-        assert!(thread.offer(&target,"next".into(),"fixture offer").is_err());
+        send(&mut write,json!({"id":stop["id"],"error":{"code":-32603,"message":"fixture"}})).await?;
+        let retry:Value=serde_json::from_str(&input.next().await.ok_or("Missing original-wire stop retry")??)?;
+        assert_eq!(retry["method"],"thread/realtime/stop");
+        assert_eq!(retry["params"],stop["params"]);
+        send(&mut write,json!({"id":retry["id"],"result":{}})).await?;
+        assert!(thread.offer(&target,"next".into(),"fixture offer",tokio::sync::oneshot::channel().1).is_err());
         send(&mut write,notification("item/completed",json!({"threadId":"root","item":{"id":"end","type":"realtimeSessionClosed","realtimeSessionId":"physical-first"}}))).await?;
         send(&mut write,notification("closed",json!({"threadId":"root"}))).await?;
         // A distinct request/response traverses the same ordered reader.
         send(&mut write,json!({"id":"barrier","method":"fixture/barrier","params":{"threadId":"root"}})).await?;
         let fence:Value=serde_json::from_str(&input.next().await.ok_or("Missing barrier")??)?;
         assert_eq!(fence["id"],"barrier");
-        thread.end_voice(&target,"physical-first")?;
-        let rejected=thread.offer(&target,"next".into(),"new offer")?;
+        let (_held, life) = tokio::sync::oneshot::channel();
+        let rejected=thread.offer(&target,"next".into(),"new offer",life)?;
         let next:Value=serde_json::from_str(&input.next().await.ok_or("Missing successor")??)?;
         assert_eq!(next["method"],"thread/realtime/start");
         assert_eq!(next["params"]["realtimeSessionId"],"next");

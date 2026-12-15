@@ -343,18 +343,24 @@ impl Conversations for ConversationServices {
             .map_err(status)?;
         Ok(Response::new(wire::OwnerCallLeaseResult {
             outcome: Some(match outcome {
-                VoiceCallOutcome::Admitted { call, expires_at } => {
-                    Outcome::Admitted(wire::ActiveCallLease {
-                        call_id: call,
-                        expires_at,
-                    })
-                }
-                VoiceCallOutcome::Current { call, expires_at } => {
-                    Outcome::Current(wire::ActiveCallLease {
-                        call_id: call,
-                        expires_at,
-                    })
-                }
+                VoiceCallOutcome::Admitted {
+                    call,
+                    expires_at,
+                    remaining_ms,
+                } => Outcome::Admitted(wire::ActiveCallLease {
+                    call_id: call,
+                    expires_at,
+                    remaining_ms,
+                }),
+                VoiceCallOutcome::Current {
+                    call,
+                    expires_at,
+                    remaining_ms,
+                } => Outcome::Current(wire::ActiveCallLease {
+                    call_id: call,
+                    expires_at,
+                    remaining_ms,
+                }),
                 VoiceCallOutcome::Busy => Outcome::Busy(()),
                 VoiceCallOutcome::Retired => Outcome::Retired(()),
                 VoiceCallOutcome::Inspected { .. } => {

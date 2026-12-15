@@ -18,6 +18,7 @@ pub(super) struct Gate {
 struct Call {
     id: String,
     started: bool,
+    acknowledged: bool,
     closing: bool,
     terminal_item: bool,
     answer: Option<oneshot::Sender<Zeroizing<String>>>,
@@ -44,6 +45,7 @@ impl Gate {
         self.active = Some(Call {
             id: id.to_owned(),
             started: false,
+            acknowledged: false,
             closing: false,
             terminal_item: false,
             answer: Some(send),
@@ -59,6 +61,11 @@ impl Gate {
             self.active = None;
         }
     }
+    pub(super) fn acknowledged(&mut self, id: &str) {
+        if let Some(call) = self.active.as_mut().filter(|c| c.id == id) {
+            call.acknowledged = true;
+        }
+    }
     pub(super) fn stop<T>(
         &mut self,
         id: &str,
@@ -70,6 +77,11 @@ impl Gate {
         if self.mixed_epoch {
             return Err(Error::DeliveryUncertain);
         }
+        // Only issue a thread-scoped stop after native admission; an explicit
+        // start rejection must be able to release the epoch without a late stop.
+        if !call.started && !call.acknowledged {
+            return Err(Error::NotAdmitted);
+        }
         if call.closing {
             return Ok(None);
         }
@@ -77,6 +89,11 @@ impl Gate {
         call.closing = true;
         call.answer.take();
         Ok(Some(pending))
+    }
+    pub(super) fn stop_rejected(&mut self, id: &str) {
+        if let Some(call) = self.active.as_mut().filter(|c| c.id == id) {
+            call.closing = false;
+        }
     }
     pub(super) fn observe(&mut self, method: &str, params: &Value) {
         let Some(call) = self.active.as_mut() else {

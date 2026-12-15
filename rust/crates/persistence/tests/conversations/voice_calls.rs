@@ -88,10 +88,26 @@ async fn exercise(
         store.voice_call((&owner).into(), scope("right"), start(), policy)
     );
     let (call, expires, win, lose) = match (left?, right?) {
-        (Outcome::Admitted { call, expires_at }, Outcome::Busy) => {
+        (
+            Outcome::Admitted {
+                call,
+                expires_at,
+                remaining_ms,
+            },
+            Outcome::Busy,
+        ) => {
+            assert_eq!(remaining_ms, policy.component_validity_ms);
             (call, expires_at, "left", "right")
         }
-        (Outcome::Busy, Outcome::Admitted { call, expires_at }) => {
+        (
+            Outcome::Busy,
+            Outcome::Admitted {
+                call,
+                expires_at,
+                remaining_ms,
+            },
+        ) => {
+            assert_eq!(remaining_ms, policy.component_validity_ms);
             (call, expires_at, "right", "left")
         }
         _ => return Err("Expected exactly one admission".into()),
@@ -128,15 +144,14 @@ async fn exercise(
             .await
             .is_err()
     );
-    assert_eq!(
+    assert!(matches!(
         store
             .voice_call((&owner).into(), scope(win), start(), policy)
             .await?,
         Outcome::Current {
-            call: call.clone(),
-            expires_at: expires
-        }
-    );
+            call: current, expires_at, remaining_ms
+        } if current == call && expires_at == expires && (1..=policy.component_validity_ms).contains(&remaining_ms)
+    ));
     assert!(
         store
             .voice_call(

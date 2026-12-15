@@ -92,7 +92,7 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
         value = {
           type: "admitted",
           callId: `call-${ordinal}`,
-          expiresAt: Date.now() + 60000,
+          remainingMs: 60000,
         };
       } else if (req.action.type === "end") {
         ended.push(req.action.callId);

@@ -150,11 +150,31 @@ export async function openVoicePeer(
     mic = stream;
     sender = pc.addTrack(track, stream);
     pc.createDataChannel("oai-events");
-    pc.ontrack = ({ track }): void => {
-      if (track.kind !== "audio" || lifetime.signal.aborted) return;
+    const playback = new EventTarget();
+    let playing = false;
+    pc.ontrack = ({ track, transceiver }): void => {
+      if (
+        track.kind !== "audio" ||
+        transceiver.sender !== sender ||
+        lifetime.signal.aborted
+      )
+        return;
+      track.addEventListener("ended", failed, {
+        once: true,
+        signal: lifetime.signal,
+      });
+      if (track.readyState !== "live") return failed();
       audio ??= env.audio();
       audio.srcObject = env.stream(track);
-      void audio.play().catch(failed);
+      void audio
+        .play()
+        .then(() => {
+          if (!lifetime.signal.aborted && track.readyState === "live") {
+            playing = true;
+            playback.dispatchEvent(new Event("playing"));
+          }
+        })
+        .catch(failed);
     };
     pc.onconnectionstatechange = (): void => {
       if (["failed", "closed", "disconnected"].includes(pc.connectionState))
@@ -172,12 +192,20 @@ export async function openVoicePeer(
     const answer = await exchange(offer, lifetime.signal);
     lifetime.signal.throwIfAborted();
     await pc.setRemoteDescription({ type: "answer", sdp: answer });
+    if (
+      !pc
+        .getTransceivers()
+        .some((t) => t.sender === sender && t.currentDirection === "sendrecv")
+    ) {
+      throw new Error("Two-way audio was not negotiated");
+    }
     await until(
       pc,
       "connectionstatechange",
       () => pc.connectionState === "connected",
       lifetime.signal,
     );
+    await until(playback, "playing", () => playing, lifetime.signal);
     lifetime.signal.throwIfAborted();
     connected = true;
     return { mute, unmute, close };

@@ -2,7 +2,7 @@ import { openVoicePeer } from "./voice-peer.js";
 import type { VoicePeer, VoicePeerEnvironment } from "./voice-peer.js";
 
 export type CallLeaseResult =
-  | { type: "admitted" | "current"; callId: string; expiresAt: number }
+  | { type: "admitted" | "current"; callId: string; remainingMs: number }
   | { type: "busy" | "retired" };
 
 export interface VoiceSessionTransport {
@@ -47,18 +47,25 @@ export async function startVoiceSession(
     if (connected) interrupted();
   };
   signal.addEventListener("abort", close, { once: true });
-  const schedule = (callId: string, expiresAt: number): void => {
-    const remaining = expiresAt - Date.now();
-    if (!Number.isSafeInteger(expiresAt) || remaining <= 0) {
+  const schedule = (
+    callId: string,
+    remainingMs: number,
+    sent: number,
+  ): void => {
+    // The database calculates validity on its own clock. Charge the entire
+    // request round-trip against the grant, including response delivery time.
+    deadline = sent + remainingMs;
+    const remaining = deadline - performance.now();
+    if (!Number.isSafeInteger(remainingMs) || remaining <= 0) {
       fail();
       return;
     }
-    deadline = expiresAt;
     clearTimeout(expiry);
     expiry = setTimeout(fail, remaining);
     renewal = setTimeout(
       () => {
-        if (life.signal.aborted || Date.now() >= deadline) {
+        const requested = performance.now();
+        if (life.signal.aborted || requested >= deadline) {
           fail();
           return;
         }
@@ -69,12 +76,12 @@ export async function startVoiceSession(
             if (
               result.type !== "current" ||
               result.callId !== callId ||
-              Date.now() >= deadline
+              performance.now() >= deadline
             ) {
               fail();
               return;
             }
-            schedule(callId, result.expiresAt);
+            schedule(callId, result.remainingMs, requested);
           })
           .catch(fail);
       },
@@ -83,6 +90,7 @@ export async function startVoiceSession(
   };
   let cancel: (() => void) | undefined;
   const run = async (): Promise<WebCallResult> => {
+    const requested = performance.now();
     const lease = await transport.start();
     if (life.signal.aborted) {
       if (lease.type === "admitted") retire(lease.callId);
@@ -93,7 +101,7 @@ export async function startVoiceSession(
       return { type: lease.type === "busy" ? "busy" : "not-admitted" };
     }
     id = lease.callId;
-    schedule(lease.callId, lease.expiresAt);
+    schedule(lease.callId, lease.remainingMs, requested);
     life.signal.throwIfAborted();
     const media = await openVoicePeer(
       life.signal,

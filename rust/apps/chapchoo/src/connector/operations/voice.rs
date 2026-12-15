@@ -86,11 +86,14 @@ impl VoiceDispatch {
         };
         let id = self.offer.call_id.clone();
         let sdp = zeroize::Zeroizing::new(std::mem::take(&mut self.offer.sdp));
+        // Bound to the original wire, independent of later credential refresh
+        // or mailbox pressure. Cancellation of this worker drops its holder.
+        let (hold, lifetime) = tokio::sync::oneshot::channel();
         let answer = tokio::select! {
             biased;
             _=shutdown.cancelled()=>None,
             _=self.stream.cancelled()=>None,
-            result=timeout_at(self.deadline.min(expiry),native.exchange_voice_offer(target.clone(),owner.clone(),id.clone(),sdp))=>result.ok().and_then(Result::ok),
+            result=timeout_at(self.deadline.min(expiry),native.exchange_voice_offer(target,owner,id,sdp,lifetime))=>result.ok().and_then(Result::ok),
         };
         // An answer can arrive after revocation. Recheck before disclosure,
         // then keep verifying even when the browser disappears without End.
@@ -134,8 +137,7 @@ impl VoiceDispatch {
         } else {
             self.reply(None);
         }
-        // A matching native end is idempotent and cannot stop a successor.
-        let _ = native.retire_voice(target, owner, id).await;
+        drop(hold);
     }
 }
 impl Operations {

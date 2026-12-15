@@ -9,11 +9,9 @@ pub(super) struct Operation {
     target: NativeTextTarget,
     owner: NativeAuthenticationBinding,
     session: String,
-    action: Action,
-}
-enum Action {
-    Start(Zeroizing<String>, oneshot::Sender<Result<Pending, Error>>),
-    End(oneshot::Sender<Result<(), Error>>),
+    offer: Zeroizing<String>,
+    lifetime: oneshot::Receiver<()>,
+    reply: oneshot::Sender<Result<Pending, Error>>,
 }
 impl Operation {
     pub(super) fn apply(self, state: &State) {
@@ -28,23 +26,12 @@ impl Operation {
                 Session::AppServer(t) => Some(t),
                 _ => None,
             });
-        match self.action {
-            Action::Start(sdp, tx) => {
-                if !tx.is_closed() {
-                    let _ = tx.send(
-                        thread
-                            .ok_or(Error::NotAdmitted)
-                            .and_then(|t| t.offer(&self.target, self.session, &sdp)),
-                    );
-                }
-            }
-            Action::End(tx) => {
-                let _ = tx.send(
-                    thread
-                        .ok_or(Error::NotAdmitted)
-                        .and_then(|t| t.end_voice(&self.target, &self.session)),
-                );
-            }
+        if !self.reply.is_closed() {
+            let _ = self.reply.send(
+                thread
+                    .ok_or(Error::NotAdmitted)
+                    .and_then(|t| t.offer(&self.target, self.session, &self.offer, self.lifetime)),
+            );
         }
     }
 }
@@ -56,6 +43,7 @@ impl NativeHandle {
         owner: NativeAuthenticationBinding,
         session: String,
         offer: Zeroizing<String>,
+        lifetime: oneshot::Receiver<()>,
     ) -> Result<Zeroizing<String>, Error> {
         if offer.is_empty() || offer.len() > 128 * 1024 {
             return Err(Error::NotAdmitted);
@@ -66,29 +54,12 @@ impl NativeHandle {
                 target,
                 owner,
                 session,
-                action: Action::Start(offer, tx),
+                offer,
+                lifetime,
+                reply: tx,
             }))
             .map_err(|_| Error::NotAdmitted)?;
         let pending = rx.await.map_err(|_| Error::DeliveryUncertain)??;
         pending.await
-    }
-    /// ACK means stop was enqueued or this generation was already inactive.
-    /// Only a scoped close witness admits a subsequent native start.
-    pub async fn retire_voice(
-        &self,
-        target: NativeTextTarget,
-        owner: NativeAuthenticationBinding,
-        session: String,
-    ) -> Result<(), Error> {
-        let (tx, rx) = oneshot::channel();
-        self.sender
-            .try_send(Command::Voice(Operation {
-                target,
-                owner,
-                session,
-                action: Action::End(tx),
-            }))
-            .map_err(|_| Error::NotAdmitted)?;
-        rx.await.map_err(|_| Error::DeliveryUncertain)?
     }
 }

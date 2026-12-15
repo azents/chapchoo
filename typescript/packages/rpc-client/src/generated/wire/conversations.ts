@@ -208,6 +208,7 @@ export interface OwnerCallLeaseRequest {
 export interface ActiveCallLease {
   callId: string;
   expiresAt: bigint;
+  remainingMs: bigint;
 }
 
 export interface OwnerCallLeaseResult {
@@ -1661,7 +1662,7 @@ export const OwnerCallLeaseRequest: MessageFns<OwnerCallLeaseRequest> = {
 };
 
 function createBaseActiveCallLease(): ActiveCallLease {
-  return { callId: "", expiresAt: 0n };
+  return { callId: "", expiresAt: 0n, remainingMs: 0n };
 }
 
 export const ActiveCallLease: MessageFns<ActiveCallLease> = {
@@ -1674,6 +1675,12 @@ export const ActiveCallLease: MessageFns<ActiveCallLease> = {
         throw new globalThis.Error("value provided for field message.expiresAt of type int64 too large");
       }
       writer.uint32(16).int64(message.expiresAt);
+    }
+    if (message.remainingMs !== 0n) {
+      if (BigInt.asIntN(64, message.remainingMs) !== message.remainingMs) {
+        throw new globalThis.Error("value provided for field message.remainingMs of type int64 too large");
+      }
+      writer.uint32(24).int64(message.remainingMs);
     }
     return writer;
   },
@@ -1707,6 +1714,14 @@ export const ActiveCallLease: MessageFns<ActiveCallLease> = {
             message.expiresAt = reader.int64() as bigint;
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.remainingMs = reader.int64() as bigint;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1726,6 +1741,9 @@ export const ActiveCallLease: MessageFns<ActiveCallLease> = {
     const message = createBaseActiveCallLease();
     message.callId = object.callId ?? "";
     message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null) ? BigInt(object.expiresAt) : 0n;
+    message.remainingMs = (object.remainingMs !== undefined && object.remainingMs !== null)
+      ? BigInt(object.remainingMs)
+      : 0n;
     return message;
   },
 };

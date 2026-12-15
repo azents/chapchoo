@@ -113,14 +113,14 @@ export const conversationsRouter = router({
             return {
               type: "admitted" as const,
               callId: result.admitted.callId,
-              expiresAt: Number(result.admitted.expiresAt),
+              remainingMs: Number(result.admitted.remainingMs),
             };
           }
           if (result.current) {
             return {
               type: "current" as const,
               callId: result.current.callId,
-              expiresAt: Number(result.current.expiresAt),
+              remainingMs: Number(result.current.remainingMs),
             };
           }
           if (result.busy) {
