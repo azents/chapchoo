@@ -33,13 +33,17 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   const ended: string[] = [];
   let starts = 0;
   let offers = 0;
+  let captionReads = 0;
+  const pendingCaption = Promise.withResolvers<void>();
+  const releaseCaption = Promise.withResolvers<void>();
   let tab: string | null = null;
   await page.route("**/api/trpc/**", async (route) => {
     const method = new URL(route.request().url()).pathname.split("/").at(-1);
     let value: unknown;
     if (
       method === "conversations.callLease" ||
-      method === "conversations.exchangeCallOffer"
+      method === "conversations.exchangeCallOffer" ||
+      method === "conversations.readCallCaptions"
     ) {
       const { json: req } = route.request().postDataJSON() as {
         json: {
@@ -57,7 +61,27 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
         tab = req.tabId;
       }
       expect(req.tabId).toBe(tab);
-      if (method === "conversations.exchangeCallOffer") {
+      if (method === "conversations.readCallCaptions") {
+        expect(req.callId).toBe("call-3");
+        captionReads++;
+        if (captionReads > 1) {
+          pendingCaption.resolve();
+          await releaseCaption.promise;
+          value = {
+            deltas: [{ segment: 3, assistant: false, text: "Stale speech" }],
+            ended: false,
+          };
+        } else {
+          value = {
+            deltas: [
+              { segment: 1, assistant: false, text: "Provisional " },
+              { segment: 1, assistant: false, text: "user speech" },
+              { segment: 2, assistant: true, text: "Provisional reply" },
+            ],
+            ended: false,
+          };
+        }
+      } else if (method === "conversations.exchangeCallOffer") {
         offers++;
         if (req.callId === "call-4" || req.callId === "call-5") {
           await route.fulfill({
@@ -194,9 +218,15 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   await button("Turn microphone on").click();
   await expect(button("Mute microphone")).toBeEnabled();
   expect(await tracks()).toBe("ended,live");
+  const captions = page.locator("[data-call-caption]");
+  await expect(captions.nth(0)).toContainText("Provisional user speech");
+  await expect(captions.nth(1)).toContainText("Provisional reply");
+  await pendingCaption.promise;
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent("pagehide")),
   );
+  releaseCaption.resolve();
+  await expect(captions).toHaveCount(0);
   expect(await tracks()).toBe("ended,ended");
   await expect
     .poll(() => ended.slice())

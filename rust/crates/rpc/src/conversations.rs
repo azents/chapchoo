@@ -286,6 +286,25 @@ fn stop_receipt(value: ConversationStopReceipt) -> wire::StopReceipt {
 impl Conversations for ConversationServices {
     type ReadMessagePageStream = messages::MessagePageStream;
 
+    async fn read_call_captions(
+        &self,
+        request: Request<wire::CallCaptionRead>,
+    ) -> Result<Response<wire::CallCaptionBatch>, Status> {
+        self.admit()?;
+        let Caller::Session(actor) = self.caller(&request)? else {
+            return Err(Status::unimplemented(
+                "Voice requires a General Web session",
+            ));
+        };
+        let signaling = self
+            .voice
+            .as_ref()
+            .ok_or_else(|| Status::unavailable("Call host is unavailable"))?;
+        Ok(Response::new(
+            signaling.captions(&actor, request.into_inner()).await?,
+        ))
+    }
+
     async fn exchange_call_offer(
         &self,
         request: Request<wire::OwnerCallOffer>,

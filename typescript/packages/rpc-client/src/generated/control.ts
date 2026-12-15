@@ -22,6 +22,8 @@ import {
 } from "@grpc/grpc-js";
 import {
   AnswerCommand,
+  CallCaptionBatch,
+  CallCaptionRead,
   ChatOriginalChunk,
   ChatOriginalRequest,
   InputCommand,
@@ -490,6 +492,7 @@ export interface ConnectorCommand {
   forwardStagedAttachments?: ForwardStagedAttachments | undefined;
   readSharedOriginal?: ReadSharedOriginal | undefined;
   voiceOffer?: VoiceOffer | undefined;
+  callCaptions?: CallCaptionRead | undefined;
 }
 
 export interface ProviderResult {
@@ -514,6 +517,7 @@ export interface ConnectorResult {
     | undefined;
   /** Valid only on a correlated, non-admitted voice offer. */
   voiceAdapterUnsupported: boolean;
+  callCaptions: CallCaptionBatch | undefined;
 }
 
 export interface ProviderFrame {
@@ -5264,6 +5268,7 @@ function createBaseConnectorCommand(): ConnectorCommand {
     forwardStagedAttachments: undefined,
     readSharedOriginal: undefined,
     voiceOffer: undefined,
+    callCaptions: undefined,
   };
 }
 
@@ -5307,6 +5312,9 @@ export const ConnectorCommand: MessageFns<ConnectorCommand> = {
     }
     if (message.voiceOffer !== undefined) {
       VoiceOffer.encode(message.voiceOffer, writer.uint32(106).fork()).join();
+    }
+    if (message.callCaptions !== undefined) {
+      CallCaptionRead.encode(message.callCaptions, writer.uint32(114).fork()).join();
     }
     return writer;
   },
@@ -5428,6 +5436,14 @@ export const ConnectorCommand: MessageFns<ConnectorCommand> = {
             message.voiceOffer = VoiceOffer.decode(reader, reader.uint32());
             continue;
           }
+          case 14: {
+            if (tag !== 114) {
+              break;
+            }
+
+            message.callCaptions = CallCaptionRead.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5483,6 +5499,9 @@ export const ConnectorCommand: MessageFns<ConnectorCommand> = {
       : undefined;
     message.voiceOffer = (object.voiceOffer !== undefined && object.voiceOffer !== null)
       ? VoiceOffer.fromPartial(object.voiceOffer)
+      : undefined;
+    message.callCaptions = (object.callCaptions !== undefined && object.callCaptions !== null)
+      ? CallCaptionRead.fromPartial(object.callCaptions)
       : undefined;
     return message;
   },
@@ -5624,6 +5643,7 @@ function createBaseConnectorResult(): ConnectorResult {
     sharedOriginal: undefined,
     voiceAnswerSdp: undefined,
     voiceAdapterUnsupported: false,
+    callCaptions: undefined,
   };
 }
 
@@ -5652,6 +5672,9 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
     }
     if (message.voiceAdapterUnsupported !== false) {
       writer.uint32(64).bool(message.voiceAdapterUnsupported);
+    }
+    if (message.callCaptions !== undefined) {
+      CallCaptionBatch.encode(message.callCaptions, writer.uint32(74).fork()).join();
     }
     return writer;
   },
@@ -5733,6 +5756,14 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
             message.voiceAdapterUnsupported = reader.bool();
             continue;
           }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.callCaptions = CallCaptionBatch.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5764,6 +5795,9 @@ export const ConnectorResult: MessageFns<ConnectorResult> = {
       : undefined;
     message.voiceAnswerSdp = object.voiceAnswerSdp ?? undefined;
     message.voiceAdapterUnsupported = object.voiceAdapterUnsupported ?? false;
+    message.callCaptions = (object.callCaptions !== undefined && object.callCaptions !== null)
+      ? CallCaptionBatch.fromPartial(object.callCaptions)
+      : undefined;
     return message;
   },
 };

@@ -252,10 +252,11 @@ impl Ingress {
             }
             let mut feed = captions.lock().map_err(|_| Error::Protocol)?;
             if let Some(active) = feed.as_mut() {
-                let gap = active
-                    .lane
-                    .observe(&frame)
-                    .is_some_and(|delta| active.sender.try_send(delta).is_err());
+                let gap = active.lane.observe(&frame).is_some_and(|delta| {
+                    delta.text.len() > 8 * 1024
+                        || delta.item.len() > 512
+                        || active.sender.try_send(delta).is_err()
+                });
                 if gap || active.lane.ended() || active.sender.is_closed() {
                     *feed = None;
                 }

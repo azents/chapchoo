@@ -1,6 +1,7 @@
 //! Stream-independent native operation waiters and bounded later-result publication.
 mod answers;
 mod attachments;
+mod captions;
 pub(super) use attachments::AttachmentRoute;
 mod leases;
 mod reported;
@@ -37,6 +38,7 @@ pub(super) struct Operations {
     native: NativeHandle,
     slots: Arc<Semaphore>,
     voice_slot: Arc<Semaphore>,
+    captions: captions::Captions,
     tasks: JoinSet<Option<Pending>>,
     pending: Vec<Pending>,
     publishing: JoinSet<Publication>,
@@ -102,6 +104,7 @@ impl Operations {
             native,
             slots: Arc::new(Semaphore::new(32)),
             voice_slot: Arc::new(Semaphore::new(1)),
+            captions: captions::Captions::default(),
             tasks: JoinSet::new(),
             pending: Vec::new(),
             publishing: JoinSet::new(),

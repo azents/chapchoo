@@ -326,6 +326,7 @@ fn pins_connector_call(command: &wire::ConnectorCommand) -> bool {
                 | Operation::ForwardStagedAttachments(_)
                 | Operation::ReadSharedOriginal(_)
                 | Operation::VoiceOffer(_)
+                | Operation::CallCaptions(_)
         )
     )
 }

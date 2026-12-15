@@ -596,7 +596,12 @@ async fn connected(
                         };
                         let mut staged_attachments=None;
                         let mut shared_original=None;
+                        let mut call_captions=None;
                         let admitted=match command.operation {
+                            Some(wire::connector_command::Operation::CallCaptions(read))=>{
+                                call_captions=operations.read_captions(&read,&source,&context.execution_id);
+                                Some(call_captions.is_some())
+                            },
                             Some(wire::connector_command::Operation::Observe(_))=>None,
                             Some(wire::connector_command::Operation::VoiceOffer(offer))=>{
                                 if let Some(identity)=command.identity.clone() && operations.voice(operations::VoiceDispatch{
@@ -650,7 +655,7 @@ async fn connected(
                             },key)?),
                             None=>continue,
                         };
-                        sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Result(wire::ConnectorResult{identity:command.identity,execution_id:context.execution_id,ready:true,admitted,staged_attachments,shared_original,voice_answer_sdp:None,voice_adapter_unsupported:false}))})?;
+                        sender.try_send(wire::ConnectorFrame{payload:Some(wire::connector_frame::Payload::Result(wire::ConnectorResult{identity:command.identity,execution_id:context.execution_id,ready:true,admitted,staged_attachments,shared_original,voice_answer_sdp:None,voice_adapter_unsupported:false,call_captions}))})?;
                     }
                     Some(wire::control_frame::Payload::Cancel(cancel))=>stages.cancel_call(cancel.identity.as_ref()),
                     _=>return Err("Unexpected Connector frame".into()),

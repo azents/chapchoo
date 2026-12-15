@@ -33,6 +33,7 @@ export function useChatCall(
   const attempt = useRef<AbortController | null>(null);
   const media = useRef<VoicePeer | null>(null);
   const [display, setDisplay] = useState<Display>(idle);
+  const [captions, setCaptions] = useState<Controls["captions"]>([]);
   useLayoutEffect(() => {
     function close(): void {
       attempt.current?.abort();
@@ -42,8 +43,10 @@ export function useChatCall(
     function hide(): void {
       close();
       setDisplay(idle);
+      setCaptions([]);
     }
     setDisplay(idle);
+    setCaptions([]);
     window.addEventListener("pagehide", hide);
     return () => {
       window.removeEventListener("pagehide", hide);
@@ -59,9 +62,11 @@ export function useChatCall(
     attempt.current = null;
     media.current = null;
     setDisplay({ ...idle, error });
+    setCaptions([]);
   };
   return {
     ...display,
+    captions,
     start() {
       if (attempt.current) {
         return;
@@ -75,6 +80,7 @@ export function useChatCall(
         tabId: (tab.current ??= crypto.randomUUID()),
       };
       const rpc = client.conversations;
+      let captionCall: string | null = null;
       void startVoiceSession(
         life.signal,
         {
@@ -102,6 +108,7 @@ export function useChatCall(
             if (answer.adapterUnsupported) {
               throw new UnsupportedCallAdapter();
             }
+            captionCall = callId;
             return answer.sdp;
           },
         },
@@ -120,12 +127,54 @@ export function useChatCall(
           }
           media.current = result.media;
           setDisplay({ phase: "listening" });
+          if (captionCall) {
+            readCaptions(captionCall);
+          }
         })
         .catch((error: unknown) => {
           if (attempt.current === life) {
             end(failure(error));
           }
         });
+      function readCaptions(callId: string): void {
+        if (life.signal.aborted) {
+          return;
+        }
+        void rpc.readCallCaptions
+          .mutate({ ...scope, callId }, { signal: life.signal })
+          .then((result) => {
+            if (life.signal.aborted) {
+              return;
+            }
+            if (result.ended) {
+              setCaptions([]);
+              return;
+            }
+            if (result.deltas.length) {
+              setCaptions((prior) => {
+                if (life.signal.aborted) {
+                  return prior;
+                }
+                const next = new Map(prior.map((item) => [item.segment, item]));
+                for (const delta of result.deltas) {
+                  const text =
+                    (next.get(delta.segment)?.text ?? "") + delta.text;
+                  next.set(delta.segment, {
+                    ...delta,
+                    text: text.slice(-8192),
+                  });
+                }
+                return Array.from(next.values()).slice(-12);
+              });
+            }
+            window.setTimeout(() => readCaptions(callId), 1000);
+          })
+          .catch(() => {
+            if (!life.signal.aborted) {
+              setCaptions([]);
+            }
+          });
+      }
     },
     toggleMute() {
       const peer = media.current;

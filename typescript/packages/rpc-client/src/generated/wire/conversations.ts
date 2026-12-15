@@ -197,6 +197,25 @@ export interface OwnerCallAnswer {
   adapterUnsupported: boolean;
 }
 
+/** One foreground call's transient display. Never a Chat receipt or input. */
+export interface CallCaptionRead {
+  agentId: string;
+  conversationId: string;
+  tabId: string;
+  callId: string;
+}
+
+export interface CallCaptionDelta {
+  segment: number;
+  assistant: boolean;
+  text: string;
+}
+
+export interface CallCaptionBatch {
+  deltas: CallCaptionDelta[];
+  ended: boolean;
+}
+
 export interface OwnerCallLeaseRequest {
   agentId: string;
   conversationId: string;
@@ -1548,6 +1567,243 @@ export const OwnerCallAnswer: MessageFns<OwnerCallAnswer> = {
     const message = createBaseOwnerCallAnswer();
     message.sdp = object.sdp ?? "";
     message.adapterUnsupported = object.adapterUnsupported ?? false;
+    return message;
+  },
+};
+
+function createBaseCallCaptionRead(): CallCaptionRead {
+  return { agentId: "", conversationId: "", tabId: "", callId: "" };
+}
+
+export const CallCaptionRead: MessageFns<CallCaptionRead> = {
+  encode(message: CallCaptionRead, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(18).string(message.conversationId);
+    }
+    if (message.tabId !== "") {
+      writer.uint32(26).string(message.tabId);
+    }
+    if (message.callId !== "") {
+      writer.uint32(34).string(message.callId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CallCaptionRead {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCallCaptionRead();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.tabId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.callId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CallCaptionRead>, I>>(base?: I): CallCaptionRead {
+    return CallCaptionRead.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CallCaptionRead>, I>>(object: I): CallCaptionRead {
+    const message = createBaseCallCaptionRead();
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.tabId = object.tabId ?? "";
+    message.callId = object.callId ?? "";
+    return message;
+  },
+};
+
+function createBaseCallCaptionDelta(): CallCaptionDelta {
+  return { segment: 0, assistant: false, text: "" };
+}
+
+export const CallCaptionDelta: MessageFns<CallCaptionDelta> = {
+  encode(message: CallCaptionDelta, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.segment !== 0) {
+      writer.uint32(8).uint32(message.segment);
+    }
+    if (message.assistant !== false) {
+      writer.uint32(16).bool(message.assistant);
+    }
+    if (message.text !== "") {
+      writer.uint32(26).string(message.text);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CallCaptionDelta {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCallCaptionDelta();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.segment = reader.uint32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.assistant = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.text = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CallCaptionDelta>, I>>(base?: I): CallCaptionDelta {
+    return CallCaptionDelta.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CallCaptionDelta>, I>>(object: I): CallCaptionDelta {
+    const message = createBaseCallCaptionDelta();
+    message.segment = object.segment ?? 0;
+    message.assistant = object.assistant ?? false;
+    message.text = object.text ?? "";
+    return message;
+  },
+};
+
+function createBaseCallCaptionBatch(): CallCaptionBatch {
+  return { deltas: [], ended: false };
+}
+
+export const CallCaptionBatch: MessageFns<CallCaptionBatch> = {
+  encode(message: CallCaptionBatch, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.deltas) {
+      CallCaptionDelta.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.ended !== false) {
+      writer.uint32(16).bool(message.ended);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CallCaptionBatch {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCallCaptionBatch();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.deltas.push(CallCaptionDelta.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.ended = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CallCaptionBatch>, I>>(base?: I): CallCaptionBatch {
+    return CallCaptionBatch.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CallCaptionBatch>, I>>(object: I): CallCaptionBatch {
+    const message = createBaseCallCaptionBatch();
+    message.deltas = object.deltas?.map((e) => CallCaptionDelta.fromPartial(e)) || [];
+    message.ended = object.ended ?? false;
     return message;
   },
 };

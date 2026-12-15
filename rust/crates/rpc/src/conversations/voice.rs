@@ -32,6 +32,73 @@ impl Signaling {
         if req.sdp.is_empty() || req.sdp.len() > 48 * 1024 {
             return Err(Status::invalid_argument("Invalid call offer"));
         }
+        let scope = wire::CallCaptionRead {
+            agent_id: req.agent_id,
+            conversation_id: req.conversation_id,
+            tab_id: req.tab_id,
+            call_id: req.call_id,
+        };
+        let result = self
+            .deliver(
+                actor,
+                &scope,
+                peer::connector_command::Operation::VoiceOffer(peer::VoiceOffer {
+                    agent_id: scope.agent_id.clone(),
+                    conversation_id: scope.conversation_id.clone(),
+                    tab_id: scope.tab_id.clone(),
+                    call_id: scope.call_id.clone(),
+                    sdp: req.sdp,
+                }),
+            )
+            .await?;
+        match (
+            result.admitted,
+            result.voice_answer_sdp,
+            result.voice_adapter_unsupported,
+        ) {
+            (Some(true), Some(sdp), false) if !sdp.is_empty() && sdp.len() <= 48 * 1024 => {
+                Ok(wire::OwnerCallAnswer {
+                    sdp,
+                    adapter_unsupported: false,
+                })
+            }
+            (Some(false), None, true) => Ok(wire::OwnerCallAnswer {
+                sdp: String::new(),
+                adapter_unsupported: true,
+            }),
+            _ => Err(Status::unavailable("Audio connection was not established")),
+        }
+    }
+    pub(super) async fn captions(
+        &self,
+        actor: &SecretDigest,
+        req: wire::CallCaptionRead,
+    ) -> Result<wire::CallCaptionBatch, Status> {
+        let result = self
+            .deliver(
+                actor,
+                &req,
+                peer::connector_command::Operation::CallCaptions(req.clone()),
+            )
+            .await?;
+        result
+            .call_captions
+            .filter(|b| {
+                result.admitted == Some(true)
+                    && b.deltas.len() <= 16
+                    && b.deltas
+                        .iter()
+                        .all(|d| d.segment != 0 && d.text.len() <= 8192)
+                    && b.deltas.iter().map(|d| d.text.len()).sum::<usize>() <= 32 * 1024
+            })
+            .ok_or_else(|| Status::unavailable("Call captions are unavailable"))
+    }
+    async fn deliver(
+        &self,
+        actor: &SecretDigest,
+        req: &wire::CallCaptionRead,
+        operation: peer::connector_command::Operation,
+    ) -> Result<peer::ConnectorResult, Status> {
         let deadline = Instant::now() + Duration::from_secs(10);
         timeout_at(deadline, async {
             let agent = self
@@ -93,15 +160,7 @@ impl Signaling {
                             }),
                             identity: Some(identity.clone()),
                             remaining_ms: 0,
-                            operation: Some(peer::connector_command::Operation::VoiceOffer(
-                                peer::VoiceOffer {
-                                    agent_id: req.agent_id.clone(),
-                                    conversation_id: req.conversation_id.clone(),
-                                    tab_id: req.tab_id.clone(),
-                                    call_id: req.call_id.clone(),
-                                    sdp: req.sdp,
-                                },
-                            )),
+                            operation: Some(operation),
                         }),
                     },
                     deadline,
@@ -126,23 +185,7 @@ impl Signaling {
             {
                 return Err(failed());
             }
-            match (
-                result.admitted,
-                result.voice_answer_sdp,
-                result.voice_adapter_unsupported,
-            ) {
-                (Some(true), Some(sdp), false) if !sdp.is_empty() && sdp.len() <= 48 * 1024 => {
-                    Ok(wire::OwnerCallAnswer {
-                        sdp,
-                        adapter_unsupported: false,
-                    })
-                }
-                (Some(false), None, true) => Ok(wire::OwnerCallAnswer {
-                    sdp: String::new(),
-                    adapter_unsupported: true,
-                }),
-                _ => Err(failed()),
-            }
+            Ok(result)
         })
         .await
         .map_err(|_| Status::deadline_exceeded("Call connection timed out"))?

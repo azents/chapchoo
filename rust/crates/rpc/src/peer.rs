@@ -181,16 +181,26 @@ impl PeerServices {
                 result: None,
             });
         }
-        if let Some(wire::connector_command::Operation::VoiceOffer(offer)) = &command.operation {
+        let voice = match command.operation.as_ref() {
+            Some(wire::connector_command::Operation::VoiceOffer(v)) => {
+                if v.sdp.is_empty() || v.sdp.len() > 48 * 1024 {
+                    return Err(Status::invalid_argument("Invalid call offer"));
+                }
+                Some((&v.agent_id, &v.conversation_id, &v.tab_id, &v.call_id))
+            }
+            Some(wire::connector_command::Operation::CallCaptions(v)) => {
+                Some((&v.agent_id, &v.conversation_id, &v.tab_id, &v.call_id))
+            }
+            _ => None,
+        };
+        if let Some((agent_id, conversation_id, tab_id, call_id)) = voice {
             let Some(wire::peer_authority::Context::User(user)) = queued else {
                 return Err(Status::permission_denied("Call requires its owner session"));
             };
-            if offer.sdp.is_empty()
-                || offer.sdp.len() > 48 * 1024
-                || invocation
-                    .local_agent_id
-                    .as_ref()
-                    .is_some_and(|agent| agent != &offer.agent_id)
+            if invocation
+                .local_agent_id
+                .as_ref()
+                .is_some_and(|agent| agent != agent_id)
             {
                 return Err(Status::invalid_argument("Invalid call offer"));
             }
@@ -210,11 +220,11 @@ impl PeerServices {
                 .check_voice_offer(
                     &session_actor(user)?,
                     chapchoo_service::VoiceCallScope {
-                        agent_id: &offer.agent_id,
-                        conversation_id: &offer.conversation_id,
-                        tab_id: &offer.tab_id,
+                        agent_id,
+                        conversation_id,
+                        tab_id,
                     },
-                    &offer.call_id,
+                    call_id,
                     &route,
                 )
                 .await
@@ -318,7 +328,8 @@ impl PeerServices {
                     operation,
                     Operation::Stop(_) | Operation::ReadSharedOriginal(_)
                 ) || matches!(operation, Operation::Answer(answer) if answer.agent_id == agent)
-                    || matches!(operation, Operation::VoiceOffer(offer) if offer.agent_id == agent) =>
+                    || matches!(operation, Operation::VoiceOffer(offer) if offer.agent_id == agent)
+                    || matches!(operation, Operation::CallCaptions(read) if read.agent_id == agent) =>
             {
                 let summary = self
                     .service

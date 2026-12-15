@@ -51,6 +51,25 @@ const modelTarget = z
   })
   .strict();
 export const conversationsRouter = router({
+  readCallCaptions: procedure
+    .input(
+      z
+        .object({ agentId: id, conversationId: id, tabId: id, callId: id })
+        .strict(),
+    )
+    .mutation(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.conversations.readCallCaptions.bind(
+              ctx.backend.conversations,
+            ),
+            input,
+            token,
+          ),
+        ),
+      ),
+    ),
   exchangeCallOffer: procedure
     .input(
       z

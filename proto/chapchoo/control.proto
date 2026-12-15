@@ -388,6 +388,7 @@ message ConnectorCommand {
     ForwardStagedAttachments forward_staged_attachments = 11;
     ReadSharedOriginal read_shared_original = 12;
     VoiceOffer voice_offer = 13;
+    chapchoo.conversations.CallCaptionRead call_captions = 14;
   }
 }
 enum CommandOutcome {
@@ -417,6 +418,7 @@ message ConnectorResult {
   optional string voice_answer_sdp = 7;
   // Valid only on a correlated, non-admitted voice offer.
   bool voice_adapter_unsupported = 8;
+  chapchoo.conversations.CallCaptionBatch call_captions = 9;
 }
 message ProviderFrame {
   oneof payload {

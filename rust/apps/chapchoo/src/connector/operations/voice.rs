@@ -53,7 +53,13 @@ impl VoiceDispatch {
         ))?;
         (grant.execution_id == self.execution && end > Instant::now()).then_some((grant, end))
     }
-    async fn serve(mut self, native: NativeHandle, key: BearerSecret, shutdown: CancellationToken) {
+    async fn serve(
+        mut self,
+        native: NativeHandle,
+        key: BearerSecret,
+        shutdown: CancellationToken,
+        captions: captions::Captions,
+    ) {
         let grant = tokio::select! {
             biased;
             _=shutdown.cancelled()=>return,
@@ -89,6 +95,27 @@ impl VoiceDispatch {
             return;
         };
         let id = self.offer.call_id.clone();
+        // Arm the observer before publishing start; this never creates a
+        // second thread. Its holder drops on any exit from this worker.
+        let _caption_holder = match timeout_at(
+            self.deadline.min(expiry),
+            native.watch_call_captions(target.clone(), owner.clone(), id.clone()),
+        )
+        .await
+        {
+            Ok(Ok(rx)) => captions.open(
+                c::CallCaptionRead {
+                    agent_id: self.offer.agent_id.clone(),
+                    conversation_id: self.offer.conversation_id.clone(),
+                    tab_id: self.offer.tab_id.clone(),
+                    call_id: id.clone(),
+                },
+                self.source.clone(),
+                self.execution.clone(),
+                rx,
+            ),
+            _ => None,
+        };
         let sdp = zeroize::Zeroizing::new(std::mem::take(&mut self.offer.sdp));
         // Bound to the original wire, independent of later credential refresh
         // or mailbox pressure. Cancellation of this worker drops its holder.
@@ -172,9 +199,10 @@ impl Operations {
         let native = self.native.clone();
         let key = BearerSecret::parse(key.expose().to_owned())?;
         let quit = self.stop.clone();
+        let captions = self.captions.clone();
         self.tasks.spawn(async move {
             let _owned = permit;
-            dispatch.serve(native, key, quit).await;
+            dispatch.serve(native, key, quit, captions).await;
             None
         });
         Ok(true)
