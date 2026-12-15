@@ -157,6 +157,7 @@ message OwnerConversation {
   // Explicit launch failure for the current execution, independent of input delivery.
   CodexLaunchFailure codex_launch_failure = 7;
   optional bool attachment_upload_available = 8;
+  optional bool workspace_maintenance = 9;
 }
 message ConversationWorkSummary {
   string id = 1;
@@ -687,12 +688,18 @@ message AttachmentPickupReport {
   reserved "steered";
   repeated PickedUpOriginal originals = 5;
 }
+message MacOriginalReference {
+  bytes binding = 1;
+  bytes token = 2;
+}
 message PickedUpOriginal {
   string attachment_id = 1;
   string path = 2;
   string identity_kind = 3;
   bytes volume_identity = 4;
   bytes file_identity = 5;
+  // Mutually exclusive with the path and filesystem identity fields.
+  chapchoo.conversations.MacOriginalReference mac_reference = 6;
 }
 message InputReportAcknowledgement {
   // Closure after explicit deletion does not establish a normal user receipt.

@@ -1,0 +1,812 @@
+//! The Mac owns placement. Product identities and native state stay outside the tree.
+mod commands;
+mod relocation;
+use chapchoo::connector::LocalAttachmentIdentity;
+use chapchoo_crypto::BearerSecret;
+use chapchoo_harness::NativeStorage;
+pub(crate) use commands::*;
+use diesel::{connection::SimpleConnection, prelude::*, sql_types::Text};
+use rustix::fs::{Mode, OFlags, RenameFlags, mkdirat, open, openat, renameat_with};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{self, Error, Result},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+use unicode_normalization::UnicodeNormalization;
+
+fn blocked() -> Error {
+    Error::other("Mac workspace requires attention")
+}
+fn random() -> Result<String> {
+    Ok(BearerSecret::generate()
+        .map_err(|_| blocked())?
+        .expose()
+        .to_owned())
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Pin {
+    inode: u64,
+    birth: std::time::SystemTime,
+}
+impl Pin {
+    fn read(file: &File) -> Result<Self> {
+        let m = file.metadata()?;
+        Ok(Self {
+            inode: m.ino(),
+            birth: m.created()?,
+        })
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Tree {
+    path: PathBuf,
+    volume: [u8; 16],
+    pins: BTreeMap<PathBuf, Pin>,
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Hosted {
+    pub server: [u8; 16],
+    pub account: String,
+    pub address: String,
+    pub computer: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Binding {
+    reference: [u8; 16],
+    originals: Vec<Original>,
+    agent: String,
+    name: String,
+    hosted: Option<Hosted>,
+    relative: PathBuf,
+    secret: String,
+    reservation: Option<Reservation>,
+    suspension: Option<Suspension>,
+    ready: bool,
+}
+#[derive(Serialize, Deserialize)]
+struct Staging {
+    relative: PathBuf,
+    temporary: String,
+    pin: Pin,
+}
+#[derive(Default, Serialize, Deserialize)]
+struct Catalog {
+    pending: Option<commands::Journal>,
+    switching: Option<relocation::Switch>,
+    retained: Vec<relocation::Retained>,
+    generation: u64,
+    tree: Option<Tree>,
+    names: BTreeMap<String, PathBuf>,
+    bindings: Vec<Binding>,
+    staged: Option<Staging>,
+}
+#[derive(QueryableByName)]
+struct Row {
+    #[diesel(sql_type=Text)]
+    document: String,
+}
+struct Owner {
+    _lock: File,
+    db: SqliteConnection,
+    state: Catalog,
+}
+fn private(file: &File) -> Result<()> {
+    let m = file.metadata()?;
+    if m.uid() != rustix::process::getuid().as_raw() || m.mode() & 0o077 != 0 {
+        return Err(blocked());
+    }
+    Ok(())
+}
+fn control(data: &Path, name: &str) -> Result<File> {
+    let file = File::from(open(
+        data.join(name),
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::CREATE,
+        Mode::RUSR | Mode::WUSR,
+    )?);
+    private(&file)?;
+    if !file.metadata()?.is_file() || file.metadata()?.nlink() != 1 {
+        return Err(blocked());
+    }
+    Ok(file)
+}
+impl Owner {
+    fn load(data: &Path) -> Result<Self> {
+        let base = directory(data)?;
+        private(&base)?;
+        let lock = control(data, "workspace.lock")?;
+        lock.lock()?;
+        let _file = control(data, "workspaces.sqlite3")?;
+        let mut db = SqliteConnection::establish(
+            data.join("workspaces.sqlite3")
+                .to_str()
+                .ok_or_else(blocked)?,
+        )
+        .map_err(|_| blocked())?;
+        db.batch_execute("PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS placements(id INTEGER PRIMARY KEY CHECK(id=1),document TEXT NOT NULL);").map_err(|_|blocked())?;
+        let row = diesel::sql_query("SELECT document FROM placements WHERE id=1")
+            .get_result::<Row>(&mut db)
+            .optional()
+            .map_err(|_| blocked())?;
+        let state = match row {
+            Some(r) => serde_json::from_str(&r.document)?,
+            None => Catalog::default(),
+        };
+        Ok(Self {
+            _lock: lock,
+            db,
+            state,
+        })
+    }
+    fn save(&mut self) -> Result<()> {
+        let json = serde_json::to_string(&self.state)?;
+        diesel::sql_query("INSERT INTO placements VALUES(1,?) ON CONFLICT(id) DO UPDATE SET document=excluded.document").bind::<Text,_>(json).execute(&mut self.db).map_err(|_|blocked())?;
+        Ok(())
+    }
+    fn tree(&self) -> Result<&Tree> {
+        self.state.tree.as_ref().ok_or_else(blocked)
+    }
+    fn prepare_root(&mut self, data: &Path) -> Result<()> {
+        if self.state.tree.is_some() {
+            return Ok(());
+        }
+        let path = default_root(data)?;
+        let base = directory(path.parent().ok_or_else(blocked)?)?;
+        mkdirat(&base, ".chapchoo", Mode::RWXU)?;
+        base.sync_all()?;
+        self.state.tree = Some(Tree::new(path)?);
+        self.state.generation = 1;
+        self.save()
+    }
+    fn publish(&mut self) -> Result<()> {
+        let Some(staged) = &self.state.staged else {
+            return Ok(());
+        };
+        let tree = self.tree()?;
+        let parent = tree.verified(staged.relative.parent().ok_or_else(blocked)?)?;
+        let name = staged.relative.file_name().ok_or_else(blocked)?;
+        match child(&parent, name) {
+            Ok(current) if Pin::read(&current)? == staged.pin => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let tmp = child(&parent, staged.temporary.as_ref())?;
+                if Pin::read(&tmp)? != staged.pin {
+                    return Err(blocked());
+                }
+                renameat_with(
+                    &parent,
+                    staged.temporary.as_str(),
+                    &parent,
+                    name,
+                    RenameFlags::NOREPLACE,
+                )?;
+                parent.sync_all()?;
+                if Pin::read(&child(&parent, name)?)? != staged.pin {
+                    return Err(blocked());
+                }
+            }
+            _ => return Err(blocked()),
+        }
+        let staged = self.state.staged.take().ok_or_else(blocked)?;
+        self.state
+            .tree
+            .as_mut()
+            .ok_or_else(blocked)?
+            .pins
+            .insert(staged.relative, staged.pin);
+        self.save()
+    }
+    fn prepare(&mut self, relative: &Path) -> Result<()> {
+        self.publish()?;
+        let mut prefix = PathBuf::new();
+        for component in relative.iter() {
+            let parent = self.tree()?.verified(&prefix)?;
+            prefix.push(component);
+            if self.tree()?.pins.contains_key(&prefix) {
+                continue;
+            }
+            let temporary = format!(".preparing-{}", random()?);
+            mkdirat(&parent, temporary.as_str(), Mode::RWXU)?;
+            let pin = Pin::read(&child(&parent, temporary.as_ref())?)?;
+            parent.sync_all()?;
+            self.state.staged = Some(Staging {
+                relative: prefix.clone(),
+                temporary,
+                pin,
+            });
+            self.save()?;
+            self.publish()?;
+        }
+        Ok(())
+    }
+    fn bind(&mut self, agent: &str, name: Option<&str>, scope: Option<Hosted>) -> Result<usize> {
+        for (index, b) in self.state.bindings.iter().enumerate() {
+            if let (Some(a), Some(s)) = (&b.hosted, &scope)
+                && a.account == s.account
+                && (a.address == s.address || a.server == s.server)
+                && a != s
+            {
+                return Err(blocked());
+            }
+            if b.agent == agent && b.hosted == scope {
+                if !b.ready && name.is_none() {
+                    return Err(blocked());
+                }
+                return Ok(index);
+            }
+        }
+        let name = name.ok_or_else(blocked)?;
+        let root = self.tree()?.path.clone();
+        let relative = self.state.allocate(&root, name, scope.as_ref())?;
+        let index = self.state.bindings.len();
+        self.state.bindings.push(Binding {
+            reference: reference()?,
+            originals: Vec::new(),
+            agent: agent.into(),
+            name: name.into(),
+            hosted: scope,
+            relative,
+            secret: random()?,
+            reservation: None,
+            suspension: None,
+            ready: false,
+        });
+        self.save()?;
+        Ok(index)
+    }
+}
+fn directory(path: &Path) -> Result<File> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(blocked());
+    }
+    Ok(File::from(open(
+        path,
+        OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW_ANY,
+        Mode::empty(),
+    )?))
+}
+fn child(dir: &File, name: &std::ffi::OsStr) -> Result<File> {
+    if Path::new(name).file_name() != Some(name) {
+        return Err(blocked());
+    }
+    let file = File::from(openat(
+        dir,
+        name,
+        OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    private(&file)?;
+    if file.metadata()?.dev() != dir.metadata()?.dev() {
+        return Err(blocked());
+    }
+    Ok(file)
+}
+fn volume(path: &Path) -> Result<[u8; 16]> {
+    Ok(LocalAttachmentIdentity::packaged(path)?.volume_uuid())
+}
+impl Tree {
+    fn new(path: PathBuf) -> Result<Self> {
+        let file = directory(&path)?;
+        private(&file)?;
+        Ok(Self {
+            volume: volume(&path)?,
+            path,
+            pins: BTreeMap::from([(PathBuf::new(), Pin::read(&file)?)]),
+        })
+    }
+    fn verified(&self, relative: &Path) -> Result<File> {
+        let mut file = directory(&self.path)?;
+        private(&file)?;
+        let mut prefix = PathBuf::new();
+        if self.pins.get(&prefix) != Some(&Pin::read(&file)?) || volume(&self.path)? != self.volume
+        {
+            return Err(blocked());
+        }
+        for name in relative.iter() {
+            file = child(&file, name)?;
+            prefix.push(name);
+            if self.pins.get(&prefix) != Some(&Pin::read(&file)?) {
+                return Err(blocked());
+            }
+        }
+        Ok(file)
+    }
+}
+#[cfg(not(test))]
+fn default_root(_: &Path) -> Result<PathBuf> {
+    Ok(std::env::home_dir().ok_or_else(blocked)?.join(".chapchoo"))
+}
+#[cfg(test)]
+fn default_root(data: &Path) -> Result<PathBuf> {
+    Ok(data.join(".chapchoo"))
+}
+fn component(name: &str, role: &str) -> String {
+    let mut out = String::new();
+    for ch in name.trim().trim_matches('.').trim().nfc() {
+        if out.len() + ch.len_utf8() > 96 {
+            break;
+        }
+        out.push(if ch.is_control() || matches!(ch, '/' | ':' | '\\') {
+            '-'
+        } else {
+            ch
+        });
+    }
+    if out.is_empty() { role.into() } else { out }
+}
+fn fold(s: &str) -> String {
+    s.nfkc().flat_map(char::to_uppercase).collect()
+}
+impl Catalog {
+    fn reserve(
+        &mut self,
+        root: &Path,
+        parent: &Path,
+        key: String,
+        label: &str,
+        role: &str,
+    ) -> Result<PathBuf> {
+        if let Some(path) = self.names.get(&key) {
+            return Ok(path.clone());
+        }
+        let base = component(label, role);
+        let mut used = std::collections::BTreeSet::new();
+        for path in self.names.values().filter(|p| p.parent() == Some(parent)) {
+            used.insert(fold(
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or_else(blocked)?,
+            ));
+        }
+        match fs::read_dir(root.join(parent)) {
+            Ok(entries) => {
+                for entry in entries {
+                    used.insert(fold(&entry?.file_name().to_string_lossy()));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        for suffix in 1..=100000 {
+            let candidate = if suffix == 1 {
+                base.clone()
+            } else {
+                format!("{base}-{suffix}")
+            };
+            if !used.contains(&fold(&candidate)) {
+                let path = parent.join(candidate);
+                self.names.insert(key, path.clone());
+                return Ok(path);
+            }
+        }
+        Err(blocked())
+    }
+    fn allocate(&mut self, root: &Path, name: &str, scope: Option<&Hosted>) -> Result<PathBuf> {
+        let mut parent = PathBuf::new();
+        if let Some(s) = scope {
+            let url = url::Url::parse(&s.address).map_err(|_| blocked())?;
+            let server = self.reserve(
+                root,
+                Path::new("servers"),
+                format!("server-{:x?}", s.server),
+                url.host_str().unwrap_or("Server"),
+                "Server",
+            )?;
+            let short = s.account.chars().take(10).collect::<String>();
+            parent = self.reserve(
+                root,
+                &server.join("accounts"),
+                format!("account-{:x?}-{}", s.server, s.account),
+                &short,
+                "Account",
+            )?;
+        }
+        let path = self
+            .reserve(root, &parent.join("agents"), random()?, name, "Agent")?
+            .join("workspace");
+        if root.join(&path).as_os_str().len() > 900 {
+            return Err(blocked());
+        }
+        Ok(path)
+    }
+}
+
+pub(crate) fn local(data: &Path, agent: &str) -> Result<NativeStorage> {
+    Ok(resolve(data, data, agent, None, None)?.0)
+}
+pub(crate) fn resolve(
+    data: &Path,
+    private_data: &Path,
+    agent: &str,
+    name: Option<&str>,
+    scope: Option<Hosted>,
+) -> Result<(NativeStorage, [u8; 32])> {
+    let mut owner = Owner::load(data)?;
+    if owner
+        .state
+        .pending
+        .as_ref()
+        .is_some_and(|j| j.blocks(&scope))
+    {
+        return Err(blocked());
+    }
+    let lease = control(data, "generation.lock")?;
+    lease.try_lock_shared().map_err(|_| blocked())?;
+    if name.is_some() {
+        owner.prepare_root(data)?;
+    }
+    let index = owner.bind(agent, name, scope)?;
+    let b = owner.state.bindings[index].clone();
+    if b.suspension == Some(Suspension::WaitingForExit) {
+        return Err(blocked());
+    }
+    if !b.ready {
+        owner.prepare(&b.relative)?;
+    }
+    let tree = owner.tree()?;
+    let dir = tree.verified(&b.relative)?;
+    let path = tree.path.join(&b.relative);
+    let storage = NativeStorage::placed(private_data, agent, path, dir, lease, !b.ready)
+        .map_err(|_| blocked())?;
+    if !b.ready || b.suspension.is_some() {
+        owner.state.bindings[index].suspension = None;
+        owner.state.bindings[index].ready = true;
+        owner.save()?;
+    }
+    let key = BearerSecret::parse(b.secret).map_err(|_| blocked())?;
+    Ok((storage, *key.digest().as_bytes()))
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Reservation {
+    session: u64,
+    request: String,
+    predecessor: Option<String>,
+    accepted: Option<String>,
+}
+
+// Persist the compare-and-set input before sending. An interrupted RPC must
+// replay that same input even if List already shows the new execution.
+pub(crate) fn reservation(
+    data: &Path,
+    secret: [u8; 32],
+    session: u64,
+    current: Option<String>,
+    ack: Option<(String, String)>,
+) -> Result<(String, Option<String>)> {
+    let mut owner = Owner::load(data)?;
+    let index = owner
+        .state
+        .bindings
+        .iter()
+        .position(|b| {
+            b.hosted.is_some()
+                && BearerSecret::parse(b.secret.clone())
+                    .is_ok_and(|key| key.digest().as_bytes() == &secret)
+        })
+        .ok_or_else(blocked)?;
+    owner
+        .tree()?
+        .verified(&owner.state.bindings[index].relative)?;
+    let slot = &mut owner.state.bindings[index].reservation;
+    if let Some((request, id)) = ack {
+        let prior = slot
+            .as_mut()
+            .filter(|p| p.session == session && p.request == request)
+            .ok_or_else(blocked)?;
+        prior.accepted = Some(id);
+    } else if let Some(prior) = slot
+        .as_ref()
+        .filter(|p| p.session == session && (p.accepted.is_none() || p.accepted == current))
+    {
+        return Ok((prior.request.clone(), prior.predecessor.clone()));
+    } else {
+        *slot = Some(Reservation {
+            session,
+            request: random()?,
+            predecessor: current,
+            accepted: None,
+        });
+    }
+    let saved = slot.as_ref().ok_or_else(blocked)?;
+    let result = (saved.request.clone(), saved.predecessor.clone());
+    owner.save()?;
+    Ok(result)
+}
+
+fn reference() -> Result<[u8; 16]> {
+    let key = BearerSecret::generate().map_err(|_| blocked())?;
+    key.digest().as_bytes()[..16]
+        .try_into()
+        .map_err(|_| blocked())
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Original {
+    token: [u8; 16],
+    relative: PathBuf,
+    physical: Option<Vec<u8>>,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+enum Suspension {
+    WaitingForExit,
+    Exited,
+}
+struct References {
+    data: PathBuf,
+    binding: [u8; 16],
+    generation: u64,
+}
+impl References {
+    fn open(&self) -> Result<(Owner, usize)> {
+        let owner = Owner::load(&self.data)?;
+        if self.generation != owner.state.generation {
+            return Err(blocked());
+        }
+        let index = owner
+            .state
+            .bindings
+            .iter()
+            .position(|b| b.reference == self.binding)
+            .ok_or_else(blocked)?;
+        owner
+            .tree()?
+            .verified(&owner.state.bindings[index].relative)?;
+        Ok((owner, index))
+    }
+}
+impl chapchoo::connector::MacReferences for References {
+    fn suspend(&self, exited: bool) -> Result<()> {
+        // The failed volume must not be consulted to persist a local fence.
+        let mut owner = Owner::load(&self.data)?;
+        if self.generation != owner.state.generation {
+            return Err(blocked());
+        }
+        let binding = owner
+            .state
+            .bindings
+            .iter_mut()
+            .find(|b| b.reference == self.binding)
+            .ok_or_else(blocked)?;
+        binding.suspension = Some(if exited {
+            Suspension::Exited
+        } else {
+            Suspension::WaitingForExit
+        });
+        owner.save()
+    }
+    fn binding(&self) -> [u8; 16] {
+        self.binding
+    }
+    fn record(&self, relative: &Path, physical: &[u8]) -> Result<Vec<u8>> {
+        if relative.as_os_str().is_empty()
+            || relative
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            || physical.len() != 20
+        {
+            return Err(blocked());
+        }
+        let (mut owner, index) = self.open()?;
+        let originals = &mut owner.state.bindings[index].originals;
+        if let Some(o) = originals
+            .iter()
+            .find(|o| o.physical.as_deref() == Some(physical) && o.relative == relative)
+        {
+            return Ok(o.token.to_vec());
+        }
+        let token = reference()?;
+        originals.push(Original {
+            relative: relative.to_owned(),
+            physical: Some(physical.to_vec()),
+            token,
+        });
+        owner.save()?;
+        Ok(token.to_vec())
+    }
+    fn lookup(&self, token: &[u8]) -> Result<PathBuf> {
+        let (owner, index) = self.open()?;
+        let o = owner.state.bindings[index]
+            .originals
+            .iter()
+            .find(|o| o.token == token)
+            .ok_or_else(blocked)?;
+        if o.physical.is_none() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(o.relative.clone())
+    }
+}
+
+pub(crate) fn attachments(data: &Path, storage: &NativeStorage) -> Result<LocalAttachmentIdentity> {
+    let owner = Owner::load(data)?;
+    let tree = owner.tree()?;
+    let binding = owner
+        .state
+        .bindings
+        .iter()
+        .find(|b| tree.path.join(&b.relative) == storage.workspace())
+        .ok_or_else(blocked)?;
+    tree.verified(&binding.relative)?;
+    storage.attachment_workspace().map_err(|_| blocked())?;
+    Ok(
+        LocalAttachmentIdentity::packaged(&storage.workspace())?.bind(std::sync::Arc::new(
+            References {
+                data: data.to_owned(),
+                binding: binding.reference,
+                generation: owner.state.generation,
+            },
+        )),
+    )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    #[test]
+    fn moves_all_and_retains_sources() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path().canonicalize()?;
+        let data = &base.join("state");
+        fs::create_dir(data)?;
+        fs::set_permissions(data, fs::Permissions::from_mode(0o700))?;
+        let (storage, key) = resolve(data, data, "agent", Some("Corgi"), None)?;
+        let initial = storage.workspace();
+        fs::write(initial.join(".hidden"), "first")?;
+        let owner = Owner::load(data)?;
+        let file_pin = Pin::read(&File::open(initial.join(".hidden"))?)?;
+        let binding = owner.state.bindings[0].reference;
+        let generation = owner.state.generation;
+        drop(owner);
+        use chapchoo::connector::MacReferences;
+        let references = References {
+            data: data.to_owned(),
+            binding,
+            generation,
+        };
+        references.suspend(false)?;
+        assert!(local(data, "agent").is_err());
+        references.suspend(true)?;
+        drop(local(data, "agent")?);
+        let token = references.record(Path::new(".hidden"), &relocation::physical(&file_pin)?)?;
+        let mut owner = Owner::load(data)?;
+        let target = base.join("New root");
+        fs::create_dir(&target)?;
+        let plan = owner.review(data, target.clone())?;
+        assert!(owner.transfer(data, &plan).is_err());
+        drop(storage);
+        owner.transfer(data, &plan)?;
+        drop(owner);
+        let (next, again) = resolve(data, data, "agent", None, None)?;
+        assert_eq!(key, again);
+        assert!(next.workspace().starts_with(target));
+        assert!(references.lookup(&token).is_err());
+        let owner = Owner::load(data)?;
+        let current = References {
+            generation: owner.state.generation,
+            ..references
+        };
+        let new_pin = Pin::read(&File::open(next.workspace().join(".hidden"))?)?;
+        assert_eq!(
+            owner.state.bindings[0].originals[0].physical,
+            Some(relocation::physical(&new_pin)?)
+        );
+        drop(owner);
+        assert_eq!(current.lookup(&token)?, Path::new(".hidden"));
+        assert_eq!(
+            fs::read_to_string(next.workspace().join(".hidden"))?,
+            "first"
+        );
+        fs::write(next.workspace().join(".hidden"), "latest")?;
+        drop(next);
+        assert_eq!(fs::read_to_string(initial.join(".hidden"))?, "first");
+        let mut owner = Owner::load(data)?;
+        let plan = owner.review(data, default_root(data)?)?;
+        owner.transfer(data, &plan)?;
+        drop(owner);
+        assert_eq!(
+            fs::read_to_string(local(data, "agent")?.workspace().join(".hidden"))?,
+            "latest"
+        );
+        Ok(())
+    }
+    #[test]
+    fn same_display_name_is_scoped_and_reservation_survives_response_loss() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let data = tmp.path().canonicalize()?;
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
+        let held = resolve(&data, &data, "local", Some("Corgi"), None)?.0;
+        let mut paths = std::collections::BTreeSet::from([held.workspace()]);
+        for (index, server, account) in [
+            (1, 1, "sameprefix1"),
+            (2, 1, "sameprefix2"),
+            (3, 2, "sameprefix1"),
+        ] {
+            let directory = data.join(format!("account-{index}"));
+            fs::create_dir(&directory)?;
+            fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+            let scope = Hosted {
+                server: [server; 16],
+                account: account.into(),
+                address: format!("https://example.test:{server}"),
+                computer: "mac".into(),
+            };
+            let (storage, secret) =
+                resolve(&data, &directory, "shared", Some("Corgi"), Some(scope))?;
+            assert!(paths.insert(storage.workspace()));
+            let first = reservation(&data, secret, 1, None, None)?;
+            let committed = Some("execution".to_owned());
+            assert_eq!(
+                reservation(&data, secret, 1, committed.clone(), None)?,
+                first
+            );
+            reservation(
+                &data,
+                secret,
+                1,
+                None,
+                Some((first.0.clone(), "execution".into())),
+            )?;
+            assert_eq!(reservation(&data, secret, 1, committed, None)?, first);
+            assert_ne!(reservation(&data, secret, 1, None, None)?, first);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn locate_checks_the_original_tree_and_all_leases() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let base = temp.path().canonicalize()?;
+        let data = base.join("state");
+        fs::create_dir(&data)?;
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
+        let (held, secret) = resolve(&data, &data, "agent", Some("Daisy"), None)?;
+        let moved = base.join("renamed");
+        fs::rename(default_root(&data)?, &moved)?;
+        let mut owner = Owner::load(&data)?;
+        assert!(owner.locate(&data, moved.clone()).is_err());
+        drop(held);
+        let other = base.join("other");
+        fs::create_dir(&other)?;
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o700))?;
+        assert!(owner.locate(&data, other).is_err());
+        owner.locate(&data, moved.clone())?;
+        drop(owner);
+        let (storage, again) = resolve(&data, &data, "agent", None, None)?;
+        assert_eq!(secret, again);
+        assert!(storage.workspace().starts_with(moved));
+        Ok(())
+    }
+
+    #[test]
+    fn placement() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let data = &tmp.path().canonicalize()?;
+        fs::set_permissions(data, fs::Permissions::from_mode(0o700))?;
+        directory(data).map_err(|e| Error::other(format!("directory: {e}")))?;
+        Owner::load(data).map_err(|e| Error::other(format!("owner: {e}")))?;
+        let first = resolve(data, data, "a", Some("Café"), None)?.0;
+        let root = default_root(data)?;
+        assert_eq!(first.workspace(), root.join("agents/Café/workspace"));
+        assert!(!first.root().join("workspace").exists());
+        assert_eq!(
+            resolve(data, data, "a", Some("renamed"), None)?
+                .0
+                .workspace(),
+            first.workspace()
+        );
+        let other = resolve(data, data, "b", Some("CAFE\u{301}"), None)?.0;
+        assert_eq!(other.workspace(), root.join("agents/CAFÉ-2/workspace"));
+        let gone = first.workspace().with_extension("saved");
+        fs::rename(first.workspace(), &gone)?;
+        symlink(&gone, first.workspace())?;
+        assert!(local(data, "a").is_err());
+        assert!(first.attachment_workspace().is_err());
+        Ok(())
+    }
+}

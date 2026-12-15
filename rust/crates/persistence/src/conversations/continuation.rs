@@ -178,7 +178,7 @@ impl Store {
             if !matches!(row.source()?, ConversationSource::Ready { .. }) {
                 return Err(StoreError::InvalidTransition);
             }
-            let execution = connector!(connection, dialect, source)._execution_id;
+            let connector=connector!(connection,dialect,source);let execution = connector._execution_id;
             require_current_launch!(connection, dialect, id, execution, launch);
             let prior = diesel::sql_query(dialect.query(
                 "SELECT d.ordinal,d.work_id,d.native_session_id,d.launch_operation_id,q.id AS operation_id FROM conversation_ending_decisions d LEFT JOIN conversation_continuation_inputs q USING(conversation_id,execution_id,source_snapshot,occurrence_id) WHERE d.conversation_id=? AND d.execution_id=? AND d.source_snapshot=? AND d.occurrence_id=?",
@@ -201,6 +201,7 @@ impl Store {
                     },
                 ));
             }
+            crate::computers::require_available!(connection,dialect,connector.computer_id);
             let captured = diesel::sql_query(dialect.query(
                 "SELECT e.raw_event FROM conversation_event_pairs e
                  JOIN conversation_launch_captures l ON l.operation_id=? AND l.source_snapshot=e.source_snapshot

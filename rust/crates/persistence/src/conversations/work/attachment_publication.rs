@@ -130,8 +130,9 @@ fn valid_file(file: &AgentAttachmentFile) -> bool {
     !file.display_name.trim().is_empty()
         && file.display_name.len() <= 1024
         && !file.display_name.chars().any(char::is_control)
-        && file.original_path.starts_with('/')
-        && (2..=4096).contains(&file.original_path.len())
+        && (file.original_path.is_empty()
+            || (file.original_path.starts_with('/')
+                && (2..=4096).contains(&file.original_path.len())))
         && !file.original_path.contains('\0')
         && (1..=64).contains(&file.identity_kind.len())
         && !file.identity_kind.contains('\0')
@@ -268,6 +269,24 @@ impl Store {
         let control = EntityId::from_dto(EntityKind::ControlInstance, source.control_id)?;
         let (batch, members) = operation!(self, |connection, dialect| {
             let computer = publication_owner!(connection, dialect, source, scope.target, ids);
+            let mac = diesel::sql_query(
+                dialect.query("SELECT (kind='LOCAL') AS paused FROM computers WHERE id=?"),
+            )
+            .bind::<IdentitySql, _>(computer)
+            .get_result::<crate::computers::Gate>(connection)
+            .await?
+            .paused;
+            if !files.iter().all(|f| {
+                crate::conversations::valid_original(
+                    mac,
+                    &f.identity_kind,
+                    &f.original_path,
+                    &f.volume_identity,
+                    &f.file_identity,
+                )
+            }) {
+                return Err(StoreError::InvalidInput);
+            }
             if require_live_mount {
                 check_publication_mount!(connection, dialect, computer, source, files.iter());
             }

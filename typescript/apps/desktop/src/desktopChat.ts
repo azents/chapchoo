@@ -72,15 +72,21 @@ type Capture = Pick<
 };
 
 interface NativeHeader {
+  workspaceMaintenance?: boolean;
   capture: Capture | null;
   savedAuthenticationId: string | null;
   attachmentUploadAvailable?: boolean;
 }
 
 async function current(agentId: string): Promise<ConversationHeader> {
-  const { capture, savedAuthenticationId, attachmentUploadAvailable } =
-    await invoke<NativeHeader>("chat_current", { agentId });
+  const {
+    capture,
+    savedAuthenticationId,
+    attachmentUploadAvailable,
+    workspaceMaintenance,
+  } = await invoke<NativeHeader>("chat_current", { agentId });
   const available = {
+    workspaceMaintenance,
     agentId,
     savedAuthenticationId: savedAuthenticationId ?? undefined,
     attachmentUploadAvailable,

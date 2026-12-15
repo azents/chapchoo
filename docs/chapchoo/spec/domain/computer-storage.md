@@ -80,6 +80,12 @@ The store uses opaque IDs and exact request and connection identities. A
 signed-in Mac can reserve an account-bound Local Computer through Client
 admission. Migration 50 retains the Mac continuity digest, each Agent's
 workspace witness and each reserved execution's server account session.
+Migration 53 rejects pre-epoch Mac assignments and standalone workspace rows
+before changing the witness column to a scoped binding digest. It also
+records Mac workspace moves by Computer and operation ID. A partial unique
+index permits one active move per Computer. Ended rows prevent late replay.
+Downgrade rejects retained moves or placements. No migration moves or deletes
+files. Dedicated Computers keep their existing workspace layout.
 Migration 51 adds an optional execution binding to the existing outgoing row.
 The binding records the exact Mac execution that admitted the input. Existing
 Cloud and Standalone inputs retain their own authorities. Downgrade refuses to
@@ -128,8 +134,8 @@ erDiagram
 - `mac_agent_workspaces`: the Agent is the primary key. The complete Agent,
   Computer and Local-kind tuple references the assigned Agent, with cascading
   deletion from the Agent. A separate FK retains its Mac binding. The server
-  retains pending, failed or ready status. Only ready stores a workspace witness.
-  A repeated ready report must match the original witness.
+  retains pending, failed or ready status. Only ready stores a scoped binding digest.
+  A repeated ready report must match the original digest.
 - `mac_execution_accounts`: the execution is the primary key and deletion
   cascades its grant. The canonical account session FK sets the reference to
   null on session deletion, which withdraws admission. A valid current

@@ -233,7 +233,29 @@ macro_rules! conversation {
 }
 use conversation;
 
+fn valid_original(mac: bool, kind: &str, path: &str, volume: &[u8], file: &[u8]) -> bool {
+    if mac {
+        kind == "macos-token-v2" && path.is_empty() && volume.len() == 16 && file.len() == 16
+    } else {
+        kind != "macos-token-v2" && path.starts_with('/')
+    }
+}
+
 impl Store {
+    pub async fn workspace_maintenance<'a>(
+        &self,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
+        agent_id: &str,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let admission = actor.into();
+        operation!(self, |connection, dialect| {
+            let owner =
+                authority::product_owned_agent!(self, connection, dialect, admission, agent, now);
+            Ok(diesel::sql_query(dialect.query("SELECT EXISTS(SELECT 1 FROM mac_workspace_moves WHERE computer_id=? AND NOT ended) AS paused")).bind::<IdentitySql,_>(owner.computer_id).get_result::<crate::computers::Gate>(connection).await?.paused)
+        })
+    }
     /// Reading does not create a conversation or start a Computer/harness.
     pub async fn current_conversation<'a>(
         &self,

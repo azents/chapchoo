@@ -32,6 +32,8 @@ import {
   Title,
 } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
+import { WorkspaceLocation } from "./Workspace";
+import type { AccountKey } from "./clientConnections";
 import { desktop, desktopError } from "./desktop";
 import classes from "@chapchoo/chat/components/ProfilePresentation.module.css";
 import desktopClasses from "./desktop.module.css";
@@ -46,12 +48,14 @@ import type {
 import type { FormEvent, ReactElement } from "react";
 
 interface AgentCreationProps {
+  account?: AccountKey;
   operations?: AgentOperations;
   formatError?: (failure: unknown) => string;
   onClose: () => void;
   onSaved: (agent: Agent) => void;
 }
 interface AgentCreationViewProps {
+  account?: AccountKey;
   step: 0 | 1 | 2;
   isLocal: boolean;
   advance: () => void;
@@ -94,6 +98,7 @@ interface AgentCreationViewProps {
 }
 
 function useAgentCreationContainer({
+  account,
   operations = desktop,
   formatError = desktopError,
   onClose,
@@ -394,6 +399,7 @@ function useAgentCreationContainer({
   }
   return {
     step,
+    account,
     isLocal: !operations.environments,
     advance: () => setStep((current) => (current === 0 ? 1 : 2)),
     previous: () => setStep((current) => (current === 2 ? 1 : 0)),
@@ -439,6 +445,7 @@ function useAgentCreationContainer({
 }
 
 function AgentCreationView({
+  account,
   step,
   isLocal,
   advance,
@@ -710,6 +717,11 @@ function AgentCreationView({
                     handle={handle}
                     label="Preview"
                   />
+                )}
+                {(isLocal ||
+                  environments?.find((item) => item.id === environment)
+                    ?.kind === "mac") && (
+                  <WorkspaceLocation name={name} account={account} />
                 )}
               </div>
               <Stack gap="lg">

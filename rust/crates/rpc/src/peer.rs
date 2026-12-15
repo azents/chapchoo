@@ -218,12 +218,16 @@ impl PeerServices {
             {
                 return Err(Status::unavailable("Original execution changed"));
             }
-            read.location = Some(wire::OriginalLocation {
-                path: original.original_path,
-                identity_kind: original.identity_kind,
-                volume_identity: original.volume_identity,
-                file_identity: original.file_identity,
-            });
+            read.location = Some(
+                wire::OriginalLocation {
+                    path: original.original_path,
+                    identity_kind: original.identity_kind,
+                    volume_identity: original.volume_identity,
+                    file_identity: original.file_identity,
+                    mac_reference: None,
+                }
+                .encode_location(),
+            );
         }
         match &invocation.local_agent_id {
             Some(agent) => {

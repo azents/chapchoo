@@ -333,6 +333,7 @@ export function DesktopChat({
     messages.read === "ready" &&
     (!transcript || conversationId === transcript);
   const canSend =
+    !header.workspaceMaintenance &&
     writable &&
     (!scope ||
       computerChatSendAvailable(computer, remote.stale || remote.pending));
@@ -902,20 +903,22 @@ export function DesktopChat({
     waitingForInput: waiting,
     withdrawing: stopInProgress,
   };
-  const status = scope
-    ? computer
-      ? chatStatus({
-          ...activityEvidence,
-          computer,
-          computerCopy: powerCopy,
-          read: reader.read,
-          stale:
-            remote.stale ||
-            remote.pending ||
-            (computer.kind === "cloud" && !reader.currentActivity),
-        })
-      : { label: "", refreshing: true }
-    : conversationStatus(activityEvidence);
+  const status = header.workspaceMaintenance
+    ? { label: powerCopy.workspaceMaintenance, refreshing: false }
+    : scope
+      ? computer
+        ? chatStatus({
+            ...activityEvidence,
+            computer,
+            computerCopy: powerCopy,
+            read: reader.read,
+            stale:
+              remote.stale ||
+              remote.pending ||
+              (computer.kind === "cloud" && !reader.currentActivity),
+          })
+        : { label: "", refreshing: true }
+      : conversationStatus(activityEvidence);
   const thinking = scope
     ? Boolean(
         computer &&

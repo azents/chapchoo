@@ -84,7 +84,12 @@ impl AgentAttachmentPreviewServices {
                     arguments: submit.send_arguments_json,
                 },
                 launch.clone(),
-                submit.originals.into_iter().map(original).collect(),
+                submit
+                    .originals
+                    .into_iter()
+                    .map(|file| file.decode_location().map(original))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| Status::invalid_argument("Invalid original reference"))?,
             )
             .map_err(submit_error)?;
         let attachment = AttachedInvocation {

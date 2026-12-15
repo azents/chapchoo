@@ -110,9 +110,15 @@ separately from current foreground work; storage/UI do not infer it from the
 latest saved choice or native connectivity.
 
 The connected Mac uses the app's same Codex supply and exact process owner.
-A successful server Agent save prepares its private workspace under the
-installation and account. Reattaching checks the ready workspace's APFS
-witness before reserving the Agent's Connector. Incomplete preparations can
+The Mac manages a shared root (default `~/.chapchoo`) with a separate
+`agents/<allocated name>/workspace` for each local Agent. Hosted Agents have
+an additional installation and account prefix. Display labels are allocated
+once. The app-private catalog binds identities to relative locations and
+pins APFS objects. Reattaching checks the selected generation before using
+the private binding secret. Relocation verifies staged bytes, keeps the
+previous tree and switches the catalog as one unit. The `macos-token-v2`
+original identity carries opaque binding and file references. Physical file
+locations stay on the Mac. Runtime state stays outside the workspace tree. Incomplete preparations can
 recover the original server intent. Explicit account disconnect withdraws
 only that account's participation. Normal Quit closes Connector admission,
 stops the app-owned Codex App Servers, and reports confirmed retirement to

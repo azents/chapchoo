@@ -5,10 +5,7 @@ use chapchoo_service::OwnedChatOriginal;
 use std::{
     fs::File,
     io::{self, Read},
-    os::{
-        fd::{AsFd, BorrowedFd},
-        unix::fs::MetadataExt,
-    },
+    os::fd::{AsFd, BorrowedFd},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -17,11 +14,20 @@ use std::{
 
 use super::{hosted_identity::SavedVolume, original_reads::OriginalSource};
 
-pub(super) const KIND: &str = "macos-apfs-v1";
+pub(super) const KIND: &str = "macos-token-v2";
 const DEADLINE: Duration = Duration::from_millis(500);
+
+pub trait MacReferences: Send + Sync {
+    fn binding(&self) -> [u8; 16];
+    fn suspend(&self, exited: bool) -> io::Result<()>;
+    fn record(&self, relative: &Path, physical: &[u8]) -> io::Result<Vec<u8>>;
+    fn lookup(&self, token: &[u8]) -> io::Result<PathBuf>;
+}
 
 #[derive(Clone)]
 pub struct LocalAttachmentIdentity {
+    references: Option<Arc<dyn MacReferences>>,
+    suspended: Arc<std::sync::atomic::AtomicBool>,
     helper: PathBuf,
     volume: [u8; 16],
 }
@@ -33,6 +39,24 @@ impl std::fmt::Debug for LocalAttachmentIdentity {
 }
 
 impl LocalAttachmentIdentity {
+    pub fn was_suspended(&self) -> bool {
+        self.suspended.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub(super) async fn suspend(&self, exited: bool) {
+        self.suspended
+            .store(true, std::sync::atomic::Ordering::Release);
+        let references = self.references.clone();
+        if !matches!(
+            tokio::task::spawn_blocking(move || references
+                .ok_or_else(unavailable)?
+                .suspend(exited))
+            .await,
+            Ok(Ok(()))
+        ) {
+            tracing::warn!("Could not record workspace suspension");
+        }
+    }
+
     /// Qualify the installation's data volume with the packaged helper.
     pub fn open(helper: PathBuf, app_data: &Path) -> io::Result<Self> {
         if !helper.is_absolute() || !app_data.is_absolute() {
@@ -40,7 +64,12 @@ impl LocalAttachmentIdentity {
         }
         let directory = File::open(app_data)?;
         let volume = workspace_uuid(&helper, directory.as_fd())?;
-        Ok(Self { helper, volume })
+        Ok(Self {
+            references: None,
+            suspended: Arc::default(),
+            helper,
+            volume,
+        })
     }
 
     /// Use the APFS identity helper installed alongside the desktop executable.
@@ -55,39 +84,39 @@ impl LocalAttachmentIdentity {
         Self::open(directory.join("chapchoo-attachment-identity"), app_data)
     }
 
-    /// Witness the existing Agent workspace by descriptor without creating it.
-    pub fn workspace_witness(&self, storage: &NativeStorage) -> io::Result<[u8; 32]> {
-        let directory = storage.attachment_workspace().map_err(|_| unavailable())?;
-        let descriptor = directory.descriptor();
-        if workspace_uuid(&self.helper, descriptor)? != self.volume {
-            return Err(unavailable());
-        }
-        let metadata = File::from(descriptor.try_clone_to_owned()?).metadata()?;
-        let birth = metadata
-            .created()?
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(io::Error::other)?;
-        Ok(chapchoo_crypto::payload_fingerprint(
-            "mac-agent-workspace",
-            &[
-                &self.volume,
-                &metadata.ino().to_be_bytes(),
-                &birth.as_secs().to_be_bytes(),
-                &birth.subsec_nanos().to_be_bytes(),
-            ],
-        ))
+    pub fn volume_uuid(&self) -> [u8; 16] {
+        self.volume
+    }
+
+    pub fn bind(mut self, references: Arc<dyn MacReferences>) -> Self {
+        self.references = Some(references);
+        self
     }
 
     fn identifier(
         &self,
         directory: &AttachmentDirectory,
+        workspace: PathBuf,
     ) -> io::Result<Arc<StagedOriginalIdentifier>> {
         let root = directory.descriptor().try_clone_to_owned()?;
         if workspace_uuid(&self.helper, root.as_fd())? != self.volume {
             return Err(unavailable());
         }
         let identity = self.clone();
-        Ok(Arc::new(move |file| identity.identify(root.as_fd(), file)))
+        let references = self.references.clone().ok_or_else(unavailable)?;
+        Ok(Arc::new(move |file, path| {
+            let relative = if path.is_absolute() {
+                path.strip_prefix(&workspace).map_err(|_| unavailable())?
+            } else {
+                path
+            };
+            let evidence = identity.identify(root.as_fd(), file)?;
+            Ok(StagedOriginalIdentity {
+                kind: KIND.into(),
+                volume: references.binding().to_vec(),
+                file: references.record(relative, &evidence.file)?,
+            })
+        }))
     }
 
     fn identify(
@@ -112,10 +141,11 @@ impl LocalAttachmentIdentity {
     pub(super) fn connector_source(&self, storage: &NativeStorage) -> io::Result<OriginalSource> {
         let directory = storage.attachment_workspace().map_err(|_| unavailable())?;
         Ok(OriginalSource {
-            identify: self.identifier(&directory)?,
+            references: self.references.clone().ok_or_else(unavailable)?,
+            identify: self.identifier(&directory, storage.workspace())?,
             workspace: storage.workspace(),
             directory,
-            volume: SavedVolume::Mac(self.volume),
+            volume: SavedVolume::Mac(self.references.as_ref().ok_or_else(unavailable)?.binding()),
         })
     }
 
@@ -123,28 +153,21 @@ impl LocalAttachmentIdentity {
     /// The returned descriptor remains bound to this file for the whole read.
     pub fn open_original(
         &self,
-        app_data: &Path,
-        agent_id: &str,
+        storage: &NativeStorage,
         original: &OwnedChatOriginal,
     ) -> io::Result<OpenAttachmentFile> {
+        let references = self.references.as_ref().ok_or_else(unavailable)?;
         if original.identity_kind != KIND
-            || original.volume_identity != self.volume
-            || original.file_identity.len() != 20
+            || original.volume_identity != references.binding()
+            || !original.original_path.is_empty()
         {
             return Err(unavailable());
         }
-        let (workspace, directory) =
-            NativeStorage::existing_local_attachment_workspace(app_data, agent_id)
-                .map_err(|_| unavailable())?;
-        directory.check_location(&workspace)?;
-        let identify = self.identifier(&directory)?;
-        let relative = Path::new(&original.original_path)
-            .strip_prefix(&workspace)
-            .ok()
-            .and_then(Path::to_str)
-            .ok_or_else(unavailable)?;
-        let file = directory.open_regular(relative)?;
-        if identify(file.descriptor())?.file != original.file_identity {
+        let directory = storage.attachment_workspace().map_err(|_| unavailable())?;
+        let relative = references.lookup(&original.file_identity)?;
+        let file = directory.open_regular(relative.to_str().ok_or_else(unavailable)?)?;
+        let identify = self.identifier(&directory, storage.workspace())?;
+        if identify(file.descriptor(), &relative)?.file != original.file_identity {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "Original attachment was replaced",

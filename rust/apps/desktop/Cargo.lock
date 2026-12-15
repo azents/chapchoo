@@ -1136,6 +1136,7 @@ dependencies = [
  "security-framework-sys",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tauri",
  "tauri-build",
  "tempfile",
@@ -1146,7 +1147,9 @@ dependencies = [
  "tonic",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
  "url",
+ "xattr",
  "zeroize",
 ]
 

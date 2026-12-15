@@ -507,6 +507,7 @@ impl Store {
                 return Ok(ConversationInputAdmission::Existing(retained));
             }
             fence_completed_local_input!(connection, dialect, actor, row.id, &draft.request_id);
+            crate::computers::require_available!(connection,dialect,owner.computer_id);
             if !uploads.is_empty() {
                 match hosted_enabled {
                     Some(false) => return Err(StoreError::InvalidTransition),

@@ -64,6 +64,7 @@ pub(super) async fn exercise(
             .iter()
             .enumerate()
             .map(|(ordinal, id)| c::PickedUpOriginal {
+                mac_reference: None,
                 attachment_id: id.clone(),
                 path: format!("/fixture/{}/{ordinal}", "p".repeat(3900)),
                 identity_kind: "fixture-only".into(),
@@ -227,7 +228,7 @@ pub(super) async fn exercise(
     let prompt = files.native_prompt(BODY, budget, Arc::new(Semaphore::new(budget)))?;
     report.originals = files
         .prepare_delivery(
-            Arc::new(|fd: BorrowedFd<'_>| {
+            Arc::new(|fd: BorrowedFd<'_>, _| {
                 // Mock only the deployment identity mechanism, not the transfer,
                 // descriptor revalidation, custody, route, or persistence.
                 // The filename and ordinal assertions below bind to the real files.

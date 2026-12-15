@@ -343,6 +343,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     (!visibleConversation ||
       region.header.conversationId === visibleConversation);
   const canSend =
+    !region.header.workspaceMaintenance &&
     writable &&
     computerChatSendAvailable(computer, product.stale || product.pending);
   const nativeWritable =
@@ -845,6 +846,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     foreground: region.header.foreground,
     read: reader.read,
     stale: product.stale || product.access !== "authorized" || product.pending,
+    workspaceMaintenance: region.header.workspaceMaintenance,
     codexLaunchFailure: region.header.codexLaunchFailure,
     computerCopy: product.copy,
     activityLabel: (value) => activityStatus(copy, value),

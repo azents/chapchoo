@@ -472,6 +472,7 @@ struct ObservedNative {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ChatHeader {
+    workspace_maintenance: bool,
     attachment_upload_available: bool,
     capture: Option<Capture>,
     saved_authentication_id: Option<String>,
@@ -486,6 +487,10 @@ pub(super) async fn chat_prepare(host: &Host, agent_id: String) -> DesktopResult
 pub(super) async fn chat_current(host: &Host, agent_id: String) -> DesktopResult<ChatHeader> {
     let time = now()?;
     let agent = host.store.local_agent(&host.owner, &agent_id, time).await?;
+    let workspace_maintenance = host
+        .store
+        .workspace_maintenance(&host.owner, &agent_id, time)
+        .await?;
     let saved_authentication_id = agent.authentication.map(|value| value.authentication_id);
     let Some(current) = host
         .conversation
@@ -493,6 +498,7 @@ pub(super) async fn chat_current(host: &Host, agent_id: String) -> DesktopResult
         .await?
     else {
         return Ok(ChatHeader {
+            workspace_maintenance,
             attachment_upload_available: host.attachments.is_some(),
             capture: None,
             saved_authentication_id,
@@ -532,6 +538,7 @@ pub(super) async fn chat_current(host: &Host, agent_id: String) -> DesktopResult
             native_session_id: session.as_str().to_owned(),
         });
     Ok(ChatHeader {
+        workspace_maintenance,
         attachment_upload_available: host.attachments.is_some(),
         saved_authentication_id,
         capture: Some(Capture {

@@ -1,0 +1,532 @@
+use super::relocation::Review;
+use super::*;
+use crate::{client::mac_host, standalone::DesktopState};
+use chapchoo_persistence::{MacMove, MacMoveAction, MacMoveState};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, State};
+
+type Reply<T> = std::result::Result<T, &'static str>;
+const OFFLINE: &str = "Workspace unavailable. Reconnect the drive and retry.";
+const BUSY: &str = "Finish active work and approvals, reconnect all hosting accounts, then retry.";
+const INVALID: &str =
+    "Choose an empty, writable folder on a local APFS disk, outside the current workspace.";
+#[derive(Default)]
+pub(crate) struct Controls {
+    review: tokio::sync::Mutex<Option<(Instant, Review)>>,
+    busy: tokio::sync::Mutex<()>,
+}
+#[derive(Serialize, Deserialize, Clone)]
+pub(super) struct Journal {
+    id: String,
+    groups: Vec<Group>,
+}
+impl Journal {
+    pub(super) fn blocks(&self, scope: &Option<Hosted>) -> bool {
+        self.groups.iter().any(|group| &group.scope == scope)
+    }
+}
+#[derive(Serialize, Deserialize, Clone)]
+struct Group {
+    scope: Option<Hosted>,
+    members: BTreeMap<String, Option<String>>,
+}
+#[derive(Serialize)]
+pub(crate) struct Item {
+    id: String,
+    name: String,
+    owner: String,
+    path: PathBuf,
+}
+#[derive(Serialize)]
+pub(crate) struct Listing {
+    root: PathBuf,
+    at_default: bool,
+    initialized: bool,
+    available: bool,
+    items: Vec<Item>,
+    retained: Vec<(PathBuf, u64)>,
+    interrupted: bool,
+    busy: bool,
+}
+#[derive(Serialize)]
+pub(crate) struct Proposal {
+    id: String,
+    destination: PathBuf,
+    bytes: u64,
+    count: usize,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Account {
+    account_id: String,
+    installation_address: String,
+}
+fn data(app: &AppHandle) -> Reply<PathBuf> {
+    app.path()
+        .app_local_data_dir()
+        .map_err(|_| OFFLINE)?
+        .canonicalize()
+        .map_err(|_| OFFLINE)
+}
+async fn blocking<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 'static) -> Reply<T> {
+    tokio::task::spawn_blocking(job)
+        .await
+        .map_err(|_| OFFLINE)?
+        .map_err(|_| OFFLINE)
+}
+impl Owner {
+    fn root(&self, data: &Path) -> Result<PathBuf> {
+        self.state
+            .tree
+            .as_ref()
+            .map(|t| Ok(t.path.clone()))
+            .unwrap_or_else(|| default_root(data))
+    }
+}
+#[tauri::command]
+pub(crate) async fn workspace_list(
+    app: AppHandle,
+    controls: State<'_, Controls>,
+) -> Reply<Listing> {
+    let data = data(&app)?;
+    let busy = controls.busy.try_lock().is_err();
+    blocking(move || {
+        let owner = Owner::load(&data)?;
+        let root = owner.root(&data)?;
+        let available = owner
+            .state
+            .tree
+            .as_ref()
+            .is_some_and(|t| t.verified(Path::new("")).is_ok());
+        let items = owner
+            .state
+            .bindings
+            .iter()
+            .map(|b| Item {
+                id: hex(&b.reference),
+                name: b.name.clone(),
+                owner: b.hosted.as_ref().map_or_else(
+                    || "This Mac".into(),
+                    |s| format!("{} · {}", s.address, s.account),
+                ),
+                path: root.join(&b.relative),
+            })
+            .collect();
+        let retained = owner
+            .state
+            .retained
+            .iter()
+            .map(|r| (r.path.clone(), r.bytes))
+            .collect();
+        Ok(Listing {
+            at_default: root == default_root(&data)?,
+            initialized: owner.state.tree.is_some(),
+            root,
+            items,
+            retained,
+            available,
+            interrupted: owner.state.pending.is_some(),
+            busy,
+        })
+    })
+    .await
+}
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|v| format!("{v:02x}")).collect()
+}
+
+#[tauri::command]
+pub(crate) async fn workspace_preview(
+    app: AppHandle,
+    agent: Option<String>,
+    name: String,
+    account: Option<Account>,
+) -> Reply<Option<Item>> {
+    let data = data(&app)?;
+    blocking(move || {
+        let mut owner = Owner::load(&data)?;
+        let root = owner.root(&data)?;
+        let matches = |b: &Binding| match (&b.hosted, &account) {
+            (None, None) => true,
+            (Some(h), Some(a)) => h.address == a.installation_address && h.account == a.account_id,
+            _ => false,
+        };
+        if let Some(id) = agent {
+            return Ok(owner
+                .state
+                .bindings
+                .iter()
+                .find(|b| matches(b) && b.agent == id && b.ready)
+                .map(|b| Item {
+                    id: hex(&b.reference),
+                    name: b.name.clone(),
+                    owner: String::new(),
+                    path: root.join(&b.relative),
+                }));
+        }
+        let scope = match account.as_ref() {
+            Some(a) => owner
+                .state
+                .bindings
+                .iter()
+                .find(|b| matches(b))
+                .and_then(|b| b.hosted.clone())
+                .or_else(|| {
+                    Some(Hosted {
+                        account: a.account_id.clone(),
+                        address: a.installation_address.clone(),
+                        server: [0; 16],
+                        computer: String::new(),
+                    })
+                }),
+            None => None,
+        };
+        let path = root.join(owner.state.allocate(&root, &name, scope.as_ref())?);
+        Ok(Some(Item {
+            id: String::new(),
+            name,
+            owner: String::new(),
+            path,
+        }))
+    })
+    .await
+}
+#[tauri::command]
+pub(crate) async fn workspace_reveal(app: AppHandle, id: Option<String>) -> Reply<()> {
+    let data = data(&app)?;
+    blocking(move || {
+        let owner = Owner::load(&data)?;
+        if owner.state.pending.is_some() {
+            return Err(blocked());
+        }
+        let relative = match id {
+            Some(id) => owner
+                .state
+                .bindings
+                .iter()
+                .find(|b| b.ready && hex(&b.reference) == id)
+                .ok_or_else(blocked)?
+                .relative
+                .clone(),
+            None => PathBuf::new(),
+        };
+        let tree = owner.tree()?;
+        let _held = tree.verified(&relative)?;
+        if !std::process::Command::new("/usr/bin/open")
+            .arg("-a")
+            .arg("Finder")
+            .arg(tree.path.join(relative))
+            .status()?
+            .success()
+        {
+            return Err(blocked());
+        }
+        Ok(())
+    })
+    .await
+}
+async fn pick(app: &AppHandle) -> Reply<Option<PathBuf>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let selected = objc2::MainThreadMarker::new().and_then(|marker| {
+            let panel = objc2_app_kit::NSOpenPanel::openPanel(marker);
+            panel.setCanChooseDirectories(true);
+            panel.setCanChooseFiles(false);
+            panel.setAllowsMultipleSelection(false);
+            panel.setCanCreateDirectories(true);
+            if panel.runModal() != objc2_app_kit::NSModalResponseOK {
+                return None;
+            }
+            Some(PathBuf::from(panel.URL()?.path()?.to_string()))
+        });
+        let _ = tx.send(selected);
+    })
+    .map_err(|_| INVALID)?;
+    rx.await.map_err(|_| INVALID)
+}
+#[tauri::command]
+pub(crate) async fn workspace_review(
+    app: AppHandle,
+    controls: State<'_, Controls>,
+    restore: bool,
+) -> Reply<Option<Proposal>> {
+    let data = data(&app)?;
+    let dest = if restore {
+        default_root(&data).map_err(|_| OFFLINE)?
+    } else if let Some(d) = pick(&app).await? {
+        d
+    } else {
+        return Ok(None);
+    };
+    let review = blocking(move || Owner::load(&data)?.review(&data, dest))
+        .await
+        .map_err(|_| INVALID)?;
+    let proposal = Proposal {
+        id: review.id.clone(),
+        destination: review.destination.clone(),
+        count: review.count,
+        bytes: review.bytes,
+    };
+    *controls.review.lock().await = Some((Instant::now(), review));
+    Ok(Some(proposal))
+}
+async fn freeze(app: &AppHandle, data: &Path, review: &Review) -> Reply<Journal> {
+    let bindings = Owner::load(data).map_err(|_| OFFLINE)?.state.bindings;
+    let mut groups = vec![Group {
+        scope: None,
+        members: BTreeMap::new(),
+    }];
+    for b in bindings {
+        if !groups.iter().any(|g| g.scope == b.hosted) {
+            groups.push(Group {
+                scope: b.hosted.clone(),
+                members: BTreeMap::new(),
+            })
+        }
+        groups
+            .iter_mut()
+            .find(|g| g.scope == b.hosted)
+            .ok_or(OFFLINE)?
+            .members
+            .insert(b.agent, None);
+    }
+    let host = app
+        .state::<DesktopState>()
+        .host()
+        .await
+        .map_err(|_| OFFLINE)?;
+    for group in &mut groups {
+        if let Some(s) = &group.scope {
+            let remote = mac_host::workspace_members(app, s)
+                .await
+                .map_err(|_| BUSY)?;
+            // Begin compares the full live set under the Computer lock. A
+            // withdrawn assignment stays in the copied catalog, never in
+            // the active set. An unknown live assignment blocks the move.
+            if !remote.keys().all(|id| group.members.contains_key(id)) {
+                return Err(BUSY);
+            }
+            group.members = remote;
+        } else {
+            for (agent, id) in &mut group.members {
+                *id = host
+                    .store
+                    .local_execution_id(&host.owner, agent)
+                    .await
+                    .map_err(|_| BUSY)?;
+            }
+        }
+    }
+    let journal = Journal {
+        id: review.id.clone(),
+        groups,
+    };
+    let mut owner = Owner::load(data).map_err(|_| OFFLINE)?;
+    if owner.state.pending.is_some()
+        || owner.state.generation != review.generation
+        || owner.state.bindings.len() != review.count
+    {
+        return Err(BUSY);
+    }
+    owner.state.pending = Some(journal.clone());
+    owner.save().map_err(|_| OFFLINE)?;
+    Ok(journal)
+}
+async fn transition(
+    app: &AppHandle,
+    j: &Journal,
+    g: &Group,
+    action: MacMoveAction,
+) -> Reply<MacMoveState> {
+    let request = MacMove {
+        id: j.id.clone(),
+        action,
+        participants: g.members.clone(),
+    };
+    if let Some(scope) = &g.scope {
+        return mac_host::maintenance(app, scope, &request)
+            .await
+            .map_err(|_| BUSY);
+    }
+    let host = app
+        .state::<DesktopState>()
+        .host()
+        .await
+        .map_err(|_| OFFLINE)?;
+    let now = chapchoo_service::AcceptanceTime::System
+        .now()
+        .map_err(|_| BUSY)?;
+    host.store
+        .local_maintenance(&host.owner, &request, now)
+        .await
+        .map_err(|_| BUSY)
+}
+async fn quiesce(app: &AppHandle, j: &Journal) -> Reply<()> {
+    for g in &j.groups {
+        let state = transition(app, j, g, MacMoveAction::Begin).await?;
+        if state.ended || !state.drained {
+            return Err(BUSY);
+        }
+    }
+    for g in &j.groups {
+        if let Some(scope) = &g.scope {
+            mac_host::retire(app, scope).await.map_err(|_| BUSY)?;
+        } else {
+            let host = app
+                .state::<DesktopState>()
+                .host()
+                .await
+                .map_err(|_| OFFLINE)?;
+            for (agent, id) in &g.members {
+                if let Some(id) = id {
+                    host.retire_placement(agent, id).await.map_err(|_| BUSY)?;
+                }
+            }
+        }
+    }
+    let until = Instant::now() + Duration::from_secs(35);
+    loop {
+        let mut released = true;
+        for group in &j.groups {
+            let state = transition(app, j, group, MacMoveAction::Inspect).await?;
+            if state.ended || !state.drained {
+                return Err(BUSY);
+            }
+            released &= state.released;
+        }
+        if released {
+            return Ok(());
+        }
+        if Instant::now() >= until {
+            return Err(BUSY);
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+async fn finish(app: &AppHandle, data: &Path, j: &Journal) -> Reply<()> {
+    let root = data.to_owned();
+    blocking(move || Owner::load(&root)?.reconcile()).await?;
+    let mut ok = true;
+    let mut resume = Vec::new();
+    for group in &j.groups {
+        if !transition(app, j, group, MacMoveAction::End)
+            .await
+            .is_ok_and(|s| s.ended)
+        {
+            ok = false;
+            continue;
+        }
+        // Commit each acknowledgement separately. A disconnected server
+        // cannot keep already released accounts fenced on the Mac.
+        let mut owner = Owner::load(data).map_err(|_| OFFLINE)?;
+        let pending = owner
+            .state
+            .pending
+            .as_mut()
+            .filter(|p| p.id == j.id)
+            .ok_or(BUSY)?;
+        pending.groups.retain(|other| other.scope != group.scope);
+        if pending.groups.is_empty() {
+            owner.state.pending = None;
+        }
+        owner.save().map_err(|_| OFFLINE)?;
+        if group.scope.is_none() {
+            resume.extend(
+                group
+                    .members
+                    .iter()
+                    .filter(|(_, id)| id.is_some())
+                    .map(|(agent, _)| agent.clone()),
+            );
+        }
+    }
+    if !resume.is_empty() {
+        let host = app
+            .state::<DesktopState>()
+            .host()
+            .await
+            .map_err(|_| OFFLINE)?;
+        for agent in resume {
+            ok &= host.ensure_execution(&agent).await.is_ok();
+        }
+    }
+    if ok { Ok(()) } else { Err(BUSY) }
+}
+#[tauri::command]
+pub(crate) async fn workspace_confirm(
+    app: AppHandle,
+    controls: State<'_, Controls>,
+    id: String,
+) -> Reply<()> {
+    let _moving = controls.busy.try_lock().map_err(|_| BUSY)?;
+    let (when, r) = controls.review.lock().await.take().ok_or(INVALID)?;
+    if r.id != id || when.elapsed() > Duration::from_secs(300) {
+        return Err(INVALID);
+    }
+    let root = data(&app)?;
+    let j = freeze(&app, &root, &r).await?;
+    let result = match quiesce(&app, &j).await {
+        Ok(()) => {
+            let root = root.clone();
+            blocking(move || Owner::load(&root)?.transfer(&root, &r)).await
+        }
+        Err(e) => Err(e),
+    };
+    finish(&app, &root, &j).await?;
+    result
+}
+impl Owner {
+    // A moved mount point changes only the path. Never adopt an unrecognized
+    // tree, even if its structure or display names match the saved inventory.
+    pub(super) fn locate(&mut self, data: &Path, selected: PathBuf) -> Result<()> {
+        let lease = control(data, "generation.lock")?;
+        lease.try_lock().map_err(|_| blocked())?;
+        if let Some(change) = &mut self.state.switching
+            && change.locate_destination(&selected)?
+        {
+            return self.save();
+        }
+        if selected.starts_with(data)
+            || data.starts_with(&selected)
+            || self
+                .state
+                .retained
+                .iter()
+                .any(|old| selected.starts_with(&old.path) || old.path.starts_with(&selected))
+        {
+            return Err(blocked());
+        }
+        let mut candidate = self.tree()?.clone();
+        candidate.path = selected;
+        candidate.verified(Path::new(""))?;
+        for binding in &self.state.bindings {
+            candidate.verified(&binding.relative)?;
+        }
+        self.state.generation = self.state.generation.checked_add(1).ok_or_else(blocked)?;
+        self.state.tree = Some(candidate);
+        self.save()
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn workspace_locate(app: AppHandle, controls: State<'_, Controls>) -> Reply<()> {
+    let _moving = controls.busy.try_lock().map_err(|_| BUSY)?;
+    let root = data(&app)?;
+    let Some(selected) = pick(&app).await? else {
+        return Ok(());
+    };
+    blocking(move || Owner::load(&root)?.locate(&root, selected))
+        .await
+        .map_err(|_| "Choose the original workspace root on the same drive. Copies cannot be used.")
+}
+
+#[tauri::command]
+pub(crate) async fn workspace_recover(app: AppHandle, controls: State<'_, Controls>) -> Reply<()> {
+    let _moving = controls.busy.try_lock().map_err(|_| BUSY)?;
+    let root = data(&app)?;
+    let j = Owner::load(&root).map_err(|_| OFFLINE)?.state.pending;
+    if let Some(j) = j {
+        finish(&app, &root, &j).await?;
+    }
+    Ok(())
+}

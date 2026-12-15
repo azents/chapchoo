@@ -363,6 +363,7 @@ mod tests {
             inserted_native_message_id: "m".repeat(512),
             originals: (0..count)
                 .map(|ordinal| wire::PickedUpOriginal {
+                    mac_reference: None,
                     attachment_id: member_id(ordinal),
                     path: format!(
                         "/{:0width$}",

@@ -248,6 +248,39 @@ async function installFixture(
                   comparison: comparing ? ["Test iPhone", "012345"] : null,
                 });
               }
+              case "workspace_preview":
+                return null;
+              case "workspace_list":
+                return {
+                  root:
+                    sessionStorage.getItem("workspace") ??
+                    "/Users/fixture/.chapchoo",
+                  items: [
+                    {
+                      id: "binding",
+                      name: "Retriever",
+                      owner: "This Mac",
+                      path: "/Users/fixture/.chapchoo/agents/Retriever/workspace",
+                    },
+                  ],
+                  available: true,
+                  busy: false,
+                  interrupted: false,
+                  retained: [],
+                };
+              case "workspace_review":
+                return {
+                  id: "review",
+                  count: 1,
+                  bytes: 4096,
+                  destination: "/Volumes/Agent disk/Chapchoo",
+                };
+              case "workspace_confirm":
+                sessionStorage.setItem(
+                  "workspace",
+                  "/Volumes/Agent disk/Chapchoo",
+                );
+                return;
               case "desktop_start":
                 return {
                   codexSource:
@@ -1249,4 +1282,25 @@ test("pairs only after explicit confirmation, pauses and removes the chosen devi
     .getByRole("button", { name: "Remove device", exact: true })
     .click();
   await expect(page.getByText("Test iPhone")).toHaveCount(0);
+});
+
+test("reviews workspace changes before committing a move", async ({ page }) => {
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const change = page.getByRole("button", { name: "Change location…" });
+  await change.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(/4 KB/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByText("/Users/fixture/.chapchoo", { exact: true }),
+  ).toBeVisible();
+  await change.click();
+  await dialog.getByRole("button", { name: "Move workspaces" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByText("/Volumes/Agent disk/Chapchoo", { exact: true }),
+  ).toBeVisible();
 });

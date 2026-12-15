@@ -146,6 +146,7 @@ pub(super) async fn exercise(
         send_arguments_json:
             br#"{"action":"request_input","message":"Only complete attachment set"}"#.to_vec(),
         originals: vec![wire::AttachmentOriginal {
+            mac_reference: None,
             display_name: name.into(),
             original_path: format!("/preview-wire-fixture/{name}"),
             size_bytes: 100,

@@ -52,6 +52,7 @@ pub struct NativeStorage {
     saved: PathBuf,
     root: PathBuf,
     pub(crate) saved_handle: Arc<fs::File>,
+    placement: Option<(PathBuf, Arc<fs::File>)>,
     workspace_handle: crate::AttachmentDirectory,
 }
 impl fmt::Debug for NativeStorage {
@@ -60,7 +61,53 @@ impl fmt::Debug for NativeStorage {
     }
 }
 impl NativeStorage {
+    /// The Mac catalog has authorized this descriptor. Keep a shared generation
+    /// lease for the lifetime of every clone, including the native session.
+    pub fn placed(
+        application: &Path,
+        agent: &str,
+        path: PathBuf,
+        workspace: fs::File,
+        lease: fs::File,
+        prepare: bool,
+    ) -> Result<Self, Error> {
+        if !local_agent_name(agent) {
+            return Err(Error::Storage);
+        }
+        let open = if prepare {
+            private_directory
+        } else {
+            existing_private_directory
+        };
+        let app = saved_directory(application)?;
+        let agents = open(&app, "agents")?;
+        let saved_handle = Arc::new(open(&agents, agent)?);
+        let native = open(&saved_handle, ".chapchoo-native")?;
+        for class in PrivateClass::ALL {
+            if !matches!(class, PrivateClass::Workspace) {
+                open(&native, class.name())?;
+            }
+        }
+        if prepare {
+            for dir in [&native, saved_handle.as_ref(), &agents, &app] {
+                dir.sync_all().map_err(|_| Error::Storage)?;
+            }
+        }
+        let saved = application.join("agents").join(agent);
+        let storage = Self {
+            root: saved.join(".chapchoo-native"),
+            saved,
+            saved_handle,
+            placement: Some((path, Arc::new(lease))),
+            workspace_handle: crate::AttachmentDirectory::from_authorized_directory(workspace)
+                .map_err(|_| Error::Storage)?,
+        };
+        storage.attachment_workspace()?;
+        Ok(storage)
+    }
+
     /// Prepare a default workspace under the native host's application data.
+    #[cfg(test)]
     pub fn open_local_agent(application_data: &Path, agent_id: &str) -> Result<Self, Error> {
         if !local_agent_name(agent_id) {
             return Err(Error::Storage);
@@ -75,6 +122,7 @@ impl NativeStorage {
     }
 
     /// Open the exact prepared Agent storage without creating any directories.
+    #[cfg(test)]
     pub fn reopen_local_agent(application_data: &Path, agent_id: &str) -> Result<Self, Error> {
         if !local_agent_name(agent_id) {
             return Err(Error::Storage);
@@ -92,32 +140,9 @@ impl NativeStorage {
             root: saved.join(".chapchoo-native"),
             saved,
             saved_handle,
+            placement: None,
             workspace_handle,
         })
-    }
-
-    /// Observe the prepared workspace without creating it or running a write probe.
-    pub fn existing_local_attachment_workspace(
-        application_data: &Path,
-        agent_id: &str,
-    ) -> Result<(PathBuf, crate::AttachmentDirectory), Error> {
-        if !local_agent_name(agent_id) {
-            return Err(Error::Storage);
-        }
-        let mut parent = saved_directory(application_data)?;
-        let mut path = application_data.to_path_buf();
-        for name in [
-            "agents",
-            agent_id,
-            ".chapchoo-native",
-            PrivateClass::Workspace.name(),
-        ] {
-            parent = existing_private_directory(&parent, name)?;
-            path.push(name);
-        }
-        let directory = crate::AttachmentDirectory::from_authorized_directory(parent)
-            .map_err(|_| Error::Storage)?;
-        Ok((path, directory))
     }
 
     /// Validate the supplied saved mount and prepare private product-owned classes.
@@ -135,6 +160,7 @@ impl NativeStorage {
             root: saved.join(".chapchoo-native"),
             saved,
             saved_handle,
+            placement: None,
             workspace_handle: workspace_descriptor(&root_handle)?,
         };
         // An actual write is stronger than intended mount configuration.
@@ -163,7 +189,10 @@ impl NativeStorage {
         self.root.join(PrivateClass::Temporary.name())
     }
     pub fn workspace(&self) -> PathBuf {
-        self.root.join(PrivateClass::Workspace.name())
+        self.placement.as_ref().map_or_else(
+            || self.root.join(PrivateClass::Workspace.name()),
+            |(path, _)| path.clone(),
+        )
     }
     pub fn attachment_workspace(&self) -> Result<crate::AttachmentDirectory, Error> {
         self.workspace_handle

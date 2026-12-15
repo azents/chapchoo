@@ -358,6 +358,7 @@ export interface OwnerConversation {
   /** Explicit launch failure for the current execution, independent of input delivery. */
   codexLaunchFailure: CodexLaunchFailure;
   attachmentUploadAvailable?: boolean | undefined;
+  workspaceMaintenance?: boolean | undefined;
 }
 
 export interface ConversationWorkSummary {
@@ -1103,12 +1104,19 @@ export interface AttachmentPickupReport {
   originals: PickedUpOriginal[];
 }
 
+export interface MacOriginalReference {
+  binding: Uint8Array;
+  token: Uint8Array;
+}
+
 export interface PickedUpOriginal {
   attachmentId: string;
   path: string;
   identityKind: string;
   volumeIdentity: Uint8Array;
   fileIdentity: Uint8Array;
+  /** Mutually exclusive with the path and filesystem identity fields. */
+  macReference: MacOriginalReference | undefined;
 }
 
 export interface InputReportAcknowledgement {
@@ -3463,6 +3471,7 @@ function createBaseOwnerConversation(): OwnerConversation {
     waitingForInput: false,
     codexLaunchFailure: 0,
     attachmentUploadAvailable: undefined,
+    workspaceMaintenance: undefined,
   };
 }
 
@@ -3491,6 +3500,9 @@ export const OwnerConversation: MessageFns<OwnerConversation> = {
     }
     if (message.attachmentUploadAvailable !== undefined) {
       writer.uint32(64).bool(message.attachmentUploadAvailable);
+    }
+    if (message.workspaceMaintenance !== undefined) {
+      writer.uint32(72).bool(message.workspaceMaintenance);
     }
     return writer;
   },
@@ -3572,6 +3584,14 @@ export const OwnerConversation: MessageFns<OwnerConversation> = {
             message.attachmentUploadAvailable = reader.bool();
             continue;
           }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.workspaceMaintenance = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3605,6 +3625,7 @@ export const OwnerConversation: MessageFns<OwnerConversation> = {
     message.waitingForInput = object.waitingForInput ?? false;
     message.codexLaunchFailure = object.codexLaunchFailure ?? 0;
     message.attachmentUploadAvailable = object.attachmentUploadAvailable ?? undefined;
+    message.workspaceMaintenance = object.workspaceMaintenance ?? undefined;
     return message;
   },
 };
@@ -12849,6 +12870,73 @@ export const AttachmentPickupReport: MessageFns<AttachmentPickupReport> = {
   },
 };
 
+function createBaseMacOriginalReference(): MacOriginalReference {
+  return { binding: new Uint8Array(0), token: new Uint8Array(0) };
+}
+
+export const MacOriginalReference: MessageFns<MacOriginalReference> = {
+  encode(message: MacOriginalReference, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.binding.length !== 0) {
+      writer.uint32(10).bytes(message.binding);
+    }
+    if (message.token.length !== 0) {
+      writer.uint32(18).bytes(message.token);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MacOriginalReference {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseMacOriginalReference();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.binding = reader.bytes();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.token = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<MacOriginalReference>, I>>(base?: I): MacOriginalReference {
+    return MacOriginalReference.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MacOriginalReference>, I>>(object: I): MacOriginalReference {
+    const message = createBaseMacOriginalReference();
+    message.binding = object.binding ?? new Uint8Array(0);
+    message.token = object.token ?? new Uint8Array(0);
+    return message;
+  },
+};
+
 function createBasePickedUpOriginal(): PickedUpOriginal {
   return {
     attachmentId: "",
@@ -12856,6 +12944,7 @@ function createBasePickedUpOriginal(): PickedUpOriginal {
     identityKind: "",
     volumeIdentity: new Uint8Array(0),
     fileIdentity: new Uint8Array(0),
+    macReference: undefined,
   };
 }
 
@@ -12875,6 +12964,9 @@ export const PickedUpOriginal: MessageFns<PickedUpOriginal> = {
     }
     if (message.fileIdentity.length !== 0) {
       writer.uint32(42).bytes(message.fileIdentity);
+    }
+    if (message.macReference !== undefined) {
+      MacOriginalReference.encode(message.macReference, writer.uint32(50).fork()).join();
     }
     return writer;
   },
@@ -12932,6 +13024,14 @@ export const PickedUpOriginal: MessageFns<PickedUpOriginal> = {
             message.fileIdentity = reader.bytes();
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.macReference = MacOriginalReference.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -12954,6 +13054,9 @@ export const PickedUpOriginal: MessageFns<PickedUpOriginal> = {
     message.identityKind = object.identityKind ?? "";
     message.volumeIdentity = object.volumeIdentity ?? new Uint8Array(0);
     message.fileIdentity = object.fileIdentity ?? new Uint8Array(0);
+    message.macReference = (object.macReference !== undefined && object.macReference !== null)
+      ? MacOriginalReference.fromPartial(object.macReference)
+      : undefined;
     return message;
   },
 };

@@ -136,6 +136,9 @@ pub struct CreateServerAgent<'a> {
 
 #[derive(Debug)]
 pub struct MacAssignment {
+    pub name: String,
+    pub handle: String,
+    pub team_id: String,
     pub agent_id: String,
     pub computer_id: String,
     pub workspace_ready: bool,
@@ -363,6 +366,22 @@ struct MacComputerBinding {
     computer_id: EntityId,
 }
 
+#[derive(diesel::QueryableByName)]
+pub(crate) struct Gate {
+    #[diesel(sql_type=Bool)]
+    pub(crate) paused: bool,
+}
+
+macro_rules! require_available {
+ ($connection:expr,$dialect:expr,$computer:expr)=>{{
+ if matches!($dialect,crate::store::Dialect::Postgres){
+ diesel::sql_query($dialect.query("SELECT TRUE AS paused FROM computers WHERE id=? FOR UPDATE")).bind::<crate::entity_id::IdentitySql,_>($computer).get_result::<crate::computers::Gate>($connection).await?;
+ }
+ if diesel::sql_query($dialect.query("SELECT EXISTS(SELECT 1 FROM mac_workspace_moves WHERE computer_id=? AND NOT ended) AS paused")).bind::<crate::entity_id::IdentitySql,_>($computer).get_result::<crate::computers::Gate>($connection).await?.paused{return Err(crate::StoreError::InvalidTransition)}
+ }};
+}
+pub(crate) use require_available;
+
 macro_rules! mac_computer {
     ($connection:expr, $dialect:expr, $owner:expr, $mac:expr) => {{
         let expected = $mac.expected_computer_id.as_deref()
@@ -390,13 +409,14 @@ struct MacWorkspaceState {
     #[diesel(sql_type = Text)]
     state: String,
     #[diesel(sql_type = Nullable<Binary>)]
-    witness: Option<Vec<u8>>,
+    binding_digest: Option<Vec<u8>>,
 }
 
 macro_rules! mac_workspace_state {
     ($connection:expr, $dialect:expr, $agent:expr) => {{
         diesel::sql_query(
-            $dialect.query("SELECT state,witness FROM mac_agent_workspaces WHERE agent_id=?"),
+            $dialect
+                .query("SELECT state,binding_digest FROM mac_agent_workspaces WHERE agent_id=?"),
         )
         .bind::<IdentitySql, _>($agent)
         .get_result::<MacWorkspaceState>($connection)
@@ -1088,6 +1108,7 @@ impl Store {
                             computer
                         }
                     };
+                    require_available!(connection,dialect,computer);
                     (computer, ComputerKind::Local)
                 }
             };
@@ -1133,6 +1154,12 @@ impl Store {
             .transpose()?;
         #[derive(diesel::QueryableByName)]
         struct Assignment {
+            #[diesel(sql_type=Text)]
+            name: String,
+            #[diesel(sql_type=Text)]
+            handle: String,
+            #[diesel(sql_type=IdentitySql)]
+            team_id: EntityId,
             #[diesel(sql_type = IdentitySql)]
             agent_id: EntityId,
             #[diesel(sql_type = Text)]
@@ -1147,7 +1174,7 @@ impl Store {
                 return Ok(Vec::new());
             };
             let rows = diesel::sql_query(dialect.query(
-                "SELECT w.agent_id,w.state,x.execution_id
+                "SELECT w.agent_id,w.state,x.execution_id,a.name,a.handle,a.team_id
                  FROM mac_agent_workspaces w JOIN agents a ON a.id=w.agent_id
                  JOIN teams t ON t.id=a.team_id AND t.deletion_requested_at IS NULL
                  JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id
@@ -1165,6 +1192,9 @@ impl Store {
             Ok(rows
                 .into_iter()
                 .map(|row| MacAssignment {
+                    name: row.name,
+                    handle: row.handle,
+                    team_id: row.team_id.to_dto(EntityKind::Team),
                     agent_id: row.agent_id.to_dto(EntityKind::Agent),
                     computer_id: bound.computer_id.to_dto(EntityKind::Computer),
                     workspace_ready: row.state == "READY",
@@ -1180,7 +1210,7 @@ impl Store {
         actor: &SecretDigest,
         mac: &MacComputerProof,
         agent_id: &str,
-        witness: Option<&[u8; 32]>,
+        secret: Option<&[u8; 32]>,
         now: i64,
     ) -> Result<AgentSummary, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
@@ -1202,18 +1232,20 @@ impl Store {
                 .await
                 .optional()?
                 .ok_or(StoreError::NotFound)?;
+            let installation = diesel::sql_query(crate::installation_identity::SELECT_FINGERPRINT).get_result::<crate::installation_identity::FingerprintRow>(connection).await?.value().map_err(|_|StoreError::Integrity)?;
+            let binding_digest = secret.map(|key| assignment_digest(&installation,&user.id,bound.computer_id,agent_id,key));
             let current = mac_workspace_state!(connection, dialect, agent);
             if current.state == "READY" {
-                if let Some(expected) = witness
-                    && current.witness.as_deref() != Some(expected.as_slice())
+                if let Some(expected) = binding_digest
+                    && current.binding_digest.as_deref() != Some(expected.as_slice())
                 {
                     return Err(StoreError::Conflict);
                 }
             } else {
-                let state = if witness.is_some() { "READY" } else { "FAILED" };
-                diesel::sql_query(dialect.query("UPDATE mac_agent_workspaces SET state=?,witness=? WHERE agent_id=? AND computer_id=?"))
+                let state = if binding_digest.is_some() { "READY" } else { "FAILED" };
+                diesel::sql_query(dialect.query("UPDATE mac_agent_workspaces SET state=?,binding_digest=? WHERE agent_id=? AND computer_id=?"))
                     .bind::<Text,_>(state)
-                    .bind::<Nullable<Binary>,_>(witness.map(|value| value.as_slice()))
+                    .bind::<Nullable<Binary>,_>(binding_digest.as_ref().map(|value| value.as_slice()))
                     .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(bound.computer_id)
                     .execute(connection).await?;
             }
@@ -1817,5 +1849,190 @@ impl Store {
                 .map(|row| row.summary(directory_now))
                 .collect()
         })
+    }
+}
+
+pub(crate) fn assignment_digest(
+    installation: &[u8; 16],
+    owner: &str,
+    computer: EntityId,
+    agent: &str,
+    secret: &[u8; 32],
+) -> [u8; 32] {
+    payload_fingerprint(
+        "mac-workspace-assignment",
+        &[
+            &2u32.to_be_bytes(),
+            installation,
+            owner.as_bytes(),
+            computer.to_dto(EntityKind::Computer).as_bytes(),
+            agent.as_bytes(),
+            secret,
+        ],
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacMoveAction {
+    Begin,
+    Inspect,
+    End,
+}
+#[derive(Debug)]
+pub struct MacMove {
+    pub id: String,
+    pub action: MacMoveAction,
+    pub participants: std::collections::BTreeMap<String, Option<String>>,
+}
+#[derive(Debug)]
+pub struct MacMoveState {
+    pub ended: bool,
+    pub drained: bool,
+    pub released: bool,
+}
+#[derive(diesel::QueryableByName)]
+struct MoveRow {
+    #[diesel(sql_type=Binary)]
+    request_digest: Vec<u8>,
+    #[diesel(sql_type=Bool)]
+    ended: bool,
+}
+#[derive(diesel::QueryableByName)]
+struct MoveMember {
+    #[diesel(sql_type=IdentitySql)]
+    agent_id: EntityId,
+    #[diesel(sql_type=Nullable<IdentitySql>)]
+    execution_id: Option<EntityId>,
+    #[diesel(sql_type=Bool)]
+    busy: bool,
+}
+impl Store {
+    pub async fn mac_maintenance(
+        &self,
+        actor: &SecretDigest,
+        mac: &MacComputerProof,
+        request: &MacMove,
+        now: i64,
+    ) -> Result<MacMoveState, StoreError> {
+        self.move_transition(Some((actor, mac)), None, request, now)
+            .await
+    }
+    pub async fn local_maintenance(
+        &self,
+        owner: &crate::LocalOwner,
+        request: &MacMove,
+        now: i64,
+    ) -> Result<MacMoveState, StoreError> {
+        self.move_transition(None, Some(self.local_owner_identity(owner)?), request, now)
+            .await
+    }
+    async fn move_transition(
+        &self,
+        remote: Option<(&SecretDigest, &MacComputerProof)>,
+        local: Option<EntityId>,
+        request: &MacMove,
+        now: i64,
+    ) -> Result<MacMoveState, StoreError> {
+        if !valid_id(&request.id) || request.participants.len() > 10000 {
+            return Err(StoreError::InvalidInput);
+        }
+        let bytes =
+            serde_json::to_vec(&request.participants).map_err(|_| StoreError::InvalidInput)?;
+        let digest = payload_fingerprint("mac-move-v2", &[&bytes]);
+        operation!(self, notify_after changes, |connection, dialect| {
+                   let (owner, computer) = if let Some((actor, mac)) = remote {
+                       let user = authenticate!(connection, dialect, actor, now);
+                       let owner = EntityId::from_dto(EntityKind::User, &user.id)?;
+                       if mac.expected_computer_id.is_none() {
+                           return Err(StoreError::InvalidInput);
+                       }
+                       (
+                           owner,
+                           mac_computer!(connection, dialect, owner, mac)
+                               .ok_or(StoreError::NotFound)?
+                               .computer_id,
+                       )
+                   } else {
+                       let owner = local.ok_or(StoreError::InvalidInput)?;
+                       let computer = diesel::sql_query(
+                           dialect
+                               .query("SELECT computer_id FROM standalone_installations WHERE user_id=?"),
+                       )
+                       .bind::<IdentitySql, _>(owner)
+                       .get_result::<MacComputerBinding>(connection)
+                       .await?
+                       .computer_id;
+                       (owner, computer)
+                   };
+                   if matches!(dialect, Dialect::Postgres) {
+                       diesel::sql_query(
+                           dialect.query("SELECT TRUE AS paused FROM computers WHERE id=? FOR UPDATE"),
+                       )
+                       .bind::<IdentitySql, _>(computer)
+                       .get_result::<Gate>(connection)
+                       .await?;
+                   }
+                   let row=diesel::sql_query(dialect.query("SELECT request_digest,ended FROM mac_workspace_moves WHERE computer_id=? AND move_id=?")).bind::<IdentitySql,_>(computer).bind::<Text,_>(&request.id).get_result::<MoveRow>(connection).await.optional()?;
+                   if let Some(row) = &row {
+                       if row.request_digest != digest {
+                           return Err(StoreError::Conflict);
+                       }
+                       if row.ended {
+                           return Ok(MacMoveState {
+                               ended: true,
+                               drained: false,
+                               released: false,
+                           });
+                       }
+                   } else if request.action == MacMoveAction::Inspect {
+                       return Err(StoreError::NotFound);
+                   }
+                   if request.action != MacMoveAction::Inspect {
+                       changes.push(chapchoo_changes::Change::Account(owner.to_dto(EntityKind::User)));
+                   }
+                   if request.action == MacMoveAction::End {
+                       diesel::sql_query(dialect.query("INSERT INTO mac_workspace_moves(computer_id,move_id,request_digest,ended) VALUES(?,?,?,TRUE) ON CONFLICT(computer_id,move_id) DO UPDATE SET ended=TRUE")).bind::<IdentitySql,_>(computer).bind::<Text,_>(&request.id).bind::<Binary,_>(digest.as_slice()).execute(connection).await?;
+                       return Ok(MacMoveState {
+                           ended: true,
+                           drained: false,
+                           released: false,
+                       });
+                   }
+                   let members=diesel::sql_query(dialect.query("SELECT a.id AS agent_id,x.execution_id,
+ (EXISTS(SELECT 1 FROM conversations c WHERE c.agent_id=a.id AND (
+ EXISTS(SELECT 1 FROM conversation_inputs i WHERE i.conversation_id=c.id AND i.queue_state='PENDING' AND i.deleted_at IS NULL)
+ OR EXISTS(SELECT 1 FROM conversation_input_delivery d JOIN conversation_inputs i ON i.id=d.operation_id WHERE i.conversation_id=c.id AND d.delivery_state='POSSIBLE' AND d.execution_id=x.execution_id)
+ OR EXISTS(SELECT 1 FROM conversation_continuation_inputs ci WHERE ci.conversation_id=c.id AND ci.execution_id=x.execution_id AND ci.delivery_state<>'CLOSED')
+ OR EXISTS(SELECT 1 FROM conversation_requests r WHERE r.conversation_id=c.id AND r.is_open)
+ OR EXISTS(SELECT 1 FROM conversation_native_state n WHERE n.conversation_id=c.id AND n.foreground<>'IDLE' AND n.execution_id=x.execution_id)))) AS busy
+ FROM agents a JOIN memberships m ON m.user_id=a.owner_user_id AND m.team_id=a.team_id
+ JOIN teams t ON t.id=m.team_id AND t.deletion_requested_at IS NULL
+ LEFT JOIN local_agent_executions x ON x.agent_id=a.id WHERE a.computer_id=? AND a.owner_user_id=?"))
+        .bind::<IdentitySql,_>(computer).bind::<IdentitySql,_>(owner).load::<MoveMember>(connection).await?;
+                   if members.len() != request.participants.len() {
+                       return Err(StoreError::Conflict);
+                   }
+                   for member in &members {
+                       let expected = request
+                           .participants
+                           .get(&member.agent_id.to_dto(EntityKind::Agent))
+                           .ok_or(StoreError::Conflict)?;
+                       let current = member
+                           .execution_id
+                           .map(|id| id.to_dto(EntityKind::Execution));
+                       if (row.is_none() || current.is_some()) && *expected != current {
+                           return Err(StoreError::Conflict);
+                       }
+                   }
+                   if row.is_none() {
+                       require_available!(connection, dialect, computer);
+                       diesel::sql_query(dialect.query("INSERT INTO mac_workspace_moves(computer_id,move_id,request_digest,ended) VALUES(?,?,?,FALSE)")).bind::<IdentitySql,_>(computer).bind::<Text,_>(&request.id).bind::<Binary,_>(digest.as_slice()).execute(connection).await?;
+                   }
+                   Ok(MacMoveState {
+                       ended: false,
+                       drained: members.iter().all(|m| !m.busy),
+                       released: members.iter().all(|m| m.execution_id.is_none()),
+                   })
+               })
     }
 }

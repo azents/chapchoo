@@ -137,6 +137,7 @@ export function conversationHeader(
       : undefined,
     savedAuthenticationId: value.savedAuthenticationId,
     startup: preparationView(value.startup),
+    workspaceMaintenance: value.workspaceMaintenance,
     codexLaunchFailure:
       value.codexLaunchFailure ===
       CodexLaunchFailure.CODEX_LAUNCH_FAILURE_SPAWN_FAILED

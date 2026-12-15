@@ -62,6 +62,9 @@ final class ChatModel {
     guard let current, statusAvailable, !activityReadFailed else {
       return .status(String(localized: "Could not refresh work status."))
     }
+    if current.conversation.workspaceMaintenance {
+      return .status(String(localized: "Moving workspaces"))
+    }
     if let headlineError { return .issue(headlineError) }
     if state.unconfirmed != nil && !working { return .refreshing() }
     return current.activityPresentation
@@ -90,7 +93,10 @@ final class ChatModel {
     }
   }
 
-  var canSend: Bool { !lostAccess && connected && current?.canSend == true }
+  var canSend: Bool {
+    !lostAccess && connected && current?.conversation.workspaceMaintenance != true
+      && current?.canSend == true
+  }
   var canSubmitDraft: Bool {
     canSend && !working && unconfirmed == nil && !draftMatchesUnconfirmed
       && PreparedInput.acceptsText(draft)

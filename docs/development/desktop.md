@@ -21,6 +21,17 @@ The app prepares an Agent workspace and downloads the managed Codex release
 on the first execution. **Settings** can switch future executions to a
 compatible local Codex CLI.
 
+The Mac workspace root defaults to `~/.chapchoo`. Change it in Settings by
+choosing an empty owned directory on APFS. Reconnect every hosting account
+and let outstanding work finish first. Confirm the destination and size.
+The old tree remains on disk. To restore the default, use Settings again
+so the latest contents are copied back. Never merge the two trees manually.
+
+Epoch 2 requires matching desktop and server builds. Database preparation
+refuses existing pre-epoch standalone or hosted Mac placements. Use a fresh
+isolated development installation for testing. Do not overwrite an existing
+installation, data directory or workspace.
+
 ```sh
 pnpm exec turbo run format:check lint typecheck --filter=@chapchoo/desktop
 pnpm --filter @chapchoo/desktop exec playwright install chromium
