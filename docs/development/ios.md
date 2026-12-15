@@ -12,7 +12,9 @@ connects to the published Client endpoint. The application consumes generated
 Swift Protobuf definitions from the canonical repository schema. The pinned
 Swift package versions and code-generation inputs are available in the Swift
 workspace. UI integration uses an isolated simulator and the local transport
-tests use a disposable loopback RPC fixture.
+tests use a disposable loopback RPC fixture. Connected Chat reaches the fresh
+address form before starting its first fixture listener. The second listener is
+started only for the compact drawer's second-server journey.
 
 ## Toolchain and commands
 
@@ -48,7 +50,14 @@ errors. Linux development can use the hosted macOS job for SwiftUI verification.
 
 The script prints a fresh `swift/.build/ios-run.*` directory for every build or
 test. Set `IOS_BUILD_DIR` to put it elsewhere. Read `test.log` and
-`UITests.xcresult` for launch failures, and `simulator-build.log` or
+`UITests.xcresult` for launch failures. Hosted simulator tests also attempt to
+capture a bounded `simulator-timeline.log` during execution, including matching
+app foreground, XCTest process-state forwarding, and keyboard-service events.
+Check the companion status and stderr logs for gaps. The capture starts
+asynchronously. If it exits without an event, CI attempts a bounded read of
+persisted entries into `simulator-timeline-backfill.log` before simulator
+teardown. Neither method proves that an unrecorded event did not occur.
+This capture does not determine the XCTest outcome. Use `simulator-build.log` or
 `archive.log` for packaging failures. CI retains the diagnostics and screenshot
 with the run. A custom Xcode location can be selected with `DEVELOPER_DIR`;
 the version and build are still checked.

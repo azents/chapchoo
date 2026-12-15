@@ -117,8 +117,12 @@ The [test command](../../../../swift/scripts/ios.sh) compiles the Release app
 and both test suites before creating the isolated simulator. XCTest runs
 the compiled plan once the device finishes booting. An artifact manifest records the checked-out commit,
 working-tree status, Xcode build, signing disposition, and ZIP hashes. The
-result bundle records the simulator launch and connected Chat checks. The
-archive establishes that the selected sources build for a device. Device installation
+result bundle records the simulator launch and connected Chat checks. Hosted
+simulator tests also attempt to capture selected lifecycle and keyboard-service
+events for comparing successful and failed runs, independently of the test verdict.
+If the live collection exits without an event, CI attempts a bounded read of
+persisted events before simulator teardown. The archive establishes that the
+selected sources build for a device. Device installation
 and App Store distribution require a separate signed artifact.
 
 ## Connections

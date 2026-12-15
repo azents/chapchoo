@@ -398,27 +398,55 @@ private struct ConnectedChatFixture: RegistrableRPCService {
 }
 
 final class ConnectedChatTests: XCTestCase {
+  @MainActor
   func testAuthorizedChatRestoresAfterRelaunchAndDisablesOfflineSend() async throws {
+    let app = XCUIApplication()
     let availability = ActivityAvailability()
+    var closed = false
+    func closeJourney() {
+      guard !closed else { return }
+      closed = true
+      app.terminate()
+      let observers = availability.observers.withLock { Array($0.values) }
+      for observer in observers { observer.finish() }
+    }
+    defer { closeJourney() }
+    // Finish first launch before starting any in-process fixture listeners.
+    app.launch()
+    let address = app.textFields["server-address"]
+    guard address.waitForExistence(timeout: 10) else {
+      XCTFail("A fresh simulator must open server addition.")
+      return
+    }
+
     try await withGRPCServer(
       transport: .http2NIOTS(
         address: .ipv4(host: "127.0.0.1", port: 0), transportSecurity: .plaintext),
       services: [ConnectedChatFixture(availability: availability)]
     ) { server in
+      defer { closeJourney() }
       let listener = try await server.listeningAddress
       let port = try XCTUnwrap(listener?.ipv4?.port)
-      try await withGRPCServer(
-        transport: .http2NIOTS(
-          address: .ipv4(host: "127.0.0.1", port: 0), transportSecurity: .plaintext),
-        services: [ConnectedChatFixture(availability: availability, fingerprint: 23)]
-      ) { studio in
-        let studioAddress = try await studio.listeningAddress
-        let studioPort = try XCTUnwrap(studioAddress?.ipv4?.port)
-        defer {
-          let observers = availability.observers.withLock { Array($0.values) }
-          for observer in observers { observer.finish() }
+      guard Self.exerciseChat(app, address: address, port: port, availability: availability) else {
+        return
+      }
+
+      // Wide simulator runs set TEST_RUNNER_CHAPCHOO_TEST_REGULAR_NAVIGATION=1.
+      if ProcessInfo.processInfo.environment["CHAPCHOO_TEST_REGULAR_NAVIGATION"] == "1" {
+        Self.exerciseSplitNavigation(app)
+      } else {
+        // Only the compact drawer journey needs a second server.
+        try await withGRPCServer(
+          transport: .http2NIOTS(
+            address: .ipv4(host: "127.0.0.1", port: 0), transportSecurity: .plaintext),
+          services: [ConnectedChatFixture(availability: availability, fingerprint: 23)]
+        ) { studio in
+          // Finish streams before either server begins graceful shutdown.
+          defer { closeJourney() }
+          let studioAddress = try await studio.listeningAddress
+          let studioPort = try XCTUnwrap(studioAddress?.ipv4?.port)
+          Self.exerciseDrawer(app, studioPort: studioPort, availability: availability)
         }
-        try await Self.exerciseChat(port: port, studioPort: studioPort, availability: availability)
       }
     }
   }
@@ -435,28 +463,22 @@ final class ConnectedChatTests: XCTestCase {
 
   @MainActor
   private static func exerciseChat(
-    port: Int, studioPort: Int, availability: ActivityAvailability
-  ) throws {
-    let app = XCUIApplication()
-    defer { app.terminate() }
-    app.launch()
-    let address = app.textFields["server-address"]
-    guard address.waitForExistence(timeout: 10) else {
-      XCTFail("A fresh simulator must open server addition.")
-      return
-    }
+    _ app: XCUIApplication, address: XCUIElement, port: Int, availability: ActivityAvailability
+  ) -> Bool {
+    let serverURL = "http://127.0.0.1:\(port)"
     address.tap()
-    address.typeText("http://127.0.0.1:\(port)")
+    address.typeText(serverURL)
+    XCTAssertEqual(address.value as? String, serverURL)
     app.buttons["Verify Server"].tap()
     let email = app.textFields["Email"]
     guard email.wait(for: \.isHittable, toEqual: true, timeout: 20) else {
       XCTFail("The verified server did not reach the email field.")
-      return
+      return false
     }
     email.tap()
     guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
       XCTFail("The sign-in form did not open the keyboard.")
-      return
+      return false
     }
     email.typeText(ConnectedChatFixture.email)
     XCTAssertEqual(email.value as? String, ConnectedChatFixture.email)
@@ -468,7 +490,7 @@ final class ConnectedChatTests: XCTestCase {
     let agent = app.buttons["home-agent-fixture-agent"]
     guard agent.waitForExistence(timeout: 20) else {
       XCTFail("The verified workspace did not list the fixture Agent.")
-      return
+      return false
     }
     app.buttons["New Agent"].tap()
     XCTAssertTrue(app.buttons["Fixture Cloud"].waitForExistence(timeout: 15))
@@ -553,12 +575,7 @@ final class ConnectedChatTests: XCTestCase {
 
     capture("Restored Chapchoo conversation", in: app)
     exerciseTranscript(app, availability: availability)
-    // Wide simulator runs set TEST_RUNNER_CHAPCHOO_TEST_REGULAR_NAVIGATION=1.
-    if ProcessInfo.processInfo.environment["CHAPCHOO_TEST_REGULAR_NAVIGATION"] == "1" {
-      exerciseSplitNavigation(app)
-    } else {
-      exerciseDrawer(app, studioPort: studioPort, availability: availability)
-    }
+    return true
   }
 
   @MainActor
