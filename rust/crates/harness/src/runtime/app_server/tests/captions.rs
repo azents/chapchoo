@@ -89,6 +89,32 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         assert_eq!(next["params"]["realtimeSessionId"],"next");
         send(&mut write,json!({"id":next["id"],"error":{"code":-32602,"message":"fixture"}})).await?;
         assert!(rejected.await.is_err());
+        // The pinned core may acknowledge enqueue but fail preparation before
+        // creating a session. In that case detach emits only closed(requested).
+        let (failed_holder, life) = tokio::sync::oneshot::channel();
+        let failed = thread.offer(&target, "preparation".into(), "fixture", life)?;
+        let request:Value=serde_json::from_str(&input.next().await.ok_or("Missing preparation start")??)?;
+        send(&mut write,json!({"id":request["id"],"result":{}})).await?;
+        send(&mut write,notification("error",json!({"threadId":"root","message":"fixture"}))).await?;
+        assert!(failed.await.is_err());
+        drop(failed_holder);
+        let stop:Value=serde_json::from_str(&input.next().await.ok_or("Missing failed preparation stop")??)?;
+        assert_eq!(stop["method"],"thread/realtime/stop");
+        send(&mut write,json!({"id":stop["id"],"result":{}})).await?;
+        send(&mut write,notification("closed",json!({"threadId":"root","reason":"requested"}))).await?;
+        let (holder, after) = loop {
+            let (holder, life) = tokio::sync::oneshot::channel();
+            match thread.offer(&target, "after-preparation".into(), "fixture", life) {
+                Ok(pending) => break (holder, pending),
+                Err(crate::Error::NotAdmitted) => tokio::task::yield_now().await,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let next:Value=serde_json::from_str(&input.next().await.ok_or("Missing explicit retry")??)?;
+        assert_eq!(next["params"]["realtimeSessionId"],"after-preparation");
+        send(&mut write,json!({"id":next["id"],"error":{"code":-32602,"message":"fixture"}})).await?;
+        assert!(after.await.is_err());
+        drop(holder);
         assert!(capture.is_empty()?);
         let mut wrong = target.clone();
         wrong.native_session = NativeConversationId::parse("different".into())?;

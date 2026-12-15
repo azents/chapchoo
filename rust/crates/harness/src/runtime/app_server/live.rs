@@ -464,6 +464,12 @@ impl LiveThread {
                     // Recheck this generation after known non-dispatch or
                     // explicit rejection. Never replay an uncertain stop.
                     Ok(Some(reply)) => match reply.receive().await {
+                        Ok(_) => {
+                            if let Ok(mut g) = gate.lock() {
+                                g.stop_accepted(&id);
+                            }
+                            return;
+                        }
                         Err(wire::CallFailure::Rejected(_)) => {
                             if let Ok(mut g) = gate.lock() {
                                 g.stop_rejected(&id);

@@ -21,6 +21,9 @@ struct Call {
     acknowledged: bool,
     closing: bool,
     terminal_item: bool,
+    preparation_error: bool,
+    stop_ack: bool,
+    requested_close: bool,
     answer: Option<oneshot::Sender<Zeroizing<String>>>,
 }
 impl Gate {
@@ -48,6 +51,9 @@ impl Gate {
             acknowledged: false,
             closing: false,
             terminal_item: false,
+            preparation_error: false,
+            stop_ack: false,
+            requested_close: false,
             answer: Some(send),
         });
         Ok((pending, rx))
@@ -93,6 +99,18 @@ impl Gate {
     pub(super) fn stop_rejected(&mut self, id: &str) {
         if let Some(call) = self.active.as_mut().filter(|c| c.id == id) {
             call.closing = false;
+            call.requested_close = false;
+            call.stop_ack = false;
+        }
+    }
+    pub(super) fn stop_accepted(&mut self, id: &str) {
+        if !self.mixed_epoch
+            && let Some(call) = self.active.as_mut().filter(|c| c.id == id && c.closing)
+        {
+            call.stop_ack = true;
+            if !call.started && call.preparation_error && call.requested_close {
+                self.active = None;
+            }
         }
     }
     pub(super) fn observe(&mut self, method: &str, params: &Value) {
@@ -132,7 +150,22 @@ impl Gate {
                 call.answer.take();
             }
             "thread/realtime/closed" if call.terminal_item => self.active = None,
+            // 0.171.0 emits no session item if preparation fails before
+            // `started`. Only the failed start and this wire's accepted stop
+            // followed by a requested detach can retire that empty slot.
+            "thread/realtime/closed"
+                if !call.started
+                    && call.preparation_error
+                    && call.closing
+                    && params["reason"] == "requested" =>
+            {
+                call.requested_close = true;
+                if call.stop_ack {
+                    self.active = None;
+                }
+            }
             "thread/realtime/error" => {
+                call.preparation_error = !call.started;
                 call.answer.take();
             }
             _ => {}
@@ -144,6 +177,43 @@ impl Gate {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn failed_preparation_requires_stop_acceptance_and_requested_detach() -> Result<(), Error> {
+        for ack_first in [false, true] {
+            let mut gate = Gate::default();
+            let _old = gate.begin("failed", || Ok(()))?;
+            gate.acknowledged("failed");
+            gate.observe("thread/realtime/error", &json!({}));
+            let closed =
+                |g: &mut Gate| g.observe("thread/realtime/closed", &json!({"reason":"requested"}));
+            closed(&mut gate); // Before stop: never a retirement witness.
+            assert!(gate.stop("failed", || Ok(()))?.is_some());
+            gate.observe(
+                "thread/realtime/closed",
+                &json!({"reason":"transport_closed"}),
+            );
+            if ack_first {
+                gate.stop_accepted("failed");
+            } else {
+                closed(&mut gate);
+            }
+            assert!(gate.begin("next", || Ok(())).is_err());
+            if ack_first {
+                closed(&mut gate);
+            } else {
+                gate.stop_accepted("failed");
+            }
+            let _new = gate.begin("next", || Ok(()))?;
+            gate.stop_accepted("failed");
+            closed(&mut gate);
+            assert!(
+                gate.stop("failed", || Err::<(), _>(Error::Protocol))?
+                    .is_none()
+            );
+            assert!(gate.begin("third", || Ok(())).is_err());
+        }
+        Ok(())
+    }
     #[test]
     fn no_successor_until_identified_close_and_no_stale_stop() -> Result<(), Error> {
         let mut gate = Gate::default();
