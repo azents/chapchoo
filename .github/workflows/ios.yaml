@@ -47,6 +47,7 @@ jobs:
         env:
           IOS_BUILD_DIR: ${{ runner.temp }}/chapchoo-ios
           IOS_CI_SIMULATOR_TIMELINE: '1'
+          IOS_CI_FIRST_ADDRESS_TAP_SAMPLE: '1'
         run: |
           bash swift/scripts/ios.sh quality
           bash swift/scripts/ios.sh test
