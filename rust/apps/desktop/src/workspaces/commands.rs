@@ -19,6 +19,54 @@ pub(crate) struct Controls {
 pub(super) struct Journal {
     id: String,
     groups: Vec<Group>,
+    retiring: bool,
+    exits: Vec<Exit>,
+}
+#[derive(Serialize, Deserialize, Clone)]
+struct Exit {
+    scope: Option<Hosted>,
+    agent: String,
+    execution: String,
+}
+
+// Persist native exit before asking the server to forget the execution.
+// While gating, the server may still have a pending or uncertain delivery.
+pub(crate) fn allow_retirement(
+    data: &Path,
+    workspace: &Path,
+    agent: &str,
+    execution: &str,
+    exited: bool,
+) -> Result<bool> {
+    let mut owner = Owner::load(data)?;
+    let tree = owner.tree()?;
+    let binding = owner
+        .state
+        .bindings
+        .iter()
+        .find(|b| b.agent == agent && tree.path.join(&b.relative) == workspace)
+        .ok_or_else(blocked)?;
+    tree.verified(&binding.relative)?;
+    let scope = binding.hosted.clone();
+    let Some(journal) = owner.state.pending.as_mut() else {
+        return Ok(true);
+    };
+    let Some(group) = journal.groups.iter().find(|g| g.scope == scope) else {
+        return Ok(true);
+    };
+    if !journal.retiring
+        || !exited
+        || group.members.get(agent).and_then(|id| id.as_deref()) != Some(execution)
+    {
+        return Ok(false);
+    }
+    journal.exits.push(Exit {
+        scope,
+        agent: agent.into(),
+        execution: execution.into(),
+    });
+    owner.save()?;
+    Ok(true)
 }
 impl Journal {
     pub(super) fn blocks(&self, scope: &Option<Hosted>) -> bool {
@@ -320,6 +368,8 @@ async fn freeze(app: &AppHandle, data: &Path, review: &Review) -> Reply<Journal>
     let journal = Journal {
         id: review.id.clone(),
         groups,
+        retiring: false,
+        exits: Vec::new(),
     };
     let mut owner = Owner::load(data).map_err(|_| OFFLINE)?;
     if owner.state.pending.is_some()
@@ -368,6 +418,17 @@ async fn quiesce(app: &AppHandle, j: &Journal) -> Reply<()> {
             return Err(BUSY);
         }
     }
+    {
+        let mut owner = Owner::load(&data(app)?).map_err(|_| OFFLINE)?;
+        owner
+            .state
+            .pending
+            .as_mut()
+            .filter(|p| p.id == j.id)
+            .ok_or(BUSY)?
+            .retiring = true;
+        owner.save().map_err(|_| OFFLINE)?;
+    }
     for g in &j.groups {
         if let Some(scope) = &g.scope {
             mac_host::retire(app, scope).await.map_err(|_| BUSY)?;
@@ -403,15 +464,67 @@ async fn quiesce(app: &AppHandle, j: &Journal) -> Reply<()> {
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
 }
+async fn safe_to_end(app: &AppHandle, j: &Journal, group: &Group) -> Reply<bool> {
+    if !j.retiring {
+        // No owner was stopped. End only rolls back the admission barrier.
+        return Ok(true);
+    }
+    let state = transition(app, j, group, MacMoveAction::Inspect).await?;
+    if state.ended {
+        return Ok(true);
+    }
+    if !state.drained {
+        return Ok(false);
+    }
+    if state.released {
+        return Ok(true);
+    }
+    // Replay only recorded exits. An unconfirmed process or an unresolved
+    // receipt cannot be made safe by allocating a replacement execution.
+    for exit in j.exits.iter().filter(|exit| exit.scope == group.scope) {
+        if group.members.get(&exit.agent).and_then(|id| id.as_deref()) != Some(&exit.execution) {
+            return Err(BUSY);
+        }
+        if let Some(scope) = &group.scope {
+            mac_host::replay_exit(app, scope, &exit.agent, &exit.execution)
+                .await
+                .map_err(|_| BUSY)?;
+        } else {
+            let host = app
+                .state::<DesktopState>()
+                .host()
+                .await
+                .map_err(|_| OFFLINE)?;
+            let now = chapchoo_service::AcceptanceTime::System
+                .now()
+                .map_err(|_| BUSY)?;
+            host.store
+                .release_local_execution(&host.owner, &exit.agent, &exit.execution, now)
+                .await
+                .map_err(|_| BUSY)?;
+        }
+    }
+    let after = transition(app, j, group, MacMoveAction::Inspect).await?;
+    Ok(after.ended || (after.drained && after.released))
+}
+
 async fn finish(app: &AppHandle, data: &Path, j: &Journal) -> Reply<()> {
     let root = data.to_owned();
     blocking(move || Owner::load(&root)?.reconcile()).await?;
+    let saved = Owner::load(data)
+        .map_err(|_| OFFLINE)?
+        .state
+        .pending
+        .filter(|p| p.id == j.id)
+        .ok_or(BUSY)?;
+    let j = &saved;
     let mut ok = true;
     let mut resume = Vec::new();
     for group in &j.groups {
-        if !transition(app, j, group, MacMoveAction::End)
-            .await
-            .is_ok_and(|s| s.ended)
+        if !matches!(safe_to_end(app, j, group).await, Ok(true))
+            || !transition(app, j, group, MacMoveAction::End)
+                .await
+                .is_ok_and(|s| s.ended)
         {
             ok = false;
             continue;
@@ -529,4 +642,54 @@ pub(crate) async fn workspace_recover(app: AppHandle, controls: State<'_, Contro
         finish(&app, &root, &j).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn interrupted_move_retains_only_the_confirmed_current_exit() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let data = tmp.path().canonicalize()?;
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
+        let held = resolve(&data, &data, "agent", Some("Daisy"), None)?.0;
+        let workspace = held.workspace();
+        let mut owner = Owner::load(&data)?;
+        let mut journal = Journal {
+            id: "move".into(),
+            groups: vec![Group {
+                scope: None,
+                members: BTreeMap::from([("agent".into(), Some("current".into()))]),
+            }],
+            retiring: false,
+            exits: Vec::new(),
+        };
+        owner.state.pending = Some(journal.clone());
+        owner.save()?;
+        drop(owner);
+        assert!(!allow_retirement(
+            &data, &workspace, "agent", "current", true
+        )?);
+        let mut owner = Owner::load(&data)?;
+        journal.retiring = true;
+        owner.state.pending = Some(journal);
+        owner.save()?;
+        drop(owner);
+        assert!(!allow_retirement(
+            &data, &workspace, "agent", "current", false
+        )?);
+        assert!(!allow_retirement(
+            &data, &workspace, "agent", "stale", true
+        )?);
+        assert!(allow_retirement(
+            &data, &workspace, "agent", "current", true
+        )?);
+        let recovered = Owner::load(&data)?.state.pending.ok_or_else(blocked)?;
+        assert_eq!(recovered.exits.len(), 1);
+        assert_eq!(recovered.exits[0].execution, "current");
+        assert!(local(&data, "agent").is_err());
+        Ok(())
+    }
 }

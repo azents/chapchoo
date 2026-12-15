@@ -345,6 +345,7 @@ impl AccountHost {
             .to_owned();
         let session = credential.binding.generation;
         let current = assignment.execution_id.clone();
+        let catalog = data.clone();
         let root = data.clone();
         let (request_id, expected_execution_id) = tokio::task::spawn_blocking(move || {
             crate::workspaces::reservation(&root, witness, session, current, None)
@@ -415,16 +416,7 @@ impl AccountHost {
                     retirement: Some(retirement),
                 },
             );
-            let withdrawal = request.clone();
-            let withdrawing = async {
-                cancellation.cancelled().await;
-                release(&app, &account, &origin, withdrawal).await;
-            };
-            tokio::pin!(run, withdrawing);
-            let result = tokio::select! {
-                result = &mut run => result,
-                () = &mut withdrawing => run.await,
-            };
+            let result = run.await;
             let app_server_exited = proof.try_recv().is_ok();
             if app_server_exited {
                 app.state::<MacHost>()
@@ -437,6 +429,22 @@ impl AccountHost {
                 tracing::warn!("A Mac Agent Connector completed with an error");
             }
             if health.was_suspended() || held.attachment_workspace().is_err() {
+                return;
+            }
+            let workspace = held.workspace();
+            let id = request.execution_id.clone();
+            let agent = request.agent_id.clone();
+            if !matches!(
+                tokio::task::spawn_blocking(move || crate::workspaces::allow_retirement(
+                    &catalog,
+                    &workspace,
+                    &agent,
+                    &id,
+                    app_server_exited
+                ))
+                .await,
+                Ok(Ok(true))
+            ) {
                 return;
             }
             release(
@@ -832,6 +840,27 @@ pub(crate) async fn maintenance(
         drained: result.drained,
         released: result.released && !owned,
     })
+}
+
+pub(crate) async fn replay_exit(
+    app: &AppHandle,
+    scope: &Hosted,
+    agent: &str,
+    execution: &str,
+) -> Result<(), Error> {
+    let (entry, mut client, credential, identity) = participant(app, scope).await?;
+    let _lock = entry.mutation.lock().await;
+    grpc(client.release_mac_execution(authorized(
+        &credential,
+        wire::ReleaseMacExecutionRequest {
+            agent_id: agent.into(),
+            mac: Some(mac_proof(&identity)),
+            execution_id: execution.into(),
+            app_server_exited: true,
+        },
+    )?))
+    .await?;
+    Ok(())
 }
 
 pub(crate) async fn retire(app: &AppHandle, scope: &Hosted) -> Result<(), Error> {

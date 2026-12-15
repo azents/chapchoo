@@ -69,6 +69,7 @@ pub(crate) struct Host {
 }
 
 struct Execution {
+    workspace: PathBuf,
     health: chapchoo::connector::LocalAttachmentIdentity,
     id: String,
     stop: CancellationToken,
@@ -400,6 +401,7 @@ impl Host {
         let stop = CancellationToken::new();
         let attachments = crate::workspaces::attachments(&self.root, &storage)
             .map_err(|_| DesktopError::Workspace)?;
+        let workspace = storage.workspace();
         let task = tokio::spawn(chapchoo::connector::run_standalone(
             self.control.clone(),
             self.tools.clone(),
@@ -414,6 +416,7 @@ impl Host {
             },
         ));
         *execution = Some(Execution {
+            workspace,
             health: attachments,
             id: session.execution_id,
             stop,
@@ -441,6 +444,17 @@ impl Host {
             .await
             .map_err(|_| DesktopError::Workspace)?
             .map_err(|_| DesktopError::Workspace)?;
+        if !crate::workspaces::allow_retirement(
+            &self.root,
+            &execution.workspace,
+            agent,
+            expected,
+            true,
+        )
+        .map_err(|_| DesktopError::Workspace)?
+        {
+            return Err(DesktopError::Workspace);
+        }
         self.store
             .release_local_execution(&self.owner, agent, expected, now()?)
             .await?;
@@ -517,6 +531,7 @@ async fn finish_execution(
     execution: Execution,
 ) -> DesktopResult<()> {
     let Execution {
+        workspace: _,
         health,
         id,
         stop,
