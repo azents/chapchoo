@@ -969,7 +969,7 @@ async fn waiter_deadline_preserves_only_the_exact_live_task_until_native_settlem
 
     for native_outcome in [
         wire::CommandOutcome::Completed,
-        wire::CommandOutcome::Uncertain,
+        wire::CommandOutcome::Failed,
     ] {
         fixture()
             .await?

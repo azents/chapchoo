@@ -13,6 +13,7 @@ struct EngineState {
     generation: usize,
     copies: Vec<bool>,
     lose_start: bool,
+    acknowledge_without_running: bool,
     replace_after_volume: bool,
 }
 struct Engine {
@@ -252,14 +253,16 @@ async fn exchange(
                 match action {
                     "start" => {
                         state.calls.push("start");
-                        let container = state
-                            .container
-                            .as_mut()
-                            .ok_or("Missing fixture container")?;
-                        container["State"]["Status"] = json!("running");
-                        container["State"]["Running"] = json!(true);
-                        container["State"]["Pid"] = json!(42);
-                        container["State"]["StartedAt"] = json!("2026-11-03T01:01:00Z");
+                        if !state.acknowledge_without_running {
+                            let container = state
+                                .container
+                                .as_mut()
+                                .ok_or("Missing fixture container")?;
+                            container["State"]["Status"] = json!("running");
+                            container["State"]["Running"] = json!(true);
+                            container["State"]["Pid"] = json!(42);
+                            container["State"]["StartedAt"] = json!("2026-11-03T01:01:00Z");
+                        }
                         if state.lose_start {
                             (503, json!({"message":"lost response after acceptance"}))
                         } else {
@@ -358,7 +361,12 @@ async fn exchange(
 #[tokio::test]
 async fn native_control_journey_acks_allocations_and_preserves_original_volume_without_replay()
 -> Result<(), AppError> {
-    for (lose_start, replace_after_volume) in [(false, false), (true, false), (false, true)] {
+    for (lose_start, replace_after_volume, acknowledge_without_running) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
         let directory = tempfile::tempdir()?;
         test_support::scope(async |fixture| {
             let path = directory.path().join("native-provider.sqlite");
@@ -416,6 +424,11 @@ async fn native_control_journey_acks_allocations_and_preserves_original_volume_w
             let engine =
                 Engine::new(fixture, app.clone(), user.token.digest(), team.id.clone()).await?;
             engine.state.lock().map_err(|_| "Fixture lock")?.lose_start = lose_start;
+            engine
+                .state
+                .lock()
+                .map_err(|_| "Fixture lock")?
+                .acknowledge_without_running = acknowledge_without_running;
             engine
                 .state
                 .lock()
@@ -569,14 +582,28 @@ async fn native_control_journey_acks_allocations_and_preserves_original_volume_w
                 return Err("Missing native Agent".into());
             };
             let delivery = chapchoo_rpc::PeerDelivery::new(app.clone());
-            connections.reconcile_once(&delivery).await?;
+            if acknowledge_without_running {
+                assert_unverified_command_failed(
+                    &connections,
+                    &app,
+                    &assigned_provider,
+                    &user.token.digest(),
+                    ComputerRequest {
+                        computer_id: &agent.computer.id,
+                        request_id: &agent.computer.current_request_id,
+                    },
+                )
+                .await?;
+            } else {
+                connections.reconcile_once(&delivery).await?;
+            }
             let observed = app
                 .agent(&user.token.digest(), &agent.id, AcceptanceTime::System)
                 .await?;
             if !replace_after_volume {
                 assert_eq!(
                     observed.computer.power,
-                    if lose_start {
+                    if lose_start || acknowledge_without_running {
                         chapchoo_domain::ObservedPower::Unknown
                     } else {
                         chapchoo_domain::ObservedPower::Running
@@ -591,6 +618,33 @@ async fn native_control_journey_acks_allocations_and_preserves_original_volume_w
                     assert_eq!(state.calls, ["volume-create"]);
                     assert!(state.volume.is_some() && state.container.is_none());
                 }
+                stop.cancel();
+                tokio::time::timeout(Duration::from_secs(10), provider).await??;
+            } else if acknowledge_without_running {
+                assert_eq!(
+                    observed.computer.progress.phase,
+                    chapchoo_domain::LifecyclePhase::Uncertain
+                );
+                let snapshot = app
+                    .delivery_snapshot(
+                        Some(&user.token.digest()),
+                        ComputerRequest {
+                            computer_id: &agent.computer.id,
+                            request_id: &agent.computer.current_request_id,
+                        },
+                        None,
+                    )
+                    .await?;
+                assert!(snapshot.resources.iter().any(|resource| {
+                    resource.kind() == ManagedResourceKind::DockerContainer
+                        && resource.identity().is_some()
+                }));
+                connections.reconcile_once(&delivery).await?;
+                connections.reconcile_once(&delivery).await?;
+                assert_eq!(
+                    engine.state.lock().map_err(|_| "Fixture lock")?.calls,
+                    ["volume-create", "create", "start"]
+                );
                 stop.cancel();
                 tokio::time::timeout(Duration::from_secs(10), provider).await??;
             } else if lose_start {

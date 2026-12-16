@@ -74,7 +74,8 @@ export enum CommandOutcome {
   COMMAND_OUTCOME_UNSPECIFIED = 0,
   COMMAND_OUTCOME_COMPLETED = 1,
   COMMAND_OUTCOME_BLOCKED = 2,
-  COMMAND_OUTCOME_UNCERTAIN = 3,
+  /** COMMAND_OUTCOME_FAILED - Completion was not established. This does not authorize redispatch. */
+  COMMAND_OUTCOME_FAILED = 3,
   /** COMMAND_OUTCOME_NOT_STARTED - Correlated command was refused before dequeue/effect admission. */
   COMMAND_OUTCOME_NOT_STARTED = 4,
   UNRECOGNIZED = -1,

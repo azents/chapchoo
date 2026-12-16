@@ -105,7 +105,7 @@ impl Worker {
                 if safe || blocked {
                     wire::CommandOutcome::Blocked
                 } else {
-                    wire::CommandOutcome::Uncertain
+                    wire::CommandOutcome::Failed
                 }
             }
         };
@@ -253,7 +253,8 @@ impl Worker {
                 command.operation = Some(wire::provider_command::Operation::Prepare(value));
                 self.control.check(command).await?;
                 let observed = self.adapter.start_container(prepared).await?;
-                let fact = if observed.running {
+                let running = observed.running;
+                let fact = if running {
                     wire::ExecutionFact::Running
                 } else {
                     wire::ExecutionFact::Uncertain
@@ -261,6 +262,11 @@ impl Worker {
                 self.control
                     .report(&context, vec![evidence(observed)], fact, false)
                     .await?;
+                if !running {
+                    return Err(
+                        "Docker start failed: the container was not verified running".into(),
+                    );
+                }
             }
             wire::provider_command::Operation::Retire(value) => {
                 if value.pod.is_some() {
