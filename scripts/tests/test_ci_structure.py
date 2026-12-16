@@ -594,6 +594,62 @@ class CiStructureTests(unittest.TestCase):
             check=True,
         )
 
+    def test_ios_package_comment_pins_only_an_authorized_repository_head(self) -> None:
+        workflow = (ROOT / ".github/workflows/build-ios.yaml").read_text()
+        authorization = workflow.split("          script: |\n", 1)[1].split(
+            "\n  package:", 1
+        )[0]
+        script = textwrap.dedent(authorization)
+        harness = """
+          const assert = (await import('node:assert/strict')).default;
+          const run = new (Object.getPrototypeOf(async function() {}).constructor)(
+            'context', 'github', 'core', process.env.AUTHORIZE
+          );
+          const sha = 'e'.repeat(40);
+          for (const row of [
+            { selected: true }, { selected: true, permission: 'admin' },
+            { permission: 'read' }, { repo: 2 }, { repo: null },
+            { state: 'closed' }, { command: '/package-ios other' },
+            { userType: 'Bot' }, { status: 404 }, { status: 503, fails: true },
+            { sha: 'main', fails: true },
+          ]) {
+            const outputs = {};
+            const context = {
+              repo: { owner: 'owner', repo: 'repo' }, issue: { number: 123 },
+              payload: {
+                repository: { id: 1 },
+                comment: {
+                  body: row.command ?? '/package-ios',
+                  user: { login: 'collaborator', type: row.userType ?? 'User' },
+                },
+              },
+            };
+            const github = { rest: {
+              repos: { async getCollaboratorPermissionLevel({ username }) {
+                assert.equal(username, 'collaborator');
+                if (row.status) throw Object.assign(new Error('lookup failed'), { status: row.status });
+                return { data: { permission: row.permission ?? 'write' } };
+              } },
+              pulls: { async get({ pull_number }) {
+                assert.equal(pull_number, 123);
+                return { data: {
+                  state: row.state ?? 'open',
+                  head: { repo: row.repo === null ? null : { id: row.repo ?? 1 }, sha: row.sha ?? sha },
+                } };
+              } },
+            } };
+            const action = run(context, github, { setOutput: (key, value) => { outputs[key] = value; } });
+            if (row.fails) await assert.rejects(action);
+            else await action;
+            assert.deepEqual(outputs, row.selected ? { sha } : {}, JSON.stringify(row));
+          }
+        """
+        subprocess.run(
+            ["node", "--input-type=module", "-e", harness],
+            env={**os.environ, "AUTHORIZE": script},
+            check=True,
+        )
+
     def test_aggregate_gate_rejects_every_non_success_result(self) -> None:
         ci = (ROOT / ".github/workflows/ci.yaml").read_text()
         gate = ci.split("  validate:", 1)[1].split("  browser-e2e:", 1)[0]

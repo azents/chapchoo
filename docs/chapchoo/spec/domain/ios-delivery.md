@@ -111,8 +111,12 @@ An eligible Cloud Computer can accept waiting messages. An offline Mac or
 disconnected server disables submission. The composer uses Photos and Files.
 Receipt-scoped originals open with native image zoom or system preview.
 
-The [iOS workflow](../../../../.github/workflows/ios.yaml) runs Swift format and
-lint checks and packages a simulator app and an unsigned device archive.
+The [iOS workflow](../../../../.github/workflows/ios.yaml) runs Swift quality
+checks and simulator tests for relevant changes. Packaging is not part of that
+verification. Use **Run workflow** in [Build iOS artifacts](../../../../.github/workflows/build-ios.yaml)
+or comment `/package-ios` as a repository writer on an open same-repository PR.
+The optional build checks out the selected commit and uploads the simulator app
+and unsigned device archive under that commit's SHA; it does not publish a release.
 The [test command](../../../../swift/scripts/ios.sh) compiles the Release app
 and both test suites before creating the isolated simulator. XCTest runs
 the compiled plan once the device finishes booting. An artifact manifest records the checked-out commit,
