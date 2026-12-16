@@ -101,6 +101,12 @@ export const DeviceCode: Story = {
     },
   },
 };
+export const DeviceRequestFailed: Story = {
+  args: {
+    ...DeviceCode.args,
+    error: fixturePanel().copy.unavailable,
+  },
+};
 export const UncertainRequest: Story = {
   args: {
     dialog: {
