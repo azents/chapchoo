@@ -1657,19 +1657,20 @@ impl Store {
                 if context.power_action(request.action) != ActionAvailability::Available {
                     return Err(StoreError::InvalidTransition);
                 }
-                if request.action == LifecycleAction::Start {
-                    if current.current_execution_id.is_some()
+                if request.action == LifecycleAction::Start
+                    && (current.current_execution_id.is_some()
                         || current.saved_environment != "VERIFIED"
                         || current.environment_source_connection_id
-                            != current.provider_connection_id
-                    {
-                        return Err(StoreError::InvalidTransition);
-                    }
-                } else if current.current_execution_id.is_none() {
+                            != current.provider_connection_id)
+                {
                     return Err(StoreError::InvalidTransition);
                 }
             }
             let phase = match request.action {
+                // No execution has been allocated (or it has already been
+                // retired). Do not dispatch a retirement without a target.
+                LifecycleAction::Stop if current.current_execution_id.is_none() => LifecyclePhase::Completed,
+                LifecycleAction::Restart if current.current_execution_id.is_none() => LifecyclePhase::Accepted,
                 LifecycleAction::Stop | LifecycleAction::Restart => LifecyclePhase::Retiring,
                 LifecycleAction::Delete => match crate::agent_cleanup::deletion_phase(
                     Some(&provider.provider_kind),

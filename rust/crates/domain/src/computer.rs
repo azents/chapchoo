@@ -150,6 +150,11 @@ impl ComputerActionContext {
         if self.desired == DesiredState::Deleting {
             return Blocked(Reason::Deleting);
         }
+        // An owner may replace the desired power even when observation or
+        // delivery is unavailable. Acceptance is not a power observation.
+        if matches!(action, LifecycleAction::Stop | LifecycleAction::Restart) {
+            return Available;
+        }
         let start_after_stop = action == LifecycleAction::Start
             && self.desired == DesiredState::Stopped
             && self.lifecycle.is_some_and(|progress| {
@@ -273,7 +278,7 @@ mod tests {
         };
         assert_eq!(
             unknown.power_action(LifecycleAction::Stop),
-            ActionAvailability::Blocked(ActionBlockReason::PowerUnknown)
+            ActionAvailability::Available
         );
         let disconnected = ComputerActionContext {
             management: ConnectionStatus::Disconnected,
@@ -281,7 +286,7 @@ mod tests {
         };
         assert_eq!(
             disconnected.power_action(LifecycleAction::Stop),
-            ActionAvailability::Blocked(ActionBlockReason::ManagementUnavailable)
+            ActionAvailability::Available
         );
     }
 
@@ -304,7 +309,7 @@ mod tests {
             );
             assert_eq!(
                 context.power_action(LifecycleAction::Restart),
-                ActionAvailability::Blocked(ActionBlockReason::ConflictingLifecycle)
+                ActionAvailability::Available
             );
             assert_eq!(
                 ComputerActionContext {
@@ -318,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn unresolved_operation_blocks_conflicts_but_force_deletion_has_no_wait() {
+    fn stop_and_restart_supersede_unresolved_power_operations() {
         for phase in [
             LifecyclePhase::Accepted,
             LifecyclePhase::Retiring,
@@ -336,7 +341,11 @@ mod tests {
             };
             assert_eq!(
                 context.power_action(LifecycleAction::Stop),
-                ActionAvailability::Blocked(ActionBlockReason::ConflictingLifecycle)
+                ActionAvailability::Available
+            );
+            assert_eq!(
+                context.power_action(LifecycleAction::Restart),
+                ActionAvailability::Available
             );
         }
         let deleting = ComputerActionContext {
