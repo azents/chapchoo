@@ -158,7 +158,11 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
             assert_eq!(caption.speaker, crate::CaptionSpeaker::User);
             assert_eq!(caption.text, "volatile marker");
         }
-        send(&mut write,notification("closed", json!({"threadId":"root"}))).await?;
+        // A terminal session item can be the last delivered fact. Do not
+        // depend on a subsequent thread-scoped close to retire the window.
+        send(&mut write,notification("item/completed", json!({"threadId":"root","item":{
+            "id":"terminal","type":"realtimeSessionClosed","realtimeSessionId":"call","outcome":"failed"
+        }}))).await?;
         while feed.changed().await.is_ok() {}
         assert!(feed.borrow().segments().is_empty());
         assert!(capture.is_empty()?);
