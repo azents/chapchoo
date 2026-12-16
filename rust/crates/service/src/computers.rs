@@ -127,6 +127,26 @@ impl ComputersService {
         }
     }
 
+    pub async fn voice_call_retired(
+        &self,
+        token: &SecretDigest,
+        scope: chapchoo_persistence::VoiceCallScope<'_>,
+        call: &str,
+    ) -> Result<bool, ServiceError> {
+        let outcome = self
+            .store
+            .voice_call(
+                token.into(),
+                scope,
+                chapchoo_persistence::VoiceCallAction::ObserveRetirement { call },
+                DirectoryPolicy::default(),
+            )
+            .await?;
+        Ok(matches!(
+            outcome,
+            chapchoo_persistence::VoiceCallOutcome::Retired
+        ))
+    }
     pub async fn check_voice_offer(
         &self,
         token: &SecretDigest,

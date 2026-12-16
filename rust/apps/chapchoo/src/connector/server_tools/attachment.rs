@@ -314,7 +314,7 @@ async fn dispatch(
     // byte ingress. Check the pinned route, never a replacement mid-call.
     if !rpc::catalog(&route, &state.recipient)
         .await
-        .is_ok_and(|(catalog, supported)| supported && catalog == state.catalog)
+        .is_ok_and(|(catalog, supported, _)| supported && catalog == state.catalog)
     {
         return Err(Error::OwnerChanged);
     }

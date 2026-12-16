@@ -10,6 +10,7 @@ export interface VoiceSessionTransport {
   renew(callId: string): Promise<CallLeaseResult>;
   end(callId: string): Promise<void>;
   exchange(callId: string, offer: string, signal: AbortSignal): Promise<string>;
+  isRetired?(callId: string): Promise<boolean>;
 }
 
 export type WebCallResult =
@@ -20,7 +21,7 @@ export type WebCallResult =
 export async function startVoiceSession(
   signal: AbortSignal,
   transport: VoiceSessionTransport,
-  interrupted: () => void,
+  interrupted: (retired?: boolean) => void,
   env?: VoicePeerEnvironment,
 ): Promise<WebCallResult> {
   signal.throwIfAborted();
@@ -33,14 +34,15 @@ export async function startVoiceSession(
   const retire = (callId: string): void => {
     void transport.end(callId).catch(() => {});
   };
-  const close = (): void => {
+  const stop = (retireLease: boolean): void => {
     if (life.signal.aborted) return;
     life.abort();
     signal.removeEventListener("abort", close);
     clearTimeout(renewal);
     clearTimeout(expiry);
-    if (id !== undefined) retire(id);
+    if (retireLease && id !== undefined) retire(id);
   };
+  const close = (): void => stop(true);
   const fail = (): void => {
     if (life.signal.aborted) return;
     close();
@@ -106,7 +108,20 @@ export async function startVoiceSession(
     const media = await openVoicePeer(
       life.signal,
       (offer, s) => transport.exchange(lease.callId, offer, s),
-      fail,
+      () => {
+        if (life.signal.aborted) return;
+        if (!transport.isRetired) return fail();
+        // Release media immediately. Observe the server before sending our own
+        // End, so local cleanup cannot make a connection failure look normal.
+        stop(false);
+        void transport
+          .isRetired(lease.callId)
+          .catch(() => false)
+          .then((retired) => {
+            if (!retired) retire(lease.callId);
+            if (connected) interrupted(retired);
+          });
+      },
       env,
     );
     life.signal.throwIfAborted();

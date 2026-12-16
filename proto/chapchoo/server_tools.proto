@@ -77,6 +77,8 @@ message Submit {
   CallerScope scope = 1;
   string name = 2;
   bytes arguments_json = 3;
+  // Connector-owned native launch, required for hang_up; never a model argument.
+  optional string voice_launch_operation_id = 4;
 }
 message AttachmentLaunch {
   string execution_id = 1;

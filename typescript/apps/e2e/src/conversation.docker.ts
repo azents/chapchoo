@@ -32,10 +32,11 @@ async function installVoiceMediaFixture(page: Page): Promise<void> {
     const stream = new AudioContext().createMediaStreamDestination().stream;
     const [track] = stream.getAudioTracks();
     if (!track) throw new Error("Missing media fixture track");
+    const audioTrack: MediaStreamTrack = track;
+    document.body.dataset.fixtureTrack = audioTrack.readyState;
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
       value: () => Promise.resolve(stream),
     });
-    const fixtureTrack: MediaStreamTrack = track;
     class FixturePeer extends EventTarget {
       iceGatheringState = "complete";
       connectionState = "connected";
@@ -59,7 +60,7 @@ async function installVoiceMediaFixture(page: Page): Promise<void> {
       }
       setRemoteDescription() {
         this.ontrack?.({
-          track: fixtureTrack,
+          track: audioTrack,
           transceiver: { sender: this.sender, currentDirection: "sendrecv" },
         });
         return Promise.resolve();
@@ -69,6 +70,8 @@ async function installVoiceMediaFixture(page: Page): Promise<void> {
       }
       close() {
         this.connectionState = "closed";
+        document.body.dataset.fixturePeer = "closed";
+        document.body.dataset.fixtureTrack = audioTrack.readyState;
       }
     }
     Object.defineProperty(window, "RTCPeerConnection", { value: FixturePeer });
@@ -622,7 +625,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
       type: "conversation-read-evidence",
       description: `inputToPublicationMs=${inputToPublicationMs};messageReads=${messageReads};historyReads=${historyReads};ssrReceipts=${rendered.length}`,
     });
-    stage = "voice-captions";
+    stage = "agent-hangup-and-caption-retention";
     await installVoiceMediaFixture(page);
     const previousSends = sendRequests;
     const previousPending = await fixture.pendingInputs();
@@ -640,7 +643,18 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     const retainedIds = await speech.evaluateAll((entries) =>
       entries.map((entry) => entry.getAttribute("data-message-id")),
     );
-    await page.close(); // Interrupt without using End.
+    const body = page.locator("body");
+    await expect(body).toHaveAttribute("data-fixture-track", "live");
+    await fixture.requestFixtureHangup();
+    await expect(body).toHaveAttribute("data-fixture-peer", "closed");
+    await expect(body).toHaveAttribute("data-fixture-track", "ended");
+    await expect(message).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "Call", exact: true }),
+    ).toBeEnabled();
+    await expect(log.locator("[data-message-id]")).toHaveCount(13);
+    expect((await fixture.current()).work).toBeUndefined();
+    await page.close();
     const reopened = await context.newPage();
     await reopened.goto(chatUrl);
     const savedSpeech = reopened

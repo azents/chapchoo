@@ -214,6 +214,8 @@ export interface CallCaptionSegment {
 export interface CallCaptionBatch {
   segments: CallCaptionSegment[];
   ended: boolean;
+  /** Authenticated owner lease state, not a Connector's native stream status. */
+  callRetired: boolean;
 }
 
 export interface OwnerCallLeaseRequest {
@@ -1743,7 +1745,7 @@ export const CallCaptionSegment: MessageFns<CallCaptionSegment> = {
 };
 
 function createBaseCallCaptionBatch(): CallCaptionBatch {
-  return { segments: [], ended: false };
+  return { segments: [], ended: false, callRetired: false };
 }
 
 export const CallCaptionBatch: MessageFns<CallCaptionBatch> = {
@@ -1753,6 +1755,9 @@ export const CallCaptionBatch: MessageFns<CallCaptionBatch> = {
     }
     if (message.ended !== false) {
       writer.uint32(16).bool(message.ended);
+    }
+    if (message.callRetired !== false) {
+      writer.uint32(24).bool(message.callRetired);
     }
     return writer;
   },
@@ -1786,6 +1791,14 @@ export const CallCaptionBatch: MessageFns<CallCaptionBatch> = {
             message.ended = reader.bool();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.callRetired = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1805,6 +1818,7 @@ export const CallCaptionBatch: MessageFns<CallCaptionBatch> = {
     const message = createBaseCallCaptionBatch();
     message.segments = object.segments?.map((e) => CallCaptionSegment.fromPartial(e)) || [];
     message.ended = object.ended ?? false;
+    message.callRetired = object.callRetired ?? false;
     return message;
   },
 };

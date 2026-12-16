@@ -181,7 +181,7 @@ async fn card_publication_observes_one_commit_without_replaying_a_lost_result()
                 })
             }),
         )?;
-        let (catalog, supported) = rpc::catalog(
+        let (catalog, supported, hangup) = rpc::catalog(
             &route.snapshot()?,
             &Recipient {
                 agent_id: "agent".into(),
@@ -190,6 +190,7 @@ async fn card_publication_observes_one_commit_without_replaying_a_lost_result()
         )
         .await?;
         assert!(supported);
+        assert!(!hangup);
         let mut state = State::new(
             route,
             Recipient {

@@ -99,6 +99,7 @@ fn request(agent: &str, label: &str) -> ServerToolRequest {
         },
         name: "block".into(),
         arguments: label.as_bytes().to_vec(),
+        voice_launch_operation_id: None,
     }
 }
 async fn running(

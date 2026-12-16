@@ -107,6 +107,14 @@ impl Ordering {
     }
 }
 impl Owner {
+    pub(super) fn voice_launch(&self, recipient: &Recipient) -> Option<String> {
+        let pending = lock(&self.pending);
+        (!pending.closed
+            && self.binding.agent_id == recipient.agent_id
+            && self.binding.conversation_id == recipient.conversation_id)
+            .then(|| self.binding.operation_id.clone())
+    }
+
     pub(super) fn with_attachment_target<T>(
         &self,
         recipient: &Recipient,

@@ -11,6 +11,9 @@ pub struct VoiceCallScope<'a> {
 
 #[derive(Debug)]
 pub enum VoiceCallAction<'a> {
+    ObserveRetirement {
+        call: &'a str,
+    },
     Inspect {
         call: &'a str,
         route: &'a ResolvedRoute,
@@ -134,20 +137,80 @@ impl Store {
         conversation_id: &str,
         call_id: &str,
     ) -> Result<VoiceExecutionGrant, StoreError> {
+        let (_, grant) = self
+            .connector_voice_call(
+                source,
+                agent_id,
+                conversation_id,
+                Some(call_id),
+                None,
+                false,
+            )
+            .await?;
+        Ok(grant)
+    }
+
+    /// Bind before dispatch; an invocation must never repeat this selection.
+    pub async fn bind_voice_hangup(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        agent_id: &str,
+        conversation_id: &str,
+        launch: &str,
+    ) -> Result<String, StoreError> {
+        let (id, _) = self
+            .connector_voice_call(source, agent_id, conversation_id, None, Some(launch), false)
+            .await?;
+        Ok(id.to_dto(EntityKind::VoiceCall))
+    }
+
+    pub async fn retire_bound_voice_call(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        agent_id: &str,
+        conversation_id: &str,
+        call_id: &str,
+        launch: &str,
+    ) -> Result<(), StoreError> {
+        self.connector_voice_call(
+            source,
+            agent_id,
+            conversation_id,
+            Some(call_id),
+            Some(launch),
+            true,
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn connector_voice_call(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        agent_id: &str,
+        conversation_id: &str,
+        call_id: Option<&str>,
+        launch: Option<&str>,
+        retire: bool,
+    ) -> Result<(EntityId, VoiceExecutionGrant), StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let cv = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
-        let call = EntityId::from_dto(EntityKind::VoiceCall, call_id)?;
+        let call = call_id
+            .map(|id| EntityId::from_dto(EntityKind::VoiceCall, id))
+            .transpose()?;
+        let launch = launch
+            .map(|id| EntityId::from_dto(EntityKind::ConversationOperation, id))
+            .transpose()?;
         operation!(self, |connection, dialect| {
             let observed = authority::observed_connector!(connection, dialect, source);
-            let owner = "SELECT u.id FROM users u JOIN conversation_voice_calls k ON k.owner_user_id=u.id WHERE k.id=? AND k.conversation_id=? AND k.execution_id=?";
+            let owner =
+                "SELECT u.id FROM users u JOIN agents a ON a.owner_user_id=u.id WHERE a.id=?";
             let locked = match dialect {
                 Dialect::Postgres => format!("{owner} FOR NO KEY UPDATE OF u"),
                 Dialect::Sqlite => owner.to_owned(),
             };
             diesel::sql_query(dialect.query(&locked))
-                .bind::<IdentitySql, _>(call)
-                .bind::<IdentitySql, _>(cv)
-                .bind::<IdentitySql, _>(observed._execution_id)
+                .bind::<IdentitySql, _>(agent)
                 .get_result::<authority::LockedTeam>(connection)
                 .await
                 .optional()?
@@ -167,25 +230,44 @@ impl Store {
                  JOIN execution_authentication_applications x ON x.execution_id=k.execution_id AND x.conversation_id=v.id
                    AND x.agent_id=a.id AND x.operation_id=k.launch_operation_id AND x.authentication_id=k.authentication_id AND x.is_current=TRUE
                  JOIN external_authentications h ON h.id=x.authentication_id
-                 WHERE k.id=? AND v.id=? AND a.id=? AND k.execution_id=? AND k.retired_at IS NULL AND k.expires_at>?
+                 WHERE (? IS NULL OR k.id=?) AND v.id=? AND a.id=? AND k.execution_id=? AND k.retired_at IS NULL AND k.expires_at>?
                    AND v.source_state='READY' AND k.native_session_id=v.native_session_id AND k.source_snapshot=v.source_snapshot
                    AND NOT EXISTS(SELECT 1 FROM mac_agent_workspaces w WHERE w.agent_id=a.id AND w.state<>'READY')
                    AND ((k.owner_session_id IS NOT NULL AND EXISTS(SELECT 1 FROM auth_sessions s WHERE s.id=k.owner_session_id AND s.user_id=k.owner_user_id AND s.revoked_at IS NULL AND s.expires_at>?))
                      OR (k.owner_session_id IS NULL AND EXISTS(SELECT 1 FROM standalone_installations l JOIN standalone_agent_workspaces w ON w.agent_id=a.id AND w.state='READY' WHERE l.user_id=k.owner_user_id AND l.singleton=1)))"
-            )).bind::<IdentitySql,_>(call).bind::<IdentitySql,_>(cv).bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(observed._execution_id)
+            )).bind::<Nullable<IdentitySql>,_>(call).bind::<Nullable<IdentitySql>,_>(call)
+              .bind::<IdentitySql,_>(cv).bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(observed._execution_id)
               .bind::<BigInt,_>(now).bind::<BigInt,_>(now).get_result::<CallRow>(connection).await.optional()?.ok_or(StoreError::NotFound)?;
-            Ok(VoiceExecutionGrant {
-                snapshot: SnapshotId::parse(valid.source_snapshot)
-                    .map_err(|_| StoreError::Integrity)?,
-                native_session: NativeConversationId::parse(valid.native_session_id)
-                    .map_err(|_| StoreError::Integrity)?,
-                operation_id: valid
-                    .launch_operation_id
-                    .to_dto(EntityKind::ConversationOperation),
-                execution_id: valid.execution_id.to_dto(EntityKind::Execution),
-                authentication_id: valid.authentication_id.to_dto(EntityKind::Authentication),
-                remaining_ms: valid.expires_at - now,
-            })
+            if launch.is_some_and(|launch| launch != valid.launch_operation_id) {
+                return Err(StoreError::NotFound);
+            }
+            if retire {
+                if call != Some(valid.id) {
+                    return Err(StoreError::Integrity);
+                }
+                let count = diesel::sql_query(dialect.query(
+                    "UPDATE conversation_voice_calls SET retired_at=? WHERE id=? AND retired_at IS NULL",
+                )).bind::<BigInt,_>(now).bind::<IdentitySql,_>(valid.id)
+                  .execute(connection).await?;
+                if count != 1 {
+                    return Err(StoreError::Conflict);
+                }
+            }
+            Ok((
+                valid.id,
+                VoiceExecutionGrant {
+                    snapshot: SnapshotId::parse(valid.source_snapshot)
+                        .map_err(|_| StoreError::Integrity)?,
+                    native_session: NativeConversationId::parse(valid.native_session_id)
+                        .map_err(|_| StoreError::Integrity)?,
+                    operation_id: valid
+                        .launch_operation_id
+                        .to_dto(EntityKind::ConversationOperation),
+                    execution_id: valid.execution_id.to_dto(EntityKind::Execution),
+                    authentication_id: valid.authentication_id.to_dto(EntityKind::Authentication),
+                    remaining_ms: valid.expires_at - now,
+                },
+            ))
         })
     }
     pub async fn voice_call(
@@ -199,10 +281,12 @@ impl Store {
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
         request_id(scope.tab_id)?;
         let renew = matches!(action, VoiceCallAction::Renew { .. });
-        let inspect = matches!(
-            action,
-            VoiceCallAction::Inspect { .. } | VoiceCallAction::Retain { .. }
-        );
+        let observe = matches!(action, VoiceCallAction::ObserveRetirement { .. });
+        let inspect = observe
+            || matches!(
+                action,
+                VoiceCallAction::Inspect { .. } | VoiceCallAction::Retain { .. }
+            );
         let captions = match action {
             VoiceCallAction::Retain { captions, .. } => captions,
             _ => &[],
@@ -229,7 +313,7 @@ impl Store {
                 Some(EntityId::from_dto(EntityKind::VoiceCall, call)?),
                 None,
             ),
-            VoiceCallAction::End { call } => (
+            VoiceCallAction::End { call } | VoiceCallAction::ObserveRetirement { call } => (
                 None,
                 Some(EntityId::from_dto(EntityKind::VoiceCall, call)?),
                 None,
@@ -309,6 +393,16 @@ impl Store {
             if let Some(row) = existing {
                 if row.owner_user_id != user || row.owner_session_id != session {
                     return Err(StoreError::NotFound);
+                }
+                if observe {
+                    return Ok(if row.retired_at.is_some() {
+                        VoiceCallOutcome::Retired
+                    } else {
+                        VoiceCallOutcome::Inspected {
+                            execution_id: row.execution_id.to_dto(EntityKind::Execution),
+                            expires_at: row.expires_at,
+                        }
+                    });
                 }
                 if row.retired_at.is_some() || row.expires_at <= now {
                     return Ok(VoiceCallOutcome::Retired);

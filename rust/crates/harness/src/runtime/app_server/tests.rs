@@ -614,7 +614,7 @@ async fn start_and_resume_replace_optional_supply_but_keep_required_send() -> Te
             assert_eq!(server["default_tools_approval_mode"], "prompt");
             assert_eq!(
                 server["tools"],
-                json!({"send": {"approval_mode": "approve"}})
+                json!({"send": {"approval_mode": "approve"}, "hang_up": {"approval_mode": "approve"}})
             );
             assert_eq!(server["omit_tools_from"], json!(["code_mode", "deferred"]));
             assert!(

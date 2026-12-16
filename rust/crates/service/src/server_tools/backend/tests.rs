@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn hangup_only_accepts_an_empty_object() {
+    assert!(validate_hangup(b"{}").is_ok());
+    for input in [
+        r#"{"call_id":"some-call"}"#,
+        "[]",
+        "null",
+        r#"{"chat":"another"}"#,
+    ] {
+        assert!(matches!(
+            validate_hangup(input.as_bytes()),
+            Err(ServerToolValidation::InvalidArguments)
+        ));
+    }
+}
+
+#[test]
 fn send_catalog_declares_one_flat_typed_input_object() -> Result<(), Box<dyn std::error::Error>> {
     let catalog: serde_json::Value =
         serde_json::from_slice(&ConversationToolBackend::catalog_definition()?)?;

@@ -175,6 +175,7 @@ struct State {
     external: Option<external::Registration>,
     agent_files: Option<AgentFiles>,
     route_attachment_tool: bool,
+    voice_hangup: bool,
     uncertain_effects: std::sync::atomic::AtomicBool,
 }
 impl State {
@@ -222,6 +223,7 @@ impl State {
             external,
             agent_files: None,
             route_attachment_tool: false,
+            voice_hangup: false,
             uncertain_effects: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -281,7 +283,8 @@ impl Relay {
         agent_files: Option<AgentFiles>,
     ) -> Result<Self, AppError> {
         let local = route.snapshot()?;
-        let (catalog, backend_supports_files) = rpc::catalog(&local, &recipient).await?;
+        let (catalog, backend_supports_files, voice_hangup) =
+            rpc::catalog(&local, &recipient).await?;
         let route_attachment_tool =
             backend_supports_files && !matches!(local.files, RouteFiles::Unsupported);
         handler::validate_catalog(&catalog)?;
@@ -299,6 +302,7 @@ impl Relay {
         );
         state.agent_files = agent_files.filter(|_| backend_supports_files);
         state.route_attachment_tool = route_attachment_tool;
+        state.voice_hangup = voice_hangup;
         let state = Arc::new(state);
         let applied = Arc::new(Mutex::new(None));
         let builtin = http::Endpoint::new(address, state.clone());

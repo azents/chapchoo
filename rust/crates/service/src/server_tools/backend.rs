@@ -84,8 +84,69 @@ impl ServerToolBackend for ConversationToolBackend {
     fn catalog(&self) -> Result<Vec<u8>, ServiceError> {
         Self::catalog_definition()
     }
+    fn supports_voice_hangup(&self) -> bool {
+        true
+    }
     fn validate(&self, name: &str, arguments: &[u8]) -> Result<(), ServerToolValidation> {
+        if name == "hang_up" {
+            return validate_hangup(arguments);
+        }
         action(name, arguments).map(|_| ())
+    }
+    fn bind_voice<'a>(
+        &'a self,
+        request: &'a ServerToolRequest,
+    ) -> ServerToolFuture<'a, Option<String>> {
+        Box::pin(async move {
+            if request.name != "hang_up" {
+                return Ok(None);
+            }
+            let launch = request
+                .voice_launch_operation_id
+                .as_deref()
+                .ok_or_else(|| ServiceError::domain(DomainReason::PermissionDenied))?;
+            self.conversation
+                .bind_voice_hangup(
+                    &request.scope.source(),
+                    &request.scope.agent_id,
+                    &request.scope.conversation_id,
+                    launch,
+                )
+                .await
+                .map(Some)
+        })
+    }
+    fn execute_bound<'a>(
+        &'a self,
+        request: &'a ServerToolRequest,
+        voice: Option<&'a str>,
+        cancellation: ToolCancellation,
+    ) -> ServerToolFuture<'a, Vec<u8>> {
+        if request.name != "hang_up" {
+            return self.execute(request, cancellation);
+        }
+        Box::pin(async move {
+            let call =
+                voice.ok_or_else(|| ServiceError::domain(DomainReason::InvalidTransition))?;
+            let launch = request
+                .voice_launch_operation_id
+                .as_deref()
+                .ok_or_else(|| ServiceError::domain(DomainReason::PermissionDenied))?;
+            self.conversation
+                .retire_bound_voice_call(
+                    &request.scope.source(),
+                    &request.scope.agent_id,
+                    &request.scope.conversation_id,
+                    call,
+                    launch,
+                )
+                .await?;
+            serde_json::to_vec(&json!({
+                "content":[{"type":"text","text":"Voice call ended."}],
+                "isError":false
+            }))
+            .map_err(ServiceError::infrastructure)
+        })
     }
     fn execute<'a>(
         &'a self,
@@ -110,4 +171,13 @@ impl ServerToolBackend for ConversationToolBackend {
             send_result(receipt)
         })
     }
+}
+
+fn validate_hangup(arguments: &[u8]) -> Result<(), ServerToolValidation> {
+    let parsed = serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(arguments)
+        .map_err(|_| ServerToolValidation::InvalidArguments)?;
+    if !parsed.is_empty() {
+        return Err(ServerToolValidation::InvalidArguments);
+    }
+    Ok(())
 }

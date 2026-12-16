@@ -76,13 +76,45 @@ impl Signaling {
         actor: &SecretDigest,
         req: wire::CallCaptionRead,
     ) -> Result<wire::CallCaptionBatch, Status> {
-        let result = self
+        let retired = || async {
+            self.computers
+                .voice_call_retired(
+                    actor,
+                    VoiceCallScope {
+                        agent_id: &req.agent_id,
+                        conversation_id: &req.conversation_id,
+                        tab_id: &req.tab_id,
+                    },
+                    &req.call_id,
+                )
+                .await
+                .map_err(status)
+        };
+        let ended = || wire::CallCaptionBatch {
+            ended: true,
+            call_retired: true,
+            segments: Vec::new(),
+        };
+        if retired().await? {
+            return Ok(ended());
+        }
+        let result = match self
             .deliver(
                 actor,
                 &req,
                 peer::connector_command::Operation::CallCaptions(req.clone()),
             )
-            .await?;
+            .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                return if retired().await? {
+                    Ok(ended())
+                } else {
+                    Err(error)
+                };
+            }
+        };
         result
             .call_captions
             .ok_or_else(|| Status::unavailable("Call captions are unavailable"))
@@ -180,6 +212,7 @@ impl Signaling {
                     .as_mut()
                     .filter(|batch| {
                         result.admitted == Some(true)
+                            && !batch.call_retired
                             && batch.segments.len() <= 12
                             && (!batch.ended || batch.segments.is_empty())
                     })

@@ -109,6 +109,7 @@ fn submit(arguments: &[u8]) -> wire::InvocationControl {
             scope: Some(scope()),
             name: "send".into(),
             arguments_json: arguments.to_vec(),
+            voice_launch_operation_id: None,
         })),
     }
 }
@@ -332,6 +333,7 @@ async fn opening_rejections_preserve_invalid_envelope_capacity_and_closing() -> 
                 },
                 name: "send".into(),
                 arguments: b"publish".to_vec(),
+                voice_launch_operation_id: None,
             })?);
         }
         let Err(error) = client

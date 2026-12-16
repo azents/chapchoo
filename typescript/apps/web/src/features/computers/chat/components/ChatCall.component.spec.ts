@@ -112,7 +112,11 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
             })),
           };
         }
-        value = { segments: [], ended: false };
+        value = {
+          segments: [],
+          ended: captionReads > 4,
+          callRetired: captionReads > 4,
+        };
       } else if (method === "conversations.exchangeCallOffer") {
         offers++;
         if (req.callId === "call-4" || req.callId === "call-5") {
@@ -255,11 +259,9 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   await expect(captions.nth(1)).toContainText("Provisional **reply**");
   await expect(captions.nth(2)).toContainText("Speech after a missed response");
   await pendingCaption.promise;
-  await page.evaluate(() =>
-    window.dispatchEvent(new PageTransitionEvent("pagehide")),
-  );
   releaseCaption.resolve();
   await expect(captions).toHaveCount(3);
+  await expect(editor).toBeEnabled();
   expect(await tracks()).toBe("ended,ended");
   await expect
     .poll(() => ended.slice())

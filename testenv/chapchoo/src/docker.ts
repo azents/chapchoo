@@ -370,6 +370,12 @@ export class DockerFixture {
   async releaseConversationWork(target: NativeComputer): Promise<void> {
     await this.exec(target, "rm /workspace/acceptance-work-hold");
   }
+  async requestFixtureHangup(target: NativeComputer): Promise<void> {
+    await this.exec(
+      target,
+      "printf 'end' > /workspace/acceptance-voice-hangup",
+    );
+  }
   /** Read only fixed, enum-validated diagnostics from the deterministic fixture. */
   async conversationPublicationStages(target: NativeComputer): Promise<string> {
     const output = await this.exec(

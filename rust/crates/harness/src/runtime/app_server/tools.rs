@@ -54,12 +54,17 @@ impl<'a> Prepared<'a> {
                             required: builtin,
                             default_tools_approval_mode: "prompt",
                             tools: if builtin {
-                                BTreeMap::from([(
-                                    "send",
-                                    ToolApproval {
-                                        approval_mode: "approve",
-                                    },
-                                )])
+                                ["send", "hang_up"]
+                                    .into_iter()
+                                    .map(|name| {
+                                        (
+                                            name,
+                                            ToolApproval {
+                                                approval_mode: "approve",
+                                            },
+                                        )
+                                    })
+                                    .collect()
                             } else {
                                 server
                                     .prompted_tools

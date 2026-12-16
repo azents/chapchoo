@@ -50,6 +50,7 @@ pub struct ServerToolRequest {
     pub scope: ServerToolScope,
     pub name: String,
     pub arguments: Vec<u8>,
+    pub voice_launch_operation_id: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServerToolValidation {
@@ -118,7 +119,25 @@ impl ToolCancellation {
 pub trait ServerToolBackend: Send + Sync {
     fn authorize<'a>(&'a self, scope: &'a ServerToolScope) -> ServerToolFuture<'a, ()>;
     fn catalog(&self) -> Result<Vec<u8>, ServiceError>;
+    fn supports_voice_hangup(&self) -> bool {
+        false
+    }
     fn validate(&self, name: &str, arguments: &[u8]) -> Result<(), ServerToolValidation>;
+    /// Resolve transient authority before waiting for dispatch, never at retry.
+    fn bind_voice<'a>(
+        &'a self,
+        _request: &'a ServerToolRequest,
+    ) -> ServerToolFuture<'a, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn execute_bound<'a>(
+        &'a self,
+        request: &'a ServerToolRequest,
+        _voice: Option<&'a str>,
+        cancellation: ToolCancellation,
+    ) -> ServerToolFuture<'a, Vec<u8>> {
+        self.execute(request, cancellation)
+    }
     fn execute<'a>(
         &'a self,
         request: &'a ServerToolRequest,

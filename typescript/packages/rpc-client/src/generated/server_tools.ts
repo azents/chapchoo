@@ -133,6 +133,8 @@ export interface Submit {
   scope: CallerScope | undefined;
   name: string;
   argumentsJson: Buffer;
+  /** Connector-owned native launch, required for hang_up; never a model argument. */
+  voiceLaunchOperationId?: string | undefined;
 }
 
 export interface AttachmentLaunch {
@@ -981,7 +983,7 @@ export const CatalogResponse: MessageFns<CatalogResponse> = {
 };
 
 function createBaseSubmit(): Submit {
-  return { scope: undefined, name: "", argumentsJson: Buffer.alloc(0) };
+  return { scope: undefined, name: "", argumentsJson: Buffer.alloc(0), voiceLaunchOperationId: undefined };
 }
 
 export const Submit: MessageFns<Submit> = {
@@ -994,6 +996,9 @@ export const Submit: MessageFns<Submit> = {
     }
     if (message.argumentsJson.length !== 0) {
       writer.uint32(26).bytes(message.argumentsJson);
+    }
+    if (message.voiceLaunchOperationId !== undefined) {
+      writer.uint32(34).string(message.voiceLaunchOperationId);
     }
     return writer;
   },
@@ -1035,6 +1040,14 @@ export const Submit: MessageFns<Submit> = {
             message.argumentsJson = Buffer.from(reader.bytes());
             continue;
           }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.voiceLaunchOperationId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1057,6 +1070,7 @@ export const Submit: MessageFns<Submit> = {
       : undefined;
     message.name = object.name ?? "";
     message.argumentsJson = object.argumentsJson ?? Buffer.alloc(0);
+    message.voiceLaunchOperationId = object.voiceLaunchOperationId ?? undefined;
     return message;
   },
 };

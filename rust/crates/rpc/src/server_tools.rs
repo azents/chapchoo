@@ -266,6 +266,12 @@ impl WireTools for ServerToolServices {
         let scope = scope(request.into_inner().scope, credential)?;
         let catalog_json = self.owner.catalog(scope).await.map_err(status)?;
         let mut response = Response::new(wire::CatalogResponse { catalog_json });
+        if self.owner.supports_voice_hangup() {
+            response.metadata_mut().insert(
+                wire::VOICE_HANGUP_METADATA,
+                tonic::metadata::MetadataValue::from_static("1"),
+            );
+        }
         if self.attachments.is_some() {
             response.metadata_mut().insert(
                 wire::ATTACHMENT_SEND_METADATA,
@@ -341,6 +347,7 @@ impl WireTools for ServerToolServices {
                             scope,
                             name: submit.name,
                             arguments: submit.arguments_json,
+                            voice_launch_operation_id: submit.voice_launch_operation_id,
                         })
                         .map_err(submit_error)?,
                     None,

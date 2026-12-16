@@ -119,6 +119,17 @@ async fn exercise(
     assert_eq!(grant.native_session.as_str(), "voice-thread");
     assert_eq!(grant.operation_id, input.id);
     assert_eq!(grant.execution_id, f.execution);
+    let bound = store
+        .bind_voice_hangup(&source, &f.agent.id, id, &input.id)
+        .await?;
+    assert_eq!(bound, call);
+    let unrelated_launch = f.agent.id.replacen("AG", "CO", 1);
+    assert!(
+        store
+            .bind_voice_hangup(&source, &f.agent.id, id, &unrelated_launch)
+            .await
+            .is_err(),
+    );
     let inspect = || Action::Inspect {
         call: &call,
         route: &route,
@@ -331,6 +342,13 @@ async fn exercise(
     );
     assert!(
         store
+            .retire_bound_voice_call(&source, &f.agent.id, id, &bound, &input.id)
+            .await
+            .is_err(),
+        "A delayed hang-up must not retarget the successor",
+    );
+    assert!(
+        store
             .voice_execution_grant(&source, &f.agent.id, id, &call)
             .await
             .is_err()
@@ -360,6 +378,30 @@ async fn exercise(
             .await?,
         Outcome::Current { .. }
     ));
+    let second_bound = store
+        .bind_voice_hangup(&source, &f.agent.id, id, &input.id)
+        .await?;
+    assert_eq!(second_bound, second);
+    store
+        .retire_bound_voice_call(&source, &f.agent.id, id, &second_bound, &input.id)
+        .await?;
+    assert_eq!(
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(lose),
+                Action::ObserveRetirement { call: &second },
+                policy,
+            )
+            .await?,
+        Outcome::Retired
+    );
+    assert!(
+        store
+            .bind_voice_hangup(&source, &f.agent.id, id, &input.id)
+            .await
+            .is_err()
+    );
     assert_eq!(
         store
             .voice_call(

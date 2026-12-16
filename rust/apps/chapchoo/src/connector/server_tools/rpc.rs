@@ -31,7 +31,7 @@ pub(super) fn client(route: &Route) -> ServerToolsClient<Channel> {
 pub(super) async fn catalog(
     route: &Route,
     recipient: &Recipient,
-) -> Result<(ListToolsResult, bool), AppError> {
+) -> Result<(ListToolsResult, bool, bool), AppError> {
     let mut query = request(
         wire::CatalogRequest {
             scope: Some(scope(route, recipient)),
@@ -40,16 +40,17 @@ pub(super) async fn catalog(
     )?;
     query.set_timeout(std::time::Duration::from_secs(10));
     let response = client(route).catalog(query).await?;
-    let mut values = response
-        .metadata()
-        .get_all(wire::ATTACHMENT_SEND_METADATA)
-        .iter();
-    let attachments = values.next().is_some_and(|value| value == "1") && values.next().is_none();
+    let advertised = |key| {
+        let mut values = response.metadata().get_all(key).iter();
+        values.next().is_some_and(|value| value == "1") && values.next().is_none()
+    };
+    let attachments = advertised(wire::ATTACHMENT_SEND_METADATA);
+    let hangup = advertised(wire::VOICE_HANGUP_METADATA);
     let value = response.into_inner().catalog_json;
     if value.len() > chapchoo_service::MAX_TOOL_PAYLOAD {
         return Err("Tool catalog is too large".into());
     }
-    Ok((serde_json::from_slice(&value)?, attachments))
+    Ok((serde_json::from_slice(&value)?, attachments, hangup))
 }
 pub(super) fn unavailable() -> ErrorData {
     ErrorData::internal_error(
@@ -116,6 +117,26 @@ pub(super) async fn invoke(
     let route = state.route.snapshot().map_err(|_| {
         ErrorData::internal_error("No current tool route; invocation was not sent", None)
     })?;
+    let voice_launch_operation_id = if name == "hang_up" {
+        if !state.voice_hangup {
+            return Err(ErrorData::internal_error(
+                "Voice hang-up is unavailable for this owner",
+                None,
+            ));
+        }
+        let operation_id = state
+            .ordering
+            .voice_launch(&state.recipient)
+            .ok_or_else(|| {
+                ErrorData::internal_error(
+                    "Native voice owner retired; invocation was not sent",
+                    None,
+                )
+            })?;
+        Some(operation_id)
+    } else {
+        None
+    };
     let (sender, receiver) = mpsc::channel(2);
     sender
         .try_send(wire::InvocationControl {
@@ -123,6 +144,7 @@ pub(super) async fn invoke(
                 scope: Some(scope(&route, &state.recipient)),
                 name,
                 arguments_json: arguments,
+                voice_launch_operation_id,
             })),
         })
         .map_err(|_| ErrorData::internal_error("Tool Submit was not sent", None))?;
