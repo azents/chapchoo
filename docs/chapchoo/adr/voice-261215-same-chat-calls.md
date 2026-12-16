@@ -91,3 +91,17 @@ A transcript shows what was said, not whether work was accepted. The pinned App 
 Accepted 2026-12-16 KST for `voice-261215/REQ-4`, `REQ-5`, `REQ-6`, `REQ-9` and `REQ-10`. The trusted Connector reports an attributable completed utterance, including speaker and text. The server verifies the reporting authority, current authorization for the Chat and the utterance's binding to the original admitted call. In one transaction it creates the ordinary Chat message with its scoped source identity or returns the existing receipt unchanged. A late completion can qualify after hang-up under the original binding; a successor call does not inherit that authority. Distinct utterance IDs remain distinct even when the words match.
 
 The browser may display live captions but cannot assign the stored origin or body. A browser-write alternative would let an interim or unverified caption become a lasting statement by either speaker. Raw assistant text, tool output, handoff prompts and foreign-call reports are not speech evidence. Receipt creation neither submits work nor replaces explicit text publication. Qualify concurrent duplicate reports, live/recovery races and rejection of unauthorized reports against the actual server transaction; a rendering fixture is not sufficient.
+
+## voice-261215/ADR-D11 — Preserve attributable words before an interruption
+
+Historical decision; superseded before implementation by D12 below.
+
+Accepted 2026-12-16 KST for the revised REQ-4, REQ-6, REQ-9 and REQ-10. The product decision to retain interrupted speech supersedes the completed-utterance threshold in D3, D7 and D10. Their original-call authorization, existing-receipt precedence, and separation from work submission remain.
+
+Commit attributable contiguous text from the original native stream to the existing Chat server as it arrives. The server allocates one message receipt per scoped speech segment and appends only the next offset. An exact retry returns that receipt; overlap with different bytes or an offset gap cannot be appended. Keep the committed prefix unchanged if authority or the native source is lost. The display window is never the storage source. Recovery may add an otherwise missing identified record from the original call, without claiming that any record is a complete utterance.
+
+Waiting to write until hang-up or reading only the native history would avoid incremental updates, but would lose text when the native process dies without sealing the segment. Incremental commit requires bounded reporting and an explicit append contract for speech-origin receipts only; typed inputs and explicit publications remain unchanged. Verify precise role, source identity, append order, idempotency, and route revocation independently from media.
+
+## voice-261215/ADR-D12 — Drop interrupted speech
+
+Accepted 2026-12-16 KST. The requester explicitly withdrew partial retention and directed implementation without another approval step. Restore D3, D7 and D10's completed-speech boundary for both speakers. Discard unfinished utterances; neither a transport close nor a native history seal proves completion. Do not recover partial text. Previously completed messages and accepted work keep their ordinary lifecycle. D11 was never rolled out; there is no partial-receipt schema or stored content to migrate.

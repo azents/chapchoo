@@ -186,6 +186,14 @@ impl CodexCaptionLane {
                 }
                 let id = i["id"].as_str().filter(|s| key(s))?;
                 if frame["method"] == "thread/realtime/item/completed" {
+                    // The session's own terminal item can precede (or be the
+                    // last notification before losing) the flat close. Never
+                    // seal open speech from this event or accept late deltas.
+                    if i["type"] == "realtimeSessionClosed" {
+                        self.open = [None, None];
+                        self.state = State::Ended;
+                        return None;
+                    }
                     for slot in &mut self.open {
                         if slot.as_deref() == Some(id) {
                             *slot = None;
@@ -248,6 +256,51 @@ mod tests {
             "s".into(),
         )?)
     }
+    #[test]
+    fn terminal_item_discards_both_partial_speakers_without_a_flat_close()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for outcome in ["failed", "ended"] {
+            let mut lane = lane()?;
+            emit(
+                &mut lane,
+                "started",
+                json!({"version":"v3","realtimeSessionId":"s"}),
+            );
+            for (id, role) in [("one", "user"), ("two", "assistant")] {
+                emit(
+                    &mut lane,
+                    "item/started",
+                    json!({"item":{
+                        "id":id,"type":"transcriptSegment","role":role,"realtimeSessionId":"s"
+                    }}),
+                );
+                assert!(
+                    emit(
+                        &mut lane,
+                        "item/transcript/delta",
+                        json!({"itemId":id,"delta":"partial"})
+                    )
+                    .is_some()
+                );
+            }
+            assert!(emit(&mut lane, "item/completed", json!({"item":{
+                "id":"end","type":"realtimeSessionClosed","outcome":outcome,"realtimeSessionId":"s"
+            }})).is_none());
+            assert!(lane.ended());
+            for id in ["one", "two"] {
+                assert!(
+                    emit(
+                        &mut lane,
+                        "item/transcript/delta",
+                        json!({"itemId":id,"delta":"late"})
+                    )
+                    .is_none()
+                );
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn requires_qualified_version() -> Result<(), Box<dyn std::error::Error>> {
         for version in [Value::Null, json!("v1"), json!("v2")] {
