@@ -39,7 +39,6 @@ pub struct CaptionSegment {
     pub segment: u32,
     pub speaker: CaptionSpeaker,
     pub text: String,
-    truncated: bool,
 }
 
 impl std::fmt::Debug for CaptionWindow {
@@ -73,10 +72,8 @@ impl CaptionWindow {
         if let Some((item, number)) = slot
             && *item == delta.item
         {
-            if let Some(segment) = self.segments.iter_mut().find(|s| s.segment == *number)
-                && !segment.truncated
-            {
-                segment.truncated = Self::push(&mut segment.text, &delta.text);
+            if let Some(segment) = self.segments.iter_mut().find(|s| s.segment == *number) {
+                Self::push(&mut segment.text, &delta.text);
             }
             return;
         }
@@ -89,22 +86,21 @@ impl CaptionWindow {
             self.segments.remove(0);
         }
         let mut text = String::new();
-        let truncated = Self::push(&mut text, &delta.text);
+        Self::push(&mut text, &delta.text);
         self.segments.push(CaptionSegment {
             segment: number,
             speaker: delta.speaker,
             text,
-            truncated,
         });
     }
 
-    fn push(text: &mut String, delta: &str) -> bool {
-        let mut end = delta.len().min(2048 - text.len());
-        while !delta.is_char_boundary(end) {
-            end -= 1;
+    fn push(text: &mut String, delta: &str) {
+        text.push_str(delta);
+        let mut start = text.len().saturating_sub(2048);
+        while !text.is_char_boundary(start) {
+            start += 1;
         }
-        text.push_str(&delta[..end]);
-        end < delta.len()
+        text.drain(..start);
     }
 }
 
@@ -284,7 +280,14 @@ mod tests {
         window.append(delta("capped", &"a".repeat(2047)));
         window.append(delta("capped", "🦀"));
         window.append(delta("capped", "z"));
-        assert_eq!(window.segments()[2].text, "a".repeat(2047));
+        assert_eq!(
+            window.segments()[2].text,
+            format!("{}🦀z", "a".repeat(2043))
+        );
+        let number = window.segments()[2].segment;
+        window.append(delta("capped", &"🦀".repeat(515)));
+        assert_eq!(window.segments()[2].segment, number);
+        assert_eq!(window.segments()[2].text, "🦀".repeat(512));
         window.append(delta("capped", &"b".repeat(8193)));
         window.append(delta("capped", "stale suffix"));
         assert!(window.segments().is_empty());

@@ -68,7 +68,22 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
           await route.abort("failed");
           return;
         }
-        if (captionReads > 3) {
+        if (captionReads === 3) {
+          await route.fulfill({
+            status: 429,
+            json: {
+              error: {
+                json: {
+                  code: -32029,
+                  message: "Busy",
+                  data: { code: "TOO_MANY_REQUESTS", httpStatus: 429 },
+                },
+              },
+            },
+          });
+          return;
+        }
+        if (captionReads > 4) {
           pendingCaption.resolve();
           await releaseCaption.promise;
           value = {
@@ -80,7 +95,7 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
             segments: [
               { segment: 1, assistant: false, text: "Provisional user speech" },
               { segment: 2, assistant: true, text: "Provisional reply" },
-              ...(captionReads === 3
+              ...(captionReads === 4
                 ? [
                     {
                       segment: 3,

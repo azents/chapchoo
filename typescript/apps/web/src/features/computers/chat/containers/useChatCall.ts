@@ -159,6 +159,7 @@ export function useChatCall(
               const code = requestCode(error);
               if (
                 code === null ||
+                code === "TOO_MANY_REQUESTS" ||
                 code === "SERVICE_UNAVAILABLE" ||
                 code === "TIMEOUT"
               ) {
