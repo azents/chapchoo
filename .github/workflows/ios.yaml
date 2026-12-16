@@ -3,11 +3,23 @@ name: iOS
 on:
   pull_request:
     paths:
-      - 'swift/**'
-      - 'proto/chapchoo/**'
+      - 'swift/apps/chapchoo-ios/**'
+      - 'swift/scripts/**'
+      - 'swift/tools/rpc-codegen/**'
+      - 'swift/toolchain.sh'
+      - 'swift/.swift-format'
+      - 'swift/.swiftlint.yml'
+      - '!swift/**/*.md'
+      # Keep aligned with the inputs to protoc in swift/scripts/ios.sh.
+      - 'proto/chapchoo/accounts.proto'
+      - 'proto/chapchoo/authentication.proto'
+      - 'proto/chapchoo/computers.proto'
+      - 'proto/chapchoo/conversations.proto'
+      - 'proto/chapchoo/relay.proto'
       - 'DESIGN.md'
       - 'typescript/packages/ui/assets/icons/01-retriever/icon-1024.png'
-      - 'typescript/packages/ui/assets/icons/codex/**'
+      - 'typescript/packages/ui/assets/icons/codex/logo.svg'
+      - 'typescript/packages/ui/assets/icons/codex/LICENSE'
       - 'typescript/packages/ui/assets/mascots/transparent/*.png'
       - 'typescript/packages/ui/src/profileColors.json'
       - '.github/workflows/ios.yaml'
