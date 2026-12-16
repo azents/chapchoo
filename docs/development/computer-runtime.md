@@ -106,6 +106,44 @@ resources and their persisted identities before changing the Provider. Keep the
 previous Provider build in use until its existing resources have a verified
 cutover. Fresh installations create resources with the current keys.
 
+### Check Kubernetes ownership before the cutover
+
+`python3 scripts/check_kubernetes_ownership.py allocations.json observations.json`
+compares **two local exports**. It does not discover resources, connect to a
+database or cluster, patch objects, or declare the installation ready. Collect
+both exports for the same installation and Provider during a separately
+authorized maintenance window. Reconcile the inventory count with the source
+database; omitting the same object from both exports is not detectable.
+
+Each file contains a JSON array keyed by Kubernetes `kind`, `namespace`, and
+`name`. In the allocation export, take `uid` from `computer_resources.resource_uid`
+and `computer`, `provider`, `execution` from `allocation_computer_id`,
+`allocation_provider_id`, `allocation_execution_id`. Do not substitute the
+current Computer or Provider ID. Map `POD`, `PVC`, and `BOOTSTRAP_SECRET` to
+`Pod`, `PersistentVolumeClaim`, and `Secret`. A PVC has `execution: null`.
+
+For each exact address, record an authorized metadata-only read. For a 200
+response supply `status: 200`, `uid`, `annotations` (only the ownership keys),
+`deletionTimestamp` (`null` if absent), and the boolean `hasOwnerReferences`
+(whether `metadata.ownerReferences` is nonempty). For a non-200 response
+supply only the native address and integer HTTP status.
+Never export bootstrap data, Secret bodies, tokens, or the full annotations map.
+Record an actual 404 as `status: 404`; a timeout, denied read, or skipped item
+is not a 404. Keep the files private.
+
+Exit 0 means every **supplied** allocation was observed with its canonical
+keys and original UID. Exit 1 means a valid inventory needs attention (including
+an empty inventory); exit 2 rejects malformed input. `needs-conversion` means
+that only the prior namespace matched the full recorded witness. A different
+UID, a partial or conflicting witness, deletion in progress, or an unexpected
+owner reference is **not** a conversion candidate. `observed-absent` is not
+permission to recreate storage, replay an operation or delete a database row.
+
+Any authorized conversion must re-read the original and guard the change by
+its UID and current resource version. Re-read and repeat the comparison after
+conversion; verify the original PVC binding independently. Do not give the
+long-running Provider patch permission or teach it to accept old annotations.
+
 ## Docker integration checks
 
 The browser-free Docker integration job requires a disposable authorized Engine,
