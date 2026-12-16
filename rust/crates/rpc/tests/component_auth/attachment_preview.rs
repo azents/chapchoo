@@ -223,6 +223,7 @@ async fn exercise_owned(
             ServerToolRequest {
                 scope: caller.clone(),
                 name: "send".into(),
+                voice_launch_operation_id: None,
                 arguments: br#"{"action":"request_input","message":"Owned fixture publication"}"#
                     .to_vec(),
             },

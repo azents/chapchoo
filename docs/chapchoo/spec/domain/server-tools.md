@@ -5,9 +5,9 @@ title: "Native-owner server tools and explicit publication"
 # Native-owner server tools and explicit publication
 
 Server tools connect one actual native owner's local HTTP capability to current
-server authority. They are independent of Control commands, native readiness and
-captured model output. The sole production tool, `send`, acts on Conversation
-Work and optionally appends a message to its fixed product conversation.
+server authority. `send` acts on Conversation Work and optionally appends a
+message to its fixed product conversation. `hang_up` acts only on the voice
+call lease of that same private conversation.
 
 ## Authority and publication
 
@@ -20,9 +20,21 @@ remain server facts. Native IDs, startup readiness and the UI's selected
 conversation are not publication permission.
 
 For both new and resumed Codex threads, the launch-local `chapchoo` declaration
-exempts only its built-in `send` from the Codex tool approval prompt. The
-declaration still defaults to prompting for any other tool on that server.
+exempts only its built-in `send` and `hang_up` from the Codex tool approval
+prompt. The declaration defaults to prompting for any other tool on that server.
 This changes the Codex prompt, not the relay's authorization to publish.
+
+An explicit `hang_up` takes an empty argument object. The local Relay adds
+its declaration only for a native owner launched with authenticated support
+and a current supporting route; the sealed `send` catalog does not change.
+At Control admission it binds the sole active lease in the fixed Chat under
+the current Connector authority and the submitting native launch, without
+waiting on user receipt tickets. Dispatch
+revalidates and retires only that lease. No active lease, a replaced native
+source, or a delayed effect on an already-retired call cannot affect a
+successor. A wholly new invocation binds to the active call when it arrives;
+stock Codex does not attest which voice utterance prompted the invocation.
+It does not publish a message, stop work, or treat speech as a tool call.
 
 For managed external MCP, Control reserves a short Codex server name such as
 `cx4` for that integration when preparing its first catalogue. Each name is

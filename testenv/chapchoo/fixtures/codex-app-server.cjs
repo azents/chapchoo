@@ -2,7 +2,13 @@
 // Deterministic native-protocol fixture. This executable never contacts a model.
 // Select it explicitly as an existing CLI in an isolated test Computer only.
 const { createInterface } = require("node:readline");
-const { existsSync, readFileSync, writeFileSync, watch } = require("node:fs");
+const {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  watch,
+} = require("node:fs");
 const { createHash } = require("node:crypto");
 const { join } = require("node:path");
 const { execFile } = require("node:child_process");
@@ -95,11 +101,12 @@ async function connectMcp(servers) {
   mcp = client;
   await client.connect(transport);
   const catalog = await client.listTools();
-  if (catalog.tools.length !== 1 || catalog.tools[0]?.name !== "send")
+  if (catalog.tools.map((tool) => tool.name).join(",") !== "send,hang_up")
     throw new Error("Fixture requires its exact server-tools catalog");
   mcpTools = catalog.tools;
 }
 let threadId = "fixture-thread";
+let realtimeSession;
 let turnId = "fixture-turn";
 const model = "fixture-model";
 const alternateModel = "fixture-alternate";
@@ -484,10 +491,12 @@ async function request(id, method, params) {
         params.threadId !== threadId ||
         params.version !== "v3" ||
         params.transport?.type !== "webrtc" ||
-        !params.realtimeSessionId
+        !params.realtimeSessionId ||
+        !params.realtimeStartInstructions?.includes("hang_up")
       )
         throw new Error("Unexpected fixture voice scope");
       const realtimeSessionId = params.realtimeSessionId;
+      realtimeSession = realtimeSessionId;
       reply(id, {});
       notify("thread/realtime/started", {
         threadId,
@@ -528,10 +537,45 @@ async function request(id, method, params) {
         }
       }
       // The assistant item stays open to model a cut-off answer.
+      const marker = "/workspace/acceptance-voice-hangup";
+      const watcher = watch("/workspace", {
+        signal: AbortSignal.timeout(60_000),
+      });
+      const requestHangup = () => {
+        if (realtimeSession !== realtimeSessionId || !existsSync(marker))
+          return;
+        watcher.close();
+        unlinkSync(marker);
+        // Invoke the actual built-in MCP route exactly once. No fake lease write.
+        void mcp
+          .callTool({ name: "hang_up", arguments: {} })
+          .then((result) => {
+            if (result.isError) {
+              process.stderr.write("Fixture hang-up was rejected.\n");
+            }
+          })
+          .catch(() => {
+            process.stderr.write("Fixture hang-up was unavailable.\n");
+          });
+      };
+      watcher.on("change", requestHangup);
+      requestHangup();
       break;
     }
     case "thread/realtime/stop":
       reply(id, {});
+      if (realtimeSession) {
+        notify("thread/realtime/item/completed", {
+          threadId,
+          item: {
+            type: "realtimeSessionClosed",
+            id: "terminal",
+            realtimeSessionId: realtimeSession,
+          },
+        });
+        notify("thread/realtime/closed", { threadId, reason: "requested" });
+        realtimeSession = undefined;
+      }
       break;
     case "thread/loaded/list":
       reply(id, { data: [threadId], nextCursor: null });

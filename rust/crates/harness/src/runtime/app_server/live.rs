@@ -437,6 +437,7 @@ impl LiveThread {
         let (reply,answer)=gate.lock().map_err(|_|Error::Protocol)?.begin(&session,||{
             self.connection.client.enqueue("thread/realtime/start",json!({
                 "threadId":self.id(),"realtimeSessionId":session,"version":"v3","outputModality":"audio",
+                "realtimeStartInstructions":"If the voice participant asks to end this call and the chapchoo hang_up tool is available, invoke it with no arguments. Saying that the call ended does not end it.",
                 "includeStartupContext":true,"clientManagedHandoffs":false,"transport":{"type":"webrtc","sdp":offer}
             }))
         })?;

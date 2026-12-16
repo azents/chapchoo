@@ -46,6 +46,8 @@ pub mod server_tools {
     /// A successful catalog response from a Control with derivative ingress.
     /// This is capability discovery, not authority to publish.
     pub const ATTACHMENT_SEND_METADATA: &str = "chapchoo-tool-attachment-send";
+    /// Discovery only, not permission to end a call.
+    pub const VOICE_HANGUP_METADATA: &str = "chapchoo-tool-voice-hang-up";
     macro_rules! redacted_debug {
         ($($message:ty),+ $(,)?) => {$(
             impl std::fmt::Debug for $message {

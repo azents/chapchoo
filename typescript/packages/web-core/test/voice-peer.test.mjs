@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openVoicePeer } from "../dist/voice-peer.js";
+import { startVoiceSession } from "../dist/voice-session.js";
 
 function microphone() {
   const track = Object.assign(new EventTarget(), {
@@ -65,6 +66,46 @@ function fixture(getMic) {
       stream: (track) => ({ getTracks: () => [track] }),
     },
   };
+}
+
+for (const retired of [false, true]) {
+  test(`remote media close releases capture before checking retirement (${retired})`, async () => {
+    const mic = microphone();
+    const { env, remote, peer } = fixture(async () => mic);
+    const inspected = Promise.withResolvers();
+    const classified = Promise.withResolvers();
+    const ended = [];
+    const report = Promise.withResolvers();
+    await startVoiceSession(
+      new AbortController().signal,
+      {
+        start: async () => ({
+          type: "admitted",
+          callId: "one",
+          remainingMs: 60000,
+        }),
+        renew: () => assert.fail("unexpected renewal"),
+        exchange: async () => "fixture-answer",
+        end: async (id) => {
+          ended.push(id);
+        },
+        isRetired: (id) => {
+          inspected.resolve(id);
+          return classified.promise;
+        },
+      },
+      report.resolve,
+      env,
+    );
+    remote.dispatchEvent(new Event("ended"));
+    assert.equal(await inspected.promise, "one");
+    assert.equal(mic.track.stopped, true);
+    assert.equal(peer.closed, true);
+    assert.deepEqual(ended, []);
+    classified.resolve(retired);
+    assert.equal(await report.promise, retired);
+    assert.deepEqual(ended, retired ? [] : ["one"]);
+  });
 }
 
 test("end during permission prompt releases late capture without exchanging an offer", async () => {

@@ -62,6 +62,7 @@ export async function nativeConversation(
   current: () => Promise<OwnerConversation>;
   systemPrompt: () => Promise<CurrentSystemPrompt>;
   holdWork: () => Promise<() => Promise<void>>;
+  requestFixtureHangup: () => Promise<void>;
   diagnostics: () => Promise<string>;
   pendingInputs: () => Promise<number>;
   replaceFixtureKey: () => Promise<void>;
@@ -303,6 +304,8 @@ export async function nativeConversation(
           await docker.releaseConversationWork(current);
         };
       },
+      requestFixtureHangup: async () =>
+        docker.requestFixtureHangup(await docker.current()),
       diagnostics: async () => {
         const current = await call(
           conversations.current.bind(conversations),

@@ -13,6 +13,33 @@ pub enum CallLeaseAction<'a> {
 }
 
 impl ConversationService {
+    pub(crate) async fn bind_voice_hangup(
+        &self,
+        source: &ConnectorSource<'_>,
+        agent: &str,
+        conversation: &str,
+        launch: &str,
+    ) -> Result<String, ServiceError> {
+        Ok(self
+            .store
+            .bind_voice_hangup(source, agent, conversation, launch)
+            .await?)
+    }
+
+    pub(crate) async fn retire_bound_voice_call(
+        &self,
+        source: &ConnectorSource<'_>,
+        agent: &str,
+        conversation: &str,
+        call: &str,
+        launch: &str,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .retire_bound_voice_call(source, agent, conversation, call, launch)
+            .await?)
+    }
+
     pub async fn voice_execution_grant(
         &self,
         source: &ConnectorSource<'_>,

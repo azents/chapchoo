@@ -56,6 +56,7 @@ impl Captions {
         let ended = lane.receiver.has_changed().is_err();
         Some(c::CallCaptionBatch {
             ended,
+            call_retired: false,
             segments: if ended {
                 Vec::new()
             } else {

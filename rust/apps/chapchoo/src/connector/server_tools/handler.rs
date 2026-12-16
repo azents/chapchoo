@@ -53,7 +53,6 @@ impl Handler {
     }
 }
 pub(super) fn validate_catalog(catalog: &ListToolsResult) -> Result<(), AppError> {
-    // One production declaration, no artificial test tool in the native catalog.
     if catalog.next_cursor.is_some() || catalog.tools.len() != 1 || catalog.tools[0].name != "send"
     {
         return Err("The expected server tool catalog is unavailable".into());
@@ -100,22 +99,23 @@ impl ServerHandler for Handler {
                 None,
             ));
         }
-        let catalog = if self.state.external.is_some() {
-            self.state.catalog.clone()
+        let (catalog, voice_hangup) = if self.state.external.is_some() {
+            (self.state.catalog.clone(), false)
         } else {
             let missing =
                 |_| ErrorData::internal_error("Current tool catalog is unavailable", None);
             let route = self.state.route.snapshot().map_err(missing)?;
-            let (catalog, backend_supports_files) = rpc::catalog(&route, &self.state.recipient)
-                .await
-                .map_err(missing)?;
+            let (catalog, backend_supports_files, voice_hangup) =
+                rpc::catalog(&route, &self.state.recipient)
+                    .await
+                    .map_err(missing)?;
             if self.state.agent_files.is_some() && !backend_supports_files {
                 return Err(ErrorData::internal_error(
                     "Attachment tool lane is unavailable",
                     None,
                 ));
             }
-            catalog
+            (catalog, voice_hangup && self.state.voice_hangup)
         };
         // Definitions remain fixed for this actual native owner's lifetime.
         if catalog != self.state.catalog {
@@ -130,7 +130,7 @@ impl ServerHandler for Handler {
             tracing::debug!("Native MCP client read an optional catalogue");
         }
         self.state.observed.notify_waiters();
-        native_catalog(catalog, self.state.advertises_files())
+        native_catalog(catalog, self.state.advertises_files(), voice_hangup)
     }
     async fn call_tool(
         &self,
@@ -208,7 +208,8 @@ impl ServerHandler for Handler {
         let state = self.state.clone();
         // Snapshot only already-dispatched inputs. Future inputs must not
         // indefinitely extend a call's receipt dependency set.
-        let ordering = state.external.is_none().then(|| state.ordering.snapshot());
+        let ordering =
+            (state.external.is_none() && request.name == "send").then(|| state.ordering.snapshot());
         let (sender, receiver) = oneshot::channel();
         tasks.spawn(async move {
             let _permit = permit;
@@ -225,17 +226,11 @@ impl ServerHandler for Handler {
                         .map_err(|_| attachment::not_published())?;
                     return attachment::invoke(&state, cancel, receipts, arguments, paths).await;
                 }
-                let waiting = async {
-                    ordering
-                        .ok_or_else(unavailable)?
-                        .map_err(|_| unavailable())?
-                        .ready()
-                        .await
-                        .map_err(|_| unavailable())
-                };
-                tokio::select! {
-                    result = waiting => result?,
-                    _ = cancel.cancelled() => return Err(unavailable()),
+                if let Some(ordering) = ordering {
+                    tokio::select! {
+                        result = ordering.map_err(|_| unavailable())?.ready() => result.map_err(|_| unavailable())?,
+                        _ = cancel.cancelled() => return Err(unavailable()),
+                    }
                 }
                 rpc::invoke(&state, request.name.into_owned(), arguments, cancel).await
             };
@@ -267,12 +262,20 @@ impl ServerHandler for Handler {
 fn native_catalog(
     mut catalog: ListToolsResult,
     attachment_capable: bool,
+    voice_hangup: bool,
 ) -> Result<ListToolsResult, ErrorData> {
     // Compare the unmodified backend catalog against launch evidence first.
     // Only the local built-in relay may augment the native declaration.
     if attachment_capable {
         attachment::advertise(&mut catalog)
             .map_err(|_| ErrorData::internal_error("Invalid attachment tool declaration", None))?;
+    }
+    if voice_hangup {
+        catalog.tools.push(serde_json::from_value(serde_json::json!({
+            "name": "hang_up",
+            "description": "End the active voice call in this Chat when asked. Takes no arguments and does not end Conversation Work.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+        })).map_err(|_| ErrorData::internal_error("Invalid voice tool declaration", None))?);
     }
     Ok(catalog)
 }
@@ -349,8 +352,9 @@ mod tests {
         let catalog: ListToolsResult = serde_json::from_slice(
             &chapchoo_service::ConversationToolBackend::catalog_definition()?,
         )?;
-        assert_eq!(native_catalog(catalog.clone(), false)?, catalog);
-        let extended = native_catalog(catalog.clone(), true)?;
+        assert_eq!(native_catalog(catalog.clone(), false, false)?, catalog);
+        let extended = native_catalog(catalog.clone(), true, true)?;
+        assert_eq!(extended.tools[1].name, "hang_up");
         assert!(catalog.tools[0].input_schema["properties"]["files"].is_null());
         assert_eq!(
             extended.tools[0].input_schema["properties"]["files"]["type"],

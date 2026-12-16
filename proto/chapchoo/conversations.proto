@@ -62,6 +62,8 @@ message CallCaptionSegment {
 message CallCaptionBatch {
   repeated CallCaptionSegment segments = 1;
   bool ended = 2;
+  // Authenticated owner lease state, not a Connector's native stream status.
+  bool call_retired = 3;
 }
 message OwnerCallLeaseRequest {
   string agent_id = 1;

@@ -85,17 +85,34 @@ export function useChatCall(
               ...scope,
               action: { type: "start", attemptId: crypto.randomUUID() },
             }),
-          renew: (callId) =>
-            rpc.callLease.mutate({
+          renew: async (callId) => {
+            const outcome = await rpc.callLease.mutate({
               ...scope,
               action: { type: "renew", callId },
-            }),
+            });
+            if (outcome.type === "retired" && attempt.current === life) {
+              end();
+            }
+            return outcome;
+          },
           end: async (callId) => {
             await rpc.callLease.mutate({
               ...scope,
               action: { type: "end", callId },
             });
           },
+          isRetired: async (callId) =>
+            (
+              await rpc.readCallCaptions.mutate(
+                { ...scope, callId },
+                {
+                  signal: AbortSignal.any([
+                    life.signal,
+                    AbortSignal.timeout(2000),
+                  ]),
+                },
+              )
+            ).callRetired,
           exchange: async (callId, sdp, signal) => {
             const answer = await rpc.exchangeCallOffer.mutate(
               { ...scope, callId, sdp },
@@ -108,9 +125,9 @@ export function useChatCall(
             return answer.sdp;
           },
         },
-        () => {
+        (retired) => {
           if (attempt.current === life) {
-            end("connection");
+            end(retired ? void 0 : "connection");
           }
         },
       )
@@ -143,9 +160,11 @@ export function useChatCall(
               return;
             }
             refreshMessages();
-            if (!result.ended) {
-              window.setTimeout(() => readCaptions(callId), 1000);
+            if (result.callRetired) {
+              end();
+              return;
             }
+            window.setTimeout(() => readCaptions(callId), 1000);
           })
           .catch((error: unknown) => {
             if (!life.signal.aborted) {

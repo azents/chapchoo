@@ -25,6 +25,14 @@ remain after hang-up or reopening, including the last retained part of a
 cut-off answer. They are neither Markdown nor a second live overlay, and do
 not start work or imply a completed utterance.
 
+When the Agent invokes the argument-free [hang-up tool](server-tools.md),
+the owning General Web tab observes the retired call lease on its existing
+poll or renewal. It closes the peer and releases capture and playback even
+if media still reports a healthy connection, then restores the composer.
+A caption-only terminal notification or a transient polling failure is not
+itself proof that the call was retired. Owner End remains independently
+available. Call retirement does not stop existing Agent work.
+
 ## Standalone Chat
 
 On This Mac, [Paired devices](../../../../typescript/apps/desktop/src/PairedDevices.tsx)

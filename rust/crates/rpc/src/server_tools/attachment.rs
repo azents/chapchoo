@@ -82,6 +82,7 @@ impl AgentAttachmentPreviewServices {
                     scope: scope.clone(),
                     name: "send".into(),
                     arguments: submit.send_arguments_json,
+                    voice_launch_operation_id: None,
                 },
                 launch.clone(),
                 submit

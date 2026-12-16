@@ -355,6 +355,9 @@ impl ServerTools {
             finished: false,
         })
     }
+    pub fn supports_voice_hangup(&self) -> bool {
+        self.inner.backend.supports_voice_hangup()
+    }
     pub async fn catalog(&self, scope: ServerToolScope) -> Result<Vec<u8>, ServiceError> {
         let (sender, receiver) = oneshot::channel();
         {
@@ -678,6 +681,16 @@ impl Inner {
                 return Ok(());
             }
         }
+        let voice = match self.backend.bind_voice(request).await {
+            Ok(voice) => voice,
+            Err(error) if error.report().is_none() => {
+                observations.emit(ServerToolObservation::Final(ServerToolOutcome::Result(
+                    tool_error("No authorized active call")?,
+                )));
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
         match self.queue(id) {
             Err(reason) => {
                 self.stop_before_start(id, reason);
@@ -722,7 +735,9 @@ impl Inner {
         let result = if let Some(work) = &mut attachment {
             work.execute(request, cancellation).await
         } else {
-            self.backend.execute(request, cancellation).await
+            self.backend
+                .execute_bound(request, voice.as_deref(), cancellation)
+                .await
         };
         // The domain operation rechecks at commit too. Disclosure is independently
         // current, and its denial says nothing about rollback of an earlier write.
