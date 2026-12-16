@@ -208,9 +208,12 @@ inspection guidance; an accepted Running target is not shown as automatic
 startup progress while shutdown cannot continue. Start during shutdown updates the persistent Running target;
 it does not claim shutdown is complete or create a concurrent execution. The
 accepted target is shown as Restarting and remains visible after
-reload. Unknown power alone does not block this backend-admitted target update;
-stale reads, pending submission and backend eligibility still disable unsafe actions. The inapplicable opposite action and its ordinary
-requires-running/stopped explanation are not duplicated. Restart and details use
+reload. For an owned Cloud Computer with the corresponding Provider capability,
+Stop and Restart are accepted even if another power operation is pending or
+blocked, management is offline, or current power cannot be verified. Stop
+remains accessible when Start is the primary action. Recording an intent does
+not assert physical shutdown or restart. Authorization, deletion and exact
+request fencing remain effective. Restart and details use
 named icon controls. Safe preparation retry retains its separate admission.
 Restart's independent blocking reason remains available through its hover,
 focus or touch tooltip rather than a permanent explanation below the icon.

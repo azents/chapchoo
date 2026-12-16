@@ -165,7 +165,8 @@ export const BlockedShutdown: Story = {
         power: "unknown",
         actions: [
           { action: "start", available: false, reason: "conflicting" },
-          { action: "restart", available: false, reason: "conflicting" },
+          { action: "stop", available: true, reason: null },
+          { action: "restart", available: true, reason: null },
         ],
       },
     },

@@ -45,6 +45,7 @@ export function ComputerControls(props: ComputerControlsProps): ReactElement {
     (computer.phase === "retiring" || computer.phase === "uncertain");
   const primary = computer.power === "stopped" || stopping ? "start" : "stop";
   const admission = computer.actions.find((item) => item.action === primary);
+  const stop = computer.actions.find((item) => item.action === "stop");
   const restart = computer.actions.find((item) => item.action === "restart");
   const locked = props.pending || props.stale;
   const operation = computerOperation(computer, c);
@@ -89,11 +90,7 @@ export function ComputerControls(props: ComputerControlsProps): ReactElement {
         <Group gap="sm" wrap="nowrap">
           <Button
             variant="light"
-            disabled={
-              locked ||
-              (computer.power === "unknown" && !stopping) ||
-              !admission?.available
-            }
+            disabled={locked || !admission?.available}
             onClick={() => props.onAction(primary)}
             leftSection={<NavigationIcon name={primary} size="sm" />}
           >
@@ -101,6 +98,16 @@ export function ComputerControls(props: ComputerControlsProps): ReactElement {
               ? c.startAfterStop
               : c[primary]}
           </Button>
+          {primary === "start" && stop?.available ? (
+            <Button
+              variant="light"
+              disabled={locked}
+              onClick={() => props.onAction("stop")}
+              leftSection={<NavigationIcon name="stop" size="sm" />}
+            >
+              {c.stop}
+            </Button>
+          ) : null}
           <Tooltip
             label={
               !restart?.available &&
@@ -127,9 +134,7 @@ export function ComputerControls(props: ComputerControlsProps): ReactElement {
                 size="2.75rem"
                 variant="subtle"
                 aria-label={c.restart}
-                disabled={
-                  locked || computer.power === "unknown" || !restart?.available
-                }
+                disabled={locked || !restart?.available}
                 onClick={() => props.onAction("restart")}
               >
                 <NavigationIcon name="restart" />

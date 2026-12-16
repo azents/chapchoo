@@ -21,7 +21,10 @@ test("blocked shutdown does not promise that startup can proceed", async ({
   );
   await expect(
     page.getByRole("button", { name: c.stop, exact: true }),
-  ).toBeDisabled();
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: c.restart, exact: true }),
+  ).toBeEnabled();
 });
 
 test("deletion consent describes the removed data rather than cleanup ordering", async ({

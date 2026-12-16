@@ -321,17 +321,15 @@ async fn exercise(store: Store, users: &[BearerSecret]) -> Result<(), TestError>
             .await,
         Err(StoreError::NotFound)
     ));
-    assert!(matches!(
-        store
-            .request_lifecycle(
-                &owner,
-                &created.id,
-                &mutation("bad-stop", "create", LifecycleAction::Stop),
-                NOW
-            )
-            .await,
-        Err(StoreError::InvalidTransition)
-    ));
+    let cancelled = store
+        .request_lifecycle(
+            &owner,
+            &created.id,
+            &mutation("stop-before-allocation", "create", LifecycleAction::Stop),
+            NOW,
+        )
+        .await?;
+    assert_eq!(cancelled.computer.desired, DesiredState::Stopped);
     assert_eq!(
         store.agent(&owner, &stale.id, NOW).await?.computer.power,
         ObservedPower::Unknown
@@ -344,17 +342,25 @@ async fn exercise(store: Store, users: &[BearerSecret]) -> Result<(), TestError>
             .last_known_power,
         ObservedPower::Running
     );
-    assert!(matches!(
-        store
-            .request_lifecycle(
-                &owner,
-                &stale.id,
-                &mutation("stop-stale", "prior-stale", LifecycleAction::Stop),
-                NOW
-            )
-            .await,
-        Err(StoreError::InvalidTransition)
-    ));
+    let recovering = store
+        .request_lifecycle(
+            &owner,
+            &stale.id,
+            &mutation("restart-stale", "prior-stale", LifecycleAction::Restart),
+            NOW,
+        )
+        .await?;
+    assert_eq!(recovering.computer.desired, DesiredState::Running);
+    let interrupted = store
+        .request_lifecycle(
+            &owner,
+            &stale.id,
+            &mutation("stop-stale", "restart-stale", LifecycleAction::Stop),
+            NOW,
+        )
+        .await?;
+    assert_eq!(interrupted.computer.desired, DesiredState::Stopped);
+    assert_eq!(interrupted.computer.power, ObservedPower::Unknown);
     assert!(matches!(
         store
             .request_lifecycle(
@@ -427,7 +433,7 @@ async fn exercise(store: Store, users: &[BearerSecret]) -> Result<(), TestError>
         .request_lifecycle(
             &owner,
             &created.id,
-            &mutation("delete", "create", LifecycleAction::Delete),
+            &mutation("delete", "stop-before-allocation", LifecycleAction::Delete),
             NOW,
         )
         .await?;
