@@ -178,7 +178,10 @@ a successor's lease. Existing receipt reads never renew or dispatch. A safe
 readiness return or expired claim before any input-owned possible-native fact
 returns to waiting. A committed setup/forwarding possibility, genuine processor
 failure or uncertain native result retains Error and cannot be automatically
-replayed. Startup-owned setup observations are not input-owned attempt facts.
+replayed. A terminal setup failure or exhaustion of the active processor's
+setup observation budget fails the claimed input rather than returning it to
+readiness waiting. Startup-owned setup observations are not input-owned attempt
+facts and do not imply that the failed input reached Codex.
 Panic/process loss stops co-owned renewal; a bounded independent reaper applies
 the same pre-attempt/possible-native distinction under input locks. Exact input
 identity isolates old finalization from manual replacement.
