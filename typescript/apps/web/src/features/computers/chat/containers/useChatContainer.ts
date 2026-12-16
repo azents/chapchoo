@@ -187,7 +187,11 @@ export function useChatContainer(props: ChatInput): ChatProps {
   const files =
     fileDraft.key === fileKey ||
     (fileDraft.key === `${agent.id}:` &&
-      fileDraft.conversationId === region.header.conversationId)
+      // First upload may establish the Chat before its HTTP receipt is lost.
+      // Keep unresolved files visible; null IDs still block Send. Once a
+      // receipt exists it can only be used for the conversation that issued it.
+      (!fileDraft.conversationId ||
+        fileDraft.conversationId === region.header.conversationId))
       ? fileDraft.files
       : [];
   const messageReader = useMessageReader(
@@ -451,6 +455,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     setFileError(null);
     update();
     setUploadProgress({ completed: 0, total: selected.length });
+    let completed = 0;
     try {
       for (const [index, file] of selected.entries()) {
         const receipt = await uploadDraftAttachment(
@@ -458,15 +463,18 @@ export function useChatContainer(props: ChatInput): ChatProps {
           agent.id,
           file,
           destination,
-        );
+        ).catch(() => "upload" as const);
         if (typeof receipt === "string") {
           setFileError({ key, error: receipt });
-          break;
+          // No retry of the failed transfer. Stage the other selections so
+          // removing the failed file can unblock the existing draft.
+          continue;
         }
         destination = receipt.conversationId;
         ids[files.length + index] = receipt.uploadId;
         update();
-        setUploadProgress({ completed: index + 1, total: selected.length });
+        completed++;
+        setUploadProgress({ completed, total: selected.length });
       }
     } catch {
       setFileError({ key, error: "upload" });
@@ -908,6 +916,11 @@ export function useChatContainer(props: ChatInput): ChatProps {
     input: sendMutation.isPending || unsettled ? "" : input,
     files: {
       selected: files,
+      failedNames: stagingFiles
+        ? []
+        : files
+            .filter((_, index) => !fileDraft.uploadIds[index])
+            .map((file) => file.name),
       uploadProgress: uploadProgress ?? void 0,
       selecting:
         writable && !unsettled && !stagingFiles && !sendMutation.isPending,
@@ -915,7 +928,10 @@ export function useChatContainer(props: ChatInput): ChatProps {
         fileError?.key === fileKey ||
         (files.length > 0 && fileError?.key === fileDraft.key)
           ? fileError.error
-          : null,
+          : !stagingFiles &&
+              files.some((_, index) => !fileDraft.uploadIds[index])
+            ? "upload"
+            : null,
       openPicker: () => {
         if (!writable || inputBusy.current || unsettled) {
           return false;

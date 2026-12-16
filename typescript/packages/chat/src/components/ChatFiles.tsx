@@ -205,9 +205,13 @@ export function ComposerFiles({
       : files.selected.length
         ? "File attachments are unavailable in this conversation. Remove the selected files to send your message."
         : "File attachments are unavailable in this conversation.",
-    upload: ko
-      ? "첨부를 올리지 못했습니다. 파일을 빼고 다시 선택해 주세요."
-      : "Could not upload the attachments. Remove the files and select them again.",
+    upload: files.failedNames
+      ? ko
+        ? "첨부를 올리지 못했습니다. 실패한 파일을 빼고 다시 선택해 주세요."
+        : "Could not upload the attachments. Remove the failed files and select them again."
+      : ko
+        ? "첨부를 올리지 못했습니다. 잠시 후 다시 보내세요."
+        : "Could not upload the attachments. Try sending again.",
     fileBytes: ko
       ? "파일당 용량 한도를 초과했습니다. 더 작은 파일로 바꿔 주세요."
       : "An attachment exceeds the per-file limit. Replace it with a smaller file.",
@@ -266,6 +270,9 @@ export function ComposerFiles({
       {files.error ? (
         <Text size="xs" c="red" role="alert">
           {errors[files.error]}
+          {files.failedNames?.length
+            ? ` (${files.failedNames.join(", ")})`
+            : ""}
         </Text>
       ) : null}
       {files.uploadProgress ? (

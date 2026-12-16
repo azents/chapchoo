@@ -614,7 +614,7 @@ independently of attachment availability. When the server reports upload
 availability, it opens the file picker. Otherwise activating it shows an
 inline error without opening the picker or affecting text-only Send.
 
-In General Web, selecting or dropping files begins private upload in selection
+In General Web, selecting files begins private upload in selection
 order. The owner can edit text while bytes are uploading, but cannot send a
 partially uploaded draft. A first upload can establish the Chat ID for the
 remaining files and Send; this does not create an input or wake the Computer.

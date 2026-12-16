@@ -39,6 +39,13 @@ for (const first of [false, true]) {
       expect(url.searchParams.get("conversationId")).toBe(
         first && selected.length === 0 ? null : "conversation",
       );
+      if (name === "oversized.bin") {
+        await route.fulfill({
+          status: 413,
+          json: { reason: "DOMAIN_REASON_ATTACHMENT_FILE_BYTES" },
+        });
+        return;
+      }
       selected.push(name);
       expect(route.request().postDataBuffer()?.toString()).toBe(
         name.split(".")[0],
@@ -206,17 +213,26 @@ for (const first of [false, true]) {
         mimeType: "application/octet-stream",
         buffer: Buffer.from("first"),
       },
+      ...(first
+        ? [
+            {
+              name: "oversized.bin",
+              mimeType: "application/octet-stream",
+              buffer: Buffer.from("oversized"),
+            },
+          ]
+        : []),
       {
         name: "second.bin",
         mimeType: "application/octet-stream",
         buffer: Buffer.from("second"),
       },
     ]);
-    await expect(page.getByText("second.bin", { exact: true })).toBeVisible();
+    await expect(page.getByText("first.bin", { exact: true })).toBeVisible();
     await editor.fill("Use both files");
     try {
       await expect(
-        page.getByText("Uploading attachments · 1 / 2"),
+        page.getByText(`Uploading attachments · 1 / ${first ? 3 : 2}`),
       ).toBeVisible();
       expect(submitted).toBeUndefined();
       await expect(send).toBeDisabled();
@@ -226,6 +242,15 @@ for (const first of [false, true]) {
       secondUpload.resolve();
     }
     try {
+      if (first) {
+        const failed = page.getByRole("button", {
+          name: "Remove oversized.bin",
+        });
+        await expect(failed).toBeEnabled();
+        await expect(send).toBeDisabled();
+        await expect(page.getByRole("alert")).toContainText("oversized.bin");
+        await failed.click();
+      }
       await expect(send).toBeEnabled();
       expect(sends).toBe(0);
       await send.click();
@@ -270,6 +295,78 @@ for (const first of [false, true]) {
     expect(selected).toEqual(["first.bin", "second.bin"]);
   });
 }
+
+test("a lost first upload receipt keeps the file after the first Chat header arrives", async ({
+  page,
+}) => {
+  await installChatChanges(page);
+  let established = false;
+  let sends = 0;
+  await page.route("**/api/chat-attachments/upload?**", async (route) => {
+    established = true;
+    await route.abort();
+  });
+  await page.route("**/api/trpc/**", async (route) => {
+    const method = new URL(route.request().url()).pathname.split("/").at(-1);
+    const current = established
+      ? attachmentContainerInput
+      : firstAttachmentContainerInput;
+    let value: unknown;
+    switch (method) {
+      case "auth.identity":
+        value = containerUser;
+        break;
+      case "computers.get":
+        if (firstAttachmentContainerInput.initial.type !== "detail") {
+          throw new Error("Missing Agent detail");
+        }
+        value = firstAttachmentContainerInput.initial.agent;
+        break;
+      case "conversations.region":
+      case "conversations.activity":
+        value = current.initialConversation;
+        break;
+      case "conversations.messages":
+        value = current.initialMessages;
+        break;
+      case "conversations.model":
+        value = {};
+        break;
+      case "conversations.send":
+        sends++;
+        break;
+      default:
+        throw new Error(`Unexpected fixture request: ${method}`);
+    }
+    await route.fulfill({
+      json: { result: { data: superjson.serialize(value) } },
+    });
+  });
+  await page.goto(
+    "/iframe.html?id=chat-container-transport--first-attachments&viewMode=story",
+  );
+  const editor = page.getByRole("textbox", { name: "Message", exact: true });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await editor.fill("Keep the attachment");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "lost.bin",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from("draft"),
+  });
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Could not upload" }),
+  ).toBeVisible();
+  await notifyChatChange(page);
+  await expect(page.getByRole("button", { name: "waiting.gif" })).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Could not upload" }),
+  ).toBeVisible();
+  await expect(send).toBeDisabled();
+  await expect(editor).toHaveText("Keep the attachment");
+  await page.getByRole("button", { name: "Remove lost.bin" }).click();
+  await expect(send).toBeEnabled();
+  expect(sends).toBe(0);
+});
 
 for (const mode of ["unavailable", "omitted", "lost"] as const) {
   test(`Chat keeps the attachment action and text Send when upload availability is ${mode}`, async ({
