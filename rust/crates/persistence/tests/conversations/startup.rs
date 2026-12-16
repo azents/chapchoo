@@ -351,6 +351,15 @@ async fn exercise(
         ..draft
     };
     store
+        .seal_startup_project_instructions(
+            &next_route,
+            &resume_draft,
+            &instructions,
+            br#"{"tools":[]}"#,
+            f.now,
+        )
+        .await?;
+    store
         .check_conversation_input_preparation(
             &next_source,
             &resume_draft,
@@ -362,13 +371,39 @@ async fn exercise(
     assert!(
         matches!(store.begin_conversation_input_preparation(&owner, &next_route, &input, f.now, &f.claim(store, input.conversation_id, input.operation_id).await?).await?, Admission::ObservedStartup { operation_id: same, facts } if same == resume_id && facts.state == State::PossibleForwarding)
     );
-    store
-        .complete_conversation_input_preparation(
-            &next_source,
-            &resume_draft,
-            &Outcome::SessionReady(target.clone()),
-        )
-        .await?;
+    let scope = chapchoo_persistence::McpAppliedScope {
+        preparation: chapchoo_persistence::McpPreparationScope {
+            execution: chapchoo_persistence::McpExecutionScope {
+                agent_id: &f.agent.id,
+                conversation_id: &conversation_id,
+                execution_id: &f.execution,
+            },
+            operation_id: &resume_id,
+        },
+        target: &target,
+    };
+    assert!(
+        !store
+            .confirm_mcp_reuse(&next_source, &scope, None, None)
+            .await?
+    );
+    assert!(
+        store
+            .confirm_native_reconnect(&source, &scope)
+            .await
+            .is_err()
+    );
+    assert!(
+        !store
+            .confirm_mcp_reuse(&next_source, &scope, Some(&[]), Some(&operation_id))
+            .await?
+    );
+    assert!(store.confirm_native_reconnect(&next_source, &scope).await?);
+    assert!(
+        store
+            .confirm_mcp_reuse(&next_source, &scope, None, None)
+            .await?
+    );
     assert!(matches!(
         store
             .admit_connection_startup(computer, &next_route)
