@@ -45,6 +45,7 @@ import { useAgentsContainer } from "../../containers/useAgentsContainer";
 import { chatStatus, chatThinking } from "../chatStatus";
 import { useModelSelection } from "../components/ModelSelection";
 import { ConversationHistoryPage } from "../ConversationHistoryPage";
+import { uploadDraftAttachment } from "./uploadDraftAttachment";
 import { useChatCall } from "./useChatCall";
 import { useChatFocus } from "./useChatFocus";
 import { useChatNavigation } from "./useChatNavigation";
@@ -123,15 +124,21 @@ export function useChatContainer(props: ChatInput): ChatProps {
     error?: RequestError;
   } | null>(null);
   const inputBusy = useRef(false);
-  const [fileDraft, setFileDraft] = useState<{ key: string; files: File[] }>({
+  const [fileDraft, setFileDraft] = useState<{
+    key: string;
+    conversationId?: string;
+    files: File[];
+    uploadIds: (string | null)[];
+  }>({
     key: "",
     files: [],
+    uploadIds: [],
   });
   const [uploadProgress, setUploadProgress] = useState<{
     completed: number;
     total: number;
   } | null>(null);
-  const attachmentSendPending = uploadProgress !== null;
+  const stagingFiles = uploadProgress !== null;
   const [fileError, setFileError] = useState<{
     key: string;
     error: ChatFileError;
@@ -178,7 +185,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
   }
   const fileKey = `${agent.id}:${region.header.conversationId ?? ""}`;
   const files =
-    fileDraft.key === fileKey || fileDraft.key === `${agent.id}:`
+    fileDraft.key === fileKey ||
+    (fileDraft.key === `${agent.id}:` &&
+      fileDraft.conversationId === region.header.conversationId)
       ? fileDraft.files
       : [];
   const messageReader = useMessageReader(
@@ -219,7 +228,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     setInput((current) => (current === unsettled.text ? "" : current));
     setFileDraft((current) =>
       current.key === unsettled.fileKey && current.files === unsettled.files
-        ? { key: unsettled.fileKey, files: [] }
+        ? { key: unsettled.fileKey, files: [], uploadIds: [] }
         : current,
     );
     setInputError(void 0);
@@ -414,13 +423,68 @@ export function useChatContainer(props: ChatInput): ChatProps {
         : all;
     });
   }
+  async function stageFiles(selected: File[]): Promise<void> {
+    if (!writable || inputBusy.current || unsettled || !selected.length) {
+      return;
+    }
+    if (files.length + selected.length > 16) {
+      setFileError({ key: fileKey, error: "count" });
+      return;
+    }
+    inputBusy.current = true;
+    const key = files.length ? fileDraft.key : fileKey;
+    let destination =
+      region.header.conversationId ??
+      (files.length ? fileDraft.conversationId : void 0);
+    const description = [...files, ...selected];
+    const ids = [
+      ...(files.length ? fileDraft.uploadIds : []),
+      ...selected.map(() => null),
+    ];
+    const update = (): void =>
+      setFileDraft({
+        key,
+        conversationId: destination,
+        files: description,
+        uploadIds: [...ids],
+      });
+    setFileError(null);
+    update();
+    setUploadProgress({ completed: 0, total: selected.length });
+    try {
+      for (const [index, file] of selected.entries()) {
+        const receipt = await uploadDraftAttachment(
+          product.basePath,
+          agent.id,
+          file,
+          destination,
+        );
+        if (typeof receipt === "string") {
+          setFileError({ key, error: receipt });
+          break;
+        }
+        destination = receipt.conversationId;
+        ids[files.length + index] = receipt.uploadId;
+        update();
+        setUploadProgress({ completed: index + 1, total: selected.length });
+      }
+    } catch {
+      setFileError({ key, error: "upload" });
+    } finally {
+      setUploadProgress(null);
+      inputBusy.current = false;
+    }
+  }
   async function send(): Promise<void> {
     const text = input;
     if (!canSend || inputBusy.current || unsettled || !text.trim()) {
       return;
     }
-    if (files.length > 0 && !uploadAvailable) {
-      setFileError({ key: fileKey, error: "unavailable" });
+    const uploadIds = files.length
+      ? fileDraft.uploadIds.filter((id): id is string => id !== null)
+      : [];
+    if (uploadIds.length !== files.length) {
+      setFileError({ key: fileDraft.key, error: "upload" });
       return;
     }
     inputBusy.current = true;
@@ -429,97 +493,30 @@ export function useChatContainer(props: ChatInput): ChatProps {
     const requestId = crypto.randomUUID();
     const target = {
       agentId: agent.id,
-      conversationId: region.header.conversationId,
+      conversationId:
+        region.header.conversationId ??
+        (files.length ? fileDraft.conversationId : void 0),
       snapshotId: region.header.source?.snapshotId,
       requestId,
       text,
     };
-    enqueue({ ...target, files });
+    enqueue({
+      ...target,
+      files,
+      awaitingFirstHeader:
+        !region.header.conversationId && Boolean(target.conversationId),
+    });
     floating.followLatest();
-    let submitted = false;
-    const uploadIds: string[] = [];
     try {
-      if (files.length > 0) {
-        setUploadProgress({ completed: 0, total: files.length });
-        try {
-          for (const file of files) {
-            const query = new URLSearchParams({
-              agentId: target.agentId,
-              displayName: file.name,
-              declaredBytes: String(file.size),
-            });
-            if (target.conversationId) {
-              query.set("conversationId", target.conversationId);
-            }
-            const response = await fetch(
-              `${product.basePath}/api/chat-attachments/upload?${query}`,
-              {
-                method: "POST",
-                credentials: "same-origin",
-                body: file,
-                signal: AbortSignal.timeout(120_000),
-              },
-            );
-            if (!response.ok) {
-              const failure: unknown =
-                response.status === 413
-                  ? await response.json().catch(() => null)
-                  : null;
-              const tooLarge =
-                failure !== null &&
-                typeof failure === "object" &&
-                "reason" in failure &&
-                failure.reason === "DOMAIN_REASON_ATTACHMENT_FILE_BYTES";
-              setFileError({
-                key: fileDraft.key,
-                error: tooLarge ? "fileBytes" : "upload",
-              });
-              return;
-            }
-            const value: unknown = await response.json();
-            if (
-              typeof value !== "object" ||
-              value === null ||
-              !("uploadId" in value) ||
-              typeof value.uploadId !== "string" ||
-              !value.uploadId
-            ) {
-              throw new Error("Attachment upload receipt is invalid");
-            }
-            if (!target.conversationId) {
-              if (
-                !("conversationId" in value) ||
-                typeof value.conversationId !== "string" ||
-                !value.conversationId
-              ) {
-                throw new Error("Upload conversation is unavailable");
-              }
-              target.conversationId = value.conversationId;
-            } else if (
-              "conversationId" in value &&
-              value.conversationId !== target.conversationId
-            ) {
-              throw new Error("Upload conversation changed");
-            }
-            uploadIds.push(value.uploadId);
-            setUploadProgress({
-              completed: uploadIds.length,
-              total: files.length,
-            });
-          }
-        } catch {
-          setFileError({ key: fileDraft.key, error: "upload" });
-          return;
-        }
-      }
-      submitted = true;
       await sendMutation.mutateAsync({
         ...target,
         ...(uploadIds.length ? { uploadIds } : {}),
       });
       setInput((current) => (current === text ? "" : current));
       setFileDraft((current) =>
-        current.files === files ? { key: current.key, files: [] } : current,
+        current.files === files
+          ? { key: current.key, files: [], uploadIds: [] }
+          : current,
       );
       floating.followLatest();
     } catch (error) {
@@ -555,10 +552,6 @@ export function useChatContainer(props: ChatInput): ChatProps {
         });
       }
     } finally {
-      if (!submitted) {
-        reject(requestId);
-      }
-      setUploadProgress(null);
       inputBusy.current = false;
     }
     await refreshAfterEffect();
@@ -912,16 +905,12 @@ export function useChatContainer(props: ChatInput): ChatProps {
     recentRecords: recentReader.region,
     recentRead: recentReader.read,
     onReadRecent: recentReader.refresh,
-    input:
-      attachmentSendPending || sendMutation.isPending || unsettled ? "" : input,
+    input: sendMutation.isPending || unsettled ? "" : input,
     files: {
       selected: files,
       uploadProgress: uploadProgress ?? void 0,
       selecting:
-        writable &&
-        !unsettled &&
-        !attachmentSendPending &&
-        !sendMutation.isPending,
+        writable && !unsettled && !stagingFiles && !sendMutation.isPending,
       error:
         fileError?.key === fileKey ||
         (files.length > 0 && fileError?.key === fileDraft.key)
@@ -939,34 +928,24 @@ export function useChatContainer(props: ChatInput): ChatProps {
         return true;
       },
       add: (selected) => {
-        if (inputBusy.current || unsettled || !selected.length) {
-          return;
-        }
-        if (!uploadAvailable) {
-          setFileError({ key: fileKey, error: "unavailable" });
-          return;
-        }
-        if (files.length + selected.length > 16) {
-          setFileError({ key: fileKey, error: "count" });
-          return;
-        }
-        setFileDraft({ key: fileKey, files: [...files, ...selected] });
-        setFileError(null);
+        void stageFiles(selected);
       },
       remove: (index) => {
         if (inputBusy.current || unsettled) {
           return;
         }
         setFileDraft({
-          key: fileKey,
+          ...fileDraft,
           files: files.filter((_, position) => position !== index),
+          uploadIds: fileDraft.uploadIds.filter(
+            (_, position) => position !== index,
+          ),
         });
         setFileError(null);
       },
     },
     onSetAside: unsettled ? releaseComposer : void 0,
-    enqueuePending:
-      attachmentSendPending || sendMutation.isPending || unsettled != null,
+    enqueuePending: sendMutation.isPending || unsettled != null,
     inputError:
       inputError?.agentId === agent.id &&
       (inputError.conversationId === region.header.conversationId ||
@@ -995,7 +974,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
     sendable:
       canSend &&
       !unsettled &&
-      !attachmentSendPending &&
+      !stagingFiles &&
+      (!files.length || fileDraft.uploadIds.every((id) => id !== null)) &&
       !sendMutation.isPending &&
       Boolean(input.trim()),
     status: presentation.label,

@@ -206,8 +206,8 @@ export function ComposerFiles({
         ? "File attachments are unavailable in this conversation. Remove the selected files to send your message."
         : "File attachments are unavailable in this conversation.",
     upload: ko
-      ? "첨부를 올리지 못했습니다. 잠시 후 다시 보내세요."
-      : "Could not upload the attachments. Try sending again.",
+      ? "첨부를 올리지 못했습니다. 파일을 빼고 다시 선택해 주세요."
+      : "Could not upload the attachments. Remove the files and select them again.",
     fileBytes: ko
       ? "파일당 용량 한도를 초과했습니다. 더 작은 파일로 바꿔 주세요."
       : "An attachment exceeds the per-file limit. Replace it with a smaller file.",
@@ -273,8 +273,8 @@ export function ComposerFiles({
           <Text size="xs">
             {files.uploadProgress.completed === files.uploadProgress.total
               ? ko
-                ? "업로드 완료 · 메시지 접수 중"
-                : "Uploads complete · Waiting for message acceptance"
+                ? "파일 업로드 완료"
+                : "Uploads complete"
               : ko
                 ? "첨부 파일 올리는 중"
                 : "Uploading attachments"}{" "}

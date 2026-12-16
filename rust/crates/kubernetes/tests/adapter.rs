@@ -253,6 +253,31 @@ async fn foreign_same_name_and_original_uid_mismatch_are_never_adopted() -> Resu
     Ok(())
 }
 #[tokio::test]
+async fn an_unconverted_original_is_not_a_foreign_object_adoption_path() -> Result<(), TestError> {
+    let target = resource(ResourceKind::Pod, Some("original"));
+    let mut original = pod("original", "Running");
+    original["metadata"]["annotations"] = json!({
+        "chapchoo.io/provider":"provider", "chapchoo.io/computer":"computer",
+        "chapchoo.io/execution":"execution"
+    });
+    let (api, calls) = fixture(vec![
+        reply(Method::GET, "/pods/pod", 200, original),
+        reply(Method::GET, "/pods/pod", 200, pod("original", "Running")),
+    ])?;
+    assert!(matches!(
+        api.observe(&context(), &target).await,
+        Err(Error::Ownership)
+    ));
+    // Simulate a completed installation cutover. The same allocation and UID
+    // are observable again without accepting the old namespace at runtime.
+    let observed = api.observe(&context(), &target).await?;
+    assert!(observed.running);
+    let calls = calls.lock().map_err(|_| "calls")?;
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|(method, _, _)| method == Method::GET));
+    Ok(())
+}
+#[tokio::test]
 async fn fresh_pod_absence_is_authoritative_without_history_and_lookup_failures_are_errors()
 -> Result<(), TestError> {
     let object = resource(ResourceKind::Pod, Some("original"));

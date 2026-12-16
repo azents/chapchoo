@@ -3,6 +3,24 @@ import { expect, test } from "@playwright/test";
 const c = computerCopy("en-US");
 test.use({ hasTouch: true });
 
+test("only a delayed startup shows delay guidance, not blocked preparation", async ({
+  page,
+}) => {
+  await page.goto(
+    "/iframe.html?id=computers-agents--delayed-start&viewMode=story",
+  );
+  await expect(
+    page.getByRole("status").filter({ hasText: c.delayed }),
+  ).toBeVisible();
+  await page.goto(
+    "/iframe.html?id=computers-agents--retry-preparation&viewMode=story",
+  );
+  await expect(
+    page.getByRole("button", { name: c.retryPreparation, exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(c.delayed, { exact: true })).toHaveCount(0);
+});
+
 test("blocked shutdown does not promise that startup can proceed", async ({
   page,
 }) => {

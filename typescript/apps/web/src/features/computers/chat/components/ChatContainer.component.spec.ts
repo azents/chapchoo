@@ -40,6 +40,9 @@ for (const first of [false, true]) {
         first && selected.length === 0 ? null : "conversation",
       );
       selected.push(name);
+      expect(route.request().postDataBuffer()?.toString()).toBe(
+        name.split(".")[0],
+      );
       if (selected.length === 2) {
         await secondUpload.promise;
       }
@@ -210,14 +213,22 @@ for (const first of [false, true]) {
       },
     ]);
     await expect(page.getByText("second.bin", { exact: true })).toBeVisible();
-    expect(selected).toEqual([]);
     await editor.fill("Use both files");
-    await send.click();
     try {
       await expect(
         page.getByText("Uploading attachments · 1 / 2"),
       ).toBeVisible();
       expect(submitted).toBeUndefined();
+      await expect(send).toBeDisabled();
+      await expect(editor).toHaveText("Use both files");
+      await expect(page.locator('[data-input-state="sending"]')).toHaveCount(0);
+    } finally {
+      secondUpload.resolve();
+    }
+    try {
+      await expect(send).toBeEnabled();
+      expect(sends).toBe(0);
+      await send.click();
       const bubble = page
         .getByRole("log")
         .locator('[data-input-state="sending"] [data-user-bubble]');
@@ -225,10 +236,6 @@ for (const first of [false, true]) {
       await expect(bubble).toContainText("second.bin");
       await expect(bubble).toHaveCSS("opacity", "0.6");
       await expect(editor).toHaveText("");
-    } finally {
-      secondUpload.resolve();
-    }
-    try {
       await expect
         .poll(() => submitted)
         .toMatchObject({
@@ -238,11 +245,7 @@ for (const first of [false, true]) {
             uploadIds: ["uploaded-1", "uploaded-2"],
           },
         });
-      await expect(
-        page.getByText(
-          "Uploads complete · Waiting for message acceptance · 2 / 2",
-        ),
-      ).toBeVisible();
+      expect(selected).toEqual(["first.bin", "second.bin"]);
     } finally {
       sendResponse.resolve();
     }
@@ -372,12 +375,14 @@ for (const mode of ["unavailable", "omitted", "lost"] as const) {
       await notifyChatChange(page);
       // The same Activity update closes this retained input and changes availability.
       await expect(retainedInput).toHaveCount(0);
-      await send.click();
-      await expect(error).toContainText("Remove the selected files");
+      await expect(send).toBeDisabled();
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Could not upload" }),
+      ).toBeVisible();
       await expect(editor).toHaveText("Keep this draft");
       await expect(remove).toBeEnabled();
       expect(pickers).toBe(1);
-      expect(uploads).toBe(0);
+      expect(uploads).toBe(1);
       expect(sent).toHaveLength(0);
       available = true;
       await notifyChatChange(page);
@@ -404,7 +409,7 @@ for (const mode of ["unavailable", "omitted", "lost"] as const) {
     expect(sent[0]).not.toMatchObject({
       json: { uploadIds: expect.anything() },
     });
-    expect(uploads).toBe(0);
+    expect(uploads).toBe(mode === "lost" ? 2 : 0);
     await expect(attach).toBeEnabled();
   });
 }

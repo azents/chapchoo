@@ -439,19 +439,22 @@ async fn exercise(store: &Store) -> Result<(), TestError> {
         overrides: &trusted,
         selection: &selected,
     };
-    // A valid Blob grant does not qualify the fixture's Kubernetes Computer.
-    assert!(matches!(
-        store
-            .reserve_checked_pending_s3_upload(
-                &owner,
-                &scope,
-                "unsupported-target.bin",
-                std::time::Duration::from_secs(30),
-                &grant,
-            )
-            .await,
-        Err(StoreError::InvalidTransition)
-    ));
+    // A valid Blob grant can reserve private draft storage. It grants no
+    // permission to deliver that file to the unqualified Kubernetes target.
+    store
+        .reserve_checked_pending_s3_upload(
+            &owner,
+            &scope,
+            "unsupported-target.bin",
+            std::time::Duration::from_secs(30),
+            &grant,
+        )
+        .await?;
+    assert!(
+        !store
+            .hosted_chat_attachment_target(&owner, scope.agent_id)
+            .await?
+    );
     Ok(())
 }
 

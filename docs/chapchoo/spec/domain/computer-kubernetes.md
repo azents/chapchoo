@@ -122,8 +122,11 @@ that UID remain usable for text and lifecycle, but cannot qualify.
 
 The first pair from current routes pins the allocation and ext4 root. A
 contradictory current pair quarantines that pin instead of replacing it.
-A confirmed stopped allocation with an unquarantined matching pin can
-accept an upload without wake, or use the existing attached Send wake.
+Private upload is scoped to the owned Chat and storage, not mount
+qualification; it does not wake the Computer. Attached Send can queue
+against a present, verified original PVC with a matching, unquarantined
+pin even when power is unknown or the Connector is disconnected. For
+a stopped target the ordinary Send wake still applies.
 Live staging, delivery, Agent publication and original reads require the
 current qualified route, not just the retained pin. Reconnecting on the
 same PVC requires a fresh pair. An original read never starts the Computer.

@@ -11,6 +11,7 @@ type Draft = Omit<ChatSubmission, "fileNames"> & { files: File[] };
 function submission({
   agentId,
   conversationId,
+  awaitingFirstHeader,
   requestId,
   text,
   files,
@@ -18,6 +19,7 @@ function submission({
   return {
     agentId,
     conversationId,
+    awaitingFirstHeader,
     requestId,
     text,
     fileNames: files.map((file) => file.name),
@@ -73,6 +75,7 @@ export function useChatSubmissions(
       (item) =>
         item.agentId === header.agentId &&
         (!item.conversationId ||
+          (!header.conversationId && item.awaitingFirstHeader) ||
           item.conversationId === header.conversationId) &&
         !inputs?.some((input) => input.requestId === item.requestId) &&
         !messages.some(

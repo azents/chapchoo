@@ -41,6 +41,8 @@ export interface MessageControls {
 export interface ChatSubmission {
   agentId: string;
   conversationId?: string;
+  /** Its first upload already resolved the Chat ID before the first header read. */
+  awaitingFirstHeader?: boolean;
   requestId: string;
   text: string;
   fileNames: string[];

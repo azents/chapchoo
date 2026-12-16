@@ -612,13 +612,18 @@ still apply, and the native owner remains final authority over that work token.
 The paperclip at the start of the composer's action row remains visible
 independently of attachment availability. When the server reports upload
 availability, it opens the file picker. Otherwise activating it shows an
-inline error without opening the picker or affecting text-only Send. If
-availability is lost after file selection, an attached Send preserves the
-text and selected files; the owner can remove the files to send text alone.
-The server still enforces upload and Send admission. The composer keeps
-selected files local until Send. It uploads the files in order and submits
-the text and ordered upload IDs together. When there was no conversation ID,
-the first upload returns the scope for the remaining uploads and Send.
+inline error without opening the picker or affecting text-only Send.
+
+In General Web, selecting or dropping files begins private upload in selection
+order. The owner can edit text while bytes are uploading, but cannot send a
+partially uploaded draft. A first upload can establish the Chat ID for the
+remaining files and Send; this does not create an input or wake the Computer.
+Explicit Send submits text and the ordered, scoped upload IDs together without
+uploading again. It does not treat an old availability hint as Send admission.
+The server still checks authority, storage policy and the delivery target.
+Removing a file drops it from the draft, not from an accepted message. Unbound
+bytes remain subject to the [storage expiry policy](conversation-storage.md).
+Desktop uses the same scoped receipts but uploads its local selection on Send.
 An ambiguous attached Send is checked by its original request and conversation
 IDs, not by uploading or sending again. A matching acceptance clears only the
 matching draft; a missing lookup response is not evidence of rejection.
@@ -626,10 +631,9 @@ Definitive file-size, message-total-size and count rejections keep the draft
 and distinguish the exceeded limit from service capacity or connectivity.
 
 The composer shows the first two selected files as cards; the remaining
-count opens a list where the owner can remove any selection. During Send, the
-composer displays the number of completed uploads. Once all are uploaded, it
-keeps the completed count while awaiting the Send response, without implying
-message acceptance or delivery.
+count opens a list where the owner can remove any selection. Upload progress
+counts stored files, not messages. In General Web there is no outgoing bubble
+until explicit Send, even when every file has finished uploading.
 Outgoing text and attachment cards share one bubble, including while waiting
 or failed. Both directions show at most two cards per message and open the
 same viewer at the selected attachment, directly or from the full list.

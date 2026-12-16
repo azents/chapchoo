@@ -566,13 +566,9 @@ impl Store {
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
         let actor = actor.into();
         operation!(self, |connection, dialect| {
-            let (user, now, computer) =
+            let (user, now, _) =
                 upload_owner!(self, connection, dialect, actor, agent, conversation);
             if let Some(admission) = admission {
-                if !super::attachment_original::hosted_target!(connection, dialect, computer, agent)
-                {
-                    return Err(StoreError::InvalidTransition);
-                }
                 crate::blob_settings::require_blob_admission!(
                     connection,
                     dialect,

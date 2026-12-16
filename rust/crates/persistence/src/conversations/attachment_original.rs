@@ -20,8 +20,6 @@ macro_rules! hosted_target {
                     (p.provider_kind='DOCKER' AND p.docker_daemon_id IS NOT NULL
                         AND v.resource_kind='DOCKER_VOLUME' AND v.docker_volume_metadata IS NOT NULL)
                     OR (p.provider_kind='KUBERNETES'
-                        AND c.desired_state='STOPPED' AND c.observed_power='STOPPED'
-                        AND c.current_phase='COMPLETED' AND c.current_execution_id IS NULL
                         AND c.cleanup_completed_at IS NULL AND c.saved_environment='VERIFIED'
                         AND v.resource_kind='PVC' AND v.execution_id IS NULL
                         AND v.presence='PRESENT' AND v.provider_id=p.id
@@ -44,8 +42,8 @@ macro_rules! hosted_target {
         .get_result::<Eligible>($connection)
         .await?
         .allowed;
-        // Only the stopped Kubernetes lane accepts a retained pin without
-        // a live Connector. The current query itself excludes non-Kubernetes.
+        // This predicate authorizes queue admission, not file transfer.
+        // Pickup independently requires a fresh pair on the exact route.
         retained
             || crate::kubernetes_mounts::live_kubernetes_mount!($connection, $dialect, computer)
                 .is_some()
@@ -115,9 +113,7 @@ impl Store {
             let owner = super::authority::product_owned_agent!(
                 self, connection, dialect, actor, agent, now
             );
-            if matches!(actor, crate::OwnerAdmission::Session(_))
-                && !hosted_target!(connection, dialect, owner.computer_id, agent)
-            {
+            if owner.desired_state == "DELETING" {
                 return Err(StoreError::InvalidTransition);
             }
             #[derive(diesel::QueryableByName)]
@@ -149,6 +145,20 @@ impl Store {
             .execute(connection)
             .await?;
             Ok(id.to_dto(EntityKind::Conversation))
+        })
+    }
+
+    /// Private pending bytes are scoped to the owner, not to a live execution.
+    pub async fn chat_upload_owner_available(
+        &self,
+        actor: &SecretDigest,
+        agent_id: &str,
+    ) -> Result<bool, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        operation!(self, |connection, dialect| {
+            let now = crate::directory::database_now!(connection, dialect);
+            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            Ok(owner.desired_state != "DELETING")
         })
     }
 
