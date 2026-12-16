@@ -44,6 +44,7 @@ jobs:
                   /^rust\/crates\/(attachment-raster|changes|crypto|domain|harness|openai-auth|persistence|protocol|relay|rpc|service)\/(src\/|migrations\/|Cargo\.toml$|build\.rs$)/.test(p) ||
                   /^rust\/(Cargo\.(toml|lock)|clippy\.toml|rust-toolchain\.toml|crates\/relay\/examples\/apple_binding\.rs)$/.test(p) ||
                   /^proto\/chapchoo\/.*\.proto$/.test(p) ||
+                  p === 'rust/crates/relay/tests/support/mod.rs' ||
                   /^swift\/tools\/relay-probe\/(check\.sh|Probe\.swift)$/.test(p) ||
                   p === 'swift/apps/chapchoo-ios/Sources/Features/Connections/RelayBinding.swift' ||
                   p === 'scripts/check-standalone-macos.sh' ||

@@ -388,6 +388,7 @@ class CiStructureTests(unittest.TestCase):
         await check('rust/apps/desktop/native/attachment_identity.c', true, false);
         await check('rust/crates/persistence/migrations/sqlite/1/up.sql', true, false);
         await check('rust/apps/chapchoo/src/connector.rs', true, false);
+        await check('rust/crates/relay/tests/support/mod.rs', true, false);
         await check('swift/apps/chapchoo-ios/Sources/Features/Connections/RelayBinding.swift', true, false);
         await check('proto/chapchoo/control.proto', true, false);
         await check('outside.rs', true, false, 'rust/apps/desktop/src/removed.rs');
