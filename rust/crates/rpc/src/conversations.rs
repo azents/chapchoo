@@ -283,6 +283,58 @@ fn stop_receipt(value: ConversationStopReceipt) -> wire::StopReceipt {
 impl Conversations for ConversationServices {
     type ReadMessagePageStream = messages::MessagePageStream;
 
+    async fn call_lease(
+        &self,
+        request: Request<wire::OwnerCallLeaseRequest>,
+    ) -> Result<Response<wire::OwnerCallLeaseResult>, Status> {
+        use chapchoo_service::{CallLeaseAction as Lease, VoiceCallOutcome, VoiceCallScope};
+        use wire::{owner_call_lease_request::Action, owner_call_lease_result::Outcome};
+        self.admit()?;
+        let actor = self.caller(&request)?;
+        let req = request.into_inner();
+        let action = match req
+            .action
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Call action is required"))?
+        {
+            Action::StartAttemptId(id) => Lease::Start(id),
+            Action::RenewCallId(id) => Lease::Renew(id),
+            Action::EndCallId(id) => Lease::End(id),
+        };
+        let outcome = self
+            .conversation
+            .call_lease(
+                actor.admission(),
+                VoiceCallScope {
+                    agent_id: &req.agent_id,
+                    conversation_id: &req.conversation_id,
+                    tab_id: &req.tab_id,
+                },
+                action,
+                now()?,
+            )
+            .await
+            .map_err(status)?;
+        Ok(Response::new(wire::OwnerCallLeaseResult {
+            outcome: Some(match outcome {
+                VoiceCallOutcome::Admitted { call, expires_at } => {
+                    Outcome::Admitted(wire::ActiveCallLease {
+                        call_id: call,
+                        expires_at,
+                    })
+                }
+                VoiceCallOutcome::Current { call, expires_at } => {
+                    Outcome::Current(wire::ActiveCallLease {
+                        call_id: call,
+                        expires_at,
+                    })
+                }
+                VoiceCallOutcome::Busy => Outcome::Busy(()),
+                VoiceCallOutcome::Retired => Outcome::Retired(()),
+            }),
+        }))
+    }
+
     async fn system_prompt(
         &self,
         request: Request<wire::OwnerConversationRequest>,

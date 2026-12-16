@@ -4,6 +4,8 @@ import "google/protobuf/empty.proto";
 // Every owner request rechecks private Agent ownership and current Team admission.
 service Conversations {
   rpc Current(OwnerConversationRequest) returns (OwnerConversation);
+  // Device reservation only; no media, native input or Chat message is submitted.
+  rpc CallLease(OwnerCallLeaseRequest) returns (OwnerCallLeaseResult);
   // Read the persisted input target independently of native activity and Work.
   rpc InputTarget(OwnerConversationRequest) returns (CurrentCaptureState);
   rpc SystemPrompt(OwnerConversationRequest) returns (CurrentSystemPrompt);
@@ -35,6 +37,25 @@ service Conversations {
   rpc StopResult(OwnerStopResultRequest) returns (OptionalStopReceipt);
 }
 message OwnerConversationRequest { string agent_id = 1; }
+message OwnerCallLeaseRequest {
+  string agent_id = 1;
+  string conversation_id = 2;
+  string tab_id = 3;
+  oneof action {
+    string start_attempt_id = 4;
+    string renew_call_id = 5;
+    string end_call_id = 6;
+  }
+}
+message ActiveCallLease { string call_id = 1; int64 expires_at = 2; }
+message OwnerCallLeaseResult {
+  oneof outcome {
+    ActiveCallLease admitted = 1;
+    ActiveCallLease current = 2;
+    google.protobuf.Empty busy = 3;
+    google.protobuf.Empty retired = 4;
+  }
+}
 message CurrentSystemPrompt { ProjectInstructionEvidence prompt = 1; }
 message ModelTarget {
   string conversation_id = 1;

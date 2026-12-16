@@ -1,0 +1,318 @@
+use super::*;
+use chapchoo_domain::LaunchCapture;
+use chapchoo_persistence::{
+    ConversationInputPreparation, VoiceCallAction as Action, VoiceCallOutcome as Outcome,
+    VoiceCallScope,
+};
+
+async fn exercise(
+    store: &Store,
+    f: &Fixture,
+    mut fixture_sql: impl FnMut(&str) -> Result<(), TestError>,
+) -> Result<(), TestError> {
+    let owner = f.owner.digest();
+    let other = f.other.digest();
+    let key = f.connector.digest();
+    let source = f.source(&key);
+    let input = store
+        .accept_conversation_input(
+            &owner,
+            &AcceptConversationInput {
+                agent_id: f.agent.id.clone(),
+                conversation_id: None,
+                request_id: "voice-setup".into(),
+                target: ConversationTarget::NotStarted,
+                text: ConversationText::parse("Prepare existing conversation".into())?,
+            },
+            f.now,
+        )
+        .await?;
+    let id = input.conversation_id.as_str();
+    let route = store
+        .resolve_connector_route(&f.agent.computer.id)
+        .await?
+        .ok_or("Missing fixture route")?;
+    let snap = snapshot("voice-source")?;
+    store
+        .bind_conversation_source(
+            &source,
+            &SourceBinding {
+                conversation_id: id.into(),
+                expected_previous: None,
+                snapshot: snap.clone(),
+                native_session: NativeConversationId::parse("voice-thread".into())?,
+            },
+        )
+        .await?;
+    store
+        .complete_conversation_source(&source, id, &snap, None)
+        .await?;
+    let setup = ConversationInputPreparation {
+        agent_id: &f.agent.id,
+        conversation_id: id,
+        operation_id: &input.id,
+    };
+    let claim = f.claim(store, id, &input.id).await?;
+    store
+        .begin_conversation_input_preparation(&owner, &route, &setup, f.now, &claim)
+        .await?;
+    store
+        .begin_execution_authentication(
+            &source,
+            &setup,
+            None,
+            Some(&LaunchCapture {
+                snapshot: snap,
+                through: None,
+            }),
+        )
+        .await?;
+    let scope = |tab| VoiceCallScope {
+        agent_id: &f.agent.id,
+        conversation_id: id,
+        tab_id: tab,
+    };
+    let policy = DirectoryPolicy::default();
+    let start = || Action::Start {
+        route: &route,
+        attempt: "first",
+    };
+    assert!(
+        store
+            .voice_call((&other).into(), scope("first-tab"), start(), policy)
+            .await
+            .is_err()
+    );
+    let (left, right) = tokio::join!(
+        store.voice_call((&owner).into(), scope("left"), start(), policy),
+        store.voice_call((&owner).into(), scope("right"), start(), policy)
+    );
+    let (call, expires, win, lose) = match (left?, right?) {
+        (Outcome::Admitted { call, expires_at }, Outcome::Busy) => {
+            (call, expires_at, "left", "right")
+        }
+        (Outcome::Busy, Outcome::Admitted { call, expires_at }) => {
+            (call, expires_at, "right", "left")
+        }
+        _ => return Err("Expected exactly one admission".into()),
+    };
+    assert_eq!(
+        store
+            .voice_call((&owner).into(), scope(win), start(), policy)
+            .await?,
+        Outcome::Current {
+            call: call.clone(),
+            expires_at: expires
+        }
+    );
+    assert!(
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(lose),
+                Action::End { call: &call },
+                policy
+            )
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(win),
+                Action::Renew {
+                    call: &call,
+                    route: &route
+                },
+                policy
+            )
+            .await?,
+        Outcome::Current { .. }
+    ));
+    // Simulate the elapsed DB deadline without a sleep or a client clock.
+    fixture_sql(
+        "UPDATE conversation_voice_calls SET admitted_at=1,expires_at=2 WHERE retired_at IS NULL",
+    )?;
+    assert_eq!(
+        store
+            .voice_call((&owner).into(), scope(win), start(), policy)
+            .await?,
+        Outcome::Retired
+    );
+    let next = || Action::Start {
+        route: &route,
+        attempt: "explicit-next",
+    };
+    let Outcome::Admitted { call: second, .. } = store
+        .voice_call((&owner).into(), scope(lose), next(), policy)
+        .await?
+    else {
+        return Err("No successor admission".into());
+    };
+    assert_ne!(second, call);
+    assert_eq!(
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(win),
+                Action::End { call: &call },
+                policy
+            )
+            .await?,
+        Outcome::Retired
+    );
+    assert!(matches!(
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(lose),
+                Action::Renew {
+                    call: &second,
+                    route: &route
+                },
+                policy
+            )
+            .await?,
+        Outcome::Current { .. }
+    ));
+    assert_eq!(
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(lose),
+                Action::End { call: &second },
+                policy
+            )
+            .await?,
+        Outcome::Retired
+    );
+    assert_eq!(
+        store
+            .voice_call((&owner).into(), scope(lose), next(), policy)
+            .await?,
+        Outcome::Retired
+    );
+    let for_attempt = |attempt| Action::Start {
+        attempt,
+        route: &route,
+    };
+    let Outcome::Admitted { call: original, .. } = store
+        .voice_call(
+            (&owner).into(),
+            scope(win),
+            for_attempt("before-replacement"),
+            policy,
+        )
+        .await?
+    else {
+        return Err("Expected a call before launch replacement".into());
+    };
+    // Same thread, Computer and credential, but a new native launch. The
+    // change is synthetic; the renewal uses the production Store transaction.
+    fixture_sql(
+        "UPDATE execution_authentication_applications SET is_current=FALSE WHERE operation_id=(SELECT launch_operation_id FROM conversation_voice_calls WHERE retired_at IS NULL);
+         INSERT INTO execution_authentication_applications(operation_id,execution_id,agent_id,conversation_id,authentication_id,selection_request_id,is_current,admitted_at)
+         SELECT agent_id,execution_id,agent_id,conversation_id,authentication_id,selection_request_id,TRUE,admitted_at+1 FROM execution_authentication_applications WHERE operation_id=(SELECT launch_operation_id FROM conversation_voice_calls WHERE retired_at IS NULL)",
+    )?;
+    let renew = |call| Action::Renew {
+        call,
+        route: &route,
+    };
+    assert_eq!(
+        store
+            .voice_call((&owner).into(), scope(win), renew(&original), policy)
+            .await?,
+        Outcome::Retired
+    );
+    assert_eq!(
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(win),
+                for_attempt("before-replacement"),
+                policy
+            )
+            .await?,
+        Outcome::Retired
+    );
+    let Outcome::Admitted { call: active, .. } = store
+        .voice_call(
+            (&owner).into(),
+            scope(win),
+            for_attempt("before-logout"),
+            policy,
+        )
+        .await?
+    else {
+        return Err("Expected a call on the replacement launch".into());
+    };
+    store.logout_session(&owner, now()?).await?;
+    assert!(matches!(
+        store
+            .voice_call((&owner).into(), scope(win), renew(&active), policy)
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
+    Ok(())
+}
+
+#[test]
+fn sqlite_call_device_fence() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("voice.sqlite");
+    let cipher = cipher()?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
+    let mut cx = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
+    tokio::runtime::Runtime::new()?.block_on(async {
+        let store = Store::connect_sqlite(path, cipher).await?;
+        let f = fixture(&store).await?;
+        exercise(&store, &f, |q| Ok(cx.batch_execute(q)?)).await
+    })
+}
+
+#[test]
+fn postgres_call_device_fence() -> Result<(), TestError> {
+    let _lock = POSTGRES_CONVERSATION_LOCK
+        .lock()
+        .map_err(|_| "Fixture lock poisoned")?;
+    let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")
+        .map_err(|_| "Disposable PostgreSQL is required")?;
+    let mut control = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
+    let schema = format!("voice_fence_{}", std::process::id());
+    control.batch_execute(&format!("CREATE SCHEMA {schema}"))?;
+    let sep = if base.contains('?') { '&' } else { '?' };
+    let url = format!("{base}{sep}options=-csearch_path%3D{schema}");
+    let result = (|| -> Result<(), TestError> {
+        let cipher = cipher()?;
+        prepare_postgres(
+            &url,
+            &cipher,
+            chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+        )?;
+        let mut cx = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
+        tokio::runtime::Runtime::new()?.block_on(async {
+            let store = Store::connect_postgres(url, cipher).await?;
+            let f = fixture(&store).await?;
+            exercise(&store, &f, |q| {
+                std::thread::scope(|s| {
+                    s.spawn(|| -> Result<(), TestError> { Ok(cx.batch_execute(q)?) })
+                        .join()
+                        .map_err(|_| "Fixture SQL worker failed")?
+                })
+            })
+            .await
+        })
+    })();
+    support::combine(
+        result,
+        control
+            .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
+            .map_err(Into::into),
+    )
+    .map(|_| ())
+}
