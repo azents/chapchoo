@@ -30,11 +30,7 @@ import { OutgoingIcon } from "./OutgoingIcon";
 import { RecordDiff } from "./RecordDiff";
 import { ToolRecordDetails } from "./ToolRecordDetails";
 import type { ChatCopy } from "../copy";
-import type {
-  CallCaption,
-  ConversationControls,
-  MessageControls,
-} from "../types";
+import type { ConversationControls, MessageControls } from "../types";
 import type { AttachmentAccess } from "./ChatFiles";
 import type {
   DraftValue,
@@ -703,7 +699,6 @@ function ConversationItems({
 export function ConversationBody({
   controls,
   messages,
-  captions,
   copy,
   writable,
   nativeWritable,
@@ -715,7 +710,6 @@ export function ConversationBody({
 }: {
   controls: ConversationControls;
   messages?: MessageControls;
-  captions?: CallCaption[];
   copy: ChatCopy;
   writable: boolean;
   nativeWritable: boolean;
@@ -754,6 +748,7 @@ export function ConversationBody({
               id={`message-${encodeURIComponent(message.id)}`}
               data-kind={message.role}
               data-message-id={message.id}
+              data-voice-caption={message.voiceCaption ? "" : undefined}
               data-presence-order={message.order}
               data-input-operation={
                 controls.region.inputs?.find(
@@ -772,7 +767,9 @@ export function ConversationBody({
             >
               {message.role === "user" ? (
                 <UserMessageBody copy={copy}>
-                  {message.text ? (
+                  {message.voiceCaption ? (
+                    <Text>{message.text}</Text>
+                  ) : message.text ? (
                     <Markdown text={message.text} preserveLineBreaks />
                   ) : null}
                   {attachmentAccess && message.attachments?.length ? (
@@ -795,7 +792,11 @@ export function ConversationBody({
                     ) : null}
                     <strong>{agentName}</strong>
                   </div>
-                  <Markdown text={message.text} />
+                  {message.voiceCaption ? (
+                    <Text>{message.text}</Text>
+                  ) : (
+                    <Markdown text={message.text} />
+                  )}
                   {attachmentAccess && message.attachments?.length ? (
                     <ChatFiles
                       access={attachmentAccess}
@@ -819,27 +820,6 @@ export function ConversationBody({
             </article>
           ))
         : null}
-      {surface === "transcript" &&
-        captions?.map((caption) => (
-          <article
-            className={classes.record}
-            key={`caption:${caption.segment}`}
-            data-call-caption
-          >
-            {caption.assistant ? (
-              <>
-                <div className={classes.assistantAuthor}>
-                  <strong>{agentName}</strong>
-                </div>
-                <Text>{caption.text}</Text>
-              </>
-            ) : (
-              <UserMessageBody copy={copy}>
-                <Text>{caption.text}</Text>
-              </UserMessageBody>
-            )}
-          </article>
-        ))}
       {surface === "history" &&
       (controls.read === "error" || controls.olderRead === "error") ? (
         <Group

@@ -48,6 +48,7 @@ export function projectMessagePage(
     order: message.order,
     receivedAt: message.receivedAt,
     text: message.text,
+    ...(message.voiceCaption ? { voiceCaption: true } : {}),
     sourceInputId: message.sourceInputId,
     sourceInputRequestId: message.sourceInputRequestId,
     originalAcceptedAt: message.originalAcceptedAt,

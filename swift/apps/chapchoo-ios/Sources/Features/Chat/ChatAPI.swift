@@ -21,6 +21,7 @@ struct ChatMessage: Codable, Hashable, Identifiable, Sendable {
   let body: String
   let attachments: [ChatAttachment]
   let inputRequestID: String?
+  var voiceCaption: Bool? = nil
 }
 
 struct ChatMessagePage: Codable, Sendable {
@@ -99,7 +100,8 @@ struct MessagePageReader: Sendable {
       ChatMessage(
         id: metadata.id, order: metadata.receiptOrder, fromUser: metadata.role == .user,
         body: text, attachments: metadata.attachments.map(ChatAttachment.init),
-        inputRequestID: metadata.hasSourceInputRequestID ? metadata.sourceInputRequestID : nil
+        inputRequestID: metadata.hasSourceInputRequestID ? metadata.sourceInputRequestID : nil,
+        voiceCaption: metadata.voiceCaption ? true : nil
       ))
     body = Data()
   }

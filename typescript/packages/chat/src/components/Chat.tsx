@@ -425,7 +425,6 @@ export function Chat(props: ChatProps): ReactElement {
                 <ConversationBody
                   controls={props.conversation}
                   messages={props.messages}
-                  captions={inCall ? voice?.captions : void 0}
                   copy={c}
                   writable={props.writable}
                   nativeWritable={props.nativeWritable}

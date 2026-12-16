@@ -4,8 +4,8 @@ title: "Private conversation reader and controls"
 
 # Private conversation reader and controls
 
-The General Chat surface renders accepted user messages and intentional Agent
-publications from the independent
+The General Chat surface renders accepted user messages, intentional Agent
+publications and retained voice captions from the independent
 [chat receipt store](conversation-storage.md#independent-chat-receipts).
 Ordinary and final native/model text remains captured full-record history, not
 an automatic Chat message or a fallback when no publication exists. Actual live
@@ -18,6 +18,12 @@ waits for native work to finish. Native-action readiness does not disable server
 input admission. Activity opens a separate System prompt panel for the latest
 selected prompt. Its scoped read starts on opening the panel. It has no history
 selection or pagination.
+
+In a General Web owner call, the ordinary Chat transcript shows both speakers'
+captions after the server has retained the text. The same plain-text entries
+remain after hang-up or reopening, including the last retained part of a
+cut-off answer. They are neither Markdown nor a second live overlay, and do
+not start work or imply a completed utterance.
 
 ## Standalone Chat
 

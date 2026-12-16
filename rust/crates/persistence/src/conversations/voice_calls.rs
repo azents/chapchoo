@@ -15,6 +15,11 @@ pub enum VoiceCallAction<'a> {
         call: &'a str,
         route: &'a ResolvedRoute,
     },
+    Retain {
+        call: &'a str,
+        route: &'a ResolvedRoute,
+        captions: &'a [RetainedCaption<'a>],
+    },
     Start {
         attempt: &'a str,
         route: &'a ResolvedRoute,
@@ -26,6 +31,18 @@ pub enum VoiceCallAction<'a> {
     End {
         call: &'a str,
     },
+}
+
+pub struct RetainedCaption<'a> {
+    pub segment: u32,
+    pub assistant: bool,
+    pub text: &'a str,
+}
+
+impl fmt::Debug for RetainedCaption<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RetainedCaption([REDACTED])")
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -182,13 +199,32 @@ impl Store {
         let conversation = EntityId::from_dto(EntityKind::Conversation, scope.conversation_id)?;
         request_id(scope.tab_id)?;
         let renew = matches!(action, VoiceCallAction::Renew { .. });
-        let inspect = matches!(action, VoiceCallAction::Inspect { .. });
+        let inspect = matches!(
+            action,
+            VoiceCallAction::Inspect { .. } | VoiceCallAction::Retain { .. }
+        );
+        let captions = match action {
+            VoiceCallAction::Retain { captions, .. } => captions,
+            _ => &[],
+        };
+        if captions.len() > 12
+            || captions
+                .iter()
+                .any(|c| c.segment == 0 || c.text.len() > 2048 || c.text.contains('\0'))
+            || captions
+                .windows(2)
+                .any(|pair| pair[0].segment >= pair[1].segment)
+        {
+            return Err(StoreError::InvalidInput);
+        }
         let (route, call, attempt) = match action {
             VoiceCallAction::Start { attempt, route } => {
                 request_id(attempt)?;
                 (Some(route), None, Some(attempt))
             }
-            VoiceCallAction::Inspect { call, route } | VoiceCallAction::Renew { call, route } => (
+            VoiceCallAction::Inspect { call, route }
+            | VoiceCallAction::Retain { call, route, .. }
+            | VoiceCallAction::Renew { call, route } => (
                 Some(route),
                 Some(EntityId::from_dto(EntityKind::VoiceCall, call)?),
                 None,
@@ -199,7 +235,7 @@ impl Store {
                 None,
             ),
         };
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after changes, |connection, dialect| {
             let first = crate::directory::database_now!(connection, dialect);
             let context =
                 authority::product_owned_agent!(self, connection, dialect, actor, agent, first);
@@ -293,6 +329,53 @@ impl Store {
                     return Ok(VoiceCallOutcome::Retired);
                 }
                 if inspect {
+                    let mut changed = false;
+                    for caption in captions.iter().filter(|c| !c.text.trim().is_empty()) {
+                        let role = if caption.assistant { "AGENT" } else { "USER" };
+                        let segment = i64::from(caption.segment);
+                        #[derive(diesel::QueryableByName)]
+                        struct SavedCaption {
+                            #[diesel(sql_type=Text)]
+                            role: String,
+                            #[diesel(sql_type=Text)]
+                            body: String,
+                        }
+                        let previous = diesel::sql_query(dialect.query(
+                            "SELECT role,body FROM conversation_voice_captions WHERE call_id=? AND segment=?",
+                        ))
+                        .bind::<IdentitySql,_>(row.id).bind::<BigInt,_>(segment)
+                        .get_result::<SavedCaption>(connection).await.optional()?;
+                        if let Some(previous) = previous {
+                            if previous.role != role {
+                                return Err(StoreError::Integrity);
+                            }
+                            // Native deltas grow a segment. Ignore identical polls
+                            // and late strict prefixes of already retained text.
+                            if previous.body.starts_with(caption.text) {
+                                continue;
+                            }
+                            diesel::sql_query(dialect.query(
+                                "UPDATE conversation_voice_captions SET body=? WHERE call_id=? AND segment=?",
+                            )).bind::<Text,_>(caption.text)
+                              .bind::<IdentitySql,_>(row.id).bind::<BigInt,_>(segment)
+                              .execute(connection).await?;
+                        } else {
+                            let id = EntityId::generate(now)?;
+                            let order = super::messages::allocate_message_order!(connection,dialect,conversation);
+                            diesel::sql_query(dialect.query(
+                                "INSERT INTO conversation_voice_captions
+                                 (id,conversation_id,call_id,segment,role,body,receipt_order,received_at) VALUES(?,?,?,?,?,?,?,?)",
+                            )).bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(conversation)
+                              .bind::<IdentitySql,_>(row.id).bind::<BigInt,_>(segment)
+                              .bind::<Text,_>(role).bind::<Text,_>(caption.text)
+                              .bind::<BigInt,_>(order).bind::<BigInt,_>(now)
+                              .execute(connection).await?;
+                        }
+                        changed = true;
+                    }
+                    if changed {
+                        changes.push(chapchoo_changes::Change::Conversation(scope.conversation_id.to_owned()));
+                    }
                     return Ok(VoiceCallOutcome::Inspected {
                         execution_id: row.execution_id.to_dto(EntityKind::Execution),
                         expires_at: row.expires_at,

@@ -2,7 +2,9 @@
 use super::*;
 use crate::{PeerDelivery, delivery::new_call_id};
 use chapchoo_protocol::control as peer;
-use chapchoo_service::{AcceptanceTime, ComputersService, SecretDigest, VoiceCallScope};
+use chapchoo_service::{
+    AcceptanceTime, ComputersService, RetainedCaption, SecretDigest, VoiceCallScope,
+};
 use tokio::time::{Duration, Instant, timeout_at};
 
 #[derive(Debug, Clone)]
@@ -83,13 +85,6 @@ impl Signaling {
             .await?;
         result
             .call_captions
-            .filter(|b| {
-                result.admitted == Some(true)
-                    && b.segments.len() <= 12
-                    && b.segments
-                        .iter()
-                        .all(|d| d.segment != 0 && d.text.len() <= 2048)
-            })
             .ok_or_else(|| Status::unavailable("Call captions are unavailable"))
     }
     async fn deliver(
@@ -99,6 +94,10 @@ impl Signaling {
         operation: peer::connector_command::Operation,
     ) -> Result<peer::ConnectorResult, Status> {
         let deadline = Instant::now() + Duration::from_secs(10);
+        let captions = matches!(
+            &operation,
+            peer::connector_command::Operation::CallCaptions(_)
+        );
         timeout_at(deadline, async {
             let agent = self
                 .computers
@@ -169,13 +168,38 @@ impl Signaling {
             if response.outcome != peer::ForwardingOutcome::Completed as i32 {
                 return Err(failed());
             }
-            let result = response
+            let mut result = response
                 .result
                 .filter(|r| {
                     r.identity.as_ref() == Some(&identity) && r.execution_id == execution && r.ready
                 })
                 .ok_or_else(failed)?;
-            if self
+            if captions {
+                let batch = result
+                    .call_captions
+                    .as_mut()
+                    .filter(|batch| {
+                        result.admitted == Some(true)
+                            && batch.segments.len() <= 12
+                            && (!batch.ended || batch.segments.is_empty())
+                    })
+                    .ok_or_else(|| Status::unavailable("Call captions are unavailable"))?;
+                let retained = batch
+                    .segments
+                    .iter()
+                    .map(|segment| RetainedCaption {
+                        segment: segment.segment,
+                        assistant: segment.assistant,
+                        text: &segment.text,
+                    })
+                    .collect::<Vec<_>>();
+                self.computers
+                    .retain_call_captions(actor, scope(), &req.call_id, &route, &retained)
+                    .await
+                    .map_err(status)?;
+                // The only display source is now the committed Chat history.
+                batch.segments.clear();
+            } else if self
                 .computers
                 .check_voice_offer(actor, scope(), &req.call_id, &route)
                 .await

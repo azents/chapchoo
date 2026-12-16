@@ -479,6 +479,60 @@ async function request(id, method, params) {
     case "thread/read":
       reply(id, { thread: thread() });
       break;
+    case "thread/realtime/start": {
+      if (
+        params.threadId !== threadId ||
+        params.version !== "v3" ||
+        params.transport?.type !== "webrtc" ||
+        !params.realtimeSessionId
+      )
+        throw new Error("Unexpected fixture voice scope");
+      const realtimeSessionId = params.realtimeSessionId;
+      reply(id, {});
+      notify("thread/realtime/started", {
+        threadId,
+        realtimeSessionId,
+        version: "v3",
+      });
+      notify("thread/realtime/sdp", { threadId, sdp: "fixture-answer" });
+      for (const [itemId, role, text, complete] of [
+        ["greeting", "user", "Hello from the voice fixture.", true],
+        ["welcome", "assistant", "Hello. I can hear you.", true],
+        ["question", "user", "Can we keep this voice note?", true],
+        ["answer", "assistant", "Yes, the **interrupted** reply", false],
+      ]) {
+        notify("thread/realtime/item/started", {
+          threadId,
+          item: {
+            realtimeSessionId,
+            id: itemId,
+            type: "transcriptSegment",
+            role,
+          },
+        });
+        notify("thread/realtime/item/transcript/delta", {
+          threadId,
+          itemId,
+          delta: text,
+        });
+        if (complete) {
+          notify("thread/realtime/item/completed", {
+            threadId,
+            item: {
+              realtimeSessionId,
+              id: itemId,
+              type: "transcriptSegment",
+              role,
+            },
+          });
+        }
+      }
+      // The assistant item stays open to model a cut-off answer.
+      break;
+    }
+    case "thread/realtime/stop":
+      reply(id, {});
+      break;
     case "thread/loaded/list":
       reply(id, { data: [threadId], nextCursor: null });
       break;

@@ -377,6 +377,7 @@ export interface MessageMetadata {
   /** Read-only acknowledgement correlation. Never a publication resend key. */
   sourceInputRequestId?: string | undefined;
   attachments: MessageAttachment[];
+  voiceCaption: boolean;
 }
 
 export interface MessageAttachment {
@@ -3817,6 +3818,7 @@ function createBaseMessageMetadata(): MessageMetadata {
     originalAcceptedAt: undefined,
     sourceInputRequestId: undefined,
     attachments: [],
+    voiceCaption: false,
   };
 }
 
@@ -3860,6 +3862,9 @@ export const MessageMetadata: MessageFns<MessageMetadata> = {
     }
     for (const v of message.attachments) {
       MessageAttachment.encode(v!, writer.uint32(74).fork()).join();
+    }
+    if (message.voiceCaption !== false) {
+      writer.uint32(80).bool(message.voiceCaption);
     }
     return writer;
   },
@@ -3949,6 +3954,14 @@ export const MessageMetadata: MessageFns<MessageMetadata> = {
             message.attachments.push(MessageAttachment.decode(reader, reader.uint32()));
             continue;
           }
+          case 10: {
+            if (tag !== 80) {
+              break;
+            }
+
+            message.voiceCaption = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3983,6 +3996,7 @@ export const MessageMetadata: MessageFns<MessageMetadata> = {
       : undefined;
     message.sourceInputRequestId = object.sourceInputRequestId ?? undefined;
     message.attachments = object.attachments?.map((e) => MessageAttachment.fromPartial(e)) || [];
+    message.voiceCaption = object.voiceCaption ?? false;
     return message;
   },
 };
