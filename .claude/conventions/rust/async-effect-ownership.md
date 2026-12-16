@@ -5,7 +5,7 @@ title: "Keep started external work and its capacity owned beyond a cancelled wai
 # Async effect ownership
 
 - Inspect cancellation semantics at each awaited effect, including race/timeout losers.
-- An owner that outlives the waiter retains started work, permits and uncertain progress.
+- An owner that outlives the waiter retains started work, permits and effect evidence. The operation still settles to success or failure.
 - Stop new admission and drain or fence unresolved work; do not reconstruct permission from a dropped future.
 
 ## Bad
