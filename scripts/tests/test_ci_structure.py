@@ -199,14 +199,15 @@ class CiStructureTests(unittest.TestCase):
             ".github/workflows/build-desktop.yaml",
             ".github/workflows/check-desktop.yaml",
             ".github/workflows/snapshot.yaml",
+            ".github/actions/isolate-docker-config/action.yaml",
             ".github/actions/verify-native-images/action.yaml",
         ]:
             content = (ROOT / path).read_text()
             for action in re.findall(r"uses: ([^\s]+)", content):
-                if (
-                    action.startswith("./.github/workflows/")
-                    or action == "./.github/actions/verify-native-images"
-                ):
+                if action.startswith("./.github/workflows/") or action in {
+                    "./.github/actions/isolate-docker-config",
+                    "./.github/actions/verify-native-images",
+                }:
                     continue
                 self.assertRegex(action, r"^[^@]+@[0-9a-f]{40}$")
         native = (ROOT / ".github/actions/verify-native-images/action.yaml").read_text()
@@ -214,6 +215,42 @@ class CiStructureTests(unittest.TestCase):
         for line in native.splitlines():
             if "cache-to=" in line or "cache-from=" in line:
                 self.assertIn("${{ inputs.architecture }}", line)
+
+    def test_hosted_registry_config_does_not_inherit_or_modify_runner_auth(
+        self,
+    ) -> None:
+        action = (
+            ROOT / ".github/actions/isolate-docker-config/action.yaml"
+        ).read_text()
+        script = textwrap.dedent(action.split("      run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            default_config = root / "host"
+            default_config.mkdir()
+            host_json = default_config / "config.json"
+            host_json.write_text('{"credsStore":"host-helper"}\n')
+            github_env = root / "github_env"
+            subprocess.run(
+                ["bash", "-c", script],
+                env={
+                    **os.environ,
+                    "DOCKER_CONFIG": str(default_config),
+                    "RUNNER_TEMP": str(root),
+                    "GITHUB_ENV": str(github_env),
+                },
+                check=True,
+            )
+            key, config_dir = github_env.read_text().strip().split("=", 1)
+            config = Path(config_dir)
+            self.assertEqual(key, "DOCKER_CONFIG")
+            self.assertEqual(config.parent, root)
+            self.assertNotEqual(config, default_config)
+            self.assertEqual(config.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(
+                json.loads((config / "config.json").read_text()),
+                {"auths": {"https://index.docker.io/v1/": {}}},
+            )
+            self.assertEqual(host_json.read_text(), '{"credsStore":"host-helper"}\n')
 
     def test_snapshot_reads_the_native_image_cache_scopes_written_by_ci(self) -> None:
         native = (ROOT / ".github/actions/verify-native-images/action.yaml").read_text()

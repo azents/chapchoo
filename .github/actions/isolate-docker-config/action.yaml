@@ -1,0 +1,13 @@
+name: Isolate Docker client configuration
+description: Give this hosted job its own Docker configuration before public pulls or registry login.
+runs:
+  using: composite
+  steps:
+    - name: Use a job-local Docker client configuration
+      shell: bash
+      run: |
+        set -euo pipefail
+        config_dir="$(mktemp -d "$RUNNER_TEMP/chapchoo-docker.XXXXXX")"
+        # Keep an empty Hub entry so Docker does not discover a default credential helper.
+        printf '%s\n' '{"auths":{"https://index.docker.io/v1/":{}}}' > "$config_dir/config.json"
+        printf 'DOCKER_CONFIG=%s\n' "$config_dir" >> "$GITHUB_ENV"
