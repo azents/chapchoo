@@ -75,7 +75,10 @@ the version and build are still checked.
 
 ## Download or use artifacts
 
-The workflow runs for relevant PRs and main pushes and supports manual runs.
+PR validation follows the iOS app, Swift tooling, the five protocols compiled
+by the app, shared design inputs and the iOS workflow. Server-only protocols
+and the macOS relay probe are excluded. Main push filters and manual runs
+remain independent.
 Its release artifact contains:
 
 - `Chapchoo-iOS-Simulator-arm64.app.zip` for an Apple Silicon simulator.

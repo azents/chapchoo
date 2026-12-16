@@ -20,7 +20,7 @@ queue.try_send(request)?; // The accepted request may never enter the queue.
 ```rust
 let admission = owner.admit(request)?;
 acknowledge(admission.receipt());
-// Owner retains accepted work until completion or explicit unresolved outcome.
+// Owner drives accepted work to confirmed success or actionable failure.
 ```
 
 Reference: [Tokio owned shutdown](https://tokio.rs/tokio/topics/shutdown).
