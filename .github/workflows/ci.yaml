@@ -76,6 +76,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/isolate-docker-config
       - name: Isolate the selected Rust toolchain
         # rust-cache enumerates every rustup toolchain, not just the active one.
         run: echo "RUSTUP_HOME=$RUNNER_TEMP/rust-quality-rustup" >> "$GITHUB_ENV"
@@ -327,6 +328,8 @@ jobs:
       - name: Verify released native project instruction replacement and clear
         if: matrix.suite == 'accounts'
         run: python3 typescript/apps/integration/native_project_instructions.py --program-root typescript/apps/integration
+      - if: matrix.suite != 'accounts'
+        uses: ./.github/actions/isolate-docker-config
       - name: Build the model-free conversation fixture from the same package
         if: matrix.suite != 'accounts'
         run: |
