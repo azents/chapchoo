@@ -322,12 +322,9 @@ export function useConnectionPanel(
       } catch (failure) {
         withdrawAuthenticationSession(failure, auth.clearIdentity);
         if (revision === fence.current) {
-          // An uncertain advance is not repeated. Status is the next operation.
-          setDialog({
-            type: "device",
-            progress: { ...current, state: { type: "uncertain" } },
-          });
-          setError(copy.uncertain);
+          // The request failed; it did not establish a transition. Recover
+          // with a status read before advancing the same attempt again.
+          setError(copy.unavailable);
         }
       }
     });
@@ -340,6 +337,7 @@ export function useConnectionPanel(
       !authorized ||
       input.enabled === false ||
       busy ||
+      error !== null ||
       dialog.type !== "device"
     ) {
       return;
@@ -364,7 +362,7 @@ export function useConnectionPanel(
       Math.max(250, deadline - serverNow),
     );
     return () => window.clearTimeout(timer);
-  }, [authorized, input.enabled, busy, dialog, clockOffset]);
+  }, [authorized, input.enabled, busy, dialog, clockOffset, error]);
   async function cancelDevice(): Promise<void> {
     if (dialog.type !== "device") {
       return;
