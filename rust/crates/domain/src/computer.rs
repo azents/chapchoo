@@ -97,7 +97,7 @@ impl LifecycleProgress {
         matches!(
             self.action,
             LifecycleAction::Create | LifecycleAction::Start | LifecycleAction::Restart
-        ) && self.pending()
+        ) && self.phase == LifecyclePhase::Starting
             && self.initial_start_dispatch_ms.is_some_and(|initial| {
                 now_ms
                     .checked_sub(initial)
@@ -371,6 +371,15 @@ mod tests {
         assert!(!progress.start_delayed(309_999));
         assert!(progress.start_delayed(310_000));
         assert!(!progress.start_delayed(9_999));
+        for phase in [
+            LifecyclePhase::Accepted,
+            LifecyclePhase::Retiring,
+            LifecyclePhase::Blocked,
+            LifecyclePhase::Uncertain,
+            LifecyclePhase::Deleting,
+        ] {
+            assert!(!LifecycleProgress { phase, ..progress }.start_delayed(400_000));
+        }
         assert!(
             !LifecycleProgress {
                 phase: LifecyclePhase::Completed,

@@ -244,8 +244,10 @@ preserved. Normal deletion consent states that the Agent, Computer and saved dat
 are deleted, without describing cleanup ordering. Deleting intent remains visible
 until managed cleanup is confirmed. Force removal warns that Computer/data may remain while independent
 cleanup intent persists. The delayed-start notice follows the
-[backend's delay marker](computer-client-rpc.md), without a browser timer or
-reset on refresh. Confirmed normal removal eventually yields owner not-found
+[backend's delay marker](computer-client-rpc.md) only during startup and points
+to the management connection in Computer details. A blocked operation shows its
+recovery guidance instead of a second delay warning. There is no browser timer
+or reset on refresh. Confirmed normal removal eventually yields owner not-found
 and navigation to the list; a failed read alone does not remove an Agent.
 
 ## Bounded observation

@@ -552,7 +552,14 @@ impl Worker {
                         command.operation,
                         Some(wire::provider_command::Operation::Prepare(_))
                     );
-                if let Some(context) = command.computer.as_ref() {
+                // A failed read has no effect-dispatch outcome. Its resource
+                // reports describe what is unknown; it must not move an
+                // unsubmitted retirement into the possibly-submitted phase.
+                if !matches!(
+                    command.operation,
+                    Some(wire::provider_command::Operation::Observe(_))
+                ) && let Some(context) = command.computer.as_ref()
+                {
                     let _ = self
                         .report(
                             context,
@@ -654,6 +661,7 @@ impl Worker {
                 let mut running = false;
                 let mut retired = false;
                 let mut unknown = false;
+                let mut observation_error = None;
                 for resource in value.resources {
                     let resource_context = wire::ComputerContext {
                         execution_id: resource
@@ -662,7 +670,20 @@ impl Worker {
                             .unwrap_or_else(|| context.execution_id.clone()),
                         ..context.clone()
                     };
-                    let observed = self.adapter.observe(&resource_context, &resource).await?;
+                    let observed = match self.adapter.observe(&resource_context, &resource).await {
+                        Ok(observation) => observation,
+                        Err(error) => {
+                            // A failed check gives no identity or presence evidence.
+                            // Do not let an earlier verified PVC still appear current.
+                            observation_error.get_or_insert(error);
+                            Observation {
+                                resource: resource.clone(),
+                                presence: Presence::Unknown,
+                                running: false,
+                                terminal: false,
+                            }
+                        }
+                    };
                     self.execution_terminal |= observed.terminal
                         && resource.execution_id.as_deref() == Some(&context.execution_id);
                     running |= observed.running
@@ -680,11 +701,13 @@ impl Worker {
                 self.report(
                     &context,
                     observations,
-                    if running {
-                        wire::ExecutionFact::Running
-                    } else if retired {
+                    if retired {
+                        // An allocated Pod's positive absence is independent of
+                        // bootstrap/storage readiness, not authority to start.
                         wire::ExecutionFact::Retired
-                    } else if unknown {
+                    } else if running && observation_error.is_none() {
+                        wire::ExecutionFact::Running
+                    } else if unknown && observation_error.is_none() {
                         wire::ExecutionFact::Uncertain
                     } else {
                         wire::ExecutionFact::Unspecified
@@ -692,6 +715,9 @@ impl Worker {
                     false,
                 )
                 .await?;
+                if let Some(error) = observation_error {
+                    return Err(error.into());
+                }
             }
             wire::provider_command::Operation::Prepare(mut value) => {
                 if value.docker.is_some() {

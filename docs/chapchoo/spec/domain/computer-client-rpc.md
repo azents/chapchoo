@@ -91,8 +91,8 @@ environment and power observation time. Current power uses the same source-quali
 storage projection as lifecycle admission. Start/Stop/Restart action availability
 uses domain capability/current lifecycle/management/power checks. Start additionally
 requires verified saved environment from the current Provider connection. Delete
-and force-remove availability are separate. For pending Create, Start and
-Restart, the server compares the existing first-dispatch timestamp to the
+and force-remove availability are separate. For Create, Start and Restart
+in the Starting phase, the server compares the existing first-dispatch timestamp to the
 current installation start-delay threshold. It resolves the threshold once per
 response, including list responses. Refresh, reconnect and observations do not
 reset the timestamp. This marker changes only the display; it is not a

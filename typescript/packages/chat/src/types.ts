@@ -19,7 +19,12 @@ import type { MouseEventHandler, ReactNode, RefObject } from "react";
 
 export type ChatSettingsPage = "supply" | "prompt";
 export type ChatFileError =
-  "unavailable" | "upload" | "fileBytes" | "messageBytes" | "count";
+  | "unavailable"
+  | "upload"
+  | "fileBytes"
+  | "messageBytes"
+  | "count"
+  | "reselect";
 export type ChatSettingsPages = Record<
   ChatSettingsPage,
   { title: string; content: ReactNode }
@@ -41,6 +46,8 @@ export interface MessageControls {
 export interface ChatSubmission {
   agentId: string;
   conversationId?: string;
+  /** Its first upload already resolved the Chat ID before the first header read. */
+  awaitingFirstHeader?: boolean;
   requestId: string;
   text: string;
   fileNames: string[];
@@ -135,6 +142,7 @@ export interface ChatProps {
     selecting: boolean;
     uploadProgress?: { completed: number; total: number };
     error: ChatFileError | null;
+    failedNames?: string[];
     openPicker: () => boolean;
     add: (files: File[]) => void;
     remove: (index: number) => void;

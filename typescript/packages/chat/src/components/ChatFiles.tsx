@@ -198,6 +198,9 @@ export function ComposerFiles({
   const moreButton = useRef<HTMLButtonElement>(null);
   const listClose = useRef<HTMLButtonElement>(null);
   const errors = {
+    reselect: ko
+      ? "이 첨부 목록은 더 이상 보낼 수 없습니다. 파일을 빼고 다시 선택해 주세요. 작성한 메시지는 그대로 남아 있습니다."
+      : "These attachments can no longer be sent. Remove them and select the files again. Your message draft is unchanged.",
     unavailable: ko
       ? files.selected.length
         ? "이 대화에서는 지금 파일을 첨부할 수 없어요. 파일을 빼면 메시지를 보낼 수 있어요."
@@ -205,9 +208,13 @@ export function ComposerFiles({
       : files.selected.length
         ? "File attachments are unavailable in this conversation. Remove the selected files to send your message."
         : "File attachments are unavailable in this conversation.",
-    upload: ko
-      ? "첨부를 올리지 못했습니다. 잠시 후 다시 보내세요."
-      : "Could not upload the attachments. Try sending again.",
+    upload: files.failedNames
+      ? ko
+        ? "첨부를 올리지 못했습니다. 실패한 파일을 빼고 다시 선택해 주세요."
+        : "Could not upload the attachments. Remove the failed files and select them again."
+      : ko
+        ? "첨부를 올리지 못했습니다. 잠시 후 다시 보내세요."
+        : "Could not upload the attachments. Try sending again.",
     fileBytes: ko
       ? "파일당 용량 한도를 초과했습니다. 더 작은 파일로 바꿔 주세요."
       : "An attachment exceeds the per-file limit. Replace it with a smaller file.",
@@ -266,6 +273,9 @@ export function ComposerFiles({
       {files.error ? (
         <Text size="xs" c="red" role="alert">
           {errors[files.error]}
+          {files.failedNames?.length
+            ? ` (${files.failedNames.join(", ")})`
+            : ""}
         </Text>
       ) : null}
       {files.uploadProgress ? (
@@ -273,8 +283,8 @@ export function ComposerFiles({
           <Text size="xs">
             {files.uploadProgress.completed === files.uploadProgress.total
               ? ko
-                ? "업로드 완료 · 메시지 접수 중"
-                : "Uploads complete · Waiting for message acceptance"
+                ? "파일 업로드 완료"
+                : "Uploads complete"
               : ko
                 ? "첨부 파일 올리는 중"
                 : "Uploading attachments"}{" "}

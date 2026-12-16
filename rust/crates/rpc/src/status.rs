@@ -38,6 +38,7 @@ pub(crate) fn status(error: ServiceError) -> Status {
         | DomainReason::AlreadyMember
         | DomainReason::HandleConflict => Code::AlreadyExists,
         DomainReason::InvalidTransition
+        | DomainReason::AttachmentReselectionRequired
         | DomainReason::RegistrationRequired
         | DomainReason::AlreadyProcessed
         | DomainReason::OwnerTransferRequired => Code::FailedPrecondition,
@@ -71,6 +72,7 @@ fn wire_reason(reason: DomainReason) -> WireReason {
         DomainReason::NotFound => WireReason::NotFound,
         DomainReason::Conflict => WireReason::Conflict,
         DomainReason::InvalidTransition => WireReason::InvalidTransition,
+        DomainReason::AttachmentReselectionRequired => WireReason::AttachmentReselectionRequired,
         DomainReason::InvalidProof => WireReason::InvalidProof,
         DomainReason::EmailMismatch => WireReason::EmailMismatch,
         DomainReason::EmailRegistered => WireReason::EmailRegistered,

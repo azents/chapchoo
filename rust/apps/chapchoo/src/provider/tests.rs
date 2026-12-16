@@ -764,8 +764,69 @@ async fn provider_stream_creates_pod_only_after_acknowledged_original_resource_u
     assert_eq!(recovered.computer.initial_start_dispatch_at, uncertain.computer.initial_start_dispatch_at);
     assert_eq!(substrate.lock().map_err(|_| "Substrate")?.values().filter(|object|
         object["kind"] == "Pod" && object["metadata"]["annotations"]["chapchoo.com/computer"].as_str() == Some(&ambiguous.computer.id)).count(), 1);
+    // Once Kubernetes confirms the allocated Pod no longer exists, Stop is
+    // complete independently of whether the original PVC can be used to start.
     app.request_lifecycle(&user.token.digest(), &ambiguous.id, &chapchoo_service::LifecycleRequest {
-        request_id: "delete-ambiguous".into(), expected_request_id: "retry-ambiguous".into(),
+        request_id: "stop-before-storage-repair".into(), expected_request_id: "retry-ambiguous".into(),
+        action: chapchoo_domain::LifecycleAction::Stop,
+    }, AcceptanceTime::System).await?;
+    let pvc_path = {
+        let mut objects = substrate.lock().map_err(|_| "Substrate")?;
+        let find = |kind: &str| objects.iter().find(|(_, o)| o["kind"] == kind
+            && o["metadata"]["annotations"]["chapchoo.com/computer"] == ambiguous.computer.id)
+            .map(|(path, _)| path.clone()).ok_or("Missing original native object");
+        let pod = find("Pod")?;
+        let pvc = find("PersistentVolumeClaim")?;
+        objects.remove(&pod).ok_or("Current Pod")?;
+        objects.get_mut(&pvc).ok_or("Original PVC")?["metadata"]["annotations"]["chapchoo.com/computer"] = json!("unverified");
+        pvc
+    };
+    let before = created.lock().map_err(|_| "Calls")?.len();
+    for _ in 0..2 {
+        connections.reconcile_once(&delivery).await?;
+        let result = app.agent(&user.token.digest(), &ambiguous.id, AcceptanceTime::System).await?;
+        assert_eq!(result.computer.progress.phase, chapchoo_domain::LifecyclePhase::Completed,
+            "An unrelated PVC verification error must not erase a positive Pod 404");
+        assert_eq!(result.computer.power, chapchoo_domain::ObservedPower::Stopped);
+        assert_eq!(result.computer.saved_environment, chapchoo_domain::SavedEnvironment::Unknown);
+    }
+    let start = |request: &str| chapchoo_service::LifecycleRequest {
+        request_id: request.into(), expected_request_id: "stop-before-storage-repair".into(),
+        action: chapchoo_domain::LifecycleAction::Start,
+    };
+    assert!(app.request_lifecycle(&user.token.digest(), &ambiguous.id,
+        &start("before-repair"), AcceptanceTime::System).await.is_err());
+    assert_eq!(created.lock().map_err(|_| "Calls")?.len(), before);
+    substrate.lock().map_err(|_| "Substrate")?.get_mut(&pvc_path)
+        .ok_or("Original PVC must be preserved")?["metadata"]["annotations"]["chapchoo.com/computer"] = json!(ambiguous.computer.id);
+    connections.reconcile_once(&delivery).await?;
+    app.request_lifecycle(&user.token.digest(), &ambiguous.id, &start("after-repair"), AcceptanceTime::System).await?;
+    connections.reconcile_once(&delivery).await?;
+    let restarted = app.agent(&user.token.digest(), &ambiguous.id, AcceptanceTime::System).await?;
+    assert_eq!(restarted.computer.power, chapchoo_domain::ObservedPower::Running);
+    app.request_lifecycle(&user.token.digest(), &ambiguous.id, &chapchoo_service::LifecycleRequest {
+        request_id: "stop-during-ownership-repair".into(), expected_request_id: "after-repair".into(),
+        action: chapchoo_domain::LifecycleAction::Stop,
+    }, AcceptanceTime::System).await?;
+    let pod_path = {
+        let mut objects = substrate.lock().map_err(|_| "Substrate")?;
+        let (path, pod) = objects.iter_mut().find(|(_, o)| o["kind"] == "Pod"
+            && o["metadata"]["annotations"]["chapchoo.com/computer"] == ambiguous.computer.id)
+            .ok_or("Original live Pod")?;
+        pod["metadata"]["annotations"]["chapchoo.com/computer"] = json!("unverified");
+        path.clone()
+    };
+    connections.reconcile_once(&delivery).await?;
+    substrate.lock().map_err(|_| "Substrate")?.get_mut(&pod_path)
+        .ok_or("Unverified Pod must not be deleted")?["metadata"]["annotations"]["chapchoo.com/computer"] = json!(ambiguous.computer.id);
+    connections.reconcile_once(&delivery).await?;
+    let stopped = app.agent(&user.token.digest(), &ambiguous.id, AcceptanceTime::System).await?;
+    assert_eq!(stopped.computer.current_request_id, "stop-during-ownership-repair");
+    assert_eq!(stopped.computer.progress.phase, chapchoo_domain::LifecyclePhase::Completed,
+        "A read-only failure must not consume an undispatched retirement");
+    assert_eq!(stopped.computer.power, chapchoo_domain::ObservedPower::Stopped);
+    app.request_lifecycle(&user.token.digest(), &ambiguous.id, &chapchoo_service::LifecycleRequest {
+        request_id: "delete-ambiguous".into(), expected_request_id: "stop-during-ownership-repair".into(),
         action: chapchoo_domain::LifecycleAction::Delete,
     }, AcceptanceTime::System).await?;
     connections.reconcile_once(&delivery).await?;

@@ -55,7 +55,8 @@ openssl x509 -req -days 1 -in "$scratch/server.csr" -CA "$scratch/ca.pem" \
     -CAkey "$scratch/ca.key" -CAcreateserial -extfile "$scratch/server.ext" \
     -out "$scratch/tls/rustfs_cert.pem" >/dev/null 2>&1
 rm -- "$scratch/ca.key"
-chmod 0444 "$scratch/tls/rustfs_key.pem"
+# The non-root server needs both files even under a restrictive caller umask.
+chmod 0444 "$scratch/tls/rustfs_key.pem" "$scratch/tls/rustfs_cert.pem"
 cat /etc/ssl/certs/ca-certificates.crt "$scratch/ca.pem" >"$scratch/ca-bundle.pem"
 
 export RUSTFS_ACCESS_KEY="fixture$(openssl rand -hex 8)" RUSTFS_SECRET_KEY="$(openssl rand -hex 24)"

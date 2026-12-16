@@ -433,14 +433,14 @@ impl ComputersService {
     ) -> Result<crate::OwnedChatOriginal, ServiceError> {
         Ok(self.store.chat_original(actor, scope).await?)
     }
-    pub async fn hosted_chat_attachment_target(
+    pub async fn chat_upload_owner_available(
         &self,
         actor: &SecretDigest,
         agent_id: &str,
     ) -> Result<bool, ServiceError> {
         Ok(self
             .store
-            .hosted_chat_attachment_target(actor, agent_id)
+            .chat_upload_owner_available(actor, agent_id)
             .await?)
     }
 

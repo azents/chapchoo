@@ -213,6 +213,7 @@ export const attachmentContainerInput: ChatInput = {
 };
 export const firstAttachmentContainerInput: ChatInput = {
   ...attachmentContainerInput,
+  initial: deferredContainerInput("stopped").initial,
   initialConversation: {
     ...attachmentContainerInput.initialConversation,
     header: {

@@ -216,14 +216,21 @@ pub(super) async fn exercise(
         );
         let mut missing = uploads.to_vec();
         missing[0] = unknown_upload;
-        denied(
-            &mut client,
-            context.user_key,
-            full.clone(),
-            &missing,
-            Code::NotFound,
-        )
-        .await?;
+        let missing = submit(&mut client, context.user_key, full.clone(), &missing)
+            .await
+            .err()
+            .ok_or("Unavailable draft unexpectedly accepted")?;
+        let status = missing
+            .downcast_ref::<tonic::Status>()
+            .ok_or("Expected RPC rejection")?;
+        assert_eq!(status.code(), Code::FailedPrecondition);
+        assert_eq!(
+            status
+                .metadata()
+                .get("chapchoo-domain-reason")
+                .and_then(|reason| reason.to_str().ok()),
+            Some("DOMAIN_REASON_ATTACHMENT_RESELECTION_REQUIRED")
+        );
         let policy = context
             .store
             .admin_attachment_limits(context.owner, now)

@@ -243,7 +243,8 @@ export function Agents(props: AgentsProps): ReactElement {
             {props.systemPromptControl}
             {props.authenticationControl}
             {props.integrationControl}
-            {data.agent.computer.startDelayed ? (
+            {data.agent.computer.phase === "starting" &&
+            data.agent.computer.startDelayed ? (
               <Alert color="yellow" role="status">
                 {c.delayed}
               </Alert>

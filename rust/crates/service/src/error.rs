@@ -27,6 +27,7 @@ pub enum DomainReason {
     CapacityExhausted,
     AuthenticationCapacityExhausted,
     AttachmentLimit(AttachmentLimitExceeded),
+    AttachmentReselectionRequired,
     Internal,
 }
 
@@ -161,6 +162,7 @@ impl fmt::Display for ServiceError {
                 DomainReason::AttachmentLimit(AttachmentLimitExceeded::Count) => {
                     "Attachment count exceeds the message limit"
                 }
+                DomainReason::AttachmentReselectionRequired => "Select the attachments again",
             }
         };
         formatter.write_str(message)
@@ -184,6 +186,9 @@ impl From<StoreError> for ServiceError {
             StoreError::InvalidTransition => DomainReason::InvalidTransition,
             StoreError::InvalidInput => DomainReason::InvalidInput,
             StoreError::AttachmentLimit(limit) => DomainReason::AttachmentLimit(limit),
+            StoreError::AttachmentReselectionRequired => {
+                DomainReason::AttachmentReselectionRequired
+            }
             StoreError::InvalidProof => DomainReason::InvalidProof,
             StoreError::RegistrationRequired => DomainReason::RegistrationRequired,
             StoreError::EmailMismatch => DomainReason::EmailMismatch,

@@ -447,14 +447,14 @@ async fn exercise(
         store
             .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
             .await,
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::AttachmentReselectionRequired)
     ));
     assert_eq!(store.expire_completed_chat_uploads(10).await?, 1);
     assert!(matches!(
         store
             .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
             .await,
-        Err(StoreError::NotFound)
+        Err(StoreError::AttachmentReselectionRequired)
     ));
     assert!(
         store
@@ -1853,12 +1853,17 @@ async fn exercise(
             .hosted_chat_attachment_target(&actor, scope.agent_id)
             .await?
     );
-    assert!(matches!(
+    assert!(
+        store
+            .chat_upload_owner_available(&actor, scope.agent_id)
+            .await?
+    );
+    assert_eq!(
         store
             .ensure_chat_upload_conversation(&actor, scope.agent_id)
-            .await,
-        Err(StoreError::InvalidTransition)
-    ));
+            .await?,
+        scope.conversation_id
+    );
     assert!(matches!(
         store
             .admit_qualified_conversation_input(&actor, &stopped_send, &uploads, f.now, Some(true))
@@ -1872,6 +1877,76 @@ async fn exercise(
             .len(),
         before
     );
+    // An offline queue entry needs the exact retained allocation, but not a
+    // running process. Exercise a non-completed restart with no live pair.
+    fixture_sql(
+        "UPDATE computers SET desired_state='RUNNING',current_phase='BLOCKED',current_action='RESTART',observed_power='UNKNOWN',saved_environment='VERIFIED' WHERE current_request_id='attachment-stop';
+         UPDATE computer_resources SET presence='PRESENT',resource_uid='original-pvc',absence_confirmed_at=NULL WHERE resource_kind='PVC' AND computer_id IN (SELECT id FROM computers WHERE current_request_id='attachment-stop');
+         INSERT INTO chat_kubernetes_pinned_mounts(computer_id,provider_id,pvc_uid,bound_volume,storage_class,ext4_root)
+         SELECT id,provider_id,'original-pvc','bound-volume','local-path',substr(current_payload_hash,1,20) FROM computers WHERE current_request_id='attachment-stop';",
+    ).await?;
+    assert!(
+        store
+            .hosted_chat_attachment_target(&actor, scope.agent_id)
+            .await?,
+        "disconnection or blocked power progress alone cannot disqualify a verified original"
+    );
+    let staged = store
+        .reserve_pending_chat_upload(&actor, &scope, "offline-original.bin")
+        .await?;
+    let staged = store
+        .finalize_pending_chat_upload(&actor, &scope, &staged, &verified)
+        .await?;
+    let offline_ids = [staged.upload_id];
+    let offline = AcceptConversationInput {
+        request_id: "offline-pinned-kubernetes".into(),
+        ..stopped_send.clone()
+    };
+    let accepted = store
+        .admit_live_hosted_conversation_input(&actor, &offline, &offline_ids, f.now, &overrides)
+        .await?;
+    assert!(matches!(accepted, ConversationInputAdmission::Accepted(_)));
+    let replay = store
+        .admit_live_hosted_conversation_input(&actor, &offline, &offline_ids, f.now, &overrides)
+        .await?;
+    assert!(matches!(replay, ConversationInputAdmission::Existing(_)));
+    assert_eq!(accepted.into_receipt().id, replay.into_receipt().id);
+    let before = before + 1;
+    assert_eq!(
+        store
+            .conversation_inputs(&actor, &stopped_scope, None, 25, f.now)
+            .await?
+            .len(),
+        before
+    );
+    fixture_sql(
+        "UPDATE chat_kubernetes_pinned_mounts SET quarantined=TRUE WHERE pvc_uid='original-pvc'",
+    )
+    .await?;
+    assert!(
+        !store
+            .hosted_chat_attachment_target(&actor, scope.agent_id)
+            .await?
+    );
+    assert!(matches!(
+        store
+            .admit_live_hosted_conversation_input(
+                &actor,
+                &stopped_send,
+                &uploads,
+                f.now,
+                &overrides
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    fixture_sql("UPDATE chat_kubernetes_pinned_mounts SET quarantined=FALSE,pvc_uid='different-pvc' WHERE pvc_uid='original-pvc'").await?;
+    assert!(
+        !store
+            .hosted_chat_attachment_target(&actor, scope.agent_id)
+            .await?
+    );
+    fixture_sql("DELETE FROM chat_kubernetes_pinned_mounts WHERE pvc_uid='different-pvc'; UPDATE computers SET desired_state='STOPPED',current_action='STOP',current_phase='COMPLETED' WHERE current_request_id='attachment-stop';").await?;
     fixture_sql(STOPPED_DOCKER_FIXTURE).await?;
     assert!(
         store

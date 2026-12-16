@@ -87,7 +87,7 @@ impl ChatAttachmentUploadServices {
     ) -> Result<bool, Status> {
         if let Some(service) = &self.hosted
             && !service
-                .hosted_chat_attachment_target(actor, agent_id)
+                .chat_upload_owner_available(actor, agent_id)
                 .await
                 .map_err(status)?
         {
@@ -206,7 +206,7 @@ impl ChatAttachmentUpload for ChatAttachmentUploadServices {
                 .await?
             {
                 return Err(Status::failed_precondition(
-                    "New attachments are unavailable for this Computer",
+                    "Private attachment storage is unavailable for this Chat",
                 ));
             }
             let conversation_id = if header.conversation_id.is_empty() {

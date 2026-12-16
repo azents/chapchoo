@@ -86,7 +86,7 @@ const english = {
   forceWarning:
     "Remove this Agent now? Its Computer and data may remain. The background cleanup request is retained, but completion is not confirmed.",
   delayed:
-    "Starting is taking longer than expected. This does not mean the Computer has failed.",
+    "The Computer is taking longer than expected to start. Check the management connection in Computer details.",
   stale: "Could not load Computer information. Refresh to try again.",
   unavailable:
     "The request could not be completed. Review the current state before trying again.",
@@ -203,7 +203,7 @@ const korean: ComputerCopy = {
   forceWarning:
     "지금 에이전트를 강제로 제거할까요? 컴퓨터와 데이터가 남을 수 있습니다. 백그라운드 정리 요청은 유지되지만, 정리가 끝났는지는 확인되지 않았습니다.",
   delayed:
-    "시작에 시간이 걸리고 있습니다. 이것만으로 컴퓨터 실행에 실패했다고 단정할 수는 없습니다.",
+    "컴퓨터 시작이 지연되고 있습니다. 컴퓨터 상세 정보에서 관리 연결을 확인해 주세요.",
   stale: "컴퓨터 정보를 불러오지 못했습니다. 새로고침해 다시 시도해 주세요.",
   unavailable:
     "요청을 완료하지 못했습니다. 현재 상태를 확인한 뒤 다시 시도해 주세요.",
@@ -319,7 +319,7 @@ const japanese: ComputerCopy = {
   forceWarning:
     "今すぐエージェントを強制削除しますか？コンピューターやデータが残る場合があります。バックグラウンドでのクリーンアップ要求は維持されますが、完了は確認できていません。",
   delayed:
-    "起動に時間がかかっています。これだけではコンピューターの起動に失敗したとは判断できません。",
+    "コンピューターの起動に時間がかかっています。コンピューターの詳細で管理接続を確認してください。",
   stale:
     "コンピューター情報を取得できませんでした。再読み込みしてもう一度お試しください。",
   unavailable:
@@ -437,7 +437,7 @@ const french: ComputerCopy = {
   forceWarning:
     "Retirer cet Agent maintenant ? Son ordinateur et ses données peuvent subsister. La demande de nettoyage en arrière-plan est maintenue, mais son achèvement n’est pas confirmé.",
   delayed:
-    "Le démarrage prend plus de temps que prévu. Cela ne suffit pas à conclure que l’ordinateur n’a pas pu démarrer.",
+    "Le démarrage prend plus de temps que prévu. Vérifiez la connexion de gestion dans les détails de l’ordinateur.",
   stale:
     "Impossible de charger les informations de l’ordinateur. Actualisez pour réessayer.",
   unavailable:

@@ -614,6 +614,7 @@ export const RetryPreparation: Story = {
           ...agent.computer,
           phase: "blocked",
           power: "unknown",
+          startDelayed: true,
           preparationRetryAvailable: true,
           actions: agent.computer.actions.map((action) =>
             action.action === "delete"

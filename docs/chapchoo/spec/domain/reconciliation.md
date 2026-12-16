@@ -40,6 +40,13 @@ terminal-event history. Allocated Kubernetes blocked work is still observed so
 disappearance can converge; a safely rejected unallocated preparation on either
 substrate retains its explicit retry path.
 Failed lookup, foreign present UIDs and missing original storage are distinct.
+Kubernetes reports the results of resource checks independently: a failed
+check leaves that resource unknown rather than discarding a successful 404 for
+the original allocated Pod. A Stop can therefore complete without proof that
+the saved environment is ready for Start. Failure of the read-only observation
+command is not failure or uncertain dispatch of a native effect. If validation
+is restored, a retirement that was never submitted can proceed under the same
+current request. This does not authorize replay of an already submitted delete.
 Exact committed absence remains independently storage-validated at command dequeue.
 
 Delete sorts the complete reserved inventory Pod, bootstrap Secret, then PVC,
