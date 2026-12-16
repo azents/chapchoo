@@ -264,7 +264,7 @@ macro_rules! validate_input_uploads {
                 .get_result::<super::attachments::EligibleUpload>($connection)
                 .await
                 .optional()?
-                .ok_or(StoreError::NotFound)?;
+                .ok_or(StoreError::AttachmentReselectionRequired)?;
             oldest = oldest.min(eligible.completed_at);
             sizes.push(u64::try_from(eligible.size_bytes).map_err(|_| StoreError::Integrity)?);
             names.push(eligible.display_name);
@@ -272,7 +272,7 @@ macro_rules! validate_input_uploads {
         let now = crate::directory::database_now!($connection, $dialect);
         let _ = crate::models::admit_owner!($store, $connection, $dialect, $actor, now);
         if !super::attachments::unbound_upload_is_live(oldest, now) {
-            return Err(StoreError::InvalidTransition);
+            return Err(StoreError::AttachmentReselectionRequired);
         }
         limits.check_new_message(&sizes)?;
         chapchoo_domain::check_attachment_input_budget($body, names.iter().map(String::as_str))

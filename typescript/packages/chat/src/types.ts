@@ -19,7 +19,12 @@ import type { MouseEventHandler, ReactNode, RefObject } from "react";
 
 export type ChatSettingsPage = "supply" | "prompt";
 export type ChatFileError =
-  "unavailable" | "upload" | "fileBytes" | "messageBytes" | "count";
+  | "unavailable"
+  | "upload"
+  | "fileBytes"
+  | "messageBytes"
+  | "count"
+  | "reselect";
 export type ChatSettingsPages = Record<
   ChatSettingsPage,
   { title: string; content: ReactNode }

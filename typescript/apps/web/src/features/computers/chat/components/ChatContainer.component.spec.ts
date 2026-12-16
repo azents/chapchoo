@@ -368,6 +368,91 @@ test("a lost first upload receipt keeps the file after the first Chat header arr
   expect(sends).toBe(0);
 });
 
+test("an unusable upload receipt requires explicit reselection without losing text", async ({
+  page,
+}) => {
+  let uploads = 0;
+  const submitted: unknown[] = [];
+  await page.route("**/api/chat-attachments/upload?**", async (route) => {
+    uploads++;
+    await route.fulfill({
+      status: 201,
+      json: { uploadId: `upload-${uploads}`, conversationId: "conversation" },
+    });
+  });
+  await page.route("**/api/trpc/**", async (route) => {
+    const method = new URL(route.request().url()).pathname.split("/").at(-1);
+    if (method === "conversations.send") {
+      submitted.push(route.request().postDataJSON());
+      if (submitted.length === 1) {
+        await route.fulfill({
+          status: 412,
+          json: {
+            error: superjson.serialize({
+              code: -32012,
+              message: "Select the attachments again",
+              data: {
+                code: "PRECONDITION_FAILED",
+                reason: "DOMAIN_REASON_ATTACHMENT_RESELECTION_REQUIRED",
+              },
+            }),
+          },
+        });
+      } else {
+        await route.fulfill({
+          json: { result: { data: superjson.serialize(void 0) } },
+        });
+      }
+      return;
+    }
+    if (attachmentContainerInput.initial.type !== "detail") {
+      throw new Error("Missing Agent detail");
+    }
+    const reads: Record<string, unknown> = {
+      "auth.identity": containerUser,
+      "computers.get": attachmentContainerInput.initial.agent,
+      "conversations.region": attachmentContainerInput.initialConversation,
+      "conversations.activity": attachmentContainerInput.initialConversation,
+      "conversations.messages": attachmentContainerInput.initialMessages,
+      "conversations.model": {},
+    };
+    if (!method || !(method in reads)) {
+      throw new Error(`Unexpected request: ${method}`);
+    }
+    await route.fulfill({
+      json: { result: { data: superjson.serialize(reads[method]) } },
+    });
+  });
+  await page.goto(
+    "/iframe.html?id=chat-container-transport--attachments&viewMode=story",
+  );
+  const editor = page.getByRole("textbox", { name: "Message", exact: true });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const input = page.locator('input[type="file"]');
+  const file = {
+    name: "draft.bin",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from("draft"),
+  };
+  await editor.fill("Keep my draft");
+  await input.setInputFiles(file);
+  await send.click();
+  await expect(page.getByRole("alert")).toContainText("select the files again");
+  await expect(editor).toHaveText("Keep my draft");
+  await expect(send).toBeDisabled();
+  expect(uploads).toBe(1);
+  expect(submitted).toMatchObject([{ json: { uploadIds: ["upload-1"] } }]);
+  await page.getByRole("button", { name: "Remove draft.bin" }).click();
+  await input.setInputFiles(file);
+  await send.click();
+  await expect
+    .poll(() => submitted)
+    .toMatchObject([
+      { json: { uploadIds: ["upload-1"] } },
+      { json: { uploadIds: ["upload-2"] } },
+    ]);
+});
+
 for (const mode of ["unavailable", "omitted", "lost"] as const) {
   test(`Chat keeps the attachment action and text Send when upload availability is ${mode}`, async ({
     page,

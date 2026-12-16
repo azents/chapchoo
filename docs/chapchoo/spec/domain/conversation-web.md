@@ -623,6 +623,10 @@ uploading again. It does not treat an old availability hint as Send admission.
 The server still checks authority, storage policy and the delivery target.
 Removing a file drops it from the draft, not from an accepted message. Unbound
 bytes remain subject to the [storage expiry policy](conversation-storage.md).
+If Send definitively rejects the pending attachment set as unusable, the
+composer keeps the text and files and asks for explicit reselection. It does
+not automatically upload again or retry with the old IDs. This result does
+not reveal whether a particular file expired or belonged to another scope.
 Desktop uses the same scoped receipts but uploads its local selection on Send.
 An ambiguous attached Send is checked by its original request and conversation
 IDs, not by uploading or sending again. A matching acceptance clears only the

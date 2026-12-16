@@ -447,14 +447,14 @@ async fn exercise(
         store
             .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
             .await,
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::AttachmentReselectionRequired)
     ));
     assert_eq!(store.expire_completed_chat_uploads(10).await?, 1);
     assert!(matches!(
         store
             .admit_conversation_input_with_uploads(&actor, &send, &uploads, f.now)
             .await,
-        Err(StoreError::NotFound)
+        Err(StoreError::AttachmentReselectionRequired)
     ));
     assert!(
         store

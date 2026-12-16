@@ -50,6 +50,7 @@ function recognizedReason(value: string): WireReason | null {
     case "DOMAIN_REASON_ATTACHMENT_FILE_BYTES":
     case "DOMAIN_REASON_ATTACHMENT_MESSAGE_BYTES":
     case "DOMAIN_REASON_ATTACHMENT_COUNT":
+    case "DOMAIN_REASON_ATTACHMENT_RESELECTION_REQUIRED":
     case "DOMAIN_REASON_INTERNAL":
       return value;
     default:

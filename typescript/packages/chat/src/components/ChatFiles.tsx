@@ -198,6 +198,9 @@ export function ComposerFiles({
   const moreButton = useRef<HTMLButtonElement>(null);
   const listClose = useRef<HTMLButtonElement>(null);
   const errors = {
+    reselect: ko
+      ? "이 첨부 목록은 더 이상 보낼 수 없습니다. 파일을 빼고 다시 선택해 주세요. 작성한 메시지는 그대로 남아 있습니다."
+      : "These attachments can no longer be sent. Remove them and select the files again. Your message draft is unchanged.",
     unavailable: ko
       ? files.selected.length
         ? "이 대화에서는 지금 파일을 첨부할 수 없어요. 파일을 빼면 메시지를 보낼 수 있어요."

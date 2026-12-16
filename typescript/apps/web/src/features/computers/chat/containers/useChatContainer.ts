@@ -533,6 +533,19 @@ export function useChatContainer(props: ChatInput): ChatProps {
         reject(requestId);
       }
       const reason = requestReason(error);
+      if (
+        outcome === "rejected" &&
+        uploadIds.length &&
+        reason === "DOMAIN_REASON_ATTACHMENT_RESELECTION_REQUIRED"
+      ) {
+        setFileError({ key: fileDraft.key, error: "reselect" });
+        setFileDraft((current) =>
+          current.files === files
+            ? { ...current, uploadIds: current.uploadIds.map(() => null) }
+            : current,
+        );
+        return;
+      }
       const limit =
         reason === "DOMAIN_REASON_ATTACHMENT_FILE_BYTES"
           ? "fileBytes"
