@@ -27,6 +27,83 @@ impl std::fmt::Debug for SpeechUpdate {
     }
 }
 
+/// A bounded snapshot of provisional text, independent of the reader's pace.
+#[derive(Default)]
+pub struct CaptionWindow {
+    segments: Vec<CaptionSegment>,
+    last: [Option<(String, u32)>; 2],
+    next: u32,
+}
+
+pub struct CaptionSegment {
+    pub segment: u32,
+    pub speaker: CaptionSpeaker,
+    pub text: String,
+}
+
+impl std::fmt::Debug for CaptionWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptionWindow").finish_non_exhaustive()
+    }
+}
+impl std::fmt::Debug for CaptionSegment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptionSegment").finish_non_exhaustive()
+    }
+}
+
+impl CaptionWindow {
+    pub fn segments(&self) -> &[CaptionSegment] {
+        &self.segments
+    }
+
+    pub fn append(&mut self, delta: SpeechUpdate) {
+        if !key(&delta.item) {
+            return;
+        }
+        if delta.text.len() > 8192 {
+            self.segments.clear();
+            // Retire the affected segment until a different item arrives.
+            self.last[usize::from(delta.speaker == CaptionSpeaker::Assistant)] =
+                Some((delta.item, 0));
+            return;
+        }
+        let slot = &mut self.last[usize::from(delta.speaker == CaptionSpeaker::Assistant)];
+        if let Some((item, number)) = slot
+            && *item == delta.item
+        {
+            if let Some(segment) = self.segments.iter_mut().find(|s| s.segment == *number) {
+                Self::push(&mut segment.text, &delta.text);
+            }
+            return;
+        }
+        let Some(number) = self.next.checked_add(1) else {
+            return;
+        };
+        self.next = number;
+        *slot = Some((delta.item, number));
+        if self.segments.len() == 12 {
+            self.segments.remove(0);
+        }
+        let mut text = String::new();
+        Self::push(&mut text, &delta.text);
+        self.segments.push(CaptionSegment {
+            segment: number,
+            speaker: delta.speaker,
+            text,
+        });
+    }
+
+    fn push(text: &mut String, delta: &str) {
+        text.push_str(delta);
+        let mut start = text.len().saturating_sub(2048);
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        text.drain(..start);
+    }
+}
+
 pub(crate) struct CodexCaptionLane {
     thread: NativeConversationId,
     session: String,
@@ -184,6 +261,41 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn window_retains_new_segments_after_bursts_and_never_joins_across_a_gap() {
+        let mut window = CaptionWindow::default();
+        let delta = |item: &str, text: &str| SpeechUpdate {
+            item: item.into(),
+            text: text.into(),
+            speaker: CaptionSpeaker::User,
+        };
+        for _ in 0..40 {
+            window.append(delta("first", "x"));
+        }
+        assert_eq!(window.segments()[0].text, "x".repeat(40));
+        for _ in 0..40 {
+            window.append(delta("second", "y"));
+        }
+        assert_eq!(window.segments()[1].text, "y".repeat(40));
+        window.append(delta("capped", &"a".repeat(2047)));
+        window.append(delta("capped", "🦀"));
+        window.append(delta("capped", "z"));
+        assert_eq!(
+            window.segments()[2].text,
+            format!("{}🦀z", "a".repeat(2043))
+        );
+        let number = window.segments()[2].segment;
+        window.append(delta("capped", &"🦀".repeat(515)));
+        assert_eq!(window.segments()[2].segment, number);
+        assert_eq!(window.segments()[2].text, "🦀".repeat(512));
+        window.append(delta("capped", &"b".repeat(8193)));
+        window.append(delta("capped", "stale suffix"));
+        assert!(window.segments().is_empty());
+        window.append(delta("third", "new speech"));
+        assert_eq!(window.segments()[0].text, "new speech");
+        assert!(!format!("{window:?}").contains("new speech"));
+    }
+
     /// Normalized stock 0.171.0 V3 trace: when the first final is delayed,
     /// deltas from successive user utterances arrive under one segment ID.
     #[test]

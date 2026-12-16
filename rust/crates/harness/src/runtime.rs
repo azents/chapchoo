@@ -57,6 +57,7 @@ pub use inputs::{NativeInputObservation, NativeInputOperation, NativeTextTarget}
 mod setup;
 mod steering;
 mod stops;
+mod voice;
 use observations::Observations;
 pub use observations::{NativeForeground, NativeNormalEnding, NativeObservation, NativeWorkTarget};
 use session::Session;
@@ -214,11 +215,12 @@ impl Pending {
 }
 type Requests = Arc<Mutex<BTreeMap<String, (chapchoo_domain::SourcePosition, Pending)>>>;
 enum Command {
+    Voice(voice::Operation),
     WatchCaptions {
         target: NativeTextTarget,
         owner: NativeAuthenticationBinding,
         session: String,
-        result: oneshot::Sender<Result<mpsc::Receiver<crate::SpeechUpdate>, Error>>,
+        result: oneshot::Sender<Result<tokio::sync::watch::Receiver<crate::CaptionWindow>, Error>>,
     },
     Preparation(oneshot::Sender<Option<crate::NativePreparationObservation>>),
     AuthenticationBinding(oneshot::Sender<Result<Option<NativeAuthenticationBinding>, Error>>),
@@ -577,6 +579,7 @@ impl NativeOwner {
                     Command::Stop(target, result) => {
                         let _ = result.send(state.stop(&target));
                     }
+                    Command::Voice(operation) => operation.apply(&state),
                     Command::WatchCaptions {
                         target,
                         owner,
@@ -736,7 +739,7 @@ impl NativeHandle {
         target: NativeTextTarget,
         owner: NativeAuthenticationBinding,
         session: String,
-    ) -> Result<mpsc::Receiver<crate::SpeechUpdate>, Error> {
+    ) -> Result<tokio::sync::watch::Receiver<crate::CaptionWindow>, Error> {
         let (result, rx) = oneshot::channel();
         self.sender
             .try_send(Command::WatchCaptions {

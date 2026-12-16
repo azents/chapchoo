@@ -23,7 +23,7 @@ struct Ingress {
 
 struct CaptionFeed {
     lane: crate::codex_captions::CodexCaptionLane,
-    sender: tokio::sync::mpsc::Sender<crate::SpeechUpdate>,
+    sender: tokio::sync::watch::Sender<crate::CaptionWindow>,
 }
 
 struct LiveRequest {
@@ -56,7 +56,8 @@ struct Root {
 }
 
 pub(in crate::runtime) struct Connection {
-    client: wire::Client,
+    client: Arc<wire::Client>,
+    signaling: std::sync::Weak<SyncMutex<super::voice_signal::Gate>>,
     captions: std::sync::Weak<SyncMutex<Option<CaptionFeed>>>,
     ingress: Arc<Ingress>,
     permissions: PermissionAuthority,
@@ -94,12 +95,15 @@ impl Connection {
         let receive = ingress.clone();
         let captions = Arc::new(SyncMutex::new(None));
         let observer = Arc::downgrade(&captions);
+        let signaling = Arc::new(SyncMutex::new(super::voice_signal::Gate::default()));
+        let signal_observer = Arc::downgrade(&signaling);
         let (client, driver) = wire::connect_with_requests(read, write, done, move |raw, frame| {
-            receive.record(raw, frame, &captions)
+            receive.record(raw, frame, &captions, &signaling)
         });
         (
             Self {
-                client,
+                client: Arc::new(client),
+                signaling: signal_observer,
                 captions: observer,
                 ingress,
                 permissions: PermissionAuthority::Hosted,
@@ -230,6 +234,7 @@ impl Ingress {
         raw: &str,
         frame: Value,
         captions: &SyncMutex<Option<CaptionFeed>>,
+        signaling: &SyncMutex<super::voice_signal::Gate>,
     ) -> Result<Option<wire::ServerReply>, Error> {
         let Some(root) = self.root.get() else {
             return Ok(None);
@@ -239,13 +244,19 @@ impl Ingress {
         }
         let method = frame["method"].as_str().ok_or(Error::Protocol)?;
         if method.starts_with("thread/realtime/") {
+            if frame.get("id").is_none() {
+                signaling
+                    .lock()
+                    .map_err(|_| Error::Protocol)?
+                    .observe(method, &frame["params"]);
+            }
             let mut feed = captions.lock().map_err(|_| Error::Protocol)?;
             if let Some(active) = feed.as_mut() {
-                let gap = active
-                    .lane
-                    .observe(&frame)
-                    .is_some_and(|delta| active.sender.try_send(delta).is_err());
-                if gap || active.lane.ended() || active.sender.is_closed() {
+                if let Some(delta) = active.lane.observe(&frame) {
+                    active.sender.send_modify(|window| window.append(delta));
+                }
+                if active.lane.ended() || active.sender.is_closed() {
+                    active.sender.send_replace(crate::CaptionWindow::default());
                     *feed = None;
                 }
             }
@@ -400,11 +411,112 @@ impl Ingress {
 }
 
 impl LiveThread {
+    pub(in crate::runtime) fn offer(
+        &self,
+        target: &NativeTextTarget,
+        session: String,
+        offer: &str,
+        lifetime: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<super::super::voice::Pending, Error> {
+        if self
+            .connection
+            .ingress
+            .root
+            .get()
+            .is_none_or(|root| &root.target != target)
+            || offer.is_empty()
+            || offer.len() > super::voice_signal::MAX_SDP
+        {
+            return Err(Error::NotAdmitted);
+        }
+        let gate = self
+            .connection
+            .signaling
+            .upgrade()
+            .ok_or(Error::NotAdmitted)?;
+        let (reply,answer)=gate.lock().map_err(|_|Error::Protocol)?.begin(&session,||{
+            self.connection.client.enqueue("thread/realtime/start",json!({
+                "threadId":self.id(),"realtimeSessionId":session,"version":"v3","outputModality":"audio",
+                "includeStartupContext":true,"clientManagedHandoffs":false,"transport":{"type":"webrtc","sdp":offer}
+            }))
+        })?;
+        let weak = Arc::downgrade(&gate);
+        let cleanup_gate = weak.clone();
+        let client = Arc::downgrade(&self.connection.client);
+        let id = session.clone();
+        let thread = self.id.clone();
+        tokio::spawn(async move {
+            let _ended = lifetime.await;
+            loop {
+                let (Some(gate), Some(client)) = (cleanup_gate.upgrade(), client.upgrade()) else {
+                    return;
+                };
+                if client.is_closed() {
+                    return;
+                }
+                let stop = match gate.lock() {
+                    Ok(mut g) => g.stop(&id, || {
+                        client.enqueue("thread/realtime/stop", json!({"threadId":thread.as_str()}))
+                    }),
+                    Err(_) => return,
+                };
+                match stop {
+                    // Recheck this generation after known non-dispatch or
+                    // explicit rejection. Never replay an uncertain stop.
+                    Ok(Some(reply)) => match reply.receive().await {
+                        Ok(_) => {
+                            if let Ok(mut g) = gate.lock() {
+                                g.stop_accepted(&id);
+                            }
+                            return;
+                        }
+                        Err(wire::CallFailure::Rejected(_)) => {
+                            if let Ok(mut g) = gate.lock() {
+                                g.stop_rejected(&id);
+                            }
+                        }
+                        _ => return,
+                    },
+                    Err(Error::NotAdmitted) => {}
+                    _ => return,
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+        // Consume the start reply even if the external waiter disappears.
+        let start = tokio::spawn(async move {
+            match reply.receive().await {
+                Ok(_) => {
+                    if let Some(g) = weak.upgrade() {
+                        g.lock()
+                            .map_err(|_| Error::Protocol)?
+                            .acknowledged(&session);
+                    }
+                    Ok(())
+                }
+                Err(wire::CallFailure::Rejected(code)) => {
+                    if let Some(g) = weak.upgrade() {
+                        g.lock().map_err(|_| Error::Protocol)?.rejected(&session);
+                    }
+                    Err(Error::ProtocolRejected {
+                        stage: ProtocolStage::Session,
+                        code,
+                    })
+                }
+                Err(wire::CallFailure::Uncertain) => Err(Error::DeliveryUncertain),
+            }
+        });
+        Ok(Box::pin(async move {
+            start.await.map_err(|_| Error::DeliveryUncertain)??;
+            answer.await.map_err(|_| Error::DeliveryUncertain)
+        }))
+    }
+
     pub(in crate::runtime) fn watch_captions(
         &self,
         target: &NativeTextTarget,
         session: String,
-    ) -> Result<tokio::sync::mpsc::Receiver<crate::SpeechUpdate>, Error> {
+    ) -> Result<tokio::sync::watch::Receiver<crate::CaptionWindow>, Error> {
         let ingress = &self.connection.ingress;
         if self.is_closed() || ingress.root.get().is_none_or(|root| &root.target != target) {
             return Err(Error::NotAdmitted);
@@ -419,7 +531,7 @@ impl LiveThread {
         if feed.as_ref().is_some_and(|f| !f.sender.is_closed()) {
             return Err(Error::NotAdmitted);
         }
-        let (sender, receiver) = tokio::sync::mpsc::channel(16);
+        let (sender, receiver) = tokio::sync::watch::channel(crate::CaptionWindow::default());
         *feed = Some(CaptionFeed { lane, sender });
         Ok(receiver)
     }

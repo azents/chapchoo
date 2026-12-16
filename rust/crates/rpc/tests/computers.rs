@@ -1252,7 +1252,25 @@ async fn verify_mac_original_command_scope(
                 }),
             };
             assert_eq!(
-                connector.check_command(auth(command, key)?).await.is_ok(),
+                connector
+                    .check_command(auth(command.clone(), key)?)
+                    .await
+                    .is_ok(),
+                allowed
+            );
+            let mut captions = command;
+            captions
+                .command
+                .as_mut()
+                .ok_or("Missing command")?
+                .operation = Some(control::connector_command::Operation::CallCaptions(
+                conversations::CallCaptionRead {
+                    agent_id: agent.into(),
+                    ..Default::default()
+                },
+            ));
+            assert_eq!(
+                connector.check_command(auth(captions, key)?).await.is_ok(),
                 allowed
             );
         }

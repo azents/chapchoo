@@ -181,6 +181,58 @@ impl PeerServices {
                 result: None,
             });
         }
+        let voice = match command.operation.as_ref() {
+            Some(wire::connector_command::Operation::VoiceOffer(v)) => {
+                if v.sdp.is_empty() || v.sdp.len() > 48 * 1024 {
+                    return Err(Status::invalid_argument("Invalid call offer"));
+                }
+                Some((&v.agent_id, &v.conversation_id, &v.tab_id, &v.call_id))
+            }
+            Some(wire::connector_command::Operation::CallCaptions(v)) => {
+                Some((&v.agent_id, &v.conversation_id, &v.tab_id, &v.call_id))
+            }
+            _ => None,
+        };
+        if let Some((agent_id, conversation_id, tab_id, call_id)) = voice {
+            let Some(wire::peer_authority::Context::User(user)) = queued else {
+                return Err(Status::permission_denied("Call requires its owner session"));
+            };
+            if invocation
+                .local_agent_id
+                .as_ref()
+                .is_some_and(|agent| agent != agent_id)
+            {
+                return Err(Status::invalid_argument("Invalid call offer"));
+            }
+            let route = match &invocation.local_agent_id {
+                Some(agent) => self.service.resolve_local_connector_route(agent).await,
+                None => {
+                    self.service
+                        .resolve_connector_route(&invocation.computer_id)
+                        .await
+                }
+            }
+            .map_err(status)?
+            .filter(|r| matches_connector_owner(r, owner, &command))
+            .ok_or_else(|| Status::unavailable("Call route changed"))?;
+            let admitted_execution = self
+                .service
+                .check_voice_offer(
+                    &session_actor(user)?,
+                    chapchoo_service::VoiceCallScope {
+                        agent_id,
+                        conversation_id,
+                        tab_id,
+                    },
+                    call_id,
+                    &route,
+                )
+                .await
+                .map_err(status)?;
+            if admitted_execution != context.execution_id {
+                return Err(Status::failed_precondition("Call execution changed"));
+            }
+        }
         if let Some(wire::connector_command::Operation::ReadSharedOriginal(read)) =
             command.operation.as_mut()
         {
@@ -275,7 +327,9 @@ impl PeerServices {
                 if matches!(
                     operation,
                     Operation::Stop(_) | Operation::ReadSharedOriginal(_)
-                ) || matches!(operation, Operation::Answer(answer) if answer.agent_id == agent) =>
+                ) || matches!(operation, Operation::Answer(answer) if answer.agent_id == agent)
+                    || matches!(operation, Operation::VoiceOffer(offer) if offer.agent_id == agent)
+                    || matches!(operation, Operation::CallCaptions(read) if read.agent_id == agent) =>
             {
                 let summary = self
                     .service

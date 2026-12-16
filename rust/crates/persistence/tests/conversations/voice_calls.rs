@@ -88,23 +88,70 @@ async fn exercise(
         store.voice_call((&owner).into(), scope("right"), start(), policy)
     );
     let (call, expires, win, lose) = match (left?, right?) {
-        (Outcome::Admitted { call, expires_at }, Outcome::Busy) => {
+        (
+            Outcome::Admitted {
+                call,
+                expires_at,
+                remaining_ms,
+            },
+            Outcome::Busy,
+        ) => {
+            assert_eq!(remaining_ms, policy.component_validity_ms);
             (call, expires_at, "left", "right")
         }
-        (Outcome::Busy, Outcome::Admitted { call, expires_at }) => {
+        (
+            Outcome::Busy,
+            Outcome::Admitted {
+                call,
+                expires_at,
+                remaining_ms,
+            },
+        ) => {
+            assert_eq!(remaining_ms, policy.component_validity_ms);
             (call, expires_at, "right", "left")
         }
         _ => return Err("Expected exactly one admission".into()),
     };
+    let grant = store
+        .voice_execution_grant(&source, &f.agent.id, id, &call)
+        .await?;
+    assert_eq!(grant.native_session.as_str(), "voice-thread");
+    assert_eq!(grant.operation_id, input.id);
+    assert_eq!(grant.execution_id, f.execution);
+    let inspect = || Action::Inspect {
+        call: &call,
+        route: &route,
+    };
     assert_eq!(
+        store
+            .voice_call((&owner).into(), scope(win), inspect(), policy)
+            .await?,
+        Outcome::Inspected {
+            execution_id: f.execution.clone(),
+            expires_at: expires
+        }
+    );
+    assert!(
+        store
+            .voice_call((&owner).into(), scope(lose), inspect(), policy)
+            .await
+            .is_err()
+    );
+    assert!(grant.remaining_ms > 0 && grant.remaining_ms <= policy.component_validity_ms);
+    assert!(
+        store
+            .voice_execution_grant(&source, &f.other_agent, id, &call)
+            .await
+            .is_err()
+    );
+    assert!(matches!(
         store
             .voice_call((&owner).into(), scope(win), start(), policy)
             .await?,
         Outcome::Current {
-            call: call.clone(),
-            expires_at: expires
-        }
-    );
+            call: current, expires_at, remaining_ms
+        } if current == call && expires_at == expires && (1..=policy.component_validity_ms).contains(&remaining_ms)
+    ));
     assert!(
         store
             .voice_call(
@@ -151,6 +198,12 @@ async fn exercise(
         return Err("No successor admission".into());
     };
     assert_ne!(second, call);
+    assert!(
+        store
+            .voice_execution_grant(&source, &f.agent.id, id, &call)
+            .await
+            .is_err()
+    );
     assert_eq!(
         store
             .voice_call(
@@ -219,6 +272,12 @@ async fn exercise(
         call,
         route: &route,
     };
+    assert!(
+        store
+            .voice_execution_grant(&source, &f.agent.id, id, &original)
+            .await
+            .is_err()
+    );
     assert_eq!(
         store
             .voice_call((&owner).into(), scope(win), renew(&original), policy)
@@ -247,7 +306,29 @@ async fn exercise(
     else {
         return Err("Expected a call on the replacement launch".into());
     };
+    fixture_sql("UPDATE connector_connections SET expires_at=1")?;
+    for action in [
+        for_attempt("expired-host"),
+        Action::Inspect {
+            call: &active,
+            route: &route,
+        },
+    ] {
+        assert!(matches!(
+            store
+                .voice_call((&owner).into(), scope(win), action, policy)
+                .await,
+            Err(StoreError::Conflict)
+        ));
+    }
+    assert!(store.agent(&owner, &f.agent.id, now()?).await.is_ok());
     store.logout_session(&owner, now()?).await?;
+    assert!(
+        store
+            .voice_execution_grant(&source, &f.agent.id, id, &active)
+            .await
+            .is_err()
+    );
     assert!(matches!(
         store
             .voice_call((&owner).into(), scope(win), renew(&active), policy)

@@ -40,6 +40,8 @@ import type { ChatProps, ChatSettingsPage } from "../types";
 import type { ReactElement, ReactNode, Ref } from "react";
 
 const paths = {
+  phone:
+    "M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a15 15 0 0 1-7-7l2-2-2-5Z",
   plus: "M12 5v14M5 12h14",
   arrow: "M12 19V5m-6 6 6-6 6 6",
   menu: "M4 6h16M4 12h16M4 18h16",
@@ -173,6 +175,21 @@ function ActivitySheet({
 
 export function Chat(props: ChatProps): ReactElement {
   const { basePath, copy: c, floating: f, agent } = props;
+  const voice = props.voice;
+  const inCall = Boolean(voice && voice.phase !== "idle");
+  const canDial =
+    voice &&
+    !props.input.trim() &&
+    !props.files.selected.length &&
+    !props.enqueuePending;
+  const endButton = useRef<HTMLButtonElement>(null);
+  const previousCall = useRef(false);
+  useLayoutEffect(() => {
+    if (inCall) endButton.current?.focus({ preventScroll: true });
+    else if (previousCall.current)
+      f.editorRef.current?.focus({ preventScroll: true });
+    previousCall.current = inCall;
+  }, [inCall, f.editorRef]);
   const selection = props.modelSelection;
   const picker = selection?.editing ? selection : null;
   const pickerOpen = picker !== null;
@@ -408,6 +425,7 @@ export function Chat(props: ChatProps): ReactElement {
                 <ConversationBody
                   controls={props.conversation}
                   messages={props.messages}
+                  captions={inCall ? voice?.captions : void 0}
                   copy={c}
                   writable={props.writable}
                   nativeWritable={props.nativeWritable}
@@ -456,48 +474,96 @@ export function Chat(props: ChatProps): ReactElement {
                 className={classes.composer}
                 data-error={Boolean(props.inputError) || void 0}
               >
-                <MessageEditor
-                  id={f.inputId}
-                  editorRef={f.editorRef}
-                  value={props.input}
-                  writable
-                  pending={props.enqueuePending}
-                  label={c.message}
-                  error={Boolean(props.inputError)}
-                  placeholder={`${agent.name} · ${c.input}`}
-                  onChange={props.onInput}
-                  onSend={props.onSend}
-                />
-                <ComposerFiles
-                  files={props.files}
-                  locale={props.locale}
-                  focusComposer={() =>
-                    f.editorRef.current?.focus({ preventScroll: true })
-                  }
-                />
-                <div className={classes.composerActions}>
-                  <ComposerFilePicker
-                    files={props.files}
-                    locale={props.locale}
-                  />
-                  <div className={classes.composerRight}>
-                    <span>{c.codex}</span>
-                    <ActionIcon
-                      variant="filled"
-                      className={classes.send}
-                      size="2.25rem"
-                      aria-label={c.send}
-                      disabled={!props.sendable}
-                      onPointerDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        f.editorRef.current?.focus({ preventScroll: true });
-                        props.onSend();
-                      }}
-                    >
-                      <ChatIcon name="arrow" />
-                    </ActionIcon>
-                  </div>
-                </div>
+                {voice && voice.phase !== "idle" ? (
+                  <Group justify="space-between" p="xs">
+                    <div>
+                      <Text fw={600}>{agent.name}</Text>
+                      <Text role="status" size="sm">
+                        {c.voice[voice.phase]}
+                      </Text>
+                    </div>
+                    <Group gap="xs">
+                      {voice.phase !== "connecting" ? (
+                        <Button
+                          variant="subtle"
+                          disabled={voice.phase === "resuming"}
+                          onClick={voice.toggleMute}
+                        >
+                          {voice.phase === "listening"
+                            ? c.voice.mute
+                            : c.voice.resume}
+                        </Button>
+                      ) : null}
+                      <Button ref={endButton} onClick={voice.end}>
+                        {c.voice.end}
+                      </Button>
+                    </Group>
+                  </Group>
+                ) : (
+                  <>
+                    {voice?.error ? (
+                      <Text role="alert" size="sm">
+                        {c.voice[voice.error]}
+                      </Text>
+                    ) : null}
+                    <MessageEditor
+                      id={f.inputId}
+                      editorRef={f.editorRef}
+                      value={props.input}
+                      writable
+                      pending={props.enqueuePending}
+                      label={c.message}
+                      error={Boolean(props.inputError)}
+                      placeholder={`${agent.name} · ${c.input}`}
+                      onChange={props.onInput}
+                      onSend={props.onSend}
+                    />
+                    <ComposerFiles
+                      files={props.files}
+                      locale={props.locale}
+                      focusComposer={() =>
+                        f.editorRef.current?.focus({ preventScroll: true })
+                      }
+                    />
+                    <div className={classes.composerActions}>
+                      <ComposerFilePicker
+                        files={props.files}
+                        locale={props.locale}
+                      />
+                      <div className={classes.composerRight}>
+                        <span>{c.codex}</span>
+                        {canDial ? (
+                          <ActionIcon
+                            variant="filled"
+                            className={classes.send}
+                            size="2.25rem"
+                            aria-label={c.voice.start}
+                            onClick={voice.start}
+                          >
+                            <ChatIcon name="phone" />
+                          </ActionIcon>
+                        ) : (
+                          <ActionIcon
+                            variant="filled"
+                            className={classes.send}
+                            size="2.25rem"
+                            aria-label={c.send}
+                            disabled={!props.sendable}
+                            onPointerDown={(event) => event.preventDefault()}
+                            onClick={() => {
+                              f.editorRef.current?.focus({
+                                preventScroll: true,
+                              });
+                              props.onSend();
+                            }}
+                          >
+                            <ChatIcon name="arrow" />
+                          </ActionIcon>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             </footer>
           </div>

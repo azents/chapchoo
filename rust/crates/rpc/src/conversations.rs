@@ -4,6 +4,7 @@ mod input;
 mod messages;
 mod records;
 mod transfer;
+mod voice;
 use crate::{
     ingress::{actor, now},
     status::status,
@@ -76,6 +77,7 @@ struct LocalClient {
 
 #[derive(Debug, Clone)]
 pub struct ConversationServices {
+    voice: Option<voice::Signaling>,
     local: Option<LocalClient>,
     conversation: Arc<ConversationService>,
     inputs: Arc<ConversationInputService>,
@@ -97,6 +99,7 @@ impl ConversationServices {
     ) -> Self {
         Self {
             local: None,
+            voice: None,
             conversation,
             inputs,
             stops,
@@ -283,6 +286,48 @@ fn stop_receipt(value: ConversationStopReceipt) -> wire::StopReceipt {
 impl Conversations for ConversationServices {
     type ReadMessagePageStream = messages::MessagePageStream;
 
+    async fn read_call_captions(
+        &self,
+        request: Request<wire::CallCaptionRead>,
+    ) -> Result<Response<wire::CallCaptionBatch>, Status> {
+        self.admit()?;
+        let Caller::Session(actor) = self.caller(&request)? else {
+            return Err(Status::unimplemented(
+                "Voice requires a General Web session",
+            ));
+        };
+        let signaling = self
+            .voice
+            .as_ref()
+            .ok_or_else(|| Status::unavailable("Call host is unavailable"))?;
+        Ok(Response::new(
+            signaling.captions(&actor, request.into_inner()).await?,
+        ))
+    }
+
+    async fn exchange_call_offer(
+        &self,
+        request: Request<wire::OwnerCallOffer>,
+    ) -> Result<Response<wire::OwnerCallAnswer>, Status> {
+        self.admit()?;
+        let actor = self.caller(&request)?;
+        let actor = match &actor {
+            Caller::Session(actor) => actor,
+            Caller::Local(_, _) => {
+                return Err(Status::unimplemented(
+                    "Voice requires a General Web session",
+                ));
+            }
+        };
+        let signaling = self
+            .voice
+            .as_ref()
+            .ok_or_else(|| Status::unavailable("Voice signaling is unavailable"))?;
+        Ok(Response::new(
+            signaling.exchange(actor, request.into_inner()).await?,
+        ))
+    }
+
     async fn call_lease(
         &self,
         request: Request<wire::OwnerCallLeaseRequest>,
@@ -317,20 +362,29 @@ impl Conversations for ConversationServices {
             .map_err(status)?;
         Ok(Response::new(wire::OwnerCallLeaseResult {
             outcome: Some(match outcome {
-                VoiceCallOutcome::Admitted { call, expires_at } => {
-                    Outcome::Admitted(wire::ActiveCallLease {
-                        call_id: call,
-                        expires_at,
-                    })
-                }
-                VoiceCallOutcome::Current { call, expires_at } => {
-                    Outcome::Current(wire::ActiveCallLease {
-                        call_id: call,
-                        expires_at,
-                    })
-                }
+                VoiceCallOutcome::Admitted {
+                    call,
+                    expires_at,
+                    remaining_ms,
+                } => Outcome::Admitted(wire::ActiveCallLease {
+                    call_id: call,
+                    expires_at,
+                    remaining_ms,
+                }),
+                VoiceCallOutcome::Current {
+                    call,
+                    expires_at,
+                    remaining_ms,
+                } => Outcome::Current(wire::ActiveCallLease {
+                    call_id: call,
+                    expires_at,
+                    remaining_ms,
+                }),
                 VoiceCallOutcome::Busy => Outcome::Busy(()),
                 VoiceCallOutcome::Retired => Outcome::Retired(()),
+                VoiceCallOutcome::Inspected { .. } => {
+                    return Err(Status::internal("Invalid call lease result"));
+                }
             }),
         }))
     }

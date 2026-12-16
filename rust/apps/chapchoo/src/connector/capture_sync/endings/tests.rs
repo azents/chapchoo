@@ -116,6 +116,7 @@ capture_fixture!(
     read_goal_context: GoalContextRequest -> captured::GoalContext,
     report_request: LiveRequestReport -> (),
     check_stop: StopCheck -> (),
+    check_call_lease: ConnectorCallLeaseCheck -> captured::ConnectorCallLeaseGrant,
     report_stop: StopReport -> (),
     pull_answer: AnswerChunkRequest -> captured::AnswerChunk,
     report_answer: AnswerReport -> (),

@@ -98,6 +98,15 @@ export interface ChatFocus {
 }
 export type RequestError = "connection" | "server" | "rejected";
 export interface ChatProps {
+  voice?: {
+    captions: CallCaption[];
+    phase: "idle" | "connecting" | "listening" | "muted" | "resuming";
+    error?:
+      "busy" | "microphone" | "authentication" | "connection" | "unsupported";
+    start: () => void;
+    toggleMute: () => void;
+    end: () => void;
+  };
   agent: ChatAgent;
   locale: string;
   basePath: string;
@@ -155,4 +164,10 @@ export interface ChatProps {
   onStop: () => void;
   floating: FloatingChat;
   focus: ChatFocus;
+}
+
+export interface CallCaption {
+  segment: number;
+  assistant: boolean;
+  text: string;
 }

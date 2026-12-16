@@ -51,6 +51,71 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         setup?;
         let thread = opened?;
         let target = observed.current()?.target.ok_or("Missing root")?;
+        let (held, lifetime) = tokio::sync::oneshot::channel();
+        let answer = thread.offer(&target, "physical-first".into(), "fixture offer", lifetime)?;
+        let start: Value = serde_json::from_str(&input.next().await.ok_or("Missing realtime start")??)?;
+        assert_eq!(start["method"], "thread/realtime/start");
+        assert_eq!(start["params"]["threadId"], "root");
+        assert_eq!(start["params"]["transport"], json!({"type":"webrtc","sdp":"fixture offer"}));
+        assert_eq!(start["params"]["clientManagedHandoffs"], false);
+        send(&mut write, json!({"id":start["id"],"result":{}})).await?;
+        for (method,params) in [
+            ("sdp",json!({"threadId":"root","sdp":"premature answer"})),
+            ("started",json!({"threadId":"root","realtimeSessionId":"physical-first","version":"v3"})),
+            ("sdp",json!({"threadId":"other","sdp":"foreign answer"})),
+            ("sdp",json!({"threadId":"root","sdp":"right answer"})),
+        ] {send(&mut write,notification(method,params)).await?;}
+        assert!(answer.await?.as_str()=="right answer");
+        drop(held);
+        let stop:Value=serde_json::from_str(&input.next().await.ok_or("Missing realtime stop")??)?;
+        assert_eq!(stop["method"],"thread/realtime/stop");
+        assert_eq!(stop["params"],json!({"threadId":"root"}));
+        send(&mut write,json!({"id":stop["id"],"error":{"code":-32603,"message":"fixture"}})).await?;
+        let retry:Value=serde_json::from_str(&input.next().await.ok_or("Missing original-wire stop retry")??)?;
+        assert_eq!(retry["method"],"thread/realtime/stop");
+        assert_eq!(retry["params"],stop["params"]);
+        send(&mut write,json!({"id":retry["id"],"result":{}})).await?;
+        assert!(thread.offer(&target,"next".into(),"fixture offer",tokio::sync::oneshot::channel().1).is_err());
+        send(&mut write,notification("item/completed",json!({"threadId":"root","item":{"id":"end","type":"realtimeSessionClosed","realtimeSessionId":"physical-first"}}))).await?;
+        send(&mut write,notification("closed",json!({"threadId":"root"}))).await?;
+        // A distinct request/response traverses the same ordered reader.
+        send(&mut write,json!({"id":"barrier","method":"fixture/barrier","params":{"threadId":"root"}})).await?;
+        let fence:Value=serde_json::from_str(&input.next().await.ok_or("Missing barrier")??)?;
+        assert_eq!(fence["id"],"barrier");
+        let (_held, life) = tokio::sync::oneshot::channel();
+        let rejected=thread.offer(&target,"next".into(),"new offer",life)?;
+        let next:Value=serde_json::from_str(&input.next().await.ok_or("Missing successor")??)?;
+        assert_eq!(next["method"],"thread/realtime/start");
+        assert_eq!(next["params"]["realtimeSessionId"],"next");
+        send(&mut write,json!({"id":next["id"],"error":{"code":-32602,"message":"fixture"}})).await?;
+        assert!(rejected.await.is_err());
+        // The pinned core may acknowledge enqueue but fail preparation before
+        // creating a session. In that case detach emits only closed(requested).
+        let (failed_holder, life) = tokio::sync::oneshot::channel();
+        let failed = thread.offer(&target, "preparation".into(), "fixture", life)?;
+        let request:Value=serde_json::from_str(&input.next().await.ok_or("Missing preparation start")??)?;
+        send(&mut write,json!({"id":request["id"],"result":{}})).await?;
+        send(&mut write,notification("error",json!({"threadId":"root","message":"fixture"}))).await?;
+        assert!(failed.await.is_err());
+        drop(failed_holder);
+        let stop:Value=serde_json::from_str(&input.next().await.ok_or("Missing failed preparation stop")??)?;
+        assert_eq!(stop["method"],"thread/realtime/stop");
+        send(&mut write,json!({"id":stop["id"],"result":{}})).await?;
+        send(&mut write,notification("closed",json!({"threadId":"root","reason":"requested"}))).await?;
+        let (holder, after) = loop {
+            let (holder, life) = tokio::sync::oneshot::channel();
+            match thread.offer(&target, "after-preparation".into(), "fixture", life) {
+                Ok(pending) => break (holder, pending),
+                Err(crate::Error::NotAdmitted) => tokio::task::yield_now().await,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let next:Value=serde_json::from_str(&input.next().await.ok_or("Missing explicit retry")??)?;
+        assert_eq!(next["params"]["realtimeSessionId"],"after-preparation");
+        send(&mut write,json!({"id":next["id"],"error":{"code":-32602,"message":"fixture"}})).await?;
+        assert!(after.await.is_err());
+        drop(holder);
+        assert!(capture.is_empty()?);
         let mut wrong = target.clone();
         wrong.native_session = NativeConversationId::parse("different".into())?;
         assert!(thread.watch_captions(&wrong, "call".into()).is_err());
@@ -83,21 +148,25 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
                 "outputAudio/delta",
                 json!({"threadId":"root","audio":{"data":"synthetic"}}),
             ),
-            notification("closed", json!({"threadId":"root"})),
         ] {
             send(&mut write, event).await?;
         }
-        let caption = feed.recv().await.ok_or("Missing caption")?;
-        assert_eq!(caption.speaker, crate::CaptionSpeaker::User);
-        assert!(caption.item == "item" && caption.text == "volatile marker");
-        assert!(!format!("{caption:?}").contains("marker"));
-        assert!(feed.recv().await.is_none());
+        feed.changed().await?;
+        {
+            let window = feed.borrow_and_update();
+            let caption = window.segments().first().ok_or("Missing caption")?;
+            assert_eq!(caption.speaker, crate::CaptionSpeaker::User);
+            assert_eq!(caption.text, "volatile marker");
+        }
+        send(&mut write,notification("closed", json!({"threadId":"root"}))).await?;
+        while feed.changed().await.is_ok() {}
+        assert!(feed.borrow().segments().is_empty());
         assert!(capture.is_empty()?);
         assert!(observed.current()?.work.is_none());
         observed.enable_normal_endings()?;
         // Leave the receiver idle until the ordinary turn-start barrier has
-        // passed. No yield/sleep is evidence of queue overflow.
-        let mut stalled = thread.watch_captions(&target, "busy".into())?;
+        // passed. A burst before playback must not poison the caption window.
+        let stalled = thread.watch_captions(&target, "busy".into())?;
         for event in [
             notification("started", json!({"threadId":"root","realtimeSessionId":"busy","version":"v3"})),
             notification("item/started", json!({"threadId":"root","item":{
@@ -116,11 +185,9 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         while observed.current()?.work.is_none() {
             observed.wait_change().await;
         }
-        let mut buffered = 0;
-        while stalled.recv().await.is_some() {buffered+=1;}
-        assert_eq!(buffered,16);
+        assert_eq!(stalled.borrow().segments()[0].text,"x".repeat(17));
         assert!(!capture.is_empty()?);
-        // The caption feed is gone, but the work continues. Native handoff
+        // The caption feed is independent of ordinary work. Native handoff
         // can carry unfinished speech inside an ordinary user-message item.
         let delegation=json!({"id":"handoff","type":"userMessage","clientId":null,
             "content":[{"type":"text","text":"<realtime_delegation>\n  <input>read fixture</input>\n  <transcript_delta>user: unfinished-marker</transcript_delta>\n</realtime_delegation>"}]});
@@ -140,12 +207,13 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         assert!(bodies.iter().all(|b| !b.contains("unfinished-marker") && !b.contains("volatile marker")));
         assert!(bodies.iter().any(|b|b.contains("item/completed") && b.contains("ordinary typed marker")));
         assert!(bodies.iter().any(|b|b.contains("turn/completed") && b.contains("ordinary typed marker")));
+        drop(stalled);
         let mut eof = thread.watch_captions(&target,"end".into())?;
         // Keep the LiveThread and command handle alive while the wire exits.
         drop(write);
         drop(input);
         assert!(driver.await?.is_err());
-        assert!(eof.recv().await.is_none());
+        assert!(eof.changed().await.is_err());
         assert!(thread.watch_captions(&target,"retired".into()).is_err());
         Ok(())
     })

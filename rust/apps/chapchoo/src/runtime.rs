@@ -488,7 +488,8 @@ async fn start_backends(
             stops,
             answers,
             admission.clone(),
-        );
+        )
+        .with_voice_signaling(app.clone(), delivery.clone());
         let services = match &attachments {
             Some(attachments) => {
                 attachments.conversations(services, admission.clone(), app.clone(), delivery)

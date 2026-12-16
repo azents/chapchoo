@@ -51,6 +51,107 @@ const modelTarget = z
   })
   .strict();
 export const conversationsRouter = router({
+  readCallCaptions: procedure
+    .input(
+      z
+        .object({ agentId: id, conversationId: id, tabId: id, callId: id })
+        .strict(),
+    )
+    .mutation(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.conversations.readCallCaptions.bind(
+              ctx.backend.conversations,
+            ),
+            input,
+            token,
+          ),
+        ),
+      ),
+    ),
+  exchangeCallOffer: procedure
+    .input(
+      z
+        .object({
+          agentId: id,
+          conversationId: id,
+          tabId: id,
+          callId: id,
+          sdp: z
+            .string()
+            .min(1)
+            .max(48 * 1024),
+        })
+        .strict(),
+    )
+    .mutation(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.conversations.exchangeCallOffer.bind(
+              ctx.backend.conversations,
+            ),
+            input,
+            token,
+          ),
+        ),
+      ),
+    ),
+  callLease: procedure
+    .input(
+      z
+        .object({
+          agentId: id,
+          conversationId: id,
+          tabId: id,
+          action: z.discriminatedUnion("type", [
+            z.object({ type: z.literal("start"), attemptId: id }).strict(),
+            z.object({ type: z.literal("renew"), callId: id }).strict(),
+            z.object({ type: z.literal("end"), callId: id }).strict(),
+          ]),
+        })
+        .strict(),
+    )
+    .mutation(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated(async (token) => {
+          const { action, ...scope } = input;
+          const op =
+            action.type === "start"
+              ? { startAttemptId: action.attemptId }
+              : action.type === "renew"
+                ? { renewCallId: action.callId }
+                : { endCallId: action.callId };
+          const result = await call(
+            ctx.backend.conversations.callLease.bind(ctx.backend.conversations),
+            { ...scope, ...op },
+            token,
+          );
+          if (result.admitted) {
+            return {
+              type: "admitted" as const,
+              callId: result.admitted.callId,
+              remainingMs: Number(result.admitted.remainingMs),
+            };
+          }
+          if (result.current) {
+            return {
+              type: "current" as const,
+              callId: result.current.callId,
+              remainingMs: Number(result.current.remainingMs),
+            };
+          }
+          if (result.busy) {
+            return { type: "busy" as const };
+          }
+          if (result.retired) {
+            return { type: "retired" as const };
+          }
+          return invalidResponse();
+        }),
+      ),
+    ),
   systemPrompt: procedure
     .input(z.object({ agentId: id, conversationId: id }).strict())
     .query(({ ctx, input }) =>

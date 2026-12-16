@@ -233,6 +233,38 @@ impl ConnectorCapture for ConversationCaptureServices {
     async fn check_stop(&self, request: Request<wire::StopCheck>) -> Result<Response<()>, Status> {
         stops::check(self, request).await
     }
+    async fn check_call_lease(
+        &self,
+        request: Request<wire::ConnectorCallLeaseCheck>,
+    ) -> Result<Response<wire::ConnectorCallLeaseGrant>, Status> {
+        self.admit()?;
+        let credential = actor(&request)?;
+        let value = request.into_inner();
+        let origin = value
+            .source
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Call source is required"))?;
+        let grant = self
+            .service
+            .voice_execution_grant(
+                &source(origin, &credential),
+                &value.agent_id,
+                &value.conversation_id,
+                &value.call_id,
+            )
+            .await
+            .map_err(status)?;
+        Ok(Response::new(wire::ConnectorCallLeaseGrant {
+            target: Some(wire::NativeTarget {
+                snapshot_id: grant.snapshot.as_str().into(),
+                native_session_id: grant.native_session.as_str().into(),
+            }),
+            launch_operation_id: grant.operation_id,
+            execution_id: grant.execution_id,
+            authentication_id: grant.authentication_id,
+            remaining_ms: grant.remaining_ms,
+        }))
+    }
     async fn report_stop(
         &self,
         request: Request<wire::StopReport>,

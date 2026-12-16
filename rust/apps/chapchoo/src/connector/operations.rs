@@ -1,9 +1,11 @@
 //! Stream-independent native operation waiters and bounded later-result publication.
 mod answers;
 mod attachments;
+mod captions;
 pub(super) use attachments::AttachmentRoute;
 mod leases;
 mod reported;
+mod voice;
 use super::*;
 use chapchoo_domain::{ExistingCodexPath, HarnessSupply, NativeConversationId, SnapshotId};
 use chapchoo_harness::{
@@ -18,6 +20,7 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
 };
+pub(super) use voice::VoiceDispatch;
 #[derive(Clone)]
 enum Report {
     Answer(c::AnswerReport),
@@ -34,6 +37,8 @@ struct Publication {
 pub(super) struct Operations {
     native: NativeHandle,
     slots: Arc<Semaphore>,
+    voice_slot: Arc<Semaphore>,
+    captions: captions::Captions,
     tasks: JoinSet<Option<Pending>>,
     pending: Vec<Pending>,
     publishing: JoinSet<Publication>,
@@ -98,6 +103,8 @@ impl Operations {
             agent_files: None,
             native,
             slots: Arc::new(Semaphore::new(32)),
+            voice_slot: Arc::new(Semaphore::new(1)),
+            captions: captions::Captions::default(),
             tasks: JoinSet::new(),
             pending: Vec::new(),
             publishing: JoinSet::new(),

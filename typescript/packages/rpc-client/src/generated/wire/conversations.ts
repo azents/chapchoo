@@ -184,6 +184,38 @@ export interface OwnerConversationRequest {
   agentId: string;
 }
 
+export interface OwnerCallOffer {
+  agentId: string;
+  conversationId: string;
+  tabId: string;
+  callId: string;
+  sdp: string;
+}
+
+export interface OwnerCallAnswer {
+  sdp: string;
+  adapterUnsupported: boolean;
+}
+
+/** One foreground call's transient display. Never a Chat receipt or input. */
+export interface CallCaptionRead {
+  agentId: string;
+  conversationId: string;
+  tabId: string;
+  callId: string;
+}
+
+export interface CallCaptionSegment {
+  segment: number;
+  assistant: boolean;
+  text: string;
+}
+
+export interface CallCaptionBatch {
+  segments: CallCaptionSegment[];
+  ended: boolean;
+}
+
 export interface OwnerCallLeaseRequest {
   agentId: string;
   conversationId: string;
@@ -196,6 +228,7 @@ export interface OwnerCallLeaseRequest {
 export interface ActiveCallLease {
   callId: string;
   expiresAt: bigint;
+  remainingMs: bigint;
 }
 
 export interface OwnerCallLeaseResult {
@@ -1187,6 +1220,21 @@ export interface StopCheck {
   command: StopCommand | undefined;
 }
 
+export interface ConnectorCallLeaseCheck {
+  source: CaptureSource | undefined;
+  agentId: string;
+  conversationId: string;
+  callId: string;
+}
+
+export interface ConnectorCallLeaseGrant {
+  target: NativeTarget | undefined;
+  launchOperationId: string;
+  executionId: string;
+  authenticationId: string;
+  remainingMs: bigint;
+}
+
 export interface StopReport {
   source: CaptureSource | undefined;
   command: StopCommand | undefined;
@@ -1353,6 +1401,413 @@ export const OwnerConversationRequest: MessageFns<OwnerConversationRequest> = {
   },
 };
 
+function createBaseOwnerCallOffer(): OwnerCallOffer {
+  return { agentId: "", conversationId: "", tabId: "", callId: "", sdp: "" };
+}
+
+export const OwnerCallOffer: MessageFns<OwnerCallOffer> = {
+  encode(message: OwnerCallOffer, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(18).string(message.conversationId);
+    }
+    if (message.tabId !== "") {
+      writer.uint32(26).string(message.tabId);
+    }
+    if (message.callId !== "") {
+      writer.uint32(34).string(message.callId);
+    }
+    if (message.sdp !== "") {
+      writer.uint32(42).string(message.sdp);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerCallOffer {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerCallOffer();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.tabId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.callId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.sdp = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerCallOffer>, I>>(base?: I): OwnerCallOffer {
+    return OwnerCallOffer.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerCallOffer>, I>>(object: I): OwnerCallOffer {
+    const message = createBaseOwnerCallOffer();
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.tabId = object.tabId ?? "";
+    message.callId = object.callId ?? "";
+    message.sdp = object.sdp ?? "";
+    return message;
+  },
+};
+
+function createBaseOwnerCallAnswer(): OwnerCallAnswer {
+  return { sdp: "", adapterUnsupported: false };
+}
+
+export const OwnerCallAnswer: MessageFns<OwnerCallAnswer> = {
+  encode(message: OwnerCallAnswer, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sdp !== "") {
+      writer.uint32(10).string(message.sdp);
+    }
+    if (message.adapterUnsupported !== false) {
+      writer.uint32(16).bool(message.adapterUnsupported);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerCallAnswer {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerCallAnswer();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.sdp = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.adapterUnsupported = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerCallAnswer>, I>>(base?: I): OwnerCallAnswer {
+    return OwnerCallAnswer.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerCallAnswer>, I>>(object: I): OwnerCallAnswer {
+    const message = createBaseOwnerCallAnswer();
+    message.sdp = object.sdp ?? "";
+    message.adapterUnsupported = object.adapterUnsupported ?? false;
+    return message;
+  },
+};
+
+function createBaseCallCaptionRead(): CallCaptionRead {
+  return { agentId: "", conversationId: "", tabId: "", callId: "" };
+}
+
+export const CallCaptionRead: MessageFns<CallCaptionRead> = {
+  encode(message: CallCaptionRead, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(18).string(message.conversationId);
+    }
+    if (message.tabId !== "") {
+      writer.uint32(26).string(message.tabId);
+    }
+    if (message.callId !== "") {
+      writer.uint32(34).string(message.callId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CallCaptionRead {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCallCaptionRead();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.tabId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.callId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CallCaptionRead>, I>>(base?: I): CallCaptionRead {
+    return CallCaptionRead.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CallCaptionRead>, I>>(object: I): CallCaptionRead {
+    const message = createBaseCallCaptionRead();
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.tabId = object.tabId ?? "";
+    message.callId = object.callId ?? "";
+    return message;
+  },
+};
+
+function createBaseCallCaptionSegment(): CallCaptionSegment {
+  return { segment: 0, assistant: false, text: "" };
+}
+
+export const CallCaptionSegment: MessageFns<CallCaptionSegment> = {
+  encode(message: CallCaptionSegment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.segment !== 0) {
+      writer.uint32(8).uint32(message.segment);
+    }
+    if (message.assistant !== false) {
+      writer.uint32(16).bool(message.assistant);
+    }
+    if (message.text !== "") {
+      writer.uint32(26).string(message.text);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CallCaptionSegment {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCallCaptionSegment();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.segment = reader.uint32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.assistant = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.text = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CallCaptionSegment>, I>>(base?: I): CallCaptionSegment {
+    return CallCaptionSegment.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CallCaptionSegment>, I>>(object: I): CallCaptionSegment {
+    const message = createBaseCallCaptionSegment();
+    message.segment = object.segment ?? 0;
+    message.assistant = object.assistant ?? false;
+    message.text = object.text ?? "";
+    return message;
+  },
+};
+
+function createBaseCallCaptionBatch(): CallCaptionBatch {
+  return { segments: [], ended: false };
+}
+
+export const CallCaptionBatch: MessageFns<CallCaptionBatch> = {
+  encode(message: CallCaptionBatch, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.segments) {
+      CallCaptionSegment.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.ended !== false) {
+      writer.uint32(16).bool(message.ended);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CallCaptionBatch {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseCallCaptionBatch();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.segments.push(CallCaptionSegment.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.ended = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<CallCaptionBatch>, I>>(base?: I): CallCaptionBatch {
+    return CallCaptionBatch.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CallCaptionBatch>, I>>(object: I): CallCaptionBatch {
+    const message = createBaseCallCaptionBatch();
+    message.segments = object.segments?.map((e) => CallCaptionSegment.fromPartial(e)) || [];
+    message.ended = object.ended ?? false;
+    return message;
+  },
+};
+
 function createBaseOwnerCallLeaseRequest(): OwnerCallLeaseRequest {
   return {
     agentId: "",
@@ -1476,7 +1931,7 @@ export const OwnerCallLeaseRequest: MessageFns<OwnerCallLeaseRequest> = {
 };
 
 function createBaseActiveCallLease(): ActiveCallLease {
-  return { callId: "", expiresAt: 0n };
+  return { callId: "", expiresAt: 0n, remainingMs: 0n };
 }
 
 export const ActiveCallLease: MessageFns<ActiveCallLease> = {
@@ -1489,6 +1944,12 @@ export const ActiveCallLease: MessageFns<ActiveCallLease> = {
         throw new globalThis.Error("value provided for field message.expiresAt of type int64 too large");
       }
       writer.uint32(16).int64(message.expiresAt);
+    }
+    if (message.remainingMs !== 0n) {
+      if (BigInt.asIntN(64, message.remainingMs) !== message.remainingMs) {
+        throw new globalThis.Error("value provided for field message.remainingMs of type int64 too large");
+      }
+      writer.uint32(24).int64(message.remainingMs);
     }
     return writer;
   },
@@ -1522,6 +1983,14 @@ export const ActiveCallLease: MessageFns<ActiveCallLease> = {
             message.expiresAt = reader.int64() as bigint;
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.remainingMs = reader.int64() as bigint;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1541,6 +2010,9 @@ export const ActiveCallLease: MessageFns<ActiveCallLease> = {
     const message = createBaseActiveCallLease();
     message.callId = object.callId ?? "";
     message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null) ? BigInt(object.expiresAt) : 0n;
+    message.remainingMs = (object.remainingMs !== undefined && object.remainingMs !== null)
+      ? BigInt(object.remainingMs)
+      : 0n;
     return message;
   },
 };
@@ -13970,6 +14442,209 @@ export const StopCheck: MessageFns<StopCheck> = {
     message.command = (object.command !== undefined && object.command !== null)
       ? StopCommand.fromPartial(object.command)
       : undefined;
+    return message;
+  },
+};
+
+function createBaseConnectorCallLeaseCheck(): ConnectorCallLeaseCheck {
+  return { source: undefined, agentId: "", conversationId: "", callId: "" };
+}
+
+export const ConnectorCallLeaseCheck: MessageFns<ConnectorCallLeaseCheck> = {
+  encode(message: ConnectorCallLeaseCheck, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.source !== undefined) {
+      CaptureSource.encode(message.source, writer.uint32(10).fork()).join();
+    }
+    if (message.agentId !== "") {
+      writer.uint32(18).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(26).string(message.conversationId);
+    }
+    if (message.callId !== "") {
+      writer.uint32(34).string(message.callId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConnectorCallLeaseCheck {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseConnectorCallLeaseCheck();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.source = CaptureSource.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.callId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ConnectorCallLeaseCheck>, I>>(base?: I): ConnectorCallLeaseCheck {
+    return ConnectorCallLeaseCheck.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConnectorCallLeaseCheck>, I>>(object: I): ConnectorCallLeaseCheck {
+    const message = createBaseConnectorCallLeaseCheck();
+    message.source = (object.source !== undefined && object.source !== null)
+      ? CaptureSource.fromPartial(object.source)
+      : undefined;
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.callId = object.callId ?? "";
+    return message;
+  },
+};
+
+function createBaseConnectorCallLeaseGrant(): ConnectorCallLeaseGrant {
+  return { target: undefined, launchOperationId: "", executionId: "", authenticationId: "", remainingMs: 0n };
+}
+
+export const ConnectorCallLeaseGrant: MessageFns<ConnectorCallLeaseGrant> = {
+  encode(message: ConnectorCallLeaseGrant, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.target !== undefined) {
+      NativeTarget.encode(message.target, writer.uint32(10).fork()).join();
+    }
+    if (message.launchOperationId !== "") {
+      writer.uint32(18).string(message.launchOperationId);
+    }
+    if (message.executionId !== "") {
+      writer.uint32(26).string(message.executionId);
+    }
+    if (message.authenticationId !== "") {
+      writer.uint32(34).string(message.authenticationId);
+    }
+    if (message.remainingMs !== 0n) {
+      if (BigInt.asIntN(64, message.remainingMs) !== message.remainingMs) {
+        throw new globalThis.Error("value provided for field message.remainingMs of type int64 too large");
+      }
+      writer.uint32(40).int64(message.remainingMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConnectorCallLeaseGrant {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseConnectorCallLeaseGrant();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.target = NativeTarget.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.launchOperationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.authenticationId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.remainingMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ConnectorCallLeaseGrant>, I>>(base?: I): ConnectorCallLeaseGrant {
+    return ConnectorCallLeaseGrant.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConnectorCallLeaseGrant>, I>>(object: I): ConnectorCallLeaseGrant {
+    const message = createBaseConnectorCallLeaseGrant();
+    message.target = (object.target !== undefined && object.target !== null)
+      ? NativeTarget.fromPartial(object.target)
+      : undefined;
+    message.launchOperationId = object.launchOperationId ?? "";
+    message.executionId = object.executionId ?? "";
+    message.authenticationId = object.authenticationId ?? "";
+    message.remainingMs = (object.remainingMs !== undefined && object.remainingMs !== null)
+      ? BigInt(object.remainingMs)
+      : 0n;
     return message;
   },
 };
