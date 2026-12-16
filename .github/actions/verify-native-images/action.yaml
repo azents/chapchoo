@@ -13,7 +13,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/isolate-docker-config
     - name: Assert native Docker architecture
       shell: bash
       env:

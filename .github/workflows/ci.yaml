@@ -13,7 +13,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  desktop-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+    outputs:
+      native: ${{ steps.paths.outputs.native }}
+      frontend: ${{ steps.paths.outputs.frontend }}
+    steps:
+      - id: paths
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            // Preserve main validation and run both checks if GitHub truncates the diff.
+            let native = true;
+            let frontend = true;
+            if (pr) {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                ...context.repo, pull_number: pr.number, per_page: 100,
+              });
+              if (files.length === pr.changed_files) {
+                const paths = files.flatMap(f => [f.filename, f.previous_filename])
+                  .filter(p => p && !p.endsWith('.md'));
+                // The desktop links the Connector library and a subset of the Rust workspace.
+                native = paths.some(p =>
+                  /^rust\/apps\/desktop\//.test(p) ||
+                  /^rust\/apps\/chapchoo\/(Cargo\.toml|build\.rs|src\/(lib\.rs|completion\.rs|connector\.rs|connector\/.*))$/.test(p) ||
+                  /^rust\/crates\/(attachment-raster|changes|crypto|domain|harness|openai-auth|persistence|protocol|relay|rpc|service)\/(src\/|migrations\/|Cargo\.toml$|build\.rs$)/.test(p) ||
+                  /^rust\/(Cargo\.(toml|lock)|clippy\.toml|rust-toolchain\.toml|crates\/relay\/examples\/apple_binding\.rs)$/.test(p) ||
+                  /^proto\/chapchoo\/.*\.proto$/.test(p) ||
+                  p === 'rust/crates/relay/tests/support/mod.rs' ||
+                  /^swift\/tools\/relay-probe\/(check\.sh|Probe\.swift)$/.test(p) ||
+                  p === 'swift/apps/chapchoo-ios/Sources/Features/Connections/RelayBinding.swift' ||
+                  p === 'scripts/check-standalone-macos.sh' ||
+                  p === 'testenv/chapchoo/fixtures/standalone-model.cjs' ||
+                  /^\.github\/workflows\/(ci|check-desktop)\.yaml$/.test(p)
+                );
+                frontend = paths.some(p =>
+                  /^typescript\/(apps\/desktop\/|packages\/(chat|rpc-client|ui|web-core)\/|scripts\/stage-web-fonts\.mjs$|tsconfig\.base\.json$)/.test(p) ||
+                  /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|turbo\.json)$/.test(p) ||
+                  p === '.github/workflows/ci.yaml'
+                );
+              }
+            }
+            core.setOutput('native', native);
+            core.setOutput('frontend', frontend);
   desktop-macos:
+    needs: desktop-changes
+    if: needs.desktop-changes.outputs.native == 'true'
     uses: ./.github/workflows/check-desktop.yaml
   web-x86:
     uses: ./.github/workflows/build-web.yaml
@@ -64,8 +113,7 @@ jobs:
       CHAPCHOO_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/chapchoo_test
     services:
       postgres:
-        # Job initialization uses ECR Public's copy of the same Docker Official Image.
-        image: public.ecr.aws/docker/library/postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        image: postgres:17.11
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: chapchoo_test
@@ -76,7 +124,6 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/isolate-docker-config
       - name: Isolate the selected Rust toolchain
         # rust-cache enumerates every rustup toolchain, not just the active one.
         run: echo "RUSTUP_HOME=$RUNNER_TEMP/rust-quality-rustup" >> "$GITHUB_ENV"
@@ -116,7 +163,7 @@ jobs:
       CHAPCHOO_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/chapchoo_test
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        image: postgres:17.11
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: chapchoo_test
@@ -207,6 +254,7 @@ jobs:
           restore-keys: frontend-quality-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm run format:check && pnpm run lint && pnpm run typecheck
   frontend-tests:
+    needs: desktop-changes
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -261,26 +309,35 @@ jobs:
           pnpm --filter @chapchoo/web test:components
           pnpm --filter @chapchoo/admin-web test:components
       - name: Smoke-test the desktop production frontend
+        if: needs.desktop-changes.outputs.frontend == 'true'
         run: |
           pnpm exec turbo run build --filter=@chapchoo/desktop
           pnpm --filter @chapchoo/desktop test
   validate:
     # Keep the existing aggregate check fail-closed for every split validation job.
     if: always()
-    needs: [repository-checks, frontend-quality, frontend-tests, desktop-macos]
+    needs: [repository-checks, frontend-quality, frontend-tests, desktop-changes, desktop-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every validation owner to succeed
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
+          RESULTS: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PY'
           import json
           import os
           import sys
           results = json.loads(os.environ["RESULTS"])
-          sys.exit(0 if results and all(result == "success" for result in results) else 1)
+          desktop = results.pop("desktop-macos")
+          outputs = results["desktop-changes"]["outputs"]
+          if outputs.get("frontend") not in ("true", "false"):
+              sys.exit(1)
+          native = outputs.get("native")
+          expected = {"true": "success", "false": "skipped"}.get(native)
+          if not expected or desktop["result"] != expected:
+              sys.exit(1)
+          sys.exit(0 if all(job["result"] == "success" for job in results.values()) else 1)
           PY
   browser-e2e:
     needs: native-build
@@ -328,8 +385,6 @@ jobs:
       - name: Verify released native project instruction replacement and clear
         if: matrix.suite == 'accounts'
         run: python3 typescript/apps/integration/native_project_instructions.py --program-root typescript/apps/integration
-      - if: matrix.suite != 'accounts'
-        uses: ./.github/actions/isolate-docker-config
       - name: Build the model-free conversation fixture from the same package
         if: matrix.suite != 'accounts'
         run: |

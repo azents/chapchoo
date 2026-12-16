@@ -199,15 +199,14 @@ class CiStructureTests(unittest.TestCase):
             ".github/workflows/build-desktop.yaml",
             ".github/workflows/check-desktop.yaml",
             ".github/workflows/snapshot.yaml",
-            ".github/actions/isolate-docker-config/action.yaml",
             ".github/actions/verify-native-images/action.yaml",
         ]:
             content = (ROOT / path).read_text()
             for action in re.findall(r"uses: ([^\s]+)", content):
-                if action.startswith("./.github/workflows/") or action in {
-                    "./.github/actions/isolate-docker-config",
-                    "./.github/actions/verify-native-images",
-                }:
+                if (
+                    action.startswith("./.github/workflows/")
+                    or action == "./.github/actions/verify-native-images"
+                ):
                     continue
                 self.assertRegex(action, r"^[^@]+@[0-9a-f]{40}$")
         native = (ROOT / ".github/actions/verify-native-images/action.yaml").read_text()
@@ -215,42 +214,6 @@ class CiStructureTests(unittest.TestCase):
         for line in native.splitlines():
             if "cache-to=" in line or "cache-from=" in line:
                 self.assertIn("${{ inputs.architecture }}", line)
-
-    def test_hosted_registry_config_does_not_inherit_or_modify_runner_auth(
-        self,
-    ) -> None:
-        action = (
-            ROOT / ".github/actions/isolate-docker-config/action.yaml"
-        ).read_text()
-        script = textwrap.dedent(action.split("      run: |\n", 1)[1])
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            default_config = root / "host"
-            default_config.mkdir()
-            host_json = default_config / "config.json"
-            host_json.write_text('{"credsStore":"host-helper"}\n')
-            github_env = root / "github_env"
-            subprocess.run(
-                ["bash", "-c", script],
-                env={
-                    **os.environ,
-                    "DOCKER_CONFIG": str(default_config),
-                    "RUNNER_TEMP": str(root),
-                    "GITHUB_ENV": str(github_env),
-                },
-                check=True,
-            )
-            key, config_dir = github_env.read_text().strip().split("=", 1)
-            config = Path(config_dir)
-            self.assertEqual(key, "DOCKER_CONFIG")
-            self.assertEqual(config.parent, root)
-            self.assertNotEqual(config, default_config)
-            self.assertEqual(config.stat().st_mode & 0o777, 0o700)
-            self.assertEqual(
-                json.loads((config / "config.json").read_text()),
-                {"auths": {"https://index.docker.io/v1/": {}}},
-            )
-            self.assertEqual(host_json.read_text(), '{"credsStore":"host-helper"}\n')
 
     def test_snapshot_reads_the_native_image_cache_scopes_written_by_ci(self) -> None:
         native = (ROOT / ".github/actions/verify-native-images/action.yaml").read_text()
@@ -343,10 +306,18 @@ class CiStructureTests(unittest.TestCase):
         for owner in [
             "repository-checks",
             "frontend-quality",
-            "frontend-tests",
-            "desktop-macos",
+            "desktop-changes",
         ]:
             self.assertNotIn("needs:", jobs[owner])
+        for owner in ("desktop-macos", "frontend-tests"):
+            self.assertIn("needs: desktop-changes", jobs[owner])
+        self.assertIn(
+            "if: needs.desktop-changes.outputs.native == 'true'", jobs["desktop-macos"]
+        )
+        self.assertIn(
+            "if: needs.desktop-changes.outputs.frontend == 'true'",
+            jobs["frontend-tests"],
+        )
         self.assertIn(
             "uses: ./.github/workflows/check-desktop.yaml", jobs["desktop-macos"]
         )
@@ -375,10 +346,10 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("needs: native-build\n", jobs["browser-e2e"])
         self.assertIn("if: always()", jobs["validate"])
         self.assertIn(
-            "needs: [repository-checks, frontend-quality, frontend-tests, desktop-macos]",
+            "needs: [repository-checks, frontend-quality, frontend-tests, desktop-changes, desktop-macos]",
             jobs["validate"],
         )
-        self.assertIn("toJSON(needs.*.result)", jobs["validate"])
+        self.assertIn("toJSON(needs)", jobs["validate"])
         # Direct unit tests import the built RPC exports before Storybook runs.
         self.assertLess(
             jobs["frontend-tests"].index(
@@ -386,6 +357,62 @@ class CiStructureTests(unittest.TestCase):
             ),
             jobs["frontend-tests"].index("pnpm --filter @chapchoo/testenv test"),
         )
+
+    def test_desktop_pr_inputs(self) -> None:
+        ci = (ROOT / ".github/workflows/ci.yaml").read_text()
+        script = textwrap.dedent(
+            ci.split("  desktop-changes:\n", 1)[1]
+            .split("script: |\n", 1)[1]
+            .split("  desktop-macos:", 1)[0]
+        )
+        harness = """
+        import assert from 'node:assert/strict';
+        const run = new (async () => {}).constructor('context', 'github', 'core', process.env.FILTER);
+        async function check(filename, native, frontend, previous_filename, count = 1) {
+          const pull_request = filename && { number: 1, changed_files: count };
+          const outputs = {};
+          await run({payload: {pull_request}}, {
+            rest: {pulls: {}},
+            paginate: async () => [{filename, previous_filename}],
+          }, {setOutput: (key, value) => outputs[key] = value});
+          assert.deepEqual(outputs, {native, frontend}, filename);
+        }
+        await check(null, true, true);
+        await check('README.md', true, true, undefined, 3001);
+        await check('docs/example.md', false, false);
+        await check('rust/apps/desktop/README.md', false, false);
+        await check('rust/crates/docker/src/lib.rs', false, false);
+        await check('rust/apps/chapchoo/src/provider.rs', false, false);
+        await check('typescript/apps/web/src/page.tsx', false, false);
+        await check('swift/apps/chapchoo-ios/Sources/Chat.swift', false, false);
+        await check('rust/apps/desktop/native/attachment_identity.c', true, false);
+        await check('rust/crates/persistence/migrations/sqlite/1/up.sql', true, false);
+        await check('rust/apps/chapchoo/src/connector.rs', true, false);
+        await check('rust/crates/relay/tests/support/mod.rs', true, false);
+        await check('swift/apps/chapchoo-ios/Sources/Features/Connections/RelayBinding.swift', true, false);
+        await check('proto/chapchoo/control.proto', true, false);
+        await check('outside.rs', true, false, 'rust/apps/desktop/src/removed.rs');
+        await check('typescript/apps/desktop/src/App.tsx', false, true);
+        await check('typescript/packages/chat/src/index.ts', false, true);
+        await check('.github/workflows/ci.yaml', true, true);
+        """
+        subprocess.run(
+            ["node", "--input-type=module", "-e", harness],
+            env={**os.environ, "FILTER": script},
+            check=True,
+        )
+
+    def test_ios_pr_inputs_follow_the_swift_generator(self) -> None:
+        ios = (ROOT / ".github/workflows/ios.yaml").read_text()
+        paths = ios.split("  pull_request:", 1)[1].split("  push:", 1)[0]
+        generate = (ROOT / "swift/scripts/ios.sh").read_text()
+        self.assertEqual(
+            set(re.findall(r"proto/chapchoo/([^']+)", paths)),
+            set(re.findall(r"[a-z_]+\.proto\b", generate)),
+        )
+        self.assertIn("'swift/apps/chapchoo-ios/**'", paths)
+        self.assertNotIn("'swift/**'", paths)
+        self.assertIn("'DESIGN.md'", paths)
 
     def test_desktop_validation_is_independent_of_optional_packaging(self) -> None:
         workflows = ROOT / ".github/workflows"
@@ -691,13 +718,32 @@ class CiStructureTests(unittest.TestCase):
         ci = (ROOT / ".github/workflows/ci.yaml").read_text()
         gate = ci.split("  validate:", 1)[1].split("  browser-e2e:", 1)[0]
         script = gate.split("python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
-        for results, expected in [
-            (["success"] * 3, 0),
-            (["failure", "success", "success"], 1),
-            (["success", "cancelled", "success"], 1),
-            (["success", "success", "skipped"], 1),
-            ([], 1),
+        for native, desktop, decision, owners, expected in [
+            ("true", "success", "success", ["success"] * 3, 0),
+            ("false", "skipped", "success", ["success"] * 3, 0),
+            ("false", "skipped", "failure", ["success"] * 3, 1),
+            ("true", "skipped", "success", ["success"] * 3, 1),
+            ("true", "failure", "success", ["success"] * 3, 1),
+            ("", "skipped", "success", ["success"] * 3, 1),
+            ("true", "success", "success", ["failure", "success", "success"], 1),
+            ("true", "success", "success", ["success", "cancelled", "success"], 1),
+            ("false", "skipped", "success", ["success", "success", "skipped"], 1),
         ]:
+            results = {
+                "desktop-macos": {"result": desktop},
+                "desktop-changes": {
+                    "result": decision,
+                    "outputs": {"native": native, "frontend": "true"},
+                },
+                **{
+                    name: {"result": status}
+                    for name, status in zip(
+                        ["repository-checks", "frontend-quality", "frontend-tests"],
+                        owners,
+                        strict=True,
+                    )
+                },
+            }
             with self.subTest(results=results):
                 result = subprocess.run(
                     [
