@@ -1,12 +1,12 @@
 ---
-title: "Preserve expected rejection, absence, operational failure and unknown physical outcomes instead of collapsing them into one fallback."
+title: "Distinguish rejection, absence and failure; keep unverifiable effects as failure evidence, not a separate outcome."
 ---
 
 # Outcome and error meaning
 
 - Use the owning contract's expected outcomes; `Result` is normal recoverable failure transport.
 - Convert only the specifically handled absence/rejection. Preserve other causes for the handling boundary.
-- A timed-out mutation is not proof that nothing happened or permission to repeat it.
+- A mutation whose success cannot be verified has failed its contract. Preserve evidence of possible effects without treating failure as proof of non-execution or permission to repeat it.
 
 ## Bad
 
