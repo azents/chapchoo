@@ -87,4 +87,7 @@ A repository collaborator with write access can comment `/package-macos` on an
 open PR. The workflow builds the exact PR head selected when it checks the
 requester's permission. Find the ZIP and checksum in that workflow run. To
 package a branch directly, select the branch and use **Run workflow** in
-**Build macOS desktop artifact**. Normal PR CI runs the native macOS tests.
+**Build macOS desktop artifact**. PR CI runs the macOS checks for changes to the
+native host, its Rust dependencies, protocol, relay probe or test inputs.
+The desktop frontend smoke test follows the desktop app, its shared packages
+and build configuration. Pushes to main still run both checks.

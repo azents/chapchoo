@@ -21,8 +21,7 @@ jobs:
   binary:
     runs-on: ${{ inputs.runner }}
     container:
-      # Use the Docker Official Image without the runner's Docker Hub credentials.
-      image: public.ecr.aws/docker/library/rust:1.99.1-bookworm@sha256:9181b56c2a21ab1d5e73cffe04fc762426d30aa7fac3c91141dd033f49a7fc8b
+      image: rust:1.99.1-bookworm@sha256:9181b56c2a21ab1d5e73cffe04fc762426d30aa7fac3c91141dd033f49a7fc8b
     timeout-minutes: 15
     env:
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
