@@ -1,0 +1,153 @@
+//! Exercise the production JSONL reader and capture boundary, not just the decoder.
+use super::*;
+use crate::runtime::{NativeContext, observations::Observations};
+
+fn notification(method: &str, params: Value) -> Value {
+    json!({"method": format!("thread/realtime/{method}"), "params": params})
+}
+
+#[tokio::test]
+async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestResult {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let saved = tempfile::tempdir()?;
+        let storage = crate::NativeStorage::open(saved.path())?;
+        let capture = crate::CaptureLog::create(&storage)?;
+        let observed = Arc::new(Observations::default());
+        let (own, peer) = duplex(16 * 1024);
+        let (read, write) = split(own);
+        let done = CancellationToken::new();
+        let (connection, driver) =
+            Connection::connect(read, write, done.clone(), capture.clone(), observed.clone());
+        let driver = tokio::spawn(driver);
+        let (read, mut write) = split(peer);
+        let mut input = FramedRead::new(read, LinesCodec::new());
+        let setup = async {
+            while let Some(line) = input.next().await {
+                let req: Value = serde_json::from_str(&line?)?;
+                let method = req["method"].as_str().ok_or("Missing method")?;
+                let result = match method {
+                    "initialized" => continue,
+                    "initialize" | "thread/name/set" => json!({}),
+                    "thread/start" => json!({"thread":{"id":"root"},"model":"fixture"}),
+                    "model/list"
+                    | "permissionProfile/list"
+                    | "experimentalFeature/list"
+                    | "mcpServerStatus/list" => json!({"data":[],"nextCursor":null}),
+                    "configRequirements/read" => json!({"requirements":null}),
+                    _ => return Err("Unexpected RPC".into()),
+                };
+                send(&mut write, json!({"id":req["id"],"result":result})).await?;
+                if method == "mcpServerStatus/list" {
+                    return Ok(());
+                }
+            }
+            Err::<(), Box<dyn std::error::Error>>("Missing setup".into())
+        };
+        let cwd = storage.workspace();
+        let (opened, setup) = tokio::join!(
+            connection.open(&cwd, &NativeContext::New, &[], None, true),
+            setup
+        );
+        setup?;
+        let thread = opened?;
+        let target = observed.current()?.target.ok_or("Missing root")?;
+        let mut wrong = target.clone();
+        wrong.native_session = NativeConversationId::parse("different".into())?;
+        assert!(thread.watch_captions(&wrong, "call".into()).is_err());
+        let mut feed = thread.watch_captions(&target, "call".into())?;
+        assert!(thread.watch_captions(&target, "other".into()).is_err());
+        for event in [
+            notification(
+                "started",
+                json!({"threadId":"root","realtimeSessionId":"call","version":"v3"}),
+            ),
+            notification(
+                "item/started",
+                json!({"threadId":"root","item":{
+                "realtimeSessionId":"call","id":"item","type":"frame",
+                "channels":{"voice_transcript":{"role":"user","text":""}}}}),
+            ),
+            notification(
+                "item/transcript/delta",
+                json!({"threadId":"foreign","itemId":"item","delta":"foreign"}),
+            ),
+            notification(
+                "item/transcript/delta",
+                json!({"threadId":"root","itemId":"item","delta":"volatile marker"}),
+            ),
+            notification(
+                "transcript/done",
+                json!({"threadId":"root","role":"user","text":"unbound marker"}),
+            ),
+            notification(
+                "outputAudio/delta",
+                json!({"threadId":"root","audio":{"data":"synthetic"}}),
+            ),
+            notification("closed", json!({"threadId":"root"})),
+        ] {
+            send(&mut write, event).await?;
+        }
+        let caption = feed.recv().await.ok_or("Missing caption")?;
+        assert_eq!(caption.speaker, crate::CaptionSpeaker::User);
+        assert!(caption.item == "item" && caption.text == "volatile marker");
+        assert!(!format!("{caption:?}").contains("marker"));
+        assert!(feed.recv().await.is_none());
+        assert!(capture.is_empty()?);
+        assert!(observed.current()?.work.is_none());
+        observed.enable_normal_endings()?;
+        // Leave the receiver idle until the ordinary turn-start barrier has
+        // passed. No yield/sleep is evidence of queue overflow.
+        let mut stalled = thread.watch_captions(&target, "busy".into())?;
+        for event in [
+            notification("started", json!({"threadId":"root","realtimeSessionId":"busy","version":"v3"})),
+            notification("item/started", json!({"threadId":"root","item":{
+                "realtimeSessionId":"busy","id":"seg","type":"transcriptSegment","role":"user","text":""}})),
+        ] {send(&mut write,event).await?;}
+        for _ in 0..17 {
+            send(&mut write, notification("item/transcript/delta", json!({"threadId":"root","itemId":"seg","delta":"x"}))).await?;
+        }
+        send(
+            &mut write,
+            json!({"method":"turn/started","params":{
+                "threadId":"root","turn":{"id":"work","status":"inProgress"}
+            }}),
+        )
+        .await?;
+        while observed.current()?.work.is_none() {
+            observed.wait_change().await;
+        }
+        let mut buffered = 0;
+        while stalled.recv().await.is_some() {buffered+=1;}
+        assert_eq!(buffered,16);
+        assert!(!capture.is_empty()?);
+        // The caption feed is gone, but the work continues. Native handoff
+        // can carry unfinished speech inside an ordinary user-message item.
+        let delegation=json!({"id":"handoff","type":"userMessage","clientId":null,
+            "content":[{"type":"text","text":"<realtime_delegation>\n  <input>read fixture</input>\n  <transcript_delta>user: unfinished-marker</transcript_delta>\n</realtime_delegation>"}]});
+        let typed=json!({"id":"typed","type":"userMessage","clientId":"typed-input",
+            "content":[{"type":"text","text":"ordinary typed marker"}]});
+        for i in [&delegation,&typed] {
+            for method in ["item/started","item/completed"] {
+                send(&mut write,json!({"method":method,"params":{"threadId":"root","turnId":"work","item":i}})).await?;
+            }
+        }
+        send(&mut write,json!({"method":"turn/completed","params":{"threadId":"root",
+            "turn":{"id":"work","status":"completed","items":[delegation,typed]}}})).await?;
+        while observed.current()?.work.is_some(){observed.wait_change().await;}
+        let mut pass=capture.begin(&target.snapshot,None)?;
+        let mut bodies=Vec::new();
+        while let Some(e)=pass.next_event()? {bodies.push(e.raw);}
+        assert!(bodies.iter().all(|b| !b.contains("unfinished-marker") && !b.contains("volatile marker")));
+        assert!(bodies.iter().any(|b|b.contains("item/completed") && b.contains("ordinary typed marker")));
+        assert!(bodies.iter().any(|b|b.contains("turn/completed") && b.contains("ordinary typed marker")));
+        let mut eof = thread.watch_captions(&target,"end".into())?;
+        // Keep the LiveThread and command handle alive while the wire exits.
+        drop(write);
+        drop(input);
+        assert!(driver.await?.is_err());
+        assert!(eof.recv().await.is_none());
+        assert!(thread.watch_captions(&target,"retired".into()).is_err());
+        Ok(())
+    })
+    .await?
+}

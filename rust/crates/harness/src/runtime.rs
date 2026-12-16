@@ -214,6 +214,12 @@ impl Pending {
 }
 type Requests = Arc<Mutex<BTreeMap<String, (chapchoo_domain::SourcePosition, Pending)>>>;
 enum Command {
+    WatchCaptions {
+        target: NativeTextTarget,
+        owner: NativeAuthenticationBinding,
+        session: String,
+        result: oneshot::Sender<Result<mpsc::Receiver<crate::SpeechUpdate>, Error>>,
+    },
     Preparation(oneshot::Sender<Option<crate::NativePreparationObservation>>),
     AuthenticationBinding(oneshot::Sender<Result<Option<NativeAuthenticationBinding>, Error>>),
     PublishAuthentication {
@@ -571,6 +577,28 @@ impl NativeOwner {
                     Command::Stop(target, result) => {
                         let _ = result.send(state.stop(&target));
                     }
+                    Command::WatchCaptions {
+                        target,
+                        owner,
+                        session,
+                        result,
+                    } => {
+                        let layer = state
+                            .live
+                            .as_ref()
+                            .filter(|l| {
+                                !state.blocked
+                                    && !l.protocol.is_finished()
+                                    && l._authentication == owner
+                            })
+                            .and_then(|l| l.session.as_ref());
+                        let _ = result.send(match layer {
+                            Some(Session::AppServer(thread)) => {
+                                thread.watch_captions(&target, session)
+                            }
+                            _ => Err(Error::NotAdmitted),
+                        });
+                    }
                     Command::Observe(result) => {
                         let _ = result.send(state.observe());
                     }
@@ -699,6 +727,28 @@ impl NativeOwner {
     }
 }
 impl NativeHandle {
+    /// Arm a volatile listener before native call start. This operation cannot
+    /// open media, replay history, authorize a Chat receipt or submit work.
+    /// Dropping the receiver withdraws the listener; disconnection invalidates
+    /// the provisional view. The execution owner must admit the call separately.
+    pub async fn watch_call_captions(
+        &self,
+        target: NativeTextTarget,
+        owner: NativeAuthenticationBinding,
+        session: String,
+    ) -> Result<mpsc::Receiver<crate::SpeechUpdate>, Error> {
+        let (result, rx) = oneshot::channel();
+        self.sender
+            .try_send(Command::WatchCaptions {
+                target,
+                owner,
+                session,
+                result,
+            })
+            .map_err(|_| Error::NotAdmitted)?;
+        rx.await.map_err(|_| Error::Process)?
+    }
+
     /// Read the physically started combination without preparing or refreshing it.
     pub async fn preparation(&self) -> Result<Option<crate::NativePreparationObservation>, Error> {
         let (result, rx) = oneshot::channel();

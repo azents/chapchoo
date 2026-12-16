@@ -21,6 +21,11 @@ struct Ingress {
     file_changes: SyncMutex<BTreeMap<String, String>>,
 }
 
+struct CaptionFeed {
+    lane: crate::codex_captions::CodexCaptionLane,
+    sender: tokio::sync::mpsc::Sender<crate::SpeechUpdate>,
+}
+
 struct LiveRequest {
     rpc_id: wire::RequestId,
     turn: String,
@@ -52,6 +57,7 @@ struct Root {
 
 pub(in crate::runtime) struct Connection {
     client: wire::Client,
+    captions: std::sync::Weak<SyncMutex<Option<CaptionFeed>>>,
     ingress: Arc<Ingress>,
     permissions: PermissionAuthority,
 }
@@ -86,12 +92,15 @@ impl Connection {
             file_changes: SyncMutex::default(),
         });
         let receive = ingress.clone();
+        let captions = Arc::new(SyncMutex::new(None));
+        let observer = Arc::downgrade(&captions);
         let (client, driver) = wire::connect_with_requests(read, write, done, move |raw, frame| {
-            receive.record(raw, frame)
+            receive.record(raw, frame, &captions)
         });
         (
             Self {
                 client,
+                captions: observer,
                 ingress,
                 permissions: PermissionAuthority::Hosted,
             },
@@ -216,7 +225,12 @@ impl Connection {
 }
 
 impl Ingress {
-    fn record(&self, raw: &str, frame: Value) -> Result<Option<wire::ServerReply>, Error> {
+    fn record(
+        &self,
+        raw: &str,
+        frame: Value,
+        captions: &SyncMutex<Option<CaptionFeed>>,
+    ) -> Result<Option<wire::ServerReply>, Error> {
         let Some(root) = self.root.get() else {
             return Ok(None);
         };
@@ -224,6 +238,20 @@ impl Ingress {
             return Ok(None);
         }
         let method = frame["method"].as_str().ok_or(Error::Protocol)?;
+        if method.starts_with("thread/realtime/") {
+            let mut feed = captions.lock().map_err(|_| Error::Protocol)?;
+            if let Some(active) = feed.as_mut() {
+                let gap = active
+                    .lane
+                    .observe(&frame)
+                    .is_some_and(|delta| active.sender.try_send(delta).is_err());
+                if gap || active.lane.ended() || active.sender.is_closed() {
+                    *feed = None;
+                }
+            }
+            // No raw realtime payload enters the generic work/capture lanes.
+            return Ok(None);
+        }
         if let Some(id) = frame.get("id") {
             let rpc_id = wire::request_id(id)?;
             return self.observations.with_interactive_work(|turn| {
@@ -305,10 +333,17 @@ impl Ingress {
                     }
                     Ok(())
                 })?;
-                self.observations
-                    .record_app_server_turn(&self.capture, raw, &root.target)?
+                let projected = super::voice_capture::turn_without_delegation(&frame);
+                self.observations.record_app_server_turn(
+                    &self.capture,
+                    projected.as_deref().unwrap_or(raw),
+                    &root.target,
+                )?
             }
             "item/started" | "item/completed" | "item/agentMessage/delta" => {
+                if super::voice_capture::is_native_delegation(&frame["params"]["item"]) {
+                    return Ok(None);
+                }
                 if matches!(method, "item/started" | "item/completed")
                     && let Some(turn) = frame["params"]["turnId"].as_str()
                 {
@@ -365,6 +400,30 @@ impl Ingress {
 }
 
 impl LiveThread {
+    pub(in crate::runtime) fn watch_captions(
+        &self,
+        target: &NativeTextTarget,
+        session: String,
+    ) -> Result<tokio::sync::mpsc::Receiver<crate::SpeechUpdate>, Error> {
+        let ingress = &self.connection.ingress;
+        if self.is_closed() || ingress.root.get().is_none_or(|root| &root.target != target) {
+            return Err(Error::NotAdmitted);
+        }
+        let lane = crate::codex_captions::CodexCaptionLane::new(self.id.clone(), session)?;
+        let captions = self
+            .connection
+            .captions
+            .upgrade()
+            .ok_or(Error::NotAdmitted)?;
+        let mut feed = captions.lock().map_err(|_| Error::Protocol)?;
+        if feed.as_ref().is_some_and(|f| !f.sender.is_closed()) {
+            return Err(Error::NotAdmitted);
+        }
+        let (sender, receiver) = tokio::sync::mpsc::channel(16);
+        *feed = Some(CaptionFeed { lane, sender });
+        Ok(receiver)
+    }
+
     pub(in crate::runtime) fn id(&self) -> &str {
         self.id.as_str()
     }
