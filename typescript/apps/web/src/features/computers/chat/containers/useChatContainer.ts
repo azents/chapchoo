@@ -370,6 +370,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     activity !== "authenticationRequired";
   const voice = useChatCall(
     agent.id,
+    messageReader.refresh,
     nativeWritable &&
       region.header.agentId === agent.id &&
       !region.header.workspaceMaintenance

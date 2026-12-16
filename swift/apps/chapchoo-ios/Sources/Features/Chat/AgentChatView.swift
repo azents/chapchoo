@@ -379,7 +379,8 @@ private struct MessageRow: View {
         }
       }
       if !message.body.isEmpty {
-        MessageBody(text: message.body, fromUser: message.fromUser)
+        MessageBody(
+          text: message.body, fromUser: message.fromUser, literal: message.voiceCaption == true)
       }
       ForEach(message.attachments) { attachment in
         AttachmentTile(attachment: attachment, preview: preview) { open(attachment) }
@@ -393,6 +394,7 @@ private struct MessageRow: View {
 private struct MessageBody: View {
   let text: String
   let fromUser: Bool
+  var literal = false
 
   var body: some View {
     Text(renderedText)
@@ -407,6 +409,7 @@ private struct MessageBody: View {
   }
 
   private var renderedText: AttributedString {
+    if literal { return AttributedString(text) }
     do {
       return try AttributedString(
         markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))

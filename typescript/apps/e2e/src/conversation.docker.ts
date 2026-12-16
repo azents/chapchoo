@@ -26,6 +26,58 @@ function recordConversationBody(started: number | null): void {
   });
 }
 
+async function installVoiceMediaFixture(page: Page): Promise<void> {
+  // Simulate only negotiated media; the scenario uses real browser RPCs.
+  await page.evaluate(() => {
+    const stream = new AudioContext().createMediaStreamDestination().stream;
+    const [track] = stream.getAudioTracks();
+    if (!track) throw new Error("Missing media fixture track");
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: () => Promise.resolve(stream),
+    });
+    const fixtureTrack: MediaStreamTrack = track;
+    class FixturePeer extends EventTarget {
+      iceGatheringState = "complete";
+      connectionState = "connected";
+      localDescription = { sdp: "fixture-offer" };
+      sender = { replaceTrack: () => Promise.resolve() };
+      ontrack?: (event: {
+        track: MediaStreamTrack;
+        transceiver: ReturnType<FixturePeer["getTransceivers"]>[number];
+      }) => void;
+      addTrack() {
+        return this.sender;
+      }
+      createDataChannel() {
+        return {};
+      }
+      createOffer() {
+        return Promise.resolve(this.localDescription);
+      }
+      setLocalDescription() {
+        return Promise.resolve();
+      }
+      setRemoteDescription() {
+        this.ontrack?.({
+          track: fixtureTrack,
+          transceiver: { sender: this.sender, currentDirection: "sendrecv" },
+        });
+        return Promise.resolve();
+      }
+      getTransceivers() {
+        return [{ sender: this.sender, currentDirection: "sendrecv" }];
+      }
+      close() {
+        this.connectionState = "closed";
+      }
+    }
+    Object.defineProperty(window, "RTCPeerConnection", { value: FixturePeer });
+    Object.defineProperty(HTMLMediaElement.prototype, "play", {
+      value: () => Promise.resolve(),
+    });
+  });
+}
+
 // Explicit disposable Docker prerequisites are required; no real model is used.
 test("owner follows Conversation Work and inspects native typed-answer records", async ({
   browser,
@@ -46,7 +98,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
   let sendRequests = 0;
   let sendStatus = 0;
   let bodyStarted: number | null = null;
-  page.on("request", (request) => {
+  context.on("request", (request) => {
     if (request.url().includes("conversations.send")) sendRequests++;
     if (request.url().includes("conversations.region")) historyReads++;
   });
@@ -570,6 +622,46 @@ test("owner follows Conversation Work and inspects native typed-answer records",
       type: "conversation-read-evidence",
       description: `inputToPublicationMs=${inputToPublicationMs};messageReads=${messageReads};historyReads=${historyReads};ssrReceipts=${rendered.length}`,
     });
+    stage = "voice-captions";
+    await installVoiceMediaFixture(page);
+    const previousSends = sendRequests;
+    const previousPending = await fixture.pendingInputs();
+    await page.getByRole("button", { name: "Call", exact: true }).click();
+    const speech = log.locator("[data-voice-caption]");
+    await expect(speech).toHaveCount(4);
+    await expect(speech.nth(0)).toHaveAttribute("data-kind", "user");
+    await expect(speech.nth(0)).toContainText("Hello from the voice fixture.");
+    await expect(speech.nth(1)).toHaveAttribute("data-kind", "agent");
+    await expect(speech.nth(1)).toContainText("Hello. I can hear you.");
+    await expect(speech.nth(2)).toHaveAttribute("data-kind", "user");
+    await expect(speech.nth(2)).toContainText("Can we keep this voice note?");
+    await expect(speech.nth(3)).toHaveAttribute("data-kind", "agent");
+    await expect(speech.nth(3)).toContainText("Yes, the **interrupted** reply");
+    const retainedIds = await speech.evaluateAll((entries) =>
+      entries.map((entry) => entry.getAttribute("data-message-id")),
+    );
+    await page.close(); // Interrupt without using End.
+    const reopened = await context.newPage();
+    await reopened.goto(chatUrl);
+    const savedSpeech = reopened
+      .getByRole("log", { name: "Message", exact: true })
+      .locator("[data-voice-caption]");
+    await expect(savedSpeech).toHaveCount(4);
+    expect(
+      await savedSpeech.evaluateAll((entries) =>
+        entries.map((entry) => entry.getAttribute("data-message-id")),
+      ),
+    ).toEqual(retainedIds);
+    await expect(savedSpeech.nth(3)).toContainText(
+      "Yes, the **interrupted** reply",
+    );
+    await reopened.reload();
+    await expect(savedSpeech).toHaveCount(4);
+    await expect(
+      reopened.getByRole("textbox", { name: "Message", exact: true }),
+    ).toBeEnabled();
+    expect(sendRequests).toBe(previousSends);
+    expect(await fixture.pendingInputs()).toBe(previousPending);
     recordConversationBody(bodyStarted);
   } catch (error) {
     recordConversationBody(bodyStarted);

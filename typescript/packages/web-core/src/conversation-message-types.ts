@@ -23,6 +23,7 @@ export interface ConversationMessage {
   order: bigint;
   receivedAt: bigint;
   text: string;
+  voiceCaption?: boolean;
   sourceInputId?: string;
   sourceInputRequestId?: string;
   originalAcceptedAt?: bigint;

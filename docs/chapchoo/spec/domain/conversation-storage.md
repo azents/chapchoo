@@ -227,8 +227,16 @@ original accepted request; it is neither a permanent
 deduplication key nor authority to recover or replay an absent input. Another
 explicit admission with a consumed nonce can produce a new input and message.
 Successful pickup creates the ordinary user receipt. Failed-item deletion and
-native-source replacement leave existing Chat receipts unchanged. Captured
-assistant/model output never appends chat.
+native-source replacement leave existing Chat receipts unchanged.
+
+Voice captions are a separate speech origin in the same receipt order.
+The server accepts them only from an authenticated Connector response to the
+owner's caption pull and rechecks the live call's Chat, tab, execution, route
+and native source in the write transaction. Each nonempty segment retains one
+receipt and its speaker. Later text can update that same entry; a missing
+segment, dropped request or call end does not erase it. Reading committed
+speech requires neither a completion event nor a live call. Retention neither
+accepts another input nor invokes `send`.
 
 Owner `ReadMessagePage` revalidates the current private Agent owner, Team
 membership and exact product conversation on every read. No native
@@ -240,15 +248,18 @@ receipt region followed by every complete message body in receipt order.
 Each body frame is at most 32 KiB. Consumers assemble and validate the extent
 before publishing the page. The Store batches body reads for pages within its
 2 MiB buffer budget and streams larger pages in pieces. The Standalone app
-also delivers complete pages to the Chat view.
+also delivers complete pages to the Chat view. For a recent window containing
+speech, an unfrozen head refresh rereads the latest page instead of reusing
+potentially stale caption bodies. The metadata query captures the bounded
+caption bodies together with their lengths; the stream uses those bytes.
 
 The Store/service performs explicit Agent message publication. It checks
 the current authenticated Connector execution/route and actual Agent/conversation
 ownership independently of native readiness, native IDs or the UI's selected
 conversation. The component-only [server-tools boundary](server-tools.md)
 exposes this operation as intentional `send` to the fixed native owner.
-There is no owner-selected recipient or publication retry key. Ordinary native
-output does not append independent chat receipts. The
+There is no owner-selected recipient or publication retry key. Outside the
+authorized voice caption pull, ordinary native output does not append chat. The
 [Chat browser](conversation-web.md) reads these messages separately from actual
 native activity and full-record history.
 

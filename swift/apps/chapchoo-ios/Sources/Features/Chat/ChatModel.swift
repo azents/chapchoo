@@ -230,8 +230,21 @@ final class ChatModel {
           let previousOrder = previous.messages.last?.order ?? 0
           state.messages.append(contentsOf: updates.filter { $0.order > previousOrder })
         } else {
-          state.messages = updates
-          reachedStart = false
+          if let first = updates.first, state.conversationID == page.conversationID,
+            let end = state.messages.last, end.order <= page.head,
+            let overlap = state.messages.firstIndex(where: {
+              $0.id == first.id && $0.order == first.order
+            }),
+            overlap > 0, state.messages.count - overlap <= updates.count,
+            zip(state.messages.dropFirst(overlap), updates).allSatisfy({
+              $0.id == $1.id && $0.order == $1.order
+            })
+          {
+            state.messages = Array(state.messages.prefix(overlap)) + updates
+          } else {
+            state.messages = updates
+            reachedStart = false
+          }
         }
         state.conversationID = page.conversationID
         state.loaded = true

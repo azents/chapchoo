@@ -243,16 +243,48 @@ export class MessageReadSession {
         incoming.conversationId !== previous.conversationId ||
         incoming.window.type === "latest"
       ) {
-        this.before = undefined;
+        // A head refresh can supply newer speech in the same receipt slots.
+        // Retain the already loaded prefix only if the windows share an
+        // authoritative boundary and the owner did not select Latest.
+        const first = incoming.messages[0];
+        const overlap = first
+          ? previous.messages.findIndex(
+              (message) =>
+                message.order === first.order && message.id === first.id,
+            )
+          : -1;
+        const keepPrefix =
+          window.type === "after" &&
+          !this.selectLatest &&
+          incoming.conversationId === previous.conversationId &&
+          incoming.through >= previous.through &&
+          overlap > 0 &&
+          previous.messages
+            .slice(overlap)
+            .every(
+              (message, index) =>
+                message.id === incoming.messages[index]?.id &&
+                message.order === incoming.messages[index]?.order,
+            );
+        if (!keepPrefix) this.before = undefined;
         this.selectLatest = false;
         this.retryHead = false;
         this.headFailures = 0;
         this.update({
-          region: incoming,
+          region: keepPrefix
+            ? {
+                ...incoming,
+                older: previous.older,
+                messages: [
+                  ...previous.messages.slice(0, overlap),
+                  ...incoming.messages,
+                ],
+              }
+            : incoming,
           read: "ready",
-          olderRead: "ready",
-          readingOlder: false,
-          paginationReset: {},
+          ...(keepPrefix
+            ? {}
+            : { olderRead: "ready", readingOlder: false, paginationReset: {} }),
         });
       } else {
         const region = mergeConversationMessages(previous, incoming);

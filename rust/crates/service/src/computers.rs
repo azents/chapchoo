@@ -96,6 +96,37 @@ impl fmt::Debug for ComputersService {
     }
 }
 impl ComputersService {
+    pub async fn retain_call_captions(
+        &self,
+        token: &SecretDigest,
+        scope: chapchoo_persistence::VoiceCallScope<'_>,
+        call: &str,
+        route: &ResolvedRoute,
+        captions: &[chapchoo_persistence::RetainedCaption<'_>],
+    ) -> Result<(), ServiceError> {
+        let outcome = self
+            .store
+            .voice_call(
+                token.into(),
+                scope,
+                chapchoo_persistence::VoiceCallAction::Retain {
+                    call,
+                    route,
+                    captions,
+                },
+                DirectoryPolicy::default(),
+            )
+            .await?;
+        if matches!(
+            outcome,
+            chapchoo_persistence::VoiceCallOutcome::Inspected { .. }
+        ) {
+            Ok(())
+        } else {
+            Err(ServiceError::domain(DomainReason::InvalidTransition))
+        }
+    }
+
     pub async fn check_voice_offer(
         &self,
         token: &SecretDigest,

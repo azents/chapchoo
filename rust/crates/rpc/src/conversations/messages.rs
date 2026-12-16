@@ -41,6 +41,7 @@ fn wire_region_headers(region: &ConversationMessageRegion) -> wire::MessageRegio
             source_input_id: message.receipt.source_input_id.clone(),
             source_input_request_id: message.receipt.source_input_request_id.clone(),
             original_accepted_at: message.receipt.original_accepted_at,
+            voice_caption: message.caption_body.is_some(),
             attachments: message
                 .attachments
                 .iter()
@@ -195,22 +196,37 @@ async fn body_stream(
         .map(|message| {
             let length = u32::try_from(message.bytes)
                 .map_err(|_| Status::out_of_range("Message body exceeds the read range"))?;
-            Ok((Arc::<str>::from(message.receipt.id.as_str()), length))
+            Ok((
+                Arc::<str>::from(message.receipt.id.as_str()),
+                length,
+                message.caption_body.clone().map(Arc::<str>::from),
+            ))
         })
         .collect::<Result<Vec<_>, Status>>()?
         .into_iter()
-        .flat_map(|(id, length)| {
+        .flat_map(|(id, length, caption)| {
             (0..length)
                 .step_by(BODY_CHUNK_BYTES as usize)
-                .map(move |offset| (id.clone(), length, offset))
+                .map(move |offset| (id.clone(), length, offset, caption.clone()))
         });
     let service = service.clone();
-    let bodies = tokio_stream::iter(offsets).then(move |(id, length, offset)| {
+    let bodies = tokio_stream::iter(offsets).then(move |(id, length, offset, caption)| {
         let service = service.clone();
         let actor = actor.clone();
         let scope = scope.clone();
         async move {
             service.admit()?;
+            if let Some(text) = caption {
+                // Captions fit one frame and came from the authorized selection
+                // together with their metadata, even when typed bodies are large.
+                return Ok(wire::MessagePageFrame {
+                    part: Some(Part::Body(wire::FieldChunk {
+                        content: text.as_bytes().to_vec(),
+                        offset: 0,
+                        total_bytes: i64::from(length),
+                    })),
+                });
+            }
             let chunk = service
                 .conversation
                 .message_chunk(

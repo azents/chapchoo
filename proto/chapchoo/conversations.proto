@@ -176,6 +176,7 @@ message MessageMetadata {
   // Read-only acknowledgement correlation. Never a publication resend key.
   optional string source_input_request_id = 8;
   repeated MessageAttachment attachments = 9;
+  bool voice_caption = 10;
 }
 message MessageAttachment {
   string id = 1;

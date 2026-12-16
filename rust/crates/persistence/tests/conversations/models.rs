@@ -386,6 +386,7 @@ fn sqlite_model_selection_serializes_with_start_and_keeps_exact_receipts() -> Re
     runtime.block_on(exercise(&store, &f))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     for expected in [
+        "00000000000055",
         "00000000000054",
         "00000000000053",
         "00000000000052",
@@ -448,6 +449,7 @@ fn postgres_model_selection_serializes_with_start_and_keeps_exact_receipts() -> 
         runtime.block_on(exercise(&store, &f))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         for expected in [
+            "00000000000055",
             "00000000000054",
             "00000000000053",
             "00000000000052",

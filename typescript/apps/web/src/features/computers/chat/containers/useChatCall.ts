@@ -23,6 +23,7 @@ function failure(error: unknown): Display["error"] {
 
 export function useChatCall(
   agentId: string,
+  refreshMessages: () => void,
   conversationId?: string,
   nativeSession?: string,
 ): ChatProps["voice"] {
@@ -33,7 +34,6 @@ export function useChatCall(
   const attempt = useRef<AbortController | null>(null);
   const media = useRef<VoicePeer | null>(null);
   const [display, setDisplay] = useState<Display>(idle);
-  const [captions, setCaptions] = useState<Controls["captions"]>([]);
   useLayoutEffect(() => {
     function close(): void {
       attempt.current?.abort();
@@ -43,10 +43,8 @@ export function useChatCall(
     function hide(): void {
       close();
       setDisplay(idle);
-      setCaptions([]);
     }
     setDisplay(idle);
-    setCaptions([]);
     window.addEventListener("pagehide", hide);
     return () => {
       window.removeEventListener("pagehide", hide);
@@ -62,11 +60,9 @@ export function useChatCall(
     attempt.current = null;
     media.current = null;
     setDisplay({ ...idle, error });
-    setCaptions([]);
   };
   return {
     ...display,
-    captions,
     start() {
       if (attempt.current) {
         return;
@@ -146,16 +142,13 @@ export function useChatCall(
             if (life.signal.aborted) {
               return;
             }
-            if (result.ended) {
-              setCaptions([]);
-              return;
+            refreshMessages();
+            if (!result.ended) {
+              window.setTimeout(() => readCaptions(callId), 1000);
             }
-            setCaptions(result.segments);
-            window.setTimeout(() => readCaptions(callId), 1000);
           })
           .catch((error: unknown) => {
             if (!life.signal.aborted) {
-              setCaptions([]);
               const code = requestCode(error);
               if (
                 code === null ||

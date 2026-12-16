@@ -23,6 +23,8 @@ pub struct ConversationMessageMetadata {
     pub receipt: ConversationMessageReceipt,
     pub bytes: i64,
     pub attachments: Vec<ConversationMessageAttachment>,
+    /// Snapshot of the bounded mutable speech text at metadata selection.
+    pub caption_body: Option<String>,
 }
 #[derive(Debug)]
 pub struct ConversationMessageAttachment {
@@ -148,9 +150,22 @@ pub(super) struct MessageOrder {
     #[diesel(sql_type=BigInt)]
     pub(super) last_order: i64,
 }
+macro_rules! allocate_message_order {
+    ($connection:expr,$dialect:expr,$conversation:expr) => {{
+        use $crate::conversations::messages::MessageOrder;
+        let conversation = $conversation;
+        diesel::sql_query($dialect.query("INSERT INTO conversation_message_heads(conversation_id,last_order) VALUES(?,0) ON CONFLICT(conversation_id) DO NOTHING"))
+            .bind::<IdentitySql,_>(conversation).execute($connection).await?;
+        // The UPDATE owns the allocation row until the whole operation commits.
+        // Rollback restores both the allocation head and the immutable message.
+        diesel::sql_query($dialect.query("UPDATE conversation_message_heads SET last_order=last_order+1 WHERE conversation_id=? AND last_order<9223372036854775807 RETURNING last_order"))
+            .bind::<IdentitySql,_>(conversation).get_result::<MessageOrder>($connection).await.optional()?.ok_or(StoreError::InvalidTransition)?.last_order
+    }};
+}
+pub(super) use allocate_message_order;
 macro_rules! append_message {
     ($connection:expr,$dialect:expr,$conversation:expr,$origin:expr,$text:expr,$now:expr) => {{
-        use $crate::conversations::messages::{MessageOrder,MessageOrigin};
+        use $crate::conversations::messages::MessageOrigin;
         let conversation = $conversation;
         let now = $now;
         let message = EntityId::generate(now)?;
@@ -159,12 +174,7 @@ macro_rules! append_message {
                 (ConversationMessageRole::User,"USER",Some(input),Some(request_id),Some(accepted_at)),
             MessageOrigin::Agent => (ConversationMessageRole::Agent,"AGENT",None,None,None),
         };
-        diesel::sql_query($dialect.query("INSERT INTO conversation_message_heads(conversation_id,last_order) VALUES(?,0) ON CONFLICT(conversation_id) DO NOTHING"))
-            .bind::<IdentitySql,_>(conversation).execute($connection).await?;
-        // The UPDATE owns the allocation row until the whole operation commits.
-        // Rollback restores both the allocation head and the immutable message.
-        let order = diesel::sql_query($dialect.query("UPDATE conversation_message_heads SET last_order=last_order+1 WHERE conversation_id=? AND last_order<9223372036854775807 RETURNING last_order"))
-            .bind::<IdentitySql,_>(conversation).get_result::<MessageOrder>($connection).await.optional()?.ok_or(StoreError::InvalidTransition)?.last_order;
+        let order = $crate::conversations::messages::allocate_message_order!($connection,$dialect,conversation);
         diesel::sql_query($dialect.query("INSERT INTO conversation_messages(id,conversation_id,role,body,receipt_order,received_at,source_input_id,source_input_request_id,original_accepted_at) VALUES(?,?,?,?,?,?,?,?,?)"))
             .bind::<IdentitySql,_>(message).bind::<IdentitySql,_>(conversation)
             .bind::<Text,_>(stored_role).bind::<Text,_>($text.as_str())
@@ -198,6 +208,8 @@ struct MetadataRow {
     original_accepted_at: Option<i64>,
     #[diesel(sql_type=BigInt)]
     bytes: i64,
+    #[diesel(sql_type=Nullable<Text>)]
+    caption_body: Option<String>,
 }
 impl MetadataRow {
     fn metadata(self, conversation: EntityId) -> Result<ConversationMessageMetadata, StoreError> {
@@ -221,6 +233,7 @@ impl MetadataRow {
             },
             bytes: self.bytes,
             attachments: Vec::new(),
+            caption_body: self.caption_body,
         })
     }
 }
@@ -270,21 +283,24 @@ impl Store {
             if conversation!(connection, dialect, conversation).agent_id != agent {
                 return Err(StoreError::NotFound);
             }
-            let values = diesel::sql_query(dialect.query(
-                "SELECT body FROM conversation_messages WHERE conversation_id=? AND receipt_order BETWEEN ? AND ? ORDER BY receipt_order LIMIT 26",
+            let mut values = diesel::sql_query(dialect.query(
+                "SELECT body FROM conversation_chat_history WHERE conversation_id=? AND receipt_order BETWEEN ? AND ? ORDER BY receipt_order LIMIT 26",
             ))
             .bind::<IdentitySql, _>(conversation)
             .bind::<BigInt, _>(first.receipt.receipt_order)
             .bind::<BigInt, _>(last.receipt.receipt_order)
             .load::<MessageBodyRow>(connection)
             .await?;
-            if values.len() != messages.len()
-                || values
-                    .iter()
-                    .zip(messages)
-                    .any(|(row, metadata)| i64::try_from(row.body.len()) != Ok(metadata.bytes))
-            {
+            if values.len() != messages.len() {
                 return Err(StoreError::Integrity);
+            }
+            for (row, metadata) in values.iter_mut().zip(messages) {
+                if let Some(text) = &metadata.caption_body {
+                    row.body.clone_from(text);
+                }
+                if i64::try_from(row.body.len()) != Ok(metadata.bytes) {
+                    return Err(StoreError::Integrity);
+                }
             }
             Ok(Some(values.into_iter().map(|row| row.body).collect()))
         })
@@ -523,14 +539,45 @@ impl Store {
             .await
             .optional()?
             .map_or(0, |row| row.last_order);
-            let cache_verified = if let Some((order, receipt_id)) = request.cached_head
+            let recent_speech_at = match (request.cached_head, request.window) {
+                (Some((order, _)), _) => Some(order),
+                (
+                    None,
+                    ConversationMessageWindow::After {
+                        order,
+                        through: None,
+                    },
+                ) => Some(order),
+                _ => None,
+            };
+            // A bounded cached tail can contain mutable caption text.
+            let reread_speech = if let Some(order) = recent_speech_at
+                && order > 0
+                && order <= head
+            {
+                diesel::sql_query(dialect.query(
+                    "SELECT id FROM conversation_voice_captions
+                     WHERE conversation_id=? AND receipt_order BETWEEN ? AND ? LIMIT 1",
+                ))
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<BigInt, _>(order.saturating_sub(24))
+                .bind::<BigInt, _>(order)
+                .get_result::<super::authority::LockedTeam>(connection)
+                .await
+                .optional()?
+                .is_some()
+            } else {
+                false
+            };
+            let cache_verified = if !reread_speech
+                && let Some((order, receipt_id)) = request.cached_head
                 && expected == Some(conversation)
                 && order > 0
                 && order <= head
             {
                 let receipt = EntityId::from_dto(EntityKind::ConversationMessage, receipt_id)?;
                 diesel::sql_query(dialect.query(
-                    "SELECT id FROM conversation_messages
+                    "SELECT id FROM conversation_chat_history
                      WHERE conversation_id=? AND receipt_order=? AND id=?",
                 ))
                 .bind::<IdentitySql, _>(conversation)
@@ -555,6 +602,7 @@ impl Store {
             let reset = current
                 && (expected != Some(conversation)
                     || head_retreated
+                    || reread_speech
                     || request.cached_head.is_some() && !cache_verified);
             let window = if reset {
                 ConversationMessageWindow::Latest
@@ -581,7 +629,7 @@ impl Store {
             };
             let direction = if newer { "ASC" } else { "DESC" };
             let sql = format!(
-                "SELECT id,role,receipt_order,received_at,source_input_id,source_input_request_id,original_accepted_at,CAST({bytes} AS BIGINT) AS bytes FROM conversation_messages WHERE conversation_id=? AND receipt_order>? AND receipt_order<=? AND (? IS NULL OR receipt_order<?) ORDER BY receipt_order {direction} LIMIT ?"
+                "SELECT id,role,receipt_order,received_at,source_input_id,source_input_request_id,original_accepted_at,CAST({bytes} AS BIGINT) AS bytes,caption_body FROM conversation_chat_history WHERE conversation_id=? AND receipt_order>? AND receipt_order<=? AND (? IS NULL OR receipt_order<?) ORDER BY receipt_order {direction} LIMIT ?"
             );
             let rows = diesel::sql_query(dialect.query(&sql))
                 .bind::<IdentitySql, _>(conversation)

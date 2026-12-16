@@ -34,6 +34,7 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   let starts = 0;
   let offers = 0;
   let captionReads = 0;
+  let storedMessages = input.initialMessages;
   const pendingCaption = Promise.withResolvers<void>();
   const releaseCaption = Promise.withResolvers<void>();
   let tab: string | null = null;
@@ -86,28 +87,32 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
         if (captionReads > 4) {
           pendingCaption.resolve();
           await releaseCaption.promise;
-          value = {
-            segments: [{ segment: 4, assistant: false, text: "Stale speech" }],
-            ended: false,
-          };
         } else {
-          value = {
-            segments: [
-              { segment: 1, assistant: false, text: "Provisional user speech" },
-              { segment: 2, assistant: true, text: "Provisional reply" },
-              ...(captionReads === 4
-                ? [
-                    {
-                      segment: 3,
-                      assistant: false,
-                      text: "Speech after a missed response",
-                    },
-                  ]
-                : []),
-            ],
-            ended: false,
+          const turns = [
+            { role: "user", text: "Provisional user speech" },
+            { role: "agent", text: "Provisional **reply**" },
+            ...(captionReads === 4
+              ? [
+                  {
+                    role: "user",
+                    text: "Speech after a missed response",
+                  } as const,
+                ]
+              : []),
+          ] as const;
+          storedMessages = {
+            ...input.initialMessages,
+            through: BigInt(turns.length),
+            messages: turns.map((turn, index) => ({
+              ...turn,
+              id: `speech-${index}`,
+              order: BigInt(index + 1),
+              receivedAt: BigInt(index + 1),
+              voiceCaption: true,
+            })),
           };
         }
+        value = { segments: [], ended: false };
       } else if (method === "conversations.exchangeCallOffer") {
         offers++;
         if (req.callId === "call-4" || req.callId === "call-5") {
@@ -180,7 +185,7 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
           value = input.initialConversation;
           break;
         case "conversations.messages":
-          value = input.initialMessages;
+          value = storedMessages;
           break;
         case "conversations.model":
           value = {};
@@ -245,16 +250,16 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   await button("Turn microphone on").click();
   await expect(button("Mute microphone")).toBeEnabled();
   expect(await tracks()).toBe("ended,live");
-  const captions = page.locator("[data-call-caption]");
+  const captions = page.locator("[data-voice-caption]");
   await expect(captions.nth(0)).toContainText("Provisional user speech");
-  await expect(captions.nth(1)).toContainText("Provisional reply");
+  await expect(captions.nth(1)).toContainText("Provisional **reply**");
   await expect(captions.nth(2)).toContainText("Speech after a missed response");
   await pendingCaption.promise;
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent("pagehide")),
   );
   releaseCaption.resolve();
-  await expect(captions).toHaveCount(0);
+  await expect(captions).toHaveCount(3);
   expect(await tracks()).toBe("ended,ended");
   await expect
     .poll(() => ended.slice())

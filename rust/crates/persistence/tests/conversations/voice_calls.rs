@@ -1,8 +1,9 @@
 use super::*;
 use chapchoo_domain::LaunchCapture;
 use chapchoo_persistence::{
-    ConversationInputPreparation, VoiceCallAction as Action, VoiceCallOutcome as Outcome,
-    VoiceCallScope,
+    ConversationInputPreparation, ConversationMessageRole, ConversationMessageWindow,
+    CurrentMessagePageRequest, RetainedCaption, VoiceCallAction as Action,
+    VoiceCallOutcome as Outcome, VoiceCallScope,
 };
 
 async fn exercise(
@@ -138,6 +139,111 @@ async fn exercise(
             .is_err()
     );
     assert!(grant.remaining_ms > 0 && grant.remaining_ms <= policy.component_validity_ms);
+    let retained = |assistant: &'static str| {
+        [
+            RetainedCaption {
+                segment: 1,
+                assistant: false,
+                text: "Synthetic user speech",
+            },
+            RetainedCaption {
+                segment: 2,
+                assistant: true,
+                text: assistant,
+            },
+        ]
+    };
+    let read = |window| {
+        store.current_message_page(
+            &owner,
+            CurrentMessagePageRequest {
+                agent_id: &f.agent.id,
+                team_id: None,
+                expected_conversation_id: Some(id),
+                exact_conversation_id: Some(id),
+                cached_head: None,
+                window,
+                limit: 25,
+            },
+            f.now,
+        )
+    };
+    let starting_head = read(ConversationMessageWindow::Latest)
+        .await?
+        .region
+        .through;
+    let first = retained("Synthetic reply");
+    assert!(
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(lose),
+                Action::Retain {
+                    call: &call,
+                    route: &route,
+                    captions: &first
+                },
+                policy,
+            )
+            .await
+            .is_err()
+    );
+    store
+        .voice_call(
+            (&owner).into(),
+            scope(win),
+            Action::Retain {
+                call: &call,
+                route: &route,
+                captions: &first,
+            },
+            policy,
+        )
+        .await?;
+    let initial = read(ConversationMessageWindow::Latest).await?.region;
+    assert_eq!(initial.through, starting_head + 2);
+    let segment_id = &initial
+        .messages
+        .last()
+        .ok_or("Missing captured reply")?
+        .receipt
+        .id;
+    let interrupted = "Synthetic reply with **unfinished** words";
+    for captions in [&retained(interrupted)[..], &first[..], &[][..]] {
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(win),
+                Action::Retain {
+                    call: &call,
+                    route: &route,
+                    captions,
+                },
+                policy,
+            )
+            .await?;
+    }
+    let refreshed = read(ConversationMessageWindow::After {
+        order: initial.through,
+        through: None,
+    })
+    .await?;
+    assert!(refreshed.reset);
+    let reply = refreshed
+        .region
+        .messages
+        .last()
+        .ok_or("Missing updated reply")?;
+    assert_eq!(reply.receipt.role, ConversationMessageRole::Agent);
+    assert_eq!(&reply.receipt.id, segment_id);
+    assert_eq!(reply.caption_body.as_deref(), Some(interrupted));
+    let speech = &refreshed.region.messages[refreshed.region.messages.len() - 2];
+    assert_eq!(speech.receipt.role, ConversationMessageRole::User);
+    assert_eq!(
+        speech.caption_body.as_deref(),
+        Some("Synthetic user speech")
+    );
+    assert!(speech.receipt.source_input_id.is_none());
     assert!(
         store
             .voice_execution_grant(&source, &f.other_agent, id, &call)
@@ -198,6 +304,31 @@ async fn exercise(
         return Err("No successor admission".into());
     };
     assert_ne!(second, call);
+    let stale = retained("Stale response from original call, not to be kept");
+    assert_eq!(
+        store
+            .voice_call(
+                (&owner).into(),
+                scope(win),
+                Action::Retain {
+                    call: &call,
+                    route: &route,
+                    captions: &stale
+                },
+                policy,
+            )
+            .await?,
+        Outcome::Retired
+    );
+    let reopened = read(ConversationMessageWindow::Latest).await?.region;
+    assert_eq!(reopened.through, initial.through);
+    assert_eq!(
+        reopened
+            .messages
+            .last()
+            .and_then(|m| m.caption_body.as_deref()),
+        Some(interrupted)
+    );
     assert!(
         store
             .voice_execution_grant(&source, &f.agent.id, id, &call)
