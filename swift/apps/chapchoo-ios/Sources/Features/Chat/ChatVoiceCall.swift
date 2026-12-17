@@ -1,6 +1,7 @@
 import AVFAudio
 import Foundation
 import GRPCCore
+import OSLog
 import Observation
 
 enum VoiceCallFailure: Error {
@@ -26,7 +27,16 @@ final class ChatVoiceCall {
   private(set) var phase = Phase.idle
   private(set) var issue: String?
   private(set) var started: Date?
+  private struct Lease {
+    let id: String
+    let transport: VoiceCallTransport
+  }
+
+  private static let logger = Logger(subsystem: "com.chapchoo.ios", category: "VoiceCall")
   private var attempt: UUID?
+  @ObservationIgnored private var activeLease: Lease?
+  @ObservationIgnored private var renewal: Task<Void, Never>?
+  @ObservationIgnored private var expiry: Task<Void, Never>?
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var media: (any VoiceMedia)?
   private let tabID = UUID().uuidString
@@ -67,13 +77,58 @@ final class ChatVoiceCall {
   }
 
   func end() {
+    finish()
+  }
+
+  private func finish(remoteAlreadyRetired: Bool = false) {
+    let lease = activeLease
+    activeLease = nil
     attempt = nil
+    renewal?.cancel()
+    renewal = nil
+    expiry?.cancel()
+    expiry = nil
     task?.cancel()
     task = nil
     media?.close()
     media = nil
     started = nil
     phase = .idle
+    if let lease, !remoteAlreadyRetired { retire(lease) }
+  }
+
+  private func retire(_ lease: Lease) {
+    Task {
+      do {
+        try await Self.release(lease)
+      } catch  where Self.isTransient(error) {
+        do {
+          try await Self.release(lease)
+        } catch {
+          Self.reportRetirementFailure(error)
+        }
+      } catch {
+        Self.reportRetirementFailure(error)
+      }
+    }
+  }
+
+  private static func release(_ lease: Lease) async throws {
+    let result = try await lease.transport.lease(.endCallID(lease.id))
+    guard case .retired = result.outcome else { throw VoiceCallFailure.connection }
+  }
+
+  private static func isTransient(_ error: any Error) -> Bool {
+    if case ClientFailure.unavailable = error { return true }
+    guard let error = error as? RPCError else { return false }
+    return [.unavailable, .resourceExhausted, .deadlineExceeded].contains(error.code)
+  }
+
+  private static func reportRetirementFailure(_ error: any Error) {
+    let reason =
+      (error as? RPCError).map { String(describing: $0.code) }
+      ?? String(describing: type(of: error))
+    logger.error("Voice lease retirement could not be confirmed: \(reason, privacy: .public)")
   }
 
   func toggleMute() {
@@ -87,31 +142,24 @@ final class ChatVoiceCall {
     _ id: UUID, transport: VoiceCallTransport,
     refresh: @escaping @MainActor () async -> Void
   ) async {
-    var lease: String?
-    var renewal: Task<Void, Never>?
-    var expiry: Task<Void, Never>?
-    defer {
-      renewal?.cancel()
-      expiry?.cancel()
-      if attempt == id { end() }
-      if let lease {
-        Task { _ = try? await transport.lease(.endCallID(lease)) }
-      }
-    }
+    defer { if attempt == id { finish() } }
 
     do {
       let requested = ContinuousClock.now
       // Let admission settle after local cancellation so a late grant can be retired.
       let admission = Task { try await transport.lease(.startAttemptID(id.uuidString)) }
       let result = try await admission.value
-      if case .admitted(let grant) = result.outcome {
-        lease = grant.callID
-      }
-      try Task.checkCancellation()
       guard case .admitted(let grant) = result.outcome else {
+        try Task.checkCancellation()
         if case .busy = result.outcome { throw VoiceCallFailure.busy }
         throw VoiceCallFailure.connection
       }
+      let lease = Lease(id: grant.callID, transport: transport)
+      guard !Task.isCancelled, attempt == id else {
+        retire(lease)
+        return
+      }
+      activeLease = lease
       var deadline = requested.advanced(by: .milliseconds(grant.remainingMs))
       guard ContinuousClock.now < deadline else { throw VoiceCallFailure.connection }
       expiry = Task {
@@ -130,11 +178,12 @@ final class ChatVoiceCall {
             let remaining = ContinuousClock.now.duration(to: deadline)
             guard remaining > .zero else { throw VoiceCallFailure.connection }
             try await waitForRenewal(remaining / 2)
+            guard !Task.isCancelled, attempt == id else { return }
             let requested = ContinuousClock.now
             let result = try await transport.lease(.renewCallID(grant.callID))
             guard !Task.isCancelled, attempt == id else { return }
             if case .retired = result.outcome {
-              end()
+              finish(remoteAlreadyRetired: true)
               return
             }
             guard case .current(let next) = result.outcome, next.callID == grant.callID,
@@ -161,7 +210,10 @@ final class ChatVoiceCall {
         do {
           let retired = try await transport.isRetired(grant.callID)
           try Task.checkCancellation()
-          if retired { return }
+          if retired {
+            finish(remoteAlreadyRetired: true)
+            return
+          }
           await refresh()
         } catch let error as RPCError
           where [.unavailable, .resourceExhausted, .deadlineExceeded].contains(error.code)
