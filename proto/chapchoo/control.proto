@@ -504,7 +504,8 @@ enum ForwardingOutcome {
   FORWARDING_OUTCOME_NOT_OWNER = 2;
   FORWARDING_OUTCOME_UNAVAILABLE = 3;
   FORWARDING_OUTCOME_OVERLOADED = 4;
-  FORWARDING_OUTCOME_UNCERTAIN = 5;
+  // A failed request does not establish non-execution.
+  FORWARDING_OUTCOME_FAILED = 5;
 }
 message ProviderInvocationResult {
   ForwardingOutcome outcome = 1;

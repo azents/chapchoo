@@ -442,14 +442,40 @@ fn call_status(error: CallFailure) -> Status {
             Status::resource_exhausted("Component queue capacity is exhausted")
         }
         CallFailure::Unavailable => Status::unavailable("Component connection is unavailable"),
-        CallFailure::Uncertain => Status::unavailable("Component effect outcome is uncertain"),
+        CallFailure::ReplyUnavailable => {
+            Status::unavailable("Component reply could not be verified")
+        }
     }
 }
 fn outcome(error: CallFailure) -> wire::ForwardingOutcome {
     match error {
         CallFailure::Overloaded => wire::ForwardingOutcome::Overloaded,
-        CallFailure::Uncertain => wire::ForwardingOutcome::Uncertain,
+        CallFailure::ReplyUnavailable => wire::ForwardingOutcome::Failed,
         _ => wire::ForwardingOutcome::Unavailable,
+    }
+}
+
+enum ProviderDispatchFailure {
+    BeforeEnqueue(Box<Status>),
+    AfterEnqueueBoundary(Box<Status>),
+}
+
+impl ProviderDispatchFailure {
+    fn before_enqueue(status: Status) -> Self {
+        Self::BeforeEnqueue(Box::new(status))
+    }
+
+    fn after_enqueue_boundary(status: Status) -> Self {
+        Self::AfterEnqueueBoundary(Box::new(status))
+    }
+}
+
+impl From<ProviderDispatchFailure> for Status {
+    fn from(failure: ProviderDispatchFailure) -> Self {
+        match failure {
+            ProviderDispatchFailure::BeforeEnqueue(status)
+            | ProviderDispatchFailure::AfterEnqueueBoundary(status) => *status,
+        }
     }
 }
 
@@ -560,8 +586,23 @@ impl ComponentConnectionServices {
         command: wire::ProviderCommand,
         deadline: Instant,
     ) -> Result<wire::ProviderInvocationResult, Status> {
-        self.inner.verify(entry).await?;
-        native_retirement::before_forward(entry, &command)?;
+        self.dispatch_entry_with_evidence(entry, command, deadline)
+            .await
+            .map_err(Status::from)
+    }
+
+    async fn dispatch_entry_with_evidence(
+        &self,
+        entry: &Connection,
+        command: wire::ProviderCommand,
+        deadline: Instant,
+    ) -> Result<wire::ProviderInvocationResult, ProviderDispatchFailure> {
+        self.inner
+            .verify(entry)
+            .await
+            .map_err(ProviderDispatchFailure::before_enqueue)?;
+        native_retirement::before_forward(entry, &command)
+            .map_err(ProviderDispatchFailure::before_enqueue)?;
         let expected = command.clone();
         match entry
             .calls
@@ -569,15 +610,19 @@ impl ComponentConnectionServices {
             .await
         {
             Ok(Reply::Provider(result)) => {
-                native_retirement::result(entry, &result)?;
+                native_retirement::result(entry, &result)
+                    .map_err(ProviderDispatchFailure::after_enqueue_boundary)?;
                 Ok(wire::ProviderInvocationResult {
                     outcome: wire::ForwardingOutcome::Completed as i32,
                     result: Some(*result),
                 })
             }
-            Ok(_) => Err(Status::internal("Provider reply kind mismatch")),
+            Ok(_) => Err(ProviderDispatchFailure::after_enqueue_boundary(
+                Status::internal("Provider reply kind mismatch"),
+            )),
             Err(error) => {
-                native_retirement::forwarding_failed(entry, &expected, error)?;
+                native_retirement::forwarding_failed(entry, &expected, error)
+                    .map_err(ProviderDispatchFailure::after_enqueue_boundary)?;
                 Ok(wire::ProviderInvocationResult {
                     outcome: outcome(error) as i32,
                     result: None,

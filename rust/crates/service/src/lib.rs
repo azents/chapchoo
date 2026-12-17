@@ -38,6 +38,7 @@ pub use chapchoo_domain::{
     DisplaySettings, DockerDaemonId, EmailAddress, MembershipRole, Password, ProviderKind,
     ProviderSubstrate, TeamKind, TeamRole,
 };
+pub use chapchoo_persistence::PrepareDispatchAdmission;
 pub use chapchoo_persistence::{
     AcceptConversationInput, AgentAttachmentFile, AgentAuthenticationSelection,
     AgentCreationResult, AgentProfileImage, AgentRemoval, AgentSummary,

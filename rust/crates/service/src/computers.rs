@@ -1098,7 +1098,7 @@ impl ComputersService {
         source: &ProviderSource<'_>,
         scope: ComputerRequest<'_>,
         execution: &str,
-    ) -> Result<bool, ServiceError> {
+    ) -> Result<chapchoo_persistence::PrepareDispatchAdmission, ServiceError> {
         Ok(self
             .store
             .claim_execution_dispatch(source, scope, execution)
@@ -1158,12 +1158,11 @@ impl ComputersService {
     pub async fn release_undelivered_prepare(
         &self,
         source: &ProviderSource<'_>,
-        scope: ComputerRequest<'_>,
-        execution: &str,
+        claim: chapchoo_persistence::FreshPrepareDispatch,
     ) -> Result<(), ServiceError> {
         Ok(self
             .store
-            .release_undelivered_prepare(source, scope, execution)
+            .release_undelivered_prepare(source, claim)
             .await?)
     }
     pub async fn report_preparation_blocked(

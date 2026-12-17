@@ -11,8 +11,9 @@ use chapchoo_domain::{
 };
 use chapchoo_persistence::{
     ComputerRequest, CreateCloudAgent, CreationOutcome, ExecutionDraft, LifecycleRequest,
-    ManagedResource, ManagedResourceKind, ProviderSource, ResourceEvidence as NativeEvidence,
-    ResourceReport, Store, StoreError, prepare_postgres, prepare_sqlite,
+    ManagedResource, ManagedResourceKind, PrepareDispatchAdmission, ProviderSource,
+    ResourceEvidence as NativeEvidence, ResourceReport, Store, StoreError, prepare_postgres,
+    prepare_sqlite,
 };
 use diesel::{Connection, connection::SimpleConnection};
 use diesel_async::{AsyncPgConnection, async_connection_wrapper::AsyncConnectionWrapper};
@@ -299,29 +300,31 @@ async fn exercise(
         .reserve_execution(&source, dispatch, &draft("dispatch-once"))
         .await?;
     let dispatch_id = dispatch_execution.execution_id.as_str();
-    assert!(
-        store
-            .claim_execution_dispatch(&source, dispatch, dispatch_id)
-            .await?
-    );
+    let PrepareDispatchAdmission::FreshClaim(first_claim) = store
+        .claim_execution_dispatch(&source, dispatch, dispatch_id)
+        .await?
+    else {
+        return Err("Expected a fresh Prepare claim".into());
+    };
     let admitted = store
         .delivery_snapshot(Some(&owner_digest), dispatch, Some(dispatch_id))
         .await?;
     assert!(admitted.computer.prepare_admitted_at.is_some());
     assert!(admitted.computer.initial_start_dispatch_at.is_none());
     store
-        .release_undelivered_prepare(&source, dispatch, dispatch_id)
+        .release_undelivered_prepare(&source, first_claim)
         .await?;
-    assert!(
-        store
-            .claim_execution_dispatch(&source, dispatch, dispatch_id)
-            .await?
-    );
+    let PrepareDispatchAdmission::FreshClaim(next_claim) = store
+        .claim_execution_dispatch(&source, dispatch, dispatch_id)
+        .await?
+    else {
+        return Err("Expected release to permit a fresh Prepare claim".into());
+    };
     store
         .mark_start_dispatched(&source, dispatch, dispatch_id)
         .await?;
     store
-        .release_undelivered_prepare(&source, dispatch, dispatch_id)
+        .release_undelivered_prepare(&source, next_claim)
         .await?;
     assert!(
         store
@@ -336,6 +339,7 @@ async fn exercise(
         !store
             .claim_execution_dispatch(&source, dispatch, dispatch_id)
             .await?
+            .is_admitted()
     );
     let successor_owner = replace_provider(&store, &source).await?;
     let successor = ProviderSource {
@@ -346,6 +350,7 @@ async fn exercise(
         !store
             .claim_execution_dispatch(&successor, dispatch, dispatch_id)
             .await?
+            .is_admitted()
     );
     assert!(matches!(
         store
@@ -442,6 +447,7 @@ async fn exercise(
         store
             .claim_execution_dispatch(&source, retry_scope, dispatch_id)
             .await?
+            .is_admitted()
     );
     assert!(
         store
@@ -1137,6 +1143,7 @@ async fn exercise(
                 &possibly_forwarded.execution_id
             )
             .await?
+            .is_admitted()
     );
     store
         .request_lifecycle(
@@ -1283,11 +1290,39 @@ async fn exercise_named_kubernetes_recovery(
         .iter()
         .find(|r| r.kind() == ManagedResourceKind::Pod)
         .ok_or("Pod")?;
-    assert!(
+    assert!(matches!(
         store
             .claim_execution_dispatch(source, request, execution)
-            .await?
+            .await?,
+        PrepareDispatchAdmission::FreshClaim(_)
+    ));
+    report(
+        store,
+        source,
+        request,
+        pod,
+        ResourceEvidence::DefinitivelyAbsent { expected_uid: None },
+    )
+    .await?;
+    let before_start = store
+        .delivery_snapshot(Some(actor), request, Some(execution))
+        .await?;
+    assert!(before_start.computer.prepare_admitted_at.is_some());
+    assert!(before_start.computer.initial_start_dispatch_at.is_none());
+    assert!(matches!(
+        store
+            .claim_execution_dispatch(source, request, execution)
+            .await?,
+        PrepareDispatchAdmission::RetainedClaim
+    ));
+    let retained = store
+        .delivery_snapshot(Some(actor), request, Some(execution))
+        .await?;
+    assert_eq!(
+        retained.computer.prepare_admitted_at,
+        before_start.computer.prepare_admitted_at
     );
+    assert!(retained.computer.initial_start_dispatch_at.is_none());
     store
         .mark_start_dispatched(source, request, execution)
         .await?;
@@ -1335,11 +1370,12 @@ async fn exercise_named_kubernetes_recovery(
             Err(StoreError::InvalidTransition)
         ));
     }
-    assert!(
+    assert!(matches!(
         store
             .claim_execution_dispatch(source, request, execution)
-            .await?
-    );
+            .await?,
+        PrepareDispatchAdmission::RetainedClaim
+    ));
     let recovered = store
         .reserve_execution(source, request, &draft("different-draft"))
         .await?;
@@ -1391,6 +1427,7 @@ async fn exercise_named_kubernetes_recovery(
         store
             .claim_execution_dispatch(source, request, execution)
             .await?
+            .is_admitted()
     );
     store
         .report_preparation_blocked(source, request, execution)

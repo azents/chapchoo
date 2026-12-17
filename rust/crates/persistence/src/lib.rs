@@ -49,8 +49,9 @@ pub use computer_display_settings::{
     StartDelayEdit,
 };
 pub use computer_executions::{
-    ComputerRequest, ExecutionDraft, ExecutionReservation, ExecutionResources, ManagedComputer,
-    ManagedResourceKind, NativeRetirementAdmission, ProviderMountReport, ProviderSource,
+    ComputerRequest, ExecutionDraft, ExecutionReservation, ExecutionResources,
+    FreshPrepareDispatch, ManagedComputer, ManagedResourceKind, NativeRetirementAdmission,
+    PrepareDispatchAdmission, ProviderMountReport, ProviderSource,
 };
 pub use computers::integrations::{
     AgentIntegrationAction, AgentIntegrationChange, AgentIntegrationReceipt, AgentMcpPage,

@@ -63,7 +63,7 @@ impl PeerDelivery {
                     Ok(Ok(result)) => result.into_inner(),
                     _ => {
                         return Ok(wire::ProviderInvocationResult {
-                            outcome: wire::ForwardingOutcome::Uncertain as i32,
+                            outcome: wire::ForwardingOutcome::Failed as i32,
                             result: None,
                         });
                     }
@@ -219,7 +219,7 @@ impl PeerDelivery {
                     // receiver did not forward. Never reconnect/replay this call.
                     _ => {
                         return Ok(wire::ProviderInvocationResult {
-                            outcome: wire::ForwardingOutcome::Uncertain as i32,
+                            outcome: wire::ForwardingOutcome::Failed as i32,
                             result: None,
                         });
                     }
@@ -301,7 +301,7 @@ impl PeerDelivery {
                     Ok(Ok(response)) => response.into_inner(),
                     _ => {
                         return Ok(wire::ConnectorInvocationResult {
-                            outcome: wire::ForwardingOutcome::Uncertain as i32,
+                            outcome: wire::ForwardingOutcome::Failed as i32,
                             result: None,
                         });
                     }

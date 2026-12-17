@@ -20,7 +20,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Debug, Clone)]
 struct Probe {
     calls: Arc<Mutex<Vec<wire::ProviderInvocation>>>,
-    native_error: bool,
+    lose_initial_result: bool,
 }
 #[tonic::async_trait]
 impl PeerRelay for Probe {
@@ -39,7 +39,7 @@ impl PeerRelay for Probe {
             .lock()
             .map_err(|_| Status::internal("Probe lock failed"))?;
         calls.push(request.into_inner());
-        if self.native_error {
+        if self.lose_initial_result && calls.len() == 1 {
             return Err(Status::unavailable("Injected transport-style failure"));
         }
         Ok(Response::new(wire::ProviderInvocationResult {
@@ -59,8 +59,8 @@ impl PeerRelay for Probe {
     }
 }
 #[test]
-fn explicit_not_owner_is_the_only_bounded_retry_and_native_error_is_uncertain() -> Result<(), Error>
-{
+fn exact_non_owner_allows_retry_and_lost_result_does_not_block_independent_work()
+-> Result<(), Error> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("retry.sqlite");
     let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
@@ -101,10 +101,10 @@ fn explicit_not_owner_is_the_only_bounded_retry_and_native_error_is_uncertain() 
             .prepare_provider_connection(&key.provider_id, &key.key.token.digest(), &control.id)
             .await?;
         app.admit_component_connection(&prepared).await?;
-        for native_error in [false, true] {
+        for lose_initial_result in [false, true] {
             let probe = Probe {
                 calls: Arc::new(Mutex::new(vec![])),
-                native_error,
+                lose_initial_result,
             };
             let calls = probe.calls.clone();
             let (channel, incoming) = memory_transport();
@@ -118,45 +118,63 @@ fn explicit_not_owner_is_the_only_bounded_retry_and_native_error_is_uncertain() 
             );
             let delivery = PeerDelivery::new(app.clone());
             delivery.register_local(control.id.clone(), channel)?;
+            let request = |request_id: &str| wire::ProviderInvocation {
+                provider_id: key.provider_id.clone(),
+                command: Some(wire::ProviderCommand {
+                    identity: Some(wire::CallIdentity {
+                        request_id: request_id.into(),
+                        call_id: "replaced".into(),
+                        connection_id: String::new(),
+                    }),
+                    remaining_ms: 10_000,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
             let result = delivery
                 .provider(
-                    wire::ProviderInvocation {
-                        provider_id: key.provider_id.clone(),
-                        command: Some(wire::ProviderCommand {
-                            identity: Some(wire::CallIdentity {
-                                request_id: "stable-request".into(),
-                                call_id: "replaced".into(),
-                                connection_id: String::new(),
-                            }),
-                            remaining_ms: 10_000,
-                            ..Default::default()
-                        }),
-                        ..Default::default()
-                    },
+                    request("stable-request"),
                     Instant::now() + Duration::from_secs(5),
                 )
                 .await?;
+            if lose_initial_result {
+                assert_eq!(result.outcome, wire::ForwardingOutcome::Failed as i32);
+                assert!(result.result.is_none());
+                assert_eq!(calls.lock().map_err(|_| "Probe lock failed")?.len(), 1);
+                let independent = delivery
+                    .provider(
+                        request("independent-request"),
+                        Instant::now() + Duration::from_secs(5),
+                    )
+                    .await?;
+                assert_eq!(
+                    independent.outcome,
+                    wire::ForwardingOutcome::Completed as i32
+                );
+            } else {
+                assert_eq!(result.outcome, wire::ForwardingOutcome::Completed as i32);
+            }
             {
                 let calls = calls.lock().map_err(|_| "Probe lock failed")?;
-                if native_error {
-                    assert_eq!(result.outcome, wire::ForwardingOutcome::Uncertain as i32);
-                    assert_eq!(calls.len(), 1);
+                assert_eq!(calls.len(), 2);
+                let first = calls[0]
+                    .command
+                    .as_ref()
+                    .and_then(|c| c.identity.as_ref())
+                    .ok_or("First identity")?;
+                let second = calls[1]
+                    .command
+                    .as_ref()
+                    .and_then(|c| c.identity.as_ref())
+                    .ok_or("Second identity")?;
+                assert_eq!(first.request_id, "stable-request");
+                assert_eq!(first.connection_id, prepared.owner().connection_id);
+                assert_eq!(second.connection_id, prepared.owner().connection_id);
+                if lose_initial_result {
+                    assert_eq!(second.request_id, "independent-request");
                 } else {
-                    assert_eq!(result.outcome, wire::ForwardingOutcome::Completed as i32);
-                    assert_eq!(calls.len(), 2);
-                    let first = calls[0]
-                        .command
-                        .as_ref()
-                        .and_then(|c| c.identity.as_ref())
-                        .ok_or("First identity")?;
-                    let second = calls[1]
-                        .command
-                        .as_ref()
-                        .and_then(|c| c.identity.as_ref())
-                        .ok_or("Second identity")?;
                     assert_eq!(first.request_id, second.request_id);
                     assert_ne!(first.call_id, second.call_id);
-                    assert_eq!(second.connection_id, prepared.owner().connection_id);
                     assert!(
                         calls[1]
                             .command

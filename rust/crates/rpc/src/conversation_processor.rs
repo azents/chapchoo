@@ -1055,8 +1055,10 @@ where
         admitted = start.result.as_ref().and_then(|result| result.admitted),
         "Connector staging admission"
     );
+    // A failed Stage response may have admitted the exact call. Observe its
+    // existing result; never stage it again to recover a lost response.
     match ForwardingOutcome::try_from(start.outcome).ok() {
-        Some(ForwardingOutcome::Uncertain) => {}
+        Some(ForwardingOutcome::Failed) => {}
         Some(ForwardingOutcome::Completed)
             if start.result.is_some_and(|result| {
                 result.admitted == Some(true)
@@ -1078,7 +1080,7 @@ where
         )
         .await?;
         match ForwardingOutcome::try_from(observed.outcome).ok() {
-            Some(ForwardingOutcome::Uncertain) => {}
+            Some(ForwardingOutcome::Failed) => {}
             Some(ForwardingOutcome::Completed) => {
                 if let Some(set) = observed.result.and_then(|reply| reply.staged_attachments) {
                     if set.stage_call_id != call || set.members.is_empty() {
@@ -1494,7 +1496,7 @@ mod attachment_coordination_tests {
     }
 
     #[tokio::test]
-    async fn uncertain_stage_is_observed_not_replayed() -> Result<(), tonic::Status> {
+    async fn lost_stage_result_is_observed_without_replay() -> Result<(), tonic::Status> {
         let mut sent = None;
         let result = stage_then_observe(
             control::StageInputAttachments::default(),
@@ -1505,7 +1507,7 @@ mod attachment_coordination_tests {
                     Operation::StageAttachments(_) => {
                         assert!(sent.replace(id).is_none());
                         Ok(control::ConnectorInvocationResult {
-                            outcome: ForwardingOutcome::Uncertain as i32,
+                            outcome: ForwardingOutcome::Failed as i32,
                             result: None,
                         })
                     }
