@@ -39,6 +39,7 @@ import { WorkSummary } from "./WorkSummary";
 import type { ChatProps, ChatSettingsPage } from "../types";
 import type { ReactElement, ReactNode, Ref } from "react";
 
+const composerActionSize = "2.75rem";
 const paths = {
   waveform: "M3 10v4m4.5-8v12M12 3v18m4.5-14v10m4.5-7v4",
   quietWaveform: "M3 12h.01m4.5 0h.01m4.5 0h.01m4.5 0h.01m4.5 0h.01",
@@ -578,7 +579,7 @@ export function Chat(props: ChatProps): ReactElement {
                           <ActionIcon
                             variant="filled"
                             className={classes.voiceStart}
-                            size="2.75rem"
+                            size={composerActionSize}
                             aria-label={c.voice.start}
                             onClick={voice.start}
                           >
@@ -588,7 +589,7 @@ export function Chat(props: ChatProps): ReactElement {
                           <ActionIcon
                             variant="filled"
                             className={classes.send}
-                            size="2.25rem"
+                            size={composerActionSize}
                             aria-label={c.send}
                             disabled={!props.sendable}
                             onPointerDown={(event) => event.preventDefault()}

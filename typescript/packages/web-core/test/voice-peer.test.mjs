@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { openVoicePeer } from "../dist/voice-peer.js";
+import { openVoicePeer, VoiceMicrophoneError } from "../dist/voice-peer.js";
 import { startVoiceSession } from "../dist/voice-session.js";
 
 function microphone() {
@@ -224,19 +224,43 @@ test("waits for playback and retires capture when the remote track ends", async 
   assert.equal(ctx.peer.closed, true);
 });
 
+test("unmute reports capture failure without sending audio", async () => {
+  const mic = microphone();
+  const ctx = fixture(async () => {
+    if (mic.track.stopped)
+      throw new DOMException("Disconnected", "NotFoundError");
+    return mic;
+  });
+  const call = await openVoicePeer(
+    new AbortController().signal,
+    async () => "answer",
+    () => assert.fail(),
+    ctx.env,
+  );
+  call.mute();
+  await assert.rejects(
+    call.unmute(),
+    (error) =>
+      error instanceof VoiceMicrophoneError && error.reason === "missing",
+  );
+  assert.deepEqual(ctx.peer.replaced, []);
+  call.close();
+});
+
 test("a failed offer exchange closes the peer and does not keep recording", async () => {
   const mic = microphone();
   const ctx = fixture(async () => mic);
+  const rejected = new DOMException("Signaling denied", "NotAllowedError");
   await assert.rejects(
     openVoicePeer(
       new AbortController().signal,
       async () => {
-        throw new Error("fixture offline");
+        throw rejected;
       },
       () => assert.fail(),
       ctx.env,
     ),
-    /fixture offline/,
+    (error) => error === rejected,
   );
   assert.equal(mic.track.stopped, true);
   assert.equal(ctx.peer.closed, true);

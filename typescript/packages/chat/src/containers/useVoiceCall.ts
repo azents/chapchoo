@@ -1,3 +1,4 @@
+import { VoiceMicrophoneError } from "@chapchoo/web-core/voice-peer";
 import { startVoiceSession } from "@chapchoo/web-core/voice-session";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatProps } from "../types";
@@ -15,8 +16,15 @@ function failure(
   if (error instanceof UnsupportedCallAdapter) {
     return "unsupported";
   }
-  if (error instanceof DOMException && error.name === "NotAllowedError") {
-    return "microphone";
+  if (error instanceof VoiceMicrophoneError) {
+    switch (error.reason) {
+      case "missing":
+        return "microphoneMissing";
+      case "denied":
+        return "microphone";
+      case "unavailable":
+        return "microphoneUnavailable";
+    }
   }
   return transport.authenticationFailed(error)
     ? "authentication"

@@ -109,7 +109,13 @@ export interface ChatProps {
     phase: "idle" | "connecting" | "listening" | "muted" | "resuming";
     elapsed?: string;
     error?:
-      "busy" | "microphone" | "authentication" | "connection" | "unsupported";
+      | "busy"
+      | "microphone"
+      | "microphoneMissing"
+      | "microphoneUnavailable"
+      | "authentication"
+      | "connection"
+      | "unsupported";
     start: () => void;
     toggleMute: () => void;
     end: () => void;
