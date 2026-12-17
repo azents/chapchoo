@@ -145,11 +145,44 @@ test("a lost explicit device advance switches to status recovery without replay"
     .getByRole("dialog")
     .getByRole("button", { name: "Reload", exact: true })
     .click();
-  await expect(page.getByRole("status")).toHaveText(
-    "Selected: Connected fixture",
-  );
+  await expect(
+    page.getByRole("status").filter({ hasText: "Selected:" }),
+  ).toHaveText("Selected: Connected fixture");
   expect(calls.filter((value) => value === "pollDevice")).toHaveLength(1);
   expect(calls.filter((value) => value === "deviceStatus")).toHaveLength(1);
+});
+
+test("failed device status read retains the last observation and reloads without replay", async ({
+  page,
+}) => {
+  const calls = await mockFlow(page, false);
+  let failedReads = 0;
+  await page.route(
+    "**/api/trpc/authentications.deviceStatus*",
+    async (route) => {
+      failedReads += 1;
+      if (failedReads === 1) {
+        await route.abort("failed");
+      } else {
+        await route.fallback();
+      }
+    },
+  );
+  await start(page);
+  const reload = page.getByRole("button", { name: "Reload", exact: true });
+  await reload.click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Could not complete the request",
+  );
+  await expect(page.getByText("ABCD-EFGH", { exact: true })).toBeVisible();
+  await expect(page.getByText("Connecting…", { exact: true })).toHaveCount(0);
+  await page.clock.runFor(10_000);
+  expect(calls.filter((value) => value === "pollDevice")).toHaveLength(0);
+  await reload.click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Selected:" }),
+  ).toHaveText("Selected: Connected fixture");
+  expect(calls.filter((value) => value === "pollDevice")).toHaveLength(0);
 });
 
 test("lost cancellation with no receipt observes its known attempt without replay", async ({

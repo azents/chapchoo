@@ -391,12 +391,16 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
                   >
                     {c.openDevice}
                   </Button>
-                  <LoadingFeedback message={c.checking} />
+                  {props.error === null ? (
+                    <LoadingFeedback message={c.checking} />
+                  ) : null}
                 </>
               ) : state.type === "starting" ||
                 state.type === "checking" ||
                 state.type === "exchanging" ? (
-                <LoadingFeedback message={c.checking} />
+                props.error === null ? (
+                  <LoadingFeedback message={c.checking} />
+                ) : null
               ) : state.type === "expired" ||
                 state.type === "cancelled" ||
                 state.type === "failed" ||
