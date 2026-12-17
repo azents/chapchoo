@@ -9,8 +9,14 @@ pub struct ConversationInputPreparation<'a> {
 }
 struct ExternalReuse<'a> {
     execution: EntityId,
-    settings: Option<&'a [(String, SecretDigest)]>,
-    applied_operation: Option<EntityId>,
+    kind: LiveReuse<'a>,
+}
+enum LiveReuse<'a> {
+    Reconnect,
+    Optional {
+        settings: Option<&'a [(String, SecretDigest)]>,
+        applied_operation: Option<EntityId>,
+    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConversationPreparationFailure {
@@ -702,6 +708,35 @@ impl Store {
         if settings.is_some_and(|items| items.len() > 128) {
             return Err(StoreError::InvalidInput);
         }
+        self.record_live_reuse(
+            source,
+            scope,
+            LiveReuse::Optional {
+                settings,
+                applied_operation: applied_operation
+                    .map(|id| EntityId::from_dto(EntityKind::ConversationOperation, id))
+                    .transpose()?,
+            },
+        )
+        .await
+    }
+
+    /// Confirm native readiness for a retained startup independently of optional tools.
+    pub async fn confirm_native_reconnect(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        scope: &super::external_mcp::McpAppliedScope<'_>,
+    ) -> Result<bool, StoreError> {
+        self.record_live_reuse(source, scope, LiveReuse::Reconnect)
+            .await
+    }
+
+    async fn record_live_reuse(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        scope: &super::external_mcp::McpAppliedScope<'_>,
+        kind: LiveReuse<'_>,
+    ) -> Result<bool, StoreError> {
         self.record_preparation(
             source,
             &ConversationInputPreparation {
@@ -717,10 +752,7 @@ impl Store {
                     EntityKind::Execution,
                     scope.preparation.execution.execution_id,
                 )?,
-                settings,
-                applied_operation: applied_operation
-                    .map(|id| EntityId::from_dto(EntityKind::ConversationOperation, id))
-                    .transpose()?,
+                kind,
             }),
         )
         .await
@@ -800,12 +832,7 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             let mut retain_external_selection = false;
-            if let Some(ExternalReuse {
-                execution,
-                settings,
-                applied_operation,
-            }) = reuse
-            {
+            if let Some(ExternalReuse { execution, kind }) = reuse {
                 #[derive(diesel::QueryableByName)]
                 struct ReuseEvidence {
                     #[diesel(sql_type = Nullable<IdentitySql>)]
@@ -818,21 +845,35 @@ impl Store {
                     predecessor_external_connection: Option<EntityId>,
                     #[diesel(sql_type = Nullable<IdentitySql>)]
                     applied_predecessor: Option<EntityId>,
+                    #[diesel(sql_type = Bool)]
+                    retained_launch_on_previous_connection: bool,
                 }
                 if input_exists || execution != route._execution_id || row.source_state != "READY" {
                     return Ok(false);
                 }
                 let reuse = diesel::sql_query(dialect.query(
                     "SELECT s.external_input_id,s.ready_connection_id,s.external_ready_connection_id,
-                       p.external_ready_connection_id AS predecessor_external_connection,p.operation_id AS applied_predecessor
+                       p.external_ready_connection_id AS predecessor_external_connection,p.operation_id AS applied_predecessor,
+                       EXISTS (
+                         SELECT 1 FROM execution_authentication_applications a
+                         JOIN conversation_startups l ON l.operation_id=a.operation_id
+                         JOIN project_instruction_evidence e ON e.operation_id=s.operation_id
+                           AND e.agent_id=a.agent_id AND e.conversation_id=a.conversation_id
+                           AND e.execution_id=a.execution_id
+                         WHERE a.conversation_id=s.conversation_id AND a.execution_id=s.execution_id
+                           AND a.agent_id=? AND a.is_current=TRUE
+                           AND l.preparation_state='READY' AND l.ready_connection_id<>?
+                           AND l.ready_snapshot=s.intended_snapshot AND l.ready_native_session=s.intended_native_session
+                       ) AS retained_launch_on_previous_connection
                      FROM conversation_startups s LEFT JOIN conversation_startups p ON p.operation_id=s.external_predecessor_id
                      AND p.conversation_id=s.conversation_id AND p.execution_id=s.execution_id
                      AND p.preparation_state='READY' AND p.ready_snapshot=s.intended_snapshot AND p.ready_native_session=s.intended_native_session
                      WHERE s.operation_id=? AND s.conversation_id=?"
-                )).bind::<IdentitySql,_>(operation).bind::<IdentitySql,_>(id)
+                )).bind::<IdentitySql,_>(agent)
+                    .bind::<IdentitySql,_>(application_connection.ok_or(StoreError::InvalidInput)?)
+                    .bind::<IdentitySql,_>(operation).bind::<IdentitySql,_>(id)
                     .get_result::<ReuseEvidence>(connection).await?;
-                if reuse.external_input_id.is_none() || reuse.external_ready_connection_id.is_some()
-                {
+                if reuse.external_ready_connection_id.is_some() {
                     return Ok(false);
                 }
                 if previous.state()? == ConversationPreparationState::Known(outcome.clone()) {
@@ -846,44 +887,57 @@ impl Store {
                 {
                     return Ok(false);
                 }
-                let Some(settings) = settings else {
-                    return Ok(false);
-                };
-                match applied_operation {
-                    Some(applied)
-                        if reuse.applied_predecessor == Some(applied)
-                            && reuse.predecessor_external_connection == application_connection =>
+                match kind {
+                    LiveReuse::Reconnect
+                        if reuse.external_input_id.is_none()
+                            && reuse.retained_launch_on_previous_connection
+                            && reuse.applied_predecessor.is_none() =>
                     {
-                        retain_external_selection = true;
+                        if !super::authority::input_ready!(connection, dialect, route.computer_id, Some(agent)) {
+                            return Ok(false);
+                        }
                     }
-                    None if reuse.predecessor_external_connection != application_connection => {}
+                    LiveReuse::Optional { settings: Some(settings), applied_operation }
+                        if reuse.external_input_id.is_some() =>
+                    {
+                        match applied_operation {
+                            Some(applied)
+                                if reuse.applied_predecessor == Some(applied)
+                                    && reuse.predecessor_external_connection == application_connection =>
+                            {
+                                retain_external_selection = true;
+                            }
+                            None if reuse.predecessor_external_connection != application_connection => {}
+                            _ => return Ok(false),
+                        }
+                        let expected = settings
+                            .iter()
+                            .map(|(id, digest)| (id.as_str(), digest))
+                            .collect::<std::collections::BTreeMap<_, _>>();
+                        if expected.len() != settings.len() {
+                            return Err(StoreError::InvalidInput);
+                        }
+                        let current = diesel::sql_query(dialect.query(
+                            "SELECT i.id,s.endpoint,s.token_nonce,s.token_ciphertext FROM agent_integrations i JOIN agent_mcp_settings s ON s.integration_id=i.id WHERE i.agent_id=? AND i.kind='MCP' ORDER BY i.id LIMIT 129"
+                        )).bind::<IdentitySql,_>(agent).load::<super::external_mcp::SavedRow>(connection).await?;
+                        if current.len() != settings.len() {
+                            return Ok(false);
+                        }
+                        for row in current {
+                            let id = row.id.to_dto(EntityKind::AgentIntegration);
+                            let Some(digest) = expected.get(id.as_str()) else {
+                                return Ok(false);
+                            };
+                            if !row
+                                .secret
+                                .settings_key(&self.cipher, draft.agent_id, &id)?
+                                .matches_digest(digest)
+                            {
+                                return Ok(false);
+                            }
+                        }
+                    }
                     _ => return Ok(false),
-                }
-                let expected = settings
-                    .iter()
-                    .map(|(id, digest)| (id.as_str(), digest))
-                    .collect::<std::collections::BTreeMap<_, _>>();
-                if expected.len() != settings.len() {
-                    return Err(StoreError::InvalidInput);
-                }
-                let current = diesel::sql_query(dialect.query(
-                    "SELECT i.id,s.endpoint,s.token_nonce,s.token_ciphertext FROM agent_integrations i JOIN agent_mcp_settings s ON s.integration_id=i.id WHERE i.agent_id=? AND i.kind='MCP' ORDER BY i.id LIMIT 129"
-                )).bind::<IdentitySql,_>(agent).load::<super::external_mcp::SavedRow>(connection).await?;
-                if current.len() != settings.len() {
-                    return Ok(false);
-                }
-                for row in current {
-                    let id = row.id.to_dto(EntityKind::AgentIntegration);
-                    let Some(digest) = expected.get(id.as_str()) else {
-                        return Ok(false);
-                    };
-                    if !row
-                        .secret
-                        .settings_key(&self.cipher, draft.agent_id, &id)?
-                        .matches_digest(digest)
-                    {
-                        return Ok(false);
-                    }
                 }
             }
             if !input_exists && let ConversationPreparationOutcome::SessionReady(target) = outcome {

@@ -138,6 +138,10 @@ impl ExternalMcpRuntime {
         if observe_only {
             return Ok(false);
         }
+        // Native readiness on reconnect does not depend on optional discovery.
+        if applied.is_none() && self.store.confirm_native_reconnect(source, scope).await? {
+            return Ok(true);
+        }
         let mut settings = Vec::new();
         let page = self
             .select(source, &scope.preparation, Some(&mut settings))

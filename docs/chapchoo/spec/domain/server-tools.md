@@ -217,6 +217,14 @@ admission, and readiness records neither a new invocation grant nor an input
 forwarding grant. A lost confirmation cannot by itself permit retirement; the
 exact recorded outcome is recoverable without reapplying settings.
 
+An ordinary Connector reconnection can confirm readiness for the same live
+Codex thread when the retained launch has a matching startup Ready record on
+the previous connection. This does not depend on optional integration
+catalogue discovery. The Connector proves live reuse, and Control checks the
+authenticated current route and sealed preparation. Confirmation records
+readiness on the replacement connection only; it neither creates a native
+launch nor grants optional tool authority.
+
 A native identity alone does not guarantee that the engine persisted an empty
 context. Initial product preparation now sets a native title before Ready; the
 released-program fixed-response acceptance checks exact restoration before the
