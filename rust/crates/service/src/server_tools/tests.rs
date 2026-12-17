@@ -240,7 +240,9 @@ async fn deadlines_retire_waiting_but_retain_started_owners_without_fake_cancell
     for call in &mut active {
         assert!(matches!(
             call.next().await,
-            Some(ServerToolObservation::Final(ServerToolOutcome::Uncertain))
+            Some(ServerToolObservation::Final(ServerToolOutcome::Failed(
+                ServerToolFailure::UnverifiedResult
+            )))
         ));
     }
     assert_eq!(owner.executing(), 16);
@@ -262,7 +264,9 @@ async fn stale_authority_denies_admission_and_protected_disclosure() -> Result<(
     backend.released.add_permits(1);
     assert!(matches!(
         call.next().await,
-        Some(ServerToolObservation::Final(ServerToolOutcome::Uncertain))
+        Some(ServerToolObservation::Final(ServerToolOutcome::Failed(
+            ServerToolFailure::UnverifiedResult
+        )))
     ));
     let mut denied = owner.submit(request("A", "denied"))?;
     assert!(matches!(
@@ -277,8 +281,7 @@ async fn stale_authority_denies_admission_and_protected_disclosure() -> Result<(
 }
 
 #[tokio::test]
-async fn oversize_result_after_effect_is_uncertain_and_validation_is_not_a_started_call()
--> Result<(), TestError> {
+async fn oversized_result_fails_without_erasing_the_effect() -> Result<(), TestError> {
     let (backend, _) = Fixture::new();
     let owner = ServerTools::new(backend.clone());
     let mut input = request("A", "oversize");
@@ -291,9 +294,9 @@ async fn oversize_result_after_effect_is_uncertain_and_validation_is_not_a_start
     backend.released.add_permits(1);
     assert!(matches!(
         call.next().await,
-        Some(ServerToolObservation::Final(
-            ServerToolOutcome::UncertainRepresentation
-        ))
+        Some(ServerToolObservation::Final(ServerToolOutcome::Failed(
+            ServerToolFailure::UnsupportedResult
+        )))
     ));
     for (name, recognized) in [("unknown", false), ("invalid", true)] {
         let mut input = request("A", "invalid");

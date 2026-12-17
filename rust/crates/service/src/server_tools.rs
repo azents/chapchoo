@@ -72,11 +72,13 @@ pub enum ServerToolOutcome {
     NotExecuted(ServerToolRejection),
     /// Complete encoded MCP result. The common owner preserves its fields.
     Result(Vec<u8>),
-    /// An effect or its protected result is not known to this observer.
-    Uncertain,
-    /// Processing settled, but the effect's result exceeds the representation
-    /// contract. This never means that the effect did not occur.
-    UncertainRepresentation,
+    /// The result could not be established. Failure does not prove nonexecution.
+    Failed(ServerToolFailure),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ServerToolFailure {
+    UnverifiedResult,
+    UnsupportedResult,
 }
 pub enum ServerToolObservation {
     Waiting,

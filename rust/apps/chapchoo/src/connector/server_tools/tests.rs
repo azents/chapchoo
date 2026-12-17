@@ -26,6 +26,7 @@ struct ObservedCall {
 
 struct Backend {
     key: Mutex<chapchoo_crypto::SecretDigest>,
+    disclose: AtomicBool,
     calls: Mutex<Vec<ObservedCall>>,
     waiting: Semaphore,
     cancelled: Semaphore,
@@ -34,7 +35,8 @@ struct Backend {
 impl ServerToolBackend for Backend {
     fn authorize<'a>(&'a self, scope: &'a ServerToolScope) -> ServerToolFuture<'a, ()> {
         Box::pin(async move {
-            if lock(&self.key).matches_digest(&scope.credential)
+            if self.disclose.load(Ordering::Acquire)
+                && lock(&self.key).matches_digest(&scope.credential)
                 && scope.agent_id == "agent"
                 && scope.conversation_id == "conversation"
             {
@@ -82,6 +84,9 @@ impl ServerToolBackend for Backend {
             if request.arguments == br#"{"action":"finish","message":"/oversize-result"}"# {
                 return Ok(vec![0; chapchoo_service::MAX_TOOL_PAYLOAD + 1]);
             }
+            if request.arguments == br#"{"action":"finish","message":"/unverified-result"}"# {
+                self.disclose.store(false, Ordering::Release);
+            }
             Ok(br#"{"content":[{"type":"text","text":"Message accepted."}],"structuredContent":{"message_id":"fixture-message"},"isError":false}"#.to_vec())
         })
     }
@@ -123,6 +128,7 @@ async fn official_sdk_http_round_trip_keeps_native_scope_across_server_key_refre
         let key = BearerSecret::generate()?;
         let backend = Arc::new(Backend {
             key: Mutex::new(key.digest()),
+            disclose: AtomicBool::new(true),
             calls: Mutex::new(Vec::new()),
             waiting: Semaphore::new(0),
             cancelled: Semaphore::new(0),
@@ -362,6 +368,23 @@ async fn official_sdk_http_round_trip_keeps_native_scope_across_server_key_refre
             .with_arguments(serde_json::from_value(serde_json::json!({"action":"finish","message":"/oversize-result"}))?))
             .await.err().ok_or("Oversized effect result was represented as success")?;
         assert!(unsupported.to_string().contains("cannot be represented"));
+        let unverified = client.call_tool(CallToolRequestParams::new("send")
+            .with_arguments(serde_json::from_value(serde_json::json!({"action":"finish","message":"/unverified-result"}))?))
+            .await.err().ok_or("Unverified effect result was represented as success")?;
+        assert!(unverified.to_string().contains("Tool failed"));
+        backend.disclose.store(true, Ordering::Release);
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !relay.lock().await.quiescent() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        }).await?;
+        let independent = client.call_tool(CallToolRequestParams::new("send")
+            .with_arguments(serde_json::from_value(serde_json::json!({"action":"finish","message":"independent"}))?))
+            .await?;
+        assert_eq!(independent.is_error, Some(false));
+        assert_eq!(lock(&backend.calls).iter().filter(|call| {
+            call.arguments == br#"{"action":"finish","message":"/unverified-result"}"#
+        }).count(), 1);
         current.withdraw();
         assert!(
             client
@@ -369,7 +392,7 @@ async fn official_sdk_http_round_trip_keeps_native_scope_across_server_key_refre
                 .await
                 .is_err()
         );
-        assert_eq!(lock(&backend.calls).len(), 4);
+        assert_eq!(lock(&backend.calls).len(), 6);
         client.cancel().await?;
         relay.lock().await.close();
         assert!(relay.lock().await.verify().await.is_err());

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ServerToolFailure;
 use chapchoo_persistence::McpBearer;
 use rustls::{ClientConfig, RootCertStore, ServerConfig, pki_types::PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
@@ -266,7 +267,7 @@ async fn invocation_never_replays_after_lost_reply_or_requests_follow_up() -> Re
             ("tools/call", "lost-reply", Value::Null),
         ])
         .await?,
-        ExternalMcpCallOutcome::Uncertain,
+        ExternalMcpCallOutcome::Failed(ServerToolFailure::UnverifiedResult),
     ));
     assert!(matches!(
         invocation_fixture(vec![
@@ -278,7 +279,7 @@ async fn invocation_never_replays_after_lost_reply_or_requests_follow_up() -> Re
             ),
         ])
         .await?,
-        ExternalMcpCallOutcome::UnsupportedResult,
+        ExternalMcpCallOutcome::Failed(ServerToolFailure::UnsupportedResult),
     ));
     assert!(matches!(
         invocation_fixture(vec![("server/discover", "unauthorized", Value::Null)]).await?,

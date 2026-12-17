@@ -5,6 +5,7 @@ use chapchoo_protocol::server_tools::{
     invocation_control::Control, invocation_observation::Observation, preview_frame::Part,
     server_tools_client::ServerToolsClient,
 };
+use chapchoo_service::ServerToolFailure;
 use prost::Message;
 use std::{fmt, sync::Arc, time::Duration};
 use tokio::{
@@ -49,10 +50,12 @@ pub enum AttachmentPublicationError {
     BeforeCommit,
     #[error("The server rejected the attachment publication")]
     Rejected,
-    #[error("Attachment publication may have occurred; do not replay")]
-    Uncertain,
+    #[error("Attachment publication failed ({0:?}); an effect may have occurred")]
+    Failed(ServerToolFailure),
 }
 use AttachmentPublicationError as Error;
+
+const UNVERIFIED: Error = Error::Failed(ServerToolFailure::UnverifiedResult);
 
 pub struct AttachmentPublicationClient {
     channel: Channel,
@@ -211,10 +214,10 @@ impl AttachmentPublicationOutcome {
     pub async fn observe(mut self) -> Result<Vec<u8>, Error> {
         let next = timeout_at(self.deadline, self.response.message())
             .await
-            .map_err(|_| Error::Uncertain)?
-            .map_err(|_| Error::Uncertain)?;
+            .map_err(|_| UNVERIFIED)?
+            .map_err(|_| UNVERIFIED)?;
         if !(self.current)() {
-            return Err(Error::Uncertain);
+            return Err(UNVERIFIED);
         }
         committed_result(next.and_then(|message| message.observation))
     }
@@ -244,16 +247,22 @@ async fn await_start(
 }
 
 fn committed_result(observation: Option<Observation>) -> Result<Vec<u8>, Error> {
-    let Some(Observation::Final(wire::Final {
-        outcome: Some(Outcome::ResultJson(result)),
-    })) = observation
-    else {
-        return Err(Error::Uncertain);
+    let result = match observation {
+        Some(Observation::Final(wire::Final {
+            outcome: Some(Outcome::ResultJson(result)),
+        })) => result,
+        Some(Observation::Final(wire::Final {
+            outcome:
+                Some(Outcome::Failed(wire::ToolFailure {
+                    unsupported_result: true,
+                })),
+        })) => return Err(Error::Failed(ServerToolFailure::UnsupportedResult)),
+        _ => return Err(UNVERIFIED),
     };
     if result.len() > chapchoo_service::MAX_TOOL_PAYLOAD {
-        return Err(Error::Uncertain);
+        return Err(Error::Failed(ServerToolFailure::UnsupportedResult));
     }
-    let value: serde_json::Value = serde_json::from_slice(&result).map_err(|_| Error::Uncertain)?;
+    let value: serde_json::Value = serde_json::from_slice(&result).map_err(|_| UNVERIFIED)?;
     match value.get("isError").and_then(serde_json::Value::as_bool) {
         Some(true) => Err(Error::Rejected),
         Some(false)
@@ -263,7 +272,7 @@ fn committed_result(observation: Option<Observation>) -> Result<Vec<u8>, Error> 
         {
             Ok(result)
         }
-        _ => Err(Error::Uncertain),
+        _ => Err(UNVERIFIED),
     }
 }
 
@@ -311,22 +320,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_or_unconfirmed_post_commit_outcome_is_uncertain() {
-        assert_eq!(committed_result(None), Err(Error::Uncertain));
+    fn missing_or_unverified_post_commit_result_is_failure() {
+        assert_eq!(committed_result(None), Err(UNVERIFIED));
         let terminal = |outcome| {
             Some(Observation::Final(wire::Final {
                 outcome: Some(outcome),
             }))
         };
         assert_eq!(
-            committed_result(terminal(Outcome::Uncertain(()))),
-            Err(Error::Uncertain)
+            committed_result(terminal(Outcome::Failed(wire::ToolFailure::default()))),
+            Err(UNVERIFIED)
+        );
+        assert_eq!(
+            committed_result(terminal(Outcome::Failed(wire::ToolFailure {
+                unsupported_result: true,
+            }))),
+            Err(Error::Failed(ServerToolFailure::UnsupportedResult))
         );
         assert_eq!(
             committed_result(terminal(Outcome::ResultJson(
                 br#"{"isError":false}"#.to_vec()
             ))),
-            Err(Error::Uncertain)
+            Err(UNVERIFIED)
         );
         assert_eq!(
             committed_result(terminal(Outcome::ResultJson(

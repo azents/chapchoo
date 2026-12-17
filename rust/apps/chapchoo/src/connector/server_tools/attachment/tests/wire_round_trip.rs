@@ -221,7 +221,6 @@ async fn card_publication_observes_one_commit_without_replaying_a_lost_result()
             result.structured_content.ok_or("Missing fixture receipt")?["message_id"],
             "fixture-receipt"
         );
-        assert!(!state.uncertain_effects.load(Ordering::Acquire));
         assert!(
             call(
                 owner.snapshot()?,
@@ -231,7 +230,6 @@ async fn card_publication_observes_one_commit_without_replaying_a_lost_result()
             .await
             .is_err_and(|error| error.message.contains("may have occurred"))
         );
-        assert!(state.uncertain_effects.load(Ordering::Acquire));
         assert_eq!(peer.opened.load(Ordering::Acquire), 2);
         assert_eq!(peer.commits.load(Ordering::Acquire), 2);
         Ok(())

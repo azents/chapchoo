@@ -176,7 +176,6 @@ struct State {
     agent_files: Option<AgentFiles>,
     route_attachment_tool: bool,
     voice_hangup: bool,
-    uncertain_effects: std::sync::atomic::AtomicBool,
 }
 impl State {
     fn advertises_files(&self) -> bool {
@@ -224,7 +223,6 @@ impl State {
             agent_files: None,
             route_attachment_tool: false,
             voice_hangup: false,
-            uncertain_effects: std::sync::atomic::AtomicBool::new(false),
         }
     }
     fn collect(&self, result: Result<(), JoinError>) {
@@ -383,13 +381,6 @@ impl Relay {
         self.state.stop.cancel();
     }
     pub(super) fn quiescent(&self) -> bool {
-        if self
-            .state
-            .uncertain_effects
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            return false;
-        }
         self.state.calls_quiescent()
             && self
                 .optional

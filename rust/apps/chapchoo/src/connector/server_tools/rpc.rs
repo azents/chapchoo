@@ -83,29 +83,11 @@ pub(super) fn opening_error(status: tonic::Status) -> ErrorData {
     tracing::warn!(code=?status.code(), "Server tool invocation stream could not be established");
     unavailable()
 }
-pub(super) struct EffectBoundary<'a> {
-    state: &'a State,
-    finished: bool,
-}
-impl<'a> EffectBoundary<'a> {
-    pub(super) fn started(state: &'a State) -> Self {
-        Self {
-            state,
-            finished: false,
-        }
-    }
-
-    pub(super) fn settled(&mut self) {
-        self.finished = true;
-    }
-}
-impl Drop for EffectBoundary<'_> {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.state
-                .uncertain_effects
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
+pub(super) fn failed(failure: wire::ToolFailure) -> ErrorData {
+    if failure.unsupported_result {
+        representation()
+    } else {
+        ErrorData::internal_error("Tool failed; an effect may have occurred", None)
     }
 }
 pub(super) async fn invoke(
@@ -149,7 +131,6 @@ pub(super) async fn invoke(
         })
         .map_err(|_| ErrorData::internal_error("Tool Submit was not sent", None))?;
     let open = request(ReceiverStream::new(receiver), &route).map_err(|_| unavailable())?;
-    let mut effect = EffectBoundary::started(state);
     let mut client = client(&route);
     // This dedicated stream has no Control unary helper/ten-second deadline.
     let opening = client.invoke(open);
@@ -165,19 +146,7 @@ pub(super) async fn invoke(
     };
     let mut stream = match response {
         Ok(response) => response.into_inner(),
-        Err(status) => {
-            let mut markers = status
-                .metadata()
-                .get_all(wire::NOT_EXECUTED_METADATA)
-                .iter();
-            effect.finished = markers
-                .next()
-                .and_then(|value| value.to_str().ok())
-                .and_then(wire::Rejection::from_str_name)
-                .is_some_and(|reason| reason != wire::Rejection::Unspecified)
-                && markers.next().is_none();
-            return Err(opening_error(status));
-        }
+        Err(status) => return Err(opening_error(status)),
     };
     let mut waiting = false;
     let mut started = false;
@@ -199,10 +168,6 @@ pub(super) async fn invoke(
                 outcome: Some(outcome),
             })) => {
                 use wire::r#final::Outcome;
-                effect.finished = matches!(
-                    &outcome,
-                    Outcome::ResultJson(_) | Outcome::UncertainRepresentation(())
-                ) || matches!(&outcome, Outcome::NotExecuted(_)) && !started;
                 return match outcome {
                     Outcome::ResultJson(bytes) => {
                         if bytes.len() > chapchoo_service::MAX_TOOL_PAYLOAD {
@@ -221,11 +186,7 @@ pub(super) async fn invoke(
                         Ok(result)
                     }
                     Outcome::NotExecuted(reason) if !started => Err(rejection(reason)),
-                    Outcome::UncertainRepresentation(()) => Err(representation()),
-                    Outcome::Uncertain(()) => Err(ErrorData::internal_error(
-                        "Tool effect or protected result is unknown",
-                        None,
-                    )),
+                    Outcome::Failed(failure) => Err(failed(failure)),
                     _ => Err(unavailable()),
                 };
             }
@@ -302,9 +263,9 @@ mod tests {
         );
         assert!(opening_error(marked).message.contains("was not executed"));
         let unmarked = tonic::Status::resource_exhausted("Private detail");
-        let uncertain = opening_error(unmarked);
-        assert!(uncertain.message.contains("may have occurred"));
-        assert!(!uncertain.message.contains("Private detail"));
+        let failure = opening_error(unmarked);
+        assert!(failure.message.contains("may have occurred"));
+        assert!(!failure.message.contains("Private detail"));
         let mut malformed = tonic::Status::unavailable("Private detail");
         malformed.metadata_mut().insert(
             wire::NOT_EXECUTED_METADATA,

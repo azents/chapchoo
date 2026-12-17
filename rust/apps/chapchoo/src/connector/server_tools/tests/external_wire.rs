@@ -280,7 +280,6 @@ async fn external_http_mcp_uses_exact_component_scope_and_does_not_latch_reply_l
         assert_eq!(current.operation_id, "successor-setup");
         assert_eq!(current.scope.and_then(|value| value.source), Some(successor));
         assert!(calls.try_recv().is_err(), "No repeated external request");
-        assert!(!relay.lock().await.state.uncertain_effects.load(Ordering::Acquire));
         client.cancel().await?;
         Ok(())
     }).await

@@ -2,7 +2,7 @@ use super::{
     CompleteMcpCatalogue, McpDiscoveryFailure, connect, http::OutboundMcpHttp, list_pages,
     wire::SingleDispatch,
 };
-use crate::{MAX_TOOL_PAYLOAD, ServiceError};
+use crate::{MAX_TOOL_PAYLOAD, ServerToolFailure, ServiceError};
 use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{ConnectorSource, McpAppliedScope, McpTestTarget, Store, StoreError};
 use rmcp::model::{
@@ -41,16 +41,9 @@ pub enum ExternalMcpRejection {
 
 pub enum ExternalMcpCallOutcome {
     NotExecuted(ExternalMcpRejection),
-    Completed {
-        result_json: Vec<u8>,
-    },
-    ToolFailed {
-        result_json: Vec<u8>,
-    },
-    /// The upstream can have processed the request, but the outcome is unknown.
-    Uncertain,
-    /// The upstream answered, but the answer did not complete the supported call.
-    UnsupportedResult,
+    Completed { result_json: Vec<u8> },
+    ToolFailed { result_json: Vec<u8> },
+    Failed(ServerToolFailure),
 }
 
 impl fmt::Debug for ExternalMcpCallOutcome {
@@ -59,8 +52,7 @@ impl fmt::Debug for ExternalMcpCallOutcome {
             Self::NotExecuted(reason) => f.debug_tuple("NotExecuted").field(reason).finish(),
             Self::Completed { .. } => f.write_str("Completed([REDACTED])"),
             Self::ToolFailed { .. } => f.write_str("ToolFailed([REDACTED])"),
-            Self::Uncertain => f.write_str("Uncertain"),
-            Self::UnsupportedResult => f.write_str("UnsupportedResult"),
+            Self::Failed(reason) => f.debug_tuple("Failed").field(reason).finish(),
         }
     }
 }
@@ -134,7 +126,9 @@ impl ExternalMcpInvocation {
             input_schema,
             INVOCATION_TIMEOUT,
         ));
-        Ok(task.await.unwrap_or(ExternalMcpCallOutcome::Uncertain))
+        Ok(task.await.unwrap_or(ExternalMcpCallOutcome::Failed(
+            ServerToolFailure::UnverifiedResult,
+        )))
     }
 }
 
@@ -146,7 +140,7 @@ pub(super) async fn run(
     input_schema: Arc<JsonObject>,
     budget: Duration,
 ) -> ExternalMcpCallOutcome {
-    use ExternalMcpCallOutcome::{NotExecuted, Uncertain};
+    use ExternalMcpCallOutcome::{Failed, NotExecuted};
     let dispatch = Arc::new(SingleDispatch::default());
     let operation = async {
         let service = connect(
@@ -181,18 +175,18 @@ pub(super) async fn run(
                 .map_err(super::list_failure)?;
             Ok(match response {
                 CallToolResponse::Complete(result) => supported_result(result),
-                _ => ExternalMcpCallOutcome::UnsupportedResult,
+                _ => Failed(ServerToolFailure::UnsupportedResult),
             })
         }
         // The SDK owner retains the permit through session cleanup. Do not
-        // turn a definitive result into uncertainty while cleanup is pending.
+        // replace a definitive result with a failure while cleanup is pending.
         .await
     };
     let result = tokio::time::timeout(budget, operation).await;
     let possible = dispatch.close();
     match result {
         Ok(Ok(outcome)) => outcome,
-        Ok(Err(_)) | Err(_) if possible => Uncertain,
+        Ok(Err(_)) | Err(_) if possible => Failed(ServerToolFailure::UnverifiedResult),
         Ok(Err(reason)) => NotExecuted(ExternalMcpRejection::Upstream(reason)),
         Err(_) => NotExecuted(ExternalMcpRejection::Upstream(
             McpDiscoveryFailure::TimedOut,
@@ -211,13 +205,14 @@ fn uses_mcp_header(value: &serde_json::Value) -> bool {
 }
 
 fn supported_result(mut result: CallToolResult) -> ExternalMcpCallOutcome {
-    use ExternalMcpCallOutcome::{Completed, ToolFailed, UnsupportedResult};
+    use ExternalMcpCallOutcome::{Completed, Failed, ToolFailed};
+    let unsupported = Failed(ServerToolFailure::UnsupportedResult);
     if result
         .content
         .iter()
         .any(|block| !matches!(block, ContentBlock::Text(_)))
     {
-        return UnsupportedResult;
+        return unsupported;
     }
     // Upstream protocol metadata is not a native result or credential source.
     result.meta = None;
@@ -227,10 +222,10 @@ fn supported_result(mut result: CallToolResult) -> ExternalMcpCallOutcome {
         }
     }
     let Ok(result_json) = serde_json::to_vec(&result) else {
-        return UnsupportedResult;
+        return unsupported;
     };
     if result_json.len() > MAX_TOOL_PAYLOAD {
-        return UnsupportedResult;
+        return unsupported;
     }
     if result.is_error == Some(true) {
         ToolFailed { result_json }
