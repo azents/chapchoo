@@ -758,26 +758,35 @@ impl ConversationControlProcessor {
                         .reject_unforwarded_mac_input(authority, &computer.execution_id)
                         .await;
                 }
-                observe_attachment_attempt(sent, &self.admission, || async {
-                    if !self
-                        .conversation
-                        .queued_input_pending(authority, &computer.execution_id)
-                        .await?
-                    {
-                        return Ok(false);
-                    }
-                    let current = match connector.local_agent {
-                        Some(agent) => self.computers.resolve_local_connector_route(agent).await?,
-                        None => {
-                            self.computers
-                                .resolve_connector_route(&computer.computer_id)
-                                .await?
+                let receipt_deadline = Instant::now() + Duration::from_secs(300);
+                observe_attachment_attempt(
+                    sent,
+                    &self.admission,
+                    receipt_deadline,
+                    || self.conversation.fail_queued_attachment_pickup(authority),
+                    || async {
+                        if !self
+                            .conversation
+                            .queued_input_pending(authority, &computer.execution_id)
+                            .await?
+                        {
+                            return Ok(false);
                         }
-                    };
-                    Ok(current.is_some_and(|current| {
-                        current.component.owner() == route.component.owner()
-                    }))
-                })
+                        let current = match connector.local_agent {
+                            Some(agent) => {
+                                self.computers.resolve_local_connector_route(agent).await?
+                            }
+                            None => {
+                                self.computers
+                                    .resolve_connector_route(&computer.computer_id)
+                                    .await?
+                            }
+                        };
+                        Ok(current.is_some_and(|current| {
+                            current.component.owner() == route.component.owner()
+                        }))
+                    },
+                )
                 .await
             },
         )
@@ -1015,13 +1024,16 @@ where
     Ok(None)
 }
 
-async fn observe_attachment_attempt<F>(
+async fn observe_attachment_attempt<F, E>(
     sent: Result<control::ConnectorInvocationResult, tonic::Status>,
     admission: &AtomicBool,
+    receipt_deadline: Instant,
+    fail_exact_input: impl FnOnce() -> E,
     mut pending_on_original_route: impl FnMut() -> F,
 ) -> Result<(), ServiceError>
 where
     F: Future<Output = Result<bool, ServiceError>>,
+    E: Future<Output = Result<(), ServiceError>>,
 {
     if sent.as_ref().is_ok_and(definitely_not_admitted) {
         return Ok(());
@@ -1029,8 +1041,20 @@ where
     // A positive command ACK only admitted the Connector's spawned task.
     // A missing ACK could have admitted it too. Keep the renewing claim
     // through the original route's body read and receipt; never send again.
-    while admission.load(Ordering::Acquire) && pending_on_original_route().await? {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+    while admission.load(Ordering::Acquire) {
+        match tokio::time::timeout_at(receipt_deadline, pending_on_original_route()).await {
+            Ok(Ok(false)) => break,
+            Ok(Err(error)) => return Err(error),
+            Ok(Ok(true)) | Err(_) => {}
+        }
+        if !admission.load(Ordering::Acquire) {
+            break;
+        }
+        let now = Instant::now();
+        if now >= receipt_deadline {
+            return fail_exact_input().await;
+        }
+        tokio::time::sleep_until((now + Duration::from_millis(200)).min(receipt_deadline)).await;
     }
     Ok(())
 }
@@ -1416,13 +1440,23 @@ mod attachment_coordination_tests {
             Err(tonic::Status::unavailable("fixture lost ACK")),
         ] {
             let observations = std::cell::Cell::new(0);
-            let mut waiting = std::pin::pin!(observe_attachment_attempt(reply, &admission, || {
-                let observed = observations.get();
-                observations.set(observed + 1);
-                // The first observation precedes the body read, the second
-                // precedes receipt, and the third sees the consumed input.
-                ready(Ok(observed < 2))
-            }));
+            let failures = std::cell::Cell::new(0);
+            let mut waiting = std::pin::pin!(observe_attachment_attempt(
+                reply,
+                &admission,
+                Instant::now() + Duration::from_secs(5),
+                || {
+                    failures.set(failures.get() + 1);
+                    ready(Ok(()))
+                },
+                || {
+                    let observed = observations.get();
+                    observations.set(observed + 1);
+                    // The first observation precedes the body read, the second
+                    // precedes receipt, and the third sees the consumed input.
+                    ready(Ok(observed < 2))
+                }
+            ));
             std::future::poll_fn(|cx| {
                 assert!(waiting.as_mut().poll(cx).is_pending());
                 std::task::Poll::Ready(())
@@ -1431,7 +1465,62 @@ mod attachment_coordination_tests {
             assert_eq!(observations.get(), 1);
             waiting.await?;
             assert_eq!(observations.get(), 3);
+            assert_eq!(failures.get(), 0);
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn missing_attachment_receipt_fails_only_the_affected_input() -> Result<(), ServiceError>
+    {
+        let admission = AtomicBool::new(true);
+        let failures = std::cell::Cell::new(0);
+        let fail = || {
+            failures.set(failures.get() + 1);
+            ready(Ok(()))
+        };
+        for ack in [
+            Ok(control::ConnectorInvocationResult {
+                outcome: control::CommandOutcome::Completed as i32,
+                ..Default::default()
+            }),
+            Err(tonic::Status::unavailable("fixture lost ACK")),
+        ] {
+            observe_attachment_attempt(ack, &admission, Instant::now(), fail, || ready(Ok(true)))
+                .await?;
+        }
+        observe_attachment_attempt(
+            Err(tonic::Status::unavailable("fixture lost ACK")),
+            &admission,
+            Instant::now(),
+            fail,
+            std::future::pending,
+        )
+        .await?;
+        assert_eq!(failures.get(), 3);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stopping_attachment_observation_does_not_reopen_delivery() -> Result<(), ServiceError>
+    {
+        let admission = AtomicBool::new(true);
+        let failures = std::cell::Cell::new(0);
+        observe_attachment_attempt(
+            Err(tonic::Status::unavailable("fixture lost ACK")),
+            &admission,
+            Instant::now(),
+            || {
+                failures.set(failures.get() + 1);
+                ready(Ok(()))
+            },
+            || {
+                admission.store(false, Ordering::Release);
+                ready(Ok(true))
+            },
+        )
+        .await?;
+        assert_eq!(failures.get(), 0);
         Ok(())
     }
 

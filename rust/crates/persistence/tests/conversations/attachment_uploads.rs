@@ -863,12 +863,12 @@ async fn exercise(
             .conversation_input_failed_for_owner(scope.conversation_id, &accepted.id)
             .await?
     );
-    // Model the settled queue disposition after losing a route with a sealed
-    // native command but no pickup receipt. It is not a public failure.
+    // Settling the queue as failed must not turn missing pickup evidence
+    // into proof of non-delivery.
     fixture_sql("UPDATE conversation_input_delivery SET attachment_pickup_key='fixture-possible-stage'
         WHERE operation_id IN (SELECT id FROM conversation_inputs WHERE request_id='attachment-send')").await?;
     assert!(
-        !store
+        store
             .conversation_input_failed_for_owner(scope.conversation_id, &accepted.id)
             .await?
     );
@@ -1291,6 +1291,69 @@ async fn exercise(
             .await?,
         chapchoo_persistence::ConversationInputQueueState::Pending
     ));
+    let later = store
+        .accept_conversation_input(
+            &actor,
+            &AcceptConversationInput {
+                request_id: "plain-input-after-attachment".into(),
+                target: ConversationTarget::Snapshot(target.snapshot.clone()),
+                ..send.clone()
+            },
+            f.now,
+        )
+        .await?;
+    let next = chapchoo_persistence::ConversationInputCandidate {
+        agent_id: operation.agent_id.into(),
+        conversation_id: operation.conversation_id.into(),
+        id: later.id.clone(),
+    };
+    assert!(
+        store
+            .claim_conversation_input(&next, DirectoryPolicy::default())
+            .await?
+            .is_none()
+    );
+    assert!(matches!(
+        store
+            .release_conversation_input_claim(
+                operation.conversation_id,
+                operation.operation_id,
+                &authority.claim_id,
+                true,
+            )
+            .await?,
+        chapchoo_persistence::ConversationInputQueueState::Error
+    ));
+    assert!(
+        store
+            .conversation_input_failed_for_owner(operation.conversation_id, operation.operation_id)
+            .await?
+    );
+    assert!(matches!(
+        store
+            .plan_attachment_retry(
+                &actor,
+                &chapchoo_persistence::RetryConversationInput {
+                    agent_id: operation.agent_id.into(),
+                    conversation_id: operation.conversation_id.into(),
+                    target: ConversationTarget::Snapshot(target.snapshot.clone()),
+                    original_input_id: accepted.id.clone(),
+                    original_request_id: send.request_id.clone(),
+                    request_id: "retry-unverified-pickup".into(),
+                },
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(
+        store
+            .claim_conversation_input(&next, DirectoryPolicy::default())
+            .await?
+            .is_some()
+    );
+    store
+        .fail_conversation_input(operation.conversation_id, &later.id)
+        .await?;
     for _ in 0..2 {
         assert_eq!(
             store
