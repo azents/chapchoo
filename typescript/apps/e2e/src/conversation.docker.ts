@@ -629,7 +629,9 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await installVoiceMediaFixture(page);
     const previousSends = sendRequests;
     const previousPending = await fixture.pendingInputs();
-    await page.getByRole("button", { name: "Call", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Start voice conversation", exact: true })
+      .click();
     const speech = log.locator("[data-voice-caption]");
     await expect(speech).toHaveCount(4);
     await expect(speech.nth(0)).toHaveAttribute("data-kind", "user");
@@ -650,7 +652,10 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(body).toHaveAttribute("data-fixture-track", "ended");
     await expect(message).toBeEnabled();
     await expect(
-      page.getByRole("button", { name: "Call", exact: true }),
+      page.getByRole("button", {
+        name: "Start voice conversation",
+        exact: true,
+      }),
     ).toBeEnabled();
     await expect(log.locator("[data-message-id]")).toHaveCount(13);
     expect((await fixture.current()).work).toBeUndefined();

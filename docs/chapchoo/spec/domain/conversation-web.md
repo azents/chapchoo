@@ -19,6 +19,12 @@ input admission. Activity opens a separate System prompt panel for the latest
 selected prompt. Its scoped read starts on opening the panel. It has no history
 selection or pagination.
 
+In General Web Chat, the waveform button starts a voice conversation when
+the composer is empty and voice is available. The composer shows connection
+status, elapsed time after connection, microphone control, and an end button
+while a call is active. The Agent's existing activity indicator stays in the
+Chat header. Ending a call restores focus to the text composer.
+
 In a General Web owner call, the ordinary Chat transcript shows both speakers'
 captions after the server has retained the text. The same plain-text entries
 remain after hang-up or reopening, including the last retained part of a

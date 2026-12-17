@@ -208,10 +208,10 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   const editor = page.getByRole("textbox", { name: "Message", exact: true });
-  await expect(button("Call")).toBeEnabled();
+  await expect(button("Start voice conversation")).toBeEnabled();
   await editor.press("Enter");
   await editor.fill("draft");
-  await expect(button("Call")).toHaveCount(0);
+  await expect(button("Start voice conversation")).toHaveCount(0);
   await expect(button("Send")).toBeEnabled();
   await editor.fill("");
   await page.locator("input[type=file]").setInputFiles({
@@ -219,14 +219,14 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
     mimeType: "text/plain",
     buffer: Buffer.from("fixture"),
   });
-  await expect(button("Call")).toHaveCount(0);
+  await expect(button("Start voice conversation")).toHaveCount(0);
   await expect(button("Send")).toBeVisible();
   await page.getByRole("button", { name: /remove.*call\.txt/i }).click();
   expect(starts).toBe(0);
-  await button("Call").click();
+  await button("Start voice conversation").click();
   await started.promise;
   await expect(editor).toHaveCount(0);
-  await button("End call").click();
+  await button("End voice conversation").click();
   allow.resolve();
   await expect.poll(() => ended.slice()).toEqual(["call-1"]);
   expect(await page.locator("body").getAttribute("data-captures")).toBeNull();
@@ -234,7 +234,7 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   await page.evaluate(() => {
     document.body.dataset.deny = "yes";
   });
-  await button("Call").click();
+  await button("Start voice conversation").click();
   await expect(
     page.getByRole("alert").filter({ hasText: "Allow microphone" }),
   ).toBeVisible();
@@ -243,7 +243,7 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   await page.evaluate(() => {
     delete document.body.dataset.deny;
   });
-  await button("Call").click();
+  await button("Start voice conversation").click();
   await button("Mute microphone").click();
   const tracks = () =>
     page.evaluate(() => {
@@ -266,14 +266,14 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   await expect
     .poll(() => ended.slice())
     .toEqual(["call-1", "call-2", "call-3"]);
-  await expect(button("Call")).toBeEnabled();
+  await expect(button("Start voice conversation")).toBeEnabled();
   expect(offers).toBe(1);
-  await button("Call").click();
+  await button("Start voice conversation").click();
   await expect(
     page.getByRole("alert").filter({ hasText: "doesn’t support calls" }),
   ).toBeVisible();
   await expect(editor).toBeFocused();
-  await button("Call").click();
+  await button("Start voice conversation").click();
   await expect(
     page.getByRole("alert").filter({ hasText: "could not connect" }),
   ).toBeVisible();

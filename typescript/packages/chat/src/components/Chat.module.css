@@ -383,6 +383,60 @@
   box-shadow: 0 0.3125rem 1.125rem
     color-mix(in srgb, var(--chapchoo-color-ink) 2%, transparent);
 }
+.voiceControls {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  min-height: 5rem;
+}
+.voiceSignal {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2rem;
+  color: var(--profile-ink);
+}
+.voiceStart svg {
+  stroke-width: 2.4;
+}
+.voiceStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--mantine-spacing-xs);
+  flex: 1;
+  min-width: 0;
+}
+.voiceDuration {
+  color: var(--chapchoo-color-secondary);
+  font-size: var(--mantine-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+.voiceStart {
+  --ai-bg: var(--profile-ink);
+  --ai-hover: var(--profile-ink);
+  --ai-color: var(--chapchoo-color-canvas);
+}
+.voiceMute {
+  --ai-border: transparent;
+  --ai-bg: var(--chapchoo-color-navigation);
+  --ai-hover: var(--chapchoo-color-navigation);
+}
+.voiceEnd,
+.voiceMute[data-muted] {
+  --ai-bg: var(--chapchoo-color-ink);
+  --ai-hover: var(--chapchoo-color-ink);
+  --ai-color: var(--chapchoo-color-canvas);
+}
+.voiceStart:hover,
+.voiceMute:not(:disabled):hover,
+.voiceEnd:hover {
+  opacity: 0.85;
+}
+@media (max-width: 36em) {
+  .voiceStatus {
+    flex-direction: column;
+  }
+}
 .composer:focus-within {
   border-color: var(--profile-ink);
 }
