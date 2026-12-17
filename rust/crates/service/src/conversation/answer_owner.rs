@@ -193,7 +193,7 @@ impl ConversationAnswerService {
         request: &str,
         clock: crate::AcceptanceTime,
     ) -> Result<Option<ConversationAnswerAcceptance>, ServiceError> {
-        self.work.reap()?;
+        self.work.reap();
         Ok(self
             .service
             .store

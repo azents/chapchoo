@@ -94,6 +94,7 @@ pub struct ConversationInputService {
     work: Arc<InputWork>,
     consumer: Arc<super::input_consumer::Consumer>,
     dispatcher: Arc<super::input_dispatcher::Dispatcher>,
+    drain: Arc<InputDrain>,
 }
 macro_rules! safe_debug {($($name:ty),+)=>{$(impl fmt::Debug for $name {
     fn fmt(&self,f:&mut fmt::Formatter<'_>)->fmt::Result {f.write_str(concat!(stringify!($name),"([REDACTED])"))}
@@ -133,6 +134,7 @@ impl ConversationInputService {
             work,
             consumer,
             dispatcher,
+            drain: Arc::default(),
         })
     }
     /// Unconfigured services retain the existing text-only Retry guard.
@@ -222,7 +224,6 @@ impl ConversationInputService {
         let store = self.store.clone();
         let attachment_retry = self.attachment_retry.clone();
         let live_blob = self.live_blob.clone();
-        self.consumer.check()?;
         self.work
             .run(bytes, move |owner, sender| async move {
                 let admission = owner.admission();
@@ -321,8 +322,7 @@ impl ConversationInputService {
         clock: AcceptanceTime,
     ) -> Result<Option<ConversationInputStatus>, ServiceError> {
         let actor = actor.into();
-        self.work.reap()?;
-        self.consumer.check()?;
+        self.work.reap();
         let receipt = self
             .store
             .conversation_input_reference(
@@ -388,12 +388,45 @@ impl ConversationInputService {
     }
     pub async fn finish(&self) -> Result<(), ServiceError> {
         self.close();
-        let dispatcher = self.dispatcher.finish().await;
-        let work = self.work.finish().await;
-        let consumer = self.consumer.finish().await;
-        super::input_consumer::combine(dispatcher, super::input_consumer::combine(work, consumer))
+        self.drain
+            .finish(
+                self.dispatcher.finish(),
+                self.work.finish(),
+                self.consumer.finish(),
+            )
+            .await
     }
 }
+
+#[derive(Default)]
+struct InputDrain(tokio::sync::Mutex<[Option<ServiceError>; 3]>);
+impl InputDrain {
+    async fn finish(
+        &self,
+        dispatcher: impl Future<Output = Result<(), ServiceError>>,
+        work: impl Future<Output = Result<(), ServiceError>>,
+        consumer: impl Future<Output = Result<(), ServiceError>>,
+    ) -> Result<(), ServiceError> {
+        let mut retained = self.0.lock().await;
+        // Keep completed failures in the owner before polling any later stage.
+        if let Err(error) = dispatcher.await {
+            retained[0] = Some(error);
+        }
+        if let Err(error) = work.await {
+            retained[1] = Some(error);
+        }
+        if let Err(error) = consumer.await {
+            retained[2] = Some(error);
+        }
+        let [dispatcher, work, consumer] =
+            std::mem::take(&mut *retained).map(|e| e.map_or(Ok(()), Err));
+        use super::input_consumer::combine;
+        combine(dispatcher, combine(work, consumer))
+    }
+}
+
+#[cfg(test)]
+mod drain_tests;
 
 fn submission_bytes(draft: &AcceptConversationInput, upload_ids: &[String]) -> usize {
     upload_ids

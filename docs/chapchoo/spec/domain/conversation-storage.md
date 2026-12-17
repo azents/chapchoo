@@ -324,8 +324,15 @@ The owner bounds each input to 16 MiB and aggregate retained input bytes to
 32 MiB, independently of task capacity. Capacity survives short acceptance and
 is released through completed-task collection. Admission handoff reads wait only
 for their already-existing finite batch, not later unrelated admissions. Explicit
-drain retains infrastructure failures through cancellation and reentry. This
-service is the owner-facing text-submission entrypoint. The RPC frame cap is
+drain reports bounded private worker diagnostics and retains them through
+cancellation and reentry. For input, Stop and Answer, collecting a completed
+worker releases its local capacity; previous worker failures are not returned
+as the outcome of a later admission or receipt lookup. Background input sweeps
+also keep their errors at the process owner rather than substituting them for
+the request's own Store result. This does not change admission or permit
+another dispatch of the original operation.
+
+This service is the owner-facing text-submission entrypoint. The RPC frame cap is
 64 KiB, not a text truncation limit: clients send pieces of at most 32 KiB with
 the exact Agent/conversation/request/target and total byte count on every piece.
 Only complete, valid UTF-8 enters product admission. Partial uploads have a

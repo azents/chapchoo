@@ -37,8 +37,8 @@ pub(super) struct Consumer {
     policy: ComputerPolicy,
     stop: watch::Sender<bool>,
     task: Mutex<Option<JoinHandle<Result<(), ServiceError>>>>,
-    // Coalesce a continuing database outage until an ordinary handling boundary
-    // takes its first retained cause; retries do not grow an unbounded log.
+    // Coalesce repeated background failures for the process drain. A foreground
+    // request must observe its own Store result, not a cached sweep failure.
     failure: Arc<parking_lot::Mutex<Option<ServiceError>>>,
 }
 impl Consumer {
@@ -79,9 +79,6 @@ impl Consumer {
     }
     pub(super) fn policy(&self) -> chapchoo_persistence::DirectoryPolicy {
         self.policy.directory
-    }
-    pub(super) fn check(&self) -> Result<(), ServiceError> {
-        self.failure.lock().take().map_or(Ok(()), Err)
     }
     pub(super) fn record_failure(&self, error: ServiceError) {
         let mut failure = self.failure.lock();
@@ -159,7 +156,8 @@ impl Consumer {
             }
             None => Ok(()),
         };
-        combine(joined, self.check())
+        let background = self.failure.lock().take().map_or(Ok(()), Err);
+        combine(joined, background)
     }
 }
 

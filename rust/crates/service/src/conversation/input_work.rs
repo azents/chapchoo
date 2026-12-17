@@ -24,22 +24,38 @@ struct Completed {
 struct Book {
     active: HashMap<Id, String>,
     admissions: HashMap<Id, Arc<AtomicBool>>,
-    failures: Vec<ServiceError>,
+    failures: Failures,
 }
-#[derive(Debug)]
-struct Failures(Vec<ServiceError>);
+#[derive(Debug, Default)]
+struct Failures {
+    count: usize,
+    causes: Vec<ServiceError>,
+}
+impl Failures {
+    fn record(&mut self, error: ServiceError) {
+        self.count = self.count.saturating_add(1);
+        // Retain diagnostics in the process owner, not in a later request.
+        // Bound full cause retention even over a long-running process.
+        if self.causes.len() < 16 {
+            self.causes.push(error);
+        }
+    }
+}
 impl fmt::Display for Failures {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Conversation input work retained {} failure(s)",
-            self.0.len()
+            "Conversation work had {} failure(s), retaining {} cause(s)",
+            self.count,
+            self.causes.len()
         )
     }
 }
 impl Error for Failures {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.0.first().map(|error| error as &(dyn Error + 'static))
+        self.causes
+            .first()
+            .map(|error| error as &(dyn Error + 'static))
     }
 }
 
@@ -117,31 +133,30 @@ impl InputWork {
             Ok((id, completed)) => {
                 book.active.remove(&id);
                 if let Some(error) = completed.failure {
-                    book.failures.push(error);
+                    book.failures.record(error);
                 }
             }
             Err(error) => {
                 book.active.remove(&error.id());
-                book.failures.push(ServiceError::infrastructure(error));
+                book.failures.record(ServiceError::infrastructure(error));
             }
         }
     }
-    fn failure(&self) -> Result<(), ServiceError> {
+    fn drain_failures(&self) -> Result<(), ServiceError> {
         let failures = std::mem::take(&mut self.book.lock().failures);
-        if failures.is_empty() {
+        if failures.count == 0 {
             Ok(())
         } else {
-            Err(ServiceError::infrastructure(Failures(failures)))
+            Err(ServiceError::infrastructure(failures))
         }
     }
-    pub(super) fn reap(&self) -> Result<(), ServiceError> {
+    pub(super) fn reap(&self) {
         let Ok(mut tasks) = self.tasks.try_lock() else {
-            return Ok(());
+            return;
         };
         while let Some(result) = tasks.try_join_next_with_id() {
             self.collect(result);
         }
-        self.failure()
     }
     pub(super) async fn run<T, F, Fut>(
         self: &Arc<Self>,
@@ -167,7 +182,6 @@ impl InputWork {
             while let Some(result) = tasks.try_join_next_with_id() {
                 self.collect(result);
             }
-            self.failure()?;
             if self.closed.load(Ordering::Acquire) {
                 return Err(ServiceError::domain(DomainReason::InvalidTransition));
             }
@@ -210,7 +224,7 @@ impl InputWork {
         while let Some(result) = tasks.join_next_with_id().await {
             self.collect(result);
         }
-        self.failure()
+        self.drain_failures()
     }
 }
 pub(super) struct Admission {
