@@ -637,6 +637,66 @@ async fn exercise(
 }
 
 #[test]
+fn sqlite_failed_setup_observer_releases_fifo_without_losing_input() -> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("waiting.sqlite");
+    let cipher = cipher()?;
+    prepare_sqlite(
+        &path,
+        &cipher,
+        chapchoo_domain::DisplaySettings::parse("en", "UTC", "en-US"),
+    )?;
+    tokio::runtime::Runtime::new()?.block_on(async {
+        let store = Store::connect_sqlite(path, cipher).await?;
+        let f = fixture(&store).await?;
+        let first = accept(&store, &f, "setup-observation-timeout").await?;
+        let second = accept(&store, &f, "after-setup-observation-timeout").await?;
+        let first_candidate = candidate(&f, &first);
+        let second_candidate = candidate(&f, &second);
+        let claim = store
+            .claim_conversation_input(&first_candidate, DirectoryPolicy::default())
+            .await?
+            .ok_or("Missing first claim")?;
+        assert!(
+            store
+                .claim_conversation_input(&second_candidate, DirectoryPolicy::default())
+                .await?
+                .is_none()
+        );
+        assert_eq!(
+            store
+                .release_conversation_input_claim(
+                    &first.conversation_id,
+                    &first.id,
+                    &claim.claim_id,
+                    true,
+                )
+                .await?,
+            ConversationInputQueueState::Error
+        );
+        let retained = store
+            .conversation_input(
+                &f.owner.digest(),
+                &f.agent.id,
+                &first.conversation_id,
+                &first.request_id,
+                now()?,
+            )
+            .await?
+            .ok_or("Failed input was discarded")?;
+        assert_eq!(retained.id, first.id);
+        assert_eq!(retained.text, first.text);
+        assert!(
+            store
+                .claim_conversation_input(&second_candidate, DirectoryPolicy::default())
+                .await?
+                .is_some()
+        );
+        Ok(())
+    })
+}
+
+#[test]
 fn sqlite_waiting_fifo_claim_and_wake_authority() -> Result<(), TestError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("waiting.sqlite");

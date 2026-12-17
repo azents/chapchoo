@@ -20,6 +20,40 @@ use std::{
 };
 use tokio::time::Instant;
 
+fn may_observe_setup(admission: &AtomicBool, deadline: Instant) -> Result<bool, ServiceError> {
+    if !admission.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    if Instant::now() >= deadline {
+        return Err(ServiceError::infrastructure(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "Codex preparation did not complete before the input deadline",
+        )));
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod setup_observation_tests {
+    use super::*;
+
+    #[test]
+    fn preparation_timeout_is_a_failure_but_shutdown_is_not() -> Result<(), ServiceError> {
+        let admission = AtomicBool::new(true);
+        let expired = Instant::now();
+        let live = expired + Duration::from_secs(300);
+        assert!(may_observe_setup(&admission, live)?);
+        assert!(matches!(
+            may_observe_setup(&admission, expired),
+            Err(error)
+                if error.reason() != DomainReason::InvalidTransition && error.report().is_some()
+        ));
+        admission.store(false, Ordering::Release);
+        assert!(!may_observe_setup(&admission, expired)?);
+        Ok(())
+    }
+}
+
 /// Positive pre-forward observation, not a forwarding grant.
 pub struct PreparedAttachmentObservation {
     pub stage_call_id: String,
@@ -202,7 +236,7 @@ impl ConversationControlProcessor {
         // Product acceptance has already returned. This finite setup observation
         // budget is not a native task queue or model-completion waiter.
         let (target, grant, route) = loop {
-            if !self.admission.load(Ordering::Acquire) || Instant::now() >= deadline {
+            if !may_observe_setup(&self.admission, deadline)? {
                 return Ok(());
             }
             let state = if let Some(operation_id) = &startup_operation {
@@ -292,8 +326,12 @@ impl ConversationControlProcessor {
                         }
                     }
                 }
-                ConversationPreparationState::Known(ConversationPreparationOutcome::Failed(_)) => {
-                    return Ok(());
+                ConversationPreparationState::Known(ConversationPreparationOutcome::Failed(
+                    failure,
+                )) => {
+                    return Err(ServiceError::infrastructure(std::io::Error::other(
+                        format!("Codex preparation failed: {failure:?}"),
+                    )));
                 }
                 ConversationPreparationState::Known(
                     ConversationPreparationOutcome::SessionReady(target),
