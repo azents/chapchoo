@@ -177,6 +177,50 @@ pub(super) async fn exercise(
     assert_eq!(storage.retire_batch(25).await?, 0);
     assert_eq!(std::fs::read_dir(&pending)?.count(), 1);
     assert_eq!(std::fs::read(published[0].path())?, [0, 1, 255, 3, 4, 5]);
+    let upload_scope = chapchoo_persistence::ChatUploadScope {
+        agent_id: &context.agent.id,
+        conversation_id: &conversation.id,
+    };
+    for name in ["retired-first.bin", "retired-second.bin"] {
+        let reserved = context
+            .store
+            .reserve_pending_chat_upload(context.owner, &upload_scope, name)
+            .await?;
+        context
+            .store
+            .abandon_unfinished_filesystem_upload(&reserved)
+            .await?;
+    }
+    let retired = context.store.chat_object_retirements(25).await?;
+    let [blocked, independent] = retired.as_slice() else {
+        return Err("Expected two isolated retirement candidates".into());
+    };
+    let blocked_path = pending.join(blocked.object_key());
+    let independent_path = pending.join(independent.object_key());
+    // An unlink of a directory fails even when the test runs with elevated
+    // permissions; no chmod, timing, or active writer can fake the outcome.
+    std::fs::create_dir(&blocked_path)?;
+    std::fs::write(&independent_path, b"retired fixture bytes")?;
+    assert!(matches!(
+        storage.retire_batch(25).await,
+        Err(chapchoo_service::FilesystemUploadError::Io(_))
+    ));
+    let retained = context.store.chat_object_retirements(25).await?;
+    assert_eq!(
+        retained.len(),
+        1,
+        "Independent retirement must be acknowledged"
+    );
+    assert_eq!(retained[0].object_key(), blocked.object_key());
+    assert!(
+        blocked_path.is_dir(),
+        "A failed unlink must not erase evidence"
+    );
+    assert!(
+        !independent_path.exists(),
+        "Independent bytes must be removed"
+    );
+    assert_eq!(std::fs::read(published[0].path())?, [0, 1, 255, 3, 4, 5]);
     let after = context
         .store
         .conversation_inputs(context.owner, &scope, None, 25, now)

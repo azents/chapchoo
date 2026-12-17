@@ -23,6 +23,19 @@ preparation admission; historical prompt content does not accumulate. Final forw
 the exact current selection's applied evidence; absence, pending preparation or
 a later saved change never authorizes borrowing an older Ready bundle.
 
+## Standalone attachment retirement
+
+The process-owned filesystem sweep selects a bounded batch of retired object
+identities and records their next eligible visit before touching the bytes.
+For each candidate, the adapter acquires the same local fence used by writers.
+Content and partial bytes must be absent and the directory must be synced before
+the adapter acknowledges that exact retirement. A candidate whose lock stripe
+is busy is deferred without halting the sweep. A deletion or acknowledgement
+error fails the adapter's batch result without stopping attempts for independent
+candidates; confirmed candidates are still acknowledged. The process report
+does not give a deletion count for a failed batch. An error does not remove the
+failed object's retirement evidence or make a live upload eligible for cleanup.
+
 ## Private admission and saved supply
 
 Hosted owner reads and mutations authenticate the current account session, require the

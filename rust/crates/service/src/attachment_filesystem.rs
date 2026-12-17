@@ -2,7 +2,8 @@
 
 use chapchoo_persistence::{
     ChatObjectNamespace, ChatUploadScope, ConnectorSource, FinalizedPendingUpload, OwnerAdmission,
-    PendingAttachment, PreparedAgentAttachmentSend, Store, StoreError, VerifiedPendingBytes,
+    PendingAttachment, PreparedAgentAttachmentSend, RetiredChatObject, Store, StoreError,
+    VerifiedPendingBytes,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -169,33 +170,31 @@ impl FilesystemChatUploads {
     /// Remove only keys whose database owners have retired. The same fence
     /// covers active writers and physical cleanup.
     pub async fn retire_batch(&self, limit: i64) -> Result<usize, FilesystemUploadError> {
-        let mut removed = 0;
-        for object in self.store.take_chat_retirement_batch(limit).await? {
-            if object.s3_write().is_some() {
-                continue;
-            }
-            let (parent, locks) = match object.namespace() {
-                ChatObjectNamespace::Pending => (self.pending.clone(), self.locks.clone()),
-                ChatObjectNamespace::Preview => (self.previews.clone(), self.preview_locks.clone()),
-            };
-            let key = object.object_key();
-            let outcome = tokio::task::spawn_blocking(move || {
-                ObjectWrite::acquire(parent, &locks, &key)?.remove()?;
-                Ok::<_, FilesystemUploadError>(())
-            })
-            .await?;
-            match outcome {
-                Ok(()) => {
-                    self.store
-                        .acknowledge_chat_object_retirement(&object)
-                        .await?;
-                    removed += 1;
-                }
-                Err(FilesystemUploadError::Busy) => {}
-                Err(error) => return Err(error),
-            }
+        let candidates = self.store.take_chat_retirement_batch(limit).await?;
+        retire_candidates(candidates, |object| self.retire_object(object)).await
+    }
+
+    async fn retire_object(
+        &self,
+        object: RetiredChatObject,
+    ) -> Result<bool, FilesystemUploadError> {
+        if object.s3_write().is_some() {
+            return Ok(false);
         }
-        Ok(removed)
+        let (parent, locks) = match object.namespace() {
+            ChatObjectNamespace::Pending => (self.pending.clone(), self.locks.clone()),
+            ChatObjectNamespace::Preview => (self.previews.clone(), self.preview_locks.clone()),
+        };
+        let key = object.object_key();
+        tokio::task::spawn_blocking(move || {
+            ObjectWrite::acquire(parent, &locks, &key)?.remove()?;
+            Ok::<_, FilesystemUploadError>(())
+        })
+        .await??;
+        self.store
+            .acknowledge_chat_object_retirement(&object)
+            .await?;
+        Ok(true)
     }
 
     /// Finish a bounded private upload. File bytes never pass through the
@@ -650,6 +649,27 @@ impl ObjectWrite {
     }
 }
 
+async fn retire_candidates<T, Visit>(
+    candidates: impl IntoIterator<Item = T>,
+    mut visit: impl FnMut(T) -> Visit,
+) -> Result<usize, FilesystemUploadError>
+where
+    Visit: std::future::Future<Output = Result<bool, FilesystemUploadError>>,
+{
+    let mut removed = 0;
+    let mut failure = None;
+    for object in candidates {
+        match visit(object).await {
+            Ok(true) => removed += 1,
+            Ok(false) | Err(FilesystemUploadError::Busy) => {}
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    failure.map_or(Ok(removed), Err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,6 +682,29 @@ mod tests {
         private_dir(&bytes)?;
         private_dir(&locks)?;
         Ok((bytes, locks))
+    }
+
+    #[tokio::test]
+    async fn independent_retirement_runs_after_the_first_unlink_fails()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let (bytes, locks) = locations(root.path())?;
+        const INDEPENDENT: &str = "CB0123456789ABCDEFGHIJKM";
+        fs::create_dir(bytes.join(KEY))?;
+        fs::write(bytes.join(INDEPENDENT), b"independent retired attachment")?;
+        let result = retire_candidates([KEY, INDEPENDENT], |key| {
+            let bytes = bytes.clone();
+            let locks = &locks;
+            async move {
+                ObjectWrite::acquire(bytes, locks, key)?.remove()?;
+                Ok(true)
+            }
+        })
+        .await;
+        assert!(matches!(result, Err(FilesystemUploadError::Io(_))));
+        assert!(bytes.join(KEY).is_dir());
+        assert!(!bytes.join(INDEPENDENT).exists());
+        Ok(())
     }
 
     #[tokio::test]
