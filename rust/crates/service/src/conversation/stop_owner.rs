@@ -161,7 +161,7 @@ impl ConversationStopService {
         request: &str,
         clock: crate::AcceptanceTime,
     ) -> Result<Option<ConversationStopReceipt>, ServiceError> {
-        self.work.reap()?;
+        self.work.reap();
         Ok(self
             .store
             .conversation_stop(actor, agent, conversation, request, clock.now()?)

@@ -177,6 +177,51 @@ impl fmt::Display for Probe {
     }
 }
 impl Error for Probe {}
+
+#[tokio::test(flavor = "current_thread")]
+async fn completed_failure_does_not_escape_to_an_independent_request() -> Result<(), TestError> {
+    let work = Arc::new(InputWork::new(1)?);
+    let dropped = Arc::new(AtomicBool::new(false));
+    for (failed, reap_first) in [("failed-read", true), ("failed-admission", false)] {
+        let evidence = dropped.clone();
+        let accepted = work
+            .run(1, move |owner, sender| async move {
+                owner.mark(failed);
+                // No await after acceptance: on this runtime the task has
+                // finished and is reapable before the receiver is polled.
+                let _ = sender.send(Ok(receipt(failed)));
+                Err(ServiceError::infrastructure(Probe(evidence)))
+            })
+            .await?;
+        assert_eq!(accepted.id, failed);
+        if reap_first {
+            // All three result readers reap before reading their own receipt.
+            work.reap();
+            assert!(!work.owns_after_admission(failed).await);
+        }
+        let independent = work
+            .run(1, |owner, sender| async move {
+                owner.mark("independent");
+                let _ = sender.send(Ok(receipt("independent")));
+                Ok(())
+            })
+            .await?;
+        assert_eq!(independent.id, "independent");
+        assert!(!work.owns_after_admission(failed).await);
+    }
+    assert!(!dropped.load(Ordering::SeqCst));
+    let diagnostic = work.finish().await.err().ok_or("No shutdown diagnostic")?;
+    let report = diagnostic.report().ok_or("No infrastructure report")?;
+    let failures = report
+        .source_error()
+        .downcast_ref::<Failures>()
+        .ok_or("No work failure summary")?;
+    assert_eq!(failures.count, 2);
+    drop(diagnostic);
+    assert!(dropped.load(Ordering::SeqCst));
+    Ok(())
+}
+
 #[tokio::test]
 async fn cancelled_drain_retains_already_joined_failures_until_reentry() -> Result<(), TestError> {
     let work = Arc::new(InputWork::new(2)?);
@@ -203,7 +248,7 @@ async fn cancelled_drain_retains_already_joined_failures_until_reentry() -> Resu
     // sleep or presumed scheduling order establishes the cancellation boundary.
     std::future::poll_fn(|context| {
         assert!(drain.as_mut().poll(context).is_pending());
-        if work.book.lock().failures.len() == 1 {
+        if work.book.lock().failures.count == 1 {
             Poll::Ready(())
         } else {
             Poll::Pending

@@ -198,7 +198,7 @@ async fn exercise_retry(
     wait_failed(store, &first).await?;
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            if service
+            let status = service
                 .input(
                     owner,
                     &agent.id,
@@ -206,15 +206,31 @@ async fn exercise_retry(
                     "retry-original",
                     AcceptanceTime::System,
                 )
-                .await
-                .is_err()
-            {
-                return;
+                .await?
+                .ok_or("Missing original failed input")?;
+            assert_eq!(status.acceptance.id, first.id);
+            assert!(status.failed);
+            if status.ownership == ConversationInputOwnership::NotObservedHere {
+                return Ok::<_, TestError>(());
             }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     })
-    .await?;
+    .await??;
+    let original = store
+        .conversation_input(
+            owner,
+            &agent.id,
+            &first.conversation_id,
+            &first.request_id,
+            AcceptanceTime::System.now()?,
+        )
+        .await?
+        .ok_or("Original input was dropped")?;
+    assert_eq!(
+        original.text.as_str(),
+        "Synthetic fixture input; never forwarded to a model"
+    );
     let draft = chapchoo_persistence::RetryConversationInput {
         agent_id: agent.id.clone(),
         conversation_id: first.conversation_id.clone(),
@@ -250,11 +266,31 @@ async fn exercise_retry(
         chapchoo_persistence::ConversationInputQueueState::Pending
     );
     release.add_permits(1);
+    wait_failed(store, &next).await?;
+    let independent = service
+        .accept(
+            owner.clone(),
+            AcceptConversationInput {
+                agent_id: agent.id.clone(),
+                conversation_id: Some(first.conversation_id.clone()),
+                request_id: "independent-after-retry-failure".into(),
+                target: ConversationTarget::NotStarted,
+                text: original.text,
+            },
+            AcceptanceTime::System,
+        )
+        .await?;
+    assert_ne!(independent.id, next.id);
+    tokio::time::timeout(std::time::Duration::from_secs(5), entered.acquire())
+        .await??
+        .forget();
+    release.add_permits(1);
+    wait_failed(store, &independent).await?;
     assert!(
         service.finish().await.is_err(),
         "Retain the processor's actual failure"
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
     Ok(())
 }
 async fn wait_failed(store: &Store, input: &ConversationInputAcceptance) -> Result<(), TestError> {

@@ -88,6 +88,7 @@ pub struct ConversationServices {
     answer_uploads: Arc<transfer::Assembler<answers::Identity>>,
     answer_readers: Arc<tokio::sync::Semaphore>,
     attachment_uploads: Option<crate::ChatAttachmentUploadServices>,
+    drain: Arc<ConversationDrain>,
 }
 impl ConversationServices {
     pub fn new(
@@ -109,6 +110,7 @@ impl ConversationServices {
             answer_uploads: Arc::default(),
             answer_readers: Arc::new(tokio::sync::Semaphore::new(1)),
             attachment_uploads: None,
+            drain: Arc::default(),
         }
     }
     /// Construct once per authenticated inner connection. Drop its partial
@@ -158,22 +160,13 @@ impl ConversationServices {
     }
     pub async fn finish(&self) -> Result<(), chapchoo_service::ServiceError> {
         self.close();
-        let (input, stop, answer) = tokio::join!(
-            self.inputs.finish(),
-            self.stops.finish(),
-            self.answers.finish()
-        );
-        let mut failures = [input, stop, answer]
-            .into_iter()
-            .filter_map(Result::err)
-            .collect::<Vec<_>>();
-        match failures.len() {
-            0 => Ok(()),
-            1 => Err(failures.remove(0)),
-            _ => Err(chapchoo_service::ServiceError::infrastructure(Failures(
-                failures,
-            ))),
-        }
+        self.drain
+            .finish(
+                self.inputs.finish(),
+                self.stops.finish(),
+                self.answers.finish(),
+            )
+            .await
     }
     fn admit(&self) -> Result<(), Status> {
         if self.admission.load(Ordering::Acquire) {
@@ -183,6 +176,48 @@ impl ConversationServices {
         }
     }
 }
+type DrainResult = Result<(), chapchoo_service::ServiceError>;
+#[derive(Debug, Default)]
+struct ConversationDrain(tokio::sync::Mutex<[Option<chapchoo_service::ServiceError>; 3]>);
+impl ConversationDrain {
+    async fn finish(
+        &self,
+        input: impl Future<Output = DrainResult>,
+        stop: impl Future<Output = DrainResult>,
+        answer: impl Future<Output = DrainResult>,
+    ) -> DrainResult {
+        async fn retain(
+            slot: &mut Option<chapchoo_service::ServiceError>,
+            drain: impl Future<Output = DrainResult>,
+        ) {
+            if let Err(error) = drain.await {
+                *slot = Some(error);
+            }
+        }
+        let mut retained = self.0.lock().await;
+        let [input_slot, stop_slot, answer_slot] = &mut *retained;
+        // Record each result in its owner's slot before yielding to the other drains.
+        tokio::join!(
+            retain(input_slot, input),
+            retain(stop_slot, stop),
+            retain(answer_slot, answer)
+        );
+        let mut failures = std::mem::take(&mut *retained)
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        match failures.len() {
+            0 => Ok(()),
+            1 => Err(failures.remove(0)),
+            _ => Err(chapchoo_service::ServiceError::infrastructure(Failures(
+                failures,
+            ))),
+        }
+    }
+}
+#[cfg(test)]
+mod drain_tests;
+
 #[derive(Debug)]
 struct Failures(Vec<chapchoo_service::ServiceError>);
 impl std::fmt::Display for Failures {
