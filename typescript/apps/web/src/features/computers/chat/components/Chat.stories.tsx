@@ -26,8 +26,11 @@ import { conversationReviewRecords } from "./conversationReviewFixture";
 import { conversationReviewRecords as presentationRecords } from "./recordPresentationFixture";
 import { SupplySheetPreview } from "./SupplySheetPreview";
 import type { AgentsProps, InitialAgents } from "../../types";
-import type { ChatSettingsPage } from "../types";
-import type { ConversationControls } from "../types";
+import type {
+  ChatProps,
+  ChatSettingsPage,
+  ConversationControls,
+} from "../types";
 import type { ModelSelectionControls } from "./ModelSelection";
 import type { ChatCopy } from "@chapchoo/chat/copy";
 import type { AgentView } from "@chapchoo/web-core/computer";
@@ -100,6 +103,7 @@ type FixtureProps = {
   densityStudy?: boolean;
   simulateStart?: boolean;
   attachmentPicker?: "enabled" | "disabled" | "unavailable";
+  voice?: Pick<NonNullable<ChatProps["voice"]>, "phase" | "elapsed">;
 };
 
 function StaticHistory({
@@ -158,6 +162,7 @@ function Fixture({
   densityStudy = false,
   simulateStart = false,
   attachmentPicker,
+  voice,
 }: FixtureProps): ReactElement {
   const [startAccepted, setStartAccepted] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -632,6 +637,14 @@ function Fixture({
   return (
     <>
       <Chat
+        voice={
+          voice && {
+            ...voice,
+            start: () => {},
+            toggleMute: () => {},
+            end: () => {},
+          }
+        }
         settingsPages={{
           page: settingsPage,
           onPageChange: setSettingsPage,
@@ -1153,6 +1166,16 @@ export const ActivityModelReadFailed: Story = {
   },
 };
 export const Idle: Story = { args: { mode: "idle" } };
+export const VoiceConnecting: Story = {
+  args: { mode: "idle", voice: { phase: "connecting" } },
+};
+export const VoiceConversation: Story = {
+  args: { mode: "idle", voice: { phase: "listening", elapsed: "02:18" } },
+};
+export const VoiceMuted: Story = {
+  args: { mode: "idle", voice: { phase: "muted", elapsed: "02:18" } },
+};
+
 export const NoPlanActivity: Story = { args: { mode: "empty" } };
 export const ComposerEmpty: Story = {
   args: { mode: "empty", locale: "en-US", name: "Corgi" },

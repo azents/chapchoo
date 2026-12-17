@@ -1,12 +1,27 @@
 import Foundation
 import GRPCCore
 
+struct VoiceCallTransport: Sendable {
+  var lease:
+    @Sendable (Chapchoo_Conversations_OwnerCallLeaseRequest.OneOf_Action) async throws ->
+      Chapchoo_Conversations_OwnerCallLeaseResult
+  var exchange: @Sendable (_ offer: String, _ callID: String) async throws -> String
+  var isRetired: @Sendable (_ callID: String) async throws -> Bool
+}
+
 struct VoiceCallScope: Sendable {
   let agentID: String
   let conversationID: String
   let tabID: String
 
-  func lease(
+  func transport(on active: ActiveClient) -> VoiceCallTransport {
+    VoiceCallTransport(
+      lease: { try await lease($0, on: active) },
+      exchange: { try await exchange($0, callID: $1, on: active) },
+      isRetired: { try await isRetired($0, on: active) })
+  }
+
+  private func lease(
     _ action: Chapchoo_Conversations_OwnerCallLeaseRequest.OneOf_Action,
     on active: ActiveClient
   ) async throws -> Chapchoo_Conversations_OwnerCallLeaseResult {
@@ -22,7 +37,9 @@ struct VoiceCallScope: Sendable {
     }
   }
 
-  func exchange(_ offer: String, callID: String, on active: ActiveClient) async throws -> String {
+  private func exchange(_ offer: String, callID: String, on active: ActiveClient) async throws
+    -> String
+  {
     var request = Chapchoo_Conversations_OwnerCallOffer()
     request.agentID = agentID
     request.conversationID = conversationID
@@ -42,7 +59,7 @@ struct VoiceCallScope: Sendable {
     return answer.sdp
   }
 
-  func isRetired(_ callID: String, on active: ActiveClient) async throws -> Bool {
+  private func isRetired(_ callID: String, on active: ActiveClient) async throws -> Bool {
     var request = Chapchoo_Conversations_CallCaptionRead()
     request.agentID = agentID
     request.conversationID = conversationID

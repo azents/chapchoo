@@ -3,7 +3,15 @@ import Foundation
 @preconcurrency import WebRTC
 
 @MainActor
-final class VoiceCallMedia {
+protocol VoiceMedia: AnyObject {
+  var interrupted: Bool { get }
+  func connect(exchange: (String) async throws -> String) async throws
+  func setMuted(_ value: Bool)
+  func close()
+}
+
+@MainActor
+final class VoiceCallMedia: VoiceMedia {
   private static let factory: RTCPeerConnectionFactory = {
     RTCInitializeSSL()
     return RTCPeerConnectionFactory()

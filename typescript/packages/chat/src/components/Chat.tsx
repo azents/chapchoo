@@ -19,7 +19,7 @@ import {
   Stack,
   Text,
 } from "@mantine/core";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { ChatPresence } from "../ChatPresence";
 import { OlderRecordsContainer } from "../containers/OlderRecordsContainer";
 import { useActivityIndicatorSize } from "../containers/useActivityIndicatorSize";
@@ -75,23 +75,6 @@ export function ChatIcon({ name }: { name: keyof typeof paths }): ReactElement {
     >
       <path d={paths[name]} />
     </svg>
-  );
-}
-
-function VoiceDuration(): ReactElement {
-  const [seconds, setSeconds] = useState(0);
-  useEffect(() => {
-    const started = performance.now();
-    const timer = window.setInterval(() => {
-      setSeconds(Math.floor((performance.now() - started) / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return (
-    <span className={classes.voiceDuration} aria-hidden="true">
-      {String(Math.floor(seconds / 60)).padStart(2, "0")}:
-      {String(seconds % 60).padStart(2, "0")}
-    </span>
   );
 }
 
@@ -514,7 +497,14 @@ export function Chat(props: ChatProps): ReactElement {
                       <Text component="span" role="status" size="sm" fw={600}>
                         {c.voice[voice.phase]}
                       </Text>
-                      {voice.phase !== "connecting" && <VoiceDuration />}
+                      {voice.elapsed && (
+                        <span
+                          className={classes.voiceDuration}
+                          aria-hidden="true"
+                        >
+                          {voice.elapsed}
+                        </span>
+                      )}
                     </div>
                     {voice.phase !== "connecting" && (
                       <ActionIcon

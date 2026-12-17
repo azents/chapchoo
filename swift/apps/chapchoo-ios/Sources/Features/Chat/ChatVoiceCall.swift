@@ -28,20 +28,42 @@ final class ChatVoiceCall {
   private(set) var started: Date?
   private var attempt: UUID?
   @ObservationIgnored private var task: Task<Void, Never>?
-  @ObservationIgnored private var media: VoiceCallMedia?
+  @ObservationIgnored private var media: (any VoiceMedia)?
   private let tabID = UUID().uuidString
+
+  private let permission: @MainActor () async -> Bool
+  private let openMedia: @MainActor () throws -> any VoiceMedia
+  private let waitForRenewal: @Sendable (Duration) async throws -> Void
+
+  init(
+    permission: @escaping @MainActor () async -> Bool = {
+      await AVAudioApplication.requestRecordPermission()
+    },
+    openMedia: @escaping @MainActor () throws -> any VoiceMedia = { try VoiceCallMedia() },
+    waitForRenewal: @escaping @Sendable (Duration) async throws -> Void = {
+      try await Task.sleep(for: $0)
+    }
+  ) {
+    self.permission = permission
+    self.openMedia = openMedia
+    self.waitForRenewal = waitForRenewal
+  }
 
   func start(
     on active: ActiveClient, agentID: String, conversationID: String,
     refresh: @escaping @MainActor () async -> Void
   ) {
+    let scope = VoiceCallScope(agentID: agentID, conversationID: conversationID, tabID: tabID)
+    start(using: scope.transport(on: active), refresh: refresh)
+  }
+
+  func start(using transport: VoiceCallTransport, refresh: @escaping @MainActor () async -> Void) {
     guard attempt == nil else { return }
     let id = UUID()
     attempt = id
     issue = nil
     phase = .connecting
-    let scope = VoiceCallScope(agentID: agentID, conversationID: conversationID, tabID: tabID)
-    task = Task { await run(id, scope: scope, active: active, refresh: refresh) }
+    task = Task { await run(id, transport: transport, refresh: refresh) }
   }
 
   func end() {
@@ -62,7 +84,7 @@ final class ChatVoiceCall {
   }
 
   private func run(
-    _ id: UUID, scope: VoiceCallScope, active: ActiveClient,
+    _ id: UUID, transport: VoiceCallTransport,
     refresh: @escaping @MainActor () async -> Void
   ) async {
     var lease: String?
@@ -73,14 +95,14 @@ final class ChatVoiceCall {
       expiry?.cancel()
       if attempt == id { end() }
       if let lease {
-        Task { _ = try? await scope.lease(.endCallID(lease), on: active) }
+        Task { _ = try? await transport.lease(.endCallID(lease)) }
       }
     }
 
     do {
       let requested = ContinuousClock.now
       // Let admission settle after local cancellation so a late grant can be retired.
-      let admission = Task { try await scope.lease(.startAttemptID(id.uuidString), on: active) }
+      let admission = Task { try await transport.lease(.startAttemptID(id.uuidString)) }
       let result = try await admission.value
       if case .admitted(let grant) = result.outcome {
         lease = grant.callID
@@ -107,9 +129,9 @@ final class ChatVoiceCall {
           while !Task.isCancelled {
             let remaining = ContinuousClock.now.duration(to: deadline)
             guard remaining > .zero else { throw VoiceCallFailure.connection }
-            try await Task.sleep(for: remaining / 2)
+            try await waitForRenewal(remaining / 2)
             let requested = ContinuousClock.now
-            let result = try await scope.lease(.renewCallID(grant.callID), on: active)
+            let result = try await transport.lease(.renewCallID(grant.callID))
             guard !Task.isCancelled, attempt == id else { return }
             if case .retired = result.outcome {
               end()
@@ -125,19 +147,19 @@ final class ChatVoiceCall {
         }
       }
 
-      let allowed = await AVAudioApplication.requestRecordPermission()
+      let allowed = await permission()
       try Task.checkCancellation()
       guard allowed else { throw VoiceCallFailure.microphone }
-      let peer = try VoiceCallMedia()
+      let peer = try openMedia()
       media = peer
-      try await peer.connect { try await scope.exchange($0, callID: grant.callID, on: active) }
+      try await peer.connect { try await transport.exchange($0, grant.callID) }
       try Task.checkCancellation()
       started = Date()
       phase = .listening
 
       while !Task.isCancelled {
         do {
-          let retired = try await scope.isRetired(grant.callID, on: active)
+          let retired = try await transport.isRetired(grant.callID)
           try Task.checkCancellation()
           if retired { return }
           await refresh()

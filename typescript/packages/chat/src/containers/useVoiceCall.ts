@@ -1,5 +1,5 @@
 import { startVoiceSession } from "@chapchoo/web-core/voice-session";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatProps } from "../types";
 import type { CallLeaseResult } from "@chapchoo/web-core/voice-session";
 import type { VoicePeer } from "@chapchoo/web-core/voice-peer";
@@ -61,6 +61,18 @@ export function useVoiceCall(
   const attempt = useRef<AbortController | null>(null);
   const media = useRef<VoicePeer | null>(null);
   const [display, setDisplay] = useState<Display>(idle);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const startedAt = useRef(0);
+  const connected = display.phase !== "idle" && display.phase !== "connecting";
+  useEffect(() => {
+    if (!connected) return;
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(
+        Math.floor((performance.now() - startedAt.current) / 1000),
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [connected]);
   useLayoutEffect(() => {
     function close(): void {
       attempt.current?.abort();
@@ -90,6 +102,9 @@ export function useVoiceCall(
   };
   return {
     ...display,
+    elapsed: connected
+      ? `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`
+      : undefined,
     start() {
       if (attempt.current) {
         return;
@@ -157,6 +172,8 @@ export function useVoiceCall(
             return end(result.type === "busy" ? "busy" : "connection");
           }
           media.current = result.media;
+          startedAt.current = performance.now();
+          setElapsedSeconds(0);
           setDisplay({ phase: "listening" });
           if (captionCall) {
             readCaptions(captionCall);
