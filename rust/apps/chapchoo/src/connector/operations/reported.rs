@@ -275,6 +275,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_stop_report_does_not_overtake_waiting_answer() -> Result<(), AppError> {
+        let temporary = tempfile::tempdir()?;
+        let native = chapchoo_harness::NativeOwner::new(chapchoo_harness::NativeStorage::open(
+            temporary.path(),
+        )?)?;
+        let mut operations = Operations::new(native.handle());
+        let stop = operations
+            .admit(leases::Kind::Stop, "original-stop")?
+            .ok_or("Missing Stop permit")?;
+        let answer = operations
+            .admit(leases::Kind::Answer, "independent-answer")?
+            .ok_or("Missing Answer permit")?;
+        operations
+            .pending
+            .extend([(Report::Answer(c::AnswerReport::default()), answer)]);
+        let mut attempted = Publication::default();
+        attempted.record(
+            (Report::Stop(c::StopReport::default()), stop),
+            Err(tonic::Status::unavailable(
+                "Fixture lost report acknowledgement",
+            )),
+        );
+        let completed = operations.publishing.spawn(std::future::ready(attempted));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !completed.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        operations.publish(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            c::CaptureSource::default(),
+            &BearerSecret::generate()?,
+        )?;
+        // Inspect the real publisher's selection before polling its I/O.
+        assert_eq!(operations.pending.len(), 1);
+        assert!(
+            operations
+                .pending
+                .iter()
+                .all(|(report, _)| matches!(report, Report::Stop(_)))
+        );
+        assert!(
+            operations
+                .admit(leases::Kind::Stop, "original-stop")?
+                .is_none()
+        );
+        assert!(
+            operations
+                .admit(leases::Kind::Answer, "independent-answer")?
+                .is_none()
+        );
+        // The fixture publisher has no receiving endpoint or native effect.
+        operations.publishing.shutdown().await;
+        operations.finish().await?;
+        native.finish().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn input_report_retry_holds_invocation_until_ordered_closure() -> Result<(), AppError> {
         let temporary = tempfile::tempdir()?;
         let native = chapchoo_harness::NativeOwner::new(chapchoo_harness::NativeStorage::open(
