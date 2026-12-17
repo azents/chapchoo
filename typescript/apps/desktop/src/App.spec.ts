@@ -1002,7 +1002,10 @@ test("recovers the accepted Send after a lost acknowledgement and an Agent switc
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Send", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Start voice conversation", exact: true }),
+  ).toBeEnabled();
 });
 
 test("can set aside an unconfirmed Send without losing the original bubble", async ({
