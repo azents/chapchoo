@@ -6,6 +6,30 @@ import {
   attachmentContainerInput as input,
 } from "./chatContainerFixture";
 
+test("Voice feedback fits narrow screens without moving the composer", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(
+    "/iframe.html?id=chat-conversation--voice-permission&viewMode=story",
+  );
+  const alert = page.getByRole("alert").filter({ hasText: "마이크" });
+  await expect(alert).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const editor = page.getByRole("textbox");
+  const before = await editor.boundingBox();
+  const notice = await alert.boundingBox();
+  if (!notice || !before) {
+    throw new Error("Missing voice feedback or editor");
+  }
+  expect(notice.x).toBeGreaterThan(0);
+  expect(notice.x + notice.width).toBeLessThan(320);
+  expect(notice.y + notice.height).toBeLessThan(before.y);
+  await alert.getByRole("button", { name: "닫기" }).click();
+  await expect(alert).toHaveCount(0);
+  expect(await editor.boundingBox()).toEqual(before);
+});
+
 // The fixture peer is local Chromium, not an authenticated model provider.
 test("Call owns the empty Send slot and only captures for a fresh admission", async ({
   page,
@@ -238,16 +262,18 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   await page.evaluate(() => {
     document.body.dataset.captureError = "NotAllowedError";
   });
+  const editorBox = await editor.boundingBox();
   await button("Start voice conversation").click();
   await expect(
     page.getByRole("alert").filter({ hasText: "Allow microphone" }),
   ).toBeVisible();
   await expect.poll(() => ended.slice()).toEqual(["call-1", "call-2"]);
+  expect(await editor.boundingBox()).toEqual(editorBox);
   expect(offers).toBe(0);
   await page.evaluate(() => {
     delete document.body.dataset.captureError;
   });
-  await button("Start voice conversation").click();
+  await button("Try again").click();
   await button("Mute microphone").click();
   const tracks = () =>
     page.evaluate(() => {
@@ -276,6 +302,9 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   await expect(
     page.getByRole("alert").filter({ hasText: "doesn’t support calls" }),
   ).toBeVisible();
+  await expect(button("Try again")).toHaveCount(0);
+  await editor.press("Escape");
+  await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(editor).toBeFocused();
   await button("Start voice conversation").click();
   await expect(
@@ -284,6 +313,7 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
   await expect
     .poll(() => ended.slice())
     .toEqual(["call-1", "call-2", "call-3", "call-4", "call-5"]);
+  await page.setViewportSize({ width: 393, height: 800 });
   for (const [name, message, callId] of [
     ["NotFoundError", "No microphone found", "call-6"],
     ["NotReadableError", "Couldn’t start the microphone", "call-7"],
@@ -297,6 +327,19 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
     ).toBeVisible();
     await expect.poll(() => ended.at(-1)).toBe(callId);
     await expect(editor).toBeFocused();
+    await expect(button("Try again")).toBeHidden();
+    if (name === "NotFoundError") {
+      await page
+        .getByRole("alert")
+        .getByRole("button", { name: "Close" })
+        .click();
+      await expect(editor).toBeFocused();
+    } else {
+      await editor.fill("draft");
+      await expect(button("Send")).toBeEnabled();
+      await editor.fill("");
+    }
+    await expect(page.getByRole("alert")).toHaveCount(0);
     expect(offers).toBe(3);
   }
 });

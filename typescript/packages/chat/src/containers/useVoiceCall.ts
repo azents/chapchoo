@@ -57,6 +57,23 @@ export interface VoiceCallTransport {
   retryCaptions(error: unknown): boolean;
 }
 
+/** A draft takes over the call slot and clears any previous error. Keep
+ * active calls visible even if a retained draft arrives during the call. */
+export function useComposerVoice(
+  voice: ChatProps["voice"],
+  input: string,
+  files: readonly File[],
+  enqueuePending: boolean,
+): ChatProps["voice"] {
+  const blocked =
+    voice?.phase === "idle" &&
+    (Boolean(input.trim()) || files.length > 0 || enqueuePending);
+  useLayoutEffect(() => {
+    if (blocked && voice?.error) voice.dismissError();
+  }, [blocked, voice]);
+  return blocked ? undefined : voice;
+}
+
 export function useVoiceCall(
   transport: VoiceCallTransport,
   agentId: string,
@@ -110,6 +127,8 @@ export function useVoiceCall(
   };
   return {
     ...display,
+    dismissError: () =>
+      setDisplay((current) => (current.error ? idle : current)),
     elapsed: connected
       ? `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`
       : undefined,
@@ -168,7 +187,7 @@ export function useVoiceCall(
         },
         (retired) => {
           if (attempt.current === life) {
-            end(retired ? void 0 : "connection");
+            end(retired ? void 0 : "interrupted");
           }
         },
       )

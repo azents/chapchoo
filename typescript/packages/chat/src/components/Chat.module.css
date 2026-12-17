@@ -372,10 +372,100 @@
   z-index: 3;
   pointer-events: none;
 }
+.voiceAnchor,
 .composer {
-  pointer-events: auto;
   max-width: 49.375rem;
   margin-inline: auto;
+}
+.voiceAnchor {
+  position: relative;
+  container-type: inline-size;
+}
+.voiceFeedback {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0.75rem;
+  width: max-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.6875rem 0.625rem 0.6875rem 0.875rem;
+  pointer-events: auto;
+  color: var(--chapchoo-color-ink);
+  background: var(--chapchoo-color-surface);
+  border: 0.0625rem solid var(--chapchoo-color-border);
+  border-radius: var(--mantine-radius-md);
+  box-shadow: 0 0.25rem 1rem
+    color-mix(in srgb, var(--chapchoo-color-ink) 7%, transparent);
+}
+.voiceFeedback svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  stroke-width: 1.8;
+}
+.voiceIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: 50%;
+  background: var(--chapchoo-color-warningSoft);
+  color: var(--chapchoo-color-warning);
+}
+.voiceMessage {
+  min-width: 0;
+  flex: 1;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.voiceMessage:lang(ko) {
+  word-break: keep-all;
+}
+.voiceMessage strong {
+  font-weight: 650;
+}
+.voiceMessage span {
+  display: block;
+  margin-top: 0.0625rem;
+  font-size: 0.8125rem;
+  color: var(--chapchoo-color-secondary);
+}
+.voiceFeedback .voiceRetry {
+  flex: none;
+  margin-inline-start: 0.375rem;
+  padding-inline: 0.75rem;
+  height: 2.125rem;
+  border-radius: 0.5625rem;
+  font-size: 0.8125rem;
+  background: var(--chapchoo-color-navigation);
+  color: var(--chapchoo-color-ink);
+}
+.voiceFeedback .voiceClose {
+  flex: none;
+  color: var(--chapchoo-color-secondary);
+}
+@container (max-width: 37.5rem) {
+  .voiceFeedback {
+    width: 100%;
+    gap: 0.5rem;
+    padding: 0.625rem;
+    align-items: flex-start;
+  }
+  .voiceFeedback .voiceRetry {
+    display: none;
+  }
+  .voiceFeedback .voiceClose {
+    width: 2.75rem;
+    height: 2.75rem;
+    margin: -0.3125rem -0.3125rem 0 0;
+  }
+}
+.composer {
+  pointer-events: auto;
   border: 0.0625rem solid var(--chapchoo-color-border);
   background: var(--chapchoo-color-surfaceWarm);
   border-radius: var(--mantine-radius-md);

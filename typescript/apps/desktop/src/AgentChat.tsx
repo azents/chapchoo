@@ -4,7 +4,10 @@ import { Chat } from "@chapchoo/chat/components/Chat";
 import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
 import { ConversationHistory } from "@chapchoo/chat/components/ConversationHistory";
 import { computerDetailCopy } from "@chapchoo/chat/computerDetailCopy";
-import { useVoiceCall } from "@chapchoo/chat/containers/useVoiceCall";
+import {
+  useComposerVoice,
+  useVoiceCall,
+} from "@chapchoo/chat/containers/useVoiceCall";
 import { useChatFocus } from "@chapchoo/chat/containers/useChatFocus";
 import { useConversationReader } from "@chapchoo/chat/containers/useConversationReader";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
@@ -381,7 +384,7 @@ export function DesktopChat({
     recent.refresh();
   };
 
-  const voice = useVoiceCall(
+  const call = useVoiceCall(
     desktopVoice(scope),
     agent.id,
     messages.refresh,
@@ -389,6 +392,8 @@ export function DesktopChat({
     native?.nativeSessionId,
     scope ? JSON.stringify([scope.account, scope.workspaceId]) : undefined,
   );
+  const enqueuePending = sending || Boolean(unsettled);
+  const voice = useComposerVoice(call, input, selected, enqueuePending);
 
   const [prepareAttempt, setPrepareAttempt] = useState(0);
   const [prepareError, setPrepareError] = useState<string>();
@@ -979,7 +984,12 @@ export function DesktopChat({
   return (
     <div onClick={openExternal} style={{ display: "contents" }}>
       <Chat
-        voice={voice}
+        voice={
+          voice && {
+            ...voice,
+            microphonePermissionHelp: copy.voice.macMicrophoneHelp,
+          }
+        }
         agent={{ ...agent, profileImage: { assetKey: agent.imageAssetKey } }}
         copy={copy}
         locale={locale}
@@ -1114,7 +1124,7 @@ export function DesktopChat({
             setFileError(null);
           },
         }}
-        enqueuePending={sending || Boolean(unsettled)}
+        enqueuePending={enqueuePending}
         onSetAside={
           pending?.state === "unknown"
             ? (): void => {

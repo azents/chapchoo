@@ -6,6 +6,7 @@ import {
 import { SupplyContent } from "@chapchoo/chat/components/Supply";
 import { useChatSubmissions } from "@chapchoo/chat/containers/useChatSubmissions";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
+import { useComposerVoice } from "@chapchoo/chat/containers/useVoiceCall";
 import {
   activityStatus,
   chatCopy,
@@ -368,7 +369,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     region.header.conversationId === visibleConversation &&
     region.header.state !== "loading" &&
     activity !== "authenticationRequired";
-  const voice = useChatCall(
+  const call = useChatCall(
     agent.id,
     messageReader.refresh,
     nativeWritable &&
@@ -378,6 +379,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
       : void 0,
     region.header.native?.nativeSessionId,
   );
+  const enqueuePending = sendMutation.isPending || unsettled != null;
+  const voice = useComposerVoice(call, input, files, enqueuePending);
   const scope = JSON.stringify([
     region.header.agentId,
     region.header.conversationId,
@@ -927,7 +930,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     recentRecords: recentReader.region,
     recentRead: recentReader.read,
     onReadRecent: recentReader.refresh,
-    input: sendMutation.isPending || unsettled ? "" : input,
+    input: enqueuePending ? "" : input,
     files: {
       selected: files,
       failedNames: stagingFiles
@@ -975,7 +978,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
       },
     },
     onSetAside: unsettled ? releaseComposer : void 0,
-    enqueuePending: sendMutation.isPending || unsettled != null,
+    enqueuePending,
     inputError:
       inputError?.agentId === agent.id &&
       (inputError.conversationId === region.header.conversationId ||

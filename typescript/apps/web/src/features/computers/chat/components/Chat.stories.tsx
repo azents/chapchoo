@@ -2,6 +2,7 @@ import { ConversationHistory } from "@chapchoo/chat/components/ConversationHisto
 import { InstructionEvidenceContent } from "@chapchoo/chat/components/InstructionEvidence";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
 import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
+import { useComposerVoice } from "@chapchoo/chat/containers/useVoiceCall";
 import {
   activityStatus,
   chatCopy,
@@ -103,7 +104,7 @@ type FixtureProps = {
   densityStudy?: boolean;
   simulateStart?: boolean;
   attachmentPicker?: "enabled" | "disabled" | "unavailable";
-  voice?: Pick<NonNullable<ChatProps["voice"]>, "phase" | "elapsed">;
+  voice?: Pick<NonNullable<ChatProps["voice"]>, "phase" | "elapsed" | "error">;
 };
 
 function StaticHistory({
@@ -162,8 +163,9 @@ function Fixture({
   densityStudy = false,
   simulateStart = false,
   attachmentPicker,
-  voice,
+  voice: initialVoice,
 }: FixtureProps): ReactElement {
+  const [voice, setVoice] = useState(initialVoice);
   const [startAccepted, setStartAccepted] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [attachmentUnavailable, setAttachmentUnavailable] = useState(false);
@@ -479,6 +481,18 @@ function Fixture({
       null,
   });
   const copy = chatCopy(locale);
+  const composerVoice = useComposerVoice(
+    voice && {
+      ...voice,
+      dismissError: () => setVoice({ phase: "idle" }),
+      start: () => setVoice({ phase: "connecting" }),
+      toggleMute: () => {},
+      end: () => setVoice({ phase: "idle" }),
+    },
+    input,
+    selectedFiles,
+    false,
+  );
   const c = computerCopy(locale);
   const nativeWritable =
     mode === "inputError" ||
@@ -637,14 +651,7 @@ function Fixture({
   return (
     <>
       <Chat
-        voice={
-          voice && {
-            ...voice,
-            start: () => {},
-            toggleMute: () => {},
-            end: () => {},
-          }
-        }
+        voice={composerVoice}
         settingsPages={{
           page: settingsPage,
           onPageChange: setSettingsPage,
@@ -1166,6 +1173,20 @@ export const ActivityModelReadFailed: Story = {
   },
 };
 export const Idle: Story = { args: { mode: "idle" } };
+export const VoiceMissingMicrophone: Story = {
+  args: {
+    mode: "idle",
+    name: "찹츄",
+    reviewComputerPlacement: true,
+    voice: { phase: "idle", error: "microphoneMissing" },
+  },
+};
+export const VoicePermission: Story = {
+  args: { mode: "idle", voice: { phase: "idle", error: "microphone" } },
+};
+export const VoiceInterrupted: Story = {
+  args: { mode: "idle", voice: { phase: "idle", error: "interrupted" } },
+};
 export const VoiceConnecting: Story = {
   args: { mode: "idle", voice: { phase: "connecting" } },
 };

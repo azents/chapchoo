@@ -104,18 +104,22 @@ export interface ChatFocus {
   nestedClosed: () => void;
 }
 export type RequestError = "connection" | "server" | "rejected";
+export type VoiceFailure =
+  | "busy"
+  | "microphone"
+  | "microphoneMissing"
+  | "microphoneUnavailable"
+  | "authentication"
+  | "connection"
+  | "interrupted"
+  | "unsupported";
 export interface ChatProps {
   voice?: {
     phase: "idle" | "connecting" | "listening" | "muted" | "resuming";
     elapsed?: string;
-    error?:
-      | "busy"
-      | "microphone"
-      | "microphoneMissing"
-      | "microphoneUnavailable"
-      | "authentication"
-      | "connection"
-      | "unsupported";
+    error?: VoiceFailure;
+    microphonePermissionHelp?: string;
+    dismissError: () => void;
     start: () => void;
     toggleMute: () => void;
     end: () => void;
