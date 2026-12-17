@@ -110,6 +110,8 @@ export function useVoiceCall(
   };
   return {
     ...display,
+    dismissError: () =>
+      setDisplay((current) => (current.error ? idle : current)),
     elapsed: connected
       ? `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`
       : undefined,
@@ -168,7 +170,7 @@ export function useVoiceCall(
         },
         (retired) => {
           if (attempt.current === life) {
-            end(retired ? void 0 : "connection");
+            end(retired ? void 0 : "interrupted");
           }
         },
       )

@@ -1,6 +1,6 @@
 import { recordCopy } from "./recordCopy.ts";
 import type { RecordCopy } from "./recordCopy";
-import type { RequestError } from "./types";
+import type { RequestError, VoiceFailure } from "./types";
 import type { ConversationActivity } from "@chapchoo/web-core/conversation-activity";
 import type {
   InputPreparation,
@@ -37,15 +37,10 @@ export interface ChatCopy {
     | "listening"
     | "muted"
     | "resuming"
-    | "busy"
-    | "microphone"
-    | "microphoneMissing"
-    | "microphoneUnavailable"
-    | "authentication"
-    | "unsupported"
-    | "connection",
+    | "retry"
+    | "macMicrophoneHelp",
     string
-  >;
+  > & { errors: Record<VoiceFailure, { title: string; help: string }> };
   latest: string;
   scrollDown: string;
   newMessages: string;
@@ -163,15 +158,42 @@ const en: ChatCopy = {
     listening: "Voice conversation",
     muted: "Microphone off",
     resuming: "Turning microphone on…",
-    busy: "Another device is already in this call.",
-    microphone: "Allow microphone access, then try again.",
-    microphoneMissing: "No microphone found. Connect a microphone or headset.",
-    microphoneUnavailable:
-      "Couldn’t start the microphone. Check your audio input settings and try again.",
-    authentication: "Sign in again to start a call.",
-    unsupported:
-      "This connection doesn’t support calls. You can still send a message.",
-    connection: "The call could not connect. Try again.",
+    retry: "Try again",
+    macMicrophoneHelp: "Allow microphone access in System Settings.",
+    errors: {
+      busy: {
+        title: "Another device is in this call",
+        help: "End the call there, then try again.",
+      },
+      microphone: {
+        title: "Microphone access is blocked",
+        help: "Allow microphone access in your browser and system settings.",
+      },
+      microphoneMissing: {
+        title: "No microphone found",
+        help: "Connect a microphone or headset.",
+      },
+      microphoneUnavailable: {
+        title: "Couldn’t start the microphone",
+        help: "Check your audio input settings.",
+      },
+      authentication: {
+        title: "Sign-in required",
+        help: "Sign in again to start a call.",
+      },
+      unsupported: {
+        title: "This connection doesn’t support calls",
+        help: "You can still send a message.",
+      },
+      connection: {
+        title: "The call could not connect",
+        help: "Check your network connection and try again.",
+      },
+      interrupted: {
+        title: "The call was disconnected",
+        help: "Check your network connection.",
+      },
+    },
   },
   you: "You",
   latest: "Jump to latest",
@@ -306,16 +328,42 @@ const ko: ChatCopy = {
     listening: "음성 대화",
     muted: "음소거됨",
     resuming: "마이크 켜는 중…",
-    busy: "다른 기기에서 통화 중이에요.",
-    microphone: "마이크 사용을 허용한 뒤 다시 시도해 주세요.",
-    microphoneMissing:
-      "마이크를 찾을 수 없어요. 마이크나 헤드셋을 연결해 주세요.",
-    microphoneUnavailable:
-      "마이크를 켤 수 없어요. 오디오 입력 설정을 확인한 뒤 다시 시도해 주세요.",
-    authentication: "다시 로그인한 뒤 통화를 시작해 주세요.",
-    unsupported:
-      "현재 연결에서는 통화를 지원하지 않아요. 메시지는 보낼 수 있어요.",
-    connection: "통화에 연결하지 못했어요. 다시 시도해 주세요.",
+    retry: "다시 시도",
+    macMicrophoneHelp: "시스템 설정에서 마이크 사용을 허용해 주세요.",
+    errors: {
+      busy: {
+        title: "다른 기기에서 통화 중이에요",
+        help: "해당 기기에서 통화를 종료한 뒤 다시 시도해 주세요.",
+      },
+      microphone: {
+        title: "마이크 사용이 차단됐어요",
+        help: "브라우저와 시스템 설정에서 마이크 사용을 허용해 주세요.",
+      },
+      microphoneMissing: {
+        title: "마이크를 찾을 수 없어요",
+        help: "마이크나 헤드셋을 연결해 주세요.",
+      },
+      microphoneUnavailable: {
+        title: "마이크를 켤 수 없어요",
+        help: "오디오 입력 설정을 확인해 주세요.",
+      },
+      authentication: {
+        title: "로그인이 필요해요",
+        help: "다시 로그인한 뒤 통화를 시작해 주세요.",
+      },
+      unsupported: {
+        title: "현재 연결에서는 통화를 지원하지 않아요",
+        help: "메시지는 보낼 수 있어요.",
+      },
+      connection: {
+        title: "통화에 연결하지 못했어요",
+        help: "네트워크 연결을 확인한 뒤 다시 시도해 주세요.",
+      },
+      interrupted: {
+        title: "통화 연결이 끊겼어요",
+        help: "네트워크 연결을 확인해 주세요.",
+      },
+    },
   },
   latest: "최신 대화로 이동",
   scrollDown: "아래로 이동",
@@ -448,15 +496,42 @@ const ja: ChatCopy = {
     listening: "音声会話中",
     muted: "マイクはオフです",
     resuming: "マイクをオンにしています…",
-    busy: "別の端末で通話中です。",
-    microphone: "マイクの使用を許可してから、もう一度お試しください。",
-    microphoneMissing:
-      "マイクが見つかりません。マイクまたはヘッドセットを接続してください。",
-    microphoneUnavailable:
-      "マイクを起動できません。音声入力の設定を確認してから、もう一度お試しください。",
-    authentication: "再度ログインしてから通話を開始してください。",
-    unsupported: "この接続では通話できません。メッセージは送信できます。",
-    connection: "接続できませんでした。もう一度お試しください。",
+    retry: "再試行",
+    macMicrophoneHelp: "システム設定でマイクの使用を許可してください。",
+    errors: {
+      busy: {
+        title: "別の端末で通話中です",
+        help: "その端末で通話を終了してから、もう一度お試しください。",
+      },
+      microphone: {
+        title: "マイクの使用がブロックされています",
+        help: "ブラウザとシステムの設定でマイクの使用を許可してください。",
+      },
+      microphoneMissing: {
+        title: "マイクが見つかりません",
+        help: "マイクまたはヘッドセットを接続してください。",
+      },
+      microphoneUnavailable: {
+        title: "マイクを起動できません",
+        help: "音声入力の設定を確認してください。",
+      },
+      authentication: {
+        title: "ログインが必要です",
+        help: "再度ログインしてから通話を開始してください。",
+      },
+      unsupported: {
+        title: "この接続では通話できません",
+        help: "メッセージは送信できます。",
+      },
+      connection: {
+        title: "通話に接続できませんでした",
+        help: "ネットワーク接続を確認してから、もう一度お試しください。",
+      },
+      interrupted: {
+        title: "通話が切断されました",
+        help: "ネットワーク接続を確認してください。",
+      },
+    },
   },
   latest: "最新の会話へ",
   scrollDown: "下へ移動",
@@ -592,16 +667,42 @@ const fr: ChatCopy = {
     listening: "Conversation vocale",
     muted: "Micro coupé",
     resuming: "Activation du micro…",
-    busy: "Un appel est en cours sur un autre appareil.",
-    microphone: "Autorisez l’accès au micro, puis réessayez.",
-    microphoneMissing:
-      "Aucun micro détecté. Branchez un micro ou un casque avec micro.",
-    microphoneUnavailable:
-      "Impossible d’activer le micro. Vérifiez les réglages d’entrée audio et réessayez.",
-    authentication: "Reconnectez-vous pour appeler.",
-    unsupported:
-      "Cette connexion ne permet pas les appels. Vous pouvez toujours envoyer un message.",
-    connection: "Impossible de se connecter. Réessayez.",
+    retry: "Réessayer",
+    macMicrophoneHelp: "Autorisez l’accès au micro dans les réglages système.",
+    errors: {
+      busy: {
+        title: "Appel en cours sur un autre appareil",
+        help: "Terminez cet appel et réessayez.",
+      },
+      microphone: {
+        title: "Accès au micro bloqué",
+        help: "Autorisez l’accès au micro dans les réglages du navigateur et du système.",
+      },
+      microphoneMissing: {
+        title: "Aucun micro détecté",
+        help: "Branchez un micro ou un casque avec micro.",
+      },
+      microphoneUnavailable: {
+        title: "Impossible d’activer le micro",
+        help: "Vérifiez les réglages d’entrée audio.",
+      },
+      authentication: {
+        title: "Authentification requise",
+        help: "Reconnectez-vous pour appeler.",
+      },
+      unsupported: {
+        title: "Cette connexion ne permet pas les appels",
+        help: "Vous pouvez toujours envoyer un message.",
+      },
+      connection: {
+        title: "Impossible de lancer l’appel",
+        help: "Vérifiez votre connexion réseau et réessayez.",
+      },
+      interrupted: {
+        title: "Appel interrompu",
+        help: "Vérifiez votre connexion réseau.",
+      },
+    },
   },
   you: "Vous",
   latest: "Aller aux derniers messages",

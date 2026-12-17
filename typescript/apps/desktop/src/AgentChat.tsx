@@ -979,7 +979,12 @@ export function DesktopChat({
   return (
     <div onClick={openExternal} style={{ display: "contents" }}>
       <Chat
-        voice={voice}
+        voice={
+          voice && {
+            ...voice,
+            microphonePermissionHelp: copy.voice.macMicrophoneHelp,
+          }
+        }
         agent={{ ...agent, profileImage: { assetKey: agent.imageAssetKey } }}
         copy={copy}
         locale={locale}

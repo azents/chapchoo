@@ -36,11 +36,13 @@ import { OutgoingIcon } from "./OutgoingIcon";
 import { SelectionPopup } from "./SelectionPopup";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { WorkSummary } from "./WorkSummary";
-import type { ChatProps, ChatSettingsPage } from "../types";
+import type { ChatProps, ChatSettingsPage, VoiceFailure } from "../types";
 import type { ReactElement, ReactNode, Ref } from "react";
 
 const composerActionSize = "2.75rem";
 const paths = {
+  offline:
+    "M2 2l20 20M2 9a16 16 0 0 1 4-2M11 5a16 16 0 0 1 11 4M5 13a11 11 0 0 1 5-2M16 11l3 2M9 17a5 5 0 0 1 6 0M12 20h.01",
   waveform: "M3 10v4m4.5-8v12M12 3v18m4.5-14v10m4.5-7v4",
   quietWaveform: "M3 12h.01m4.5 0h.01m4.5 0h.01m4.5 0h.01m4.5 0h.01",
   microphone:
@@ -179,6 +181,65 @@ function ActivitySheet({
   );
 }
 
+function VoiceFeedback({
+  error,
+  copy,
+  voice,
+  dismiss,
+}: {
+  error: VoiceFailure;
+  copy: ChatProps["copy"];
+  voice: NonNullable<ChatProps["voice"]>;
+  dismiss: () => void;
+}): ReactElement {
+  const message = copy.voice.errors[error];
+  const retryable = error !== "authentication" && error !== "unsupported";
+  const icon =
+    error === "connection" || error === "interrupted"
+      ? "offline"
+      : error === "microphone" ||
+          error === "microphoneMissing" ||
+          error === "microphoneUnavailable"
+        ? "microphoneOff"
+        : "error";
+  return (
+    <div className={classes.voiceAnchor}>
+      <div className={classes.voiceFeedback} role="alert">
+        <span className={classes.voiceIcon}>
+          <ChatIcon name={icon} />
+        </span>
+        <div className={classes.voiceMessage}>
+          <strong>{message.title}</strong>
+          <span>
+            {error === "microphone"
+              ? (voice.microphonePermissionHelp ?? message.help)
+              : message.help}
+          </span>
+        </div>
+        {retryable && (
+          <Button
+            variant="subtle"
+            size="xs"
+            className={classes.voiceRetry}
+            onClick={voice.start}
+          >
+            {copy.voice.retry}
+          </Button>
+        )}
+        <ActionIcon
+          variant="subtle"
+          size="2.125rem"
+          aria-label={copy.close}
+          className={classes.voiceClose}
+          onClick={dismiss}
+        >
+          <ChatIcon name="close" />
+        </ActionIcon>
+      </div>
+    </div>
+  );
+}
+
 export function Chat(props: ChatProps): ReactElement {
   const { basePath, copy: c, floating: f, agent } = props;
   const voice = props.voice;
@@ -189,6 +250,14 @@ export function Chat(props: ChatProps): ReactElement {
     !props.files.selected.length &&
     !props.enqueuePending;
   const endButton = useRef<HTMLButtonElement>(null);
+  const voiceError = canDial && !inCall ? voice.error : undefined;
+  useLayoutEffect(() => {
+    if (voice?.error && !canDial) voice.dismissError();
+  }, [voice, canDial]);
+  const dismissVoiceError = (): void => {
+    voice?.dismissError();
+    f.editorRef.current?.focus({ preventScroll: true });
+  };
   const previousCall = useRef(false);
   useLayoutEffect(() => {
     if (inCall) endButton.current?.focus({ preventScroll: true });
@@ -448,10 +517,32 @@ export function Chat(props: ChatProps): ReactElement {
                 </ChatPresence>
               </div>
             </ScrollArea>
-            <footer className={classes.composerArea} ref={f.overlayRef}>
+            <footer
+              className={classes.composerArea}
+              ref={f.overlayRef}
+              onKeyDown={(event) => {
+                if (
+                  voiceError &&
+                  event.key === "Escape" &&
+                  !event.defaultPrevented &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.stopPropagation();
+                  dismissVoiceError();
+                }
+              }}
+            >
+              {voice && voiceError && (
+                <VoiceFeedback
+                  error={voiceError}
+                  copy={c}
+                  voice={voice}
+                  dismiss={dismissVoiceError}
+                />
+              )}
               <ReturnToLatest
                 key={`return:${motionSource}`}
-                visible={f.detached}
+                visible={f.detached && !voiceError}
                 unread={f.unseen}
                 label={c.scrollDown}
                 unreadLabel={c.newMessages}
@@ -544,11 +635,6 @@ export function Chat(props: ChatProps): ReactElement {
                   </div>
                 ) : (
                   <>
-                    {voice?.error ? (
-                      <Text role="alert" size="sm">
-                        {c.voice[voice.error]}
-                      </Text>
-                    ) : null}
                     <MessageEditor
                       id={f.inputId}
                       editorRef={f.editorRef}
