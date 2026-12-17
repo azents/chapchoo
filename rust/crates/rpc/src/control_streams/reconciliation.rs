@@ -2,7 +2,9 @@
 mod cleanup;
 use super::*;
 use crate::PeerDelivery;
-use chapchoo_service::{ComputerRequest, ManagedComputer, ManagedResource};
+use chapchoo_service::{
+    ComputerRequest, ManagedComputer, ManagedResource, PrepareDispatchAdmission,
+};
 
 fn resource(value: &ManagedResource) -> wire::ManagedResource {
     crate::native_resources::encode(value)
@@ -40,15 +42,14 @@ pub(super) fn outcome(outcome: wire::ForwardingOutcome) -> wire::ProviderInvocat
         result: None,
     }
 }
-fn not_started(result: &Result<wire::ProviderInvocationResult, Status>) -> bool {
-    result
-        .as_ref()
-        .is_err_and(|error| error.code() != tonic::Code::Internal)
+fn not_started(result: &Result<wire::ProviderInvocationResult, ProviderDispatchFailure>) -> bool {
+    matches!(result, Err(ProviderDispatchFailure::BeforeEnqueue(_)))
         || result.as_ref().is_ok_and(|result| {
-            result
-                .result
-                .as_ref()
-                .is_some_and(|reply| reply.outcome == wire::CommandOutcome::NotStarted as i32)
+            (result.outcome == wire::ForwardingOutcome::Completed as i32
+                && result
+                    .result
+                    .as_ref()
+                    .is_some_and(|reply| reply.outcome == wire::CommandOutcome::NotStarted as i32))
                 || (result.result.is_none()
                     && matches!(
                         wire::ForwardingOutcome::try_from(result.outcome),
@@ -397,7 +398,8 @@ impl ComponentConnectionServices {
                     wire::provider_command::Operation::Retire(retire_resource(pod, true)?),
                     deadline,
                 )
-                .await;
+                .await
+                .map_err(Status::from);
         }
         if state.desired_state == "DELETING" {
             return self.cleanup_provider(&entry, &current, deadline).await;
@@ -430,7 +432,8 @@ impl ComponentConnectionServices {
                     wire::provider_command::Operation::Retire(retire_resource(pod, false)?),
                     deadline,
                 )
-                .await;
+                .await
+                .map_err(Status::from);
         }
         if state.desired_state != "RUNNING"
             || (state.current_phase == "UNCERTAIN" && !recover_named)
@@ -443,7 +446,7 @@ impl ComponentConnectionServices {
             && snapshot.computer.current_execution_id.is_some()
             && !recover_named
         {
-            return Ok(outcome(wire::ForwardingOutcome::Uncertain));
+            return Ok(outcome(wire::ForwardingOutcome::Failed));
         }
         let reservation = self
             .inner
@@ -495,14 +498,14 @@ impl ComponentConnectionServices {
                 });
             }
         }
-        if !self
+        let dispatch = self
             .inner
             .service
             .claim_execution_dispatch(&source, scope, &reservation.execution_id)
             .await
-            .map_err(status)?
-        {
-            return Ok(outcome(wire::ForwardingOutcome::Uncertain));
+            .map_err(status)?;
+        if !dispatch.is_admitted() {
+            return Ok(outcome(wire::ForwardingOutcome::Failed));
         }
         let current = wire::ComputerContext {
             execution_id: reservation.execution_id,
@@ -516,16 +519,19 @@ impl ComponentConnectionServices {
                 deadline,
             )
             .await;
-        // Only pre-enqueue rejection is non-delivery proof. Queue acceptance,
-        // timeout, cancellation or any component result retain the claim.
-        if not_started(&result) {
+        // Release only with exact proof of non-execution. Queue acceptance,
+        // timeout, cancellation and failures after the enqueue boundary
+        // do not establish that proof.
+        if let PrepareDispatchAdmission::FreshClaim(claim) = dispatch
+            && not_started(&result)
+        {
             self.inner
                 .service
-                .release_undelivered_prepare(&source, scope, &current.execution_id)
+                .release_undelivered_prepare(&source, claim)
                 .await
                 .map_err(status)?;
         }
-        result
+        result.map_err(Status::from)
     }
     pub(super) async fn dispatch_convergence(
         &self,
@@ -533,8 +539,7 @@ impl ComponentConnectionServices {
         computer: &wire::ComputerContext,
         operation: wire::provider_command::Operation,
         deadline: Instant,
-    ) -> Result<wire::ProviderInvocationResult, Status> {
-        self.inner.verify(entry).await?;
+    ) -> Result<wire::ProviderInvocationResult, ProviderDispatchFailure> {
         let remaining_ms = deadline
             .saturating_duration_since(Instant::now())
             .as_millis()
@@ -545,13 +550,31 @@ impl ComponentConnectionServices {
         let command = wire::ProviderCommand {
             identity: Some(wire::CallIdentity {
                 request_id: computer.request_id.clone(),
-                call_id: call_id()?,
+                call_id: call_id().map_err(ProviderDispatchFailure::before_enqueue)?,
                 connection_id: entry.prepared.owner().connection_id.clone(),
             }),
             computer: Some(computer.clone()),
             remaining_ms,
             operation: Some(operation),
         };
-        self.dispatch_entry(entry, command, deadline).await
+        self.dispatch_entry_with_evidence(entry, command, deadline)
+            .await
+    }
+}
+
+#[cfg(test)]
+mod dispatch_evidence_tests {
+    use super::*;
+
+    #[test]
+    fn failure_status_does_not_establish_that_a_command_was_not_sent() {
+        let before = Err(ProviderDispatchFailure::before_enqueue(
+            Status::failed_precondition("Fixture status"),
+        ));
+        let after = Err(ProviderDispatchFailure::after_enqueue_boundary(
+            Status::failed_precondition("Fixture status"),
+        ));
+        assert!(not_started(&before));
+        assert!(!not_started(&after));
     }
 }

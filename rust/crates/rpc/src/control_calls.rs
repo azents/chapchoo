@@ -22,7 +22,7 @@ const PRIORITY_CAPACITY: usize = 4;
 pub(crate) enum CallFailure {
     Unavailable,
     Overloaded,
-    Uncertain,
+    ReplyUnavailable,
     Invalid,
 }
 #[derive(Debug)]
@@ -315,8 +315,8 @@ impl ConnectionCalls {
         guard.forwarded = true;
         tokio::time::timeout_at(deadline, receiver)
             .await
-            .map_err(|_| CallFailure::Uncertain)?
-            .map_err(|_| CallFailure::Uncertain)
+            .map_err(|_| CallFailure::ReplyUnavailable)?
+            .map_err(|_| CallFailure::ReplyUnavailable)
     }
     fn complete(
         &self,
@@ -730,7 +730,7 @@ mod tests {
         assert!(value.encoded_len() <= FRAME_LIMIT);
     }
     #[test]
-    fn timeout_and_connection_loss_are_uncertain_not_safe_replay() -> Result<(), TestError> {
+    fn timeout_and_connection_loss_fail_without_granting_replay() -> Result<(), TestError> {
         tokio::runtime::Runtime::new()?.block_on(async {
             let (connection, mut output) =
                 ConnectionCalls::new("connection".into(), 2, 4, Arc::new(Semaphore::new(4)))
@@ -748,7 +748,7 @@ mod tests {
                 .recv()
                 .await
                 .ok_or("Missing command before timeout")?;
-            assert!(matches!(call.await?, Err(CallFailure::Uncertain)));
+            assert!(matches!(call.await?, Err(CallFailure::ReplyUnavailable)));
             let c = connection.clone();
             let call = tokio::spawn(async move {
                 c.invoke(
@@ -763,7 +763,7 @@ mod tests {
                 .await
                 .ok_or("Missing command before disconnect")?;
             connection.close();
-            assert!(matches!(call.await?, Err(CallFailure::Uncertain)));
+            assert!(matches!(call.await?, Err(CallFailure::ReplyUnavailable)));
             assert!(!connection.provider_result(result("disconnected")));
             Ok::<(), TestError>(())
         })

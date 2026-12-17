@@ -834,7 +834,7 @@ async fn reconnect_loses_mutation_correlation_and_allows_only_observation() -> R
             .await?;
             assert_eq!(
                 recovery.await?.outcome,
-                wire::ForwardingOutcome::Uncertain as i32
+                wire::ForwardingOutcome::Failed as i32
             );
             assert!(f.receivers.commands.try_recv().is_err());
             let after = snapshot(f).await?;
@@ -1042,7 +1042,7 @@ async fn waiter_deadline_preserves_only_the_exact_live_task_until_native_settlem
                 // sleep. The synthetic native task remains unsettled behind this barrier.
                 assert_eq!(
                     pending.await?.outcome,
-                    wire::ForwardingOutcome::Uncertain as i32
+                    wire::ForwardingOutcome::Failed as i32
                 );
                 assert!(
                     client
@@ -1080,7 +1080,7 @@ async fn waiter_deadline_preserves_only_the_exact_live_task_until_native_settlem
                 respond(&f.services, &f.entry, observe, &mut HashSet::new()).await?;
                 assert_eq!(
                     recovery.await?.outcome,
-                    wire::ForwardingOutcome::Uncertain as i32
+                    wire::ForwardingOutcome::Failed as i32
                 );
                 assert!(f.receivers.commands.try_recv().is_err());
                 assert!(
@@ -1195,7 +1195,7 @@ async fn lost_response_retains_exact_call_and_late_completion_does_not_replay_re
             respond(&f.services, &f.entry, observation_only, &mut HashSet::new()).await?;
             assert_eq!(
                 resumed.await?.outcome,
-                wire::ForwardingOutcome::Uncertain as i32
+                wire::ForwardingOutcome::Failed as i32
             );
             respond(&f.services, &f.entry, retire, &mut HashSet::new()).await?;
             assert!(

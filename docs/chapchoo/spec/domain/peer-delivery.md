@@ -17,9 +17,12 @@ unowned background server.
 remote channel cache. A separately registered local memory Channel is retained
 outside the remote cache. A fresh route lookup occurs before every delivery
 attempt. Only an explicit `NOT_OWNER` response allows one re-resolution under the
-same Request ID and original deadline, with a new Call ID. Native gRPC status,
-timeout and connection failure never trigger automatic invocation replay; possible
-forwarding is reported as uncertain.
+same Request ID and original deadline, with a new Call ID. If a reply cannot be
+verified after a possible dispatch, the affected forwarding request fails.
+Neither that failure nor a gRPC status code proves the command was never
+enqueued or grants replay. Only exact non-execution evidence permits releasing
+a newly acquired Prepare claim. Named recovery does not own the earlier claim
+and cannot release it based on a failure of the current call.
 
 No stream, transient call or response is stored as a durable transport log. DB
 checks followed by network/SDK work remain non-atomic. These local transport tests
@@ -54,8 +57,9 @@ stream verifies the exact Computer and execution. Owner replies, Stop and
 original reads retain current user authorization. Startup Setup uses the
 current exact owner as its reconciliation authority. Attachment staging and
 forwarding require the exact queued claim and forward through the verified
-stage owner. An uncertain invocation cannot be retransmitted when a session
-rotates or a claim remains current.
+stage owner. A failed reply to the staging command can be followed by a bounded
+read of that exact call's result on its original route. It does not authorize
+another staging command, even if the session rotates or the claim stays current.
 
 ## Connections
 

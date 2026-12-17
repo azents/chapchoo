@@ -149,6 +149,7 @@ async fn exercise(
         store
             .claim_execution_dispatch(&source, scope, first)
             .await?
+            .is_admitted()
     );
     store.mark_start_dispatched(&source, scope, first).await?;
     assert!(

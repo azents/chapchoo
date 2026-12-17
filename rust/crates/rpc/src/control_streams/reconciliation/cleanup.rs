@@ -167,7 +167,7 @@ impl ComponentConnectionServices {
                     .iter()
                     .any(|r| key(&resource(r)) == key(expected) && absent(r, &source))
             }) {
-                return Ok(outcome(wire::ForwardingOutcome::Uncertain));
+                return Ok(outcome(wire::ForwardingOutcome::Failed));
             }
         }
         if snapshot.resources.iter().all(|r| absent(r, &source)) {
@@ -187,7 +187,7 @@ impl ComponentConnectionServices {
             // Losing this transient manifest is not permission to reconstruct or
             // replay a possibly accepted DELETE. Durable absence can still finish
             // complete cleanup; otherwise unknown work remains unknown.
-            return Ok(outcome(wire::ForwardingOutcome::Uncertain));
+            return Ok(outcome(wire::ForwardingOutcome::Failed));
         }
         let mut resources = snapshot.resources.iter().map(resource).collect::<Vec<_>>();
         resources.sort_by_key(key);
@@ -213,12 +213,12 @@ impl ComponentConnectionServices {
                 .iter()
                 .any(|r| precedes(&resource(r)) && !absent(r, &source))
             {
-                return Ok(outcome(wire::ForwardingOutcome::Uncertain));
+                return Ok(outcome(wire::ForwardingOutcome::Failed));
             }
             resources.retain(|r| !precedes(r));
         }
         if resources.is_empty() {
-            return Ok(outcome(wire::ForwardingOutcome::Uncertain));
+            return Ok(outcome(wire::ForwardingOutcome::Failed));
         }
         {
             let progress = entry

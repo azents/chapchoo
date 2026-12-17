@@ -35,6 +35,28 @@ impl fmt::Debug for ProviderSource<'_> {
     }
 }
 
+#[derive(Debug)]
+pub enum PrepareDispatchAdmission {
+    FreshClaim(FreshPrepareDispatch),
+    RetainedClaim,
+    NotAdmitted,
+}
+
+impl PrepareDispatchAdmission {
+    pub fn is_admitted(&self) -> bool {
+        !matches!(self, Self::NotAdmitted)
+    }
+}
+
+#[derive(Debug)]
+pub struct FreshPrepareDispatch {
+    computer_id: String,
+    request_id: String,
+    execution_id: String,
+    connection_id: String,
+    admitted_at: i64,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ComputerRequest<'a> {
     pub computer_id: &'a str,
@@ -523,9 +545,18 @@ impl Store {
         source: &ProviderSource<'_>,
         scope: ComputerRequest<'_>,
         execution: &str,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<PrepareDispatchAdmission, StoreError> {
         validate_source(source)?;
         validate_scope(scope)?;
+        let fresh = |admitted_at| {
+            PrepareDispatchAdmission::FreshClaim(FreshPrepareDispatch {
+                computer_id: scope.computer_id.into(),
+                request_id: scope.request_id.into(),
+                execution_id: execution.into(),
+                connection_id: source.connection_id.into(),
+                admitted_at,
+            })
+        };
         operation!(self, |connection, dialect| {
             let (provider, _) = current_source!(connection, dialect, source);
             let current = current_computer!(connection, dialect, source, scope);
@@ -565,11 +596,20 @@ impl Store {
                 let now = db_now!(connection, dialect);
                 diesel::sql_query(dialect.query("UPDATE computers SET current_phase='STARTING',prepare_admitted_at=COALESCE(prepare_admitted_at,?) WHERE id=? AND current_request_id=? AND current_execution_id=?"))
                     .bind::<BigInt,_>(now).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Computer,scope.computer_id)?).bind::<Text,_>(scope.request_id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Execution,execution)?).execute(connection).await?;
-                return Ok(true);
+                return Ok(if current.prepare_admitted_at.is_some() {
+                    PrepareDispatchAdmission::RetainedClaim
+                } else {
+                    fresh(now)
+                });
             }
             let now = db_now!(connection, dialect);
-            Ok(diesel::sql_query(dialect.query("UPDATE computers SET prepare_admitted_at=? WHERE id=? AND current_request_id=? AND current_execution_id=? AND prepare_admitted_at IS NULL"))
-                .bind::<BigInt,_>(now).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Computer,scope.computer_id)?).bind::<Text,_>(scope.request_id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Execution,execution)?).execute(connection).await?==1)
+            let changed = diesel::sql_query(dialect.query("UPDATE computers SET prepare_admitted_at=? WHERE id=? AND current_request_id=? AND current_execution_id=? AND prepare_admitted_at IS NULL"))
+                .bind::<BigInt,_>(now).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Computer,scope.computer_id)?).bind::<Text,_>(scope.request_id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Execution,execution)?).execute(connection).await?;
+            Ok(if changed == 1 {
+                fresh(now)
+            } else {
+                PrepareDispatchAdmission::NotAdmitted
+            })
         })
     }
     /// Clear only a claim whose call was definitely rejected before enqueue.
@@ -577,16 +617,21 @@ impl Store {
     pub async fn release_undelivered_prepare(
         &self,
         source: &ProviderSource<'_>,
-        scope: ComputerRequest<'_>,
-        execution: &str,
+        claim: FreshPrepareDispatch,
     ) -> Result<(), StoreError> {
         validate_source(source)?;
-        validate_scope(scope)?;
+        if source.connection_id != claim.connection_id {
+            return Err(StoreError::Unauthenticated);
+        }
+        let scope = ComputerRequest {
+            computer_id: &claim.computer_id,
+            request_id: &claim.request_id,
+        };
         operation!(self, |connection, dialect| {
             let _ = current_source!(connection, dialect, source);
             let _ = current_computer!(connection, dialect, source, scope);
-            diesel::sql_query(dialect.query("UPDATE computers SET prepare_admitted_at=NULL WHERE id=? AND current_request_id=? AND current_execution_id=? AND current_phase='STARTING' AND initial_start_dispatch_at IS NULL"))
-                .bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Computer,scope.computer_id)?).bind::<Text,_>(scope.request_id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Execution,execution)?).execute(connection).await?;
+            diesel::sql_query(dialect.query("UPDATE computers SET prepare_admitted_at=NULL WHERE id=? AND current_request_id=? AND current_execution_id=? AND current_phase='STARTING' AND prepare_admitted_at=? AND initial_start_dispatch_at IS NULL"))
+                .bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Computer,scope.computer_id)?).bind::<Text,_>(scope.request_id).bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Execution,&claim.execution_id)?).bind::<BigInt,_>(claim.admitted_at).execute(connection).await?;
             Ok(())
         })
     }

@@ -169,9 +169,9 @@ pub(super) fn forwarding_failed(
             }
             // This is loss of the response waiter, not a native task outcome.
             // Preserve only this already-forwarded call's continuation authority.
-            // before_forward still denies resubmission; a native Uncertain
+            // before_forward still denies resubmission; a native Failed
             // result or source/connection loss independently ends continuation.
-            CallFailure::Uncertain => DispatchState::Forwarded,
+            CallFailure::ReplyUnavailable => DispatchState::Forwarded,
         };
     }
     Ok(())
@@ -338,7 +338,7 @@ impl ComponentConnectionServices {
                 .await
                 .map_err(status)?;
             let Some(admission) = claim else {
-                return Ok(reconciliation::outcome(wire::ForwardingOutcome::Uncertain));
+                return Ok(reconciliation::outcome(wire::ForwardingOutcome::Failed));
             };
             let mut records = entry.native.lock().map_err(|_| denied())?;
             let record = records.get_mut(scope.computer_id).ok_or_else(denied)?;
@@ -463,10 +463,10 @@ impl ComponentConnectionServices {
             .get(scope.computer_id)
             .cloned();
         let Some(mut progress) = progress else {
-            return Ok(reconciliation::outcome(wire::ForwardingOutcome::Uncertain));
+            return Ok(reconciliation::outcome(wire::ForwardingOutcome::Failed));
         };
         if progress.inventory != inventory_fingerprint(&snapshot) {
-            return Ok(reconciliation::outcome(wire::ForwardingOutcome::Uncertain));
+            return Ok(reconciliation::outcome(wire::ForwardingOutcome::Failed));
         }
         if progress.state == DispatchState::NotStarted && !progress.completed_prefix {
             let admission = progress.admission.as_ref().ok_or_else(denied)?;
@@ -488,7 +488,7 @@ impl ComponentConnectionServices {
             progress.state,
             DispatchState::Completed | DispatchState::NotStarted
         ) {
-            return Ok(reconciliation::outcome(wire::ForwardingOutcome::Uncertain));
+            return Ok(reconciliation::outcome(wire::ForwardingOutcome::Failed));
         }
         if let Some(previous) = &progress.command {
             let targets = match previous.operation.as_ref() {
@@ -509,7 +509,7 @@ impl ComponentConnectionServices {
                             && r.execution_id == expected.execution_id
                             && fresh_absent(r, &source)
                     }) {
-                        return Ok(reconciliation::outcome(wire::ForwardingOutcome::Uncertain));
+                        return Ok(reconciliation::outcome(wire::ForwardingOutcome::Failed));
                     }
                 }
             }
@@ -544,7 +544,7 @@ impl ComponentConnectionServices {
             if snapshot.resources.iter().any(|r| {
                 r.kind() == ManagedResourceKind::DockerContainer && !fresh_absent(r, &source)
             }) {
-                return Ok(reconciliation::outcome(wire::ForwardingOutcome::Uncertain));
+                return Ok(reconciliation::outcome(wire::ForwardingOutcome::Failed));
             }
             self.inner
                 .service
@@ -561,7 +561,7 @@ impl ComponentConnectionServices {
                 confirm_complete: true,
             })
         } else {
-            return Ok(reconciliation::outcome(wire::ForwardingOutcome::Uncertain));
+            return Ok(reconciliation::outcome(wire::ForwardingOutcome::Failed));
         };
         let command = wire::ProviderCommand {
             identity: Some(wire::CallIdentity {

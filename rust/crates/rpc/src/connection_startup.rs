@@ -441,7 +441,7 @@ mod tests {
         for result in [
             reply(control::ForwardingOutcome::Completed, Some(false)),
             reply(control::ForwardingOutcome::Completed, None),
-            reply(control::ForwardingOutcome::Uncertain, Some(true)),
+            reply(control::ForwardingOutcome::Failed, Some(true)),
             Err(tonic::Status::unavailable("Fixture dispatch unavailable")),
         ] {
             assert!(setup_pace(true, &result) == Pace::Later);
