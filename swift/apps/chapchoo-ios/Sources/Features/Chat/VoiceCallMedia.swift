@@ -1,13 +1,28 @@
 import AVFAudio
 import Foundation
+import Synchronization
 @preconcurrency import WebRTC
 
 @MainActor
 protocol VoiceMedia: AnyObject {
-  var interrupted: Bool { get }
+  var failure: VoiceCallFailure? { get }
   func connect(exchange: (String) async throws -> String) async throws
   func setMuted(_ value: Bool)
   func close()
+}
+
+// WebRTC reports audio-unit failures off the main actor. A connected
+// transport alone does not guarantee that audio started.
+private final class VoiceAudioMonitor: NSObject, RTCAudioSessionDelegate {
+  let failed = Mutex(false)
+
+  func audioSession(_ session: RTCAudioSession, audioUnitStartFailedWithError error: any Error) {
+    failed.withLock { $0 = true }
+  }
+
+  func audioSession(_ session: RTCAudioSession, failedToSetActive active: Bool, error: any Error) {
+    if active { failed.withLock { $0 = true } }
+  }
 }
 
 @MainActor
@@ -21,8 +36,12 @@ final class VoiceCallMedia: VoiceMedia {
   private let microphone: RTCAudioTrack
   private let sender: RTCRtpSender
   private let events: RTCDataChannel
+  private let audio = VoiceAudioMonitor()
 
   init() throws {
+    guard AVAudioSession.sharedInstance().isInputAvailable else {
+      throw VoiceCallFailure.microphoneMissing
+    }
     let factory = Self.factory
     let config = RTCConfiguration()
     config.sdpSemantics = .unifiedPlan
@@ -41,12 +60,14 @@ final class VoiceCallMedia: VoiceMedia {
     self.microphone = microphone
     self.sender = sender
     self.events = events
+    RTCAudioSession.sharedInstance().add(audio)
   }
 
-  var interrupted: Bool {
+  var failure: VoiceCallFailure? {
+    if audio.failed.withLock({ $0 }) { return .microphoneUnavailable }
     switch peer.connectionState {
-    case .closed, .failed, .disconnected: true
-    default: false
+    case .closed, .failed, .disconnected: return .connection
+    default: return nil
     }
   }
 
@@ -77,6 +98,7 @@ final class VoiceCallMedia: VoiceMedia {
   }
 
   func close() {
+    RTCAudioSession.sharedInstance().remove(audio)
     setMuted(true)
     events.close()
     peer.close()
@@ -87,9 +109,11 @@ final class VoiceCallMedia: VoiceMedia {
     for condition: () -> Bool
   ) async throws {
     while !condition() {
-      guard !interrupted, ContinuousClock.now < deadline else { throw VoiceCallFailure.connection }
+      if let failure { throw failure }
+      guard ContinuousClock.now < deadline else { throw VoiceCallFailure.connection }
       try await Task.sleep(for: .milliseconds(100))
     }
     try Task.checkCancellation()
+    if let failure { throw failure }
   }
 }

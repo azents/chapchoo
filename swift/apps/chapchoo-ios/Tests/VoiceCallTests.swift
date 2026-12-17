@@ -6,7 +6,7 @@ import Testing
 
 @MainActor
 private final class FixtureVoiceMedia: VoiceMedia {
-  var interrupted = false
+  var failure: VoiceCallFailure?
   private(set) var muteChanges: [Bool] = []
   private(set) var closes = 0
   let closed = AsyncStream<Void>.makeStream()
@@ -149,9 +149,61 @@ func renewalFailureTearsDownVoiceAndReleasesItsExactLease() async {
   #expect(media.muteChanges == [true])
   renew.continuation.yield()
   #expect(await receive(released.stream) == "fixture-call")
-  #expect(voice.phase == .idle)
+  #expect(voice.phase == .failed(.interrupted))
   #expect(media.closes == 1)
-  #expect(voice.issue == VoiceCallFailure.connection.label)
+  #expect(voice.issue == .interrupted)
+  voice.dismissIssue()
+  #expect(voice.phase == .idle)
+}
+
+@Test
+func voiceFailurePreservesAuthenticationAndConnectionStage() {
+  let expired = RPCError(code: .unauthenticated, message: "Expired")
+  #expect(VoiceCallFailure.classify(expired, connected: true) == .authentication)
+  #expect(
+    VoiceCallFailure.classify(ClientFailure.sessionExpired, connected: false) == .authentication)
+  #expect(VoiceCallFailure.classify(ClientFailure.unavailable, connected: false) == .connection)
+  #expect(VoiceCallFailure.classify(ClientFailure.unavailable, connected: true) == .interrupted)
+}
+
+@MainActor
+@Test(
+  .timeLimit(.minutes(1)),
+  arguments: [
+    VoiceCallFailure.microphone, .microphoneMissing, .microphoneUnavailable, .unsupported,
+  ])
+func voiceStartupFailureReleasesLeaseAndCanRetry(_ failure: VoiceCallFailure) async {
+  let released = AsyncStream<String>.makeStream()
+  let media = FixtureVoiceMedia()
+  let voice = ChatVoiceCall(
+    permission: { failure != .microphone },
+    openMedia: {
+      if failure == .unsupported { return media }
+      #expect(failure != .microphone)
+      throw failure
+    })
+  let transport = VoiceCallTransport(
+    lease: { action in
+      switch action {
+      case .startAttemptID: return admittedCall()
+      case .endCallID(let callID):
+        released.continuation.yield(callID)
+        return retiredCall()
+      case .renewCallID:
+        Issue.record("Unexpected renewal during startup failure")
+        return .init()
+      }
+    },
+    exchange: { _, _ in throw VoiceCallFailure.unsupported },
+    isRetired: { _ in false })
+  for _ in 0..<2 {
+    voice.start(using: transport, refresh: {})
+    #expect(voice.issue == nil)
+    #expect(await receive(released.stream) == "fixture-call")
+    #expect(voice.phase == .failed(failure))
+  }
+  voice.dismissIssue()
+  #expect(voice.phase == .idle)
 }
 
 @MainActor
