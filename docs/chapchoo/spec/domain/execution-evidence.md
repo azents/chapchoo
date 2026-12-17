@@ -84,6 +84,12 @@ therefore cannot rotate an ambiguous create into a different Pod name or grant
 saved-resource cleanup. Normal retirement requires the acknowledged Pod UID;
 terminal deletion retains its separately qualified never-admitted proof.
 
+A Provider command reports completion only after establishing its own result:
+Kubernetes Retire verifies exact Pod absence, and Docker Prepare verifies the
+container is running after Start. Failure preserves the available resource
+evidence for later observation and does not authorize another dispatch.
+Kubernetes Prepare can complete preparation before Pod readiness is observed.
+
 Running completion requires a separately reported actual running execution plus
 current-connection present/UID evidence for its Pod/bootstrap Secret and original
 PVC. Pod existence alone is not running. Stop/restart cannot complete while the

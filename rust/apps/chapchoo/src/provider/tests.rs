@@ -20,6 +20,51 @@ use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server;
 
+async fn assert_unverified_command_failed(
+    connections: &ComponentConnectionServices,
+    app: &ComputersService,
+    provider_id: &str,
+    actor: &chapchoo_crypto::SecretDigest,
+    request: ComputerRequest<'_>,
+) -> Result<(), AppError> {
+    let route = app
+        .resolve_provider_route(provider_id)
+        .await?
+        .ok_or("Expected current Provider route")?;
+    let owner = wire::ExpectedOwner {
+        instance_id: route.component.control_id,
+        connection_id: route.component.connection_id,
+    };
+    let snapshot = app.delivery_snapshot(Some(actor), request, None).await?;
+    let computer = wire::ComputerContext {
+        computer_id: snapshot.computer.id,
+        request_id: snapshot.computer.current_request_id,
+        execution_id: snapshot
+            .computer
+            .current_execution_id
+            .or(snapshot.computer.expected_old_execution_id)
+            .unwrap_or_default(),
+    };
+    let invocation = connections
+        .converge_provider(
+            provider_id,
+            &owner,
+            &computer,
+            tokio::time::Instant::now() + Duration::from_secs(10),
+        )
+        .await?;
+    assert_eq!(
+        invocation.outcome,
+        wire::ForwardingOutcome::Completed as i32
+    );
+    let reply = invocation.result.ok_or("Expected exact Provider reply")?;
+    assert_eq!(reply.outcome, wire::CommandOutcome::Failed as i32);
+    let identity = reply.identity.ok_or("Expected correlated Provider call")?;
+    assert_eq!(identity.request_id, computer.request_id);
+    assert_eq!(identity.connection_id, owner.connection_id);
+    Ok(())
+}
+
 #[tokio::test]
 async fn propagated_loop_error_waits_for_its_started_effect_before_returning()
 -> Result<(), AppError> {
@@ -265,7 +310,12 @@ async fn provider_stream_creates_pod_only_after_acknowledged_original_resource_u
                     .ok()
                     .and_then(|objects| objects.values().find(|v| v["kind"] == "Pod"
                         && v["metadata"]["name"].as_str() == watch_name.as_deref()).cloned());
-                if let Some(mut pod) = pod {
+                let watch_lost = finalizer.lock().is_ok_and(|gate| {
+                    gate.as_ref().is_some_and(|(target, _)| {
+                        target.rsplit('/').next() == watch_name.as_deref()
+                    })
+                });
+                if let Some(mut pod) = pod.filter(|_| !watch_lost) {
                     pod["status"] = json!({"phase":"Succeeded","containerStatuses":[{"name":"computer-connector","image":"fixture","imageID":"fixture-id","ready":false,"restartCount":0,"state":{"terminated":{"containerID":"containerd://fixture","exitCode":0,"reason":"Completed","finishedAt":"2026-11-02T00:00:00Z"}}}]});
                     json!({"type":"DELETED","object":pod})
                 } else {
@@ -819,6 +869,29 @@ async fn provider_stream_creates_pod_only_after_acknowledged_original_resource_u
     connections.reconcile_once(&delivery).await?;
     substrate.lock().map_err(|_| "Substrate")?.get_mut(&pod_path)
         .ok_or("Unverified Pod must not be deleted")?["metadata"]["annotations"]["chapchoo.com/computer"] = json!(ambiguous.computer.id);
+    *delayed_finalizer.lock().map_err(|_| "Finalizer lock")? = Some((pod_path.clone(), None));
+    let attempt = || -> Result<usize, AppError> {
+        Ok(deleted.lock().map_err(|_| "Delete calls")?
+            .get(&pod_path).copied().unwrap_or_default())
+    };
+    assert_eq!(attempt()?, 0, "Do not delete a Pod without verified ownership");
+    assert_unverified_command_failed(
+        &connections,
+        &app,
+        &assigned_provider,
+        &user.token.digest(),
+        ComputerRequest {
+            computer_id: &ambiguous.computer.id,
+            request_id: "stop-during-ownership-repair",
+        },
+    ).await?;
+    connections.reconcile_once(&delivery).await?;
+    let unverified = app.agent(&user.token.digest(), &ambiguous.id, AcceptanceTime::System).await?;
+    assert_eq!(unverified.computer.current_request_id, "stop-during-ownership-repair");
+    assert_eq!(unverified.computer.progress.phase, chapchoo_domain::LifecyclePhase::Uncertain);
+    assert_eq!(attempt()?, 1, "Do not replay the possibly forwarded deletion");
+    assert!(substrate.lock().map_err(|_| "Substrate")?.remove(&pod_path).is_some());
+    *delayed_finalizer.lock().map_err(|_| "Finalizer lock")? = None;
     connections.reconcile_once(&delivery).await?;
     let stopped = app.agent(&user.token.digest(), &ambiguous.id, AcceptanceTime::System).await?;
     assert_eq!(stopped.computer.current_request_id, "stop-during-ownership-repair");

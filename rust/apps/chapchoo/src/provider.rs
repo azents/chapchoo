@@ -578,7 +578,7 @@ impl Worker {
                 if blocked || safe_preparation {
                     wire::CommandOutcome::Blocked
                 } else {
-                    wire::CommandOutcome::Uncertain
+                    wire::CommandOutcome::Failed
                 }
             }
         };
@@ -820,6 +820,9 @@ impl Worker {
                     false,
                 )
                 .await?;
+                if !absent {
+                    return Err("Pod retirement failed: absence was not verified".into());
+                }
             }
             wire::provider_command::Operation::Cleanup(value) => {
                 // Pod quiescence precedes Secret/PVC deletion. Unknown never

@@ -21,8 +21,9 @@ Potentially forwarded/in-flight/uncertain stages are observation-only on subsequ
 convergence. The response waiter's deadline is not the native task's deadline:
 its expiry preserves only the exact already-forwarded task's next-stage checks
 under the still-current source. It grants no second submission. An explicit
-Provider-reported native uncertain outcome, completed result, source replacement
-or correlation loss ends that task's continuation authority. An exact late result
+Provider command failure or completion, source replacement, or correlation
+loss ends that task's continuation authority. A failed command can still leave
+its physical effect unresolved, so the dispatch fence remains in force. An exact late result
 can settle its manifest after the original waiter is gone; another call's result
 cannot release or advance it. Only proven
 NotStarted before acceptance can release the exact initial admission. Once a
