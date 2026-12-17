@@ -8,7 +8,7 @@ TOOLS_ROOT="$SWIFT_ROOT/.tools"
 BUILD_ROOT="${IOS_BUILD_DIR:-$SWIFT_ROOT/.build}"
 source "$SWIFT_ROOT/toolchain.sh"
 
-use_xcode() {
+select_xcode() {
   if [[ "$(uname -s)" != Darwin ]]; then
     printf 'iOS verification requires macOS; use the iOS workflow on GitHub.\n' >&2
     exit 1
@@ -21,6 +21,11 @@ use_xcode() {
       export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
     fi
   fi
+}
+
+use_xcode() {
+  select_xcode
+  local version expected
   version="$(xcodebuild -version)"
   expected="$(printf 'Xcode %s\nBuild version %s' "$XCODE_VERSION" "$XCODE_BUILD")"
   if [[ "$version" != "$expected" ]]; then
@@ -369,7 +374,11 @@ case "$command" in
       printf 'Swift source verification runs on macOS in the iOS CI workflow.\n'
       exit 0
     fi
-    command=quality
+    # Source checks work with the installed Xcode. Builds and CI use the pinned SDK.
+    select_xcode
+    bootstrap
+    quality
+    exit 0
     ;;
   bootstrap|generate|format|lint|quality|test|build|ci) ;;
   *) printf 'Unknown iOS command: %s\n' "$command" >&2; exit 2 ;;

@@ -4,6 +4,7 @@ pub(crate) mod execution;
 mod installation;
 mod invoke;
 mod remote;
+mod voice;
 
 use chapchoo_persistence::{LocalOwner, Store, StoreError};
 use chapchoo_service::{AcceptanceTime, ServiceError};
@@ -155,7 +156,15 @@ pub(super) fn run() -> tauri::Result<()> {
     {
         return Ok(());
     }
+    use tauri::webview::{PermissionKind, PermissionResponse};
     let app = tauri::Builder::default()
+        .on_permission_request(|webview, kind| match kind {
+            PermissionKind::Microphone if webview.label() == MAIN_WINDOW => {
+                PermissionResponse::Default
+            }
+            PermissionKind::Microphone | PermissionKind::Camera => PermissionResponse::Deny,
+            _ => PermissionResponse::Default,
+        })
         .setup(|app| {
             let path = app.path().app_local_data_dir()?;
             app.manage(crate::client::connections::ClientState::new(
@@ -230,6 +239,7 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::desktop_codex_source,
             invoke::chat_prepare,
             invoke::chat_current,
+            voice::desktop_local_voice,
             invoke::chat_messages,
             invoke::chat_records,
             invoke::chat_latest_plan,

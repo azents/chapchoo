@@ -218,7 +218,7 @@ impl PeerServices {
             let admitted_execution = self
                 .service
                 .check_voice_offer(
-                    &session_actor(user)?,
+                    (&session_actor(user)?).into(),
                     chapchoo_service::VoiceCallScope {
                         agent_id,
                         conversation_id,

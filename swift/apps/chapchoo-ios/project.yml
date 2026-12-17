@@ -11,6 +11,9 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     GENERATE_INFOPLIST_FILE: YES
 packages:
+  WebRTC:
+    url: https://github.com/stasel/WebRTC.git
+    exactVersion: 146.0.0
   GRPCCore:
     url: https://github.com/grpc/grpc-swift-2.git
     exactVersion: 2.4.4
@@ -37,6 +40,7 @@ targets:
       - Sources
       - Generated
     dependencies:
+      - package: WebRTC
       - package: GRPCCore
         product: GRPCCore
       - package: GRPCProtobuf
@@ -61,6 +65,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS: YES
         INFOPLIST_KEY_CFBundleDisplayName: Chapchoo
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Use the microphone for voice conversations with your Agent.
         INFOPLIST_KEY_NSCameraUsageDescription: Scan a one-time QR code to pair with your Mac.
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to Chapchoo servers on your local network.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

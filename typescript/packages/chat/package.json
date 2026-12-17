@@ -38,6 +38,7 @@
     "./containers/useComputerActions": "./src/containers/useComputerActions.ts",
     "./containers/useConversationReader": "./src/containers/useConversationReader.ts",
     "./containers/useFloatingChat": "./src/containers/useFloatingChat.ts",
+    "./containers/useVoiceCall": "./src/containers/useVoiceCall.ts",
     "./containers/useHistoryScroll": "./src/containers/useHistoryScroll.ts",
     "./containers/useChatSubmissions": "./src/containers/useChatSubmissions.ts",
     "./containers/useMessageReader": "./src/containers/useMessageReader.ts",

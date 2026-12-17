@@ -197,6 +197,15 @@
         "revision": "97add3185a407c9c2a8b5a09578c49bda2706dba",
         "version": "1.9.1"
       }
+    },
+    {
+      "identity": "webrtc",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/stasel/WebRTC.git",
+      "state": {
+        "revision": "0062ca8032c43ec65e3ae51792aa531a2807dd72",
+        "version": "146.0.0"
+      }
     }
   ],
   "version": 2

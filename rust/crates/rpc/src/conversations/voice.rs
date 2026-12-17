@@ -2,9 +2,7 @@
 use super::*;
 use crate::{PeerDelivery, delivery::new_call_id};
 use chapchoo_protocol::control as peer;
-use chapchoo_service::{
-    AcceptanceTime, ComputersService, RetainedCaption, SecretDigest, VoiceCallScope,
-};
+use chapchoo_service::{AcceptanceTime, ComputersService, RetainedCaption, VoiceCallScope};
 use tokio::time::{Duration, Instant, timeout_at};
 
 #[derive(Debug, Clone)]
@@ -28,7 +26,7 @@ impl ConversationServices {
 impl Signaling {
     pub(super) async fn exchange(
         &self,
-        actor: &SecretDigest,
+        actor: &Caller,
         req: wire::OwnerCallOffer,
     ) -> Result<wire::OwnerCallAnswer, Status> {
         if req.sdp.is_empty() || req.sdp.len() > 48 * 1024 {
@@ -73,13 +71,13 @@ impl Signaling {
     }
     pub(super) async fn captions(
         &self,
-        actor: &SecretDigest,
+        actor: &Caller,
         req: wire::CallCaptionRead,
     ) -> Result<wire::CallCaptionBatch, Status> {
         let retired = || async {
             self.computers
                 .voice_call_retired(
-                    actor,
+                    actor.admission(),
                     VoiceCallScope {
                         agent_id: &req.agent_id,
                         conversation_id: &req.conversation_id,
@@ -121,7 +119,7 @@ impl Signaling {
     }
     async fn deliver(
         &self,
-        actor: &SecretDigest,
+        actor: &Caller,
         req: &wire::CallCaptionRead,
         operation: peer::connector_command::Operation,
     ) -> Result<peer::ConnectorResult, Status> {
@@ -131,11 +129,19 @@ impl Signaling {
             peer::connector_command::Operation::CallCaptions(_)
         );
         timeout_at(deadline, async {
-            let agent = self
-                .computers
-                .agent(actor, &req.agent_id, AcceptanceTime::System)
-                .await
-                .map_err(status)?;
+            let agent = match actor {
+                Caller::Session(token) => {
+                    self.computers
+                        .agent(token, &req.agent_id, AcceptanceTime::System)
+                        .await
+                }
+                Caller::Local(owner, _) => {
+                    self.computers
+                        .local_agent(owner, &req.agent_id, AcceptanceTime::System)
+                        .await
+                }
+            }
+            .map_err(status)?;
             let local = match agent.computer.kind {
                 chapchoo_domain::ComputerKind::Cloud => None,
                 chapchoo_domain::ComputerKind::Local => Some(agent.id.clone()),
@@ -157,7 +163,7 @@ impl Signaling {
             };
             let execution = self
                 .computers
-                .check_voice_offer(actor, scope(), &req.call_id, &route)
+                .check_voice_offer(actor.admission(), scope(), &req.call_id, &route)
                 .await
                 .map_err(status)?;
             let identity = peer::CallIdentity {
@@ -165,37 +171,49 @@ impl Signaling {
                 call_id: new_call_id()?,
                 connection_id: route.component.connection_id.clone(),
             };
-            let response = self
-                .delivery
-                .connector(
-                    peer::ConnectorInvocation {
-                        computer_id: agent.computer.id.clone(),
-                        local_agent_id: local,
-                        owner: Some(peer::ExpectedOwner {
-                            instance_id: route.component.control_id.clone(),
-                            connection_id: route.component.connection_id.clone(),
-                        }),
-                        authority: Some(peer::PeerAuthority {
-                            context: Some(peer::peer_authority::Context::User(
-                                peer::UserAuthority {
-                                    session_credential_digest: actor.as_bytes().to_vec(),
-                                },
-                            )),
-                        }),
-                        command: Some(peer::ConnectorCommand {
-                            computer: Some(peer::ComputerContext {
+            let command = peer::ConnectorCommand {
+                computer: Some(peer::ComputerContext {
+                    computer_id: agent.computer.id.clone(),
+                    request_id: identity.request_id.clone(),
+                    execution_id: execution.clone(),
+                }),
+                identity: Some(identity.clone()),
+                remaining_ms: 0,
+                operation: Some(operation),
+            };
+            let response = match actor {
+                Caller::Session(token) => {
+                    self.delivery
+                        .connector(
+                            peer::ConnectorInvocation {
                                 computer_id: agent.computer.id,
-                                request_id: identity.request_id.clone(),
-                                execution_id: execution.clone(),
-                            }),
-                            identity: Some(identity.clone()),
-                            remaining_ms: 0,
-                            operation: Some(operation),
-                        }),
-                    },
-                    deadline,
-                )
-                .await?;
+                                local_agent_id: local,
+                                owner: Some(peer::ExpectedOwner {
+                                    instance_id: route.component.control_id.clone(),
+                                    connection_id: route.component.connection_id.clone(),
+                                }),
+                                authority: Some(peer::PeerAuthority {
+                                    context: Some(peer::peer_authority::Context::User(
+                                        peer::UserAuthority {
+                                            session_credential_digest: token.as_bytes().to_vec(),
+                                        },
+                                    )),
+                                }),
+                                command: Some(command),
+                            },
+                            deadline,
+                        )
+                        .await?
+                }
+                Caller::Local(..) => {
+                    let agent = local.as_deref().ok_or_else(|| {
+                        Status::permission_denied("Local call requires a local Agent")
+                    })?;
+                    self.delivery
+                        .local_connector(agent, &route, command, deadline)
+                        .await?
+                }
+            };
             let failed = || Status::unavailable("Audio connection was not established");
             if response.outcome != peer::ForwardingOutcome::Completed as i32 {
                 return Err(failed());
@@ -227,14 +245,20 @@ impl Signaling {
                     })
                     .collect::<Vec<_>>();
                 self.computers
-                    .retain_call_captions(actor, scope(), &req.call_id, &route, &retained)
+                    .retain_call_captions(
+                        actor.admission(),
+                        scope(),
+                        &req.call_id,
+                        &route,
+                        &retained,
+                    )
                     .await
                     .map_err(status)?;
                 // The only display source is now the committed Chat history.
                 batch.segments.clear();
             } else if self
                 .computers
-                .check_voice_offer(actor, scope(), &req.call_id, &route)
+                .check_voice_offer(actor.admission(), scope(), &req.call_id, &route)
                 .await
                 .map_err(status)?
                 != execution

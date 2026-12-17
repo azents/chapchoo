@@ -40,8 +40,13 @@ import type { ChatProps, ChatSettingsPage } from "../types";
 import type { ReactElement, ReactNode, Ref } from "react";
 
 const paths = {
-  phone:
-    "M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a15 15 0 0 1-7-7l2-2-2-5Z",
+  waveform: "M3 10v4m4.5-8v12M12 3v18m4.5-14v10m4.5-7v4",
+  quietWaveform: "M3 12h.01m4.5 0h.01m4.5 0h.01m4.5 0h.01m4.5 0h.01",
+  microphone:
+    "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0V5Zm-4 5v1a7 7 0 0 0 14 0v-1m-7 8v4m-3 0h6",
+  microphoneOff:
+    "m3 3 18 18M15 11V5a3 3 0 0 0-5.8-1M9 9v2a3 3 0 0 0 5 2M5 10v1a7 7 0 0 0 12 5m2-4v-2m-7 8v4m-3 0h6",
+  close: "m6 6 12 12M18 6 6 18",
   plus: "M12 5v14M5 12h14",
   arrow: "M12 19V5m-6 6 6-6 6 6",
   menu: "M4 6h16M4 12h16M4 18h16",
@@ -474,30 +479,68 @@ export function Chat(props: ChatProps): ReactElement {
                 data-error={Boolean(props.inputError) || void 0}
               >
                 {voice && voice.phase !== "idle" ? (
-                  <Group justify="space-between" p="xs">
-                    <div>
-                      <Text fw={600}>{agent.name}</Text>
-                      <Text role="status" size="sm">
+                  <div className={classes.voiceControls}>
+                    <span className={classes.voiceSignal}>
+                      {voice.phase === "connecting" ? (
+                        <Loader size="1.25rem" color="currentColor" />
+                      ) : (
+                        <ChatIcon
+                          name={
+                            voice.phase === "listening"
+                              ? "waveform"
+                              : "quietWaveform"
+                          }
+                        />
+                      )}
+                    </span>
+                    <div className={classes.voiceStatus}>
+                      <Text component="span" role="status" size="sm" fw={600}>
                         {c.voice[voice.phase]}
                       </Text>
-                    </div>
-                    <Group gap="xs">
-                      {voice.phase !== "connecting" ? (
-                        <Button
-                          variant="subtle"
-                          disabled={voice.phase === "resuming"}
-                          onClick={voice.toggleMute}
+                      {voice.elapsed && (
+                        <span
+                          className={classes.voiceDuration}
+                          aria-hidden="true"
                         >
-                          {voice.phase === "listening"
+                          {voice.elapsed}
+                        </span>
+                      )}
+                    </div>
+                    {voice.phase !== "connecting" && (
+                      <ActionIcon
+                        size="2.75rem"
+                        radius="xl"
+                        variant="default"
+                        className={classes.voiceMute}
+                        data-muted={voice.phase !== "listening" || void 0}
+                        aria-label={
+                          voice.phase === "listening"
                             ? c.voice.mute
-                            : c.voice.resume}
-                        </Button>
-                      ) : null}
-                      <Button ref={endButton} onClick={voice.end}>
-                        {c.voice.end}
-                      </Button>
-                    </Group>
-                  </Group>
+                            : c.voice.resume
+                        }
+                        disabled={voice.phase === "resuming"}
+                        onClick={voice.toggleMute}
+                      >
+                        <ChatIcon
+                          name={
+                            voice.phase === "listening"
+                              ? "microphone"
+                              : "microphoneOff"
+                          }
+                        />
+                      </ActionIcon>
+                    )}
+                    <ActionIcon
+                      ref={endButton}
+                      size="2.75rem"
+                      radius="xl"
+                      className={classes.voiceEnd}
+                      aria-label={c.voice.end}
+                      onClick={voice.end}
+                    >
+                      <ChatIcon name="close" />
+                    </ActionIcon>
+                  </div>
                 ) : (
                   <>
                     {voice?.error ? (
@@ -534,12 +577,12 @@ export function Chat(props: ChatProps): ReactElement {
                         {canDial ? (
                           <ActionIcon
                             variant="filled"
-                            className={classes.send}
-                            size="2.25rem"
+                            className={classes.voiceStart}
+                            size="2.75rem"
                             aria-label={c.voice.start}
                             onClick={voice.start}
                           >
-                            <ChatIcon name="phone" />
+                            <ChatIcon name="waveform" />
                           </ActionIcon>
                         ) : (
                           <ActionIcon
