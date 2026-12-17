@@ -39,6 +39,8 @@ export interface ChatCopy {
     | "resuming"
     | "busy"
     | "microphone"
+    | "microphoneMissing"
+    | "microphoneUnavailable"
     | "authentication"
     | "unsupported"
     | "connection",
@@ -163,6 +165,9 @@ const en: ChatCopy = {
     resuming: "Turning microphone on…",
     busy: "Another device is already in this call.",
     microphone: "Allow microphone access, then try again.",
+    microphoneMissing: "No microphone found. Connect a microphone or headset.",
+    microphoneUnavailable:
+      "Couldn’t start the microphone. Check your audio input settings and try again.",
     authentication: "Sign in again to start a call.",
     unsupported:
       "This connection doesn’t support calls. You can still send a message.",
@@ -303,6 +308,10 @@ const ko: ChatCopy = {
     resuming: "마이크 켜는 중…",
     busy: "다른 기기에서 통화 중이에요.",
     microphone: "마이크 사용을 허용한 뒤 다시 시도해 주세요.",
+    microphoneMissing:
+      "마이크를 찾을 수 없어요. 마이크나 헤드셋을 연결해 주세요.",
+    microphoneUnavailable:
+      "마이크를 켤 수 없어요. 오디오 입력 설정을 확인한 뒤 다시 시도해 주세요.",
     authentication: "다시 로그인한 뒤 통화를 시작해 주세요.",
     unsupported:
       "현재 연결에서는 통화를 지원하지 않아요. 메시지는 보낼 수 있어요.",
@@ -441,6 +450,10 @@ const ja: ChatCopy = {
     resuming: "マイクをオンにしています…",
     busy: "別の端末で通話中です。",
     microphone: "マイクの使用を許可してから、もう一度お試しください。",
+    microphoneMissing:
+      "マイクが見つかりません。マイクまたはヘッドセットを接続してください。",
+    microphoneUnavailable:
+      "マイクを起動できません。音声入力の設定を確認してから、もう一度お試しください。",
     authentication: "再度ログインしてから通話を開始してください。",
     unsupported: "この接続では通話できません。メッセージは送信できます。",
     connection: "接続できませんでした。もう一度お試しください。",
@@ -581,6 +594,10 @@ const fr: ChatCopy = {
     resuming: "Activation du micro…",
     busy: "Un appel est en cours sur un autre appareil.",
     microphone: "Autorisez l’accès au micro, puis réessayez.",
+    microphoneMissing:
+      "Aucun micro détecté. Branchez un micro ou un casque avec micro.",
+    microphoneUnavailable:
+      "Impossible d’activer le micro. Vérifiez les réglages d’entrée audio et réessayez.",
     authentication: "Reconnectez-vous pour appeler.",
     unsupported:
       "Cette connexion ne permet pas les appels. Vous pouvez toujours envoyer un message.",

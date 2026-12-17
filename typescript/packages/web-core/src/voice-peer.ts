@@ -21,6 +21,26 @@ export interface VoicePeer {
   close(): void;
 }
 
+export class VoiceMicrophoneError extends Error {
+  readonly reason: "missing" | "denied" | "unavailable";
+
+  constructor(cause?: unknown) {
+    super("Microphone capture failed", { cause });
+    const name = cause instanceof DOMException ? cause.name : undefined;
+    switch (name) {
+      case "NotFoundError":
+        this.reason = "missing";
+        break;
+      case "NotAllowedError":
+      case "SecurityError":
+        this.reason = "denied";
+        break;
+      default:
+        this.reason = "unavailable";
+    }
+  }
+}
+
 function stopped(): DOMException {
   return new DOMException("Call ended", "AbortError");
 }
@@ -95,7 +115,13 @@ export async function openVoicePeer(
   const capture = async (
     epoch: number,
   ): Promise<{ stream: MediaStream; track: MediaStreamTrack }> => {
-    const stream = await env.microphone();
+    let stream: MediaStream;
+    try {
+      stream = await env.microphone();
+    } catch (error) {
+      if (lifetime.signal.aborted || generation !== epoch) throw stopped();
+      throw new VoiceMicrophoneError(error);
+    }
     if (lifetime.signal.aborted || generation !== epoch) {
       release(stream);
       throw stopped();
@@ -103,7 +129,7 @@ export async function openVoicePeer(
     const track = stream.getAudioTracks()[0];
     if (!track) {
       release(stream);
-      throw new Error("No microphone track");
+      throw new VoiceMicrophoneError();
     }
     track.addEventListener(
       "ended",
