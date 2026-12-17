@@ -244,16 +244,8 @@ export function Chat(props: ChatProps): ReactElement {
   const { basePath, copy: c, floating: f, agent } = props;
   const voice = props.voice;
   const inCall = Boolean(voice && voice.phase !== "idle");
-  const canDial =
-    voice &&
-    !props.input.trim() &&
-    !props.files.selected.length &&
-    !props.enqueuePending;
   const endButton = useRef<HTMLButtonElement>(null);
-  const voiceError = canDial && !inCall ? voice.error : undefined;
-  useLayoutEffect(() => {
-    if (voice?.error && !canDial) voice.dismissError();
-  }, [voice, canDial]);
+  const voiceError = voice?.error;
   const dismissVoiceError = (): void => {
     voice?.dismissError();
     f.editorRef.current?.focus({ preventScroll: true });
@@ -661,7 +653,7 @@ export function Chat(props: ChatProps): ReactElement {
                       />
                       <div className={classes.composerRight}>
                         <span>{c.codex}</span>
-                        {canDial ? (
+                        {voice ? (
                           <ActionIcon
                             variant="filled"
                             className={classes.voiceStart}

@@ -2,6 +2,7 @@ import { ConversationHistory } from "@chapchoo/chat/components/ConversationHisto
 import { InstructionEvidenceContent } from "@chapchoo/chat/components/InstructionEvidence";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
 import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
+import { useComposerVoice } from "@chapchoo/chat/containers/useVoiceCall";
 import {
   activityStatus,
   chatCopy,
@@ -480,6 +481,18 @@ function Fixture({
       null,
   });
   const copy = chatCopy(locale);
+  const composerVoice = useComposerVoice(
+    voice && {
+      ...voice,
+      dismissError: () => setVoice({ phase: "idle" }),
+      start: () => setVoice({ phase: "connecting" }),
+      toggleMute: () => {},
+      end: () => setVoice({ phase: "idle" }),
+    },
+    input,
+    selectedFiles,
+    false,
+  );
   const c = computerCopy(locale);
   const nativeWritable =
     mode === "inputError" ||
@@ -638,15 +651,7 @@ function Fixture({
   return (
     <>
       <Chat
-        voice={
-          voice && {
-            ...voice,
-            dismissError: () => setVoice({ phase: "idle" }),
-            start: () => setVoice({ phase: "connecting" }),
-            toggleMute: () => {},
-            end: () => setVoice({ phase: "idle" }),
-          }
-        }
+        voice={composerVoice}
         settingsPages={{
           page: settingsPage,
           onPageChange: setSettingsPage,
