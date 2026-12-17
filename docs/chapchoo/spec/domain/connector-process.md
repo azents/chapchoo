@@ -162,6 +162,13 @@ native-fact release: a transport status alone is not proof of irreversible sourc
 fencing. This recycles acknowledged capacity without
 adding a persistent outgoing journal or expiring captured history.
 
+The Connector publishes one retained result at a time. Reports waiting for
+publication are selected in queue order. If an attempt fails and remains
+eligible for report retry, it rejoins behind reports already waiting with their
+own leases. This rotates result delivery, not the native operations that
+produced those results, and neither loosens route checks nor releases a native
+fact without acknowledgement.
+
 After captured-source catch-up, the same coalesced worker publishes actual native
 foreground/work observations and current responder references. Each state points
 to its establishing captured occurrence; each request uses its actual execution

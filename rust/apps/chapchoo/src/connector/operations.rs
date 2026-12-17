@@ -15,7 +15,7 @@ use chapchoo_harness::{
 use chapchoo_protocol::conversations::{
     self as c, connector_capture_client::ConnectorCaptureClient,
 };
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
@@ -40,7 +40,7 @@ pub(super) struct Operations {
     voice_slot: Arc<Semaphore>,
     captions: captions::Captions,
     tasks: JoinSet<Option<Pending>>,
-    pending: Vec<Pending>,
+    pending: VecDeque<Pending>,
     publishing: JoinSet<Publication>,
     releasing: JoinSet<Option<Pending>>,
     settled: Vec<Pending>,
@@ -106,7 +106,7 @@ impl Operations {
             voice_slot: Arc::new(Semaphore::new(1)),
             captions: captions::Captions::default(),
             tasks: JoinSet::new(),
-            pending: Vec::new(),
+            pending: VecDeque::new(),
             publishing: JoinSet::new(),
             releasing: JoinSet::new(),
             settled: Vec::new(),
@@ -624,7 +624,7 @@ impl Operations {
             .schedule(channel.clone(), origin.clone(), key)?;
         while let Some(result) = self.tasks.try_join_next() {
             if let Some(report) = result? {
-                self.pending.push(report);
+                self.pending.push_back(report);
             }
         }
         while let Some(result) = self.publishing.try_join_next() {
@@ -663,61 +663,63 @@ impl Operations {
         if !self.publishing.is_empty() || self.pending.is_empty() {
             return Ok(());
         }
-        let pending = self.pending.pop().into_iter().collect::<Vec<_>>();
         let key = BearerSecret::parse(key.expose().to_owned())?;
+        // An unsuccessful attempt rejoins at the back without overtaking
+        // reports that already hold their own invocation lease.
+        let Some((report, permit)) = self.pending.pop_front() else {
+            return Ok(());
+        };
         self.publishing.spawn(async move {
             let mut publication = Publication::default();
             let mut client = ConnectorCaptureClient::new(channel)
                 .max_encoding_message_size(64 * 1024)
                 .max_decoding_message_size(64 * 1024);
-            for (report, permit) in pending {
-                let result = match &report {
-                    Report::Answer(report) => {
-                        let mut report = report.clone();
-                        report.source = Some(origin.clone());
-                        match request(report, &key) {
-                            Ok(request) => client.report_answer(request).await.map(|_| false),
-                            Err(_) => Err(tonic::Status::unavailable(
-                                "Answer report request could not be prepared",
-                            )),
-                        }
+            let result = match &report {
+                Report::Answer(report) => {
+                    let mut report = report.clone();
+                    report.source = Some(origin.clone());
+                    match request(report, &key) {
+                        Ok(request) => client.report_answer(request).await.map(|_| false),
+                        Err(_) => Err(tonic::Status::unavailable(
+                            "Answer report request could not be prepared",
+                        )),
                     }
-                    Report::Stop(report) => {
-                        let mut report = report.clone();
-                        report.source = Some(origin.clone());
-                        match request(report, &key) {
-                            Ok(request) => client.report_stop(request).await.map(|_| false),
-                            Err(_) => Err(tonic::Status::unavailable(
-                                "Stop report request could not be prepared",
-                            )),
-                        }
+                }
+                Report::Stop(report) => {
+                    let mut report = report.clone();
+                    report.source = Some(origin.clone());
+                    match request(report, &key) {
+                        Ok(request) => client.report_stop(request).await.map(|_| false),
+                        Err(_) => Err(tonic::Status::unavailable(
+                            "Stop report request could not be prepared",
+                        )),
                     }
-                    Report::Setup(report) => {
-                        let mut report = report.clone();
-                        report.source = Some(origin.clone());
-                        match request(report, &key) {
-                            Ok(request) => client.report_setup(request).await.map(|_| false),
-                            Err(_) => Err(tonic::Status::unavailable(
-                                "Operation report request could not be prepared",
-                            )),
-                        }
+                }
+                Report::Setup(report) => {
+                    let mut report = report.clone();
+                    report.source = Some(origin.clone());
+                    match request(report, &key) {
+                        Ok(request) => client.report_setup(request).await.map(|_| false),
+                        Err(_) => Err(tonic::Status::unavailable(
+                            "Operation report request could not be prepared",
+                        )),
                     }
-                    Report::Input(report) => {
-                        let mut report = report.clone();
-                        report.source = Some(origin.clone());
-                        match request(report, &key) {
-                            Ok(request) => client
-                                .report_input(request)
-                                .await
-                                .map(|reply| reply.into_inner().user_receipt_recorded),
-                            Err(_) => Err(tonic::Status::unavailable(
-                                "Operation report request could not be prepared",
-                            )),
-                        }
+                }
+                Report::Input(report) => {
+                    let mut report = report.clone();
+                    report.source = Some(origin.clone());
+                    match request(report, &key) {
+                        Ok(request) => client
+                            .report_input(request)
+                            .await
+                            .map(|reply| reply.into_inner().user_receipt_recorded),
+                        Err(_) => Err(tonic::Status::unavailable(
+                            "Operation report request could not be prepared",
+                        )),
                     }
-                };
-                publication.record((report, permit), result);
-            }
+                }
+            };
+            publication.record((report, permit), result);
             publication
         });
         Ok(())
