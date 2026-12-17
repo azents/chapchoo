@@ -120,9 +120,9 @@ retains physical ownership and cannot promise rollback. Losing an observer or
 timing out the response is not cancellation. Started effects retain capacity
 until actual completion even after their response is no longer observable.
 
-Known nonexecution, a complete tool result, uncertainty and uncertain result
-representation are distinct outcomes. Oversized/unsupported results after a
-possible effect are never reported as success or known nonexecution. No durable
+The invocation returns known nonexecution, a complete tool result, or failure.
+An unverified or unsupported result fails the invocation without establishing
+that a possible effect did not occur. No durable
 invocation ID, result query, replay, resend or shared cancellation API exists.
 
 Control alone registers the dedicated component `ServerTools` service.
@@ -138,7 +138,8 @@ Received RPC opening rejections carry the canonical Rejection name in
 `chapchoo-tool-not-executed` metadata only before successful owner submission.
 The relay preserves that explicit protocol/admission outcome. An unmarked,
 unknown or duplicate marker, transport loss or post-submission stream error
-remains uncertain; a gRPC status code alone never establishes nonexecution.
+fails the affected invocation; a gRPC status code alone never establishes
+nonexecution.
 
 ## External MCP protocol
 
@@ -200,10 +201,11 @@ Legitimate catalogue changes use the common
 [configuration refresh](agent-instructions.md#common-refresh-and-continuing-input)
 instead of silently retaining a stale declaration. The new actual-start provision
 compares the selected catalogue with discovery before native launch. Refresh
-requires physical local invocation quiescence; an unmarked transport loss or
-uncertain remote effect keeps that owner unsafe even after its local waiter ends.
-Only known completion or explicit pre-execution rejection resolves the effect
-boundary. No local timeout manufactures permission to retire started remote work.
+requires local invocation quiescence. A failed result observation does not
+keep a completed local call in flight or prevent subsequent configuration
+refresh. Control still owns started effects and enforces their original
+operation and disclosure authority. A local timeout neither retires remote work
+nor permits replay.
 
 For exact live Codex reuse, Control can record the next preparation as Ready
 without replacing its tool selection. A nonempty selection must match the

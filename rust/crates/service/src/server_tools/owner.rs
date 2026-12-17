@@ -173,7 +173,7 @@ impl ToolInvocation {
                 } else {
                     let started = self.observations.state.lock().started;
                     self.observations.expire(if started {
-                        ServerToolOutcome::Uncertain
+                        ServerToolOutcome::Failed(ServerToolFailure::UnverifiedResult)
                     } else {
                         ServerToolOutcome::NotExecuted(ServerToolRejection::ResponseExpired)
                     });
@@ -500,7 +500,7 @@ impl Inner {
         self.stop_before_start(id, ServerToolRejection::ResponseExpired);
         let started = observations.state.lock().started;
         observations.expire(if started {
-            ServerToolOutcome::Uncertain
+            ServerToolOutcome::Failed(ServerToolFailure::UnverifiedResult)
         } else {
             ServerToolOutcome::NotExecuted(ServerToolRejection::ResponseExpired)
         });
@@ -742,7 +742,9 @@ impl Inner {
         // The domain operation rechecks at commit too. Disclosure is independently
         // current, and its denial says nothing about rollback of an earlier write.
         if let Err(error) = self.authorize(request, attachment.as_ref()).await {
-            observations.emit(ServerToolObservation::Final(ServerToolOutcome::Uncertain));
+            observations.emit(ServerToolObservation::Final(ServerToolOutcome::Failed(
+                ServerToolFailure::UnverifiedResult,
+            )));
             if let Err(execution) = result {
                 self.retain(execution);
             }
@@ -750,12 +752,14 @@ impl Inner {
         }
         let outcome = match result {
             Ok(bytes) if bytes.len() <= MAX_TOOL_PAYLOAD => ServerToolOutcome::Result(bytes),
-            Ok(_) => ServerToolOutcome::UncertainRepresentation,
+            Ok(_) => ServerToolOutcome::Failed(ServerToolFailure::UnsupportedResult),
             Err(error) if error.report().is_none() => {
                 ServerToolOutcome::Result(tool_error("Tool execution was rejected")?)
             }
             Err(error) => {
-                observations.emit(ServerToolObservation::Final(ServerToolOutcome::Uncertain));
+                observations.emit(ServerToolObservation::Final(ServerToolOutcome::Failed(
+                    ServerToolFailure::UnverifiedResult,
+                )));
                 return Err(error);
             }
         };
@@ -813,7 +817,7 @@ impl Inner {
         observations.observed_or_expired(deadline).await;
         let started = observations.state.lock().started;
         observations.expire(if started {
-            ServerToolOutcome::Uncertain
+            ServerToolOutcome::Failed(ServerToolFailure::UnverifiedResult)
         } else {
             ServerToolOutcome::NotExecuted(ServerToolRejection::ResponseExpired)
         });

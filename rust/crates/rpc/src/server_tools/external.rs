@@ -281,8 +281,7 @@ fn call_result(outcome: ExternalMcpCallOutcome) -> wire::Final {
         ),
         ExternalMcpCallOutcome::Completed { result_json }
         | ExternalMcpCallOutcome::ToolFailed { result_json } => Outcome::ResultJson(result_json),
-        ExternalMcpCallOutcome::Uncertain => Outcome::Uncertain(()),
-        ExternalMcpCallOutcome::UnsupportedResult => Outcome::UncertainRepresentation(()),
+        ExternalMcpCallOutcome::Failed(reason) => super::tool_failure(reason),
     };
     wire::Final {
         outcome: Some(outcome),
@@ -293,6 +292,7 @@ fn call_result(outcome: ExternalMcpCallOutcome) -> wire::Final {
 mod tests {
     use super::*;
     use chapchoo_service::ExternalCatalogue;
+    use chapchoo_service::ServerToolFailure;
     use prost::Message;
     use std::sync::Arc;
 
@@ -337,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn external_call_outcomes_keep_positive_failure_and_uncertainty_separate() {
+    fn external_call_results_distinguish_rejection_from_post_dispatch_failure() {
         use wire::r#final::Outcome;
         let result_json =
             br#"{"content":[],"structuredContent":{"failure":7},"isError":true}"#.to_vec();
@@ -367,12 +367,22 @@ mod tests {
             ))
         );
         assert_eq!(
-            call_result(ExternalMcpCallOutcome::Uncertain).outcome,
-            Some(Outcome::Uncertain(()))
+            call_result(ExternalMcpCallOutcome::Failed(
+                ServerToolFailure::UnverifiedResult
+            ))
+            .outcome,
+            Some(Outcome::Failed(wire::ToolFailure {
+                unsupported_result: false
+            }))
         );
         assert_eq!(
-            call_result(ExternalMcpCallOutcome::UnsupportedResult).outcome,
-            Some(Outcome::UncertainRepresentation(()))
+            call_result(ExternalMcpCallOutcome::Failed(
+                ServerToolFailure::UnsupportedResult
+            ))
+            .outcome,
+            Some(Outcome::Failed(wire::ToolFailure {
+                unsupported_result: true
+            }))
         );
     }
 }

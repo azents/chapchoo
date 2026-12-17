@@ -284,9 +284,8 @@ fn translate_result(result: wire::Final) -> Result<CallToolResult, ErrorData> {
             Ok(result)
         }
         Some(Outcome::NotExecuted(reason)) => Err(rpc::rejection(reason)),
-        Some(Outcome::UncertainRepresentation(()) | Outcome::ResultJson(_)) => {
-            Err(rpc::representation())
-        }
+        Some(Outcome::Failed(failure)) => Err(rpc::failed(failure)),
+        Some(Outcome::ResultJson(_)) => Err(rpc::representation()),
         _ => Err(rpc::unavailable()),
     }
 }
@@ -499,10 +498,17 @@ mod tests {
                 "invocation was not executed",
             ),
             (
-                Outcome::UncertainRepresentation(()),
+                Outcome::Failed(wire::ToolFailure {
+                    unsupported_result: true,
+                }),
                 "cannot be represented",
             ),
-            (Outcome::Uncertain(()), "an effect may have occurred"),
+            (
+                Outcome::Failed(wire::ToolFailure {
+                    unsupported_result: false,
+                }),
+                "an effect may have occurred",
+            ),
         ] {
             let Err(error) = translate_result(wire::Final {
                 outcome: Some(outcome),

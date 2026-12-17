@@ -218,20 +218,19 @@ pub(super) async fn invoke(
     let Dispatched { outcome, .. } = dispatch(state, cancellation, receipts, arguments, paths)
         .await
         .map_err(|_| not_published())?;
-    // No suspension point between commit enqueue and marking the effect.
-    let mut effect = rpc::EffectBoundary::started(state);
     let result = match outcome.observe().await {
         Ok(result) => result,
         Err(Error::Rejected) => {
-            effect.settled();
             return Err(rmcp::ErrorData::invalid_params(
                 "Attachment publication rejected",
                 None,
             ));
         }
+        Err(Error::Failed(chapchoo_service::ServerToolFailure::UnsupportedResult)) => {
+            return Err(rpc::representation());
+        }
         Err(_) => return Err(rpc::unavailable()),
     };
-    effect.settled();
     let result: rmcp::model::CallToolResult =
         serde_json::from_slice(&result).map_err(|_| rpc::representation())?;
     if result.result_type.is_some() {

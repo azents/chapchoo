@@ -10,8 +10,8 @@ use chapchoo_protocol::server_tools::{
     server_tools_server::{ServerTools as WireTools, ServerToolsServer},
 };
 use chapchoo_service::{
-    DomainReason, ServerToolObservation, ServerToolOutcome, ServerToolRejection, ServerToolRequest,
-    ServerToolScope, ServerTools, ServiceError,
+    DomainReason, ServerToolFailure, ServerToolObservation, ServerToolOutcome, ServerToolRejection,
+    ServerToolRequest, ServerToolScope, ServerTools, ServiceError,
 };
 use prost::Message;
 use std::{
@@ -29,6 +29,12 @@ use tokio::{
 };
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status, Streaming};
+
+fn tool_failure(failure: ServerToolFailure) -> wire::r#final::Outcome {
+    wire::r#final::Outcome::Failed(wire::ToolFailure {
+        unsupported_result: failure == ServerToolFailure::UnsupportedResult,
+    })
+}
 
 #[derive(Clone)]
 pub struct ServerToolServices {
@@ -181,8 +187,7 @@ fn observation(value: ServerToolObservation) -> wire::InvocationObservation {
             use wire::r#final::Outcome;
             let outcome = match outcome {
                 ServerToolOutcome::Result(bytes) => Outcome::ResultJson(bytes),
-                ServerToolOutcome::Uncertain => Outcome::Uncertain(()),
-                ServerToolOutcome::UncertainRepresentation => Outcome::UncertainRepresentation(()),
+                ServerToolOutcome::Failed(reason) => tool_failure(reason),
                 ServerToolOutcome::NotExecuted(reason) => {
                     let reason = match reason {
                         ServerToolRejection::InvalidEnvelope => wire::Rejection::InvalidEnvelope,

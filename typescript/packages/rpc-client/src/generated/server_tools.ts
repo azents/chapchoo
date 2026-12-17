@@ -187,11 +187,15 @@ export interface PreviewFrame {
   complete?: Empty | undefined;
 }
 
+export interface ToolFailure {
+  /** A failure reason does not establish whether an effect occurred. */
+  unsupportedResult: boolean;
+}
+
 export interface Final {
   notExecuted?: Rejection | undefined;
   resultJson?: Buffer | undefined;
-  uncertain?: Empty | undefined;
-  uncertainRepresentation?: Empty | undefined;
+  failed?: ToolFailure | undefined;
 }
 
 export interface InvocationObservation {
@@ -1739,8 +1743,63 @@ export const PreviewFrame: MessageFns<PreviewFrame> = {
   },
 };
 
+function createBaseToolFailure(): ToolFailure {
+  return { unsupportedResult: false };
+}
+
+export const ToolFailure: MessageFns<ToolFailure> = {
+  encode(message: ToolFailure, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.unsupportedResult !== false) {
+      writer.uint32(8).bool(message.unsupportedResult);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ToolFailure {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseToolFailure();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.unsupportedResult = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ToolFailure>, I>>(base?: I): ToolFailure {
+    return ToolFailure.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ToolFailure>, I>>(object: I): ToolFailure {
+    const message = createBaseToolFailure();
+    message.unsupportedResult = object.unsupportedResult ?? false;
+    return message;
+  },
+};
+
 function createBaseFinal(): Final {
-  return { notExecuted: undefined, resultJson: undefined, uncertain: undefined, uncertainRepresentation: undefined };
+  return { notExecuted: undefined, resultJson: undefined, failed: undefined };
 }
 
 export const Final: MessageFns<Final> = {
@@ -1751,11 +1810,8 @@ export const Final: MessageFns<Final> = {
     if (message.resultJson !== undefined) {
       writer.uint32(18).bytes(message.resultJson);
     }
-    if (message.uncertain !== undefined) {
-      Empty.encode(message.uncertain, writer.uint32(26).fork()).join();
-    }
-    if (message.uncertainRepresentation !== undefined) {
-      Empty.encode(message.uncertainRepresentation, writer.uint32(34).fork()).join();
+    if (message.failed !== undefined) {
+      ToolFailure.encode(message.failed, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -1794,15 +1850,7 @@ export const Final: MessageFns<Final> = {
               break;
             }
 
-            message.uncertain = Empty.decode(reader, reader.uint32());
-            continue;
-          }
-          case 4: {
-            if (tag !== 34) {
-              break;
-            }
-
-            message.uncertainRepresentation = Empty.decode(reader, reader.uint32());
+            message.failed = ToolFailure.decode(reader, reader.uint32());
             continue;
           }
         }
@@ -1824,13 +1872,9 @@ export const Final: MessageFns<Final> = {
     const message = createBaseFinal();
     message.notExecuted = object.notExecuted ?? undefined;
     message.resultJson = object.resultJson ?? undefined;
-    message.uncertain = (object.uncertain !== undefined && object.uncertain !== null)
-      ? Empty.fromPartial(object.uncertain)
+    message.failed = (object.failed !== undefined && object.failed !== null)
+      ? ToolFailure.fromPartial(object.failed)
       : undefined;
-    message.uncertainRepresentation =
-      (object.uncertainRepresentation !== undefined && object.uncertainRepresentation !== null)
-        ? Empty.fromPartial(object.uncertainRepresentation)
-        : undefined;
     return message;
   },
 };

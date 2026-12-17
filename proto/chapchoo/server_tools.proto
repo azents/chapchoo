@@ -148,12 +148,16 @@ enum Rejection {
   REJECTION_UPSTREAM_TIMEOUT = 14;
   REJECTION_UPSTREAM_TOOLS_UNAVAILABLE = 15;
 }
+message ToolFailure {
+  // A failure reason does not establish whether an effect occurred.
+  bool unsupported_result = 1;
+}
 message Final {
+  reserved 4;
   oneof outcome {
     Rejection not_executed = 1;
     bytes result_json = 2;
-    google.protobuf.Empty uncertain = 3;
-    google.protobuf.Empty uncertain_representation = 4;
+    ToolFailure failed = 3;
   }
 }
 message InvocationObservation {

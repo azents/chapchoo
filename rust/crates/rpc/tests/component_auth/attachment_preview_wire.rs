@@ -331,7 +331,9 @@ pub(super) async fn exercise(
     current.store(false, Ordering::Release);
     assert_eq!(
         dispatched.observe().await,
-        Err(AttachmentPublicationError::Uncertain)
+        Err(AttachmentPublicationError::Failed(
+            chapchoo_service::ServerToolFailure::UnverifiedResult
+        ))
     );
     assert_eq!(messages().await?.through, before + 3);
     original.check_unchanged()?;

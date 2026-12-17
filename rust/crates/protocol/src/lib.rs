@@ -72,6 +72,7 @@ pub mod server_tools {
         InvocationControl,
         invocation_control::Control,
         Final,
+        ToolFailure,
         r#final::Outcome,
         InvocationObservation,
         invocation_observation::Observation,
