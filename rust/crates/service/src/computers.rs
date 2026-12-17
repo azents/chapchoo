@@ -98,7 +98,7 @@ impl fmt::Debug for ComputersService {
 impl ComputersService {
     pub async fn retain_call_captions(
         &self,
-        token: &SecretDigest,
+        actor: chapchoo_persistence::OwnerAdmission<'_>,
         scope: chapchoo_persistence::VoiceCallScope<'_>,
         call: &str,
         route: &ResolvedRoute,
@@ -107,7 +107,7 @@ impl ComputersService {
         let outcome = self
             .store
             .voice_call(
-                token.into(),
+                actor,
                 scope,
                 chapchoo_persistence::VoiceCallAction::Retain {
                     call,
@@ -129,14 +129,14 @@ impl ComputersService {
 
     pub async fn voice_call_retired(
         &self,
-        token: &SecretDigest,
+        actor: chapchoo_persistence::OwnerAdmission<'_>,
         scope: chapchoo_persistence::VoiceCallScope<'_>,
         call: &str,
     ) -> Result<bool, ServiceError> {
         let outcome = self
             .store
             .voice_call(
-                token.into(),
+                actor,
                 scope,
                 chapchoo_persistence::VoiceCallAction::ObserveRetirement { call },
                 DirectoryPolicy::default(),
@@ -149,7 +149,7 @@ impl ComputersService {
     }
     pub async fn check_voice_offer(
         &self,
-        token: &SecretDigest,
+        actor: chapchoo_persistence::OwnerAdmission<'_>,
         scope: chapchoo_persistence::VoiceCallScope<'_>,
         call: &str,
         route: &ResolvedRoute,
@@ -157,7 +157,7 @@ impl ComputersService {
         let outcome = self
             .store
             .voice_call(
-                token.into(),
+                actor,
                 scope,
                 chapchoo_persistence::VoiceCallAction::Inspect { call, route },
                 DirectoryPolicy::default(),

@@ -326,11 +326,7 @@ impl Conversations for ConversationServices {
         request: Request<wire::CallCaptionRead>,
     ) -> Result<Response<wire::CallCaptionBatch>, Status> {
         self.admit()?;
-        let Caller::Session(actor) = self.caller(&request)? else {
-            return Err(Status::unimplemented(
-                "Voice requires a General Web session",
-            ));
-        };
+        let actor = self.caller(&request)?;
         let signaling = self
             .voice
             .as_ref()
@@ -346,20 +342,12 @@ impl Conversations for ConversationServices {
     ) -> Result<Response<wire::OwnerCallAnswer>, Status> {
         self.admit()?;
         let actor = self.caller(&request)?;
-        let actor = match &actor {
-            Caller::Session(actor) => actor,
-            Caller::Local(_, _) => {
-                return Err(Status::unimplemented(
-                    "Voice requires a General Web session",
-                ));
-            }
-        };
         let signaling = self
             .voice
             .as_ref()
             .ok_or_else(|| Status::unavailable("Voice signaling is unavailable"))?;
         Ok(Response::new(
-            signaling.exchange(actor, request.into_inner()).await?,
+            signaling.exchange(&actor, request.into_inner()).await?,
         ))
     }
 

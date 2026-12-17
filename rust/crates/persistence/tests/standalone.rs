@@ -650,6 +650,15 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
     store
         .complete_conversation_source(&source_b, &input.conversation_id, &snapshot, None)
         .await?;
+    verify_local_voice_lease(
+        &store,
+        &install.owner,
+        &second_route,
+        second_agent,
+        &input.conversation_id,
+        &second.execution_id,
+    )
+    .await?;
     let material = store
         .execution_authentication_material(&source_b, &setup, None)
         .await?;
@@ -840,5 +849,67 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
         )
         .await?;
     assert_ne!(replacement.execution_id, first.execution_id);
+    Ok(())
+}
+
+async fn verify_local_voice_lease(
+    store: &Store,
+    owner: &chapchoo_persistence::LocalOwner,
+    route: &chapchoo_persistence::ResolvedRoute,
+    agent: &str,
+    conversation: &str,
+    execution: &str,
+) -> Result<(), TestError> {
+    use chapchoo_persistence::{VoiceCallAction, VoiceCallOutcome, VoiceCallScope};
+    let scope = |tab_id| VoiceCallScope {
+        agent_id: agent,
+        conversation_id: conversation,
+        tab_id,
+    };
+    let policy = DirectoryPolicy::default();
+    let VoiceCallOutcome::Admitted { call, .. } = store
+        .voice_call(
+            owner.into(),
+            scope("calling-device"),
+            VoiceCallAction::Start {
+                attempt: "local-voice",
+                route,
+            },
+            policy,
+        )
+        .await?
+    else {
+        return Err("Local voice lease was not admitted".into());
+    };
+    let inspect = || VoiceCallAction::Inspect { call: &call, route };
+    assert!(
+        store
+            .voice_call(owner.into(), scope("other-device"), inspect(), policy)
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        store.voice_call(owner.into(), scope("calling-device"), inspect(), policy).await?,
+        VoiceCallOutcome::Inspected { execution_id, .. } if execution_id == execution
+    ));
+    let _ = store
+        .voice_call(
+            owner.into(),
+            scope("calling-device"),
+            VoiceCallAction::End { call: &call },
+            policy,
+        )
+        .await?;
+    assert_eq!(
+        store
+            .voice_call(
+                owner.into(),
+                scope("calling-device"),
+                VoiceCallAction::ObserveRetirement { call: &call },
+                policy
+            )
+            .await?,
+        VoiceCallOutcome::Retired
+    );
     Ok(())
 }

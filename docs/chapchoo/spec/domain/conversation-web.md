@@ -19,25 +19,28 @@ input admission. Activity opens a separate System prompt panel for the latest
 selected prompt. Its scoped read starts on opening the panel. It has no history
 selection or pagination.
 
-In General Web Chat, the waveform button starts a voice conversation when
-the composer is empty and voice is available. The composer shows connection
-status, elapsed time after connection, microphone control, and an end button
-while a call is active. The Agent's existing activity indicator stays in the
-Chat header. Ending a call restores focus to the text composer.
+In Web, macOS, and iOS Chat, the waveform button starts a voice conversation
+from an empty composer with a ready native conversation. The composer shows
+connection status, elapsed time, mute, and end controls. The Agent's activity
+indicator stays in the Chat header. Ending restores the text composer and
+leaves accepted Agent work running.
 
-In a General Web owner call, the ordinary Chat transcript shows both speakers'
-captions after the server has retained the text. The same plain-text entries
-remain after hang-up or reopening, including the last retained part of a
-cut-off answer. They are neither Markdown nor a second live overlay, and do
-not start work or imply a completed utterance.
+All three clients negotiate WebRTC audio directly with the provider through
+the existing owner call lease and Connector signaling. Hosted calls use the
+current account session. Standalone Mac and paired iOS calls use the locally
+authenticated owner and the exact local Agent's private Connector stream.
+Only one calling client may hold the lease for a Chat at a time. iOS retires
+its call when it leaves Chat or moves to the background.
 
-When the Agent invokes the argument-free [hang-up tool](server-tools.md),
-the owning General Web tab observes the retired call lease on its existing
-poll or renewal. It closes the peer and releases capture and playback even
-if media still reports a healthy connection, then restores the composer.
-A caption-only terminal notification or a transient polling failure is not
-itself proof that the call was retired. Owner End remains independently
-available. Call retirement does not stop existing Agent work.
+Both speakers' captions appear as plain-text entries in the ordinary Chat
+after the server retains them. They remain after hang-up or reopening, including
+the last retained part of a cut-off reply. They do not start work or imply a
+completed utterance.
+
+When the Agent invokes the argument-free [hang-up tool](server-tools.md), the
+calling client observes the retired lease on its caption poll or renewal and
+closes the peer. A caption-only terminal notification or a transient polling
+failure does not establish lease retirement.
 
 ## Standalone Chat
 

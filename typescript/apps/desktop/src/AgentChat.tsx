@@ -4,6 +4,7 @@ import { Chat } from "@chapchoo/chat/components/Chat";
 import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
 import { ConversationHistory } from "@chapchoo/chat/components/ConversationHistory";
 import { computerDetailCopy } from "@chapchoo/chat/computerDetailCopy";
+import { useVoiceCall } from "@chapchoo/chat/containers/useVoiceCall";
 import { useChatFocus } from "@chapchoo/chat/containers/useChatFocus";
 import { useConversationReader } from "@chapchoo/chat/containers/useConversationReader";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
@@ -35,6 +36,7 @@ import type { RetainedChat } from "./readCache";
 import { remoteChat } from "./clientChat";
 import { remoteFiles } from "./clientFiles";
 import type { ClientScope } from "./clientProtocol";
+import { desktopVoice } from "./desktopVoice";
 import { desktopChat, desktopChatFiles } from "./desktopChat";
 import type { ChatOperations } from "./desktopChat";
 import { chatRequestError as errorKind } from "./chatRequestError";
@@ -378,6 +380,15 @@ export function DesktopChat({
     messages.refresh();
     recent.refresh();
   };
+
+  const voice = useVoiceCall(
+    desktopVoice(scope),
+    agent.id,
+    messages.refresh,
+    nativeWritable && !header.workspaceMaintenance ? conversationId : undefined,
+    native?.nativeSessionId,
+    scope ? JSON.stringify([scope.account, scope.workspaceId]) : undefined,
+  );
 
   const [prepareAttempt, setPrepareAttempt] = useState(0);
   const [prepareError, setPrepareError] = useState<string>();
@@ -968,6 +979,7 @@ export function DesktopChat({
   return (
     <div onClick={openExternal} style={{ display: "contents" }}>
       <Chat
+        voice={voice}
         agent={{ ...agent, profileImage: { assetKey: agent.imageAssetKey } }}
         copy={copy}
         locale={locale}

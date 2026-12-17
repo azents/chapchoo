@@ -183,7 +183,10 @@ for (const first of [false, true]) {
       attach.boundingBox(),
       (first
         ? send
-        : page.getByRole("button", { name: "Call", exact: true })
+        : page.getByRole("button", {
+            name: "Start voice conversation",
+            exact: true,
+          })
       ).boundingBox(),
       editor.boundingBox(),
     ]);

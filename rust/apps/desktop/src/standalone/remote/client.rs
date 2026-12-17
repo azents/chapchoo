@@ -13,7 +13,7 @@ use chapchoo_protocol::{
         local_agents_server::{LocalAgents, LocalAgentsServer},
     },
 };
-use chapchoo_rpc::{ComputerServices, ConversationServices};
+use chapchoo_rpc::ComputerServices;
 use std::{pin::Pin, sync::Arc};
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status, service::Routes};
@@ -60,14 +60,7 @@ impl Client {
     pub(in crate::standalone) fn routes(&self) -> Result<Routes, Status> {
         let h = &self.0;
         h.check().map_err(error)?;
-        let chats = ConversationServices::new(
-            h.conversation.clone(),
-            h.input.clone(),
-            h.stops.clone(),
-            h.answers.clone(),
-            h.admission.clone(),
-        )
-        .for_local_connection(h.owner.clone(), h.attachments.is_some())?;
+        let chats = h.client_conversations()?;
         Ok(Routes::new(LocalAgentsServer::new(self.clone()).max_decoding_message_size(65536))
             .add_service(chats.server())
             .add_service(ClientChangesServer::new(self.clone()))

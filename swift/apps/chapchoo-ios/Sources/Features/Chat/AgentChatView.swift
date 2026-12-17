@@ -1,3 +1,4 @@
+import AVFAudio
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -8,6 +9,7 @@ struct AgentChatView: View {
   let leaveChat: () -> Void
   let openNavigation: () -> Void
   @State private var model: ChatModel
+  @State private var voice = ChatVoiceCall()
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -63,9 +65,23 @@ struct AgentChatView: View {
     }
     .onChange(of: scenePhase) {
       if scenePhase != .active { model.stopForeground() }
+      if scenePhase == .background { voice.end() }
     }
     .onChange(of: model.lostAccess) { if model.lostAccess { leaveChat() } }
-    .onDisappear { model.stopForeground() }
+    .onChange(of: model.current?.capture.nativeSessionID) { voice.end() }
+    .onChange(of: model.current?.capture.conversationID) { voice.end() }
+    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
+      note in
+      if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        == AVAudioSession.InterruptionType.began.rawValue
+      {
+        voice.end()
+      }
+    }
+    .onDisappear {
+      voice.end()
+      model.stopForeground()
+    }
     .sheet(isPresented: $details) {
       Group {
         if let snapshot = model.current {
@@ -274,8 +290,77 @@ struct AgentChatView: View {
   }
 
   private var composer: some View {
+    Group {
+      if voice.phase == .idle { textComposer } else { voiceComposer }
+    }
+    .frame(maxWidth: ChapchooMetrics.readingMeasure)
+    .padding(.horizontal, ChapchooTheme.contentPadding)
+    .padding(.bottom, 6)
+    .frame(maxWidth: .infinity)
+  }
+
+  private var canStartVoice: Bool {
+    guard model.canSend, !model.working, model.uploads.isEmpty,
+      model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let snapshot = model.current
+    else { return false }
+    return snapshot.capture.status == .ready && snapshot.capture.hasNativeSessionID
+      && !snapshot.capture.conversationID.isEmpty
+      && snapshot.record.computer.connector == .connected
+  }
+
+  private var voiceComposer: some View {
+    HStack(spacing: 8) {
+      if voice.phase == .connecting {
+        ProgressView().tint(palette.ink).accessibilityHidden(true)
+      } else {
+        Image(systemName: voice.phase == .muted ? "ellipsis" : "waveform")
+          .font(.title3).foregroundStyle(palette.ink).accessibilityHidden(true)
+      }
+      VStack(alignment: .leading, spacing: 3) {
+        if voice.phase == .connecting {
+          Text("Connecting…").font(.subheadline.weight(.semibold))
+        } else {
+          Text(voice.phase == .muted ? "Microphone off" : "Voice conversation")
+            .font(.subheadline.weight(.semibold))
+          if let started = voice.started {
+            Text(started, style: .timer).font(.caption.monospacedDigit())
+              .foregroundStyle(ChapchooTheme.muted).accessibilityHidden(true)
+          }
+        }
+      }
+      Spacer()
+      if voice.phase != .connecting {
+        Button {
+          voice.toggleMute()
+        } label: {
+          Image(systemName: voice.phase == .muted ? "mic.slash" : "mic")
+            .frame(width: 20)
+        }
+        .buttonStyle(
+          ChapchooActionStyle(
+            emphasis: voice.phase == .muted ? .primary : .secondary, palette: palette)
+        )
+        .accessibilityLabel(voice.phase == .muted ? "Turn microphone on" : "Mute microphone")
+      }
+      Button {
+        voice.end()
+      } label: {
+        Image(systemName: "xmark").frame(width: 20)
+      }
+      .buttonStyle(ChapchooActionStyle(palette: palette))
+      .accessibilityLabel("End voice conversation")
+    }
+    .frame(minHeight: 68)
+    .padding(8)
+    .chapchooCard(
+      fill: ChapchooTheme.surfaceWarm, border: ChapchooTheme.border,
+      radius: ChapchooMetrics.controlRadius)
+  }
+
+  private var textComposer: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if let error = model.operationError ?? fileError {
+      if let error = model.operationError ?? fileError ?? voice.issue {
         Text(error).font(.footnote).foregroundStyle(.secondary)
       }
       if let percent = model.uploadProgress {
@@ -320,16 +405,30 @@ struct AgentChatView: View {
           .disabled(!model.canUpload || model.working)
           Spacer()
           Text("Codex").font(.caption).foregroundStyle(ChapchooTheme.muted)
-          Button {
-            model.send()
-            if model.unconfirmed != nil { scroll.follow() }
-          } label: {
-            Image(systemName: "arrow.up")
-              .frame(width: 20)
+          if canStartVoice {
+            Button {
+              guard let snapshot = model.current else { return }
+              composerFocused = false
+              voice.start(
+                on: active, agentID: model.agent.id,
+                conversationID: snapshot.capture.conversationID,
+                refresh: { await model.refreshMessages() })
+            } label: {
+              Image(systemName: "waveform").frame(width: 20)
+            }
+            .buttonStyle(ChapchooActionStyle(palette: palette))
+            .accessibilityLabel("Start voice conversation")
+          } else {
+            Button {
+              model.send()
+              if model.unconfirmed != nil { scroll.follow() }
+            } label: {
+              Image(systemName: "arrow.up").frame(width: 20)
+            }
+            .buttonStyle(ChapchooActionStyle(palette: palette))
+            .accessibilityLabel("Send")
+            .disabled(!model.canSubmitDraft)
           }
-          .buttonStyle(ChapchooActionStyle(palette: palette))
-          .accessibilityLabel("Send")
-          .disabled(!model.canSubmitDraft)
         }
       }
       .padding(8)
@@ -339,10 +438,6 @@ struct AgentChatView: View {
         radius: ChapchooMetrics.controlRadius
       )
     }
-    .frame(maxWidth: ChapchooMetrics.readingMeasure)
-    .padding(.horizontal, ChapchooTheme.contentPadding)
-    .padding(.bottom, 6)
-    .frame(maxWidth: .infinity)
   }
 
   private func uploadPhoto() async {
