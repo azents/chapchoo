@@ -42,10 +42,18 @@ struct AgentChatView: View {
   var body: some View {
     VStack(spacing: 0) {
       if isCompact { compactHeader } else { presence.padding(.top, 8) }
-      if showsEmptyConversation {
-        emptyConversation
-      } else {
-        transcript
+      Group {
+        if showsEmptyConversation { emptyConversation } else { transcript }
+      }
+      .overlay(alignment: .bottom) {
+        if let issue = voice.issue {
+          VoiceFeedback(
+            issue: issue, canStart: canStartVoice, retry: startVoice, dismiss: voice.dismissIssue
+          )
+          .frame(maxWidth: ChapchooMetrics.readingMeasure)
+          .padding(.horizontal, ChapchooTheme.contentPadding)
+          .padding(.bottom, ChapchooMetrics.mediumSpacing)
+        }
       }
       composer
     }
@@ -70,12 +78,15 @@ struct AgentChatView: View {
     .onChange(of: model.lostAccess) { if model.lostAccess { leaveChat() } }
     .onChange(of: model.current?.capture.nativeSessionID) { voice.end() }
     .onChange(of: model.current?.capture.conversationID) { voice.end() }
+    .onChange(of: !model.draft.isEmpty || !model.uploads.isEmpty) { _, composing in
+      if composing { voice.dismissIssue() }
+    }
     .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
       note in
       if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         == AVAudioSession.InterruptionType.began.rawValue
       {
-        voice.end()
+        voice.interrupt()
       }
     }
     .onDisappear {
@@ -279,7 +290,7 @@ struct AgentChatView: View {
       if !current.isSubset(of: previous) { scroll.receivedLatest() }
     }
     .overlay(alignment: .bottomTrailing) {
-      if !scroll.following {
+      if !scroll.following && voice.issue == nil {
         Button(scroll.unseen ? "View new messages" : "Scroll down", systemImage: "arrow.down") {
           withAnimation(reduceMotion ? nil : .easeInOut) { scroll.follow() }
         }
@@ -291,7 +302,10 @@ struct AgentChatView: View {
 
   private var composer: some View {
     Group {
-      if voice.phase == .idle { textComposer } else { voiceComposer }
+      switch voice.phase {
+      case .idle, .failed: textComposer
+      case .connecting, .listening, .muted: voiceComposer
+      }
     }
     .frame(maxWidth: ChapchooMetrics.readingMeasure)
     .padding(.horizontal, ChapchooTheme.contentPadding)
@@ -307,6 +321,15 @@ struct AgentChatView: View {
     return snapshot.capture.status == .ready && snapshot.capture.hasNativeSessionID
       && !snapshot.capture.conversationID.isEmpty
       && snapshot.record.computer.connector == .connected
+  }
+
+  private func startVoice() {
+    guard canStartVoice, let snapshot = model.current else { return }
+    composerFocused = false
+    voice.start(
+      on: active, agentID: model.agent.id,
+      conversationID: snapshot.capture.conversationID,
+      refresh: { await model.refreshMessages() })
   }
 
   private var voiceComposer: some View {
@@ -360,7 +383,7 @@ struct AgentChatView: View {
 
   private var textComposer: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if let error = model.operationError ?? fileError ?? voice.issue {
+      if let error = model.operationError ?? fileError {
         Text(error).font(.footnote).foregroundStyle(.secondary)
       }
       if let percent = model.uploadProgress {
@@ -406,18 +429,12 @@ struct AgentChatView: View {
           Spacer()
           Text("Codex").font(.caption).foregroundStyle(ChapchooTheme.muted)
           if canStartVoice {
-            Button {
-              guard let snapshot = model.current else { return }
-              composerFocused = false
-              voice.start(
-                on: active, agentID: model.agent.id,
-                conversationID: snapshot.capture.conversationID,
-                refresh: { await model.refreshMessages() })
-            } label: {
+            Button(action: startVoice) {
               Image(systemName: "waveform").frame(width: 20)
             }
             .buttonStyle(ChapchooActionStyle(palette: palette))
             .accessibilityLabel("Start voice conversation")
+            .accessibilityIdentifier("voice-start")
           } else {
             Button {
               model.send()

@@ -4,28 +4,32 @@ import GRPCCore
 import OSLog
 import Observation
 
-enum VoiceCallFailure: Error {
-  case busy, microphone, unsupported, connection
+enum VoiceCallFailure: Error, Equatable {
+  case busy, microphone, microphoneMissing, microphoneUnavailable, authentication
+  case unsupported, connection, interrupted
 
-  var label: String {
-    switch self {
-    case .busy: String(localized: "Voice conversation is active on another device.")
-    case .microphone: String(localized: "Allow microphone access in Settings to start voice.")
-    case .unsupported: String(localized: "This connection doesn’t support voice conversations.")
-    case .connection: String(localized: "Could not connect voice. Try again.")
-    }
+  static func classify(_ error: any Error, connected: Bool) -> Self {
+    if case ClientFailure.sessionExpired = error { return .authentication }
+    if case ClientFailure.invalidCredentials = error { return .authentication }
+    if let rpc = error as? RPCError, rpc.code == .unauthenticated { return .authentication }
+    let failure = error as? VoiceCallFailure ?? .connection
+    return connected && failure == .connection ? .interrupted : failure
   }
 }
 
 @MainActor
 @Observable
 final class ChatVoiceCall {
-  enum Phase {
+  enum Phase: Equatable {
     case idle, connecting, listening, muted
+    case failed(VoiceCallFailure)
   }
 
   private(set) var phase = Phase.idle
-  private(set) var issue: String?
+  var issue: VoiceCallFailure? {
+    if case .failed(let failure) = phase { return failure }
+    return nil
+  }
   private(set) var started: Date?
   private struct Lease {
     let id: String
@@ -71,13 +75,20 @@ final class ChatVoiceCall {
     guard attempt == nil else { return }
     let id = UUID()
     attempt = id
-    issue = nil
     phase = .connecting
     task = Task { await run(id, transport: transport, refresh: refresh) }
   }
 
   func end() {
     finish()
+  }
+
+  func dismissIssue() {
+    if case .failed = phase { phase = .idle }
+  }
+
+  func interrupt() {
+    if let attempt { fail(attempt, with: VoiceCallFailure.interrupted) }
   }
 
   private func finish(remoteAlreadyRetired: Bool = false) {
@@ -167,7 +178,7 @@ final class ChatVoiceCall {
           let current = deadline
           do { try await Task.sleep(until: current, clock: .continuous) } catch { return }
           if deadline == current {
-            fail(id, with: .connection)
+            fail(id, with: VoiceCallFailure.connection)
             return
           }
         }
@@ -192,7 +203,7 @@ final class ChatVoiceCall {
             deadline = requested.advanced(by: .milliseconds(next.remainingMs))
           }
         } catch {
-          if !Task.isCancelled { fail(id, with: .connection) }
+          if !Task.isCancelled { fail(id, with: error) }
         }
       }
 
@@ -220,17 +231,18 @@ final class ChatVoiceCall {
         {
           // Captions resume from the current retained window on a transient miss.
         }
-        if peer.interrupted { throw VoiceCallFailure.connection }
+        if let failure = peer.failure { throw failure }
         try await Task.sleep(for: .seconds(1))
       }
     } catch {
-      if !Task.isCancelled { fail(id, with: error as? VoiceCallFailure ?? .connection) }
+      if !Task.isCancelled { fail(id, with: error) }
     }
   }
 
-  private func fail(_ id: UUID, with failure: VoiceCallFailure) {
+  private func fail(_ id: UUID, with error: any Error) {
     guard attempt == id else { return }
-    issue = failure.label
-    end()
+    let failure = VoiceCallFailure.classify(error, connected: started != nil)
+    finish()
+    phase = .failed(failure)
   }
 }

@@ -7,6 +7,8 @@ import Synchronization
 import XCTest
 
 private final class ActivityAvailability: Sendable {
+  let voiceReady = Mutex(false)
+  let attempts = Mutex(0)
   let unavailable = Mutex(false)
   let replies = Mutex<[String]>([])
   let observers = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
@@ -169,7 +171,10 @@ private struct ConnectedChatFixture: RegistrableRPCService {
     }
     Self.unary(&router, Agents.Get.descriptor, Chapchoo_Computers_AgentRequest.self) { input in
       switch input.agentID {
-      case "fixture-agent": return Self.agentRecord
+      case "fixture-agent":
+        var agent = Self.agentRecord
+        if availability.voiceReady.withLock({ $0 }) { agent.computer.connector = .connected }
+        return agent
       case "fixture-corgi": return Self.otherAgentRecord
       default: throw RPCError(code: .notFound, message: "Unknown Agent")
       }
@@ -182,7 +187,18 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       value.conversation.conversationID = "fixture-conversation"
       value.conversation.snapshotID = "fixture-snapshot"
       value.conversation.status = .ready
+      if availability.voiceReady.withLock({ $0 }) {
+        value.conversation.nativeSessionID = "fixture-native"
+      }
       return value
+    }
+    Self.unary(
+      &router, Chat.CallLease.descriptor, Chapchoo_Conversations_OwnerCallLeaseRequest.self
+    ) { _ in
+      availability.attempts.withLock { $0 += 1 }
+      var result = Chapchoo_Conversations_OwnerCallLeaseResult()
+      result.outcome = .busy(.init())
+      return result
     }
     Self.unary(&router, Chat.Records.descriptor, Chapchoo_Conversations_OwnerRecordsRequest.self) {
       request in
@@ -569,11 +585,33 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertEqual(app.buttons["Send"].frame, sendFrame)
 
     app.terminate()
+    availability.voiceReady.withLock { $0 = true }
     app.launch()
     XCTAssertTrue(body.waitForExistence(timeout: 20))
     XCTAssertFalse(app.staticTexts["conversation-loading"].exists)
 
     capture("Restored Chapchoo conversation", in: app)
+    let voice = app.buttons["voice-start"]
+    XCTAssertTrue(voice.waitForExistence(timeout: 10))
+    let voiceFrame = voice.frame
+    voice.tap()
+    let close = app.buttons["voice-feedback-close"]
+    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    XCTAssertEqual(voice.frame, voiceFrame)
+    XCTAssertLessThan(close.frame.maxY, voice.frame.minY)
+    capture("Voice feedback", in: app)
+    let retry = app.buttons["voice-retry"]
+    if app.frame.width <= 600 { XCTAssertFalse(retry.exists) }
+    if retry.exists {
+      retry.tap()
+    } else {
+      voice.tap()
+    }
+    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    XCTAssertEqual(availability.attempts.withLock { $0 }, 2)
+    close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(voice.frame, voiceFrame)
     exerciseTranscript(app, availability: availability)
     return true
   }
