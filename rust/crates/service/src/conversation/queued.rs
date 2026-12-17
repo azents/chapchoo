@@ -9,6 +9,22 @@ use chapchoo_persistence::{
 };
 
 impl ConversationService {
+    /// Fail the exact claimed input without resolving its delivery evidence.
+    pub async fn fail_queued_attachment_pickup(
+        &self,
+        authority: &ConversationInputAuthority,
+    ) -> Result<(), ServiceError> {
+        self.store
+            .release_conversation_input_claim(
+                &authority.conversation_id,
+                &authority.input_id,
+                &authority.claim_id,
+                true,
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn queued_begin_attachment_forwarding(
         &self,
         authority: &ConversationInputAuthority,

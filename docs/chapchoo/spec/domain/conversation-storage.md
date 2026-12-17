@@ -229,8 +229,14 @@ as provenance without an owning input foreign key. The nonce identifies the
 original accepted request; it is neither a permanent
 deduplication key nor authority to recover or replay an absent input. Another
 explicit admission with a consumed nonce can produce a new input and message.
-Successful pickup creates the ordinary user receipt. Failed-item deletion and
-native-source replacement leave existing Chat receipts unchanged.
+Successful pickup creates the ordinary user receipt. If Control cannot verify
+an attachment pickup within its observation budget, it fails that exact queued
+input and releases its claim. It retains the accepted text, complete attachment
+set, and possible delivery evidence. A later exact authoritative receipt may
+resolve that evidence; expiry alone does not authorize a resend, a text-only
+substitution, or deletion as confirmed undelivered. Later independent input can
+proceed. Failed-item deletion and native-source replacement leave existing Chat
+receipts unchanged.
 
 Voice captions are a separate speech origin in the same receipt order.
 The server accepts them only from an authenticated Connector response to the

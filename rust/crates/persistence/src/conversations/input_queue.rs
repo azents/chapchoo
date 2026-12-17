@@ -65,9 +65,7 @@ macro_rules! require_consumer {
 }
 pub(super) use require_consumer;
 impl Store {
-    /// A sealed attachment can be terminal for queue ownership without being
-    /// a confirmed owner-visible failure. This does not change dispatch,
-    /// deletion, or Retry eligibility.
+    /// Queue failure does not prove non-delivery or grant Retry authority.
     pub async fn conversation_input_failed_for_owner(
         &self,
         conversation: &str,
@@ -86,8 +84,8 @@ impl Store {
                     WHERE i.conversation_id=? AND i.id=? AND i.queue_state='ERROR'
                     AND NOT EXISTS(
                         SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=i.id
-                        AND ((i.mac_execution_id IS NOT NULL AND d.delivery_state IN ('POSSIBLE','INSERTED','STEERED'))
-                            OR (d.attachment_pickup_key IS NOT NULL AND d.delivery_state='POSSIBLE'))
+                        AND i.mac_execution_id IS NOT NULL AND d.attachment_pickup_key IS NULL
+                        AND d.delivery_state IN ('POSSIBLE','INSERTED','STEERED')
                     )
                 ) AS failed",
             ))
