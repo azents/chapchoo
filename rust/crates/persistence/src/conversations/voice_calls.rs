@@ -1,6 +1,7 @@
 //! Local device grants, separate from native signaling, work and Chat publication.
 use super::*;
 use crate::{DirectoryPolicy, OwnerAdmission, ResolvedRoute};
+use diesel::sql_types::Bool;
 
 #[derive(Debug)]
 pub struct VoiceCallScope<'a> {
@@ -121,6 +122,136 @@ pub struct VoiceExecutionGrant {
     pub execution_id: String,
     pub authentication_id: String,
     pub remaining_ms: i64,
+    pub startup: Option<VoiceStartup>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub enum VoiceContextRequest<'a> {
+    #[default]
+    Validate,
+    ValidateApplied(&'a str),
+    Prepare,
+}
+impl fmt::Debug for VoiceContextRequest<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("VoiceContextRequest([REDACTED])")
+    }
+}
+
+pub struct VoiceStartup {
+    pub applied_operation_id: String,
+    pub display_name: String,
+    pub instructions: chapchoo_domain::ProjectInstructions,
+    pub history: Vec<VoiceHistoryReceipt>,
+}
+
+pub struct VoiceHistoryReceipt {
+    pub assistant: bool,
+    pub caption: bool,
+    pub abbreviated: bool,
+    pub body: String,
+}
+
+impl fmt::Debug for VoiceStartup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("VoiceStartup([REDACTED])")
+    }
+}
+
+impl fmt::Debug for VoiceHistoryReceipt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("VoiceHistoryReceipt([REDACTED])")
+    }
+}
+
+#[derive(diesel::QueryableByName)]
+struct VoiceContextRow {
+    #[diesel(sql_type=IdentitySql)]
+    operation_id: EntityId,
+    #[diesel(sql_type=Text)]
+    name: String,
+    #[diesel(sql_type=Text)]
+    sources_json: String,
+    #[diesel(sql_type=Nullable<Text>)]
+    role: Option<String>,
+    #[diesel(sql_type=Nullable<Text>)]
+    body: Option<String>,
+    #[diesel(sql_type=Nullable<Bool>)]
+    caption: Option<bool>,
+    #[diesel(sql_type=Nullable<Bool>)]
+    abbreviated: Option<bool>,
+}
+
+// The selected evidence, profile, and mutable caption bodies share one SQL
+// snapshot on both databases. The left join distinguishes an empty Chat from
+// missing or stale applied instructions.
+macro_rules! read_voice_context {
+    ($connection:expr, $dialect:expr, $cv:expr, $agent:expr, $call:expr, $intent:expr) => {{
+        match $intent {
+            VoiceContextRequest::Validate => None,
+            intent => {
+                let prepare = matches!(intent, VoiceContextRequest::Prepare);
+                let rows = diesel::sql_query($dialect.query(
+                    "WITH recent AS (
+                         SELECT role, SUBSTR(body,1,4096) AS first_text,
+                             SUBSTR(body,LENGTH(body)-2047,2048) AS last_text,
+                             LENGTH(body)>4096 AS abbreviated,
+                             caption_body IS NOT NULL AS caption, receipt_order
+                         FROM conversation_chat_history
+                         WHERE conversation_id=? ORDER BY receipt_order DESC LIMIT ?
+                     )
+                     SELECT e.operation_id, a.name, e.sources_json, recent.role,
+                         CASE WHEN recent.abbreviated THEN
+                             SUBSTR(recent.first_text,1,2048) || ' […] ' || recent.last_text
+                         ELSE recent.first_text END AS body,
+                         recent.caption, recent.abbreviated
+                     FROM conversations c JOIN agents a ON a.id=c.agent_id
+                     JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id
+                     JOIN project_instruction_evidence e ON e.operation_id=c.current_preparation_operation_id
+                        AND e.agent_id=a.id AND e.conversation_id=c.id
+                     LEFT JOIN recent ON TRUE
+                     WHERE c.id=? AND a.id=? AND e.execution_id=? AND e.applied_at IS NOT NULL
+                       AND e.applied_snapshot=? AND e.applied_native_session=?
+                     ORDER BY recent.receipt_order DESC",
+                ))
+                .bind::<IdentitySql,_>($cv)
+                .bind::<BigInt,_>(if prepare { 126 } else { 0 })
+                .bind::<IdentitySql,_>($cv)
+                .bind::<IdentitySql,_>($agent)
+                .bind::<IdentitySql,_>($call.execution_id)
+                .bind::<Text,_>(&$call.source_snapshot)
+                .bind::<Text,_>(&$call.native_session_id)
+                .load::<VoiceContextRow>($connection).await?;
+                let first = rows.as_slice().first().ok_or(StoreError::InvalidTransition)?;
+                let operation = first.operation_id.to_dto(EntityKind::ConversationOperation);
+                if let VoiceContextRequest::ValidateApplied(expected) = intent {
+                    if operation != expected {
+                        return Err(StoreError::InvalidTransition);
+                    }
+                    None
+                } else {
+                    let instructions: chapchoo_domain::ProjectInstructions =
+                        serde_json::from_str(&first.sources_json).map_err(|_| StoreError::Integrity)?;
+                    instructions.validate().map_err(|_| StoreError::Integrity)?;
+                    let display_name = first.name.clone();
+                    let history = rows.into_iter().filter_map(|row| row.body.map(|body| {
+                        let assistant = match row.role.as_deref() {
+                            Some("AGENT") => true,
+                            Some("USER") => false,
+                            _ => return Err(StoreError::Integrity),
+                        };
+                        Ok(VoiceHistoryReceipt {
+                            assistant,
+                            caption: row.caption.ok_or(StoreError::Integrity)?,
+                            abbreviated: row.abbreviated.ok_or(StoreError::Integrity)?,
+                            body,
+                        })
+                    })).collect::<Result<_, StoreError>>()?;
+                    Some(VoiceStartup { applied_operation_id: operation, display_name, instructions, history })
+                }
+            }
+        }
+    }};
 }
 impl fmt::Debug for VoiceExecutionGrant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -137,6 +268,24 @@ impl Store {
         conversation_id: &str,
         call_id: &str,
     ) -> Result<VoiceExecutionGrant, StoreError> {
+        self.voice_execution_context(
+            source,
+            agent_id,
+            conversation_id,
+            call_id,
+            VoiceContextRequest::Validate,
+        )
+        .await
+    }
+
+    pub async fn voice_execution_context(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        agent_id: &str,
+        conversation_id: &str,
+        call_id: &str,
+        context: VoiceContextRequest<'_>,
+    ) -> Result<VoiceExecutionGrant, StoreError> {
         let (_, grant) = self
             .connector_voice_call(
                 source,
@@ -145,6 +294,7 @@ impl Store {
                 Some(call_id),
                 None,
                 false,
+                context,
             )
             .await?;
         Ok(grant)
@@ -159,7 +309,15 @@ impl Store {
         launch: &str,
     ) -> Result<String, StoreError> {
         let (id, _) = self
-            .connector_voice_call(source, agent_id, conversation_id, None, Some(launch), false)
+            .connector_voice_call(
+                source,
+                agent_id,
+                conversation_id,
+                None,
+                Some(launch),
+                false,
+                VoiceContextRequest::Validate,
+            )
             .await?;
         Ok(id.to_dto(EntityKind::VoiceCall))
     }
@@ -179,11 +337,16 @@ impl Store {
             Some(call_id),
             Some(launch),
             true,
+            VoiceContextRequest::Validate,
         )
         .await?;
         Ok(())
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Voice scope and context intent are separate"
+    )]
     async fn connector_voice_call(
         &self,
         source: &crate::ConnectorSource<'_>,
@@ -192,6 +355,7 @@ impl Store {
         call_id: Option<&str>,
         launch: Option<&str>,
         retire: bool,
+        context: VoiceContextRequest<'_>,
     ) -> Result<(EntityId, VoiceExecutionGrant), StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let cv = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
@@ -241,6 +405,7 @@ impl Store {
             if launch.is_some_and(|launch| launch != valid.launch_operation_id) {
                 return Err(StoreError::NotFound);
             }
+            let startup = read_voice_context!(connection, dialect, cv, agent, valid, context);
             if retire {
                 if call != Some(valid.id) {
                     return Err(StoreError::Integrity);
@@ -265,7 +430,9 @@ impl Store {
                         .to_dto(EntityKind::ConversationOperation),
                     execution_id: valid.execution_id.to_dto(EntityKind::Execution),
                     authentication_id: valid.authentication_id.to_dto(EntityKind::Authentication),
-                    remaining_ms: valid.expires_at - now,
+                    remaining_ms: valid.expires_at
+                        - crate::directory::database_now!(connection, dialect),
+                    startup,
                 },
             ))
         })

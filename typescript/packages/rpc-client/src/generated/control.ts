@@ -223,6 +223,7 @@ export interface ProviderHello {
 
 export interface ConnectorHello {
   sessionId: string;
+  voiceContextVersion: number;
 }
 
 export interface Connected {
@@ -478,6 +479,7 @@ export interface VoiceOffer {
   tabId: string;
   callId: string;
   sdp: string;
+  voiceContextVersion: number;
 }
 
 export interface ConnectorCommand {
@@ -2191,13 +2193,16 @@ export const ProviderHello: MessageFns<ProviderHello> = {
 };
 
 function createBaseConnectorHello(): ConnectorHello {
-  return { sessionId: "" };
+  return { sessionId: "", voiceContextVersion: 0 };
 }
 
 export const ConnectorHello: MessageFns<ConnectorHello> = {
   encode(message: ConnectorHello, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.sessionId !== "") {
       writer.uint32(10).string(message.sessionId);
+    }
+    if (message.voiceContextVersion !== 0) {
+      writer.uint32(16).uint32(message.voiceContextVersion);
     }
     return writer;
   },
@@ -2223,6 +2228,14 @@ export const ConnectorHello: MessageFns<ConnectorHello> = {
             message.sessionId = reader.string();
             continue;
           }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.voiceContextVersion = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2241,6 +2254,7 @@ export const ConnectorHello: MessageFns<ConnectorHello> = {
   fromPartial<I extends Exact<DeepPartial<ConnectorHello>, I>>(object: I): ConnectorHello {
     const message = createBaseConnectorHello();
     message.sessionId = object.sessionId ?? "";
+    message.voiceContextVersion = object.voiceContextVersion ?? 0;
     return message;
   },
 };
@@ -5153,7 +5167,7 @@ export const ReadSharedOriginalResult: MessageFns<ReadSharedOriginalResult> = {
 };
 
 function createBaseVoiceOffer(): VoiceOffer {
-  return { agentId: "", conversationId: "", tabId: "", callId: "", sdp: "" };
+  return { agentId: "", conversationId: "", tabId: "", callId: "", sdp: "", voiceContextVersion: 0 };
 }
 
 export const VoiceOffer: MessageFns<VoiceOffer> = {
@@ -5172,6 +5186,9 @@ export const VoiceOffer: MessageFns<VoiceOffer> = {
     }
     if (message.sdp !== "") {
       writer.uint32(42).string(message.sdp);
+    }
+    if (message.voiceContextVersion !== 0) {
+      writer.uint32(48).uint32(message.voiceContextVersion);
     }
     return writer;
   },
@@ -5229,6 +5246,14 @@ export const VoiceOffer: MessageFns<VoiceOffer> = {
             message.sdp = reader.string();
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.voiceContextVersion = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5251,6 +5276,7 @@ export const VoiceOffer: MessageFns<VoiceOffer> = {
     message.tabId = object.tabId ?? "";
     message.callId = object.callId ?? "";
     message.sdp = object.sdp ?? "";
+    message.voiceContextVersion = object.voiceContextVersion ?? 0;
     return message;
   },
 };

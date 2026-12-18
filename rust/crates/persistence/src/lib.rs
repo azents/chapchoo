@@ -120,7 +120,8 @@ pub use conversations::{
     ConversationModelStartAdmission, ConversationModelStartOutcome, ConversationModelTarget,
 };
 pub use conversations::{
-    RetainedCaption, VoiceCallAction, VoiceCallOutcome, VoiceCallScope, VoiceExecutionGrant,
+    RetainedCaption, VoiceCallAction, VoiceCallOutcome, VoiceCallScope, VoiceContextRequest,
+    VoiceExecutionGrant, VoiceHistoryReceipt, VoiceStartup,
 };
 pub use creation_results::AgentCreationResult;
 pub use delivery::{DeliveryComputer, DeliveryExecution, DeliverySnapshot};

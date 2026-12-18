@@ -151,7 +151,10 @@ message ProviderHello {
   optional string docker_daemon_id = 4;
   ProviderKind kind = 5;
 }
-message ConnectorHello { string session_id = 1; }
+message ConnectorHello {
+  string session_id = 1;
+  uint32 voice_context_version = 2;
+}
 message Connected {
   string instance_id = 1;
   string connection_id = 2;
@@ -372,6 +375,7 @@ message VoiceOffer {
   string tab_id = 3;
   string call_id = 4;
   string sdp = 5;
+  uint32 voice_context_version = 6;
 }
 message ConnectorCommand {
   CallIdentity identity = 1;

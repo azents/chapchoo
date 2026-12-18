@@ -392,7 +392,7 @@ final class ChatModel {
     retain()
   }
 
-  func send() {
+  func send(waitForCallEnd: @escaping @MainActor () async -> Bool = { true }) {
     guard let current, canSubmitDraft else { return }
     let captureID = current.capture.conversationID
     let conversationID = uploads.first?.conversationID ?? (captureID.isEmpty ? nil : captureID)
@@ -407,6 +407,17 @@ final class ChatModel {
     retain()
     perform {
       do {
+        guard await waitForCallEnd() else {
+          if let index = self.state.outgoing.firstIndex(where: { $0.id == submission.requestID }),
+            case .submitting = self.state.outgoing[index].phase
+          {
+            self.state.outgoing[index].phase = .rejected(files)
+            self.state.unconfirmed = nil
+          }
+          self.retain()
+          return
+        }
+        try Task.checkCancellation()
         let receipt = try await self.active.send(submission, snapshot: current)
         try Task.checkCancellation()
         self.state.accepted(receipt)

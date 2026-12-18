@@ -110,6 +110,7 @@ pub(super) async fn entry(
     Ok((
         Arc::new(Connection {
             target,
+            voice_context_version: 0,
             prepared,
             credential,
             calls,

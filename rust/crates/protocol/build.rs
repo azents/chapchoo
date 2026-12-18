@@ -46,6 +46,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "chapchoo.conversations.StopState",
         "chapchoo.conversations.InputOwnership",
         "chapchoo.conversations.MessageRole",
+        "chapchoo.conversations.VoiceHistoryItem.Role",
         "chapchoo.conversations.InstructionSourceKind",
         "chapchoo.server_tools.Rejection",
         "chapchoo.server_tools.ExternalCatalogFailure",

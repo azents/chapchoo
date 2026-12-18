@@ -471,6 +471,7 @@ async fn connected(
             payload: Some(wire::connector_frame::Payload::Hello(
                 wire::ConnectorHello {
                     session_id: session.into(),
+                    voice_context_version: 1,
                 },
             )),
         })

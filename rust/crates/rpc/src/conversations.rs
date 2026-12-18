@@ -369,6 +369,21 @@ impl Conversations for ConversationServices {
             Action::RenewCallId(id) => Lease::Renew(id),
             Action::EndCallId(id) => Lease::End(id),
         };
+        if let Lease::End(id) = action
+            && let Some(signaling) = &self.voice
+        {
+            signaling
+                .retain_before_end(
+                    &actor,
+                    wire::CallCaptionRead {
+                        agent_id: req.agent_id.clone(),
+                        conversation_id: req.conversation_id.clone(),
+                        tab_id: req.tab_id.clone(),
+                        call_id: id.to_owned(),
+                    },
+                )
+                .await;
+        }
         let outcome = self
             .conversation
             .call_lease(

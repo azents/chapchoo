@@ -74,6 +74,7 @@ enum ConnectorScope {
 }
 struct Connection {
     target: Target,
+    voice_context_version: u32,
     prepared: Arc<PreparedComponentConnection>,
     credential: SecretDigest,
     calls: Arc<ConnectionCalls>,
@@ -789,6 +790,13 @@ impl ComponentConnectionServices {
                 result: None,
             });
         };
+        if let Some(wire::connector_command::Operation::VoiceOffer(offer)) = &command.operation
+            && (offer.voice_context_version != 1 || entry.voice_context_version != 1)
+        {
+            return Err(Status::unavailable(
+                "Call host does not support voice continuity",
+            ));
+        }
         if let Target::Connector {
             scope: ConnectorScope::Local(_),
             execution,
@@ -944,6 +952,7 @@ impl wire::provider_connection_server::ProviderConnection for ProviderConnection
         .map_err(call_status)?;
         let entry = Arc::new(Connection {
             target: Target::Provider(hello.provider_id),
+            voice_context_version: 0,
             policy: Some(ProviderPolicy {
                 native_scope,
                 connector_endpoint: hello.connector_endpoint,
@@ -1048,6 +1057,7 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
                 execution: identity.execution_id,
                 computer: identity.computer_id,
             },
+            voice_context_version: hello.voice_context_version,
             mount_sample_recorded: AtomicBool::new(false),
             policy: None,
             convergence: Arc::new(Semaphore::new(1)),

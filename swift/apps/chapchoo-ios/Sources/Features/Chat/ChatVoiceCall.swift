@@ -33,6 +33,7 @@ final class ChatVoiceCall {
   private(set) var started: Date?
   private struct Lease {
     let id: String
+    let conversationID: String?
     let transport: VoiceCallTransport
   }
 
@@ -42,6 +43,8 @@ final class ChatVoiceCall {
   @ObservationIgnored private var renewal: Task<Void, Never>?
   @ObservationIgnored private var expiry: Task<Void, Never>?
   @ObservationIgnored private var task: Task<Void, Never>?
+  @ObservationIgnored private var pendingEnd: Task<Bool, Never>?
+  @ObservationIgnored private var pendingEndLease: Lease?
   @ObservationIgnored private var media: (any VoiceMedia)?
   private let tabID = UUID().uuidString
 
@@ -68,15 +71,20 @@ final class ChatVoiceCall {
     refresh: @escaping @MainActor () async -> Void
   ) {
     let scope = VoiceCallScope(agentID: agentID, conversationID: conversationID, tabID: tabID)
-    start(using: scope.transport(on: active), refresh: refresh)
+    start(using: scope.transport(on: active), conversationID: conversationID, refresh: refresh)
   }
 
-  func start(using transport: VoiceCallTransport, refresh: @escaping @MainActor () async -> Void) {
+  func start(
+    using transport: VoiceCallTransport, conversationID: String? = nil,
+    refresh: @escaping @MainActor () async -> Void
+  ) {
     guard attempt == nil else { return }
     let id = UUID()
     attempt = id
     phase = .connecting
-    task = Task { await run(id, transport: transport, refresh: refresh) }
+    task = Task {
+      await run(id, transport: transport, conversationID: conversationID, refresh: refresh)
+    }
   }
 
   func end() {
@@ -109,19 +117,43 @@ final class ChatVoiceCall {
   }
 
   private func retire(_ lease: Lease) {
-    Task {
+    pendingEndLease = lease
+    pendingEnd = Task {
       do {
         try await Self.release(lease)
+        return true
       } catch  where Self.isTransient(error) {
         do {
           try await Self.release(lease)
+          return true
         } catch {
           Self.reportRetirementFailure(error)
         }
       } catch {
         Self.reportRetirementFailure(error)
       }
+      return false
     }
+  }
+
+  func waitForEnd(conversationID: String?) async -> Bool {
+    guard let pendingEnd, let lease = pendingEndLease, lease.conversationID == conversationID else {
+      return true
+    }
+    var ended = await pendingEnd.value
+    if !ended {
+      do {
+        try await Self.release(lease)
+        ended = true
+      } catch {
+        Self.reportRetirementFailure(error)
+      }
+    }
+    if ended && pendingEndLease?.id == lease.id {
+      self.pendingEnd = nil
+      pendingEndLease = nil
+    }
+    return ended
   }
 
   private static func release(_ lease: Lease) async throws {
@@ -150,7 +182,7 @@ final class ChatVoiceCall {
   }
 
   private func run(
-    _ id: UUID, transport: VoiceCallTransport,
+    _ id: UUID, transport: VoiceCallTransport, conversationID: String?,
     refresh: @escaping @MainActor () async -> Void
   ) async {
     defer { if attempt == id { finish() } }
@@ -165,7 +197,7 @@ final class ChatVoiceCall {
         if case .busy = result.outcome { throw VoiceCallFailure.busy }
         throw VoiceCallFailure.connection
       }
-      let lease = Lease(id: grant.callID, transport: transport)
+      let lease = Lease(id: grant.callID, conversationID: conversationID, transport: transport)
       guard !Task.isCancelled, attempt == id else {
         retire(lease)
         return

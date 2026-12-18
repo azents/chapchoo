@@ -506,6 +506,14 @@ export function DesktopChat({
     updateSend(agent.id, () => ({ request, state: "sending" }));
     const uploadIds: string[] = [];
     try {
+      if ((await call?.waitForEnd?.()) === false) {
+        updateAttempt({
+          request,
+          failure: new Error("Voice call could not be closed"),
+          state: "rejected",
+        });
+        return;
+      }
       if (selected.length) {
         setUploadProgress({ completed: 0, total: selected.length });
         try {

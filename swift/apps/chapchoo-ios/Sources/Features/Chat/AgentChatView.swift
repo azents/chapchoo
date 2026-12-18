@@ -437,7 +437,8 @@ struct AgentChatView: View {
             .accessibilityIdentifier("voice-start")
           } else {
             Button {
-              model.send()
+              let conversationID = model.current?.capture.conversationID
+              model.send(waitForCallEnd: { await voice.waitForEnd(conversationID: conversationID) })
               if model.unconfirmed != nil { scroll.follow() }
             } label: {
               Image(systemName: "arrow.up").frame(width: 20)

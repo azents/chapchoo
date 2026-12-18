@@ -25,13 +25,24 @@ struct Call {
     stop_ack: bool,
     requested_close: bool,
     answer: Option<oneshot::Sender<Zeroizing<String>>>,
+    retired: Option<tokio::sync::watch::Sender<bool>>,
+    recording_error: bool,
 }
 impl Gate {
     /// Called while holding the same lock used by ingress. Only a known
     /// pre-publication rejection leaves the native epoch reusable.
-    pub(super) fn begin<T>(
+    #[cfg(test)]
+    fn begin<T>(
         &mut self,
         id: &str,
+        enqueue: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<(T, Answer), Error> {
+        self.begin_with_retirement(id, None, enqueue)
+    }
+    pub(super) fn begin_with_retirement<T>(
+        &mut self,
+        id: &str,
+        retired: Option<tokio::sync::watch::Sender<bool>>,
         enqueue: impl FnOnce() -> Result<T, Error>,
     ) -> Result<(T, Answer), Error> {
         if self.active.is_some()
@@ -44,6 +55,9 @@ impl Gate {
         }
         let (send, rx) = oneshot::channel();
         let pending = enqueue()?;
+        if let Some(retirement) = &retired {
+            retirement.send_replace(false);
+        }
         self.used.insert(id.to_owned());
         self.active = Some(Call {
             id: id.to_owned(),
@@ -55,6 +69,8 @@ impl Gate {
             stop_ack: false,
             requested_close: false,
             answer: Some(send),
+            retired,
+            recording_error: false,
         });
         Ok((pending, rx))
     }
@@ -64,7 +80,7 @@ impl Gate {
             .as_ref()
             .is_some_and(|call| call.id == id && !call.started && !call.closing)
         {
-            self.active = None;
+            self.complete(false);
         }
     }
     pub(super) fn acknowledged(&mut self, id: &str) {
@@ -109,7 +125,7 @@ impl Gate {
         {
             call.stop_ack = true;
             if !call.started && call.preparation_error && call.requested_close {
-                self.active = None;
+                self.complete(false);
             }
         }
     }
@@ -149,7 +165,10 @@ impl Gate {
                 call.terminal_item = true;
                 call.answer.take();
             }
-            "thread/realtime/closed" if call.terminal_item => self.active = None,
+            "thread/realtime/closed" if call.terminal_item => {
+                let recording_error = call.recording_error;
+                self.complete(recording_error);
+            }
             // 0.171.0 emits no session item if preparation fails before
             // `started`. Only the failed start and this wire's accepted stop
             // followed by a requested detach can retire that empty slot.
@@ -161,14 +180,24 @@ impl Gate {
             {
                 call.requested_close = true;
                 if call.stop_ack {
-                    self.active = None;
+                    self.complete(false);
                 }
             }
             "thread/realtime/error" => {
                 call.preparation_error = !call.started;
+                call.recording_error = call.started;
                 call.answer.take();
             }
             _ => {}
+        }
+    }
+
+    fn complete(&mut self, uncertain: bool) {
+        if let Some(call) = self.active.take()
+            && let Some(retired) = call.retired
+            && !uncertain
+        {
+            retired.send_replace(true);
         }
     }
 }
