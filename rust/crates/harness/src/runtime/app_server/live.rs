@@ -55,6 +55,7 @@ struct Root {
     activity_sources: super::progress::ToolSources,
 }
 
+#[derive(Clone)]
 pub(in crate::runtime) struct Connection {
     client: Arc<wire::Client>,
     signaling: std::sync::Weak<SyncMutex<super::voice_signal::Gate>>,
@@ -70,11 +71,13 @@ enum PermissionAuthority {
     Native,
 }
 
+#[derive(Clone)]
 pub(in crate::runtime) struct LiveThread {
     connection: Connection,
     id: NativeConversationId,
     options: NativeModelOptions,
     full_access_at_open: bool,
+    cwd: std::path::PathBuf,
 }
 
 impl Connection {
@@ -218,6 +221,7 @@ impl Connection {
             connection: self,
             id,
             full_access_at_open,
+            cwd: cwd.to_path_buf(),
             options: NativeModelOptions {
                 option_id: "model".into(),
                 current,
@@ -411,12 +415,69 @@ impl Ingress {
 }
 
 impl LiveThread {
+    pub(in crate::runtime) fn checked_voice_offer(
+        &self,
+        target: NativeTextTarget,
+        session: String,
+        offer: zeroize::Zeroizing<String>,
+        context: voice::NativeVoiceContext,
+        mut lifetime: tokio::sync::oneshot::Receiver<()>,
+        retired: tokio::sync::watch::Sender<bool>,
+    ) -> Result<voice::Pending, Error> {
+        #[derive(serde::Deserialize)]
+        struct EffectiveConfig {
+            config: VoiceConfig,
+        }
+        #[derive(serde::Deserialize)]
+        struct VoiceConfig {
+            experimental_realtime_ws_backend_prompt: Option<String>,
+        }
+        let reply = self
+            .connection
+            .client
+            .enqueue("config/read", json!({"includeLayers":false,"cwd":self.cwd}))?;
+        let thread = self.clone();
+        Ok(Box::pin(async move {
+            let pending = async {
+                let result = tokio::select! {
+                    biased;
+                    _ = &mut lifetime => return Err(Error::NotAdmitted),
+                    result = reply.receive() => result.map_err(|_| Error::NotAdmitted)?,
+                };
+                let config = serde_json::from_value::<EffectiveConfig>(result)
+                    .map_err(|_| Error::Protocol)?;
+                if config
+                    .config
+                    .experimental_realtime_ws_backend_prompt
+                    .is_some_and(|prompt| !prompt.trim().is_empty())
+                {
+                    return Err(Error::NotAdmitted);
+                }
+                thread.offer(
+                    &target,
+                    session,
+                    &offer,
+                    &context,
+                    lifetime,
+                    Some(retired.clone()),
+                )
+            }
+            .await;
+            if pending.is_err() {
+                retired.send_replace(true);
+            }
+            pending?.await
+        }))
+    }
+
     pub(in crate::runtime) fn offer(
         &self,
         target: &NativeTextTarget,
         session: String,
         offer: &str,
+        context: &voice::NativeVoiceContext,
         lifetime: tokio::sync::oneshot::Receiver<()>,
+        retired: Option<tokio::sync::watch::Sender<bool>>,
     ) -> Result<super::super::voice::Pending, Error> {
         if self
             .connection
@@ -434,11 +495,13 @@ impl LiveThread {
             .signaling
             .upgrade()
             .ok_or(Error::NotAdmitted)?;
-        let (reply,answer)=gate.lock().map_err(|_|Error::Protocol)?.begin(&session,||{
+        let (reply,answer)=gate.lock().map_err(|_|Error::Protocol)?.begin_with_retirement(&session,retired,||{
             self.connection.client.enqueue("thread/realtime/start",json!({
                 "threadId":self.id(),"realtimeSessionId":session,"version":"v3","outputModality":"audio",
                 "realtimeStartInstructions":"If the voice participant asks to end this call and the chapchoo hang_up tool is available, invoke it with no arguments. Saying that the call ended does not end it.",
-                "includeStartupContext":true,"clientManagedHandoffs":false,"transport":{"type":"webrtc","sdp":offer}
+                "prompt":context.prompt,"initialItems":context.items,
+                "includeStartupContext":false,"flushTranscriptTailOnSessionEnd":true,
+                "clientManagedHandoffs":false,"transport":{"type":"webrtc","sdp":offer}
             }))
         })?;
         let weak = Arc::downgrade(&gate);

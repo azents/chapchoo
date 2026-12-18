@@ -85,6 +85,7 @@ async fn open_connector(
             payload: Some(wire::connector_frame::Payload::Hello(
                 wire::ConnectorHello {
                     session_id: session_id.into(),
+                    voice_context_version: 0,
                 },
             )),
         })

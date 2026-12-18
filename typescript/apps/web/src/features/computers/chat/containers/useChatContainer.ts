@@ -520,6 +520,16 @@ export function useChatContainer(props: ChatInput): ChatProps {
     });
     floating.followLatest();
     try {
+      if ((await call?.waitForEnd?.()) === false) {
+        reject(requestId);
+        setInputError({
+          agentId: target.agentId,
+          conversationId: target.conversationId,
+          requestId,
+          error: "rejected",
+        });
+        return;
+      }
       await sendMutation.mutateAsync({
         ...target,
         ...(uploadIds.length ? { uploadIds } : {}),

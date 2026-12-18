@@ -48,6 +48,7 @@ impl Signaling {
                     tab_id: scope.tab_id.clone(),
                     call_id: scope.call_id.clone(),
                     sdp: req.sdp,
+                    voice_context_version: 1,
                 }),
             )
             .await?;

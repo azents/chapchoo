@@ -101,7 +101,10 @@ pub use chapchoo_persistence::{
 pub use chapchoo_persistence::{ComputerDisplaySettingsView, StartDelayEdit};
 pub use chapchoo_persistence::{LocalOwner, OwnerAdmission};
 pub use chapchoo_persistence::{McpAppliedScope, McpExecutionScope, McpPreparationScope};
-pub use chapchoo_persistence::{RetainedCaption, VoiceCallOutcome, VoiceCallScope};
+pub use chapchoo_persistence::{
+    RetainedCaption, VoiceCallOutcome, VoiceCallScope, VoiceContextRequest, VoiceHistoryReceipt,
+    VoiceStartup,
+};
 pub use chapchoo_persistence::{
     SessionDaysEdit, SessionDaysView, SessionPolicyEdits, SessionPolicyView,
 };

@@ -57,7 +57,7 @@ pub use inputs::{NativeInputObservation, NativeInputOperation, NativeTextTarget}
 mod setup;
 mod steering;
 mod stops;
-mod voice;
+pub(crate) mod voice;
 use observations::Observations;
 pub use observations::{NativeForeground, NativeNormalEnding, NativeObservation, NativeWorkTarget};
 use session::Session;

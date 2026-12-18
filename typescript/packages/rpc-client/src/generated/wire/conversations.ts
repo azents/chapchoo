@@ -1228,6 +1228,8 @@ export interface ConnectorCallLeaseCheck {
   agentId: string;
   conversationId: string;
   callId: string;
+  startupContextVersion: number;
+  expectedAppliedOperationId?: string | undefined;
 }
 
 export interface ConnectorCallLeaseGrant {
@@ -1236,6 +1238,26 @@ export interface ConnectorCallLeaseGrant {
   executionId: string;
   authenticationId: string;
   remainingMs: bigint;
+  startup: VoiceStartupContext | undefined;
+}
+
+export interface VoiceStartupContext {
+  appliedOperationId: string;
+  prompt: string;
+  history: VoiceHistoryItem[];
+}
+
+export interface VoiceHistoryItem {
+  role: VoiceHistoryItem_Role;
+  text: string;
+}
+
+export enum VoiceHistoryItem_Role {
+  ROLE_UNSPECIFIED = 0,
+  DEVELOPER = 1,
+  USER = 2,
+  ASSISTANT = 3,
+  UNRECOGNIZED = -1,
 }
 
 export interface StopReport {
@@ -14475,7 +14497,14 @@ export const StopCheck: MessageFns<StopCheck> = {
 };
 
 function createBaseConnectorCallLeaseCheck(): ConnectorCallLeaseCheck {
-  return { source: undefined, agentId: "", conversationId: "", callId: "" };
+  return {
+    source: undefined,
+    agentId: "",
+    conversationId: "",
+    callId: "",
+    startupContextVersion: 0,
+    expectedAppliedOperationId: undefined,
+  };
 }
 
 export const ConnectorCallLeaseCheck: MessageFns<ConnectorCallLeaseCheck> = {
@@ -14491,6 +14520,12 @@ export const ConnectorCallLeaseCheck: MessageFns<ConnectorCallLeaseCheck> = {
     }
     if (message.callId !== "") {
       writer.uint32(34).string(message.callId);
+    }
+    if (message.startupContextVersion !== 0) {
+      writer.uint32(40).uint32(message.startupContextVersion);
+    }
+    if (message.expectedAppliedOperationId !== undefined) {
+      writer.uint32(50).string(message.expectedAppliedOperationId);
     }
     return writer;
   },
@@ -14540,6 +14575,22 @@ export const ConnectorCallLeaseCheck: MessageFns<ConnectorCallLeaseCheck> = {
             message.callId = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.startupContextVersion = reader.uint32();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.expectedAppliedOperationId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -14563,12 +14614,21 @@ export const ConnectorCallLeaseCheck: MessageFns<ConnectorCallLeaseCheck> = {
     message.agentId = object.agentId ?? "";
     message.conversationId = object.conversationId ?? "";
     message.callId = object.callId ?? "";
+    message.startupContextVersion = object.startupContextVersion ?? 0;
+    message.expectedAppliedOperationId = object.expectedAppliedOperationId ?? undefined;
     return message;
   },
 };
 
 function createBaseConnectorCallLeaseGrant(): ConnectorCallLeaseGrant {
-  return { target: undefined, launchOperationId: "", executionId: "", authenticationId: "", remainingMs: 0n };
+  return {
+    target: undefined,
+    launchOperationId: "",
+    executionId: "",
+    authenticationId: "",
+    remainingMs: 0n,
+    startup: undefined,
+  };
 }
 
 export const ConnectorCallLeaseGrant: MessageFns<ConnectorCallLeaseGrant> = {
@@ -14590,6 +14650,9 @@ export const ConnectorCallLeaseGrant: MessageFns<ConnectorCallLeaseGrant> = {
         throw new globalThis.Error("value provided for field message.remainingMs of type int64 too large");
       }
       writer.uint32(40).int64(message.remainingMs);
+    }
+    if (message.startup !== undefined) {
+      VoiceStartupContext.encode(message.startup, writer.uint32(50).fork()).join();
     }
     return writer;
   },
@@ -14647,6 +14710,14 @@ export const ConnectorCallLeaseGrant: MessageFns<ConnectorCallLeaseGrant> = {
             message.remainingMs = reader.int64() as bigint;
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.startup = VoiceStartupContext.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -14673,6 +14744,155 @@ export const ConnectorCallLeaseGrant: MessageFns<ConnectorCallLeaseGrant> = {
     message.remainingMs = (object.remainingMs !== undefined && object.remainingMs !== null)
       ? BigInt(object.remainingMs)
       : 0n;
+    message.startup = (object.startup !== undefined && object.startup !== null)
+      ? VoiceStartupContext.fromPartial(object.startup)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseVoiceStartupContext(): VoiceStartupContext {
+  return { appliedOperationId: "", prompt: "", history: [] };
+}
+
+export const VoiceStartupContext: MessageFns<VoiceStartupContext> = {
+  encode(message: VoiceStartupContext, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.appliedOperationId !== "") {
+      writer.uint32(10).string(message.appliedOperationId);
+    }
+    if (message.prompt !== "") {
+      writer.uint32(18).string(message.prompt);
+    }
+    for (const v of message.history) {
+      VoiceHistoryItem.encode(v!, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoiceStartupContext {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseVoiceStartupContext();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.appliedOperationId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.prompt = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.history.push(VoiceHistoryItem.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<VoiceStartupContext>, I>>(base?: I): VoiceStartupContext {
+    return VoiceStartupContext.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoiceStartupContext>, I>>(object: I): VoiceStartupContext {
+    const message = createBaseVoiceStartupContext();
+    message.appliedOperationId = object.appliedOperationId ?? "";
+    message.prompt = object.prompt ?? "";
+    message.history = object.history?.map((e) => VoiceHistoryItem.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseVoiceHistoryItem(): VoiceHistoryItem {
+  return { role: 0, text: "" };
+}
+
+export const VoiceHistoryItem: MessageFns<VoiceHistoryItem> = {
+  encode(message: VoiceHistoryItem, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.role !== 0) {
+      writer.uint32(8).int32(message.role);
+    }
+    if (message.text !== "") {
+      writer.uint32(18).string(message.text);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): VoiceHistoryItem {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseVoiceHistoryItem();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.role = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.text = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<VoiceHistoryItem>, I>>(base?: I): VoiceHistoryItem {
+    return VoiceHistoryItem.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<VoiceHistoryItem>, I>>(object: I): VoiceHistoryItem {
+    const message = createBaseVoiceHistoryItem();
+    message.role = object.role ?? 0;
+    message.text = object.text ?? "";
     return message;
   },
 };

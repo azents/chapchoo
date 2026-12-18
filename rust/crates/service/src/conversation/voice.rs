@@ -46,10 +46,11 @@ impl ConversationService {
         agent: &str,
         conversation: &str,
         call: &str,
+        context: chapchoo_persistence::VoiceContextRequest<'_>,
     ) -> Result<chapchoo_persistence::VoiceExecutionGrant, ServiceError> {
         Ok(self
             .store
-            .voice_execution_grant(source, agent, conversation, call)
+            .voice_execution_context(source, agent, conversation, call, context)
             .await?)
     }
     pub async fn call_lease(

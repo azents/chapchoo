@@ -3,7 +3,7 @@ use chapchoo_domain::LaunchCapture;
 use chapchoo_persistence::{
     ConversationInputPreparation, ConversationMessageRole, ConversationMessageWindow,
     CurrentMessagePageRequest, RetainedCaption, VoiceCallAction as Action,
-    VoiceCallOutcome as Outcome, VoiceCallScope,
+    VoiceCallOutcome as Outcome, VoiceCallScope, VoiceContextRequest,
 };
 
 async fn exercise(
@@ -119,6 +119,54 @@ async fn exercise(
     assert_eq!(grant.native_session.as_str(), "voice-thread");
     assert_eq!(grant.operation_id, input.id);
     assert_eq!(grant.execution_id, f.execution);
+    assert!(grant.startup.is_none());
+    assert!(
+        store
+            .voice_execution_context(
+                &source,
+                &f.agent.id,
+                id,
+                &call,
+                VoiceContextRequest::Prepare
+            )
+            .await
+            .is_err()
+    );
+    fixture_sql(
+        r#"INSERT INTO project_instruction_evidence
+        (operation_id,agent_id,conversation_id,execution_id,sources_json,rendered_document,owner_content,tool_catalog,applied_snapshot,applied_native_session,applied_at,created_at)
+        SELECT k.launch_operation_id,v.agent_id,v.id,k.execution_id,
+          '{"sources":[{"kind":"owner","text":"Use a formal tone."}]}',
+          '', 'Use a formal tone.', '',k.source_snapshot,k.native_session_id,1,1
+        FROM conversation_voice_calls k JOIN conversations v ON v.id=k.conversation_id
+        WHERE k.retired_at IS NULL"#,
+    )?;
+    let prepared = store
+        .voice_execution_context(
+            &source,
+            &f.agent.id,
+            id,
+            &call,
+            VoiceContextRequest::Prepare,
+        )
+        .await?
+        .startup
+        .ok_or("Missing verified startup context")?;
+    assert_eq!(prepared.applied_operation_id, input.id);
+    assert_eq!(prepared.instructions.sources[0].text, "Use a formal tone.");
+    assert!(
+        store
+            .voice_execution_context(
+                &source,
+                &f.agent.id,
+                id,
+                &call,
+                VoiceContextRequest::ValidateApplied(&input.id),
+            )
+            .await?
+            .startup
+            .is_none()
+    );
     let bound = store
         .bind_voice_hangup(&source, &f.agent.id, id, &input.id)
         .await?;

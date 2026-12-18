@@ -51,13 +51,41 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         setup?;
         let thread = opened?;
         let target = observed.current()?.target.ok_or("Missing root")?;
+        let context = crate::NativeVoiceContext {
+            prompt: "You are the fixture Agent".to_owned(),
+            items: vec![crate::NativeVoiceItem {
+                role: crate::NativeVoiceRole::Assistant,
+                text: "The second option is Friday.".to_owned(),
+            }],
+        };
         let (held, lifetime) = tokio::sync::oneshot::channel();
-        let answer = thread.offer(&target, "physical-first".into(), "fixture offer", lifetime)?;
+        let (retired, mut closed) = tokio::sync::watch::channel(true);
+        let (shadowed_holder, shadowed_lifetime) = tokio::sync::oneshot::channel();
+        let shadowed = thread.checked_voice_offer(
+            target.clone(),
+            "shadowed".into(),
+            zeroize::Zeroizing::new("fixture offer".into()),
+            crate::NativeVoiceContext { prompt: "Fixture policy".into(), items: Vec::new() },
+            shadowed_lifetime,
+            retired.clone(),
+        )?;
+        let config: Value = serde_json::from_str(&input.next().await.ok_or("Missing config read")??)?;
+        assert_eq!(config["method"], "config/read");
+        send(&mut write, json!({"id": config["id"], "result": {
+            "config": {"experimental_realtime_ws_backend_prompt": "Conflicting policy"}
+        }})).await?;
+        assert!(shadowed.await.is_err());
+        drop(shadowed_holder);
+        let answer = thread.offer(&target, "physical-first".into(), "fixture offer", &context, lifetime, Some(retired))?;
         let start: Value = serde_json::from_str(&input.next().await.ok_or("Missing realtime start")??)?;
         assert_eq!(start["method"], "thread/realtime/start");
         assert_eq!(start["params"]["threadId"], "root");
         assert_eq!(start["params"]["transport"], json!({"type":"webrtc","sdp":"fixture offer"}));
         assert_eq!(start["params"]["clientManagedHandoffs"], false);
+        assert_eq!(start["params"]["includeStartupContext"], false);
+        assert_eq!(start["params"]["flushTranscriptTailOnSessionEnd"], true);
+        assert_eq!(start["params"]["prompt"], "You are the fixture Agent");
+        assert_eq!(start["params"]["initialItems"], json!([{"role":"assistant","text":"The second option is Friday."}]));
         send(&mut write, json!({"id":start["id"],"result":{}})).await?;
         for (method,params) in [
             ("sdp",json!({"threadId":"root","sdp":"premature answer"})),
@@ -75,15 +103,17 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         assert_eq!(retry["method"],"thread/realtime/stop");
         assert_eq!(retry["params"],stop["params"]);
         send(&mut write,json!({"id":retry["id"],"result":{}})).await?;
-        assert!(thread.offer(&target,"next".into(),"fixture offer",tokio::sync::oneshot::channel().1).is_err());
+        assert!(!*closed.borrow());
+        assert!(thread.offer(&target,"next".into(),"fixture offer",&context,tokio::sync::oneshot::channel().1,None).is_err());
         send(&mut write,notification("item/completed",json!({"threadId":"root","item":{"id":"end","type":"realtimeSessionClosed","realtimeSessionId":"physical-first"}}))).await?;
         send(&mut write,notification("closed",json!({"threadId":"root"}))).await?;
         // A distinct request/response traverses the same ordered reader.
         send(&mut write,json!({"id":"barrier","method":"fixture/barrier","params":{"threadId":"root"}})).await?;
         let fence:Value=serde_json::from_str(&input.next().await.ok_or("Missing barrier")??)?;
         assert_eq!(fence["id"],"barrier");
+        closed.wait_for(|retired| *retired).await?;
         let (_held, life) = tokio::sync::oneshot::channel();
-        let rejected=thread.offer(&target,"next".into(),"new offer",life)?;
+        let rejected=thread.offer(&target,"next".into(),"new offer",&context,life,None)?;
         let next:Value=serde_json::from_str(&input.next().await.ok_or("Missing successor")??)?;
         assert_eq!(next["method"],"thread/realtime/start");
         assert_eq!(next["params"]["realtimeSessionId"],"next");
@@ -92,7 +122,7 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         // The pinned core may acknowledge enqueue but fail preparation before
         // creating a session. In that case detach emits only closed(requested).
         let (failed_holder, life) = tokio::sync::oneshot::channel();
-        let failed = thread.offer(&target, "preparation".into(), "fixture", life)?;
+        let failed = thread.offer(&target, "preparation".into(), "fixture", &context, life, None)?;
         let request:Value=serde_json::from_str(&input.next().await.ok_or("Missing preparation start")??)?;
         send(&mut write,json!({"id":request["id"],"result":{}})).await?;
         send(&mut write,notification("error",json!({"threadId":"root","message":"fixture"}))).await?;
@@ -104,7 +134,7 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
         send(&mut write,notification("closed",json!({"threadId":"root","reason":"requested"}))).await?;
         let (holder, after) = loop {
             let (holder, life) = tokio::sync::oneshot::channel();
-            match thread.offer(&target, "after-preparation".into(), "fixture", life) {
+            match thread.offer(&target, "after-preparation".into(), "fixture", &context, life, None) {
                 Ok(pending) => break (holder, pending),
                 Err(crate::Error::NotAdmitted) => tokio::task::yield_now().await,
                 Err(e) => return Err(e.into()),

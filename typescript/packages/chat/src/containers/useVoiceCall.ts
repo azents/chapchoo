@@ -85,6 +85,16 @@ export function useVoiceCall(
   const tab = useRef<string | null>(null);
   const attempt = useRef<AbortController | null>(null);
   const media = useRef<VoicePeer | null>(null);
+  const retirement = useRef<{
+    key: string;
+    promise: Promise<boolean>;
+    retry: () => Promise<boolean>;
+  } | null>(null);
+  const conversationKey = JSON.stringify([
+    agentId,
+    conversationId,
+    clientScope,
+  ]);
   const [display, setDisplay] = useState<Display>(idle);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const startedAt = useRef(0);
@@ -127,6 +137,13 @@ export function useVoiceCall(
   };
   return {
     ...display,
+    async waitForEnd() {
+      const pending = retirement.current;
+      if (!pending || pending.key !== conversationKey) return true;
+      const ended = (await pending.promise) || (await pending.retry());
+      if (ended && retirement.current === pending) retirement.current = null;
+      return ended;
+    },
     dismissError: () =>
       setDisplay((current) => (current.error ? idle : current)),
     elapsed: connected
@@ -164,7 +181,18 @@ export function useVoiceCall(
             return outcome;
           },
           end: async (callId) => {
-            await transport.lease(scope, { type: "end", callId });
+            const release = () =>
+              transport.lease(scope, { type: "end", callId }).then(
+                (result) => result.type === "retired",
+                () => false,
+              );
+            const promise = release();
+            retirement.current = {
+              key: conversationKey,
+              promise,
+              retry: release,
+            };
+            await promise;
           },
           isRetired: async (callId) =>
             (

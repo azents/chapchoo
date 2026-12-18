@@ -38,6 +38,7 @@ pub(super) struct Operations {
     native: NativeHandle,
     slots: Arc<Semaphore>,
     voice_slot: Arc<Semaphore>,
+    voice_retirement: voice::RetirementFence,
     captions: captions::Captions,
     tasks: JoinSet<Option<Pending>>,
     pending: VecDeque<Pending>,
@@ -104,6 +105,7 @@ impl Operations {
             native,
             slots: Arc::new(Semaphore::new(32)),
             voice_slot: Arc::new(Semaphore::new(1)),
+            voice_retirement: voice::RetirementFence::default(),
             captions: captions::Captions::default(),
             tasks: JoinSet::new(),
             pending: VecDeque::new(),
@@ -413,6 +415,7 @@ impl Operations {
         let ordering = self.ordering.clone();
         let current_route = self.tools_route.clone();
         let models = self.models.clone();
+        let voice_retirement = self.voice_retirement.clone();
         self.tasks.spawn(async move {
             let outcome = async {
                 use chapchoo_harness::{NativeInputObservation, NativePromptAcceptance};
@@ -478,6 +481,9 @@ impl Operations {
                     return Err("Input stopped before native dispatch".into());
                 }
                 let total = u32::try_from(bytes.len())?;
+                voice_retirement
+                    .before_delivery(&target, &origin, &key, &mut client)
+                    .await?;
                 let boundary_request = || {
                     request(
                         c::InputChunkRequest {

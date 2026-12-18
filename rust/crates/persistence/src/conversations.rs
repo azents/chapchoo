@@ -31,7 +31,8 @@ mod work;
 pub use attachment_original::{ChatOriginalScope, OwnedChatOriginal};
 pub use system_prompts::{MAX_SYSTEM_PROMPT_BYTES, ProjectInstructionEvidence};
 pub use voice_calls::{
-    RetainedCaption, VoiceCallAction, VoiceCallOutcome, VoiceCallScope, VoiceExecutionGrant,
+    RetainedCaption, VoiceCallAction, VoiceCallOutcome, VoiceCallScope, VoiceContextRequest,
+    VoiceExecutionGrant, VoiceHistoryReceipt, VoiceStartup,
 };
 pub use waiting::{
     ClaimedConversationInput, ConversationInputAuthority, ConversationInputCandidate,

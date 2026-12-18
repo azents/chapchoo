@@ -21,6 +21,7 @@ pub(in crate::connector) struct AttachmentDispatch {
     native: NativeHandle,
     ordering: super::super::server_tools::Ordering,
     models: super::super::models::Reports,
+    voice_retirement: super::voice::RetirementFence,
     _permit: leases::OperationPermit,
 }
 
@@ -35,6 +36,7 @@ impl Operations {
                 native: self.native.clone(),
                 ordering: self.ordering.clone(),
                 models: self.models.clone(),
+                voice_retirement: self.voice_retirement.clone(),
                 _permit: permit,
             }))
     }
@@ -87,6 +89,17 @@ impl AttachmentDispatch {
             },
             text: chapchoo_domain::ConversationText::parse(text)?,
         };
+        let mut capture = ConnectorCaptureClient::new(channel.clone());
+        timeout_at(
+            dispatch_deadline,
+            self.voice_retirement.before_delivery(
+                &operation.target,
+                &origin,
+                &credential,
+                &mut capture,
+            ),
+        )
+        .await??;
         let models =
             self.models
                 .dispatch(channel.clone(), origin, &credential, dispatch.clone())?;

@@ -27,6 +27,7 @@ pub use preparation::{
 pub use project::MAX_PROJECT_INSTRUCTION_BYTES;
 #[cfg(target_os = "macos")]
 pub use runtime::macos_scope::Identity as MacProcess;
+pub use runtime::voice::{NativeVoiceContext, NativeVoiceItem, NativeVoiceRole};
 pub use runtime::{
     CaptureReplay, ContinuationRoute, ContinuationRouteLease, InteractiveRequest,
     InteractiveResponse, NativeAnswerObservation, NativeAnswerOperation, NativeCaptureReader,

@@ -32,6 +32,19 @@ authenticated owner and the exact local Agent's private Connector stream.
 Only one calling client may hold the lease for a Chat at a time. iOS retires
 its call when it leaves Chat or moves to the background.
 
+The server prepares voice instructions from the current Agent profile and
+applied instruction sources. It includes a bounded, chronological window of
+recent messages from this Chat, including replies published by the Agent and
+retained voice captions. The Connector receives this context only during
+startup on the authenticated route. If the route cannot provide verified
+context, the caller can retry through the existing voice feedback.
+
+Ending a call releases the microphone and restores the composer immediately.
+Delivery after End waits for retirement of the original native voice session.
+The Connector requests a final transcript flush so that the next text input
+can use the last retained correction. Published messages and prior captions
+remain available to later calls.
+
 Both speakers' captions appear as plain-text entries in the ordinary Chat
 after the server retains them. They remain after hang-up or reopening, including
 the last retained part of a cut-off reply. They do not start work or imply a

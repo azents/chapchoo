@@ -143,6 +143,8 @@ pub mod conversations {
         StopCheck,
         ConnectorCallLeaseCheck,
         ConnectorCallLeaseGrant,
+        VoiceStartupContext,
+        VoiceHistoryItem,
         StopReport,
         LiveRequestReport,
         InputCommand,

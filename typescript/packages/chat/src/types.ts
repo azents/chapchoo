@@ -123,6 +123,7 @@ export interface ChatProps {
     start: () => void;
     toggleMute: () => void;
     end: () => void;
+    waitForEnd?: () => Promise<boolean>;
   };
   agent: ChatAgent;
   locale: string;

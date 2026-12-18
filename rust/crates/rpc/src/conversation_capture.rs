@@ -8,6 +8,7 @@ mod native_hooks;
 mod observations;
 mod setup;
 mod stops;
+mod voice_context;
 use crate::{
     ConnectorAttachmentServices,
     ingress::{actor, id},
@@ -244,6 +245,20 @@ impl ConnectorCapture for ConversationCaptureServices {
             .source
             .as_ref()
             .ok_or_else(|| Status::invalid_argument("Call source is required"))?;
+        use chapchoo_service::VoiceContextRequest;
+        let context = match (
+            value.startup_context_version,
+            value.expected_applied_operation_id.as_deref(),
+        ) {
+            (0, None) => VoiceContextRequest::Validate,
+            (0, Some(operation)) => VoiceContextRequest::ValidateApplied(operation),
+            (1, None) => VoiceContextRequest::Prepare,
+            _ => {
+                return Err(Status::invalid_argument(
+                    "Voice context version is unsupported",
+                ));
+            }
+        };
         let grant = self
             .service
             .voice_execution_grant(
@@ -251,10 +266,11 @@ impl ConnectorCapture for ConversationCaptureServices {
                 &value.agent_id,
                 &value.conversation_id,
                 &value.call_id,
+                context,
             )
             .await
             .map_err(status)?;
-        Ok(Response::new(wire::ConnectorCallLeaseGrant {
+        let grant = wire::ConnectorCallLeaseGrant {
             target: Some(wire::NativeTarget {
                 snapshot_id: grant.snapshot.as_str().into(),
                 native_session_id: grant.native_session.as_str().into(),
@@ -263,7 +279,14 @@ impl ConnectorCapture for ConversationCaptureServices {
             execution_id: grant.execution_id,
             authentication_id: grant.authentication_id,
             remaining_ms: grant.remaining_ms,
-        }))
+            startup: grant.startup.map(voice_context::compose).transpose()?,
+        };
+        if prost::Message::encoded_len(&grant) > 64 * 1024 {
+            return Err(Status::resource_exhausted(
+                "Voice context exceeds the call size limit",
+            ));
+        }
+        Ok(Response::new(grant))
     }
     async fn report_stop(
         &self,

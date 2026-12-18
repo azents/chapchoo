@@ -492,9 +492,21 @@ async function request(id, method, params) {
         params.version !== "v3" ||
         params.transport?.type !== "webrtc" ||
         !params.realtimeSessionId ||
+        params.includeStartupContext !== false ||
+        params.flushTranscriptTailOnSessionEnd !== true ||
+        !params.prompt?.includes("Chapchoo Agent") ||
+        !Array.isArray(params.initialItems) ||
         !params.realtimeStartInstructions?.includes("hang_up")
       )
         throw new Error("Unexpected fixture voice scope");
+      if (
+        !params.initialItems.some(
+          (item) =>
+            item.role === "assistant" &&
+            item.text === "Fixture replied without a work plan.",
+        )
+      )
+        throw new Error("Voice startup omitted the visible Chat publication");
       const realtimeSessionId = params.realtimeSessionId;
       realtimeSession = realtimeSessionId;
       reply(id, {});
