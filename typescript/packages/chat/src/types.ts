@@ -120,6 +120,7 @@ export interface ChatProps {
     error?: VoiceFailure;
     microphonePermissionHelp?: string;
     dismissError: () => void;
+    canStart?: boolean;
     start: () => void;
     toggleMute: () => void;
     end: () => void;

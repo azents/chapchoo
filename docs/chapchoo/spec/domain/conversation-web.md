@@ -29,8 +29,13 @@ All three clients negotiate WebRTC audio directly with the provider through
 the existing owner call lease and Connector signaling. Hosted calls use the
 current account session. Standalone Mac and paired iOS calls use the locally
 authenticated owner and the exact local Agent's private Connector stream.
-Only one calling client may hold the lease for a Chat at a time. iOS retires
-its call when it leaves Chat or moves to the background.
+Only one calling client may hold the lease for a Chat at a time. Switching
+windows, browser tabs, or iOS apps preserves the admitted call. macOS keeps its
+WebView timers running and iOS enables background call audio. Eligibility to
+start another call follows the current Chat state. Existing calls remain
+bound to their original Agent, conversation, and native session. Leaving
+Chat or closing its browser page releases the call, and a temporarily
+disconnected media peer has up to ten seconds to recover the same connection.
 
 The server prepares voice instructions from the current Agent profile and
 applied instruction sources. It includes a bounded, chronological window of

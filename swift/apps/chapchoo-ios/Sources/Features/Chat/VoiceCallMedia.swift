@@ -37,6 +37,7 @@ final class VoiceCallMedia: VoiceMedia {
   private let sender: RTCRtpSender
   private let events: RTCDataChannel
   private let audio = VoiceAudioMonitor()
+  private var disconnectedAt: ContinuousClock.Instant?
 
   init() throws {
     guard AVAudioSession.sharedInstance().isInputAvailable else {
@@ -66,8 +67,16 @@ final class VoiceCallMedia: VoiceMedia {
   var failure: VoiceCallFailure? {
     if audio.failed.withLock({ $0 }) { return .microphoneUnavailable }
     switch peer.connectionState {
-    case .closed, .failed, .disconnected: return .connection
-    default: return nil
+    case .closed, .failed:
+      return .connection
+    case .disconnected:
+      let now = ContinuousClock.now
+      let since = disconnectedAt ?? now
+      disconnectedAt = since
+      return since.duration(to: now) >= .seconds(10) ? .connection : nil
+    default:
+      disconnectedAt = nil
+      return nil
     }
   }
 

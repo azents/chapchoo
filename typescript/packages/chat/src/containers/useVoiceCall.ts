@@ -71,13 +71,17 @@ export function useComposerVoice(
   useLayoutEffect(() => {
     if (blocked && voice?.error) voice.dismissError();
   }, [blocked, voice]);
-  return blocked ? undefined : voice;
+  return blocked ||
+    (voice?.phase === "idle" && voice.canStart === false && !voice.error)
+    ? undefined
+    : voice;
 }
 
 export function useVoiceCall(
   transport: VoiceCallTransport,
   agentId: string,
   refreshMessages: () => void,
+  canStart: boolean,
   conversationId?: string,
   nativeSession?: string,
   clientScope?: string,
@@ -137,6 +141,7 @@ export function useVoiceCall(
   };
   return {
     ...display,
+    canStart,
     async waitForEnd() {
       const pending = retirement.current;
       if (!pending || pending.key !== conversationKey) return true;
@@ -150,7 +155,7 @@ export function useVoiceCall(
       ? `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")}`
       : undefined,
     start() {
-      if (attempt.current) {
+      if (!canStart || attempt.current) {
         return;
       }
       const life = new AbortController();

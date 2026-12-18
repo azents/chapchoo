@@ -374,7 +374,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
     messageReader.refresh,
     nativeWritable &&
       region.header.agentId === agent.id &&
-      !region.header.workspaceMaintenance
+      !region.header.workspaceMaintenance,
+    product.access === "authorized" && region.header.agentId === agent.id
       ? region.header.conversationId
       : void 0,
     region.header.native?.nativeSessionId,

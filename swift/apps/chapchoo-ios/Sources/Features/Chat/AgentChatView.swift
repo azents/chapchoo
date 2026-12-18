@@ -73,7 +73,6 @@ struct AgentChatView: View {
     }
     .onChange(of: scenePhase) {
       if scenePhase != .active { model.stopForeground() }
-      if scenePhase == .background { voice.end() }
     }
     .onChange(of: model.lostAccess) { if model.lostAccess { leaveChat() } }
     .onChange(of: model.current?.capture.nativeSessionID) { voice.end() }

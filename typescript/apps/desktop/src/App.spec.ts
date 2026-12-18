@@ -376,6 +376,8 @@ async function installFixture(
                   });
                 }
                 return;
+              case "desktop_local_voice":
+                return new Promise(() => {});
               case "chat_current":
                 return {
                   savedAuthenticationId: "fixture-connection",
@@ -1138,6 +1140,43 @@ test("opens model choices before the first message", async ({ page }) => {
       .getByRole("dialog", { name: "Change model" })
       .getByText("Fixture Next", { exact: true }),
   ).toBeVisible();
+});
+
+test("keeps the same call when the desktop window becomes inactive", async ({
+  page,
+}) => {
+  await installFixture(page, [first], "prepared");
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  const start = page.getByRole("button", { name: "Start voice conversation" });
+  const end = page.getByRole("button", { name: "End voice conversation" });
+  await start.click();
+  await expect(end).toBeVisible();
+
+  const visibility = (state: "visible" | "hidden"): Promise<void> =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value,
+      });
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: value === "hidden",
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event(value === "hidden" ? "blur" : "focus"));
+    }, state);
+
+  await visibility("hidden");
+  await expect(end).toBeVisible();
+  await visibility("visible");
+  await expect(end).toBeVisible();
+  await end.click();
+  await expect(end).toHaveCount(0);
+  await expect(start).toBeEnabled();
 });
 
 test("resumes the exact queued input from a reopened installation", async ({
