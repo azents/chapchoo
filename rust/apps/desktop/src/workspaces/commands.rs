@@ -207,7 +207,7 @@ fn hex(bytes: &[u8]) -> String {
 pub(crate) async fn workspace_preview(
     app: AppHandle,
     agent: Option<String>,
-    name: String,
+    handle: String,
     account: Option<Account>,
 ) -> Reply<Option<Item>> {
     let data = data(&app)?;
@@ -249,10 +249,10 @@ pub(crate) async fn workspace_preview(
                 }),
             None => None,
         };
-        let path = root.join(owner.state.allocate(&root, &name, scope.as_ref())?);
+        let path = root.join(owner.state.allocate(&root, &handle, scope.as_ref())?);
         Ok(Some(Item {
             id: String::new(),
-            name,
+            name: handle,
             owner: String::new(),
             path,
         }))
@@ -764,7 +764,14 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let data = tmp.path().canonicalize()?;
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
-        let held = resolve(&data, &data, "agent", Some("Daisy"), None)?.0;
+        let held = resolve(
+            &data,
+            &data,
+            "agent",
+            Some(Profile::new("Daisy", "daisy")),
+            None,
+        )?
+        .0;
         let workspace = held.workspace();
         let _tracked = track_runtime(&data, held, "current", None)?;
         let mut owner = Owner::load(&data)?;

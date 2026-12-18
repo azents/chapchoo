@@ -223,7 +223,7 @@ export function AgentDetails({
           </Group>
         )}
         <WorkspaceLocation
-          name={agent.name}
+          handle={agent.handle}
           agent={agent.id}
           account={scope?.account}
         />

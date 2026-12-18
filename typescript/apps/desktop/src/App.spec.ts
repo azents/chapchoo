@@ -141,6 +141,8 @@ async function installFixture(
             args: {
               request?: { action: string; enabled?: boolean; id?: string };
               agentId?: string;
+              agent?: string;
+              handle?: string;
               candidate?: string;
               scope?: {
                 agentId?: string;
@@ -249,7 +251,14 @@ async function installFixture(
                 });
               }
               case "workspace_preview":
-                return null;
+                return args.handle && !args.agent
+                  ? {
+                      id: "",
+                      name: args.handle,
+                      owner: "",
+                      path: `/Users/fixture/.chapchoo/agents/${args.handle}/workspace`,
+                    }
+                  : null;
               case "workspace_list":
                 return {
                   root:
@@ -876,8 +885,11 @@ test("opens This Mac and saves an Agent only after connecting Codex", async ({
   await wizard
     .getByRole("textbox", { name: "Name", exact: true })
     .fill("Juniper");
-  await wizard.getByRole("textbox", { name: "Handle" }).fill("juniper");
+  await wizard.getByRole("textbox", { name: "Handle" }).fill("juniper-dev");
   await expect(wizard.getByText("Handle available")).toBeVisible();
+  await expect(
+    wizard.getByText("/Users/fixture/.chapchoo/agents/juniper-dev/workspace"),
+  ).toBeVisible();
   await wizard.getByRole("button", { name: "Create Agent" }).click();
   await expect(page.getByRole("main", { name: "Juniper" })).toBeVisible();
   await expect(

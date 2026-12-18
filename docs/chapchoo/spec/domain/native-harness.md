@@ -111,9 +111,11 @@ latest saved choice or native connectivity.
 
 The connected Mac uses the app's same Codex supply and exact process owner.
 The Mac manages a shared root (default `~/.chapchoo`) with a separate
-`agents/<allocated name>/workspace` for each local Agent. Hosted Agents have
-an additional installation and account prefix. Display labels are allocated
-once. The app-private catalog binds identities to relative locations and
+`agents/<allocated handle>/workspace` for each local Agent. Hosted Agents have
+an additional installation and account prefix. New folders use the Agent
+handle, with a numeric suffix if the path is occupied. The creation preview
+uses the same rule. Existing bindings keep their recorded paths. The
+app-private catalog binds identities to relative locations and
 pins APFS objects. Reattaching checks the selected generation before using
 the private binding secret. Relocation verifies staged bytes, keeps the
 previous tree and switches the catalog as one unit. The `macos-token-v2`
