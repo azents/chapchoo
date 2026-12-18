@@ -47,6 +47,8 @@ native_commands! {
     desktop_profiles(after: Option<String>) -> Vec<Profile>,
     desktop_create_agent(draft: AgentDraft) -> Agent,
     desktop_update_agent_profile(agent_id: String, draft: ProfileDraft, expected: ProfileDraft) -> Agent,
+    desktop_get_system_prompt(agent_id: String) -> String,
+    desktop_save_system_prompt(agent_id: String, content: String) -> String,
     desktop_check_agent_handle(candidate: String) -> bool,
     desktop_codex_source(source: CodexSource) -> (),
 }

@@ -8,6 +8,7 @@ const english = {
   readFailed: "The system prompt could not be loaded.",
   saveFailed: "The system prompt could not be saved. Your text is retained.",
   tooLong: "The system prompt must be no more than 16 KiB of UTF-8 text.",
+  nullCharacter: "The system prompt cannot contain a null character.",
   retry: "Try again",
 };
 export type SystemPromptCopy = typeof english;
@@ -22,6 +23,7 @@ const korean: SystemPromptCopy = {
   saveFailed:
     "시스템 프롬프트를 저장하지 못했습니다. 입력한 내용은 유지됩니다.",
   tooLong: "시스템 프롬프트는 UTF-8 기준 16 KiB 이하여야 합니다.",
+  nullCharacter: "시스템 프롬프트에는 널 문자를 넣을 수 없습니다.",
   retry: "다시 시도",
 };
 const japanese: SystemPromptCopy = {
@@ -35,6 +37,7 @@ const japanese: SystemPromptCopy = {
   saveFailed:
     "システムプロンプトを保存できませんでした。入力内容は保持されています。",
   tooLong: "システムプロンプトはUTF-8で16 KiB以下にしてください。",
+  nullCharacter: "システムプロンプトにヌル文字は使用できません。",
   retry: "再試行",
 };
 const french: SystemPromptCopy = {
@@ -48,6 +51,7 @@ const french: SystemPromptCopy = {
   saveFailed:
     "Impossible d’enregistrer le prompt système. Votre texte est conservé.",
   tooLong: "Le prompt système doit faire au maximum 16 Kio en UTF-8.",
+  nullCharacter: "Le prompt système ne peut pas contenir de caractère nul.",
   retry: "Réessayer",
 };
 export function systemPromptCopy(locale: string): SystemPromptCopy {

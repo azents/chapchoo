@@ -18,7 +18,3 @@ export interface SystemPromptProps {
   onSave: () => void;
   onRead: () => void;
 }
-export interface SystemPromptInput {
-  agentId: string;
-  unavailable: boolean;
-}

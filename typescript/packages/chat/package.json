@@ -30,6 +30,7 @@
     "./components/ProfilePresentation.module.css": "./src/components/ProfilePresentation.module.css",
     "./components/SelectionPopup": "./src/components/SelectionPopup.tsx",
     "./components/Supply": "./src/components/Supply.tsx",
+    "./components/SystemPrompt": "./src/components/SystemPrompt.tsx",
     "./components/ThinkingIndicator": "./src/components/ThinkingIndicator.tsx",
     "./components/WorkSummary": "./src/components/WorkSummary.tsx",
     "./containers/OlderRecordsContainer": "./src/containers/OlderRecordsContainer.tsx",
@@ -43,6 +44,7 @@
     "./containers/useChatSubmissions": "./src/containers/useChatSubmissions.ts",
     "./containers/useMessageReader": "./src/containers/useMessageReader.ts",
     "./containers/useModelSelection": "./src/containers/useModelSelection.ts",
+    "./containers/useSystemPromptEditor": "./src/containers/useSystemPromptEditor.ts",
     "./computerDetailCopy": "./src/computerDetailCopy.ts",
     "./copy": "./src/copy.ts",
     "./hostedChatStatus": "./src/hostedChatStatus.ts",
@@ -53,6 +55,8 @@
     "./recordPresentation": "./src/recordPresentation.ts",
     "./supplyCopy": "./src/supplyCopy.ts",
     "./supplyTypes": "./src/supplyTypes.ts",
+    "./systemPromptCopy": "./src/systemPromptCopy.ts",
+    "./systemPromptTypes": "./src/systemPromptTypes.ts",
     "./types": "./src/types.ts"
   },
   "scripts": {

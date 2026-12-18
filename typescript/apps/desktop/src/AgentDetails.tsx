@@ -1,4 +1,5 @@
 import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
+import { SystemPrompt } from "@chapchoo/chat/components/SystemPrompt";
 import {
   ProfileImageChoices,
   ProfilePaletteChoices,
@@ -10,7 +11,9 @@ import {
 } from "@chapchoo/chat/components/ProfilePreview";
 import { WorkspaceLocation } from "./Workspace";
 import { computerDetailCopy } from "@chapchoo/chat/computerDetailCopy";
+import { useSystemPromptEditor } from "@chapchoo/chat/containers/useSystemPromptEditor";
 import { profileStyle } from "@chapchoo/chat/profilePalette";
+import { systemPromptCopy } from "@chapchoo/chat/systemPromptCopy";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { ConfirmationDialog } from "@chapchoo/ui/ConfirmationDialog";
 import { LoadingFeedback } from "@chapchoo/ui/Feedback";
@@ -58,6 +61,16 @@ export function AgentDetails({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [computerDetails, setComputerDetails] = useState(false);
+  const prompt = useSystemPromptEditor({
+    agentId: agent.id,
+    mobile: false,
+    unavailable: false,
+    copy: systemPromptCopy(navigator.language),
+    read: () => operations.getSystemPrompt(agent),
+    async write(content) {
+      await operations.saveSystemPrompt(agent, content);
+    },
+  });
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -179,6 +192,7 @@ export function AgentDetails({
           editLabel="Edit profile"
           onEdit={edit}
         />
+        <SystemPrompt {...prompt} />
         {agent.authenticationName && (
           <Group justify="space-between" className={classes.authenticationRow}>
             <Text fw={600}>Model connection</Text>

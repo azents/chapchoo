@@ -42,6 +42,8 @@ pub(crate) enum Operation {
     ListAgents,
     GetAgentInTeam,
     UpdateAgentProfile,
+    GetSystemPrompt,
+    SaveSystemPrompt,
     CheckAgentHandle,
     RequestComputerLifecycle,
     RetryComputerPreparation,
@@ -369,6 +371,18 @@ pub(crate) async fn desktop_client_call(
             update_profile,
             computers::UpdateAgentProfileRequest,
             |request: &computers::UpdateAgentProfileRequest| scope.agent(&request.agent_id)
+        ),
+        Operation::GetSystemPrompt => call!(
+            AgentsClient,
+            get_system_prompt,
+            computers::AgentRequest,
+            |request: &computers::AgentRequest| scope.agent(&request.agent_id)
+        ),
+        Operation::SaveSystemPrompt => call!(
+            AgentsClient,
+            save_system_prompt,
+            computers::SaveSystemPromptRequest,
+            |request: &computers::SaveSystemPromptRequest| scope.agent(&request.agent_id)
         ),
         Operation::CheckAgentHandle => call!(
             AgentsClient,

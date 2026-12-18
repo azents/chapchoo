@@ -244,9 +244,9 @@ export function useAgentsContainer({
   return {
     initial,
     systemPromptControl:
-      data.type === "detail"
+      data.type === "detail" && auth.state.type === "AUTHENTICATED"
         ? createElement(SystemPromptPage, {
-            key: data.agent.id,
+            key: `${auth.state.user.id}:${data.agent.id}`,
             agentId: data.agent.id,
             unavailable: detail.isError,
           })

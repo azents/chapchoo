@@ -11,6 +11,7 @@ private final class ActivityAvailability: Sendable {
   let attempts = Mutex(0)
   let unavailable = Mutex(false)
   let replies = Mutex<[String]>([])
+  let systemPrompt = Mutex("")
   let observers = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
 
   func changed() {
@@ -178,6 +179,27 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       case "fixture-corgi": return Self.otherAgentRecord
       default: throw RPCError(code: .notFound, message: "Unknown Agent")
       }
+    }
+    Self.unary(
+      &router, Agents.GetSystemPrompt.descriptor, Chapchoo_Computers_AgentRequest.self
+    ) { input in
+      guard input.agentID == "fixture-agent" else {
+        throw RPCError(code: .notFound, message: "Unknown Agent")
+      }
+      var response = Chapchoo_Computers_SystemPrompt()
+      response.content = availability.systemPrompt.withLock { $0 }
+      return response
+    }
+    Self.unary(
+      &router, Agents.SaveSystemPrompt.descriptor, Chapchoo_Computers_SaveSystemPromptRequest.self
+    ) { input in
+      guard input.agentID == "fixture-agent" else {
+        throw RPCError(code: .notFound, message: "Unknown Agent")
+      }
+      availability.systemPrompt.withLock { $0 = input.content }
+      var response = Chapchoo_Computers_SystemPrompt()
+      response.content = input.content
+      return response
     }
     Self.unary(
       &router, Chat.Current.descriptor, Chapchoo_Conversations_OwnerConversationRequest.self
@@ -549,6 +571,22 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Agent Details"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Edit Profile"].isHittable)
     Self.capture("Agent Details", in: app)
+    let prompt = app.buttons["agent-system-prompt"]
+    prompt.tap()
+    let instructions = app.textViews["system-prompt-instructions"]
+    XCTAssertTrue(instructions.waitForExistence(timeout: 10))
+    instructions.tap()
+    let savedPrompt = "Use short answers."
+    instructions.typeText(savedPrompt)
+    app.buttons["Save"].tap()
+    XCTAssertTrue(prompt.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertEqual(availability.systemPrompt.withLock { $0 }, savedPrompt)
+    prompt.tap()
+    XCTAssertTrue(instructions.waitForExistence(timeout: 10))
+    XCTAssertEqual(instructions.value as? String, savedPrompt)
+    app.buttons["Close"].tap()
+    XCTAssertTrue(
+      app.buttons["agent-details-done"].wait(for: \.isHittable, toEqual: true, timeout: 10))
     app.buttons["agent-details-done"].tap()
     XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
     app.buttons["work-status-done"].tap()

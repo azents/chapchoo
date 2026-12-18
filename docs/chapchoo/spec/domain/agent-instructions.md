@@ -24,6 +24,9 @@ full-screen editor. Save is the only submission action. Close/back discards the
 local draft; a pending save owns its submission and disables dismissal. A real
 failure retains the draft. Confirmed save closes the editor and invalidates the
 saved-value query without claiming that preparation completed.
+The Agent detail editor is available in Web, the Mac app and iOS. Standalone
+Mac and paired iOS calls use the locally authenticated owner for the same
+saved setting. Hosted clients use the current account and Agent owner scope.
 
 ## Latest selected configuration
 

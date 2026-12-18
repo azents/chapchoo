@@ -1,11 +1,11 @@
 "use client";
+import { SystemPrompt } from "@chapchoo/chat/components/SystemPrompt";
+import { systemPromptCopy } from "@chapchoo/chat/systemPromptCopy";
 import { useState } from "react";
-import { systemPromptCopy } from "../systemPromptCopy";
-import { SystemPrompt } from "./SystemPrompt";
 import type {
   SystemPromptEditor,
   SystemPromptProps,
-} from "../systemPromptTypes";
+} from "@chapchoo/chat/systemPromptTypes";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";
 

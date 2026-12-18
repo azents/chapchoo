@@ -1,5 +1,5 @@
+import { systemPromptCopy } from "@chapchoo/chat/systemPromptCopy";
 import { expect, test } from "@playwright/test";
-import { systemPromptCopy } from "../systemPromptCopy";
 
 const copy = systemPromptCopy("en");
 test("system prompt uses Save-only editing, preserves failed text and allows clearing", async ({
