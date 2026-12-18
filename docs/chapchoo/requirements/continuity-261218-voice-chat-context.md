@@ -74,4 +74,4 @@ Existing access, call ownership, cancellation and approval rules apply. No exact
 
 ## Confirmation
 
-Proposed for requester review. No implementation approval recorded.
+The requester confirmed REQ-1 through REQ-4 and their acceptance criteria on 2026-12-18 (KST).

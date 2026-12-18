@@ -8,8 +8,8 @@ document_type: supporting-proposal
 
 # Voice continuity across text, calls and devices
 
-Review proposal 1 for [continuity-261218/REQ](../requirements/continuity-261218-voice-chat-context.md).
-This working note describes the candidate contract. It does not record accepted ADRs, change the current system specification or authorize implementation.
+Review proposal 1 for the confirmed [continuity-261218/REQ](../requirements/continuity-261218-voice-chat-context.md).
+The [decision log](../adr/continuity-261218-voice-chat-context.md) records accepted choices. This working note describes the candidate contract.
 
 ## A concrete journey
 
@@ -18,6 +18,14 @@ An owner asks for two release windows. The Agent publishes "A is Tuesday, B is F
 Use the same journey to test the inverse. A voice reply supplies two alternatives, text selects one and the next call refers to "that one". The answer must follow the chronology across all three exchanges. A record from another Chat with the same Agent name is never a substitute.
 
 ## Decision map
+
+The confirmed requirements fix Agent identity, same-Chat continuity, preservation of accepted work and retry when required context is unavailable. A verified empty Chat supports voice. No product question remains open. Local helper names, file layout and fixture organization remain implementation details.
+
+- [ ] D1, current. Deliver context with the first authorized lease check or through a dedicated authenticated startup read.
+- [ ] D2, pending. Build speech instructions from the applied sources or adapt a shared structured instruction representation for both modes.
+- [ ] D3, pending. Select a bounded history from Chat receipts directly or maintain a separate projection of those receipts.
+- [ ] D4, pending. Order the next input using verified native session retirement or require a dedicated transcript commit acknowledgement.
+- [ ] D5, pending. Negotiate peer capability per call or require a coordinated minimum version for voice.
 
 The baseline is explicit voice instructions, bounded prior messages with their roles, continuity across calls and a final transcript handoff. Keep one private Chat, one active calling device, the bound native thread, the current call UI and the existing approval model.
 
