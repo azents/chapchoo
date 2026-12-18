@@ -24,6 +24,12 @@ impl ConversationServices {
     }
 }
 impl Signaling {
+    pub(super) async fn retain_before_end(&self, actor: &Caller, scope: wire::CallCaptionRead) {
+        // Use the original owner's caption read and commit fence. Retirement
+        // still proceeds if that peer or the bounded read is unavailable.
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.captions(actor, scope)).await;
+    }
+
     pub(super) async fn exchange(
         &self,
         actor: &Caller,
@@ -233,7 +239,6 @@ impl Signaling {
                         result.admitted == Some(true)
                             && !batch.call_retired
                             && batch.segments.len() <= 12
-                            && (!batch.ended || batch.segments.is_empty())
                     })
                     .ok_or_else(|| Status::unavailable("Call captions are unavailable"))?;
                 let retained = batch

@@ -57,19 +57,15 @@ impl Captions {
         Some(c::CallCaptionBatch {
             ended,
             call_retired: false,
-            segments: if ended {
-                Vec::new()
-            } else {
-                window
-                    .segments()
-                    .iter()
-                    .map(|s| c::CallCaptionSegment {
-                        segment: s.segment,
-                        assistant: s.speaker == CaptionSpeaker::Assistant,
-                        text: s.text.clone(),
-                    })
-                    .collect()
-            },
+            segments: window
+                .segments()
+                .iter()
+                .map(|s| c::CallCaptionSegment {
+                    segment: s.segment,
+                    assistant: s.speaker == CaptionSpeaker::Assistant,
+                    text: s.text.clone(),
+                })
+                .collect(),
         })
     }
 }
@@ -145,8 +141,13 @@ mod tests {
             vec![(1, false, "fragment continues"), (2, true, "reply"),]
         );
         assert!(!format!("{batch:?}").contains("fragment"));
+        drop(sender);
+        let ended = captions
+            .snapshot(&scope, &source, "exec")
+            .ok_or("Missing final batch")?;
+        assert!(ended.ended);
+        assert_eq!(ended.segments, batch.segments);
         drop(holder);
-        assert!(sender.is_closed());
         assert!(captions.snapshot(&scope, &source, "exec").is_none());
         Ok(())
     }

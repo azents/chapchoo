@@ -40,6 +40,9 @@ startup on the authenticated route. If the route cannot provide verified
 context, the caller can retry through the existing voice feedback.
 
 Ending a call releases the microphone and restores the composer immediately.
+An owner End attempts one bounded final caption pull on the original route
+before retiring the lease. An ended caption stream can provide its last observed
+window while the same owner and call remain authorized.
 Delivery after End waits for retirement of the original native voice session.
 The Connector requests a final transcript flush so that the next text input
 can use the last retained correction. Published messages and prior captions

@@ -194,7 +194,7 @@ async fn caption_stream_is_bound_volatile_and_independent_from_work() -> TestRes
             "id":"terminal","type":"realtimeSessionClosed","realtimeSessionId":"call","outcome":"failed"
         }}))).await?;
         while feed.changed().await.is_ok() {}
-        assert!(feed.borrow().segments().is_empty());
+        assert_eq!(feed.borrow().segments()[0].text, "volatile marker");
         assert!(capture.is_empty()?);
         assert!(observed.current()?.work.is_none());
         observed.enable_normal_endings()?;

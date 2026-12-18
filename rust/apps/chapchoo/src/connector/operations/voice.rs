@@ -49,12 +49,21 @@ impl RetirementFence {
                 return Ok(());
             };
             let mut closed = call.closed.clone();
+            if closed.has_changed().is_err() {
+                if *closed.borrow() {
+                    continue;
+                }
+                return Err("Native voice retirement could not be confirmed".into());
+            }
             let mut check = call.offer.clone();
             check.source = Some(source.clone());
             match timeout_at(deadline, capture.check_call_lease(request(check, key)?)).await? {
                 Ok(response)
                     if response.get_ref().remaining_ms > 0 && !call.stop.is_cancelled() =>
                 {
+                    if closed.has_changed().is_err() && !*closed.borrow() {
+                        return Err("Native voice retirement could not be confirmed".into());
+                    }
                     let latest = self
                         .0
                         .lock()
@@ -359,4 +368,47 @@ fn native_context(
         })
         .collect::<Option<Vec<_>>>()?;
     Some(NativeVoiceContext { prompt, items })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lost_native_wire_cannot_confirm_retirement() -> Result<(), AppError> {
+        let target = NativeTextTarget {
+            snapshot: SnapshotId::parse("snapshot".into())?,
+            native_session: NativeConversationId::parse("native".into())?,
+        };
+        let key = BearerSecret::generate()?;
+        let source = c::CaptureSource::default();
+        let channel = tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+        let mut capture = ConnectorCaptureClient::new(channel);
+        for drained in [false, true] {
+            let retirement = RetirementFence::default();
+            let (sender, closed) = tokio::sync::watch::channel(drained);
+            retirement.install(ActiveCall {
+                target: target.clone(),
+                offer: c::ConnectorCallLeaseCheck::default(),
+                closed,
+                stop: CancellationToken::new(),
+            })?;
+            drop(sender);
+            let result = retirement
+                .before_delivery(&target, &source, &key, &mut capture)
+                .await;
+            if drained {
+                result?;
+            } else {
+                assert_eq!(
+                    result
+                        .err()
+                        .ok_or("Retirement was not verified")?
+                        .to_string(),
+                    "Native voice retirement could not be confirmed",
+                );
+            }
+        }
+        Ok(())
+    }
 }

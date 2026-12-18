@@ -260,7 +260,8 @@ impl Ingress {
                     active.sender.send_modify(|window| window.append(delta));
                 }
                 if active.lane.ended() || active.sender.is_closed() {
-                    active.sender.send_replace(crate::CaptionWindow::default());
+                    // An authorized last pull can read the prior bounded window
+                    // from its receiver. No further events enter this lane.
                     *feed = None;
                 }
             }
