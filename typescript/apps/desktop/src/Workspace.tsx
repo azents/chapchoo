@@ -292,11 +292,11 @@ export const WorkspaceSettings = createReactContainer(
   WorkspaceView,
 );
 interface LocationProps {
-  name: string;
+  handle: string;
   agent?: string;
   account?: AccountKey;
 }
-function useLocationContainer({ account, agent, name }: LocationProps): {
+function useLocationContainer({ account, agent, handle }: LocationProps): {
   item: Item | null;
   error?: string;
   open: () => void;
@@ -307,7 +307,11 @@ function useLocationContainer({ account, agent, name }: LocationProps): {
     let current = true;
     const timer = window.setTimeout(
       () => {
-        void invoke<Item | null>("workspace_preview", { name, agent, account })
+        void invoke<Item | null>("workspace_preview", {
+          handle,
+          agent,
+          account,
+        })
           .then((result) => {
             if (current) setItem(result);
           })
@@ -321,7 +325,7 @@ function useLocationContainer({ account, agent, name }: LocationProps): {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [name, agent, account]);
+  }, [handle, agent, account]);
   return {
     item,
     error,

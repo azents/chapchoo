@@ -291,6 +291,7 @@ impl AccountHost {
                     &identity,
                     &item.agent_id,
                     &item.name,
+                    &item.handle,
                     true,
                 )
                 .await
@@ -629,12 +630,15 @@ async fn report_workspace(
     identity: &MacIdentity,
     agent: &str,
     name: &str,
+    handle: &str,
     pending: bool,
 ) -> Result<wire::Agent, Error> {
     let workspace = workspace(
         identity,
         agent,
-        crate::workspaces::Open::Ordinary(pending.then(|| name.to_owned())),
+        crate::workspaces::Open::Ordinary(
+            pending.then(|| crate::workspaces::Profile::new(name, handle)),
+        ),
     )
     .await;
     if !pending && let Err(error) = workspace {
@@ -738,6 +742,7 @@ pub(crate) async fn desktop_create_mac_agent(
         &identity,
         &agent.id,
         &agent.name,
+        &agent.handle,
         pending,
     )
     .await?;

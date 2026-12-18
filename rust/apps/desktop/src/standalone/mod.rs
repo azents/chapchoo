@@ -324,9 +324,9 @@ async fn prepare_workspace(
     intent: &chapchoo_persistence::LocalWorkspaceIntent,
 ) -> DesktopResult<()> {
     let agent = intent.agent_id();
-    let name = intent.name.clone();
+    let profile = crate::workspaces::Profile::new(&intent.name, &intent.handle);
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::workspaces::resolve(&root, &root, &agent, Some(&name), None)
+        crate::workspaces::resolve(&root, &root, &agent, Some(profile), None)
     })
     .await;
     let ready = matches!(outcome, Ok(Ok(_)));

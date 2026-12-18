@@ -718,11 +718,12 @@ function AgentCreationView({
                     label="Preview"
                   />
                 )}
-                {(isLocal ||
-                  environments?.find((item) => item.id === environment)
-                    ?.kind === "mac") && (
-                  <WorkspaceLocation name={name} account={account} />
-                )}
+                {validHandle(handle) &&
+                  (isLocal ||
+                    environments?.find((item) => item.id === environment)
+                      ?.kind === "mac") && (
+                    <WorkspaceLocation handle={handle} account={account} />
+                  )}
               </div>
               <Stack gap="lg">
                 <Text size="sm" c="dimmed">

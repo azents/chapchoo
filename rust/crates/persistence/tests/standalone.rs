@@ -166,6 +166,8 @@ async fn standalone_replays_agent_save_after_interrupted_workspace_preparation()
     else {
         return Err("Missing workspace intent".into());
     };
+    assert_eq!(original.name, "First Agent");
+    assert_eq!(original.handle, "first-agent");
     assert!(
         store
             .local_agents(&owner, None, 20, 1_003)
@@ -192,6 +194,8 @@ async fn standalone_replays_agent_save_after_interrupted_workspace_preparation()
         return Err("Missing recovered workspace intent".into());
     };
     assert_eq!(intent.agent_id(), original.agent_id());
+    assert_eq!(intent.name, original.name);
+    assert_eq!(intent.handle, original.handle);
     assert!(
         store
             .local_creation_receipt(&install.owner, &draft.request_id)

@@ -3,6 +3,7 @@ mod commands;
 mod relocation;
 use chapchoo::connector::LocalAttachmentIdentity;
 use chapchoo_crypto::BearerSecret;
+use chapchoo_domain::Handle;
 use chapchoo_harness::NativeStorage;
 pub(crate) use commands::*;
 use diesel::{connection::SimpleConnection, prelude::*, sql_types::Text};
@@ -255,7 +256,12 @@ impl Owner {
         }
         Ok(())
     }
-    fn bind(&mut self, agent: &str, name: Option<&str>, scope: Option<Hosted>) -> Result<usize> {
+    fn bind(
+        &mut self,
+        agent: &str,
+        profile: Option<&Profile>,
+        scope: Option<Hosted>,
+    ) -> Result<usize> {
         for (index, b) in self.state.bindings.iter().enumerate() {
             if let (Some(a), Some(s)) = (&b.hosted, &scope)
                 && a.account == s.account
@@ -265,21 +271,23 @@ impl Owner {
                 return Err(blocked());
             }
             if b.agent == agent && b.hosted == scope {
-                if !b.ready && name.is_none() {
+                if !b.ready && profile.is_none() {
                     return Err(blocked());
                 }
                 return Ok(index);
             }
         }
-        let name = name.ok_or_else(blocked)?;
+        let profile = profile.ok_or_else(blocked)?;
         let root = self.tree()?.path.clone();
-        let relative = self.state.allocate(&root, name, scope.as_ref())?;
+        let relative = self
+            .state
+            .allocate(&root, &profile.handle, scope.as_ref())?;
         let index = self.state.bindings.len();
         self.state.bindings.push(Binding {
             reference: reference()?,
             originals: Vec::new(),
             agent: agent.into(),
-            name: name.into(),
+            name: profile.name.clone(),
             hosted: scope,
             relative,
             secret: random()?,
@@ -422,7 +430,8 @@ impl Catalog {
         }
         Err(blocked())
     }
-    fn allocate(&mut self, root: &Path, name: &str, scope: Option<&Hosted>) -> Result<PathBuf> {
+    fn allocate(&mut self, root: &Path, handle: &str, scope: Option<&Hosted>) -> Result<PathBuf> {
+        let handle = Handle::parse(handle).map_err(|_| blocked())?;
         let mut parent = PathBuf::new();
         if let Some(s) = scope {
             let url = url::Url::parse(&s.address).map_err(|_| blocked())?;
@@ -443,7 +452,13 @@ impl Catalog {
             )?;
         }
         let path = self
-            .reserve(root, &parent.join("agents"), random()?, name, "Agent")?
+            .reserve(
+                root,
+                &parent.join("agents"),
+                random()?,
+                handle.as_str(),
+                "Agent",
+            )?
             .join("workspace");
         if root.join(&path).as_os_str().len() > 900 {
             return Err(blocked());
@@ -555,16 +570,10 @@ pub(crate) fn resolve(
     data: &Path,
     private_data: &Path,
     agent: &str,
-    name: Option<&str>,
+    profile: Option<Profile>,
     scope: Option<Hosted>,
 ) -> Result<(NativeStorage, [u8; 32])> {
-    let placement = open_placement(
-        data,
-        private_data,
-        agent,
-        Open::Ordinary(name.map(str::to_owned)),
-        scope,
-    )?;
+    let placement = open_placement(data, private_data, agent, Open::Ordinary(profile), scope)?;
     Ok((placement.storage, placement.witness))
 }
 
@@ -574,8 +583,22 @@ pub(crate) struct Placement {
     pub recovery: Option<String>,
 }
 
+pub(crate) struct Profile {
+    name: String,
+    handle: String,
+}
+
+impl Profile {
+    pub(crate) fn new(name: &str, handle: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            handle: handle.to_owned(),
+        }
+    }
+}
+
 pub(crate) enum Open {
-    Ordinary(Option<String>),
+    Ordinary(Option<Profile>),
     Execution,
 }
 
@@ -586,8 +609,8 @@ pub(crate) fn open_placement(
     access: Open,
     scope: Option<Hosted>,
 ) -> Result<Placement> {
-    let name = match &access {
-        Open::Ordinary(name) => name.as_deref(),
+    let profile = match &access {
+        Open::Ordinary(profile) => profile.as_ref(),
         Open::Execution => None,
     };
     let mut owner = Owner::load(data)?;
@@ -601,10 +624,10 @@ pub(crate) fn open_placement(
     }
     let lease = control(data, "generation.lock")?;
     lease.try_lock_shared().map_err(|_| blocked())?;
-    if name.is_some() {
+    if profile.is_some() {
         owner.prepare_root(data)?;
     }
-    let index = owner.bind(agent, name, scope)?;
+    let index = owner.bind(agent, profile, scope)?;
     let b = owner.state.bindings[index].clone();
     if b.suspension.is_some() && matches!(access, Open::Ordinary(_)) {
         return Err(blocked());
@@ -835,7 +858,13 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let data = tmp.path().canonicalize()?;
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
-        let (storage, _) = resolve(&data, &data, "agent", Some("Daisy"), None)?;
+        let (storage, _) = resolve(
+            &data,
+            &data,
+            "agent",
+            Some(Profile::new("Daisy", "daisy")),
+            None,
+        )?;
         let path = storage.workspace();
         drop(track_runtime(&data, storage, "current", None)?);
         let owner = Owner::load(&data)?;
@@ -899,7 +928,13 @@ mod tests {
         let data = &base.join("state");
         fs::create_dir(data)?;
         fs::set_permissions(data, fs::Permissions::from_mode(0o700))?;
-        let (storage, key) = resolve(data, data, "agent", Some("Corgi"), None)?;
+        let (storage, key) = resolve(
+            data,
+            data,
+            "agent",
+            Some(Profile::new("Corgi", "corgi")),
+            None,
+        )?;
         let storage = track_runtime(data, storage, "current", None)?;
         let initial = storage.workspace();
         fs::write(initial.join(".hidden"), "first")?;
@@ -973,7 +1008,14 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let data = tmp.path().canonicalize()?;
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
-        let held = resolve(&data, &data, "local", Some("Corgi"), None)?.0;
+        let held = resolve(
+            &data,
+            &data,
+            "local",
+            Some(Profile::new("Corgi", "corgi")),
+            None,
+        )?
+        .0;
         let mut paths = std::collections::BTreeSet::from([held.workspace()]);
         for (index, server, account) in [
             (1, 1, "sameprefix1"),
@@ -989,8 +1031,14 @@ mod tests {
                 address: format!("https://example.test:{server}"),
                 computer: "mac".into(),
             };
-            let (storage, secret) =
-                resolve(&data, &directory, "shared", Some("Corgi"), Some(scope))?;
+            let (storage, secret) = resolve(
+                &data,
+                &directory,
+                "shared",
+                Some(Profile::new("Corgi", "corgi")),
+                Some(scope),
+            )?;
+            assert!(storage.workspace().ends_with("agents/corgi/workspace"));
             assert!(paths.insert(storage.workspace()));
             let first = reservation(&data, secret, 1, None, None)?;
             let committed = Some("execution".to_owned());
@@ -1018,7 +1066,13 @@ mod tests {
         let data = base.join("state");
         fs::create_dir(&data)?;
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
-        let (held, secret) = resolve(&data, &data, "agent", Some("Daisy"), None)?;
+        let (held, secret) = resolve(
+            &data,
+            &data,
+            "agent",
+            Some(Profile::new("Daisy", "daisy")),
+            None,
+        )?;
         let moved = base.join("renamed");
         fs::rename(default_root(&data)?, &moved)?;
         let mut owner = Owner::load(&data)?;
@@ -1043,18 +1097,25 @@ mod tests {
         fs::set_permissions(data, fs::Permissions::from_mode(0o700))?;
         directory(data).map_err(|e| Error::other(format!("directory: {e}")))?;
         Owner::load(data).map_err(|e| Error::other(format!("owner: {e}")))?;
-        let first = resolve(data, data, "a", Some("Café"), None)?.0;
+        let first = resolve(data, data, "a", Some(Profile::new("Café", "coffee")), None)?.0;
         let root = default_root(data)?;
-        assert_eq!(first.workspace(), root.join("agents/Café/workspace"));
+        assert_eq!(first.workspace(), root.join("agents/coffee/workspace"));
         assert!(!first.root().join("workspace").exists());
         assert_eq!(
-            resolve(data, data, "a", Some("renamed"), None)?
-                .0
-                .workspace(),
+            resolve(
+                data,
+                data,
+                "a",
+                Some(Profile::new("Renamed", "coffee")),
+                None
+            )?
+            .0
+            .workspace(),
             first.workspace()
         );
-        let other = resolve(data, data, "b", Some("CAFE\u{301}"), None)?.0;
-        assert_eq!(other.workspace(), root.join("agents/CAFÉ-2/workspace"));
+        fs::create_dir(root.join("agents/TEA"))?;
+        let other = resolve(data, data, "b", Some(Profile::new("Café", "tea")), None)?.0;
+        assert_eq!(other.workspace(), root.join("agents/tea-2/workspace"));
         let gone = first.workspace().with_extension("saved");
         fs::rename(first.workspace(), &gone)?;
         symlink(&gone, first.workspace())?;
