@@ -223,9 +223,9 @@ impl Store {
         })
     }
 
-    pub async fn system_prompt(
+    pub async fn system_prompt<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         now: i64,
     ) -> Result<String, StoreError> {
@@ -273,9 +273,9 @@ impl Store {
             ))
         })
     }
-    pub async fn save_system_prompt(
+    pub async fn save_system_prompt<'a>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
         agent_id: &str,
         content: &str,
         now: i64,
@@ -284,8 +284,9 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let actor = actor.into();
         operation!(self, notify Agent(agent_id), |connection, dialect| {
-            let owner = owned_agent!(connection, dialect, actor, agent, now);
+            let owner = authority::product_owned_agent!(self, connection, dialect, actor, agent, now);
             if owner.desired_state == "DELETING" {
                 return Err(StoreError::InvalidTransition);
             }

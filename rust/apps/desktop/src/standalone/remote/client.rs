@@ -324,6 +324,28 @@ impl LocalAgents for Client {
             .map_err(error)?;
         self.project(agent).await.map(Response::new)
     }
+
+    async fn get_system_prompt(
+        &self,
+        request: Request<wire::AgentRequest>,
+    ) -> Result<Response<wire::SystemPrompt>, Status> {
+        let content = commands::desktop_get_system_prompt(&self.0, request.into_inner().agent_id)
+            .await
+            .map_err(error)?;
+        Ok(Response::new(wire::SystemPrompt { content }))
+    }
+
+    async fn save_system_prompt(
+        &self,
+        request: Request<wire::SaveSystemPromptRequest>,
+    ) -> Result<Response<wire::SystemPrompt>, Status> {
+        let request = request.into_inner();
+        let content =
+            commands::desktop_save_system_prompt(&self.0, request.agent_id, request.content)
+                .await
+                .map_err(error)?;
+        Ok(Response::new(wire::SystemPrompt { content }))
+    }
 }
 
 #[tonic::async_trait]

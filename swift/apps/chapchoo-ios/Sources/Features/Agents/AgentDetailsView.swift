@@ -86,13 +86,16 @@ private final class AgentDetailsModel {
 }
 
 struct AgentDetailsView: View {
+  let active: ActiveClient
   let didEdit: () -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var details: AgentDetailsModel
   @State private var lifecycle: Chapchoo_Computers_Action?
   @State private var editing = false
+  @State private var editingPrompt = false
 
   init(active: ActiveClient, initial: ChatSnapshot, didEdit: @escaping () -> Void) {
+    self.active = active
     self.didEdit = didEdit
     _details = State(initialValue: AgentDetailsModel(active: active, record: initial.record))
   }
@@ -121,6 +124,20 @@ struct AgentDetailsView: View {
             LabeledContent("Model connection", value: connection)
               .padding(12).chapchooCard()
           }
+          Button {
+            editingPrompt = true
+          } label: {
+            HStack {
+              Text("System prompt")
+              Spacer()
+              Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+            }
+            .frame(minHeight: ChapchooMetrics.touchTarget)
+            .padding(.horizontal, ChapchooTheme.contentPadding)
+            .chapchooCard()
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("agent-system-prompt")
           if let error = details.error { ChapchooNotice(message: error) }
           VStack(alignment: .leading, spacing: 12) {
             Text("Computer").font(.title3.weight(.semibold))
@@ -190,6 +207,9 @@ struct AgentDetailsView: View {
         }
         .interactiveDismissDisabled(details.busy)
         .chapchooSheet()
+      }
+      .fullScreenCover(isPresented: $editingPrompt) {
+        AgentSystemPromptEditor(active: active, agentID: details.observed.agent.id)
       }
       .task { await details.load() }
       .task { await details.observe() }

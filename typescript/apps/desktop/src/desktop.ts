@@ -97,6 +97,10 @@ export const desktop = {
     }),
   checkHandle: (candidate: string): Promise<boolean> =>
     invoke("desktop_check_agent_handle", { candidate }),
+  getSystemPrompt: (agent: Agent): Promise<string> =>
+    invoke("desktop_get_system_prompt", { agentId: agent.id }),
+  saveSystemPrompt: (agent: Agent, content: string): Promise<string> =>
+    invoke("desktop_save_system_prompt", { agentId: agent.id, content }),
   registerKey: (
     requestId: string,
     name: string,
@@ -134,6 +138,8 @@ export type AgentOperations = Pick<
   | "connections"
   | "profiles"
   | "updateProfile"
+  | "getSystemPrompt"
+  | "saveSystemPrompt"
   | "checkHandle"
   | "registerKey"
   | "startDevice"

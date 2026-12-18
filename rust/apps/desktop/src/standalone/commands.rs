@@ -81,6 +81,29 @@ pub(super) struct ProfileDraft {
     palette_key: String,
 }
 
+pub(super) async fn desktop_get_system_prompt(
+    host: &Host,
+    agent_id: String,
+) -> DesktopResult<String> {
+    host.check()?;
+    Ok(host
+        .store
+        .system_prompt(&host.owner, &agent_id, now()?)
+        .await?)
+}
+
+pub(super) async fn desktop_save_system_prompt(
+    host: &Host,
+    agent_id: String,
+    content: String,
+) -> DesktopResult<String> {
+    host.check()?;
+    Ok(host
+        .store
+        .save_system_prompt(&host.owner, &agent_id, &content, now()?)
+        .await?)
+}
+
 pub(super) async fn desktop_update_agent_profile(
     host: &Host,
     agent_id: String,

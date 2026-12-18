@@ -235,6 +235,8 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::desktop_profiles,
             invoke::desktop_create_agent,
             invoke::desktop_update_agent_profile,
+            invoke::desktop_get_system_prompt,
+            invoke::desktop_save_system_prompt,
             invoke::desktop_check_agent_handle,
             invoke::desktop_codex_source,
             invoke::chat_prepare,

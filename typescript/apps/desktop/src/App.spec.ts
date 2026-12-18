@@ -59,6 +59,7 @@ async function installFixture(
         };
       }
       const agents = [...initial];
+      const prompts = new Map<string, string>();
       const connections: Connection[] = [];
       const conversations = new Map<string, FixtureChat>();
       const native = (
@@ -141,6 +142,7 @@ async function installFixture(
             args: {
               request?: { action: string; enabled?: boolean; id?: string };
               agentId?: string;
+              content?: string;
               agent?: string;
               handle?: string;
               candidate?: string;
@@ -319,6 +321,17 @@ async function installFixture(
                 const updated = { ...existing, name: args.draft.name };
                 agents[index] = updated;
                 return updated;
+              }
+              case "desktop_get_system_prompt":
+                return prompts.get(agentId) ?? "";
+              case "desktop_save_system_prompt": {
+                if (
+                  args.content === undefined ||
+                  args.content === "fixture save failure"
+                )
+                  throw new Error("Prompt could not be saved");
+                prompts.set(agentId, args.content);
+                return args.content;
               }
               case "desktop_register_key": {
                 const connection: Connection = {
@@ -920,6 +933,43 @@ test("opens the Agent detail page and updates the saved profile", async ({
   await expect(
     page.getByRole("navigation").getByRole("button", { name: "Atlas Prime" }),
   ).toBeVisible();
+});
+
+test("edits exact Agent instructions, keeps a failed draft and clears the saved prompt", async ({
+  page,
+}) => {
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await page.getByRole("button", { name: "Activity: Atlas" }).click();
+  await page.getByRole("link", { name: "Atlas Agent details" }).click();
+  const row = page.getByRole("button", { name: "Edit system prompt" });
+  const dialog = page.getByRole("dialog", { name: "System prompt" });
+  const instructions = dialog.getByRole("textbox", { name: "Instructions" });
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  await row.click();
+  await instructions.fill("fixture save failure");
+  await save.click();
+  await expect(
+    dialog.getByText(
+      "The system prompt could not be saved. Your text is retained.",
+    ),
+  ).toBeVisible();
+  await expect(instructions).toHaveValue("fixture save failure");
+  const content = "  Use a formal tone.\n한국어 지침\n";
+  await instructions.fill(content);
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await row.click();
+  await expect(instructions).toHaveValue(content);
+  await instructions.fill("");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await row.click();
+  await expect(instructions).toHaveValue("");
 });
 
 test("switches Agents, answers a native approval and preserves the selected runtime", async ({

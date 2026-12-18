@@ -308,4 +308,6 @@ service LocalAgents {
   rpc Create(CreateAgentRequest) returns (CreateAgentResult);
   rpc CreationResult(CreationResultRequest) returns (HistoricalCreationResult);
   rpc UpdateProfile(UpdateAgentProfileRequest) returns (Agent);
+  rpc GetSystemPrompt(AgentRequest) returns (SystemPrompt);
+  rpc SaveSystemPrompt(SaveSystemPromptRequest) returns (SystemPrompt);
 }

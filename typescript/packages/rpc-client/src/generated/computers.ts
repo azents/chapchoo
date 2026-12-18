@@ -6838,6 +6838,25 @@ export const LocalAgentsService = {
     responseSerialize: (value: Agent): Buffer => Buffer.from(Agent.encode(value).finish()),
     responseDeserialize: (value: Buffer): Agent => Agent.decode(value),
   },
+  getSystemPrompt: {
+    path: "/chapchoo.computers.LocalAgents/GetSystemPrompt" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: SystemPrompt): Buffer => Buffer.from(SystemPrompt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SystemPrompt => SystemPrompt.decode(value),
+  },
+  saveSystemPrompt: {
+    path: "/chapchoo.computers.LocalAgents/SaveSystemPrompt" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SaveSystemPromptRequest): Buffer =>
+      Buffer.from(SaveSystemPromptRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SaveSystemPromptRequest => SaveSystemPromptRequest.decode(value),
+    responseSerialize: (value: SystemPrompt): Buffer => Buffer.from(SystemPrompt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SystemPrompt => SystemPrompt.decode(value),
+  },
 } as const;
 
 export interface LocalAgentsServer extends UntypedServiceImplementation {
@@ -6852,6 +6871,8 @@ export interface LocalAgentsServer extends UntypedServiceImplementation {
   create: handleUnaryCall<CreateAgentRequest, CreateAgentResult>;
   creationResult: handleUnaryCall<CreationResultRequest, HistoricalCreationResult>;
   updateProfile: handleUnaryCall<UpdateAgentProfileRequest, Agent>;
+  getSystemPrompt: handleUnaryCall<AgentRequest, SystemPrompt>;
+  saveSystemPrompt: handleUnaryCall<SaveSystemPromptRequest, SystemPrompt>;
 }
 
 export interface LocalAgentsClient extends Client {
@@ -7010,6 +7031,36 @@ export interface LocalAgentsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: Agent) => void,
+  ): ClientUnaryCall;
+  getSystemPrompt(
+    request: AgentRequest,
+    callback: (error: ServiceError | null, response: SystemPrompt) => void,
+  ): ClientUnaryCall;
+  getSystemPrompt(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SystemPrompt) => void,
+  ): ClientUnaryCall;
+  getSystemPrompt(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SystemPrompt) => void,
+  ): ClientUnaryCall;
+  saveSystemPrompt(
+    request: SaveSystemPromptRequest,
+    callback: (error: ServiceError | null, response: SystemPrompt) => void,
+  ): ClientUnaryCall;
+  saveSystemPrompt(
+    request: SaveSystemPromptRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SystemPrompt) => void,
+  ): ClientUnaryCall;
+  saveSystemPrompt(
+    request: SaveSystemPromptRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SystemPrompt) => void,
   ): ClientUnaryCall;
 }
 

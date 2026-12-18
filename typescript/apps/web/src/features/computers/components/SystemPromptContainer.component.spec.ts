@@ -1,8 +1,8 @@
+import { systemPromptCopy } from "@chapchoo/chat/systemPromptCopy";
 import { expect, test } from "@playwright/test";
 import superjson from "superjson";
 import { z } from "zod";
 import { containerUser } from "../chat/components/chatContainerFixture";
-import { systemPromptCopy } from "../systemPromptCopy";
 
 const copy = systemPromptCopy("en");
 test("system prompt container submits exact text and reads the saved setting after reopen", async ({

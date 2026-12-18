@@ -1143,6 +1143,36 @@ async fn paired_creation_is_scoped_and_read_only_recovery_does_not_start_work() 
     assert!(
         matches!(create().await?,Some(wire::create_agent_result::Outcome::Agent(v)) if v.id==agent.id)
     );
+    let read_prompt = || async {
+        client
+            .get_system_prompt(Request::new(wire::AgentRequest {
+                agent_id: agent.id.clone(),
+            }))
+            .await
+            .map(|response| response.into_inner().content)
+    };
+    assert_eq!(read_prompt().await?, "");
+    for content in ["  Korean only\n한국어\n", ""] {
+        let saved = client
+            .save_system_prompt(Request::new(wire::SaveSystemPromptRequest {
+                agent_id: agent.id.clone(),
+                content: content.to_owned(),
+            }))
+            .await?
+            .into_inner();
+        assert_eq!(saved.content, content);
+        assert_eq!(read_prompt().await?, content);
+    }
+    assert!(
+        client
+            .save_system_prompt(Request::new(wire::SaveSystemPromptRequest {
+                agent_id: agent.id.clone(),
+                content: "가".repeat(6_000),
+            }))
+            .await
+            .is_err()
+    );
+    assert_eq!(read_prompt().await?, "");
     let _change = tokio::time::timeout(Duration::from_secs(3), changes.next())
         .await?
         .ok_or("No change")??;

@@ -396,6 +396,26 @@ export function remoteAgents(
         throw new Error("The saved Agent did not match this profile.");
       return agent(saved, scope);
     },
+    async getSystemPrompt(current): Promise<string> {
+      const saved = await callClient(
+        { ...scope, agentId: current.id, agentHandle: current.handle },
+        "get_system_prompt",
+        computers.AgentRequest,
+        computers.SystemPrompt,
+        { agentId: current.id },
+      );
+      return saved.content;
+    },
+    async saveSystemPrompt(current, content): Promise<string> {
+      const saved = await callClient(
+        { ...scope, agentId: current.id, agentHandle: current.handle },
+        "save_system_prompt",
+        computers.SaveSystemPromptRequest,
+        computers.SystemPrompt,
+        { agentId: current.id, content },
+      );
+      return saved.content;
+    },
     async checkHandle(candidate): Promise<boolean> {
       const { available } = await callClient(
         scope,

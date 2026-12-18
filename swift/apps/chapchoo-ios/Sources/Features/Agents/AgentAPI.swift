@@ -362,6 +362,39 @@ extension ActiveClient {
     }
   }
 
+  func systemPrompt(agentID: String) async throws -> String {
+    try await connection.call(credential) { rpc, headers in
+      var request = Chapchoo_Computers_AgentRequest()
+      request.agentID = agentID
+      let prompt: Chapchoo_Computers_SystemPrompt =
+        if self.isMac {
+          try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc)
+            .getSystemPrompt(request, metadata: headers, options: VerifiedConnection.deadline)
+        } else {
+          try await Chapchoo_Computers_Agents.Client(wrapping: rpc)
+            .getSystemPrompt(request, metadata: headers, options: VerifiedConnection.deadline)
+        }
+      return prompt.content
+    }
+  }
+
+  func saveSystemPrompt(agentID: String, content: String) async throws {
+    try await connection.call(credential) { rpc, headers in
+      var request = Chapchoo_Computers_SaveSystemPromptRequest()
+      request.agentID = agentID
+      request.content = content
+      let saved: Chapchoo_Computers_SystemPrompt =
+        if self.isMac {
+          try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc)
+            .saveSystemPrompt(request, metadata: headers, options: VerifiedConnection.deadline)
+        } else {
+          try await Chapchoo_Computers_Agents.Client(wrapping: rpc)
+            .saveSystemPrompt(request, metadata: headers, options: VerifiedConnection.deadline)
+        }
+      guard saved.content == content else { throw ClientFailure.invalidResponse }
+    }
+  }
+
   func computerAction(_ action: Chapchoo_Computers_Action, current: AgentRecord) async throws
     -> AgentRecord
   {
