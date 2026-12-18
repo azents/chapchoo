@@ -216,7 +216,7 @@ function VoiceFeedback({
               : message.help}
           </span>
         </div>
-        {retryable && (
+        {retryable && voice.canStart !== false && (
           <Button
             variant="subtle"
             size="xs"
@@ -653,7 +653,7 @@ export function Chat(props: ChatProps): ReactElement {
                       />
                       <div className={classes.composerRight}>
                         <span>{c.codex}</span>
-                        {voice ? (
+                        {voice && voice.canStart !== false ? (
                           <ActionIcon
                             variant="filled"
                             className={classes.voiceStart}

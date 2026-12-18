@@ -14,6 +14,7 @@ const browser: VoicePeerEnvironment = {
   audio: () => new Audio(),
   stream: (track) => new MediaStream([track]),
 };
+const disconnectedGraceMs = 10_000;
 
 export interface VoicePeer {
   mute(): void;
@@ -91,10 +92,12 @@ export async function openVoicePeer(
   let generation = 0;
   let sender: RTCRtpSender | null = null;
   let connected = false;
+  let disconnectedTimer: ReturnType<typeof setTimeout> | undefined;
   const close = (): void => {
     if (lifetime.signal.aborted) return;
     lifetime.abort();
     signal.removeEventListener("abort", close);
+    clearTimeout(disconnectedTimer);
     generation++;
     release(mic);
     mic = null;
@@ -203,8 +206,18 @@ export async function openVoicePeer(
         .catch(failed);
     };
     pc.onconnectionstatechange = (): void => {
-      if (["failed", "closed", "disconnected"].includes(pc.connectionState))
+      if (pc.connectionState === "disconnected") {
+        disconnectedTimer ??= setTimeout(() => {
+          disconnectedTimer = undefined;
+          if (pc.connectionState === "disconnected") failed();
+        }, disconnectedGraceMs);
+        return;
+      }
+      clearTimeout(disconnectedTimer);
+      disconnectedTimer = undefined;
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
         failed();
+      }
     };
     await pc.setLocalDescription(await pc.createOffer());
     await until(

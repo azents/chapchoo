@@ -176,6 +176,38 @@ test("mute releases the microphone; explicit unmute replaces it and peer failure
   assert.equal(interruptions, 1);
 });
 
+test("the original peer survives a brief disconnect and retires on a sustained one", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const mic = microphone();
+  const { env, peer } = fixture(async () => mic);
+  let interruptions = 0;
+  const call = await openVoicePeer(
+    new AbortController().signal,
+    async () => "fixture-answer",
+    () => interruptions++,
+    env,
+  );
+  const transition = (state) => {
+    peer.connectionState = state;
+    peer.onconnectionstatechange();
+  };
+  transition("disconnected");
+  t.mock.timers.tick(5_000);
+  assert.equal(mic.track.stopped, false);
+  transition("connected");
+  t.mock.timers.tick(5_000);
+  assert.equal(peer.closed, false);
+  assert.equal(interruptions, 0);
+
+  transition("disconnected");
+  t.mock.timers.tick(10_000);
+  assert.equal(peer.closed, true);
+  assert.equal(mic.track.stopped, true);
+  assert.equal(interruptions, 1);
+  call.close();
+  assert.equal(interruptions, 1);
+});
+
 test("data-only or one-way answers cannot report a connected call", async () => {
   for (const direction of [null, "recvonly", "sendonly", "inactive"]) {
     const mic = microphone();

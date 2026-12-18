@@ -36,6 +36,10 @@ targets:
   Chapchoo:
     type: application
     platform: iOS
+    info:
+      path: Generated/Info.plist
+      properties:
+        UIBackgroundModes: [audio]
     sources:
       - Sources
       - Generated

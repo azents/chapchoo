@@ -6,6 +6,7 @@ import type { ChatProps } from "../types";
 export function useChatCall(
   agentId: string,
   refreshMessages: () => void,
+  canStart: boolean,
   conversationId?: string,
   nativeSession?: string,
 ): ChatProps["voice"] {
@@ -32,6 +33,7 @@ export function useChatCall(
     },
     agentId,
     refreshMessages,
+    canStart,
     conversationId,
     nativeSession,
   );

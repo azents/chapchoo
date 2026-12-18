@@ -388,7 +388,8 @@ export function DesktopChat({
     desktopVoice(scope),
     agent.id,
     messages.refresh,
-    nativeWritable && !header.workspaceMaintenance ? conversationId : undefined,
+    nativeWritable && !header.workspaceMaintenance,
+    conversationId,
     native?.nativeSessionId,
     scope ? JSON.stringify([scope.account, scope.workspaceId]) : undefined,
   );
