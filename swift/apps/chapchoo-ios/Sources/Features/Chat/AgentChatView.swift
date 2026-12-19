@@ -239,14 +239,15 @@ struct AgentChatView: View {
 
   private var transcript: some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 16) {
+      // Keep scroll targets full width. The inset belongs inside each target.
+      LazyVStack(spacing: ChapchooMetrics.largeSpacing) {
         if model.hasOlder {
           Button("Load Earlier Messages") {
             scroll.beginReading()
             model.readOlder()
           }
           .disabled(model.loadingOlder)
-          .frame(maxWidth: .infinity)
+          .chatColumn()
         }
         ForEach(model.visibleMessages) { message in
           MessageRow(
@@ -258,23 +259,27 @@ struct AgentChatView: View {
             },
             open: { attachment in model.openOriginal(attachment, message: message) }
           )
+          .chatColumn()
           .id(message.id)
         }
         if !model.state.loaded, model.headlineError == nil {
-          ChapchooLoading("Loading conversation…").accessibilityIdentifier("conversation-loading")
+          ChapchooLoading("Loading conversation…")
+            .chatColumn()
+            .accessibilityIdentifier("conversation-loading")
         }
         ForEach(model.pending) { item in
-          OutgoingRow(item: item, model: model).id(item.id)
+          OutgoingRow(item: item, model: model)
+            .chatColumn()
+            .id(item.id)
         }
         ForEach(model.questions) { item in
           Button("Respond to Request", systemImage: "questionmark.bubble") { question = item }
             .disabled(!model.connected || model.activityReadFailed || model.working)
+            .chatColumn(alignment: .leading)
         }
       }
       .scrollTargetLayout()
-      .padding(16)
-      .frame(maxWidth: ChapchooMetrics.readingMeasure)
-      .frame(maxWidth: .infinity)
+      .padding(.vertical, ChapchooTheme.contentPadding)
     }
     .accessibilityIdentifier("chat-transcript")
     .defaultScrollAnchor(.bottom, for: .alignment)
@@ -306,10 +311,8 @@ struct AgentChatView: View {
       case .connecting, .listening, .muted: voiceComposer
       }
     }
-    .frame(maxWidth: ChapchooMetrics.readingMeasure)
-    .padding(.horizontal, ChapchooTheme.contentPadding)
+    .chatColumn()
     .padding(.bottom, 6)
-    .frame(maxWidth: .infinity)
   }
 
   private var canStartVoice: Bool {
@@ -470,6 +473,14 @@ struct AgentChatView: View {
     } catch {
       if !Task.isCancelled { fileError = ClientModel.message(error) }
     }
+  }
+}
+
+extension View {
+  fileprivate func chatColumn(alignment: Alignment = .center) -> some View {
+    frame(maxWidth: ChapchooMetrics.readingMeasure, alignment: alignment)
+      .padding(.horizontal, ChapchooTheme.contentPadding)
+      .frame(maxWidth: .infinity)
   }
 }
 
