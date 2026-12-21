@@ -923,22 +923,32 @@ mod tests {
 
     #[test]
     fn moves_all_and_retains_sources() -> Result<()> {
+        fn at<T>(step: &'static str, result: Result<T>) -> Result<T> {
+            result.map_err(|error| relocation::move_context(error, step))
+        }
+
         let tmp = tempfile::tempdir()?;
         let base = tmp.path().canonicalize()?;
         let data = &base.join("state");
         fs::create_dir(data)?;
         fs::set_permissions(data, fs::Permissions::from_mode(0o700))?;
-        let (storage, key) = resolve(
-            data,
-            data,
-            "agent",
-            Some(Profile::new("Corgi", "corgi")),
-            None,
+        let (storage, key) = at(
+            "resolve initial workspace",
+            resolve(
+                data,
+                data,
+                "agent",
+                Some(Profile::new("Corgi", "corgi")),
+                None,
+            ),
         )?;
-        let storage = track_runtime(data, storage, "current", None)?;
+        let storage = at(
+            "track initial runtime",
+            track_runtime(data, storage, "current", None),
+        )?;
         let initial = storage.workspace();
         fs::write(initial.join(".hidden"), "first")?;
-        let owner = Owner::load(data)?;
+        let owner = at("load initial catalog", Owner::load(data))?;
         let file_pin = Pin::read(&File::open(initial.join(".hidden"))?)?;
         let binding = owner.state.bindings[0].reference;
         let generation = owner.state.generation;
@@ -949,32 +959,43 @@ mod tests {
             binding,
             generation,
         };
-        references.suspend(false)?;
+        at("suspend while runtime is live", references.suspend(false))?;
         assert!(local(data, "agent").is_err());
-        references.suspend(true)?;
+        at("mark runtime exited", references.suspend(true))?;
         assert!(local(data, "agent").is_err());
-        let resume = open_placement(data, data, "agent", Open::Execution, None)?;
-        drop(track_runtime(
-            data,
-            resume.storage,
-            "current",
-            resume.recovery.as_deref(),
+        let resume = at(
+            "open suspended workspace for execution",
+            open_placement(data, data, "agent", Open::Execution, None),
+        )?;
+        drop(at(
+            "resume suspended runtime",
+            track_runtime(data, resume.storage, "current", resume.recovery.as_deref()),
         )?);
-        drop(local(data, "agent")?);
-        let token = references.record(Path::new(".hidden"), &relocation::physical(&file_pin)?)?;
-        let mut owner = Owner::load(data)?;
+        drop(at("open resumed workspace", local(data, "agent"))?);
+        let physical = at("encode original pin", relocation::physical(&file_pin))?;
+        let token = at(
+            "record original reference",
+            references.record(Path::new(".hidden"), &physical),
+        )?;
+        let mut owner = at("load catalog before first move", Owner::load(data))?;
         let target = base.join("New root");
         fs::create_dir(&target)?;
-        let plan = owner.review(data, target.clone())?;
+        let plan = at("review first move", owner.review(data, target.clone()))?;
         assert!(owner.transfer(data, &plan).is_err());
         drop(storage);
-        owner.transfer(data, &plan)?;
+        at(
+            "transfer after releasing generation lease",
+            owner.transfer(data, &plan),
+        )?;
         drop(owner);
-        let (next, again) = resolve(data, data, "agent", None, None)?;
+        let (next, again) = at(
+            "resolve moved workspace",
+            resolve(data, data, "agent", None, None),
+        )?;
         assert_eq!(key, again);
         assert!(next.workspace().starts_with(target));
         assert!(references.lookup(&token).is_err());
-        let owner = Owner::load(data)?;
+        let owner = at("load catalog after first move", Owner::load(data))?;
         let current = References {
             generation: owner.state.generation,
             ..references
@@ -982,10 +1003,13 @@ mod tests {
         let new_pin = Pin::read(&File::open(next.workspace().join(".hidden"))?)?;
         assert_eq!(
             owner.state.bindings[0].originals[0].physical,
-            Some(relocation::physical(&new_pin)?)
+            Some(at("encode moved file pin", relocation::physical(&new_pin))?)
         );
         drop(owner);
-        assert_eq!(current.lookup(&token)?, Path::new(".hidden"));
+        assert_eq!(
+            at("look up moved original", current.lookup(&token))?,
+            Path::new(".hidden")
+        );
         assert_eq!(
             fs::read_to_string(next.workspace().join(".hidden"))?,
             "first"
@@ -993,12 +1017,22 @@ mod tests {
         fs::write(next.workspace().join(".hidden"), "latest")?;
         drop(next);
         assert_eq!(fs::read_to_string(initial.join(".hidden"))?, "first");
-        let mut owner = Owner::load(data)?;
-        let plan = owner.review(data, default_root(data)?)?;
-        owner.transfer(data, &plan)?;
+        let mut owner = at("load catalog before return move", Owner::load(data))?;
+        let plan = at(
+            "review return move",
+            owner.review(data, default_root(data)?),
+        )?;
+        at(
+            "transfer back to retained root",
+            owner.transfer(data, &plan),
+        )?;
         drop(owner);
         assert_eq!(
-            fs::read_to_string(local(data, "agent")?.workspace().join(".hidden"))?,
+            fs::read_to_string(
+                at("open returned workspace", local(data, "agent"))?
+                    .workspace()
+                    .join(".hidden")
+            )?,
             "latest"
         );
         Ok(())
