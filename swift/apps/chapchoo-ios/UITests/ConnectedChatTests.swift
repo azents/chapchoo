@@ -262,6 +262,17 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       chunk.content = body.subdata(in: start..<min(start + Int(request.length), body.count))
       return chunk
     }
+    Self.unary(&router, Chat.SubmitInput.descriptor, Chapchoo_Conversations_OwnerInputPiece.self) {
+      input in
+      var receipt = Chapchoo_Conversations_InputAcceptance()
+      receipt.id = "fixture-queued"
+      receipt.requestID = input.requestID
+      receipt.conversationID = input.conversationID
+      receipt.target = input.target
+      var result = Chapchoo_Conversations_OwnerInputProgress()
+      result.outcome = .accepted(receipt)
+      return result
+    }
     Self.unary(&router, Chat.Inputs.descriptor, Chapchoo_Conversations_OwnerInputsRequest.self) {
       _ in
       if availability.unavailable.withLock({ $0 }) {
@@ -658,6 +669,8 @@ final class ConnectedChatTests: XCTestCase {
   private static func exerciseTranscript(_ app: XCUIApplication, availability: ActivityAvailability)
   {
     let transcript = app.scrollViews["chat-transcript"]
+    let leading = app.staticTexts[ConnectedChatFixture.body].frame.minX
+    XCTAssertGreaterThan(leading, transcript.frame.minX)
     let jump = app.buttons["View new messages"]
     availability.replies.withLock { $0 = (1...20).map { "Earlier reply \($0)" } }
     availability.changed()
@@ -669,6 +682,7 @@ final class ConnectedChatTests: XCTestCase {
     let latest = app.staticTexts["Arrived at the bottom"]
     XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 10))
     XCTAssertLessThanOrEqual(latest.frame.maxY, transcript.frame.maxY)
+    XCTAssertEqual(latest.frame.minX, leading, accuracy: 1)
     XCTAssertFalse(jump.exists)
     capture("Following replies", in: app)
 
@@ -686,6 +700,7 @@ final class ConnectedChatTests: XCTestCase {
     jump.tap()
     XCTAssertTrue(unseen.wait(for: \.isHittable, toEqual: true, timeout: 10))
     XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(unseen.frame.minX, leading, accuracy: 1)
 
     let reply = (1...85).map { "Line \($0)" }.joined(separator: "\n")
     availability.replies.withLock { $0.append(reply) }
@@ -696,6 +711,17 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertLessThanOrEqual(longReply.frame.maxY, transcript.frame.maxY + 1)
     XCTAssertFalse(jump.exists)
     capture("End of a long reply", in: app)
+
+    let composer = app.descendants(matching: .any).matching(identifier: "message-composer")
+      .firstMatch
+    composer.tap()
+    composer.typeText("Hi")
+    app.buttons["Send"].tap()
+    let sender = transcript.staticTexts["You"]
+    XCTAssertTrue(sender.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertEqual(longReply.frame.minX, leading, accuracy: 1)
+    XCTAssertEqual(sender.frame.maxX, 2 * transcript.frame.midX - leading, accuracy: 1)
+    capture("Queued message after a long reply", in: app)
   }
 
   @MainActor
