@@ -146,19 +146,59 @@ pub(super) struct Review {
     volume: [u8; 16],
     previous: Option<usize>,
 }
+
+fn move_blocked(check: &'static str) -> Error {
+    move_context(blocked(), check)
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+struct MoveTestContext(String);
+
+#[cfg(test)]
+impl std::fmt::Display for MoveTestContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+impl std::error::Error for MoveTestContext {}
+
+pub(super) fn move_context(error: Error, _check: &'static str) -> Error {
+    #[cfg(test)]
+    {
+        let kind = error.kind();
+        let detail = match error
+            .get_ref()
+            .and_then(|cause| cause.downcast_ref::<MoveTestContext>())
+        {
+            Some(inner) => inner.0.clone(),
+            None => format!("{kind:?} (OS code {:?})", error.raw_os_error()),
+        };
+        Error::new(kind, MoveTestContext(format!("{_check}: {detail}")))
+    }
+    #[cfg(not(test))]
+    error
+}
+
 impl Owner {
     pub(super) fn review(&self, data: &Path, destination: PathBuf) -> Result<Review> {
         if self.state.root_stage.is_some() || self.state.staged.is_some() {
-            return Err(blocked());
+            return Err(move_blocked("workspace preparation is pending"));
         }
         let mut source = BTreeMap::new();
-        let parent = destination.parent().ok_or_else(blocked)?;
-        directory(parent)?;
+        let parent = destination
+            .parent()
+            .ok_or_else(|| move_blocked("destination has no parent"))?;
+        directory(parent).map_err(|e| move_context(e, "open destination parent"))?;
         if (destination.starts_with(data) && destination != default_root(data)?)
             || data.starts_with(&destination)
             || destination.as_os_str().len() > 800
         {
-            return Err(blocked());
+            return Err(move_blocked(
+                "destination conflicts with state or path limit",
+            ));
         }
         let previous = self
             .state
@@ -169,42 +209,62 @@ impl Owner {
             if destination != r.path
                 && (destination.starts_with(&r.path) || r.path.starts_with(&destination))
             {
-                return Err(blocked());
+                return Err(move_blocked("destination overlaps a retained root"));
             }
         }
         if let Some(tree) = &self.state.tree {
             if destination.starts_with(&tree.path) || tree.path.starts_with(&destination) {
-                return Err(blocked());
+                return Err(move_blocked("destination overlaps active root"));
             }
-            tree.verified(Path::new(""))?;
+            tree.verified(Path::new(""))
+                .map_err(|e| move_context(e, "verify active root identity"))?;
             for binding in &self.state.bindings {
                 if !binding.ready || binding.suspension.is_some() {
-                    return Err(blocked());
+                    return Err(move_blocked("source binding is not ready or is suspended"));
                 }
-                tree.verified(&binding.relative)?;
+                tree.verified(&binding.relative)
+                    .map_err(|e| move_context(e, "verify source binding identity"))?;
             }
-            source = inventory(&tree.path)?;
+            source = inventory(&tree.path).map_err(|e| move_context(e, "read source inventory"))?;
         }
-        let bytes = source
-            .values()
-            .try_fold(0_u64, |n, e| n.checked_add(e.bytes).ok_or_else(blocked))?;
+        let bytes = source.values().try_fold(0_u64, |n, e| {
+            n.checked_add(e.bytes)
+                .ok_or_else(|| move_blocked("source inventory size overflow"))
+        })?;
         let target = match directory(&destination) {
             Ok(file) => {
-                let m = file.metadata()?;
+                let m = file
+                    .metadata()
+                    .map_err(|e| move_context(e, "read destination metadata"))?;
                 if m.uid() != rustix::process::getuid().as_raw()
                     || m.mode() & 0o022 != 0
-                    || m.dev() != directory(parent)?.metadata()?.dev()
+                    || m.dev()
+                        != directory(parent)
+                            .and_then(|dir| dir.metadata())
+                            .map_err(|e| move_context(e, "read destination parent metadata"))?
+                            .dev()
                 {
-                    return Err(blocked());
+                    return Err(move_blocked(
+                        "destination ownership, mode or volume differs",
+                    ));
                 }
-                let pin = Pin::read(&file)?;
+                let pin = Pin::read(&file).map_err(|e| move_context(e, "read destination pin"))?;
                 if let Some(i) = previous {
                     let r = &self.state.retained[i];
-                    if r.pin != pin || inventory(&destination)? != r.files {
-                        return Err(blocked());
+                    if r.pin != pin {
+                        return Err(move_blocked("retained root identity differs"));
                     }
-                } else if !names(&destination)?.is_empty() {
-                    return Err(blocked());
+                    if inventory(&destination)
+                        .map_err(|e| move_context(e, "read retained inventory"))?
+                        != r.files
+                    {
+                        return Err(move_blocked("retained root inventory differs"));
+                    }
+                } else if !names(&destination)
+                    .map_err(|e| move_context(e, "list new destination"))?
+                    .is_empty()
+                {
+                    return Err(move_blocked("destination is not empty"));
                 }
                 Some(pin)
             }
@@ -215,11 +275,12 @@ impl Owner {
             {
                 None
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(move_context(e, "open destination root")),
         };
-        let free = rustix::fs::statvfs(parent)?;
+        let free = rustix::fs::statvfs(parent)
+            .map_err(|e| move_context(e.into(), "read destination capacity"))?;
         if free.f_bavail.saturating_mul(free.f_frsize) < bytes.saturating_add(1024 * 1024) {
-            return Err(blocked());
+            return Err(move_blocked("destination has insufficient capacity"));
         }
         Ok(Review {
             id: random()?,
@@ -230,20 +291,37 @@ impl Owner {
             previous,
             generation: self.state.generation,
             count: self.state.bindings.len(),
-            volume: volume(parent)?,
+            volume: volume(parent)
+                .map_err(|e| move_context(e, "read destination volume identity"))?,
         })
     }
     pub(super) fn transfer(&mut self, data: &Path, r: &Review) -> Result<()> {
-        let _lease = control(data, "generation.lock")?;
-        _lease.try_lock().map_err(|_| blocked())?;
-        let next = self.review(data, r.destination.clone())?;
-        if next.source != r.source
-            || next.generation != r.generation
-            || next.count != r.count
-            || next.target != r.target
-            || next.volume != r.volume
-        {
-            return Err(blocked());
+        let _lease = control(data, "generation.lock")
+            .map_err(|e| move_context(e, "open generation lease"))?;
+        _lease.try_lock().map_err(|error| {
+            move_blocked(if matches!(error, fs::TryLockError::WouldBlock) {
+                "generation lease still held"
+            } else {
+                "generation lease acquisition failed"
+            })
+        })?;
+        let next = self
+            .review(data, r.destination.clone())
+            .map_err(|e| move_context(e, "re-review under generation lease"))?;
+        if next.source != r.source {
+            return Err(move_blocked("re-reviewed source inventory differs"));
+        }
+        if next.generation != r.generation {
+            return Err(move_blocked("re-reviewed generation differs"));
+        }
+        if next.count != r.count {
+            return Err(move_blocked("re-reviewed binding count differs"));
+        }
+        if next.target != r.target {
+            return Err(move_blocked("re-reviewed destination pin differs"));
+        }
+        if next.volume != r.volume {
+            return Err(move_blocked("re-reviewed destination volume differs"));
         }
         let dest = &r.destination;
         let parent = dest.parent().ok_or_else(blocked)?;
@@ -262,7 +340,7 @@ impl Owner {
                 &mut copied,
             )?;
             if copied != r.source || inventory(&tree.path)? != r.source {
-                return Err(blocked());
+                return Err(move_blocked("source inventory changed during copy"));
             }
         }
         output.sync_all()?;
@@ -274,7 +352,7 @@ impl Owner {
                     .is_none_or(|s| s.hash != v.hash || s.bytes != v.bytes)
             })
         {
-            return Err(blocked());
+            return Err(move_blocked("staged copy differs from reviewed source"));
         }
         let mut tree = Tree::new(candidate.clone())?;
         if let Some(old) = &self.state.tree {
@@ -286,19 +364,19 @@ impl Owner {
             }
         }
         if Pin::read(&directory(&candidate)?)? != Pin::read(&output)? {
-            return Err(blocked());
+            return Err(move_blocked("staging directory identity changed"));
         }
         let name = dest.file_name().ok_or_else(blocked)?;
         let flags = if let Some(expected) = &r.target {
             if *expected != Pin::read(&directory(dest)?)? {
-                return Err(blocked());
+                return Err(move_blocked("destination identity changed"));
             }
             if let Some(i) = r.previous {
                 if inventory(dest)? != self.state.retained[i].files {
-                    return Err(blocked());
+                    return Err(move_blocked("retained destination inventory changed"));
                 }
             } else if !names(dest)?.is_empty() {
-                return Err(blocked());
+                return Err(move_blocked("destination is no longer empty"));
             }
             RenameFlags::EXCHANGE
         } else {
@@ -317,7 +395,9 @@ impl Owner {
         tree.path = dest.clone();
         tree.verified(Path::new(""))?;
         if inventory(dest)? != files {
-            return Err(blocked());
+            return Err(move_blocked(
+                "published destination differs from staged copy",
+            ));
         }
         if let Some(source) = &self.state.tree {
             for binding in &mut self.state.bindings {
@@ -345,12 +425,14 @@ impl Owner {
                         .source
                         .iter()
                         .find(|(key, item)| key.starts_with(&binding.relative) && item.pin == pin)
-                        .ok_or_else(blocked)?;
+                        .ok_or_else(|| move_blocked("original missing from reviewed inventory"))?;
                     let new_file = to.open_regular(path)?;
                     let new_pin =
                         Pin::read(&File::from(new_file.descriptor().try_clone_to_owned()?))?;
                     if files.get(key).is_none_or(|e| e.pin != new_pin) {
-                        return Err(blocked());
+                        return Err(move_blocked(
+                            "moved original identity differs from staged copy",
+                        ));
                     }
                     original.physical = Some(physical(&new_pin)?);
                 }
@@ -362,7 +444,7 @@ impl Owner {
         self.state.switching = None;
         if let Some(old) = self.state.tree.replace(tree) {
             if inventory(&old.path)? != r.source {
-                return Err(blocked());
+                return Err(move_blocked("retained source inventory changed"));
             }
             self.state.retained.push(Retained {
                 pin: Pin::read(&old.verified(Path::new(""))?)?,
