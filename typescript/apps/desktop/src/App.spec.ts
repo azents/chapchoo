@@ -1379,6 +1379,10 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
   const firstRepositoryPage = new Promise<void>((resolve) => {
     finishFirstRepositoryPage = resolve;
   });
+  let finishBotDiscovery = (): void => {};
+  const botDiscovery = new Promise<void>((resolve) => {
+    finishBotDiscovery = resolve;
+  });
   let deviceStarts = 0;
   const cancellations: string[] = [];
   const grantPages: string[] = [];
@@ -1485,8 +1489,9 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
           );
         }
         case "scope_choices": {
-          const { installationId } =
+          const { installationId, bot } =
             GitHub.GitHubScopeChoicesRequest.decode(request);
+          if (bot) await botDiscovery;
           if (installationId === 1n) await firstRepositoryPage;
           const installations = [1n, 2n].map((id) => ({
             id,
@@ -1545,12 +1550,22 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
   await account.click();
   await expect(page.getByRole("option", { name: "@existing" })).toBeVisible();
   await page.getByRole("option", { name: "@existing" }).click();
+  const findAccess = dialog.getByRole("button", {
+    name: "Find available GitHub access",
+  });
+  const installation = dialog.getByRole("combobox", {
+    name: "GitHub installation",
+  });
+  await findAccess.click();
+  await expect(installation).toBeVisible();
   await dialog.getByRole("button", { name: "Sign in to GitHub" }).click();
   await expect(account).toHaveValue("@paged-account");
+  await expect(installation).toBeHidden();
   expect(grantPages).toContain(firstGrant.id);
 
   await dialog.getByRole("button", { name: "Sign in to GitHub" }).click();
   await expect(dialog.getByText("ABCD-EFGH")).toBeVisible();
+  await expect(findAccess).toBeDisabled();
   await expect.poll(() => pollRequested).toBe(true);
   await app.click();
   await page.getByRole("option", { name: "second", exact: true }).click();
@@ -1575,9 +1590,6 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
   await dialog
     .getByRole("button", { name: "Find available GitHub access" })
     .click();
-  const installation = dialog.getByRole("combobox", {
-    name: "GitHub installation",
-  });
   await installation.click();
   await page.getByRole("option", { name: "Account 1" }).click();
   await expect(installation).toBeDisabled();
@@ -1593,6 +1605,18 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
   await expect(
     dialog.getByRole("checkbox", { name: "fixture/repo-1" }),
   ).toHaveCount(0);
+  await dialog.getByRole("radio", { name: /acts as a GitHub bot/ }).check();
+  const appId = dialog.getByRole("textbox", { name: "GitHub App ID" });
+  const privateKey = dialog.getByRole("textbox", { name: "App private key" });
+  await appId.fill("10");
+  await privateKey.fill("fixture-key");
+  await dialog
+    .getByRole("button", { name: "Find available GitHub access" })
+    .click();
+  await expect(appId).toBeDisabled();
+  await expect(privateKey).toBeDisabled();
+  finishBotDiscovery();
+  await expect(installation).toBeEnabled();
 });
 
 test("pairs only after explicit confirmation, pauses and removes the chosen device", async ({

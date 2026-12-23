@@ -399,6 +399,7 @@ final class GitHubToolsModel {
   }
 
   func discoverInstallations() async {
+    guard device == nil else { return }
     await perform {
       var page: UInt32 = 1
       var result: [Chapchoo_Computers_GitHubInstallationChoice] = []
@@ -420,6 +421,7 @@ final class GitHubToolsModel {
   }
 
   func loadRepositories() async {
+    guard device == nil else { return }
     repositories = []
     repositoryIDs = []
     permissions = [:]

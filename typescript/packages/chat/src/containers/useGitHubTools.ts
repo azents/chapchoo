@@ -134,6 +134,10 @@ export function useGitHubTools({
     device.scope.teamId === activeTeamId
       ? device
       : undefined;
+  const signInPending =
+    visibleDevice !== undefined &&
+    visibleDevice.session.failed === undefined &&
+    !visibleDevice.session.cancelled;
   const activeGrant = grants?.items.find((item) => item.id === grantId);
   const installation = installations?.installations.find(
     (item) => item.id.toString() === installationId,
@@ -158,6 +162,14 @@ export function useGitHubTools({
     },
     [activeTeamId, agentId, retireDevice],
   );
+
+  const clearScope = useCallback(() => {
+    setInstallations(undefined);
+    setInstallationId(undefined);
+    setRepositories(undefined);
+    setSelectedRepos([]);
+    setPermissions([]);
+  }, []);
 
   const retrieve = useCallback(async (): Promise<Selection> => {
     const [patBinding, appBinding] = await Promise.all([
@@ -281,6 +293,8 @@ export function useGitHubTools({
         (result) => {
           if (!current() || !result) return;
           grantListGeneration.current += 1;
+          retireDevice();
+          clearScope();
           setGrants(result);
           setGrantId(id);
           updateDevice(undefined);
@@ -329,7 +343,7 @@ export function useGitHubTools({
       active = false;
       clearTimeout(timer);
     };
-  }, [client, retireDevice, updateDevice, visibleDevice]);
+  }, [clearScope, client, retireDevice, updateDevice, visibleDevice]);
 
   function run(
     action: () => Promise<void>,
@@ -344,14 +358,6 @@ export function useGitHubTools({
         if (generation === deviceGeneration.current) setError(message);
       })
       .finally(() => setBusy(false));
-  }
-
-  function clearScope() {
-    setInstallations(undefined);
-    setInstallationId(undefined);
-    setRepositories(undefined);
-    setSelectedRepos([]);
-    setPermissions([]);
   }
 
   function clearDevice() {
@@ -483,7 +489,7 @@ export function useGitHubTools({
 
   function loadChoices(repository: bigint | undefined, page: number) {
     const source = createSource();
-    if (!source) return;
+    if (!source || signInPending) return;
     const generation = deviceGeneration.current;
     run(async () => {
       const result = await client("scope_choices", {
@@ -573,7 +579,7 @@ export function useGitHubTools({
   }
 
   function save() {
-    if (!selection) return;
+    if (!selection || signInPending) return;
     const priorRevision = selection.revision;
     const requestId = crypto.randomUUID();
     run(async () => {
@@ -688,7 +694,7 @@ export function useGitHubTools({
   }
 
   function chooseInstallation(value: string | null) {
-    if (busy) return;
+    if (busy || signInPending) return;
     setInstallationId(value ?? undefined);
     setRepositories(undefined);
     setSelectedRepos([]);
@@ -755,6 +761,7 @@ export function useGitHubTools({
       grantId,
       signInRequired: activeGrant?.signInRequired,
       deviceURL,
+      signInPending,
       deviceCode: visibleDevice?.session.pending?.userCode,
       deviceFailed: visibleDevice?.session.failed !== undefined,
       botAppId,
@@ -799,10 +806,12 @@ export function useGitHubTools({
       setShowBotKey,
       setSelectedRepos,
       changeBotAppId: (value: string) => {
+        if (busy) return;
         setBotAppId(value);
         clearScope();
       },
       changeBotKey: (value: string) => {
+        if (busy) return;
         setBotKey(value);
         clearScope();
       },

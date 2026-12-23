@@ -288,6 +288,7 @@ struct GitHubToolsView: View {
           }
         }
         .onChange(of: model.installationID) { Task { await model.loadRepositories() } }
+        .disabled(model.device != nil)
       }
       if model.installation != nil && !model.repositories.isEmpty {
         DisclosureGroup("Repositories") {

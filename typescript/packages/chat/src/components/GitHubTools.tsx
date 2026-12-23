@@ -74,6 +74,7 @@ export function GitHubToolsView({
     grantId,
     signInRequired,
     deviceURL,
+    signInPending,
     deviceCode,
     deviceFailed,
     botAppId,
@@ -413,12 +414,14 @@ export function GitHubToolsView({
             <>
               <TextInput
                 label="GitHub App ID"
+                disabled={busy}
                 inputMode="numeric"
                 value={botAppId}
                 onChange={(event) => changeBotAppId(event.currentTarget.value)}
               />
               <Textarea
                 label="App private key"
+                disabled={busy}
                 minRows={3}
                 spellCheck={false}
                 styles={{
@@ -445,7 +448,7 @@ export function GitHubToolsView({
             <>
               <Button
                 variant="light"
-                disabled={!canFindAccess || busy}
+                disabled={!canFindAccess || busy || signInPending}
                 onClick={() => loadChoices(undefined, 1)}
               >
                 Find available GitHub access
@@ -453,7 +456,7 @@ export function GitHubToolsView({
               {installations && (
                 <Select
                   label="GitHub installation"
-                  disabled={busy}
+                  disabled={busy || signInPending}
                   data={installations.installations.map((item) => ({
                     label: item.account,
                     value: item.id.toString(),
@@ -553,11 +556,12 @@ export function GitHubToolsView({
             <Button
               loading={busy}
               disabled={
-                mode === "pat"
+                signInPending ||
+                (mode === "pat"
                   ? !patId || Boolean(pat.trim())
                   : !installation ||
                     !selectedRepos.length ||
-                    !permissions.length
+                    !permissions.length)
               }
               onClick={save}
             >
