@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./components/GitHubTools": "./src/components/GitHubTools.tsx",
+    "./GitHubTools": "./src/GitHubTools.tsx",
     "./changes": "./src/changes.tsx",
     "./ChatPresence": "./src/ChatPresence.tsx",
     "./MessageEditor": "./src/MessageEditor.tsx",

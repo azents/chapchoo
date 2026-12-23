@@ -1,6 +1,13 @@
+import { GitHubWire as GitHub } from "@chapchoo/web-core/github-tools";
 import { expect, test } from "@playwright/test";
 import type { Agent, Connection } from "./desktop";
 import type { Locator, Page } from "@playwright/test";
+
+declare global {
+  interface Window {
+    fixtureGitHub?: (operation: string, payload: number[]) => Promise<number[]>;
+  }
+}
 
 const first: Agent = {
   id: "first",
@@ -141,6 +148,8 @@ async function installFixture(
             command: string,
             args: {
               request?: { action: string; enabled?: boolean; id?: string };
+              operation?: string;
+              payload?: number[];
               agentId?: string;
               content?: string;
               agent?: string;
@@ -299,6 +308,13 @@ async function installFixture(
                 };
               case "desktop_agents":
                 return agents;
+              case "desktop_local_github_call":
+                return (
+                  window.fixtureGitHub?.(
+                    args.operation ?? "",
+                    args.payload ?? [],
+                  ) ?? []
+                );
               case "desktop_profiles":
                 return [
                   {
@@ -1321,6 +1337,210 @@ test("uses the shared Activity, History and settings for the local Agent", async
   await expect(activity).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(opener).toBeFocused();
+});
+
+test("finds newly authorized GitHub accounts on later pages and discards a changed sign-in", async ({
+  page,
+}) => {
+  const registrationIds = { first: "first-app", second: "second-app" };
+  const firstGrant = {
+    id: "existing",
+    login: "existing",
+    accountId: 1n,
+    signInRequired: false,
+  };
+  const pagedGrant = {
+    id: "authorized",
+    login: "paged-account",
+    accountId: 2n,
+    signInRequired: false,
+  };
+  const secondAppGrant = {
+    id: "second",
+    login: "other-app-account",
+    accountId: 3n,
+    signInRequired: false,
+  };
+  const settled = {
+    id: "device",
+    expiresAt: undefined,
+    authorized: { grantId: pagedGrant.id },
+  };
+  let pollRequested = false;
+  let finishPoll = (): void => {};
+  const pollResponse = new Promise<void>((resolve) => {
+    finishPoll = resolve;
+  });
+  let releaseAccounts = (): void => {};
+  const firstAccountPage = new Promise<void>((resolve) => {
+    releaseAccounts = resolve;
+  });
+  let deviceStarts = 0;
+  const cancellations: string[] = [];
+  const grantPages: string[] = [];
+  await page.exposeFunction(
+    "fixtureGitHub",
+    async (operation: string, payload: number[]) => {
+      const request = Uint8Array.from(payload);
+      switch (operation) {
+        case "get_pat":
+          return Array.from(
+            GitHub.AgentGitHubPatSelection.encode({
+              binding: undefined,
+            }).finish(),
+          );
+        case "get_app":
+          return Array.from(
+            GitHub.AgentGitHubAppSelection.encode({
+              binding: undefined,
+            }).finish(),
+          );
+        case "list_pats":
+          return Array.from(
+            GitHub.GitHubPatGrants.encode({ items: [] }).finish(),
+          );
+        case "list_apps":
+          return Array.from(
+            GitHub.GitHubApps.encode({
+              items: Object.entries(registrationIds).map(([name, id]) => ({
+                id,
+                name,
+                scope: { personal: {} },
+                clientId: "fixture",
+                revision: "fixture",
+              })),
+            }).finish(),
+          );
+        case "list_grants": {
+          const target = GitHub.GitHubAppGrantsRequest.decode(request);
+          if (target.registrationId === registrationIds.second) {
+            return Array.from(
+              GitHub.GitHubAppGrants.encode({
+                items: [secondAppGrant],
+              }).finish(),
+            );
+          }
+          grantPages.push(target.after ?? "");
+          if (grantPages.length === 1) await firstAccountPage;
+          return Array.from(
+            GitHub.GitHubAppGrants.encode(
+              target.after
+                ? { items: [pagedGrant] }
+                : { items: [firstGrant], nextAfter: firstGrant.id },
+            ).finish(),
+          );
+        }
+        case "start_device":
+          deviceStarts += 1;
+          if (deviceStarts === 1) {
+            return Array.from(
+              GitHub.GitHubDeviceSession.encode({
+                id: settled.id,
+                expiresAt: undefined,
+                failed:
+                  GitHub.GitHubDeviceFailure.GIT_HUB_DEVICE_FAILURE_ACCESS,
+              }).finish(),
+            );
+          }
+          return Array.from(
+            GitHub.GitHubDeviceSession.encode(
+              deviceStarts === 2
+                ? settled
+                : {
+                    id: settled.id,
+                    expiresAt: undefined,
+                    pending: {
+                      verificationUri: "https://github.com/login/device",
+                      userCode: "ABCD-EFGH",
+                      nextPollAt: { seconds: 0n, nanos: 0 },
+                    },
+                  },
+            ).finish(),
+          );
+        case "poll_device":
+          if (
+            GitHub.GitHubDeviceRequest.decode(request).registrationId ===
+            registrationIds.second
+          ) {
+            throw new Error("Fixture dropped the latest device poll");
+          }
+          pollRequested = true;
+          await pollResponse;
+          return Array.from(
+            GitHub.GitHubDeviceSession.encode(settled).finish(),
+          );
+        case "cancel_device": {
+          const target = GitHub.GitHubDeviceRequest.decode(request);
+          cancellations.push(target.registrationId);
+          return Array.from(
+            GitHub.GitHubDeviceSession.encode({
+              id: target.sessionId,
+              expiresAt: undefined,
+              cancelled: {},
+            }).finish(),
+          );
+        }
+        default:
+          throw new Error(`Unexpected GitHub fixture operation: ${operation}`);
+      }
+    },
+  );
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Agents on this Mac" })
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await page.getByRole("button", { name: /^Atlas ·/ }).click();
+  await page
+    .getByRole("dialog", { name: "Activity" })
+    .getByRole("link", { name: /Agent details/ })
+    .click();
+  await page.getByRole("button", { name: "Connect GitHub" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect GitHub" });
+  await dialog.getByRole("radio", { name: /GitHub App sign-in/ }).check();
+  const app = dialog.getByRole("combobox", { name: "GitHub App", exact: true });
+  await app.click();
+  await page.getByRole("option", { name: "first", exact: true }).click();
+  await dialog.getByRole("button", { name: "Sign in to GitHub" }).click();
+  const account = dialog.getByRole("combobox", {
+    name: "GitHub account",
+    exact: true,
+  });
+  await expect(
+    dialog.getByText("GitHub sign-in ended.", { exact: false }),
+  ).toBeVisible();
+  releaseAccounts();
+  await account.click();
+  await expect(page.getByRole("option", { name: "@existing" })).toBeVisible();
+  await page.getByRole("option", { name: "@existing" }).click();
+  await dialog.getByRole("button", { name: "Sign in to GitHub" }).click();
+  await expect(account).toHaveValue("@paged-account");
+  expect(grantPages).toContain(firstGrant.id);
+
+  await dialog.getByRole("button", { name: "Sign in to GitHub" }).click();
+  await expect(dialog.getByText("ABCD-EFGH")).toBeVisible();
+  await expect.poll(() => pollRequested).toBe(true);
+  await app.click();
+  await page.getByRole("option", { name: "second", exact: true }).click();
+  await expect.poll(() => cancellations).toEqual([registrationIds.first]);
+  finishPoll();
+  await expect(dialog.getByText("ABCD-EFGH")).toBeHidden();
+  await account.click();
+  await expect(
+    page.getByRole("option", { name: "@other-app-account" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: "@paged-account" }),
+  ).toHaveCount(0);
+  await page.getByRole("option", { name: "@other-app-account" }).click();
+  await dialog.getByRole("button", { name: "Sign in to GitHub" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Could not check GitHub sign-in.",
+  );
+  await expect
+    .poll(() => cancellations)
+    .toEqual([registrationIds.first, registrationIds.second]);
 });
 
 test("pairs only after explicit confirmation, pauses and removes the chosen device", async ({

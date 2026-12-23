@@ -1,4 +1,4 @@
-import { GitHubTools } from "@chapchoo/chat/components/GitHubTools";
+import { GitHubTools } from "@chapchoo/chat/GitHubTools";
 import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
 import { SystemPrompt } from "@chapchoo/chat/components/SystemPrompt";
 import {

@@ -1,6 +1,6 @@
 "use client";
 
-import { GitHubTools } from "@chapchoo/chat/components/GitHubTools";
+import { GitHubTools } from "@chapchoo/chat/GitHubTools";
 import { githubClient } from "@chapchoo/web-core/github-tools";
 import { Stack } from "@mantine/core";
 import { useMemo } from "react";
