@@ -464,11 +464,15 @@ fn app_server_form_projects_typed_fields_without_extension_metadata() -> Result<
 #[test]
 fn app_server_turn_capture_preserves_raw_identity_and_projects_foreground() -> Result<(), TestError>
 {
-    for (method, status, state) in [
-        ("turn/started", "inProgress", "running"),
-        ("turn/completed", "completed", "idle"),
-        ("turn/completed", "failed", "idle"),
-        ("turn/completed", "interrupted", "idle"),
+    for (method, status, expected) in [
+        (
+            "turn/started",
+            "inProgress",
+            json!({"state":"running","workId":"turn"}),
+        ),
+        ("turn/completed", "completed", json!({"state":"idle"})),
+        ("turn/completed", "failed", json!({"state":"idle"})),
+        ("turn/completed", "interrupted", json!({"state":"idle"})),
     ] {
         let raw = serde_json::to_vec(&json!({
             "method":method,"params":{"threadId":"native","turn":{"id":"turn","status":status}}
@@ -480,7 +484,7 @@ fn app_server_turn_capture_preserves_raw_identity_and_projects_foreground() -> R
         assert_eq!(record.native_id, "native");
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(bytes(&record.fields[0].change))?,
-            json!({"state":state}),
+            expected,
         );
     }
     let synthetic_reply = br#"{"id":1,"method":"turn/completed","params":{"threadId":"native","turn":{"id":"turn","status":"completed"}}}"#;
@@ -553,5 +557,115 @@ fn unsupported_required_field_and_url_modes_are_errors_not_user_refusal() -> Res
         );
     }
     assert!(normalized(&serde_json::to_vec(&json!({"method":"elicitation/create","params":{"requestId":1,"mode":"form","message":"Credential scope","requestedSchema":{"type":"object","properties":{}}}}))?).is_err());
+    Ok(())
+}
+
+#[test]
+fn github_comment_candidate_keeps_the_full_body_and_requires_exact_arguments()
+-> Result<(), TestError> {
+    let mut frame = json!({"id":"712","method":"mcpServer/elicitation/request","params":{
+        "threadId":"native","turnId":"turn","serverName":"cx1","mode":"form",
+        "requestedSchema":{"type":"object","properties":{}},
+        "_meta":{
+            "codex_approval_kind":"mcp_tool_call","tool_name":"add_issue_comment",
+            "tool_params":{"owner":"owner","repo":"repo","issue_number":42,"body":"First\nsecond"}
+        }
+    }});
+    let bytes = serde_json::to_vec(&frame)?;
+    let result = normalized(&bytes)?;
+    let candidate = result
+        .github_comment
+        .ok_or("Expected exact GitHub comment candidate")?;
+    assert_eq!(candidate.body, "First\nsecond");
+    assert_eq!(candidate.number, 42);
+    assert_eq!(candidate.turn, "turn");
+    assert!(!std::str::from_utf8(&result.pair.normalized)?.contains("githubComment"));
+    frame["params"]["_meta"]["tool_params"]["reaction"] = json!("+1");
+    assert!(
+        normalized(&serde_json::to_vec(&frame)?)?
+            .github_comment
+            .is_none()
+    );
+    frame["params"]["_meta"]["tool_params"] = json!(
+        r#"{"owner":"owner","repo":"repo","issue_number":42,"body":"First","body":"second"}"#
+    );
+    assert!(
+        normalized(&serde_json::to_vec(&frame)?)?
+            .github_comment
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn github_completed_call_without_a_receipt_remains_a_verification_failure() -> Result<(), TestError>
+{
+    use github::CommentOccurrence;
+
+    let capture = json!({"method":"item/completed","params":{
+        "threadId":"native","turnId":"turn","item":{
+            "type":"mcpToolCall","id":"comment","server":"cx1","tool":"add_issue_comment",
+            "status":"completed","arguments":{"owner":"owner","repo":"repo","issue_number":42,"body":"Comment"},
+            "result":{"structuredContent":null,"_meta":null,"content":[{"type":"text","text":"Result omitted"}]}
+        }
+    }});
+    let raw = serde_json::to_vec(&capture)?;
+    let mut result = normalized(&raw)?;
+    let candidate = result
+        .github_comment
+        .take()
+        .ok_or("Expected retained verification failure")?;
+    assert!(matches!(
+        candidate.outcome,
+        CommentOccurrence::VerificationFailed
+    ));
+    assert_eq!(candidate.body, "Comment");
+    github::attach(
+        &mut result,
+        &github::GitHubCommentPreview {
+            login: None,
+            target: None,
+            body: candidate.body,
+            result: Some(github::CommentResult::VerificationFailed),
+        },
+    )?;
+    let read_field = |kind| {
+        let field = result.records[0]
+            .fields
+            .iter()
+            .find(|field| field.field == kind)
+            .ok_or("Missing GitHub comment field")?;
+        Ok::<serde_json::Value, TestError>(serde_json::from_slice(bytes(&field.change))?)
+    };
+    assert_eq!(read_field(Field::Description)?, json!("GitHub comment"));
+    assert_eq!(
+        read_field(Field::ToolOutput)?["githubCommentResult"]["result"],
+        json!("verificationFailed")
+    );
+
+    let mut capture = capture;
+    capture["params"]["item"]["status"] = json!("failed");
+    capture["params"]["item"]["result"] = json!({
+        "content": [],
+        "_meta": null,
+        "structuredContent": {
+            (crate::EXTERNAL_CALL_REJECTION_FIELD):
+                crate::ExternalCallRejection::GitHubAuthentication
+        }
+    });
+    let result = normalized(&serde_json::to_vec(&capture)?)?;
+    assert!(matches!(
+        result.github_comment.map(|candidate| candidate.outcome),
+        Some(CommentOccurrence::NotExecuted(
+            crate::ExternalCallRejection::GitHubAuthentication
+        ))
+    ));
+
+    capture["params"]["item"]["result"]["structuredContent"] = serde_json::Value::Null;
+    let result = normalized(&serde_json::to_vec(&capture)?)?;
+    assert!(matches!(
+        result.github_comment.map(|candidate| candidate.outcome),
+        Some(CommentOccurrence::ProviderError)
+    ));
     Ok(())
 }

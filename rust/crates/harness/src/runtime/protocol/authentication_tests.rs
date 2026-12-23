@@ -179,6 +179,7 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
             versions: versions.clone(),
         }),
         preparation: crate::NativePreparationObservation {
+            github_computer_revision: None,
             freshness: crate::Freshness::Current,
             versions,
         },
@@ -192,6 +193,7 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
         tools: None,
         instructions: Default::default(),
         tool_catalog: Vec::new(),
+        github_profile: Default::default(),
     });
     let target = NativeTextTarget {
         snapshot: source.snapshot()?,
@@ -207,6 +209,7 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
         supply: applied_choice.clone(),
         instructions: Default::default(),
         tool_catalog: Vec::new(),
+        github_profile: Default::default(),
     };
     let first_route = crate::ContinuationRouteLease::open();
     let original_child = state.live.as_ref().and_then(|live| live.child.id());
@@ -269,6 +272,7 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
                 },
                 instructions: &Default::default(),
                 tool_catalog: &[],
+                github_profile: &Default::default(),
                 empty_scope: false,
             },
         )

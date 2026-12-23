@@ -66,6 +66,7 @@ pub(super) async fn native(
                             node: value.node,
                             adapter: value.adapter,
                             codex: value.codex,
+                            github_computer_revision: value.github_computer_revision,
                         })
                     })
                     .transpose()?,
@@ -104,6 +105,7 @@ fn decode_activity(
             K::Writing => Some(A::Writing),
             K::External => Some(A::External(value.integration_id)),
             K::OtherBuiltin => Some(A::OtherBuiltin),
+            K::GitHub => return Err(Status::invalid_argument("Chat activity is invalid")),
         },
     })
 }

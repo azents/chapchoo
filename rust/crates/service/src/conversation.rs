@@ -20,7 +20,7 @@ pub use stop_owner::{
 };
 pub use voice::CallLeaseAction;
 mod model_selection;
-mod normalize;
+pub(crate) mod normalize;
 mod queued;
 use crate::{DomainReason, ServiceError};
 pub use answers::{
@@ -39,6 +39,7 @@ use std::fmt;
 #[derive(Clone)]
 pub struct ConversationService {
     store: Store,
+    external_previews: Option<crate::ExternalMcpRuntime>,
 }
 impl fmt::Debug for ConversationService {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -492,7 +493,14 @@ impl ConversationService {
             .await?)
     }
     pub fn new(store: Store) -> Self {
-        Self { store }
+        Self {
+            store,
+            external_previews: None,
+        }
+    }
+    pub fn with_external_previews(mut self, runtime: crate::ExternalMcpRuntime) -> Self {
+        self.external_previews = Some(runtime);
+        self
     }
     pub async fn current_captured_source(
         &self,
@@ -546,12 +554,40 @@ impl ConversationService {
         if current.source.snapshot() != Some(snapshot) {
             return Err(ServiceError::domain(DomainReason::Conflict));
         }
+        if current
+            .source
+            .position()
+            .is_some_and(|seen| seen.ordinal() >= position.ordinal())
+        {
+            return Ok(self
+                .store
+                .replay_captured_source(source, conversation_id, snapshot, position, raw)
+                .await?);
+        }
         let native = current
             .native_session_id
             .ok_or_else(|| ServiceError::domain(DomainReason::InvalidTransition))?;
-        let normalized = normalize_captured_event(snapshot, position, &native, raw)
+        let mut normalized = normalize_captured_event(snapshot, position, &native, raw)
             .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?;
-        Ok(self
+        let target = chapchoo_persistence::ConversationDeliveryTarget {
+            snapshot: snapshot.clone(),
+            native_session: native,
+        };
+        let needs_preview = normalized.github_comment.is_some();
+        if let (Some(runtime), Some(candidate)) =
+            (&self.external_previews, normalized.github_comment.take())
+            && self
+                .store
+                .captured_running_turn(source, conversation_id, &target, position, &candidate.turn)
+                .await?
+            && let Some(preview) = runtime
+                .github_comment_preview(source, conversation_id, &target, candidate)
+                .await
+        {
+            normalize::github::attach(&mut normalized, &preview)
+                .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?;
+        }
+        match self
             .store
             .ingest_conversation_records(
                 source,
@@ -559,6 +595,13 @@ impl ConversationService {
                 &normalized.pair,
                 &normalized.records,
             )
-            .await?)
+            .await
+        {
+            Err(chapchoo_persistence::StoreError::Conflict) if needs_preview => Ok(self
+                .store
+                .replay_captured_source(source, conversation_id, snapshot, position, raw)
+                .await?),
+            result => Ok(result?),
+        }
     }
 }

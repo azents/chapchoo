@@ -1,9 +1,10 @@
 use super::*;
 use chapchoo_harness::{
     NativeAuthenticationBinding, NativeExternalPreparation, NativeExternalSupply,
-    NativeGitHubAccess, NativeGitHubAccount, NativeGitHubProgram, NativeGoalRestore,
-    NativeMcpDeclaration, NativeOptionalTools, NativeTextTarget, NativeToolLifetime,
-    NativeToolProvision, NativeToolScope, NativeToolsError, NativeToolsFuture, NativeToolsProvider,
+    NativeGitHubAccess, NativeGitHubAccount, NativeGitHubProfile, NativeGitHubProgram,
+    NativeGoalRestore, NativeMcpDeclaration, NativeOptionalTools, NativeTextTarget,
+    NativeToolLifetime, NativeToolProvision, NativeToolScope, NativeToolsError, NativeToolsFuture,
+    NativeToolsProvider,
 };
 
 pub(in crate::connector) struct Provider {
@@ -15,7 +16,16 @@ pub(in crate::connector) struct Provider {
     expected_catalog: Option<rmcp::model::ListToolsResult>,
     external_request: Option<ExternalRequest>,
     external: PreparedExternal,
+    github: GitHubInspection,
 }
+#[derive(Clone, Default)]
+enum GitHubInspection {
+    #[default]
+    Disabled,
+    Enabled(chapchoo_protocol::server_tools::GitHubComputerActor),
+    Unavailable,
+}
+
 #[derive(Clone)]
 struct ExternalRequest {
     source: CaptureSource,
@@ -100,26 +110,23 @@ impl Provider {
         })
     }
 
-    async fn github_computer_access(
-        &self,
-        binding: &NativeAuthenticationBinding,
-    ) -> Result<Option<NativeGitHubAccess>, NativeToolsError> {
+    pub(in crate::connector) async fn observe_github_computer(
+        mut self,
+        execution_id: &str,
+    ) -> (Self, NativeGitHubProfile) {
         use chapchoo_protocol::server_tools as wire;
         use std::time::Duration;
 
         let recipient = Recipient {
-            agent_id: binding.agent_id.clone(),
-            conversation_id: binding.conversation_id.clone(),
+            agent_id: self.scope.agent_id.clone(),
+            conversation_id: self.scope.conversation_id.clone(),
         };
-        let helper =
-            std::env::current_exe().map_err(|error| NativeToolsError::new(error.into()))?;
-        let execution_id = binding.execution_id.clone();
         let lookup = async {
             let route = self.route.snapshot()?;
             let mut request = rpc::request(
                 wire::GitHubComputerInspection {
                     caller: Some(rpc::scope(&route, &recipient)),
-                    execution_id: execution_id.clone(),
+                    execution_id: execution_id.into(),
                 },
                 &route,
             )?;
@@ -134,16 +141,43 @@ impl Provider {
             Ok::<_, AppError>(result.actor)
         }
         .await;
-        let actor = match lookup {
+        let (inspection, profile) = match lookup {
             Ok(Some(actor))
                 if actor.id != 0
                     && !actor.login.is_empty()
                     && !actor.selection_revision.is_empty() =>
             {
-                actor
+                let profile = NativeGitHubProfile::Enabled(actor.selection_revision.clone());
+                (GitHubInspection::Enabled(actor), profile)
             }
-            Ok(None) => return Ok(None),
-            Ok(Some(_)) | Err(_) => {
+            Ok(None) => (GitHubInspection::Disabled, NativeGitHubProfile::Disabled),
+            Ok(Some(_)) | Err(_) => (
+                GitHubInspection::Unavailable,
+                NativeGitHubProfile::Unavailable,
+            ),
+        };
+        self.github = inspection;
+        (self, profile)
+    }
+
+    fn github_computer_access(
+        &self,
+        binding: &NativeAuthenticationBinding,
+    ) -> Result<Option<NativeGitHubAccess>, NativeToolsError> {
+        use chapchoo_protocol::server_tools as wire;
+        use std::time::Duration;
+
+        let recipient = Recipient {
+            agent_id: binding.agent_id.clone(),
+            conversation_id: binding.conversation_id.clone(),
+        };
+        let helper =
+            std::env::current_exe().map_err(|error| NativeToolsError::new(error.into()))?;
+        let execution_id = binding.execution_id.clone();
+        let actor = match &self.github {
+            GitHubInspection::Enabled(actor) => actor.clone(),
+            GitHubInspection::Disabled => return Ok(None),
+            GitHubInspection::Unavailable => {
                 return Ok(Some(NativeGitHubAccess {
                     helper,
                     account: None,
@@ -216,6 +250,7 @@ impl Provider {
             agent_files: None,
             expected_catalog: None,
             external: PreparedExternal::default(),
+            github: GitHubInspection::Disabled,
             external_request: None,
             setup_route: None,
         }
@@ -408,6 +443,7 @@ impl NativeToolsProvider for Provider {
                 expected_catalog: self.expected_catalog.clone(),
                 external_request: None,
                 external,
+                github: self.github.clone(),
             }) as Arc<dyn NativeToolsProvider>))
         })
     }
@@ -429,7 +465,7 @@ impl NativeToolsProvider for Provider {
                     std::io::Error::other("Native tool scope conflicts").into(),
                 ));
             }
-            let github_access = self.github_computer_access(binding).await?;
+            let github_access = self.github_computer_access(binding)?;
             let mut relay = Relay::start_builtin(
                 self.route.clone(),
                 Recipient {

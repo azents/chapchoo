@@ -99,9 +99,18 @@ export type QuestionField = FieldCommon &
       }
     | { type: "unsupported" }
   );
+export interface GitHubCommentPreview {
+  login: string;
+  repository: string;
+  number: number;
+  pullRequest: boolean;
+  body: string;
+}
+
 export type Question =
   | {
       type: "permission";
+      githubComment?: GitHubCommentPreview;
       title: string;
       description?: string;
       options: { id: string; title: string; scope: string }[];
@@ -169,6 +178,7 @@ export interface ConversationRecord {
 /** A current display group, never a native tool identifier. */
 export type ChatProgress =
   | { kind: "thinking" | "computer" | "writing" | "otherBuiltin" }
+  | { kind: "github" }
   | { kind: "external"; displayName?: string };
 
 export interface ConversationHeader {

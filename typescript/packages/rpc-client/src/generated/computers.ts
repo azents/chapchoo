@@ -315,6 +315,33 @@ export interface SelectGitHubAppRequest {
   bot?: GitHubAppBotSelection | undefined;
 }
 
+export interface GitHubScopeChoicesRequest {
+  agentId: string;
+  page: number;
+  installationId: bigint;
+  user?: GitHubAppUserSelection | undefined;
+  bot?: GitHubAppBotSelection | undefined;
+}
+
+export interface GitHubInstallationChoice {
+  id: bigint;
+  accountId: bigint;
+  account: string;
+  permissions: GitHubPermissionGrant[];
+}
+
+export interface GitHubRepositoryChoice {
+  id: bigint;
+  fullName: string;
+}
+
+export interface GitHubScopeChoices {
+  installations: GitHubInstallationChoice[];
+  repositories: GitHubRepositoryChoice[];
+  nextPage: number;
+  actorLogin: string;
+}
+
 export interface GitHubAppUserIdentity {
   registrationId: string;
   grantId: string;
@@ -333,6 +360,7 @@ export interface AgentGitHubApp {
   computerAuthentication: boolean;
   user?: GitHubAppUserIdentity | undefined;
   bot?: GitHubAppBotIdentity | undefined;
+  computerAuthenticationApplied: boolean;
 }
 
 export interface AgentGitHubAppSelection {
@@ -369,11 +397,16 @@ export interface AgentGitHubPat {
   integrationId: string;
   grant: GitHubPatGrant | undefined;
   computerAuthentication: boolean;
+  computerAuthenticationApplied: boolean;
 }
 
 export interface SelectGitHubPat {
   grantId: string;
   computerAuthentication: boolean;
+}
+
+export interface GitHubComputerAuthentication {
+  enabled: boolean;
 }
 
 export interface ChangeGitHubPatRequest {
@@ -382,6 +415,7 @@ export interface ChangeGitHubPatRequest {
   priorRevision?: string | undefined;
   select?: SelectGitHubPat | undefined;
   disconnect?: Empty | undefined;
+  computerAuthentication?: GitHubComputerAuthentication | undefined;
 }
 
 export interface AgentIntegrationListRequest {
@@ -2917,6 +2951,376 @@ export const SelectGitHubAppRequest: MessageFns<SelectGitHubAppRequest> = {
   },
 };
 
+function createBaseGitHubScopeChoicesRequest(): GitHubScopeChoicesRequest {
+  return { agentId: "", page: 0, installationId: 0n, user: undefined, bot: undefined };
+}
+
+export const GitHubScopeChoicesRequest: MessageFns<GitHubScopeChoicesRequest> = {
+  encode(message: GitHubScopeChoicesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.page !== 0) {
+      writer.uint32(16).uint32(message.page);
+    }
+    if (message.installationId !== 0n) {
+      if (BigInt.asUintN(64, message.installationId) !== message.installationId) {
+        throw new globalThis.Error("value provided for field message.installationId of type uint64 too large");
+      }
+      writer.uint32(24).uint64(message.installationId);
+    }
+    if (message.user !== undefined) {
+      GitHubAppUserSelection.encode(message.user, writer.uint32(34).fork()).join();
+    }
+    if (message.bot !== undefined) {
+      GitHubAppBotSelection.encode(message.bot, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubScopeChoicesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubScopeChoicesRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.page = reader.uint32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.installationId = reader.uint64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.user = GitHubAppUserSelection.decode(reader, reader.uint32());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.bot = GitHubAppBotSelection.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubScopeChoicesRequest>, I>>(base?: I): GitHubScopeChoicesRequest {
+    return GitHubScopeChoicesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubScopeChoicesRequest>, I>>(object: I): GitHubScopeChoicesRequest {
+    const message = createBaseGitHubScopeChoicesRequest();
+    message.agentId = object.agentId ?? "";
+    message.page = object.page ?? 0;
+    message.installationId = (object.installationId !== undefined && object.installationId !== null)
+      ? BigInt(object.installationId)
+      : 0n;
+    message.user = (object.user !== undefined && object.user !== null)
+      ? GitHubAppUserSelection.fromPartial(object.user)
+      : undefined;
+    message.bot = (object.bot !== undefined && object.bot !== null)
+      ? GitHubAppBotSelection.fromPartial(object.bot)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseGitHubInstallationChoice(): GitHubInstallationChoice {
+  return { id: 0n, accountId: 0n, account: "", permissions: [] };
+}
+
+export const GitHubInstallationChoice: MessageFns<GitHubInstallationChoice> = {
+  encode(message: GitHubInstallationChoice, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== 0n) {
+      if (BigInt.asUintN(64, message.id) !== message.id) {
+        throw new globalThis.Error("value provided for field message.id of type uint64 too large");
+      }
+      writer.uint32(8).uint64(message.id);
+    }
+    if (message.accountId !== 0n) {
+      if (BigInt.asUintN(64, message.accountId) !== message.accountId) {
+        throw new globalThis.Error("value provided for field message.accountId of type uint64 too large");
+      }
+      writer.uint32(16).uint64(message.accountId);
+    }
+    if (message.account !== "") {
+      writer.uint32(26).string(message.account);
+    }
+    for (const v of message.permissions) {
+      GitHubPermissionGrant.encode(v!, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubInstallationChoice {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubInstallationChoice();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.id = reader.uint64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.accountId = reader.uint64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.account = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.permissions.push(GitHubPermissionGrant.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubInstallationChoice>, I>>(base?: I): GitHubInstallationChoice {
+    return GitHubInstallationChoice.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubInstallationChoice>, I>>(object: I): GitHubInstallationChoice {
+    const message = createBaseGitHubInstallationChoice();
+    message.id = (object.id !== undefined && object.id !== null) ? BigInt(object.id) : 0n;
+    message.accountId = (object.accountId !== undefined && object.accountId !== null) ? BigInt(object.accountId) : 0n;
+    message.account = object.account ?? "";
+    message.permissions = object.permissions?.map((e) => GitHubPermissionGrant.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseGitHubRepositoryChoice(): GitHubRepositoryChoice {
+  return { id: 0n, fullName: "" };
+}
+
+export const GitHubRepositoryChoice: MessageFns<GitHubRepositoryChoice> = {
+  encode(message: GitHubRepositoryChoice, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== 0n) {
+      if (BigInt.asUintN(64, message.id) !== message.id) {
+        throw new globalThis.Error("value provided for field message.id of type uint64 too large");
+      }
+      writer.uint32(8).uint64(message.id);
+    }
+    if (message.fullName !== "") {
+      writer.uint32(18).string(message.fullName);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubRepositoryChoice {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubRepositoryChoice();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.id = reader.uint64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.fullName = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubRepositoryChoice>, I>>(base?: I): GitHubRepositoryChoice {
+    return GitHubRepositoryChoice.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubRepositoryChoice>, I>>(object: I): GitHubRepositoryChoice {
+    const message = createBaseGitHubRepositoryChoice();
+    message.id = (object.id !== undefined && object.id !== null) ? BigInt(object.id) : 0n;
+    message.fullName = object.fullName ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubScopeChoices(): GitHubScopeChoices {
+  return { installations: [], repositories: [], nextPage: 0, actorLogin: "" };
+}
+
+export const GitHubScopeChoices: MessageFns<GitHubScopeChoices> = {
+  encode(message: GitHubScopeChoices, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.installations) {
+      GitHubInstallationChoice.encode(v!, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.repositories) {
+      GitHubRepositoryChoice.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.nextPage !== 0) {
+      writer.uint32(24).uint32(message.nextPage);
+    }
+    if (message.actorLogin !== "") {
+      writer.uint32(34).string(message.actorLogin);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubScopeChoices {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubScopeChoices();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.installations.push(GitHubInstallationChoice.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.repositories.push(GitHubRepositoryChoice.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.nextPage = reader.uint32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.actorLogin = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubScopeChoices>, I>>(base?: I): GitHubScopeChoices {
+    return GitHubScopeChoices.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubScopeChoices>, I>>(object: I): GitHubScopeChoices {
+    const message = createBaseGitHubScopeChoices();
+    message.installations = object.installations?.map((e) => GitHubInstallationChoice.fromPartial(e)) || [];
+    message.repositories = object.repositories?.map((e) => GitHubRepositoryChoice.fromPartial(e)) || [];
+    message.nextPage = object.nextPage ?? 0;
+    message.actorLogin = object.actorLogin ?? "";
+    return message;
+  },
+};
+
 function createBaseGitHubAppUserIdentity(): GitHubAppUserIdentity {
   return { registrationId: "", grantId: "" };
 }
@@ -3052,6 +3456,7 @@ function createBaseAgentGitHubApp(): AgentGitHubApp {
     computerAuthentication: false,
     user: undefined,
     bot: undefined,
+    computerAuthenticationApplied: false,
   };
 }
 
@@ -3086,6 +3491,9 @@ export const AgentGitHubApp: MessageFns<AgentGitHubApp> = {
     }
     if (message.bot !== undefined) {
       GitHubAppBotIdentity.encode(message.bot, writer.uint32(66).fork()).join();
+    }
+    if (message.computerAuthenticationApplied !== false) {
+      writer.uint32(72).bool(message.computerAuthenticationApplied);
     }
     return writer;
   },
@@ -3167,6 +3575,14 @@ export const AgentGitHubApp: MessageFns<AgentGitHubApp> = {
             message.bot = GitHubAppBotIdentity.decode(reader, reader.uint32());
             continue;
           }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.computerAuthenticationApplied = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3200,6 +3616,7 @@ export const AgentGitHubApp: MessageFns<AgentGitHubApp> = {
     message.bot = (object.bot !== undefined && object.bot !== null)
       ? GitHubAppBotIdentity.fromPartial(object.bot)
       : undefined;
+    message.computerAuthenticationApplied = object.computerAuthenticationApplied ?? false;
     return message;
   },
 };
@@ -3614,7 +4031,7 @@ export const AgentGitHubPatSelection: MessageFns<AgentGitHubPatSelection> = {
 };
 
 function createBaseAgentGitHubPat(): AgentGitHubPat {
-  return { integrationId: "", grant: undefined, computerAuthentication: false };
+  return { integrationId: "", grant: undefined, computerAuthentication: false, computerAuthenticationApplied: false };
 }
 
 export const AgentGitHubPat: MessageFns<AgentGitHubPat> = {
@@ -3627,6 +4044,9 @@ export const AgentGitHubPat: MessageFns<AgentGitHubPat> = {
     }
     if (message.computerAuthentication !== false) {
       writer.uint32(24).bool(message.computerAuthentication);
+    }
+    if (message.computerAuthenticationApplied !== false) {
+      writer.uint32(32).bool(message.computerAuthenticationApplied);
     }
     return writer;
   },
@@ -3668,6 +4088,14 @@ export const AgentGitHubPat: MessageFns<AgentGitHubPat> = {
             message.computerAuthentication = reader.bool();
             continue;
           }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.computerAuthenticationApplied = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3690,6 +4118,7 @@ export const AgentGitHubPat: MessageFns<AgentGitHubPat> = {
       ? GitHubPatGrant.fromPartial(object.grant)
       : undefined;
     message.computerAuthentication = object.computerAuthentication ?? false;
+    message.computerAuthenticationApplied = object.computerAuthenticationApplied ?? false;
     return message;
   },
 };
@@ -3761,8 +4190,70 @@ export const SelectGitHubPat: MessageFns<SelectGitHubPat> = {
   },
 };
 
+function createBaseGitHubComputerAuthentication(): GitHubComputerAuthentication {
+  return { enabled: false };
+}
+
+export const GitHubComputerAuthentication: MessageFns<GitHubComputerAuthentication> = {
+  encode(message: GitHubComputerAuthentication, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.enabled !== false) {
+      writer.uint32(8).bool(message.enabled);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubComputerAuthentication {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubComputerAuthentication();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.enabled = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubComputerAuthentication>, I>>(base?: I): GitHubComputerAuthentication {
+    return GitHubComputerAuthentication.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubComputerAuthentication>, I>>(object: I): GitHubComputerAuthentication {
+    const message = createBaseGitHubComputerAuthentication();
+    message.enabled = object.enabled ?? false;
+    return message;
+  },
+};
+
 function createBaseChangeGitHubPatRequest(): ChangeGitHubPatRequest {
-  return { agentId: "", requestId: "", priorRevision: undefined, select: undefined, disconnect: undefined };
+  return {
+    agentId: "",
+    requestId: "",
+    priorRevision: undefined,
+    select: undefined,
+    disconnect: undefined,
+    computerAuthentication: undefined,
+  };
 }
 
 export const ChangeGitHubPatRequest: MessageFns<ChangeGitHubPatRequest> = {
@@ -3781,6 +4272,9 @@ export const ChangeGitHubPatRequest: MessageFns<ChangeGitHubPatRequest> = {
     }
     if (message.disconnect !== undefined) {
       Empty.encode(message.disconnect, writer.uint32(42).fork()).join();
+    }
+    if (message.computerAuthentication !== undefined) {
+      GitHubComputerAuthentication.encode(message.computerAuthentication, writer.uint32(50).fork()).join();
     }
     return writer;
   },
@@ -3838,6 +4332,14 @@ export const ChangeGitHubPatRequest: MessageFns<ChangeGitHubPatRequest> = {
             message.disconnect = Empty.decode(reader, reader.uint32());
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.computerAuthentication = GitHubComputerAuthentication.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3864,6 +4366,10 @@ export const ChangeGitHubPatRequest: MessageFns<ChangeGitHubPatRequest> = {
     message.disconnect = (object.disconnect !== undefined && object.disconnect !== null)
       ? Empty.fromPartial(object.disconnect)
       : undefined;
+    message.computerAuthentication =
+      (object.computerAuthentication !== undefined && object.computerAuthentication !== null)
+        ? GitHubComputerAuthentication.fromPartial(object.computerAuthentication)
+        : undefined;
     return message;
   },
 };
@@ -9133,6 +9639,16 @@ export const AgentsService = {
       Buffer.from(AgentIntegrationReceipt.encode(value).finish()),
     responseDeserialize: (value: Buffer): AgentIntegrationReceipt => AgentIntegrationReceipt.decode(value),
   },
+  gitHubScopeChoices: {
+    path: "/chapchoo.computers.Agents/GitHubScopeChoices" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubScopeChoicesRequest): Buffer =>
+      Buffer.from(GitHubScopeChoicesRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubScopeChoicesRequest => GitHubScopeChoicesRequest.decode(value),
+    responseSerialize: (value: GitHubScopeChoices): Buffer => Buffer.from(GitHubScopeChoices.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubScopeChoices => GitHubScopeChoices.decode(value),
+  },
   registerGitHubPat: {
     path: "/chapchoo.computers.Agents/RegisterGitHubPat" as const,
     requestStream: false as const,
@@ -9206,6 +9722,7 @@ export interface AgentsServer extends UntypedServiceImplementation {
   cancelGitHubDevice: handleUnaryCall<GitHubDeviceRequest, GitHubDeviceSession>;
   getGitHubApp: handleUnaryCall<AgentRequest, AgentGitHubAppSelection>;
   selectGitHubApp: handleUnaryCall<SelectGitHubAppRequest, AgentIntegrationReceipt>;
+  gitHubScopeChoices: handleUnaryCall<GitHubScopeChoicesRequest, GitHubScopeChoices>;
   registerGitHubPat: handleUnaryCall<RegisterGitHubPatRequest, GitHubPatGrant>;
   listGitHubPatGrants: handleUnaryCall<GitHubPatPageRequest, GitHubPatGrants>;
   getGitHubPat: handleUnaryCall<AgentRequest, AgentGitHubPatSelection>;
@@ -9657,6 +10174,21 @@ export interface AgentsClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
   ): ClientUnaryCall;
+  gitHubScopeChoices(
+    request: GitHubScopeChoicesRequest,
+    callback: (error: ServiceError | null, response: GitHubScopeChoices) => void,
+  ): ClientUnaryCall;
+  gitHubScopeChoices(
+    request: GitHubScopeChoicesRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubScopeChoices) => void,
+  ): ClientUnaryCall;
+  gitHubScopeChoices(
+    request: GitHubScopeChoicesRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubScopeChoices) => void,
+  ): ClientUnaryCall;
   registerGitHubPat(
     request: RegisterGitHubPatRequest,
     callback: (error: ServiceError | null, response: GitHubPatGrant) => void,
@@ -10073,6 +10605,164 @@ export const LocalAgentsService = {
     responseSerialize: (value: SystemPrompt): Buffer => Buffer.from(SystemPrompt.encode(value).finish()),
     responseDeserialize: (value: Buffer): SystemPrompt => SystemPrompt.decode(value),
   },
+  saveGitHubApp: {
+    path: "/chapchoo.computers.LocalAgents/SaveGitHubApp" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SaveGitHubAppRequest): Buffer => Buffer.from(SaveGitHubAppRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SaveGitHubAppRequest => SaveGitHubAppRequest.decode(value),
+    responseSerialize: (value: GitHubAppRegistration): Buffer =>
+      Buffer.from(GitHubAppRegistration.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubAppRegistration => GitHubAppRegistration.decode(value),
+  },
+  withdrawGitHubApp: {
+    path: "/chapchoo.computers.LocalAgents/WithdrawGitHubApp" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WithdrawGitHubAppRequest): Buffer =>
+      Buffer.from(WithdrawGitHubAppRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WithdrawGitHubAppRequest => WithdrawGitHubAppRequest.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
+  listGitHubApps: {
+    path: "/chapchoo.computers.LocalAgents/ListGitHubApps" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubAppsRequest): Buffer => Buffer.from(GitHubAppsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubAppsRequest => GitHubAppsRequest.decode(value),
+    responseSerialize: (value: GitHubApps): Buffer => Buffer.from(GitHubApps.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubApps => GitHubApps.decode(value),
+  },
+  listGitHubAppGrants: {
+    path: "/chapchoo.computers.LocalAgents/ListGitHubAppGrants" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubAppGrantsRequest): Buffer =>
+      Buffer.from(GitHubAppGrantsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubAppGrantsRequest => GitHubAppGrantsRequest.decode(value),
+    responseSerialize: (value: GitHubAppGrants): Buffer => Buffer.from(GitHubAppGrants.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubAppGrants => GitHubAppGrants.decode(value),
+  },
+  startGitHubDevice: {
+    path: "/chapchoo.computers.LocalAgents/StartGitHubDevice" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: StartGitHubDeviceRequest): Buffer =>
+      Buffer.from(StartGitHubDeviceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): StartGitHubDeviceRequest => StartGitHubDeviceRequest.decode(value),
+    responseSerialize: (value: GitHubDeviceSession): Buffer => Buffer.from(GitHubDeviceSession.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubDeviceSession => GitHubDeviceSession.decode(value),
+  },
+  gitHubDeviceStatus: {
+    path: "/chapchoo.computers.LocalAgents/GitHubDeviceStatus" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubDeviceRequest): Buffer => Buffer.from(GitHubDeviceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubDeviceRequest => GitHubDeviceRequest.decode(value),
+    responseSerialize: (value: GitHubDeviceSession): Buffer => Buffer.from(GitHubDeviceSession.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubDeviceSession => GitHubDeviceSession.decode(value),
+  },
+  pollGitHubDevice: {
+    path: "/chapchoo.computers.LocalAgents/PollGitHubDevice" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubDeviceRequest): Buffer => Buffer.from(GitHubDeviceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubDeviceRequest => GitHubDeviceRequest.decode(value),
+    responseSerialize: (value: GitHubDeviceSession): Buffer => Buffer.from(GitHubDeviceSession.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubDeviceSession => GitHubDeviceSession.decode(value),
+  },
+  cancelGitHubDevice: {
+    path: "/chapchoo.computers.LocalAgents/CancelGitHubDevice" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubDeviceRequest): Buffer => Buffer.from(GitHubDeviceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubDeviceRequest => GitHubDeviceRequest.decode(value),
+    responseSerialize: (value: GitHubDeviceSession): Buffer => Buffer.from(GitHubDeviceSession.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubDeviceSession => GitHubDeviceSession.decode(value),
+  },
+  getGitHubApp: {
+    path: "/chapchoo.computers.LocalAgents/GetGitHubApp" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: AgentGitHubAppSelection): Buffer =>
+      Buffer.from(AgentGitHubAppSelection.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentGitHubAppSelection => AgentGitHubAppSelection.decode(value),
+  },
+  selectGitHubApp: {
+    path: "/chapchoo.computers.LocalAgents/SelectGitHubApp" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SelectGitHubAppRequest): Buffer =>
+      Buffer.from(SelectGitHubAppRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SelectGitHubAppRequest => SelectGitHubAppRequest.decode(value),
+    responseSerialize: (value: AgentIntegrationReceipt): Buffer =>
+      Buffer.from(AgentIntegrationReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentIntegrationReceipt => AgentIntegrationReceipt.decode(value),
+  },
+  gitHubScopeChoices: {
+    path: "/chapchoo.computers.LocalAgents/GitHubScopeChoices" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubScopeChoicesRequest): Buffer =>
+      Buffer.from(GitHubScopeChoicesRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubScopeChoicesRequest => GitHubScopeChoicesRequest.decode(value),
+    responseSerialize: (value: GitHubScopeChoices): Buffer => Buffer.from(GitHubScopeChoices.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubScopeChoices => GitHubScopeChoices.decode(value),
+  },
+  registerGitHubPat: {
+    path: "/chapchoo.computers.LocalAgents/RegisterGitHubPat" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: RegisterGitHubPatRequest): Buffer =>
+      Buffer.from(RegisterGitHubPatRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): RegisterGitHubPatRequest => RegisterGitHubPatRequest.decode(value),
+    responseSerialize: (value: GitHubPatGrant): Buffer => Buffer.from(GitHubPatGrant.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubPatGrant => GitHubPatGrant.decode(value),
+  },
+  listGitHubPatGrants: {
+    path: "/chapchoo.computers.LocalAgents/ListGitHubPatGrants" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubPatPageRequest): Buffer => Buffer.from(GitHubPatPageRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubPatPageRequest => GitHubPatPageRequest.decode(value),
+    responseSerialize: (value: GitHubPatGrants): Buffer => Buffer.from(GitHubPatGrants.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubPatGrants => GitHubPatGrants.decode(value),
+  },
+  getGitHubPat: {
+    path: "/chapchoo.computers.LocalAgents/GetGitHubPat" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: AgentGitHubPatSelection): Buffer =>
+      Buffer.from(AgentGitHubPatSelection.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentGitHubPatSelection => AgentGitHubPatSelection.decode(value),
+  },
+  changeGitHubPat: {
+    path: "/chapchoo.computers.LocalAgents/ChangeGitHubPat" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ChangeGitHubPatRequest): Buffer =>
+      Buffer.from(ChangeGitHubPatRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ChangeGitHubPatRequest => ChangeGitHubPatRequest.decode(value),
+    responseSerialize: (value: AgentIntegrationReceipt): Buffer =>
+      Buffer.from(AgentIntegrationReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentIntegrationReceipt => AgentIntegrationReceipt.decode(value),
+  },
+  integrationResult: {
+    path: "/chapchoo.computers.LocalAgents/IntegrationResult" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentIntegrationResultRequest): Buffer =>
+      Buffer.from(AgentIntegrationResultRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentIntegrationResultRequest => AgentIntegrationResultRequest.decode(value),
+    responseSerialize: (value: AgentIntegrationResult): Buffer =>
+      Buffer.from(AgentIntegrationResult.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentIntegrationResult => AgentIntegrationResult.decode(value),
+  },
 } as const;
 
 export interface LocalAgentsServer extends UntypedServiceImplementation {
@@ -10089,6 +10779,22 @@ export interface LocalAgentsServer extends UntypedServiceImplementation {
   updateProfile: handleUnaryCall<UpdateAgentProfileRequest, Agent>;
   getSystemPrompt: handleUnaryCall<AgentRequest, SystemPrompt>;
   saveSystemPrompt: handleUnaryCall<SaveSystemPromptRequest, SystemPrompt>;
+  saveGitHubApp: handleUnaryCall<SaveGitHubAppRequest, GitHubAppRegistration>;
+  withdrawGitHubApp: handleUnaryCall<WithdrawGitHubAppRequest, Empty>;
+  listGitHubApps: handleUnaryCall<GitHubAppsRequest, GitHubApps>;
+  listGitHubAppGrants: handleUnaryCall<GitHubAppGrantsRequest, GitHubAppGrants>;
+  startGitHubDevice: handleUnaryCall<StartGitHubDeviceRequest, GitHubDeviceSession>;
+  gitHubDeviceStatus: handleUnaryCall<GitHubDeviceRequest, GitHubDeviceSession>;
+  pollGitHubDevice: handleUnaryCall<GitHubDeviceRequest, GitHubDeviceSession>;
+  cancelGitHubDevice: handleUnaryCall<GitHubDeviceRequest, GitHubDeviceSession>;
+  getGitHubApp: handleUnaryCall<AgentRequest, AgentGitHubAppSelection>;
+  selectGitHubApp: handleUnaryCall<SelectGitHubAppRequest, AgentIntegrationReceipt>;
+  gitHubScopeChoices: handleUnaryCall<GitHubScopeChoicesRequest, GitHubScopeChoices>;
+  registerGitHubPat: handleUnaryCall<RegisterGitHubPatRequest, GitHubPatGrant>;
+  listGitHubPatGrants: handleUnaryCall<GitHubPatPageRequest, GitHubPatGrants>;
+  getGitHubPat: handleUnaryCall<AgentRequest, AgentGitHubPatSelection>;
+  changeGitHubPat: handleUnaryCall<ChangeGitHubPatRequest, AgentIntegrationReceipt>;
+  integrationResult: handleUnaryCall<AgentIntegrationResultRequest, AgentIntegrationResult>;
 }
 
 export interface LocalAgentsClient extends Client {
@@ -10277,6 +10983,246 @@ export interface LocalAgentsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SystemPrompt) => void,
+  ): ClientUnaryCall;
+  saveGitHubApp(
+    request: SaveGitHubAppRequest,
+    callback: (error: ServiceError | null, response: GitHubAppRegistration) => void,
+  ): ClientUnaryCall;
+  saveGitHubApp(
+    request: SaveGitHubAppRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubAppRegistration) => void,
+  ): ClientUnaryCall;
+  saveGitHubApp(
+    request: SaveGitHubAppRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubAppRegistration) => void,
+  ): ClientUnaryCall;
+  withdrawGitHubApp(
+    request: WithdrawGitHubAppRequest,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  withdrawGitHubApp(
+    request: WithdrawGitHubAppRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  withdrawGitHubApp(
+    request: WithdrawGitHubAppRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  listGitHubApps(
+    request: GitHubAppsRequest,
+    callback: (error: ServiceError | null, response: GitHubApps) => void,
+  ): ClientUnaryCall;
+  listGitHubApps(
+    request: GitHubAppsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubApps) => void,
+  ): ClientUnaryCall;
+  listGitHubApps(
+    request: GitHubAppsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubApps) => void,
+  ): ClientUnaryCall;
+  listGitHubAppGrants(
+    request: GitHubAppGrantsRequest,
+    callback: (error: ServiceError | null, response: GitHubAppGrants) => void,
+  ): ClientUnaryCall;
+  listGitHubAppGrants(
+    request: GitHubAppGrantsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubAppGrants) => void,
+  ): ClientUnaryCall;
+  listGitHubAppGrants(
+    request: GitHubAppGrantsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubAppGrants) => void,
+  ): ClientUnaryCall;
+  startGitHubDevice(
+    request: StartGitHubDeviceRequest,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  startGitHubDevice(
+    request: StartGitHubDeviceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  startGitHubDevice(
+    request: StartGitHubDeviceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  gitHubDeviceStatus(
+    request: GitHubDeviceRequest,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  gitHubDeviceStatus(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  gitHubDeviceStatus(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  pollGitHubDevice(
+    request: GitHubDeviceRequest,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  pollGitHubDevice(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  pollGitHubDevice(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  cancelGitHubDevice(
+    request: GitHubDeviceRequest,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  cancelGitHubDevice(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  cancelGitHubDevice(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  getGitHubApp(
+    request: AgentRequest,
+    callback: (error: ServiceError | null, response: AgentGitHubAppSelection) => void,
+  ): ClientUnaryCall;
+  getGitHubApp(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentGitHubAppSelection) => void,
+  ): ClientUnaryCall;
+  getGitHubApp(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentGitHubAppSelection) => void,
+  ): ClientUnaryCall;
+  selectGitHubApp(
+    request: SelectGitHubAppRequest,
+    callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
+  ): ClientUnaryCall;
+  selectGitHubApp(
+    request: SelectGitHubAppRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
+  ): ClientUnaryCall;
+  selectGitHubApp(
+    request: SelectGitHubAppRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
+  ): ClientUnaryCall;
+  gitHubScopeChoices(
+    request: GitHubScopeChoicesRequest,
+    callback: (error: ServiceError | null, response: GitHubScopeChoices) => void,
+  ): ClientUnaryCall;
+  gitHubScopeChoices(
+    request: GitHubScopeChoicesRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubScopeChoices) => void,
+  ): ClientUnaryCall;
+  gitHubScopeChoices(
+    request: GitHubScopeChoicesRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubScopeChoices) => void,
+  ): ClientUnaryCall;
+  registerGitHubPat(
+    request: RegisterGitHubPatRequest,
+    callback: (error: ServiceError | null, response: GitHubPatGrant) => void,
+  ): ClientUnaryCall;
+  registerGitHubPat(
+    request: RegisterGitHubPatRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubPatGrant) => void,
+  ): ClientUnaryCall;
+  registerGitHubPat(
+    request: RegisterGitHubPatRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubPatGrant) => void,
+  ): ClientUnaryCall;
+  listGitHubPatGrants(
+    request: GitHubPatPageRequest,
+    callback: (error: ServiceError | null, response: GitHubPatGrants) => void,
+  ): ClientUnaryCall;
+  listGitHubPatGrants(
+    request: GitHubPatPageRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubPatGrants) => void,
+  ): ClientUnaryCall;
+  listGitHubPatGrants(
+    request: GitHubPatPageRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubPatGrants) => void,
+  ): ClientUnaryCall;
+  getGitHubPat(
+    request: AgentRequest,
+    callback: (error: ServiceError | null, response: AgentGitHubPatSelection) => void,
+  ): ClientUnaryCall;
+  getGitHubPat(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentGitHubPatSelection) => void,
+  ): ClientUnaryCall;
+  getGitHubPat(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentGitHubPatSelection) => void,
+  ): ClientUnaryCall;
+  changeGitHubPat(
+    request: ChangeGitHubPatRequest,
+    callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
+  ): ClientUnaryCall;
+  changeGitHubPat(
+    request: ChangeGitHubPatRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
+  ): ClientUnaryCall;
+  changeGitHubPat(
+    request: ChangeGitHubPatRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
+  ): ClientUnaryCall;
+  integrationResult(
+    request: AgentIntegrationResultRequest,
+    callback: (error: ServiceError | null, response: AgentIntegrationResult) => void,
+  ): ClientUnaryCall;
+  integrationResult(
+    request: AgentIntegrationResultRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentIntegrationResult) => void,
+  ): ClientUnaryCall;
+  integrationResult(
+    request: AgentIntegrationResultRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentIntegrationResult) => void,
   ): ClientUnaryCall;
 }
 

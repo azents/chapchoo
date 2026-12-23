@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./github-tools": {
+      "types": "./dist/github-tools.d.ts",
+      "default": "./dist/github-tools.js"
+    },
     "./voice-session": {
       "types": "./dist/voice-session.d.ts",
       "default": "./dist/voice-session.js"
@@ -31,6 +35,10 @@
     "./conversation-message-projection": {
       "types": "./dist/conversation-message-projection.d.ts",
       "default": "./dist/conversation-message-projection.js"
+    },
+    "./conversation-decode": {
+      "types": "./dist/conversation-decode.d.ts",
+      "import": "./dist/conversation-decode.js"
     },
     "./conversation-activity": {
       "types": "./dist/conversation-activity.d.ts",

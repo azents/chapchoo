@@ -59,6 +59,8 @@ export enum ChatActivityKind {
   CHAT_ACTIVITY_KIND_WRITING = 3,
   CHAT_ACTIVITY_KIND_EXTERNAL = 4,
   CHAT_ACTIVITY_KIND_OTHER_BUILTIN = 5,
+  /** CHAT_ACTIVITY_KIND_GIT_HUB - Owner projection only; connectors still report the applied integration ID. */
+  CHAT_ACTIVITY_KIND_GIT_HUB = 6,
   UNRECOGNIZED = -1,
 }
 
@@ -459,6 +461,7 @@ export interface NativePreparation {
   node: string;
   adapter: string;
   codex: string;
+  githubComputerRevision?: string | undefined;
 }
 
 export interface SavedSupply {
@@ -4928,7 +4931,7 @@ export const NativeActivitySample: MessageFns<NativeActivitySample> = {
 };
 
 function createBaseNativePreparation(): NativePreparation {
-  return { freshness: 0, node: "", adapter: "", codex: "" };
+  return { freshness: 0, node: "", adapter: "", codex: "", githubComputerRevision: undefined };
 }
 
 export const NativePreparation: MessageFns<NativePreparation> = {
@@ -4944,6 +4947,9 @@ export const NativePreparation: MessageFns<NativePreparation> = {
     }
     if (message.codex !== "") {
       writer.uint32(34).string(message.codex);
+    }
+    if (message.githubComputerRevision !== undefined) {
+      writer.uint32(42).string(message.githubComputerRevision);
     }
     return writer;
   },
@@ -4993,6 +4999,14 @@ export const NativePreparation: MessageFns<NativePreparation> = {
             message.codex = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.githubComputerRevision = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5014,6 +5028,7 @@ export const NativePreparation: MessageFns<NativePreparation> = {
     message.node = object.node ?? "";
     message.adapter = object.adapter ?? "";
     message.codex = object.codex ?? "";
+    message.githubComputerRevision = object.githubComputerRevision ?? undefined;
     return message;
   },
 };

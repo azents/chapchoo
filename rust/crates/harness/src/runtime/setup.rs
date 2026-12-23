@@ -24,6 +24,7 @@ pub struct NativeSetupOperation {
     pub intent: NativeSetupIntent,
     pub instructions: chapchoo_domain::ProjectInstructions,
     pub tool_catalog: Vec<u8>,
+    pub github_profile: crate::NativeGitHubProfile,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeSetupFailure {
@@ -259,6 +260,7 @@ impl State {
                 !live.ended.is_cancelled()
                     && live.instructions == operation.instructions
                     && live.tool_catalog == operation.tool_catalog
+                    && live.github_profile == operation.github_profile
                     && live.requested_supply == operation.supply
                     && operation.scope.matches(&live._authentication)
                     && live
@@ -449,6 +451,7 @@ impl State {
                     scope: &operation.scope,
                     instructions: &operation.instructions,
                     tool_catalog: &operation.tool_catalog,
+                    github_profile: &operation.github_profile,
                     empty_scope,
                 },
             )
@@ -466,6 +469,7 @@ impl State {
         self.live.as_ref().is_some_and(|live| {
             live.instructions != operation.instructions
                 || live.tool_catalog != operation.tool_catalog
+                || live.github_profile != operation.github_profile
                 || live.requested_supply != operation.supply
                 || self.optional_setup_allowed()
                     && live
@@ -626,6 +630,7 @@ mod tests {
             supply: HarnessSupply::Managed,
             instructions: Default::default(),
             tool_catalog: Vec::new(),
+            github_profile: Default::default(),
             intent: NativeSetupIntent::Initial {
                 allow_fresh: true,
                 require_retained_source: false,
@@ -659,6 +664,7 @@ mod tests {
             supply: HarnessSupply::Managed,
             instructions: Default::default(),
             tool_catalog: Vec::new(),
+            github_profile: Default::default(),
             intent: NativeSetupIntent::Initial {
                 allow_fresh: true,
                 require_retained_source: false,
@@ -825,6 +831,7 @@ mod tests {
                     supply: HarnessSupply::Managed,
                     instructions: Default::default(),
                     tool_catalog: Vec::new(),
+                    github_profile: Default::default(),
                     intent,
                 },
                 authentication,

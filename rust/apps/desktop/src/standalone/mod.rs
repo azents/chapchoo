@@ -218,6 +218,8 @@ pub(super) fn run() -> tauri::Result<()> {
             crate::client::changes::desktop_client_watch,
             crate::client::changes::desktop_client_unwatch,
             crate::client::operations::desktop_client_call,
+            crate::client::github::desktop_github_call,
+            invoke::desktop_local_github_call,
             crate::client::operations::desktop_client_message_page,
             crate::client::files::desktop_client_begin_upload,
             crate::client::files::desktop_client_upload_piece,

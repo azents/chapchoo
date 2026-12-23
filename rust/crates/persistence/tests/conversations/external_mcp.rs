@@ -290,10 +290,7 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
             &f.agent.id,
             "runtime-enable-computer",
             Some("runtime-select-pat"),
-            chapchoo_persistence::GitHubPatChange::Select {
-                grant_id: &grant.id,
-                computer_authentication: true,
-            },
+            chapchoo_persistence::GitHubPatChange::SetComputerAuthentication(true),
             f.now,
         )
         .await?;
@@ -302,7 +299,7 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
         .await?;
     assert_eq!(computer.integration_id, attached.id);
     assert!(computer.connection.computer_authentication);
-    assert!(!computer.settings_key.matches_digest(&github.settings_key));
+    assert!(computer.settings_key.matches_digest(&github.settings_key));
     control
         .verify_github_bearer(
             &source,
@@ -310,7 +307,7 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
             &computer.integration_id,
             &computer.settings_key,
             None,
-            true,
+            Some(&computer.connection.revision),
         )
         .await?;
     assert!(matches!(
@@ -321,7 +318,7 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
                 &computer.integration_id,
                 &computer.settings_key,
                 Some("different-user-grant"),
-                true,
+                Some(&computer.connection.revision),
             )
             .await,
         Err(StoreError::Conflict)
@@ -342,8 +339,41 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
         .change_agent_github_pat(
             &owner,
             &f.agent.id,
-            "runtime-disconnect-pat",
+            "runtime-disable-computer",
             Some("runtime-enable-computer"),
+            chapchoo_persistence::GitHubPatChange::SetComputerAuthentication(false),
+            f.now,
+        )
+        .await?;
+    control
+        .verify_github_bearer(
+            &source,
+            &scope.execution,
+            &computer.integration_id,
+            &computer.settings_key,
+            None,
+            None,
+        )
+        .await?;
+    assert!(matches!(
+        control
+            .verify_github_bearer(
+                &source,
+                &scope.execution,
+                &computer.integration_id,
+                &computer.settings_key,
+                None,
+                Some(&computer.connection.revision),
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    client
+        .change_agent_github_pat(
+            &owner,
+            &f.agent.id,
+            "runtime-disconnect-pat",
+            Some("runtime-disable-computer"),
             chapchoo_persistence::GitHubPatChange::Disconnect,
             f.now,
         )

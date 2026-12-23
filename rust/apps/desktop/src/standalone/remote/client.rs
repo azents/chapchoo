@@ -325,6 +325,166 @@ impl LocalAgents for Client {
         self.project(agent).await.map(Response::new)
     }
 
+    async fn git_hub_scope_choices(
+        &self,
+        request: Request<wire::GitHubScopeChoicesRequest>,
+    ) -> Result<Response<wire::GitHubScopeChoices>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .git_hub_scope_choices(request)
+            .await
+    }
+
+    async fn save_git_hub_app(
+        &self,
+        request: Request<wire::SaveGitHubAppRequest>,
+    ) -> Result<Response<wire::GitHubAppRegistration>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .save_git_hub_app(request)
+            .await
+    }
+
+    async fn withdraw_git_hub_app(
+        &self,
+        request: Request<wire::WithdrawGitHubAppRequest>,
+    ) -> Result<Response<()>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .withdraw_git_hub_app(request)
+            .await
+    }
+
+    async fn list_git_hub_apps(
+        &self,
+        request: Request<wire::GitHubAppsRequest>,
+    ) -> Result<Response<wire::GitHubApps>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .list_git_hub_apps(request)
+            .await
+    }
+
+    async fn list_git_hub_app_grants(
+        &self,
+        request: Request<wire::GitHubAppGrantsRequest>,
+    ) -> Result<Response<wire::GitHubAppGrants>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .list_git_hub_app_grants(request)
+            .await
+    }
+
+    async fn start_git_hub_device(
+        &self,
+        request: Request<wire::StartGitHubDeviceRequest>,
+    ) -> Result<Response<wire::GitHubDeviceSession>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .start_git_hub_device(request)
+            .await
+    }
+
+    async fn git_hub_device_status(
+        &self,
+        request: Request<wire::GitHubDeviceRequest>,
+    ) -> Result<Response<wire::GitHubDeviceSession>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .git_hub_device_status(request)
+            .await
+    }
+
+    async fn poll_git_hub_device(
+        &self,
+        request: Request<wire::GitHubDeviceRequest>,
+    ) -> Result<Response<wire::GitHubDeviceSession>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .poll_git_hub_device(request)
+            .await
+    }
+
+    async fn cancel_git_hub_device(
+        &self,
+        request: Request<wire::GitHubDeviceRequest>,
+    ) -> Result<Response<wire::GitHubDeviceSession>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .cancel_git_hub_device(request)
+            .await
+    }
+
+    async fn get_git_hub_app(
+        &self,
+        request: Request<wire::AgentRequest>,
+    ) -> Result<Response<wire::AgentGitHubAppSelection>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .get_git_hub_app(request)
+            .await
+    }
+
+    async fn select_git_hub_app(
+        &self,
+        request: Request<wire::SelectGitHubAppRequest>,
+    ) -> Result<Response<wire::AgentIntegrationReceipt>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .select_git_hub_app(request)
+            .await
+    }
+
+    async fn register_git_hub_pat(
+        &self,
+        request: Request<wire::RegisterGitHubPatRequest>,
+    ) -> Result<Response<wire::GitHubPatGrant>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .register_git_hub_pat(request)
+            .await
+    }
+
+    async fn list_git_hub_pat_grants(
+        &self,
+        request: Request<wire::GitHubPatPageRequest>,
+    ) -> Result<Response<wire::GitHubPatGrants>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .list_git_hub_pat_grants(request)
+            .await
+    }
+
+    async fn get_git_hub_pat(
+        &self,
+        request: Request<wire::AgentRequest>,
+    ) -> Result<Response<wire::AgentGitHubPatSelection>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .get_git_hub_pat(request)
+            .await
+    }
+
+    async fn change_git_hub_pat(
+        &self,
+        request: Request<wire::ChangeGitHubPatRequest>,
+    ) -> Result<Response<wire::AgentIntegrationReceipt>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .change_git_hub_pat(request)
+            .await
+    }
+
+    async fn integration_result(
+        &self,
+        request: Request<wire::AgentIntegrationResultRequest>,
+    ) -> Result<Response<wire::AgentIntegrationResult>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::GitHubClient::new(&self.0.computers, (&self.0.owner).into())
+            .integration_result(request)
+            .await
+    }
+
     async fn get_system_prompt(
         &self,
         request: Request<wire::AgentRequest>,

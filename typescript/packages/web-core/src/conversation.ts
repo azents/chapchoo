@@ -176,6 +176,8 @@ function chatProgress(
       return { kind: "writing" };
     case ChatActivityKind.CHAT_ACTIVITY_KIND_OTHER_BUILTIN:
       return { kind: "otherBuiltin" };
+    case ChatActivityKind.CHAT_ACTIVITY_KIND_GIT_HUB:
+      return { kind: "github" };
     case ChatActivityKind.CHAT_ACTIVITY_KIND_EXTERNAL:
       return { kind: "external", displayName: value.displayName };
     default:

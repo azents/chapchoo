@@ -13,13 +13,19 @@ pub struct GitHubGrantTarget<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub enum GitHubGrantPrincipal<'a> {
-    Session(&'a SecretDigest),
+    Owner(crate::OwnerAdmission<'a>),
     Execution(&'a RuntimeGitHubPrincipal),
 }
 
 impl<'a> From<&'a SecretDigest> for GitHubGrantPrincipal<'a> {
     fn from(actor: &'a SecretDigest) -> Self {
-        Self::Session(actor)
+        Self::Owner(actor.into())
+    }
+}
+
+impl<'a> From<crate::OwnerAdmission<'a>> for GitHubGrantPrincipal<'a> {
+    fn from(actor: crate::OwnerAdmission<'a>) -> Self {
+        Self::Owner(actor)
     }
 }
 
@@ -71,12 +77,12 @@ struct GrantOwnerRow {
 }
 
 macro_rules! admit_git_hub_grant {
-    ($connection:expr,$dialect:expr,$actor:expr,$target:expr,$reg:expr,$grant:expr,$now:expr) => {{
+    ($store:expr,$connection:expr,$dialect:expr,$actor:expr,$target:expr,$reg:expr,$grant:expr,$now:expr) => {{
         let (caller,id,owner)=match $actor {
-            GitHubGrantPrincipal::Session(actor)=>{
-                let user=authenticate!($connection,$dialect,actor,$now);
-                let owner=admit_scope!($connection,$dialect,$target.scope,&user.id,false);
-                (EntityId::from_dto(EntityKind::User,&user.id)?,user.id,owner)
+            GitHubGrantPrincipal::Owner(actor)=>{
+                let user=crate::models::admit_owner!($store,$connection,$dialect,actor,$now);
+                let owner=admit_scope!($connection,$dialect,$target.scope,&user,false);
+                (EntityId::from_dto(EntityKind::User,&user)?,user,owner)
             }
             GitHubGrantPrincipal::Execution(runtime)=>{
                 let owner_lock=match $dialect {
@@ -103,7 +109,7 @@ macro_rules! admit_git_hub_grant {
                      JOIN github_app_user_grants g ON g.id=b.user_grant_id
                      JOIN github_app_registrations app ON app.id=g.registration_id AND app.withdrawn_at IS NULL
                      WHERE a.id=? AND a.computer_id=? AND a.owner_user_id=? AND b.integration_id=?
-                       AND b.user_grant_id=? AND g.registration_id=? AND r.revision=?
+                       AND b.user_grant_id=? AND g.registration_id=? AND COALESCE(r.credential_revision,r.revision)=?
                        AND (app.owner_user_id=a.owner_user_id OR app.owner_team_id=a.team_id)",
                 )).bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(current.computer_id)
                     .bind::<IdentitySql,_>(row.id).bind::<IdentitySql,_>(integration)
@@ -240,7 +246,7 @@ impl Store {
         let id = EntityId::from_dto(EntityKind::GitHubGrant, target.grant_id)?;
         operation!(self, |connection, dialect| {
             let (caller, user_id, registered) =
-                admit_git_hub_grant!(connection, dialect, actor, target, reg, id, now);
+                admit_git_hub_grant!(self, connection, dialect, actor, target, reg, id, now);
             let record = grant!(connection, dialect, caller, reg, id);
             let now = now.max(crate::directory::database_now!(connection, dialect));
             if now >= original_expiry {
@@ -316,7 +322,7 @@ impl Store {
             let id = EntityId::from_dto(EntityKind::GitHubGrant, target.grant_id)?;
             operation!(self, |connection, dialect| {
                 let (caller, _user_id, registered) =
-                    admit_git_hub_grant!(connection, dialect, actor, target, reg, id, now);
+                    admit_git_hub_grant!(self, connection, dialect, actor, target, reg, id, now);
                 let record = grant!(connection, dialect, caller, reg, id);
                 let now = now.max(crate::directory::database_now!(connection, dialect));
                 if now >= step.until

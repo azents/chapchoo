@@ -306,7 +306,10 @@ async fn start_backends(
         None
     };
     let conversation_core = Arc::new(chapchoo_service::ConversationService::new(store.clone()));
-    let tools = if groups.contains(ServiceGroup::Control) {
+    let external_tools = groups
+        .contains(ServiceGroup::Control)
+        .then(|| chapchoo_service::ExternalMcpRuntime::new(store.clone()));
+    let tools = if let Some(external) = &external_tools {
         let owner = chapchoo_service::ServerTools::new(Arc::new(
             chapchoo_service::ConversationToolBackend::new(conversation_core.clone()),
         ));
@@ -314,7 +317,7 @@ async fn start_backends(
             Some(attachments) => attachments.tools(owner, admission.clone()),
             None => chapchoo_rpc::ServerToolServices::new(owner, admission.clone()),
         }
-        .with_external(chapchoo_service::ExternalMcpRuntime::new(store.clone()));
+        .with_external(external.clone());
         let owned = tools.clone();
         let shutdown = stop.clone();
         tasks.spawn(async move {
@@ -327,8 +330,19 @@ async fn start_backends(
         None
     };
     let capture = if let Some(owner) = &owners.execution {
+        let capture_service = external_tools.as_ref().map_or_else(
+            || conversation_core.clone(),
+            |external| {
+                Arc::new(
+                    conversation_core
+                        .as_ref()
+                        .clone()
+                        .with_external_previews(external.clone()),
+                )
+            },
+        );
         let capture = chapchoo_rpc::ConversationCaptureServices::new(
-            conversation_core.clone(),
+            capture_service,
             admission.clone(),
             owner.clone(),
         );

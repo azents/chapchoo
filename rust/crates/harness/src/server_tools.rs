@@ -73,6 +73,15 @@ pub struct NativeExternalPreparation {
     pub operation_id: String,
 }
 
+/// Desired launch profile, based on the authenticated Computer selection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum NativeGitHubProfile {
+    #[default]
+    Disabled,
+    Enabled(String),
+    Unavailable,
+}
+
 pub trait NativeToolsProvider: Send + Sync {
     /// Route that delivered this Setup, distinct from the live relay route.
     fn setup_route(&self) -> Option<&ContinuationRoute> {

@@ -35,6 +35,7 @@ service Agents {
   rpc CancelGitHubDevice(GitHubDeviceRequest) returns (GitHubDeviceSession);
   rpc GetGitHubApp(AgentRequest) returns (AgentGitHubAppSelection);
   rpc SelectGitHubApp(SelectGitHubAppRequest) returns (AgentIntegrationReceipt);
+  rpc GitHubScopeChoices(GitHubScopeChoicesRequest) returns (.chapchoo.computers.GitHubScopeChoices);
   rpc RegisterGitHubPat(RegisterGitHubPatRequest) returns (GitHubPatGrant);
   rpc ListGitHubPatGrants(GitHubPatPageRequest) returns (GitHubPatGrants);
   rpc GetGitHubPat(AgentRequest) returns (AgentGitHubPatSelection);
@@ -178,6 +179,28 @@ message SelectGitHubAppRequest {
     GitHubAppBotSelection bot = 8;
   }
 }
+message GitHubScopeChoicesRequest {
+  string agent_id = 1;
+  uint32 page = 2;
+  uint64 installation_id = 3;
+  oneof source {
+    GitHubAppUserSelection user = 4;
+    GitHubAppBotSelection bot = 5;
+  }
+}
+message GitHubInstallationChoice {
+  uint64 id = 1;
+  uint64 account_id = 2;
+  string account = 3;
+  repeated GitHubPermissionGrant permissions = 4;
+}
+message GitHubRepositoryChoice { uint64 id = 1; string full_name = 2; }
+message GitHubScopeChoices {
+  repeated GitHubInstallationChoice installations = 1;
+  repeated GitHubRepositoryChoice repositories = 2;
+  uint32 next_page = 3;
+  string actor_login = 4;
+}
 message GitHubAppUserIdentity { string registration_id = 1; string grant_id = 2; }
 message GitHubAppBotIdentity { uint64 app_id = 1; }
 message AgentGitHubApp {
@@ -191,6 +214,7 @@ message AgentGitHubApp {
     GitHubAppUserIdentity user = 7;
     GitHubAppBotIdentity bot = 8;
   }
+  bool computer_authentication_applied = 9;
 }
 message AgentGitHubAppSelection {
   optional string revision = 1;
@@ -218,11 +242,13 @@ message AgentGitHubPat {
   string integration_id = 1;
   GitHubPatGrant grant = 2;
   bool computer_authentication = 3;
+  bool computer_authentication_applied = 4;
 }
 message SelectGitHubPat {
   string grant_id = 1;
   bool computer_authentication = 2;
 }
+message GitHubComputerAuthentication { bool enabled = 1; }
 message ChangeGitHubPatRequest {
   string agent_id = 1;
   string request_id = 2;
@@ -230,6 +256,7 @@ message ChangeGitHubPatRequest {
   oneof change {
     SelectGitHubPat select = 4;
     google.protobuf.Empty disconnect = 5;
+    GitHubComputerAuthentication computer_authentication = 6;
   }
 }
 message AgentIntegrationListRequest { string agent_id = 1; optional string after = 2; }
@@ -497,4 +524,20 @@ service LocalAgents {
   rpc UpdateProfile(UpdateAgentProfileRequest) returns (Agent);
   rpc GetSystemPrompt(AgentRequest) returns (SystemPrompt);
   rpc SaveSystemPrompt(SaveSystemPromptRequest) returns (SystemPrompt);
+  rpc SaveGitHubApp(SaveGitHubAppRequest) returns (GitHubAppRegistration);
+  rpc WithdrawGitHubApp(WithdrawGitHubAppRequest) returns (google.protobuf.Empty);
+  rpc ListGitHubApps(GitHubAppsRequest) returns (GitHubApps);
+  rpc ListGitHubAppGrants(GitHubAppGrantsRequest) returns (GitHubAppGrants);
+  rpc StartGitHubDevice(StartGitHubDeviceRequest) returns (GitHubDeviceSession);
+  rpc GitHubDeviceStatus(GitHubDeviceRequest) returns (GitHubDeviceSession);
+  rpc PollGitHubDevice(GitHubDeviceRequest) returns (GitHubDeviceSession);
+  rpc CancelGitHubDevice(GitHubDeviceRequest) returns (GitHubDeviceSession);
+  rpc GetGitHubApp(AgentRequest) returns (AgentGitHubAppSelection);
+  rpc SelectGitHubApp(SelectGitHubAppRequest) returns (AgentIntegrationReceipt);
+  rpc GitHubScopeChoices(GitHubScopeChoicesRequest) returns (.chapchoo.computers.GitHubScopeChoices);
+  rpc RegisterGitHubPat(RegisterGitHubPatRequest) returns (GitHubPatGrant);
+  rpc ListGitHubPatGrants(GitHubPatPageRequest) returns (GitHubPatGrants);
+  rpc GetGitHubPat(AgentRequest) returns (AgentGitHubPatSelection);
+  rpc ChangeGitHubPat(ChangeGitHubPatRequest) returns (AgentIntegrationReceipt);
+  rpc IntegrationResult(AgentIntegrationResultRequest) returns (AgentIntegrationResult);
 }

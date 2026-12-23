@@ -247,6 +247,40 @@ The policy contains no endpoint or credential; ACP still supplies the current
 owner's scoped HTTP declaration on both New and exact Resume. Endpoint/catalog
 readiness verifies transport provisioning, not successful model inference.
 
+## GitHub connections
+
+Agent details exposes GitHub setup and disconnect on Web, macOS and iOS.
+Personal access tokens act as their GitHub account with the token's existing
+access. A personal or Team GitHub App registration can authorize an
+individual user's access. A shared Team registration never shares another
+member's user grant. A GitHub App installation acts as the app bot and its
+selection belongs to the Agent. Control validates GitHub App repository and
+permission scope before publishing a connection. One Agent's disconnect
+preserves grants still available to other Agents.
+
+GitHub is a managed integration with a fixed provider endpoint. Generic MCP
+settings and tool names cannot establish GitHub identity. Control resolves
+the current binding and the applicable GitHub grant before dispatch. A
+Computer-only change preserves the already applied MCP declaration.
+
+Computer authentication starts disabled. Git HTTPS and GitHub CLI use the
+same setting and current effective credential. Selected profiles take effect
+on a safe native launch before further work. The setting reports pending
+application until a captured native observation verifies the selected profile.
+Disabling credential release takes effect on the next credential request.
+The worker uses launch-private helpers and verifies the current execution and
+profile revision. It does not change the host's Git configuration, GitHub CLI
+account, or keychain. A process already holding a token is subject to its
+upstream expiration and revocation.
+
+GitHub comment approval previews come from the exact outstanding Codex
+request, the applied managed catalogue and a read of the canonical GitHub
+target under the selected account. Incomplete evidence keeps the ordinary
+approval. A verified preview is retained with the original private record.
+An original, correlated comment result can link to the posted comment.
+A failure keeps the input and can link to the original thread for inspection.
+Resolving a failed result never resends the write.
+
 ## Connections
 
 - [Conversation storage](conversation-storage.md) — Stable completed chat receipts and independent captured history.
@@ -264,3 +298,4 @@ readiness verifies transport provisioning, not successful model inference.
 - [`rust/apps/chapchoo/src/connector/server_tools.rs`](../../../../rust/apps/chapchoo/src/connector/server_tools.rs)
 - [Server-tools decisions](../../adr/tools-261112-server-provided-tools.md)
 - [Direct sender correction](../../adr/sender-261113-direct-conversation-tool.md)
+- [GitHub Agent Tools design](../../design/github-261223-agent-tools.md)

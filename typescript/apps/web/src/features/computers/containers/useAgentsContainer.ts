@@ -18,9 +18,9 @@ import { useAppearanceControl } from "@/shared/appearance/useAppearanceControl";
 import { AgentAuthenticationPage } from "@/shared/authentications/AgentAuthenticationPage";
 import { trpc } from "@/shared/rpc/client";
 import { requestCode, requestError } from "@/shared/rpc/request-error";
+import { AgentToolsPage } from "../AgentToolsPage";
 import { creationCopy } from "../creationCopy";
 import { computerDetailCopy } from "../detailCopy";
-import { McpServersPage } from "../McpServersPage";
 import { SystemPromptPage } from "../SystemPromptPage";
 import { useComputerActions } from "./useComputerActions";
 import type {
@@ -263,9 +263,10 @@ export function useAgentsContainer({
         : null,
     integrationControl:
       data.type === "detail" && auth.state.type === "AUTHENTICATED"
-        ? createElement(McpServersPage, {
+        ? createElement(AgentToolsPage, {
             key: `${auth.state.user.id}:${data.agent.id}`,
             agentId: data.agent.id,
+            teamId: data.teamId,
           })
         : null,
     access:

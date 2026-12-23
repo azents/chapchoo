@@ -239,6 +239,14 @@ The non-interactive status uses polite screen-reader feedback. Reduced-motion
 users receive static readable text and a stationary spark; high-contrast text
 does not depend on a transparent gradient.
 
+GitHub progress uses the existing indicator and comes from the registered
+managed integration. The existing approval surface can show the acting GitHub
+account, canonical target, and proposed comment when Control verifies them for
+the exact request. Full History keeps the original preview and exposes no
+extra approval authority. A retained failed comment can link to its original
+GitHub thread for inspection without repeating the write.
+See [GitHub connections](server-tools.md#github-connections).
+
 ## Transcript transitions
 
 New transcript messages, response requests, pending input and transient feedback

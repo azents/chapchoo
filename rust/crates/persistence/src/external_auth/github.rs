@@ -1,6 +1,6 @@
 //! Private and Team GitHub app registrations and user-owned authorization.
 
-use crate::{Store, models::authenticate, store::operation};
+use crate::{Store, store::operation};
 use chapchoo_crypto::{ExternalSecret, ExternalSecretEnvelope};
 
 use super::*;
@@ -114,12 +114,13 @@ macro_rules! registration {
 use registration;
 
 impl Store {
-    pub async fn save_github_app(
+    pub async fn save_github_app<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         change: GitHubAppChange<'_>,
         now: i64,
     ) -> Result<GitHubAppRegistration, StoreError> {
+        let actor = actor.into();
         request_id(change.request_id)?;
         if change.name.trim().is_empty()
             || change.name.len() > 128
@@ -142,16 +143,12 @@ impl Store {
             })
             .transpose()?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let caller = EntityId::from_dto(EntityKind::User, &user.id)?;
-            let owner = admit_scope!(connection, dialect, change.scope, &user.id, true);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+            let caller = EntityId::from_dto(EntityKind::User, &user)?;
+            let owner = admit_scope!(connection, dialect, change.scope, &user, true);
             let owner_key = owner.key()?;
             let fingerprint = self.cipher.external_request_fingerprint(
-                &context(
-                    &owner_key,
-                    &user.id,
-                    ExternalSecretKind::GitHubAppRegistration,
-                )?,
+                &context(&owner_key, &user, ExternalSecretKind::GitHubAppRegistration)?,
                 "SAVE_GITHUB_APP",
                 &[
                     change.request_id.as_bytes(),
@@ -227,19 +224,20 @@ impl Store {
         })
     }
 
-    pub async fn github_apps(
+    pub async fn github_apps<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         scope: &AuthenticationScope,
         after: Option<&str>,
         now: i64,
     ) -> Result<GitHubAppPage, StoreError> {
+        let actor = actor.into();
         let cursor = after
             .map(|id| EntityId::from_dto(EntityKind::GitHubApp, id))
             .transpose()?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, scope, &user.id, false);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, scope, &user, false);
             let cast = match dialect {
                 Dialect::Postgres => "UUID",
                 Dialect::Sqlite => "BLOB",
@@ -269,23 +267,20 @@ impl Store {
         })
     }
 
-    #[expect(
-        clippy::manual_async_fn,
-        reason = "State the Send contract for the detached service tasks"
-    )]
     pub fn github_app_credential<'a>(
         &'a self,
-        actor: &'a SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>> + Send,
         scope: &'a AuthenticationScope,
         registration_id: &'a str,
         now: i64,
     ) -> impl std::future::Future<Output = Result<GitHubAppCredential, StoreError>> + Send + 'a
     {
+        let actor = actor.into();
         async move {
             let id = EntityId::from_dto(EntityKind::GitHubApp, registration_id)?;
             operation!(self, |connection, dialect| {
-                let user = authenticate!(connection, dialect, actor, now);
-                let owner = admit_scope!(connection, dialect, scope, &user.id, false);
+                let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+                let owner = admit_scope!(connection, dialect, scope, &user, false);
                 let row = registration!(connection, dialect, owner, id);
                 let registration = row.view(scope.clone());
                 let envelope = ExternalSecretEnvelope::from_parts(
@@ -343,23 +338,24 @@ struct AppGrantMetadata {
 }
 
 impl Store {
-    pub async fn github_app_grants(
+    pub async fn github_app_grants<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         scope: &AuthenticationScope,
         registration_id: &str,
         after: Option<&str>,
         now: i64,
     ) -> Result<GitHubAppGrantPage, StoreError> {
+        let actor = actor.into();
         let registration_id = EntityId::from_dto(EntityKind::GitHubApp, registration_id)?;
         let after = after
             .map(|id| EntityId::from_dto(EntityKind::GitHubGrant, id))
             .transpose()?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, scope, &user.id, false);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, scope, &user, false);
             registration!(connection, dialect, owner, registration_id);
-            let identity = EntityId::from_dto(EntityKind::User, &user.id)?;
+            let identity = EntityId::from_dto(EntityKind::User, &user)?;
             let key_type = match dialect {
                 Dialect::Postgres => "UUID",
                 Dialect::Sqlite => "BLOB",
@@ -429,18 +425,19 @@ struct WithdrawnAgent {
 }
 
 impl Store {
-    pub async fn withdraw_github_app(
+    pub async fn withdraw_github_app<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         draft: GitHubAppWithdrawal<'_>,
         now: i64,
     ) -> Result<(), StoreError> {
+        let actor = actor.into();
         request_id(draft.request_id)?;
         request_id(draft.prior_revision)?;
         let id = EntityId::from_dto(EntityKind::GitHubApp, draft.registration_id)?;
         operation!(self, notify_after changes, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, draft.scope, &user.id, true);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, draft.scope, &user, true);
             let query = format!(
                 "SELECT revision,withdrawal_request_id,withdrawal_prior_revision
                  FROM github_app_registrations WHERE id=? AND {OWNER_WHERE}",
@@ -474,7 +471,7 @@ impl Store {
                 let revision=EntityId::generate(now)?.to_dto(EntityKind::AgentIntegration);
                 diesel::sql_query(dialect.query(
                     "INSERT INTO agent_github_revisions (agent_id,revision) VALUES (?,?)
-                     ON CONFLICT (agent_id) DO UPDATE SET revision=excluded.revision",
+                     ON CONFLICT (agent_id) DO UPDATE SET revision=excluded.revision,credential_revision=NULL",
                 )).bind::<IdentitySql,_>(agent.agent_id).bind::<Text,_>(revision).execute(connection).await?;
                 changes.push(chapchoo_changes::Change::Agent(agent.agent_id.to_dto(EntityKind::Agent)));
             }

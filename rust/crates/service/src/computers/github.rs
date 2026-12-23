@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use chapchoo_crypto::{ExternalSecret, SecretDigest};
 use chapchoo_persistence::{
-    GitHubPatRegistration, GitHubPatSelection, GitHubPatSelectionPreparation, VerifiedGitHubPat,
+    GitHubPatRegistration, GitHubPatSelection, GitHubPatSelectionPreparation, LocalOwner,
+    OwnerAdmission, VerifiedGitHubPat,
 };
 use tokio::sync::Semaphore;
 
@@ -31,6 +32,29 @@ pub enum GitHubConnectionError {
     Busy,
 }
 
+enum GitHubOwner {
+    Session(SecretDigest),
+    Local(LocalOwner),
+}
+
+impl From<OwnerAdmission<'_>> for GitHubOwner {
+    fn from(actor: OwnerAdmission<'_>) -> Self {
+        match actor {
+            OwnerAdmission::Session(actor) => Self::Session(actor.clone()),
+            OwnerAdmission::Local(owner) => Self::Local(owner.clone()),
+        }
+    }
+}
+
+impl GitHubOwner {
+    fn admission(&self) -> OwnerAdmission<'_> {
+        match self {
+            Self::Session(actor) => actor.into(),
+            Self::Local(owner) => owner.into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct GitHubConnections {
     provider: Result<GitHubProvider, GitHubProviderError>,
@@ -47,13 +71,14 @@ impl GitHubConnections {
 }
 
 impl ComputersService {
-    pub async fn register_github_pat(
+    pub async fn register_github_pat<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         request_id: &str,
         pat: &ExternalSecret,
         clock: AcceptanceTime,
     ) -> Result<GitHubPatGrant, GitHubConnectionError> {
+        let actor = actor.into();
         let registration = self
             .store
             .prepare_github_pat_registration(actor, request_id, pat, clock.now()?)
@@ -89,39 +114,65 @@ impl ComputersService {
         }
     }
 
-    pub async fn github_pat_grants(
+    pub async fn github_pat_grants<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         after: Option<&str>,
         clock: AcceptanceTime,
     ) -> Result<GitHubPatPage, ServiceError> {
+        let actor = actor.into();
         Ok(self
             .store
             .github_pat_grants(actor, after, clock.now()?)
             .await?)
     }
 
-    pub async fn agent_github_pat(
+    pub async fn github_computer_authentication_applied(
         &self,
-        actor: &SecretDigest,
+        actor: OwnerAdmission<'_>,
+        agent: &str,
+        revision: &str,
+        clock: AcceptanceTime,
+    ) -> Result<bool, ServiceError> {
+        let Some(conversation) = self
+            .store
+            .current_conversation(actor, agent, clock.now()?)
+            .await?
+        else {
+            return Ok(false);
+        };
+        Ok(self
+            .store
+            .conversation_native_observation(actor, agent, &conversation.id, clock.now()?)
+            .await?
+            .and_then(|observation| observation.preparation)
+            .and_then(|preparation| preparation.github_computer_revision)
+            .is_some_and(|observed| observed == revision))
+    }
+
+    pub async fn agent_github_pat<'actor>(
+        &self,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         agent_id: &str,
         clock: AcceptanceTime,
     ) -> Result<AgentGitHubPatSelection, ServiceError> {
+        let actor = actor.into();
         Ok(self
             .store
             .agent_github_pat(actor, agent_id, clock.now()?)
             .await?)
     }
 
-    pub async fn change_agent_github_pat(
+    pub async fn change_agent_github_pat<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         agent_id: &str,
         request_id: &str,
         prior_revision: Option<&str>,
         change: GitHubPatChange<'_>,
         clock: AcceptanceTime,
     ) -> Result<AgentIntegrationReceipt, GitHubConnectionError> {
+        let actor = actor.into();
         if let GitHubPatChange::Select {
             grant_id,
             computer_authentication,
@@ -174,3 +225,5 @@ impl ComputersService {
             .map_err(ServiceError::from)?)
     }
 }
+
+pub use selection::GitHubScopeSource;

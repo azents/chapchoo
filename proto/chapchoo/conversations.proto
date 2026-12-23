@@ -238,6 +238,8 @@ enum ChatActivityKind {
   CHAT_ACTIVITY_KIND_WRITING = 3;
   CHAT_ACTIVITY_KIND_EXTERNAL = 4;
   CHAT_ACTIVITY_KIND_OTHER_BUILTIN = 5;
+  // Owner projection only; connectors still report the applied integration ID.
+  CHAT_ACTIVITY_KIND_GIT_HUB = 6;
 }
 // Owner presentation only. Display name is resolved from that Agent's settings.
 message ChatProgress { ChatActivityKind kind = 1; optional string display_name = 2; }
@@ -249,6 +251,7 @@ message NativeActivitySample {
 }
 message NativePreparation {
   PreparationFreshness freshness = 1; string node = 2; string adapter = 3; string codex = 4;
+  optional string github_computer_revision = 5;
 }
 enum PreparationFreshness {
   PREPARATION_FRESHNESS_UNSPECIFIED = 0;

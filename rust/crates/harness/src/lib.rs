@@ -45,9 +45,9 @@ pub use runtime::{
     run_native_git_hub_helper,
 };
 pub use server_tools::{
-    NativeExternalPreparation, NativeExternalSupply, NativeGoalContext, NativeGoalRestore,
-    NativeMcpDeclaration, NativeOptionalTools, NativeToolLifetime, NativeToolProvision,
-    NativeToolScope, NativeToolsError, NativeToolsFuture, NativeToolsProvider,
+    NativeExternalPreparation, NativeExternalSupply, NativeGitHubProfile, NativeGoalContext,
+    NativeGoalRestore, NativeMcpDeclaration, NativeOptionalTools, NativeToolLifetime,
+    NativeToolProvision, NativeToolScope, NativeToolsError, NativeToolsFuture, NativeToolsProvider,
 };
 pub use storage::NativeStorage;
 

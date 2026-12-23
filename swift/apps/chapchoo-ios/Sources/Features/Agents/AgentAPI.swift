@@ -436,7 +436,8 @@ func agentCatalogPage(after cursor: String?) -> Chapchoo_Computers_Page {
   return query
 }
 
-private func collectClientPages<Row: Sendable>(
+func collectClientPages<Row: Sendable>(
+  isolation: isolated (any Actor)? = #isolation,
   _ read: (String?) async throws -> ([Row], String?)
 ) async throws -> [Row] {
   var rows: [Row] = []

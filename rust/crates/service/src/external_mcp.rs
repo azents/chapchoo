@@ -42,6 +42,16 @@ const MAX_TOOLS: usize = 512;
 const MAX_CATALOGUE_BYTES: usize = 2 * 1024 * 1024;
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Reserved Connector result field for an external call proven to stop before dispatch.
+pub const EXTERNAL_CALL_REJECTION_FIELD: &str = "chapchooPreDispatchRejection";
+
+#[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExternalCallRejection {
+    GitHubAuthentication,
+    Cancelled,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpDiscoveryFailure {
     DestinationDenied,

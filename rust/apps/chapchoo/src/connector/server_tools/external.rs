@@ -265,6 +265,7 @@ impl Registration {
 }
 
 fn translate_result(result: wire::Final) -> Result<CallToolResult, ErrorData> {
+    use chapchoo_service::{EXTERNAL_CALL_REJECTION_FIELD, ExternalCallRejection};
     use wire::r#final::Outcome;
     match result.outcome {
         Some(Outcome::ResultJson(bytes)) if bytes.len() <= chapchoo_service::MAX_TOOL_PAYLOAD => {
@@ -274,6 +275,10 @@ fn translate_result(result: wire::Final) -> Result<CallToolResult, ErrorData> {
             // and permits only an object in structuredContent. Give its
             // consumer lossless JSON text when no native text is available.
             result.result_type = None;
+            if let Some(serde_json::Value::Object(value)) = &mut result.structured_content {
+                // Only the Connector can issue this evidence, never an upstream tool.
+                value.remove(EXTERNAL_CALL_REJECTION_FIELD);
+            }
             if let Some(value) = &result.structured_content {
                 if result.content.is_empty() || !value.is_object() {
                     result.content.push(ContentBlock::text(value.to_string()));
@@ -284,7 +289,23 @@ fn translate_result(result: wire::Final) -> Result<CallToolResult, ErrorData> {
             }
             Ok(result)
         }
-        Some(Outcome::NotExecuted(reason)) => Err(rpc::rejection(reason)),
+        Some(Outcome::NotExecuted(reason)) => {
+            let error = rpc::rejection(reason);
+            let rejection = match wire::Rejection::try_from(reason) {
+                Ok(wire::Rejection::GithubAuthentication) => {
+                    ExternalCallRejection::GitHubAuthentication
+                }
+                Ok(wire::Rejection::Cancelled) => ExternalCallRejection::Cancelled,
+                _ => return Err(error),
+            };
+            let mut result = CallToolResult::error(vec![ContentBlock::text(error.message)]);
+            result.result_type = None;
+            result.structured_content = Some(serde_json::json!({
+                (EXTERNAL_CALL_REJECTION_FIELD): rejection
+            }));
+            Ok(result)
+        }
+
         Some(Outcome::Failed(failure)) => {
             let cause = if failure.unsupported_result {
                 "The external tool result cannot be represented"

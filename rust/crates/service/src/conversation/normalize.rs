@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 mod app_server;
+pub(crate) mod github;
 
 #[derive(Debug, Clone, Copy)]
 pub enum NativeNormalizationError {
@@ -31,6 +32,7 @@ impl std::error::Error for NativeNormalizationError {}
 pub struct NormalizedCapture {
     pub pair: CapturedEventPair,
     pub records: Vec<Record>,
+    pub(crate) github_comment: Option<github::GitHubCommentCandidate>,
 }
 impl fmt::Debug for NormalizedCapture {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -163,6 +165,7 @@ pub fn normalize_captured_event(
         }
         _ => return Err(NativeNormalizationError::InvalidEvent),
     }
+    let github_comment = github::candidate(&envelope, native, &records);
     let normalized =
         serde_json::to_vec(&records).map_err(|_| NativeNormalizationError::InvalidEvent)?;
     Ok(NormalizedCapture {
@@ -173,6 +176,7 @@ pub fn normalize_captured_event(
             normalized,
         },
         records,
+        github_comment,
     })
 }
 fn same_session(

@@ -33,9 +33,9 @@ impl ComputersService {
             .await?)
     }
 
-    pub async fn agent_integration_result(
+    pub async fn agent_integration_result<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         agent: &str,
         request: &str,
         clock: AcceptanceTime,

@@ -41,6 +41,23 @@ struct WorkRecordPresentation {
   let command: String?
   let running: Bool
   let hasDetails: Bool
+  let githubResult: LiveChatQuestion.Permission.GitHubComment?
+
+  static func githubToolResult(_ fields: [AgentWorkField]) -> LiveChatQuestion.Permission
+    .GitHubComment?
+  {
+    struct ToolOutput: Decodable {
+      let githubCommentResult: LiveChatQuestion.Permission.GitHubComment
+    }
+    guard let output = fields.first(where: { $0.kind == .toolOutput }) else { return nil }
+    do {
+      let result = try JSONDecoder().decode(ToolOutput.self, from: Data(output.body.utf8))
+      let comment = result.githubCommentResult
+      return comment.targetURL != nil || comment.result?.beforeDispatch == true ? comment : nil
+    } catch {
+      return nil
+    }
+  }
 
   init(_ record: AgentWorkRecord, fields: [AgentWorkField], hasDetails: Bool = true) {
     func field(_ kind: Chapchoo_Conversations_RecordField) -> String? {
@@ -52,6 +69,7 @@ struct WorkRecordPresentation {
       try? decoder.decode(ToolInput.self, from: Data($0.utf8))
     }
     self.hasDetails = hasDetails
+    githubResult = Self.githubToolResult(fields)
     publication =
       record.metadata.kind == .tool && input?.server == "chapchoo" && input?.tool == "send"
       ? input?.arguments?.message : nil

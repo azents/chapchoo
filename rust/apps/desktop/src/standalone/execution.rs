@@ -136,8 +136,14 @@ impl Host {
         .await
         .map_err(|_| DesktopError::Unavailable)?
         .ok();
+        let external = ExternalMcpRuntime::new(store.clone());
         let mut capture = ConversationCaptureServices::new(
-            conversation.clone(),
+            Arc::new(
+                conversation
+                    .as_ref()
+                    .clone()
+                    .with_external_previews(external.clone()),
+            ),
             admission.clone(),
             credentials.clone(),
         );
@@ -164,8 +170,8 @@ impl Host {
                 .with_attachment_staging(|_, _| true)
                 .with_attachment_forwarding(|_, _| true);
         }
-        let server_tools = ServerToolServices::new(tool_owner, admission.clone())
-            .with_external(ExternalMcpRuntime::new(store.clone()));
+        let server_tools =
+            ServerToolServices::new(tool_owner, admission.clone()).with_external(external);
         let (server_tools, attachment_previews) = if attachments.is_some() {
             let (tools, preview) = server_tools.with_attachment_ingress();
             (tools, Some(preview.server()))

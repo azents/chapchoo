@@ -144,15 +144,17 @@ impl ManagedBinding {
 }
 
 impl Store {
-    pub async fn agent_github_app(
+    pub async fn agent_github_app<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         agent_id: &str,
         now: i64,
     ) -> Result<AgentGitHubAppSelection, StoreError> {
+        let actor = actor.into();
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         operation!(self, |connection, dialect| {
-            let agent = own_integration_agent!(connection, dialect, actor, agent, agent_id, now);
+            let agent =
+                own_integration_agent!(self, connection, dialect, actor, agent, agent_id, now);
             let revision = diesel::sql_query(dialect.query(READ_REVISION))
                 .bind::<IdentitySql, _>(agent)
                 .get_result::<SelectionRevision>(connection)
@@ -167,6 +169,47 @@ impl Store {
                 .map(ManagedBinding::into_view)
                 .transpose()?;
             Ok(AgentGitHubAppSelection { revision, binding })
+        })
+    }
+
+    /// Fence catalogue discovery to the same Agent and authorization as save.
+    pub async fn check_agent_github_user(
+        &self,
+        actor: crate::OwnerAdmission<'_>,
+        agent_id: &str,
+        target: crate::GitHubGrantTarget<'_>,
+        verified: Option<(&GitHubAppUserRevisions<'_>, NonZeroU64)>,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let grant = EntityId::from_dto(EntityKind::GitHubGrant, target.grant_id)?;
+        let registration = EntityId::from_dto(EntityKind::GitHubApp, target.registration_id)?;
+        operation!(self, |connection, dialect| {
+            let agent =
+                own_integration_agent!(self, connection, dialect, actor, agent, agent_id, now);
+            let sql = if verified.is_some() {
+                format!(
+                    "{READ_USER_AUTHORITY} AND NOT g.refresh_failed AND g.refresh_until IS NULL"
+                )
+            } else {
+                READ_USER_AUTHORITY.to_owned()
+            };
+            let authority = diesel::sql_query(dialect.query(&sql))
+                .bind::<IdentitySql, _>(agent)
+                .bind::<IdentitySql, _>(grant)
+                .bind::<IdentitySql, _>(registration)
+                .get_result::<UserAuthority>(connection)
+                .await
+                .optional()?
+                .ok_or(StoreError::NotFound)?;
+            if verified.is_some_and(|(versions, actor)| {
+                authority.registration_revision != versions.registration_revision
+                    || authority.grant_revision != versions.grant_revision
+                    || authority.actor_id != actor.to_string()
+            }) {
+                return Err(StoreError::Conflict);
+            }
+            Ok(())
         })
     }
 
@@ -213,16 +256,18 @@ impl Store {
         )?)
     }
 
-    pub async fn prepare_agent_github_app_selection(
+    pub async fn prepare_agent_github_app_selection<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         draft: &GitHubAppSelection<'_>,
         now: i64,
     ) -> Result<Option<AgentIntegrationReceipt>, StoreError> {
+        let actor = actor.into();
         let id = EntityId::from_dto(EntityKind::Agent, draft.agent_id)?;
         let digest = self.github_app_selection_fingerprint(draft)?;
         operation!(self, |connection, dialect| {
-            let agent = own_integration_agent!(connection, dialect, actor, id, draft.agent_id, now);
+            let agent =
+                own_integration_agent!(self, connection, dialect, actor, id, draft.agent_id, now);
             if let Some(row) = diesel::sql_query(dialect.query(RECEIPT_ROW))
                 .bind::<IdentitySql, _>(agent)
                 .bind::<Text, _>(draft.request_id)
@@ -261,14 +306,15 @@ impl Store {
         })
     }
 
-    pub async fn save_agent_github_app_selection(
+    pub async fn save_agent_github_app_selection<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         draft: &GitHubAppSelection<'_>,
         verified: &VerifiedGitHubAppSelection<'_>,
         now: i64,
         expires_at: i64,
     ) -> Result<AgentIntegrationReceipt, StoreError> {
+        let actor = actor.into();
         let id = EntityId::from_dto(EntityKind::Agent, draft.agent_id)?;
         let digest = self.github_app_selection_fingerprint(draft)?;
         let scope = serde_json::to_string(draft.scope).map_err(|_| StoreError::InvalidInput)?;
@@ -282,7 +328,7 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         operation!(self, notify Agent(draft.agent_id), |connection,dialect| {
-            let agent = own_integration_agent!(connection,dialect,actor,id,draft.agent_id,now);
+            let agent = own_integration_agent!(self, connection,dialect,actor,id,draft.agent_id,now);
             if let Some(row) = diesel::sql_query(dialect.query(RECEIPT_ROW))
                 .bind::<IdentitySql,_>(agent).bind::<Text,_>(draft.request_id)
                 .get_result::<ReceiptRow>(connection).await.optional()?
@@ -351,7 +397,7 @@ impl Store {
                 .bind::<Bool,_>(draft.computer_authentication).execute(connection).await?;
             diesel::sql_query(dialect.query(
                 "INSERT INTO agent_github_revisions (agent_id,revision) VALUES (?,?)
-                 ON CONFLICT (agent_id) DO UPDATE SET revision=excluded.revision",
+                 ON CONFLICT (agent_id) DO UPDATE SET revision=excluded.revision,credential_revision=NULL",
             )).bind::<IdentitySql,_>(agent).bind::<Text,_>(draft.request_id).execute(connection).await?;
             diesel::sql_query(dialect.query(
                 "INSERT INTO agent_integration_receipts (agent_id,request_id,payload_fingerprint,integration_id,action,accepted_at)

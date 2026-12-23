@@ -111,6 +111,7 @@ pub(super) async fn publish_live(
                                     node: value.versions.node,
                                     adapter: value.versions.adapter,
                                     codex: value.versions.codex,
+                                    github_computer_revision: value.github_computer_revision,
                                 }
                             }),
                             authentication_id: observed.authentication_id,

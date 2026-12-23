@@ -138,6 +138,20 @@ struct AgentDetailsView: View {
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("agent-system-prompt")
+          NavigationLink {
+            GitHubToolsView(active: active, agent: agent)
+          } label: {
+            HStack {
+              Text("GitHub")
+              Spacer()
+              Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+            }
+            .frame(minHeight: ChapchooMetrics.touchTarget)
+            .padding(.horizontal, ChapchooTheme.contentPadding)
+            .chapchooCard()
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("agent-github-tools")
           if let error = details.error { ChapchooNotice(message: error) }
           VStack(alignment: .leading, spacing: 12) {
             Text("Computer").font(.title3.weight(.semibold))

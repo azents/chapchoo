@@ -95,7 +95,7 @@ impl Scope {
         !id.is_empty() && self.agent_id.as_deref() == Some(id)
     }
 
-    fn authentication(&self, scope: Option<&auth::Scope>) -> bool {
+    pub(super) fn authentication(&self, scope: Option<&auth::Scope>) -> bool {
         scope
             .and_then(|value| value.owner.as_ref())
             .is_some_and(|owner| match owner {

@@ -1,10 +1,59 @@
 "use client";
-import { Button, CopyButton } from "@mantine/core";
+import { decodeGitHubCommentResult } from "@chapchoo/web-core/conversation-decode";
+import { Button, CopyButton, Stack, Text } from "@mantine/core";
 import { recordInput, toolKind } from "../recordPresentation";
 import classes from "./ConversationRecord.module.css";
 import type { ChatCopy } from "../copy";
 import type { ConversationRecord } from "@chapchoo/web-core/conversation-types";
 import type { ReactElement, ReactNode } from "react";
+
+export function GitHubResultDetails({
+  json,
+  showBody = false,
+}: {
+  json: string;
+  showBody?: boolean;
+}): ReactElement | null {
+  const github = decodeGitHubCommentResult(json);
+  if (!github) return null;
+
+  const headline = {
+    posted: "GitHub comment posted",
+    providerError: "GitHub returned a comment error",
+    verificationFailed: "Could not verify the GitHub comment",
+    authenticationRequired: "GitHub authentication failed before posting",
+    cancelled: "GitHub comment cancelled before posting",
+  };
+  return (
+    <Stack gap={4}>
+      <Text fw={600} size={showBody ? "sm" : "xs"}>
+        {github.result ? headline[github.result] : undefined}
+      </Text>
+      {"repository" in github ? (
+        <a
+          href={`https://github.com/${github.repository}/${github.pullRequest ? "pull" : "issues"}/${github.number}${github.commentId ? `#issuecomment-${github.commentId}` : ""}`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {github.result === "posted"
+            ? "Open comment in GitHub"
+            : "Check the original thread in GitHub"}
+        </a>
+      ) : null}
+      {github.result === "authenticationRequired" ? (
+        <Text size="xs">Check the Agent’s GitHub connection in settings.</Text>
+      ) : null}
+      {showBody ? (
+        <Text
+          component="div"
+          style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+        >
+          {github.body}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
 
 /** Uses retained structured values only; raw payloads remain available without inference. */
 export function ToolRecordDetails({
@@ -73,6 +122,9 @@ export function ToolRecordDetails({
       ))}
       {!command && record.title ? <p>{record.title}</p> : null}
       {record.description ? <p>{record.description}</p> : null}
+      {record.toolOutput ? (
+        <GitHubResultDetails json={record.toolOutput.json} showBody />
+      ) : null}
       {record.toolInput ? (
         <section aria-label={copy.toolInput}>
           <details>

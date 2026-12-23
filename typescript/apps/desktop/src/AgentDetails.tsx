@@ -1,3 +1,4 @@
+import { GitHubTools } from "@chapchoo/chat/GitHubTools";
 import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
 import { SystemPrompt } from "@chapchoo/chat/components/SystemPrompt";
 import {
@@ -30,7 +31,10 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { githubClient } from "@chapchoo/web-core/github-tools";
+import { invoke } from "@tauri-apps/api/core";
+import { invokeClient } from "./clientProtocol";
 import { connectionErrorKind } from "./clientConnections";
 import { useRemoteComputer } from "./useRemoteComputer";
 import type { ClientScope } from "./clientProtocol";
@@ -54,6 +58,17 @@ export function AgentDetails({
   onOpenChat,
   onSaved,
 }: AgentDetailsProps): ReactElement {
+  const github = useMemo(
+    () =>
+      githubClient(async (operation, payload) => {
+        const args = { operation, payload: Array.from(payload) };
+        const result = scope
+          ? await invokeClient<number[]>(scope, "desktop_github_call", args)
+          : await invoke<number[]>("desktop_local_github_call", args);
+        return Uint8Array.from(result);
+      }),
+    [scope],
+  );
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
   const editBase = useRef(agent);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -193,6 +208,13 @@ export function AgentDetails({
           onEdit={edit}
         />
         <SystemPrompt {...prompt} />
+        <GitHubTools
+          key={agent.id}
+          agentId={agent.id}
+          teamId={scope?.workspaceId}
+          client={github}
+          openExternal={(url) => invoke<void>("chat_open_external", { url })}
+        />
         {agent.authenticationName && (
           <Group justify="space-between" className={classes.authenticationRow}>
             <Text fw={600}>Model connection</Text>

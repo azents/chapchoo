@@ -249,6 +249,12 @@ struct ChatWorkView: View {
                   WorkRecordSummary(history: preview, entry: entry, expanded: false)
                 }
                 .buttonStyle(.plain)
+                if let comment = preview.presentation(entry)?.githubResult {
+                  GitHubCommentDetails(comment: comment, showBody: false)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, ChapchooTheme.contentPadding)
+                }
               }
             }
           }
@@ -512,6 +518,12 @@ private struct WorkRecordDetails: View {
           Text(command).font(.caption.monospaced()).textSelection(.enabled)
           fieldList(fields.filter { $0.kind == .toolOutput })
           DisclosureGroup("Tool details") { fieldList(fields.filter { $0.kind != .toolOutput }) }
+        } else if let comment = WorkRecordPresentation.githubToolResult(fields) {
+          GitHubCommentDetails(comment: comment)
+          DisclosureGroup("Tool details") { fieldList(fields) }
+        } else if let comment = githubComment(fields) {
+          GitHubCommentDetails(comment: comment)
+          fieldList(fields.filter { $0.kind != .request })
         } else {
           fieldList(fields)
         }
@@ -519,6 +531,20 @@ private struct WorkRecordDetails: View {
     }
     .font(.footnote)
     .task(id: entry.metadata) { await history.read(entry) }
+  }
+
+  private func githubComment(_ fields: [AgentWorkField]) -> LiveChatQuestion.Permission
+    .GitHubComment?
+  {
+    guard let request = fields.first(where: { $0.kind == .request }) else { return nil }
+    do {
+      let permission = try JSONDecoder().decode(
+        LiveChatQuestion.Permission.self, from: Data(request.body.utf8))
+      guard let comment = permission.githubComment, comment.targetURL != nil else { return nil }
+      return comment
+    } catch {
+      return nil
+    }
   }
 
   private func fieldList(_ fields: [AgentWorkField]) -> some View {

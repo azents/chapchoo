@@ -64,3 +64,5 @@ pub use provider_authentication::{
 pub use server_tools::{AgentAttachmentPreviewServices, ServerToolServices};
 pub use staged_input_body::StagedInputBody;
 pub use status::DOMAIN_REASON_METADATA;
+
+pub use computers::GitHubClient;
