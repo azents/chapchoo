@@ -8,8 +8,8 @@ use super::*;
 mod device;
 mod refresh;
 pub use refresh::{
-    GitHubAppUserCredential, GitHubGrantTarget, GitHubRotation, GitHubRotationUpdate,
-    GitHubUserCredentialAdmission,
+    GitHubAppUserCredential, GitHubGrantPrincipal, GitHubGrantTarget, GitHubRotation,
+    GitHubRotationUpdate, GitHubUserCredentialAdmission, RuntimeGitHubPrincipal,
 };
 #[cfg(test)]
 pub(crate) mod tests;

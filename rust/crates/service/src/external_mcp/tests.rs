@@ -220,7 +220,8 @@ async fn invocation_fixture(
             rmcp::model::CallToolRequestParams::new("fixture-tool")
                 .with_arguments(serde_json::Map::from_iter([("number".into(), json!(7))])),
             Arc::new(serde_json::Map::new()),
-            Duration::from_secs(2),
+            tokio::time::Instant::now() + Duration::from_secs(2),
+            Arc::default(),
         )
         .await
     })

@@ -75,7 +75,7 @@ impl McpBearer {
         Ok(Self(ExternalSecret::new(value.as_bytes().to_vec())?))
     }
 
-    fn from_secret(secret: ExternalSecret) -> Result<Self, StoreError> {
+    pub fn from_secret(secret: ExternalSecret) -> Result<Self, StoreError> {
         let value = secret.expose();
         if !valid_bearer(value) {
             return Err(StoreError::Integrity);

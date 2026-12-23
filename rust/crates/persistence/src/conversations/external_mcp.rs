@@ -1,15 +1,100 @@
 //! Saved MCP configuration scoped to an authenticated execution.
 
 use super::{records::source_conversation, system_prompts::selected_preparation, *};
-use crate::{
-    ConnectorSource, McpTestTarget,
-    computers::integrations::{SECRET_ROW, SecretRow},
-};
+use crate::{ConnectorSource, McpTestTarget, computers::integrations::SecretRow};
 use diesel::QueryableByName;
 
 const PAGE_SIZE: u16 = 16;
 
+pub(super) mod github;
 mod keys;
+pub use github::{GitHubConnectionIdentity, SavedGitHubConnection};
+
+#[derive(Debug)]
+pub struct SavedComputerGitHub {
+    pub integration_id: String,
+    pub settings_key: SecretDigest,
+    pub connection: SavedGitHubConnection,
+}
+
+#[derive(Debug)]
+pub enum BoundExternalMcpTarget {
+    Mcp(McpTestTarget),
+    GitHub(Box<SavedGitHubConnection>),
+}
+
+pub(super) enum SavedTargetRow {
+    Mcp(SecretRow),
+    GitHub(Box<github::GitHubBindingRow>),
+}
+
+impl SavedTargetRow {
+    pub(super) fn key(
+        &self,
+        store: &Store,
+        agent: &str,
+        id: &str,
+    ) -> Result<SecretDigest, StoreError> {
+        match self {
+            Self::Mcp(row) => row.settings_key(&store.cipher, agent, id),
+            Self::GitHub(row) => row.settings_key(store, agent, id),
+        }
+    }
+
+    fn open(
+        self,
+        store: &Store,
+        agent: &str,
+        id: &str,
+    ) -> Result<BoundExternalMcpTarget, StoreError> {
+        match self {
+            Self::Mcp(row) => Ok(BoundExternalMcpTarget::Mcp(row.into_target(
+                &store.cipher,
+                agent,
+                id,
+            )?)),
+            Self::GitHub(row) => Ok(BoundExternalMcpTarget::GitHub(Box::new(
+                row.open(store, agent, id)?,
+            ))),
+        }
+    }
+}
+
+macro_rules! external_target {
+    ($connection:expr,$dialect:expr,$agent:expr,$integration:expr,$kind:expr) => {{
+        $crate::conversations::external_mcp::external_target!(
+            $connection,
+            $dialect,
+            $agent,
+            $integration,
+            $kind,
+            false
+        )
+    }};
+    ($connection:expr,$dialect:expr,$agent:expr,$integration:expr,$kind:expr,$lock_grant:expr) => {{
+        match $kind {
+            "MCP" => diesel::sql_query($dialect.query($crate::computers::integrations::SECRET_ROW))
+                .bind::<IdentitySql, _>($agent)
+                .bind::<IdentitySql, _>($integration)
+                .get_result::<$crate::computers::integrations::SecretRow>($connection)
+                .await
+                .optional()?
+                .map($crate::conversations::external_mcp::SavedTargetRow::Mcp),
+            "GITHUB" => $crate::conversations::external_mcp::github::github_binding!(
+                $connection,
+                $dialect,
+                $agent,
+                $integration,
+                $lock_grant
+            )
+            .map(Box::new)
+            .map($crate::conversations::external_mcp::SavedTargetRow::GitHub),
+            _ => None,
+        }
+    }};
+}
+
+pub(super) use external_target;
 
 #[derive(Debug)]
 pub struct McpExecutionScope<'a> {
@@ -56,7 +141,7 @@ pub struct SavedMcpConnection {
     pub integration_id: String,
     pub model_slot: u64,
     pub settings_key: SecretDigest,
-    pub target: McpTestTarget,
+    pub target: BoundExternalMcpTarget,
 }
 
 #[derive(Debug)]
@@ -66,17 +151,11 @@ pub struct SavedMcpPage {
 }
 
 #[derive(diesel::QueryableByName)]
-struct IntegrationRow {
-    #[diesel(sql_type = IdentitySql)]
-    id: EntityId,
-}
-
-#[derive(diesel::QueryableByName)]
-pub(super) struct SavedRow {
+pub(super) struct IntegrationRow {
     #[diesel(sql_type = IdentitySql)]
     pub(super) id: EntityId,
-    #[diesel(embed)]
-    pub(super) secret: SecretRow,
+    #[diesel(sql_type = Text)]
+    pub(super) kind: String,
 }
 
 impl McpExecutionScope<'_> {
@@ -118,6 +197,31 @@ macro_rules! check_mcp_preparation {
             return Err(StoreError::InvalidTransition);
         }
     }};
+}
+
+macro_rules! current_work_stopping {
+    ($connection:expr, $dialect:expr, $conversation:expr, $execution:expr) => {{
+        diesel::sql_query($dialect.query(
+            "SELECT EXISTS(
+                SELECT 1 FROM conversation_stops s
+                JOIN conversation_native_state n ON n.conversation_id=s.conversation_id
+                AND n.execution_id=s.execution_id AND n.work_id=s.work_id
+                AND n.source_snapshot=s.source_snapshot AND n.native_session_id=s.native_session_id
+                WHERE s.conversation_id=? AND s.execution_id=?
+                AND s.stop_state IN ('POSSIBLE','CANCEL_PUBLISHED')
+            ) AS retained",
+        ))
+        .bind::<IdentitySql, _>($conversation)
+        .bind::<IdentitySql, _>($execution)
+        .get_result::<RetentionRow>($connection)
+        .await?
+        .retained
+    }};
+}
+
+struct GitHubDispatchGate<'a> {
+    grant_revision: Option<&'a str>,
+    claim: &'a (dyn Fn() -> bool + Sync),
 }
 
 impl Store {
@@ -197,6 +301,58 @@ impl Store {
 
     /// Match exact candidates after discovery without re-opening credentials.
     /// This observation does not grant native application or tool execution.
+    /// Return only the selected GitHub identity of the current authenticated
+    /// execution, after verifying the Agent's Computer opt-in.
+    pub async fn github_settings_for_computer(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: &McpExecutionScope<'_>,
+    ) -> Result<SavedComputerGitHub, StoreError> {
+        self.inspect_github_computer_selection(source, scope)
+            .await?
+            .ok_or(StoreError::Forbidden)
+    }
+
+    pub async fn inspect_github_computer_selection(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: &McpExecutionScope<'_>,
+    ) -> Result<Option<SavedComputerGitHub>, StoreError> {
+        let (agent, conversation, execution) = scope.ids()?;
+        let selected = operation!(self, |connection, dialect| {
+            check_mcp_execution!(connection, dialect, source, agent, conversation, execution);
+            let Some(integration) = diesel::sql_query(dialect.query(
+                "SELECT id,kind FROM agent_integrations WHERE agent_id=? AND kind='GITHUB'",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .get_result::<IntegrationRow>(connection)
+            .await
+            .optional()?
+            else {
+                return Ok(None);
+            };
+            let row = external_target!(connection, dialect, agent, integration.id, "GITHUB")
+                .ok_or(StoreError::NotFound)?;
+            Ok(Some((integration.id, row)))
+        })?;
+        let Some((integration, row)) = selected else {
+            return Ok(None);
+        };
+        let integration_id = integration.to_dto(EntityKind::AgentIntegration);
+        let settings_key = row.key(self, scope.agent_id, &integration_id)?;
+        match row.open(self, scope.agent_id, &integration_id)? {
+            BoundExternalMcpTarget::GitHub(connection) if connection.computer_authentication => {
+                Ok(Some(SavedComputerGitHub {
+                    integration_id,
+                    settings_key,
+                    connection: *connection,
+                }))
+            }
+            BoundExternalMcpTarget::GitHub(_) => Ok(None),
+            BoundExternalMcpTarget::Mcp(_) => Err(StoreError::Integrity),
+        }
+    }
+
     pub async fn current_mcp_preparation_candidates(
         &self,
         source: &ConnectorSource<'_>,
@@ -221,15 +377,30 @@ impl Store {
             );
             let mut current = Vec::with_capacity(candidates.len());
             for (id, expected) in candidates {
-                let row = diesel::sql_query(dialect.query(SECRET_ROW))
-                    .bind::<IdentitySql, _>(agent)
-                    .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::AgentIntegration, id)?)
-                    .get_result::<SecretRow>(connection)
-                    .await
-                    .optional()?;
-                let matches = match row {
-                    Some(row) => row
-                        .settings_key(&self.cipher, scope.execution.agent_id, id)?
+                let integration = EntityId::from_dto(EntityKind::AgentIntegration, id)?;
+                let current_row = diesel::sql_query(
+                    dialect
+                        .query("SELECT id,kind FROM agent_integrations WHERE agent_id=? AND id=?"),
+                )
+                .bind::<IdentitySql, _>(agent)
+                .bind::<IdentitySql, _>(integration)
+                .get_result::<IntegrationRow>(connection)
+                .await
+                .optional()?;
+                let target = if let Some(current) = current_row {
+                    external_target!(
+                        connection,
+                        dialect,
+                        agent,
+                        integration,
+                        current.kind.as_str()
+                    )
+                } else {
+                    None
+                };
+                let matches = match target {
+                    Some(target) => target
+                        .key(self, scope.execution.agent_id, id)?
                         .matches_digest(expected),
                     None => false,
                 };
@@ -253,7 +424,7 @@ impl Store {
         let cursor = after
             .map(|id| EntityId::from_dto(EntityKind::AgentIntegration, id))
             .transpose()?;
-        let (mut rows, model_slots) = operation!(self, |connection, dialect| {
+        let (rows, next_after) = operation!(self, |connection, dialect| {
             check_mcp_preparation!(
                 connection,
                 dialect,
@@ -267,63 +438,150 @@ impl Store {
                 Dialect::Postgres => "UUID",
                 Dialect::Sqlite => "BLOB",
             };
-            let sql = format!(
-                "SELECT i.id,s.endpoint,s.token_nonce,s.token_ciphertext FROM agent_integrations i JOIN agent_mcp_settings s ON s.integration_id=i.id WHERE i.agent_id=? AND i.kind='MCP' AND (CAST(? AS {id_type}) IS NULL OR i.id>?) ORDER BY i.id LIMIT ?"
+            let sql=format!(
+                "SELECT id,kind FROM agent_integrations WHERE agent_id=? AND kind IN ('MCP','GITHUB')
+                   AND (CAST(? AS {id_type}) IS NULL OR id>?) ORDER BY id LIMIT ?",
             );
-            let rows = diesel::sql_query(dialect.query(&sql))
+            let mut entries = diesel::sql_query(dialect.query(&sql))
                 .bind::<IdentitySql, _>(agent)
                 .bind::<Nullable<IdentitySql>, _>(cursor)
                 .bind::<Nullable<IdentitySql>, _>(cursor)
                 .bind::<BigInt, _>(i64::from(PAGE_SIZE) + 1)
-                .load::<SavedRow>(connection)
+                .load::<IntegrationRow>(connection)
                 .await?;
-            let mut model_slots = Vec::with_capacity(rows.len());
-            for row in rows.iter().take(usize::from(PAGE_SIZE)) {
-                model_slots.push(keys::get_or_reserve!(connection, dialect, agent, row.id)?);
+            let more = entries.len() > usize::from(PAGE_SIZE);
+            entries.truncate(usize::from(PAGE_SIZE));
+            let next_after = if more {
+                entries
+                    .last()
+                    .map(|row| row.id.to_dto(EntityKind::AgentIntegration))
+            } else {
+                None
+            };
+            let mut rows = Vec::with_capacity(entries.len());
+            for row in entries {
+                let Some(target) =
+                    external_target!(connection, dialect, agent, row.id, row.kind.as_str())
+                else {
+                    continue;
+                };
+                let slot = keys::get_or_reserve!(connection, dialect, agent, row.id)?;
+                rows.push((row.id, slot, target));
             }
-            Ok((rows, model_slots))
+            Ok((rows, next_after))
         })?;
-        let has_more = rows.len() > usize::from(PAGE_SIZE);
-        rows.truncate(usize::from(PAGE_SIZE));
-        let next_after = if has_more {
-            rows.last()
-                .map(|row| row.id.to_dto(EntityKind::AgentIntegration))
-        } else {
-            None
-        };
         let items = rows
             .into_iter()
-            .zip(model_slots)
-            .map(|(row, model_slot)| {
-                let id = row.id.to_dto(EntityKind::AgentIntegration);
+            .map(|(id, model_slot, row)| {
+                let integration_id = id.to_dto(EntityKind::AgentIntegration);
                 Ok(SavedMcpConnection {
                     model_slot,
-                    settings_key: row.secret.settings_key(
-                        &self.cipher,
-                        scope.execution.agent_id,
-                        &id,
-                    )?,
-                    target: row
-                        .secret
-                        .into_target(&self.cipher, scope.execution.agent_id, &id)?,
-                    integration_id: id,
+                    settings_key: row.key(self, scope.execution.agent_id, &integration_id)?,
+                    target: row.open(self, scope.execution.agent_id, &integration_id)?,
+                    integration_id,
                 })
             })
             .collect::<Result<_, StoreError>>()?;
         Ok(SavedMcpPage { items, next_after })
     }
 
-    /// The application first matches the selected native declaration and tool.
-    /// Recheck the route and lock the saved record against delete/replace. No
-    /// HTTP is performed in the transaction; an admitted operation owns its
-    /// captured target even after the integration record has been removed.
+    /// A Stop applies to the current work occurrence and its execution only.
+    pub async fn github_work_stopping(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: &McpAppliedScope<'_>,
+    ) -> Result<bool, StoreError> {
+        let (agent, conversation, execution) = scope.preparation.execution.ids()?;
+        operation!(self, |connection, dialect| {
+            check_mcp_execution!(connection, dialect, source, agent, conversation, execution);
+            Ok(current_work_stopping!(
+                connection,
+                dialect,
+                conversation,
+                execution
+            ))
+        })
+    }
+
+    /// Verify the exact grant that minted the bearer, separately from catalogue identity.
+    pub async fn verify_github_bearer(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: &McpExecutionScope<'_>,
+        integration_id: &str,
+        settings: &SecretDigest,
+        grant_revision: Option<&str>,
+        computer: bool,
+    ) -> Result<(), StoreError> {
+        let (agent, conversation, execution) = scope.ids()?;
+        let integration = EntityId::from_dto(EntityKind::AgentIntegration, integration_id)?;
+        operation!(self, |connection, dialect| {
+            check_mcp_execution!(connection, dialect, source, agent, conversation, execution);
+            let github = github::github_binding!(connection, dialect, agent, integration, true)
+                .ok_or(StoreError::NotFound)?;
+            if !github
+                .settings_key(self, scope.agent_id, integration_id)?
+                .matches_digest(settings)
+                || github.grant_revision() != grant_revision
+                || computer && !github.computer_authentication()
+            {
+                return Err(StoreError::Conflict);
+            }
+            if computer && current_work_stopping!(connection, dialect, conversation, execution) {
+                return Err(StoreError::InvalidTransition);
+            }
+            Ok(())
+        })
+    }
+
+    /// Generic admission preserves the configured target for its caller.
     pub async fn admit_mcp_settings_for_call(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: &McpAppliedScope<'_>,
+        integration: &str,
+        settings: &SecretDigest,
+    ) -> Result<BoundExternalMcpTarget, StoreError> {
+        let (row, _) = self
+            .admit_external_call(source, scope, integration, settings, None)
+            .await?;
+        row.open(self, scope.preparation.execution.agent_id, integration)
+    }
+
+    /// The one-shot claim is made under the same Agent team lock that admits Stop.
+    /// The transport owns any external I/O after leaving the transaction.
+    pub async fn begin_github_dispatch(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: &McpAppliedScope<'_>,
+        integration: &str,
+        settings: &SecretDigest,
+        grant_revision: Option<&str>,
+        claim: impl Fn() -> bool + Sync,
+    ) -> Result<bool, StoreError> {
+        let (_, started) = self
+            .admit_external_call(
+                source,
+                scope,
+                integration,
+                settings,
+                Some(GitHubDispatchGate {
+                    grant_revision,
+                    claim: &claim,
+                }),
+            )
+            .await?;
+        Ok(started)
+    }
+
+    async fn admit_external_call(
         &self,
         source: &ConnectorSource<'_>,
         scope: &McpAppliedScope<'_>,
         integration_id: &str,
         expected_settings: &SecretDigest,
-    ) -> Result<McpTestTarget, StoreError> {
+        gate: Option<GitHubDispatchGate<'_>>,
+    ) -> Result<(SavedTargetRow, bool), StoreError> {
         let (agent, conversation, execution) = scope.preparation.execution.ids()?;
         let operation = EntityId::from_dto(
             EntityKind::ConversationOperation,
@@ -332,14 +590,14 @@ impl Store {
         let agent_id = scope.preparation.execution.agent_id;
         let integration = EntityId::from_dto(EntityKind::AgentIntegration, integration_id)?;
         let connection_id = EntityId::from_dto(EntityKind::Connection, source.connection_id)?;
-        let row = operation!(self, |connection, dialect| {
+        operation!(self, |connection, dialect| {
             check_mcp_execution!(connection, dialect, source, agent, conversation, execution);
             let lock = match dialect {
                 Dialect::Postgres => {
-                    "SELECT id FROM agent_integrations WHERE agent_id=? AND id=? AND kind='MCP' FOR NO KEY UPDATE"
+                    "SELECT id,kind FROM agent_integrations WHERE agent_id=? AND id=? AND kind IN ('MCP','GITHUB') FOR NO KEY UPDATE"
                 }
                 Dialect::Sqlite => {
-                    "SELECT id FROM agent_integrations WHERE agent_id=? AND id=? AND kind='MCP'"
+                    "SELECT id,kind FROM agent_integrations WHERE agent_id=? AND id=? AND kind IN ('MCP','GITHUB')"
                 }
             };
             let locked = diesel::sql_query(dialect.query(lock))
@@ -392,17 +650,32 @@ impl Store {
             }
             // Read after locking, not from a join snapshot that preceded an
             // update or deletion that held the PostgreSQL row lock.
-            let row = diesel::sql_query(dialect.query(SECRET_ROW))
-                .bind::<IdentitySql, _>(agent)
-                .bind::<IdentitySql, _>(locked.id)
-                .get_result::<SecretRow>(connection)
-                .await?;
-            let key = row.settings_key(&self.cipher, agent_id, integration_id)?;
+            let row = external_target!(
+                connection,
+                dialect,
+                agent,
+                locked.id,
+                locked.kind.as_str(),
+                gate.is_some()
+            )
+            .ok_or(StoreError::NotFound)?;
+            let key = row.key(self, agent_id, integration_id)?;
             if !key.matches_digest(expected_settings) {
                 return Err(StoreError::Conflict);
             }
-            Ok(row)
-        })?;
-        row.into_target(&self.cipher, agent_id, integration_id)
+            let started = if let Some(gate) = gate {
+                let SavedTargetRow::GitHub(github) = &row else {
+                    return Err(StoreError::Conflict);
+                };
+                if github.grant_revision() != gate.grant_revision {
+                    return Err(StoreError::Conflict);
+                }
+                !current_work_stopping!(connection, dialect, conversation, execution)
+                    && (gate.claim)()
+            } else {
+                false
+            };
+            Ok((row, started))
+        })
     }
 }

@@ -11,6 +11,112 @@ pub struct GitHubGrantTarget<'a> {
     pub grant_id: &'a str,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum GitHubGrantPrincipal<'a> {
+    Session(&'a SecretDigest),
+    Execution(&'a RuntimeGitHubPrincipal),
+}
+
+impl<'a> From<&'a SecretDigest> for GitHubGrantPrincipal<'a> {
+    fn from(actor: &'a SecretDigest) -> Self {
+        Self::Session(actor)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RuntimeGitHubPrincipal {
+    session_id: String,
+    control_id: String,
+    connection_id: String,
+    credential: SecretDigest,
+    agent_id: String,
+    execution_id: String,
+    integration_id: String,
+    selection_revision: String,
+}
+
+impl RuntimeGitHubPrincipal {
+    pub fn new(
+        source: &crate::ConnectorSource<'_>,
+        execution: &crate::McpExecutionScope<'_>,
+        integration_id: &str,
+        selection_revision: &str,
+    ) -> Self {
+        Self {
+            session_id: source.session_id.to_owned(),
+            control_id: source.control_id.to_owned(),
+            connection_id: source.connection_id.to_owned(),
+            credential: source.credential.clone(),
+            agent_id: execution.agent_id.to_owned(),
+            execution_id: execution.execution_id.to_owned(),
+            integration_id: integration_id.to_owned(),
+            selection_revision: selection_revision.to_owned(),
+        }
+    }
+
+    fn source(&self) -> crate::ConnectorSource<'_> {
+        crate::ConnectorSource {
+            session_id: &self.session_id,
+            control_id: &self.control_id,
+            connection_id: &self.connection_id,
+            credential: &self.credential,
+        }
+    }
+}
+
+#[derive(diesel::QueryableByName)]
+struct GrantOwnerRow {
+    #[diesel(sql_type=IdentitySql)]
+    id: EntityId,
+}
+
+macro_rules! admit_git_hub_grant {
+    ($connection:expr,$dialect:expr,$actor:expr,$target:expr,$reg:expr,$grant:expr,$now:expr) => {{
+        let (caller,id,owner)=match $actor {
+            GitHubGrantPrincipal::Session(actor)=>{
+                let user=authenticate!($connection,$dialect,actor,$now);
+                let owner=admit_scope!($connection,$dialect,$target.scope,&user.id,false);
+                (EntityId::from_dto(EntityKind::User,&user.id)?,user.id,owner)
+            }
+            GitHubGrantPrincipal::Execution(runtime)=>{
+                let owner_lock=match $dialect {
+                    Dialect::Postgres=>"SELECT u.id FROM users u JOIN github_app_user_grants g ON g.user_id=u.id WHERE g.id=? FOR NO KEY UPDATE OF u",
+                    Dialect::Sqlite=>"SELECT u.id FROM users u JOIN github_app_user_grants g ON g.user_id=u.id WHERE g.id=?",
+                };
+                let row=diesel::sql_query($dialect.query(owner_lock)).bind::<IdentitySql,_>($grant)
+                    .get_result::<GrantOwnerRow>($connection).await.optional()?.ok_or(StoreError::NotFound)?;
+                let user_id=row.id.to_dto(EntityKind::User);
+                let owner=admit_scope!($connection,$dialect,$target.scope,&user_id,false);
+                let source=runtime.source();
+                let current=crate::conversations::authority::connector!($connection,$dialect,&source);
+                let agent=EntityId::from_dto(EntityKind::Agent,&runtime.agent_id)?;
+                let execution=EntityId::from_dto(EntityKind::Execution,&runtime.execution_id)?;
+                let integration=EntityId::from_dto(EntityKind::AgentIntegration,&runtime.integration_id)?;
+                if current._execution_id!=execution || current.local_agent_id.is_some_and(|local|local!=agent) {
+                    return Err(StoreError::NotFound);
+                }
+                diesel::sql_query($dialect.query(
+                    "SELECT a.id FROM agents a
+                     JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id
+                     JOIN agent_github_app_bindings b ON b.agent_id=a.id
+                     JOIN agent_github_revisions r ON r.agent_id=a.id
+                     JOIN github_app_user_grants g ON g.id=b.user_grant_id
+                     JOIN github_app_registrations app ON app.id=g.registration_id AND app.withdrawn_at IS NULL
+                     WHERE a.id=? AND a.computer_id=? AND a.owner_user_id=? AND b.integration_id=?
+                       AND b.user_grant_id=? AND g.registration_id=? AND r.revision=?
+                       AND (app.owner_user_id=a.owner_user_id OR app.owner_team_id=a.team_id)",
+                )).bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(current.computer_id)
+                    .bind::<IdentitySql,_>(row.id).bind::<IdentitySql,_>(integration)
+                    .bind::<IdentitySql,_>($grant).bind::<IdentitySql,_>($reg)
+                    .bind::<Text,_>(&runtime.selection_revision).get_result::<GrantOwnerRow>($connection)
+                    .await.optional()?.ok_or(StoreError::NotFound)?;
+                (row.id,user_id,owner)
+            }
+        };
+        (caller,id,registration!($connection,$dialect,owner,$reg))
+    }}
+}
+
 #[derive(Debug)]
 pub struct GitHubAppUserCredential {
     pub id: String,
@@ -121,7 +227,7 @@ impl UserGrantRow {
 impl Store {
     pub async fn admit_github_user_credential(
         &self,
-        actor: &SecretDigest,
+        actor: GitHubGrantPrincipal<'_>,
         target: GitHubGrantTarget<'_>,
         now: i64,
         original_expiry: i64,
@@ -129,10 +235,8 @@ impl Store {
         let reg = EntityId::from_dto(EntityKind::GitHubApp, target.registration_id)?;
         let id = EntityId::from_dto(EntityKind::GitHubGrant, target.grant_id)?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let caller = EntityId::from_dto(EntityKind::User, &user.id)?;
-            let owner = admit_scope!(connection, dialect, target.scope, &user.id, false);
-            let registered = registration!(connection, dialect, owner, reg);
+            let (caller, user_id, registered) =
+                admit_git_hub_grant!(connection, dialect, actor, target, reg, id, now);
             let record = grant!(connection, dialect, caller, reg, id);
             let now = now.max(crate::directory::database_now!(connection, dialect));
             if now >= original_expiry {
@@ -162,7 +266,7 @@ impl Store {
             {
                 return Ok(GitHubUserCredentialAdmission::Current(record.credential(
                     self,
-                    &user.id,
+                    &user_id,
                     target.grant_id,
                 )?));
             }
@@ -182,7 +286,7 @@ impl Store {
             .execute(connection)
             .await?;
             Ok(GitHubUserCredentialAdmission::Rotate {
-                grant: record.credential(self, &user.id, target.grant_id)?,
+                grant: record.credential(self, &user_id, target.grant_id)?,
                 step,
             })
         })
@@ -194,7 +298,7 @@ impl Store {
     )]
     pub fn start_github_user_rotation<'a>(
         &'a self,
-        actor: &'a SecretDigest,
+        actor: GitHubGrantPrincipal<'a>,
         target: GitHubGrantTarget<'a>,
         step: &'a GitHubRotation,
         now: i64,
@@ -203,10 +307,8 @@ impl Store {
             let reg = EntityId::from_dto(EntityKind::GitHubApp, target.registration_id)?;
             let id = EntityId::from_dto(EntityKind::GitHubGrant, target.grant_id)?;
             operation!(self, |connection, dialect| {
-                let user = authenticate!(connection, dialect, actor, now);
-                let owner = admit_scope!(connection, dialect, target.scope, &user.id, false);
-                let registered = registration!(connection, dialect, owner, reg);
-                let caller = EntityId::from_dto(EntityKind::User, &user.id)?;
+                let (caller, _user_id, registered) =
+                    admit_git_hub_grant!(connection, dialect, actor, target, reg, id, now);
                 let record = grant!(connection, dialect, caller, reg, id);
                 let now = now.max(crate::directory::database_now!(connection, dialect));
                 if now >= step.until
@@ -237,7 +339,7 @@ impl Store {
     )]
     pub fn finish_github_user_rotation<'a>(
         &'a self,
-        actor: &'a SecretDigest,
+        actor: GitHubGrantPrincipal<'a>,
         target: GitHubGrantTarget<'a>,
         step: &'a GitHubRotation,
         update: GitHubRotationUpdate,
@@ -247,10 +349,8 @@ impl Store {
             let reg = EntityId::from_dto(EntityKind::GitHubApp, target.registration_id)?;
             let id = EntityId::from_dto(EntityKind::GitHubGrant, target.grant_id)?;
             operation!(self, |connection, dialect| {
-                let user = authenticate!(connection, dialect, actor, now);
-                let caller = EntityId::from_dto(EntityKind::User, &user.id)?;
-                let owner = admit_scope!(connection, dialect, target.scope, &user.id, false);
-                let registered = registration!(connection, dialect, owner, reg);
+                let (caller, user_id, registered) =
+                    admit_git_hub_grant!(connection, dialect, actor, target, reg, id, now);
                 let record = grant!(connection, dialect, caller, reg, id);
                 if record.revision != step.grant_revision
                     || record.refresh_claim.as_deref() != Some(&step.claim)
@@ -285,7 +385,7 @@ impl Store {
                 if let Some(verified) = selected {
                     let secret = self.cipher.protect_external(
                         &context(
-                            &OwnerContext::User(user.id.clone()),
+                            &OwnerContext::User(user_id.clone()),
                             target.grant_id,
                             ExternalSecretKind::GitHubAppUserGrant,
                         )?,

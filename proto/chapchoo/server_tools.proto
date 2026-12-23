@@ -11,6 +11,8 @@ service ServerTools {
   // Confirm exact owner reuse without creating a callable binding.
   rpc ConfirmExternalReuse(ExternalReuse) returns (ExternalReuseObservation);
   rpc InvokeExternal(ExternalInvocation) returns (Final);
+  rpc InspectGitHubComputer(GitHubComputerInspection) returns (GitHubComputerInspectionResult);
+  rpc ReleaseGitHubComputerCredential(GitHubComputerCredentialRequest) returns (GitHubComputerCredential);
 }
 // Optional Connector-only derivative ingress. Cannot submit or commit Send.
 service AgentAttachmentPreview {
@@ -65,6 +67,32 @@ message ExternalInvocation {
   string integration_id = 3;
   string name = 4;
   bytes arguments_json = 5;
+}
+enum GitHubComputerProgram {
+  GIT_HUB_COMPUTER_PROGRAM_UNSPECIFIED = 0;
+  GIT_HUB_COMPUTER_PROGRAM_GIT_HTTPS = 1;
+  GIT_HUB_COMPUTER_PROGRAM_GH = 2;
+}
+message GitHubComputerCredentialRequest {
+  CallerScope caller = 1;
+  string execution_id = 2;
+  string hostname = 3;
+  GitHubComputerProgram program = 4;
+  string selection_revision = 5;
+}
+message GitHubComputerInspection {
+  CallerScope caller = 1;
+  string execution_id = 2;
+}
+message GitHubComputerInspectionResult { GitHubComputerActor actor = 1; }
+message GitHubComputerActor {
+  uint64 id = 1;
+  string login = 2;
+  string selection_revision = 3;
+}
+message GitHubComputerCredential {
+  bytes token = 1;
+  GitHubComputerActor actor = 2;
 }
 message CallerScope {
   chapchoo.conversations.CaptureSource source = 1;
@@ -147,6 +175,7 @@ enum Rejection {
   REJECTION_UPSTREAM_INVALID_RESPONSE = 13;
   REJECTION_UPSTREAM_TIMEOUT = 14;
   REJECTION_UPSTREAM_TOOLS_UNAVAILABLE = 15;
+  REJECTION_GITHUB_AUTHENTICATION = 16;
 }
 message ToolFailure {
   // A failure reason does not establish whether an effect occurred.

@@ -82,7 +82,8 @@ pub use delivery::{
     ConversationOperationForwarding, PickedUpOriginal,
 };
 pub use external_mcp::{
-    McpAppliedScope, McpExecutionScope, McpPreparationScope, McpRetainedSelection,
+    BoundExternalMcpTarget, GitHubConnectionIdentity, McpAppliedScope, McpExecutionScope,
+    McpPreparationScope, McpRetainedSelection, SavedComputerGitHub, SavedGitHubConnection,
     SavedMcpConnection, SavedMcpPage,
 };
 pub use goals::ConversationGoalChange;

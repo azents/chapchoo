@@ -220,6 +220,7 @@ pub struct NativeToolProvision {
     applied_external: Option<NativeExternalPreparation>,
     lifetime: Box<dyn NativeToolLifetime>,
     restore_goal: Option<NativeGoalRestore>,
+    github_access: Option<crate::NativeGitHubAccess>,
 }
 impl NativeToolProvision {
     pub(crate) fn quiescent(&self) -> bool {
@@ -234,6 +235,7 @@ impl NativeToolProvision {
             applied_external: None,
             lifetime,
             restore_goal: None,
+            github_access: None,
         }
     }
     pub(crate) async fn complete_optional(&mut self) -> Result<(), NativeToolsError> {
@@ -264,6 +266,14 @@ impl NativeToolProvision {
     pub(crate) fn applied_external(&self) -> Option<&NativeExternalPreparation> {
         self.applied_external.as_ref()
     }
+    pub fn with_github_access(mut self, access: Option<crate::NativeGitHubAccess>) -> Self {
+        self.github_access = access;
+        self
+    }
+    pub(crate) fn take_github_access(&mut self) -> Option<crate::NativeGitHubAccess> {
+        self.github_access.take()
+    }
+
     pub fn with_goal_restore(mut self, restore: NativeGoalRestore) -> Self {
         self.restore_goal = Some(restore);
         self

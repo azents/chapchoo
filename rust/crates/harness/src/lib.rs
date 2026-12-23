@@ -25,7 +25,6 @@ pub use preparation::{
     AppliedSupply, Freshness, NativeComponentVersions, NativePreparationObservation, Preparer,
 };
 pub use project::MAX_PROJECT_INSTRUCTION_BYTES;
-#[cfg(target_os = "macos")]
 pub use runtime::macos_scope::Identity as MacProcess;
 pub use runtime::voice::{NativeVoiceContext, NativeVoiceItem, NativeVoiceRole};
 pub use runtime::{
@@ -40,6 +39,11 @@ pub use runtime::{
     NativeStopObservation, NativeTextTarget, NativeWorkTarget, Retirement, ScopeEvidence,
 };
 pub use runtime::{MAX_NATIVE_INPUT_FRAME_BYTES, check_codex_attachment_prompt_budget};
+#[cfg(target_os = "macos")]
+pub use runtime::{
+    NativeGitHubAccess, NativeGitHubAccount, NativeGitHubProgram, NativeGitHubRequest,
+    run_native_git_hub_helper,
+};
 pub use server_tools::{
     NativeExternalPreparation, NativeExternalSupply, NativeGoalContext, NativeGoalRestore,
     NativeMcpDeclaration, NativeOptionalTools, NativeToolLifetime, NativeToolProvision,

@@ -1,6 +1,7 @@
 //! Owner-side MCP connection tests. The outbound profile owns network authority.
 
 mod catalogue;
+mod github;
 mod http;
 mod invocation;
 mod runtime;

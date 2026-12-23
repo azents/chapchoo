@@ -45,6 +45,13 @@ export enum ExternalCatalogFailure {
   UNRECOGNIZED = -1,
 }
 
+export enum GitHubComputerProgram {
+  GIT_HUB_COMPUTER_PROGRAM_UNSPECIFIED = 0,
+  GIT_HUB_COMPUTER_PROGRAM_GIT_HTTPS = 1,
+  GIT_HUB_COMPUTER_PROGRAM_GH = 2,
+  UNRECOGNIZED = -1,
+}
+
 export enum Rejection {
   REJECTION_UNSPECIFIED = 0,
   REJECTION_INVALID_ENVELOPE = 1,
@@ -63,6 +70,7 @@ export enum Rejection {
   REJECTION_UPSTREAM_INVALID_RESPONSE = 13,
   REJECTION_UPSTREAM_TIMEOUT = 14,
   REJECTION_UPSTREAM_TOOLS_UNAVAILABLE = 15,
+  REJECTION_GITHUB_AUTHENTICATION = 16,
   UNRECOGNIZED = -1,
 }
 
@@ -113,6 +121,34 @@ export interface ExternalInvocation {
   integrationId: string;
   name: string;
   argumentsJson: Buffer;
+}
+
+export interface GitHubComputerCredentialRequest {
+  caller: CallerScope | undefined;
+  executionId: string;
+  hostname: string;
+  program: GitHubComputerProgram;
+  selectionRevision: string;
+}
+
+export interface GitHubComputerInspection {
+  caller: CallerScope | undefined;
+  executionId: string;
+}
+
+export interface GitHubComputerInspectionResult {
+  actor: GitHubComputerActor | undefined;
+}
+
+export interface GitHubComputerActor {
+  id: bigint;
+  login: string;
+  selectionRevision: string;
+}
+
+export interface GitHubComputerCredential {
+  token: Buffer;
+  actor: GitHubComputerActor | undefined;
 }
 
 export interface CallerScope {
@@ -789,6 +825,392 @@ export const ExternalInvocation: MessageFns<ExternalInvocation> = {
     message.integrationId = object.integrationId ?? "";
     message.name = object.name ?? "";
     message.argumentsJson = object.argumentsJson ?? Buffer.alloc(0);
+    return message;
+  },
+};
+
+function createBaseGitHubComputerCredentialRequest(): GitHubComputerCredentialRequest {
+  return { caller: undefined, executionId: "", hostname: "", program: 0, selectionRevision: "" };
+}
+
+export const GitHubComputerCredentialRequest: MessageFns<GitHubComputerCredentialRequest> = {
+  encode(message: GitHubComputerCredentialRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.caller !== undefined) {
+      CallerScope.encode(message.caller, writer.uint32(10).fork()).join();
+    }
+    if (message.executionId !== "") {
+      writer.uint32(18).string(message.executionId);
+    }
+    if (message.hostname !== "") {
+      writer.uint32(26).string(message.hostname);
+    }
+    if (message.program !== 0) {
+      writer.uint32(32).int32(message.program);
+    }
+    if (message.selectionRevision !== "") {
+      writer.uint32(42).string(message.selectionRevision);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubComputerCredentialRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubComputerCredentialRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.caller = CallerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.hostname = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.program = reader.int32() as any;
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.selectionRevision = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubComputerCredentialRequest>, I>>(base?: I): GitHubComputerCredentialRequest {
+    return GitHubComputerCredentialRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubComputerCredentialRequest>, I>>(
+    object: I,
+  ): GitHubComputerCredentialRequest {
+    const message = createBaseGitHubComputerCredentialRequest();
+    message.caller = (object.caller !== undefined && object.caller !== null)
+      ? CallerScope.fromPartial(object.caller)
+      : undefined;
+    message.executionId = object.executionId ?? "";
+    message.hostname = object.hostname ?? "";
+    message.program = object.program ?? 0;
+    message.selectionRevision = object.selectionRevision ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubComputerInspection(): GitHubComputerInspection {
+  return { caller: undefined, executionId: "" };
+}
+
+export const GitHubComputerInspection: MessageFns<GitHubComputerInspection> = {
+  encode(message: GitHubComputerInspection, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.caller !== undefined) {
+      CallerScope.encode(message.caller, writer.uint32(10).fork()).join();
+    }
+    if (message.executionId !== "") {
+      writer.uint32(18).string(message.executionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubComputerInspection {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubComputerInspection();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.caller = CallerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubComputerInspection>, I>>(base?: I): GitHubComputerInspection {
+    return GitHubComputerInspection.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubComputerInspection>, I>>(object: I): GitHubComputerInspection {
+    const message = createBaseGitHubComputerInspection();
+    message.caller = (object.caller !== undefined && object.caller !== null)
+      ? CallerScope.fromPartial(object.caller)
+      : undefined;
+    message.executionId = object.executionId ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubComputerInspectionResult(): GitHubComputerInspectionResult {
+  return { actor: undefined };
+}
+
+export const GitHubComputerInspectionResult: MessageFns<GitHubComputerInspectionResult> = {
+  encode(message: GitHubComputerInspectionResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.actor !== undefined) {
+      GitHubComputerActor.encode(message.actor, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubComputerInspectionResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubComputerInspectionResult();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.actor = GitHubComputerActor.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubComputerInspectionResult>, I>>(base?: I): GitHubComputerInspectionResult {
+    return GitHubComputerInspectionResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubComputerInspectionResult>, I>>(
+    object: I,
+  ): GitHubComputerInspectionResult {
+    const message = createBaseGitHubComputerInspectionResult();
+    message.actor = (object.actor !== undefined && object.actor !== null)
+      ? GitHubComputerActor.fromPartial(object.actor)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseGitHubComputerActor(): GitHubComputerActor {
+  return { id: 0n, login: "", selectionRevision: "" };
+}
+
+export const GitHubComputerActor: MessageFns<GitHubComputerActor> = {
+  encode(message: GitHubComputerActor, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== 0n) {
+      if (BigInt.asUintN(64, message.id) !== message.id) {
+        throw new globalThis.Error("value provided for field message.id of type uint64 too large");
+      }
+      writer.uint32(8).uint64(message.id);
+    }
+    if (message.login !== "") {
+      writer.uint32(18).string(message.login);
+    }
+    if (message.selectionRevision !== "") {
+      writer.uint32(26).string(message.selectionRevision);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubComputerActor {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubComputerActor();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.id = reader.uint64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.login = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.selectionRevision = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubComputerActor>, I>>(base?: I): GitHubComputerActor {
+    return GitHubComputerActor.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubComputerActor>, I>>(object: I): GitHubComputerActor {
+    const message = createBaseGitHubComputerActor();
+    message.id = (object.id !== undefined && object.id !== null) ? BigInt(object.id) : 0n;
+    message.login = object.login ?? "";
+    message.selectionRevision = object.selectionRevision ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubComputerCredential(): GitHubComputerCredential {
+  return { token: Buffer.alloc(0), actor: undefined };
+}
+
+export const GitHubComputerCredential: MessageFns<GitHubComputerCredential> = {
+  encode(message: GitHubComputerCredential, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.token.length !== 0) {
+      writer.uint32(10).bytes(message.token);
+    }
+    if (message.actor !== undefined) {
+      GitHubComputerActor.encode(message.actor, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubComputerCredential {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubComputerCredential();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.token = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.actor = GitHubComputerActor.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubComputerCredential>, I>>(base?: I): GitHubComputerCredential {
+    return GitHubComputerCredential.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubComputerCredential>, I>>(object: I): GitHubComputerCredential {
+    const message = createBaseGitHubComputerCredential();
+    message.token = object.token ?? Buffer.alloc(0);
+    message.actor = (object.actor !== undefined && object.actor !== null)
+      ? GitHubComputerActor.fromPartial(object.actor)
+      : undefined;
     return message;
   },
 };
@@ -2028,6 +2450,30 @@ export const ServerToolsService = {
     responseSerialize: (value: Final): Buffer => Buffer.from(Final.encode(value).finish()),
     responseDeserialize: (value: Buffer): Final => Final.decode(value),
   },
+  inspectGitHubComputer: {
+    path: "/chapchoo.server_tools.ServerTools/InspectGitHubComputer" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubComputerInspection): Buffer =>
+      Buffer.from(GitHubComputerInspection.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubComputerInspection => GitHubComputerInspection.decode(value),
+    responseSerialize: (value: GitHubComputerInspectionResult): Buffer =>
+      Buffer.from(GitHubComputerInspectionResult.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubComputerInspectionResult =>
+      GitHubComputerInspectionResult.decode(value),
+  },
+  releaseGitHubComputerCredential: {
+    path: "/chapchoo.server_tools.ServerTools/ReleaseGitHubComputerCredential" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubComputerCredentialRequest): Buffer =>
+      Buffer.from(GitHubComputerCredentialRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubComputerCredentialRequest =>
+      GitHubComputerCredentialRequest.decode(value),
+    responseSerialize: (value: GitHubComputerCredential): Buffer =>
+      Buffer.from(GitHubComputerCredential.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubComputerCredential => GitHubComputerCredential.decode(value),
+  },
 } as const;
 
 export interface ServerToolsServer extends UntypedServiceImplementation {
@@ -2037,6 +2483,8 @@ export interface ServerToolsServer extends UntypedServiceImplementation {
   /** Confirm exact owner reuse without creating a callable binding. */
   confirmExternalReuse: handleUnaryCall<ExternalReuse, ExternalReuseObservation>;
   invokeExternal: handleUnaryCall<ExternalInvocation, Final>;
+  inspectGitHubComputer: handleUnaryCall<GitHubComputerInspection, GitHubComputerInspectionResult>;
+  releaseGitHubComputerCredential: handleUnaryCall<GitHubComputerCredentialRequest, GitHubComputerCredential>;
 }
 
 export interface ServerToolsClient extends Client {
@@ -2100,6 +2548,36 @@ export interface ServerToolsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: Final) => void,
+  ): ClientUnaryCall;
+  inspectGitHubComputer(
+    request: GitHubComputerInspection,
+    callback: (error: ServiceError | null, response: GitHubComputerInspectionResult) => void,
+  ): ClientUnaryCall;
+  inspectGitHubComputer(
+    request: GitHubComputerInspection,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubComputerInspectionResult) => void,
+  ): ClientUnaryCall;
+  inspectGitHubComputer(
+    request: GitHubComputerInspection,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubComputerInspectionResult) => void,
+  ): ClientUnaryCall;
+  releaseGitHubComputerCredential(
+    request: GitHubComputerCredentialRequest,
+    callback: (error: ServiceError | null, response: GitHubComputerCredential) => void,
+  ): ClientUnaryCall;
+  releaseGitHubComputerCredential(
+    request: GitHubComputerCredentialRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubComputerCredential) => void,
+  ): ClientUnaryCall;
+  releaseGitHubComputerCredential(
+    request: GitHubComputerCredentialRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubComputerCredential) => void,
   ): ClientUnaryCall;
 }
 

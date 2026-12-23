@@ -261,6 +261,8 @@ fn call_result(outcome: ExternalMcpCallOutcome) -> wire::Final {
         ExternalMcpCallOutcome::NotExecuted(reason) => Outcome::NotExecuted(
             match reason {
                 ExternalMcpRejection::Authority => R::Authority,
+                ExternalMcpRejection::Cancelled => R::Cancelled,
+                ExternalMcpRejection::GitHubAuthentication => R::GithubAuthentication,
                 ExternalMcpRejection::UnknownTool => R::UnknownTool,
                 ExternalMcpRejection::InvalidArguments => R::InvalidEnvelope,
                 ExternalMcpRejection::Capacity => R::Capacity,

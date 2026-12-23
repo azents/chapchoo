@@ -85,12 +85,48 @@ struct Selection {
     tools: Vec<(String, SecretDigest, CompleteMcpCatalogue)>,
 }
 
+#[derive(Debug)]
+pub struct ComputerGitHubCredential {
+    pub token: chapchoo_crypto::ExternalSecret,
+    pub actor: ComputerGitHubActor,
+}
+
+#[derive(Debug)]
+pub struct ComputerGitHubActor {
+    pub login: String,
+    pub id: u64,
+    pub revision: String,
+}
+
+fn computer_github_actor(
+    target: &chapchoo_persistence::SavedGitHubConnection,
+) -> ComputerGitHubActor {
+    use chapchoo_persistence::GitHubConnectionIdentity::*;
+    let (id, login) = match &target.identity {
+        Pat {
+            actor_id, login, ..
+        }
+        | User {
+            actor_id, login, ..
+        }
+        | Bot {
+            actor_id, login, ..
+        } => (actor_id.get(), login.clone()),
+    };
+    ComputerGitHubActor {
+        id,
+        login,
+        revision: target.revision.clone(),
+    }
+}
+
 #[derive(Clone)]
 pub struct ExternalMcpRuntime {
     store: Store,
     discover: McpCatalogueDiscovery,
     invoke: ExternalMcpInvocation,
     preparation_slots: Arc<Semaphore>,
+    github: super::github::GitHubToolCredentials,
     selected: Arc<Mutex<VecDeque<Selection>>>,
 }
 
@@ -102,13 +138,102 @@ impl fmt::Debug for ExternalMcpRuntime {
 
 impl ExternalMcpRuntime {
     pub fn new(store: Store) -> Self {
+        let github = super::github::GitHubToolCredentials::new();
         Self {
-            discover: McpCatalogueDiscovery::new(),
-            invoke: ExternalMcpInvocation::new(store.clone()),
+            discover: McpCatalogueDiscovery::with_github(github.clone()),
+            invoke: ExternalMcpInvocation::with_github(store.clone(), github.clone()),
+            github,
             store,
             preparation_slots: Arc::new(Semaphore::new(PREPARATION_CONCURRENCY)),
             selected: Arc::new(Mutex::new(VecDeque::new())),
         }
+    }
+
+    pub async fn computer_github_actor(
+        &self,
+        source: &ConnectorSource<'_>,
+        execution: &McpExecutionScope<'_>,
+    ) -> Result<Option<ComputerGitHubActor>, ServiceError> {
+        let selected = self
+            .store
+            .inspect_github_computer_selection(source, execution)
+            .await?;
+        Ok(selected.map(|selected| computer_github_actor(&selected.connection)))
+    }
+
+    pub async fn computer_github_credential(
+        &self,
+        source: &ConnectorSource<'_>,
+        execution: &McpExecutionScope<'_>,
+        revision: &str,
+    ) -> Result<ComputerGitHubCredential, ServiceError> {
+        use super::github::GitHubUse;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let selected = self
+            .store
+            .github_settings_for_computer(source, execution)
+            .await?;
+        let actor = computer_github_actor(&selected.connection);
+        if actor.revision != revision {
+            return Err(chapchoo_persistence::StoreError::Conflict.into());
+        }
+        let current_grant = match &selected.connection.identity {
+            chapchoo_persistence::GitHubConnectionIdentity::User { grant_revision, .. } => {
+                Some(grant_revision.as_str())
+            }
+            _ => None,
+        };
+        tokio::time::timeout_at(
+            deadline,
+            self.store.verify_github_bearer(
+                source,
+                execution,
+                &selected.integration_id,
+                &selected.settings_key,
+                current_grant,
+                true,
+            ),
+        )
+        .await
+        .map_err(|_| chapchoo_persistence::StoreError::InvalidTransition)??;
+        let bearer = self
+            .github
+            .resolve(
+                selected.connection,
+                GitHubUse {
+                    store: &self.store,
+                    connector: source,
+                    execution,
+                    integration_id: &selected.integration_id,
+                    settings: &selected.settings_key,
+                },
+                deadline,
+            )
+            .await
+            .map_err(|failure| {
+                ServiceError::domain(match failure {
+                    McpDiscoveryFailure::Authentication => crate::DomainReason::InvalidCredentials,
+                    McpDiscoveryFailure::Busy => crate::DomainReason::CapacityExhausted,
+                    _ => crate::DomainReason::InvalidTransition,
+                })
+            })?;
+        tokio::time::timeout_at(
+            deadline,
+            self.store.verify_github_bearer(
+                source,
+                execution,
+                &selected.integration_id,
+                &selected.settings_key,
+                bearer.grant_revision.as_deref(),
+                true,
+            ),
+        )
+        .await
+        .map_err(|_| chapchoo_persistence::StoreError::InvalidTransition)??;
+        Ok(ComputerGitHubCredential {
+            token: bearer.token,
+            actor,
+        })
     }
 
     pub async fn prepare(
@@ -345,9 +470,18 @@ impl ExternalMcpRuntime {
         tool: &str,
         arguments_json: &[u8],
     ) -> Result<ExternalMcpCallOutcome, ServiceError> {
-        self.store
-            .check_mcp_execution_route(source, &scope.preparation.execution)
-            .await?;
+        let deadline = Instant::now() + super::invocation::INVOCATION_TIMEOUT;
+        let admission = self
+            .store
+            .check_mcp_execution_route(source, &scope.preparation.execution);
+        match tokio::time::timeout_at(deadline, admission).await {
+            Ok(admission) => admission?,
+            Err(_) => {
+                return Ok(ExternalMcpCallOutcome::NotExecuted(
+                    ExternalMcpRejection::Upstream(super::McpDiscoveryFailure::TimedOut),
+                ));
+            }
+        }
         let key = ScopeKey::new(source, &scope.preparation);
         let selection = self
             .selected
@@ -377,6 +511,7 @@ impl ExternalMcpRuntime {
                     tool,
                     arguments_json,
                 },
+                deadline,
             )
             .await
     }

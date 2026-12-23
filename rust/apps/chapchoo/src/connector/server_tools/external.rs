@@ -224,6 +224,7 @@ impl Registration {
         state: &State,
         name: String,
         arguments_json: Vec<u8>,
+        cancellation: &handler::Cancel,
     ) -> Result<CallToolResult, ErrorData> {
         if !state.catalog.tools.iter().any(|tool| tool.name == name) {
             return Err(rpc::rejection(wire::Rejection::UnknownTool.into()));
@@ -254,11 +255,11 @@ impl Registration {
         )
         .map_err(|_| rpc::rejection(wire::Rejection::InvalidEnvelope.into()))?;
         request.set_timeout(Duration::from_secs(25));
-        let result = rpc::client(&route)
-            .invoke_external(request)
-            .await
-            .map_err(rpc::opening_error)?
-            .into_inner();
+        let mut client = rpc::client(&route);
+        let invoke = cancellation
+            .before_cancel(|| client.invoke_external(request))
+            .ok_or_else(|| rpc::rejection(wire::Rejection::Cancelled.into()))?;
+        let result = invoke.await.map_err(rpc::opening_error)?.into_inner();
         translate_result(result)
     }
 }
@@ -284,7 +285,19 @@ fn translate_result(result: wire::Final) -> Result<CallToolResult, ErrorData> {
             Ok(result)
         }
         Some(Outcome::NotExecuted(reason)) => Err(rpc::rejection(reason)),
-        Some(Outcome::Failed(failure)) => Err(rpc::failed(failure)),
+        Some(Outcome::Failed(failure)) => {
+            let cause = if failure.unsupported_result {
+                "The external tool result cannot be represented"
+            } else {
+                "The external tool result could not be verified and an effect may have occurred"
+            };
+            Err(ErrorData::internal_error(
+                format!(
+                    "{cause}. Verify the original action with a read before considering another write."
+                ),
+                None,
+            ))
+        }
         Some(Outcome::ResultJson(_)) => Err(rpc::representation()),
         _ => Err(rpc::unavailable()),
     }

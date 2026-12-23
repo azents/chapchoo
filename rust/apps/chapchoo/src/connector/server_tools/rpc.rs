@@ -220,6 +220,9 @@ pub(super) fn rejection(reason: i32) -> ErrorData {
         Ok(wire::Rejection::UpstreamUnavailable) => {
             "External tool server unavailable; invocation was not executed. Check that the server is reachable."
         }
+        Ok(wire::Rejection::GithubAuthentication) => {
+            "GitHub authentication failed before execution. Check the Agent's GitHub connection and sign in again if required."
+        }
         Ok(wire::Rejection::UpstreamAuthentication) => {
             "External tool server rejected authentication; invocation was not executed. Check or replace the Bearer token in the Agent's MCP settings."
         }

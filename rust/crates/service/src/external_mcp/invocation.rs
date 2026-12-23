@@ -1,17 +1,26 @@
 use super::{
-    CompleteMcpCatalogue, McpDiscoveryFailure, connect, http::OutboundMcpHttp, list_pages,
+    CompleteMcpCatalogue, McpDiscoveryFailure, connect,
+    github::{GitHubToolCredentials, GitHubUse},
+    http::OutboundMcpHttp,
+    list_pages,
     wire::SingleDispatch,
 };
 use crate::{MAX_TOOL_PAYLOAD, ServerToolFailure, ServiceError};
 use chapchoo_crypto::SecretDigest;
-use chapchoo_persistence::{ConnectorSource, McpAppliedScope, McpTestTarget, Store, StoreError};
+use chapchoo_persistence::{
+    BoundExternalMcpTarget, ConnectorSource, ConversationDeliveryTarget, McpAppliedScope,
+    McpExecutionScope, McpPreparationScope, McpTestTarget, Store, StoreError,
+};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject,
 };
 use std::{fmt, sync::Arc, time::Duration};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
 
-const INVOCATION_TIMEOUT: Duration = Duration::from_secs(20);
+pub(super) const INVOCATION_TIMEOUT: Duration = Duration::from_secs(20);
 const INVOCATIONS_PER_PROCESS: usize = 16;
 
 /// Exact catalogue and saved settings selected by the server's preparation
@@ -33,6 +42,8 @@ impl fmt::Debug for ExternalMcpCall<'_> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ExternalMcpRejection {
     Authority,
+    Cancelled,
+    GitHubAuthentication,
     UnknownTool,
     InvalidArguments,
     Capacity,
@@ -57,16 +68,92 @@ impl fmt::Debug for ExternalMcpCallOutcome {
     }
 }
 
+pub(super) struct DispatchAuthority {
+    store: Store,
+    session: String,
+    control: String,
+    connection: String,
+    credential: SecretDigest,
+    agent: String,
+    conversation: String,
+    execution: String,
+    operation: String,
+    target: ConversationDeliveryTarget,
+    integration: String,
+    settings: SecretDigest,
+    grant_revision: Option<String>,
+    deadline: Instant,
+}
+
+impl DispatchAuthority {
+    pub(super) async fn begin(&self, gate: &SingleDispatch) -> Result<(), ExternalMcpRejection> {
+        let source = ConnectorSource {
+            session_id: &self.session,
+            control_id: &self.control,
+            connection_id: &self.connection,
+            credential: &self.credential,
+        };
+        let scope = McpAppliedScope {
+            preparation: McpPreparationScope {
+                execution: McpExecutionScope {
+                    agent_id: &self.agent,
+                    conversation_id: &self.conversation,
+                    execution_id: &self.execution,
+                },
+                operation_id: &self.operation,
+            },
+            target: &self.target,
+        };
+        let begun = tokio::time::timeout_at(
+            self.deadline,
+            self.store.begin_github_dispatch(
+                &source,
+                &scope,
+                &self.integration,
+                &self.settings,
+                self.grant_revision.as_deref(),
+                || Instant::now() < self.deadline && gate.begin(),
+            ),
+        )
+        .await
+        .map_err(|_| ExternalMcpRejection::Upstream(McpDiscoveryFailure::TimedOut))?
+        .map_err(|_| ExternalMcpRejection::Authority)?;
+        if Instant::now() >= self.deadline {
+            Err(ExternalMcpRejection::Upstream(
+                McpDiscoveryFailure::TimedOut,
+            ))
+        } else if begun {
+            Ok(())
+        } else {
+            Err(ExternalMcpRejection::Cancelled)
+        }
+    }
+}
+
+struct DispatchWaiter(Arc<SingleDispatch>);
+
+impl Drop for DispatchWaiter {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ExternalMcpInvocation {
     store: Store,
     http: OutboundMcpHttp,
     capacity: Arc<Semaphore>,
+    github: GitHubToolCredentials,
 }
 
 impl ExternalMcpInvocation {
     pub fn new(store: Store) -> Self {
+        Self::with_github(store, GitHubToolCredentials::new())
+    }
+
+    pub(super) fn with_github(store: Store, github: GitHubToolCredentials) -> Self {
         Self {
+            github,
             store,
             http: OutboundMcpHttp::new(),
             capacity: Arc::new(Semaphore::new(INVOCATIONS_PER_PROCESS)),
@@ -78,6 +165,7 @@ impl ExternalMcpInvocation {
         source: &ConnectorSource<'_>,
         scope: &McpAppliedScope<'_>,
         call: ExternalMcpCall<'_>,
+        deadline: Instant,
     ) -> Result<ExternalMcpCallOutcome, ServiceError> {
         use ExternalMcpCallOutcome::NotExecuted;
         use ExternalMcpRejection::{Authority, Capacity, InvalidArguments, UnknownTool, Upstream};
@@ -110,21 +198,65 @@ impl ExternalMcpInvocation {
             }
             Err(error) => return Err(error.into()),
         };
+        let github = matches!(&target, BoundExternalMcpTarget::GitHub(_));
+        let (target, grant_revision) = match self
+            .github
+            .target(
+                target,
+                GitHubUse {
+                    store: &self.store,
+                    connector: source,
+                    execution: &scope.preparation.execution,
+                    integration_id: call.integration_id,
+                    settings: call.settings_key,
+                },
+                deadline,
+            )
+            .await
+        {
+            Ok(target) => target,
+            Err(McpDiscoveryFailure::Authentication) if github => {
+                return Ok(NotExecuted(ExternalMcpRejection::GitHubAuthentication));
+            }
+            Err(reason) => return Ok(NotExecuted(Upstream(reason))),
+        };
+        let authority = github.then(|| DispatchAuthority {
+            store: self.store.clone(),
+            session: source.session_id.to_owned(),
+            control: source.control_id.to_owned(),
+            connection: source.connection_id.to_owned(),
+            credential: source.credential.clone(),
+            agent: scope.preparation.execution.agent_id.to_owned(),
+            conversation: scope.preparation.execution.conversation_id.to_owned(),
+            execution: scope.preparation.execution.execution_id.to_owned(),
+            operation: scope.preparation.operation_id.to_owned(),
+            target: scope.target.clone(),
+            integration: call.integration_id.to_owned(),
+            settings: call.settings_key.clone(),
+            grant_revision,
+            deadline,
+        });
+        if Instant::now() >= deadline {
+            return Ok(NotExecuted(Upstream(McpDiscoveryFailure::TimedOut)));
+        }
         let client = match self.http.client(&target) {
             Ok(client) => client,
             Err(reason) => return Ok(NotExecuted(Upstream(reason))),
         };
         let input_schema = tool.input_schema.clone();
         let params = CallToolRequestParams::new(call.tool.to_owned()).with_arguments(arguments);
-        // Dropping the RPC waiter does not re-open admission or drop started work.
-        // The SDK retains the capacity permit through its worker and response stream.
+        // A lost waiter closes unsent GitHub work. A possible dispatch stays
+        // owned by the SDK until physical completion.
+        let dispatch = Arc::new(SingleDispatch::new(authority));
+        let _waiter = github.then(|| DispatchWaiter(dispatch.clone()));
         let task = tokio::spawn(run(
             client,
             target,
             slot,
             params,
             input_schema,
-            INVOCATION_TIMEOUT,
+            deadline,
+            dispatch,
         ));
         Ok(task.await.unwrap_or(ExternalMcpCallOutcome::Failed(
             ServerToolFailure::UnverifiedResult,
@@ -138,10 +270,10 @@ pub(super) async fn run(
     slot: OwnedSemaphorePermit,
     params: CallToolRequestParams,
     input_schema: Arc<JsonObject>,
-    budget: Duration,
+    deadline: Instant,
+    dispatch: Arc<SingleDispatch>,
 ) -> ExternalMcpCallOutcome {
     use ExternalMcpCallOutcome::{Failed, NotExecuted};
-    let dispatch = Arc::new(SingleDispatch::default());
     let operation = async {
         let service = connect(
             client,
@@ -182,11 +314,15 @@ pub(super) async fn run(
         // replace a definitive result with a failure while cleanup is pending.
         .await
     };
-    let result = tokio::time::timeout(budget, operation).await;
+    let result = tokio::time::timeout_at(deadline, operation).await;
     let possible = dispatch.close();
     match result {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(_)) | Err(_) if possible => Failed(ServerToolFailure::UnverifiedResult),
+        _ if let Some(reason) = dispatch.rejection() => NotExecuted(reason),
+        Ok(Err(McpDiscoveryFailure::Authentication)) if dispatch.is_github() => {
+            NotExecuted(ExternalMcpRejection::GitHubAuthentication)
+        }
         Ok(Err(reason)) => NotExecuted(ExternalMcpRejection::Upstream(reason)),
         Err(_) => NotExecuted(ExternalMcpRejection::Upstream(
             McpDiscoveryFailure::TimedOut,
