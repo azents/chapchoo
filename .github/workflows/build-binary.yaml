@@ -44,6 +44,13 @@ jobs:
             .cargo rust-toolchain rust-toolchain.toml rust proto .github/workflows/build-binary.yaml \
             ':(exclude)rust/apps/desktop' | sha256sum | cut -d' ' -f1)"
           printf 'key=linux-binary-%s-%s\n' "$ARCHITECTURE" "$fingerprint" >> "$GITHUB_OUTPUT"
+      - name: Install cache compression tooling
+        run: |
+          set -eu
+          # Use the same cache codec in CI and Snapshot before any restore or save.
+          apt-get update
+          apt-get install -y --no-install-recommends zstd
+          zstd --version
       - name: Restore the exact Linux binary archive
         id: binary-cache
         continue-on-error: true
@@ -53,7 +60,7 @@ jobs:
           key: ${{ steps.binary-inputs.outputs.key }}
       - name: Prepare native compiler prerequisites
         if: steps.binary-cache.outputs.cache-hit != 'true'
-        run: apt-get update && apt-get install -y --no-install-recommends cmake pkg-config
+        run: apt-get install -y --no-install-recommends cmake pkg-config
       - if: steps.binary-cache.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

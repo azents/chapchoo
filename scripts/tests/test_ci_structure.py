@@ -467,10 +467,24 @@ class CiStructureTests(unittest.TestCase):
         self.assertNotIn("cache-hit", upload)
         self.assertNotIn("restore-keys:", binary)
 
+    def test_linux_binary_cache_provisions_zstd_before_restoring(self) -> None:
+        workflow = (ROOT / ".github/workflows/build-binary.yaml").read_text()
+        install = workflow.split("- name: Install cache compression tooling\n", 1)[
+            1
+        ].split("- name: Restore the exact Linux binary archive", 1)[0]
+        self.assertTrue(install.startswith("        run: |\n"))
+        self.assertIn("apt-get install -y --no-install-recommends zstd", install)
+        self.assertIn("zstd --version", install)
+        before_install = workflow.split("- name: Install cache compression tooling", 1)[
+            0
+        ]
+        self.assertNotIn("uses: actions/cache/", before_install)
+        self.assertNotIn("uses: Swatinem/rust-cache@", before_install)
+
     def test_linux_binary_cache_depends_on_server_inputs_and_architecture(self) -> None:
         workflow = (ROOT / ".github/workflows/build-binary.yaml").read_text()
         step = workflow.split("id: binary-inputs\n", 1)[1].split(
-            "- name: Restore the exact Linux binary archive", 1
+            "- name: Install cache compression tooling", 1
         )[0]
         self.assertIn("shell: bash", step)
         script = textwrap.dedent(step.split("run: |\n", 1)[1])

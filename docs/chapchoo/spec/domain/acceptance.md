@@ -143,9 +143,10 @@ downloads when packaging the same-run artifacts. Snapshot reads those same
 scopes. Linux binary jobs reuse the archive only on an exact match for the
 architecture and the tracked server build inputs. CI saves the archive and
 compiler caches. Snapshot restores caches without saving them and uploads the
-binary archive for its own run. Cache restoration never replaces Rust
-SQLite/PostgreSQL tests, the browser gate, archive/checksum checks or
-Snapshot's image execution checks.
+binary archive for its own run. Both provision Zstandard in the binary builder
+before cache operations so they use the same cache format. Cache restoration
+never replaces Rust SQLite/PostgreSQL tests, the browser gate, archive/checksum
+checks or Snapshot's image execution checks.
 
 General CI runs repository checks, frontend read-only quality, and frontend
 unit/Storybook/component tests as independent jobs alongside Rust quality and
