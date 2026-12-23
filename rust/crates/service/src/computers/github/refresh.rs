@@ -145,13 +145,7 @@ impl ComputersService {
                     };
                     let settled = self
                         .store
-                        .finish_github_user_rotation(
-                            actor.into(),
-                            target,
-                            &step,
-                            update,
-                            clock.now()?,
-                        )
+                        .finish_github_user_rotation(&step, update, clock.now()?)
                         .await
                         .map_err(ServiceError::from)?;
                     if let Some(failure) = failure {

@@ -52,6 +52,7 @@ async fn issue(
 pub(crate) async fn device_contract(
     store: &Store,
     owner: &SecretDigest,
+    refresh_requester: &SecretDigest,
     other: &SecretDigest,
     other_email: &chapchoo_domain::EmailAddress,
     team_id: &str,
@@ -368,13 +369,7 @@ pub(crate) async fn device_contract(
     assert_eq!(step.until, abandoned + 500);
     assert!(
         !store
-            .finish_github_user_rotation(
-                owner.into(),
-                grant_target,
-                &step,
-                GitHubRotationUpdate::NotDispatched,
-                abandoned + 1,
-            )
+            .finish_github_user_rotation(&step, GitHubRotationUpdate::NotDispatched, abandoned + 1,)
             .await?
     );
     assert!(
@@ -384,8 +379,18 @@ pub(crate) async fn device_contract(
     );
     let renewal = now + 174_000;
     let (one, two) = tokio::try_join!(
-        store.admit_github_user_credential(owner.into(), grant_target, renewal, i64::MAX),
-        store.admit_github_user_credential(owner.into(), grant_target, renewal, i64::MAX),
+        store.admit_github_user_credential(
+            refresh_requester.into(),
+            grant_target,
+            renewal,
+            i64::MAX
+        ),
+        store.admit_github_user_credential(
+            refresh_requester.into(),
+            grant_target,
+            renewal,
+            i64::MAX
+        ),
     )?;
     let (step, original_revision) = match (one, two) {
         (
@@ -403,9 +408,23 @@ pub(crate) async fn device_contract(
     };
     assert!(
         store
-            .start_github_user_rotation(owner.into(), grant_target, &step, renewal + 1)
+            .start_github_user_rotation(refresh_requester.into(), grant_target, &step, renewal + 1)
             .await?
     );
+    store
+        .logout_session(refresh_requester, renewal + 10)
+        .await?;
+    assert!(matches!(
+        store
+            .admit_github_user_credential(
+                refresh_requester.into(),
+                grant_target,
+                renewal + 11,
+                i64::MAX
+            )
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
     let renewed = VerifiedGitHubUser {
         actor_id: NonZeroU64::new(936).ok_or(StoreError::InvalidInput)?,
         login: "fixture-user".to_owned(),
@@ -415,8 +434,6 @@ pub(crate) async fn device_contract(
     assert!(
         store
             .finish_github_user_rotation(
-                owner.into(),
-                grant_target,
                 &step,
                 GitHubRotationUpdate::Authorized(renewed),
                 renewal + 100
@@ -447,13 +464,7 @@ pub(crate) async fn device_contract(
     ));
     assert!(
         !store
-            .finish_github_user_rotation(
-                owner.into(),
-                grant_target,
-                &step,
-                GitHubRotationUpdate::Failed,
-                step.until + 2
-            )
+            .finish_github_user_rotation(&step, GitHubRotationUpdate::Failed, step.until + 2)
             .await?
     );
     let listed = store

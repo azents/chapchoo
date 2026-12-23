@@ -129,6 +129,10 @@ pub struct GitHubAppUserCredential {
 #[derive(Debug)]
 pub struct GitHubRotation {
     claim: String,
+    user: EntityId,
+    grant: EntityId,
+    registration: EntityId,
+    scope: AuthenticationScope,
     grant_revision: String,
     pub registration_revision: String,
     pub until: i64,
@@ -273,6 +277,10 @@ impl Store {
             let until = now.saturating_add(REFRESH_BUDGET_MS).min(original_expiry);
             let step = GitHubRotation {
                 claim: EntityId::generate(now)?.to_dto(EntityKind::GitHubGrant),
+                user: caller,
+                grant: id,
+                registration: reg,
+                scope: target.scope.clone(),
                 grant_revision: record.revision.clone(),
                 registration_revision: registered.revision,
                 until,
@@ -333,26 +341,38 @@ impl Store {
         }
     }
 
+    /// Settle the claimed shared authorization even when its requester disconnected.
+    /// The next bearer admission independently checks the current requester.
     #[expect(
         clippy::manual_async_fn,
         reason = "State the Send contract for the detached service task"
     )]
     pub fn finish_github_user_rotation<'a>(
         &'a self,
-        actor: GitHubGrantPrincipal<'a>,
-        target: GitHubGrantTarget<'a>,
         step: &'a GitHubRotation,
         update: GitHubRotationUpdate,
         now: i64,
     ) -> impl std::future::Future<Output = Result<bool, StoreError>> + Send + 'a {
         async move {
-            let reg = EntityId::from_dto(EntityKind::GitHubApp, target.registration_id)?;
-            let id = EntityId::from_dto(EntityKind::GitHubGrant, target.grant_id)?;
+            let id = step.grant;
+            let reg = step.registration;
+            let user_id = step.user.to_dto(EntityKind::User);
             operation!(self, |connection, dialect| {
-                let (caller, user_id, registered) =
-                    admit_git_hub_grant!(connection, dialect, actor, target, reg, id, now);
-                let record = grant!(connection, dialect, caller, reg, id);
-                if record.revision != step.grant_revision
+                let owner_lock = match dialect {
+                    Dialect::Postgres => "SELECT id FROM users WHERE id=? FOR NO KEY UPDATE",
+                    Dialect::Sqlite => "SELECT id FROM users WHERE id=?",
+                };
+                diesel::sql_query(dialect.query(owner_lock))
+                    .bind::<IdentitySql, _>(step.user)
+                    .get_result::<GrantOwnerRow>(connection)
+                    .await
+                    .optional()?
+                    .ok_or(StoreError::NotFound)?;
+                let owner = admit_scope!(connection, dialect, &step.scope, &user_id, false);
+                let registered = registration!(connection, dialect, owner, reg);
+                let record = grant!(connection, dialect, step.user, reg, id);
+                if registered.revision != step.registration_revision
+                    || record.revision != step.grant_revision
                     || record.refresh_claim.as_deref() != Some(&step.claim)
                 {
                     return Ok(false);
@@ -374,7 +394,6 @@ impl Store {
                 let selected = match &update {
                     GitHubRotationUpdate::Authorized(verified)
                         if now < step.until
-                            && registered.revision == step.registration_revision
                             && verified.actor_id.to_string() == record.github_actor_id
                             && verified.expires_at.is_none_or(|expiry| now < expiry) =>
                     {
@@ -385,8 +404,8 @@ impl Store {
                 if let Some(verified) = selected {
                     let secret = self.cipher.protect_external(
                         &context(
-                            &OwnerContext::User(user_id.clone()),
-                            target.grant_id,
+                            &OwnerContext::User(user_id),
+                            &id.to_dto(EntityKind::GitHubGrant),
                             ExternalSecretKind::GitHubAppUserGrant,
                         )?,
                         &verified.token_bundle,

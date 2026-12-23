@@ -397,8 +397,6 @@ async fn refresh_owned(
                 }
                 let committed = store
                     .finish_github_user_rotation(
-                        principal,
-                        target,
                         &step,
                         update,
                         clock.now().map_err(|_| GitHubProviderError::Unavailable)?,

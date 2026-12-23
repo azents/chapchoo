@@ -111,9 +111,27 @@ async fn exercise(store: Store) -> Result<(), TestError> {
             now,
         )
         .await?;
+    let password = store
+        .password_snapshot(&admin.user.email)
+        .await?
+        .ok_or("Missing fixture administrator password")?
+        .verify("Aa1!profiles", &PasswordHasher::new(PasswordCost::new(10)?))?;
+    let refresh_requester = store
+        .accept_password_login(
+            &password,
+            &NewSession {
+                token: BearerSecret::generate()?,
+            },
+            now,
+            SessionPolicy::default(),
+        )
+        .await?
+        .token
+        .digest();
     crate::external_auth::github::tests::device_contract(
         &store,
         &actor,
+        &refresh_requester,
         &other_actor,
         &member_draft.email,
         &collaborative.id,
