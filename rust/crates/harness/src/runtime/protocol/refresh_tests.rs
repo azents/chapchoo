@@ -39,6 +39,7 @@ async fn live_state_with_scope(
         done,
         ended: CancellationToken::new(),
         restore: None,
+        _github: None,
         session: None,
         requests: Arc::default(),
         _installation: RuntimeInstallation::Hosted(AppliedSupply {

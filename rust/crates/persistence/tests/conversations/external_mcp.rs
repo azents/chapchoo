@@ -203,6 +203,162 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
             f.now,
         )
         .await?;
+    let pat = chapchoo_crypto::ExternalSecret::new(b"ghp_mcp_fixture".to_vec())?;
+    let chapchoo_persistence::GitHubPatRegistration::Verify { owner_id } = client
+        .prepare_github_pat_registration(&owner, "register-runtime-pat", &pat, f.now)
+        .await?
+    else {
+        return Err("Expected new PAT registration".into());
+    };
+    let grant = client
+        .save_verified_github_pat(
+            &owner,
+            chapchoo_persistence::VerifiedGitHubPat {
+                owner_id: &owner_id,
+                request_id: "register-runtime-pat",
+                secret: &pat,
+                actor_id: std::num::NonZeroU64::new(301).ok_or("Invalid fixture identity")?,
+                login: "fixture-github-owner",
+            },
+            f.now,
+        )
+        .await?;
+    let attached = client
+        .change_agent_github_pat(
+            &owner,
+            &f.agent.id,
+            "runtime-select-pat",
+            None,
+            chapchoo_persistence::GitHubPatChange::Select {
+                grant_id: &grant.id,
+                computer_authentication: false,
+            },
+            f.now,
+        )
+        .await?;
+    let mixed = control
+        .capture_mcp_settings_for_preparation(&source, &scope, None)
+        .await?;
+    assert_eq!(mixed.items.len(), 2);
+    let github = mixed
+        .items
+        .iter()
+        .find(|item| item.integration_id == attached.id)
+        .ok_or("Missing GitHub candidate")?;
+    assert_ne!(github.model_slot, initial.model_slot);
+    assert!(matches!(
+        &github.target,
+        chapchoo_persistence::BoundExternalMcpTarget::GitHub(credential)
+            if !credential.computer_authentication && matches!(
+                &credential.identity, chapchoo_persistence::GitHubConnectionIdentity::Pat {token,..}
+                    if token.expose()==b"ghp_mcp_fixture"
+            )
+    ));
+    assert_eq!(
+        client
+            .agent_mcp_integrations(&owner, &f.agent.id, None, f.now)
+            .await?
+            .items
+            .len(),
+        1
+    );
+    assert_eq!(
+        control
+            .current_mcp_preparation_candidates(
+                &source,
+                &scope,
+                &[(github.integration_id.as_str(), &github.settings_key)],
+            )
+            .await?,
+        vec![true]
+    );
+    assert!(
+        control
+            .inspect_github_computer_selection(&source, &scope.execution)
+            .await?
+            .is_none()
+    );
+    assert!(matches!(
+        control
+            .github_settings_for_computer(&source, &scope.execution)
+            .await,
+        Err(StoreError::Forbidden)
+    ));
+    client
+        .change_agent_github_pat(
+            &owner,
+            &f.agent.id,
+            "runtime-enable-computer",
+            Some("runtime-select-pat"),
+            chapchoo_persistence::GitHubPatChange::Select {
+                grant_id: &grant.id,
+                computer_authentication: true,
+            },
+            f.now,
+        )
+        .await?;
+    let computer = control
+        .github_settings_for_computer(&source, &scope.execution)
+        .await?;
+    assert_eq!(computer.integration_id, attached.id);
+    assert!(computer.connection.computer_authentication);
+    assert!(!computer.settings_key.matches_digest(&github.settings_key));
+    control
+        .verify_github_bearer(
+            &source,
+            &scope.execution,
+            &computer.integration_id,
+            &computer.settings_key,
+            None,
+            true,
+        )
+        .await?;
+    assert!(matches!(
+        control
+            .verify_github_bearer(
+                &source,
+                &scope.execution,
+                &computer.integration_id,
+                &computer.settings_key,
+                Some("different-user-grant"),
+                true,
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    assert!(matches!(
+        control
+            .github_settings_for_computer(
+                &source,
+                &McpExecutionScope {
+                    agent_id: &f.other_agent,
+                    ..scope.execution
+                }
+            )
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    client
+        .change_agent_github_pat(
+            &owner,
+            &f.agent.id,
+            "runtime-disconnect-pat",
+            Some("runtime-enable-computer"),
+            chapchoo_persistence::GitHubPatChange::Disconnect,
+            f.now,
+        )
+        .await?;
+    assert_eq!(
+        control
+            .current_mcp_preparation_candidates(
+                &source,
+                &scope,
+                &[(computer.integration_id.as_str(), &computer.settings_key)],
+            )
+            .await?,
+        vec![false]
+    );
+
     let initial_keys = [(saved.id.as_str(), &initial.settings_key)];
     assert_eq!(
         control
@@ -331,28 +487,34 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
     // The fixture releases the HTTPS reply only after deletion and the denied
     // new admission have both completed. The already admitted call can finish.
     upstream
-        .while_response_pending(admitted, async {
-            commit_in_owner_process(DeleteCommand {
-                database,
-                actor: *owner.as_bytes(),
-                agent: f.agent.id.clone(),
-                integration: saved.id.clone(),
-                now: f.now,
-            })
-            .await?;
-            assert!(matches!(
-                control
-                    .admit_mcp_settings_for_call(
-                        &source,
-                        &applied,
-                        &saved.id,
-                        &current.settings_key
-                    )
-                    .await,
-                Err(StoreError::NotFound)
-            ));
-            Ok(())
-        })
+        .while_response_pending(
+            match admitted {
+                chapchoo_persistence::BoundExternalMcpTarget::Mcp(target) => target,
+                _ => return Err("Expected the generic MCP admission".into()),
+            },
+            async {
+                commit_in_owner_process(DeleteCommand {
+                    database,
+                    actor: *owner.as_bytes(),
+                    agent: f.agent.id.clone(),
+                    integration: saved.id.clone(),
+                    now: f.now,
+                })
+                .await?;
+                assert!(matches!(
+                    control
+                        .admit_mcp_settings_for_call(
+                            &source,
+                            &applied,
+                            &saved.id,
+                            &current.settings_key
+                        )
+                        .await,
+                    Err(StoreError::NotFound)
+                ));
+                Ok(())
+            },
+        )
         .await?;
     // The last deletion still needs a fresh, empty selection before new work
     // can use this same Chat. It does not eagerly disturb idle owners.
@@ -438,6 +600,23 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
             )
             .await?;
         if running {
+            assert!(!control.github_work_stopping(&source, &applied).await?);
+            client
+                .accept_conversation_stop(
+                    &owner,
+                    &chapchoo_persistence::AcceptConversationStop {
+                        agent_id: &f.agent.id,
+                        conversation_id: &conversation.id,
+                        request_id: "stop-before-github-dispatch",
+                        target: &chapchoo_persistence::ConversationWorkTarget {
+                            source: target.clone(),
+                            work_id: "active-work".into(),
+                        },
+                    },
+                    f.now,
+                )
+                .await?;
+            assert!(control.github_work_stopping(&source, &applied).await?);
             assert!(
                 control
                     .admit_project_refresh(
@@ -453,6 +632,7 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
             );
         }
     }
+    assert!(!control.github_work_stopping(&source, &applied).await?);
     assert!(matches!(
         client
             .begin_conversation_input_forwarding(&owner, &route, &forwarding, f.now, &claim)
@@ -505,7 +685,15 @@ async fn exercise(database: FixtureDatabase, native_only_recovery: bool) -> Resu
             &owner,
             &f.agent.id,
             "race-fixture-add",
-            &AgentIntegrationChange::CreateMcp(mcp_draft(current.target.endpoint.clone(), TOKEN)?),
+            &AgentIntegrationChange::CreateMcp(mcp_draft(
+                match &current.target {
+                    chapchoo_persistence::BoundExternalMcpTarget::Mcp(target) => {
+                        target.endpoint.clone()
+                    }
+                    _ => return Err("Expected the generic MCP fixture".into()),
+                },
+                TOKEN,
+            )?),
             f.now,
         )
         .await?;

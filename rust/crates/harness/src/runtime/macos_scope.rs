@@ -28,10 +28,36 @@ impl Identity {
         Self::for_pid(std::process::id())
     }
 
-    fn for_pid(pid: u32) -> Result<Self, Error> {
+    pub(super) fn for_pid(pid: u32) -> Result<Self, Error> {
         process(pid)
             .map(|info| Self::of(&info))
             .ok_or(Error::RetirementUnknown)
+    }
+
+    pub(super) fn contains(self, pid: u32) -> bool {
+        let Some(peer) = process(pid) else {
+            return false;
+        };
+        let peer = Self::of(&peer);
+        let mut current = peer;
+        for _ in 0..64 {
+            let Some(info) = current.live() else {
+                return false;
+            };
+            if current == self {
+                return peer.live().is_some();
+            }
+            let Ok(parent) = Self::for_pid(info.pbi_ppid) else {
+                return false;
+            };
+            if (parent.started_seconds, parent.started_microseconds)
+                > (current.started_seconds, current.started_microseconds)
+            {
+                return false;
+            }
+            current = parent;
+        }
+        false
     }
 
     /// A missing PID or a different birth time proves this particular process

@@ -31,6 +31,12 @@ pub struct Cli {
 pub enum Command {
     /// Prepare the configured database schema and fixed secret-key binding.
     Prepare,
+    #[command(name = "github-computer", hide = true)]
+    GitHubComputer {
+        program: OsString,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        parameters: Vec<OsString>,
+    },
     /// Grant administrator authority to one existing account using local operator access.
     GrantAdmin {
         #[arg(long)]

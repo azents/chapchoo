@@ -84,6 +84,12 @@ pub mod server_tools {
         external_catalog_frame::Payload,
         ExternalCatalogEnd,
         ExternalInvocation,
+        GitHubComputerProgram,
+        GitHubComputerInspection,
+        GitHubComputerInspectionResult,
+        GitHubComputerActor,
+        GitHubComputerCredentialRequest,
+        GitHubComputerCredential,
     );
 }
 

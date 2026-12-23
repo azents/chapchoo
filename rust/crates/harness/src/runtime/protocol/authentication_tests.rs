@@ -167,6 +167,7 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
         done: done.clone(),
         ended: CancellationToken::new(),
         restore: None,
+        _github: None,
         session: Some(Session::from_acp(session)),
         requests: Arc::default(),
         _installation: RuntimeInstallation::Hosted(AppliedSupply {

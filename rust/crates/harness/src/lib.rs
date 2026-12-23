@@ -40,6 +40,10 @@ pub use runtime::{
     NativeStopObservation, NativeTextTarget, NativeWorkTarget, Retirement, ScopeEvidence,
 };
 pub use runtime::{MAX_NATIVE_INPUT_FRAME_BYTES, check_codex_attachment_prompt_budget};
+pub use runtime::{
+    NativeGitHubAccess, NativeGitHubAccount, NativeGitHubProgram, NativeGitHubRequest,
+    run_native_git_hub_helper,
+};
 pub use server_tools::{
     NativeExternalPreparation, NativeExternalSupply, NativeGoalContext, NativeGoalRestore,
     NativeMcpDeclaration, NativeOptionalTools, NativeToolLifetime, NativeToolProvision,

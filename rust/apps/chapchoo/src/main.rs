@@ -77,6 +77,13 @@ fn main() -> ExitCode {
 
 async fn execute(cli: Cli) -> Result<(), AppError> {
     match cli.command {
+        Command::GitHubComputer {
+            program,
+            parameters,
+        } => {
+            chapchoo_harness::run_native_git_hub_helper(&program, parameters).await?;
+        }
+
         Command::Prepare => {
             let config = config::BackendConfig::load()?;
             config.prepare().await?;

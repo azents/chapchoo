@@ -1,6 +1,9 @@
 //! Strict HTTP request and response boundary for the SDK worker.
 
-use super::MAX_CATALOGUE_BYTES;
+use super::{
+    MAX_CATALOGUE_BYTES,
+    invocation::{DispatchAuthority, ExternalMcpRejection},
+};
 use futures_util::{StreamExt, stream::BoxStream};
 use parking_lot::Mutex;
 use reqwest::{
@@ -91,15 +94,47 @@ pub(super) struct ProfileHttp {
 }
 
 #[derive(Default)]
-pub(super) struct SingleDispatch(AtomicU8);
+pub(super) struct SingleDispatch {
+    state: AtomicU8,
+    authority: Option<DispatchAuthority>,
+    rejection: Mutex<Option<ExternalMcpRejection>>,
+}
 
 impl SingleDispatch {
     const READY: u8 = 0;
     const POSSIBLE: u8 = 1;
     const CLOSED: u8 = 2;
 
-    fn begin(&self) -> bool {
-        self.0
+    pub(super) fn new(authority: Option<DispatchAuthority>) -> Self {
+        Self {
+            authority,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_github(&self) -> bool {
+        self.authority.is_some()
+    }
+
+    pub(super) fn rejection(&self) -> Option<ExternalMcpRejection> {
+        self.rejection.lock().take()
+    }
+
+    async fn admit(&self) -> bool {
+        let Some(authority) = &self.authority else {
+            return self.begin();
+        };
+        match authority.begin(self).await {
+            Ok(()) => true,
+            Err(reason) => {
+                *self.rejection.lock() = Some(reason);
+                false
+            }
+        }
+    }
+
+    pub(super) fn begin(&self) -> bool {
+        self.state
             .compare_exchange(
                 Self::READY,
                 Self::POSSIBLE,
@@ -112,7 +147,7 @@ impl SingleDispatch {
     /// Close a still-unsent attempt, including when a worker is behind the
     /// waiting deadline. Never turn a possible dispatch back into unsent.
     pub(super) fn close(&self) -> bool {
-        self.0.compare_exchange(
+        self.state.compare_exchange(
             Self::READY,
             Self::CLOSED,
             Ordering::AcqRel,
@@ -211,15 +246,13 @@ impl StreamableHttpClient for ProfileHttp {
             .json(&message)
             .build()
             .map_err(HttpError::Client)?;
-        if method == Method::Call
-            && !self
-                .dispatch
-                .as_ref()
-                .is_some_and(|dispatch| dispatch.begin())
-        {
-            return Err(HttpError::UnexpectedServerResponse(
-                "MCP tool dispatch already closed".into(),
-            ));
+        if method == Method::Call {
+            let dispatch = self.dispatch.as_ref().ok_or_else(outside_profile)?;
+            if !dispatch.admit().await {
+                return Err(HttpError::UnexpectedServerResponse(
+                    "MCP tool dispatch already closed".into(),
+                ));
+            }
         }
         let mut response = self
             .client

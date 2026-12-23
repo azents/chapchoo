@@ -236,6 +236,85 @@ fn submit_error(error: ServiceError) -> Status {
 impl WireTools for ServerToolServices {
     type PrepareExternalStream = external::CatalogStream;
 
+    async fn inspect_git_hub_computer(
+        &self,
+        request: Request<wire::GitHubComputerInspection>,
+    ) -> Result<Response<wire::GitHubComputerInspectionResult>, Status> {
+        self.admit()?;
+        let runtime = self.external.as_ref().ok_or_else(|| {
+            Status::unimplemented("GitHub Computer authentication is unavailable")
+        })?;
+        let credential = ingress::actor(&request)?;
+        let value = request.into_inner();
+        ingress::id(&value.execution_id)?;
+        let caller = scope(value.caller, credential)?;
+        let execution = chapchoo_service::McpExecutionScope {
+            agent_id: &caller.agent_id,
+            conversation_id: &caller.conversation_id,
+            execution_id: &value.execution_id,
+        };
+        let _permit = self
+            .external_ingress
+            .try_acquire()
+            .map_err(|_| Status::resource_exhausted("External tool ingress is full"))?;
+        let actor = runtime
+            .computer_github_actor(&caller.source(), &execution)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(wire::GitHubComputerInspectionResult {
+            actor: actor.map(|actor| wire::GitHubComputerActor {
+                id: actor.id,
+                login: actor.login,
+                selection_revision: actor.revision,
+            }),
+        }))
+    }
+
+    async fn release_git_hub_computer_credential(
+        &self,
+        request: Request<wire::GitHubComputerCredentialRequest>,
+    ) -> Result<Response<wire::GitHubComputerCredential>, Status> {
+        self.admit()?;
+        let runtime = self.external.as_ref().ok_or_else(|| {
+            Status::unimplemented("GitHub Computer authentication is unavailable")
+        })?;
+        let credential = ingress::actor(&request)?;
+        let value = request.into_inner();
+        if value.hostname != "github.com"
+            || !matches!(
+                wire::GitHubComputerProgram::try_from(value.program),
+                Ok(wire::GitHubComputerProgram::GitHttps | wire::GitHubComputerProgram::Gh)
+            )
+        {
+            return Err(Status::invalid_argument(
+                "A managed GitHub Computer request is required",
+            ));
+        }
+        ingress::id(&value.execution_id)?;
+        let caller = scope(value.caller, credential)?;
+        let execution = chapchoo_service::McpExecutionScope {
+            agent_id: &caller.agent_id,
+            conversation_id: &caller.conversation_id,
+            execution_id: &value.execution_id,
+        };
+        let _permit = self
+            .external_ingress
+            .try_acquire()
+            .map_err(|_| Status::resource_exhausted("External tool ingress is full"))?;
+        let grant = runtime
+            .computer_github_credential(&caller.source(), &execution, &value.selection_revision)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(wire::GitHubComputerCredential {
+            token: grant.token.expose().to_vec(),
+            actor: Some(wire::GitHubComputerActor {
+                id: grant.actor.id,
+                login: grant.actor.login,
+                selection_revision: grant.actor.revision,
+            }),
+        }))
+    }
+
     async fn prepare_external(
         &self,
         request: Request<wire::ExternalPreparation>,

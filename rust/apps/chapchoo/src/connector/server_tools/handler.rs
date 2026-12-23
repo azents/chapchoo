@@ -217,7 +217,7 @@ impl ServerHandler for Handler {
             let invocation = async {
                 if let Some(external) = &state.external {
                     return external
-                        .invoke(&state, request.name.into_owned(), arguments)
+                        .invoke(&state, request.name.into_owned(), arguments, &cancel)
                         .await;
                 }
                 if let Some(paths) = files {

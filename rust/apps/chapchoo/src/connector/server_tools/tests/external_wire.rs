@@ -56,6 +56,30 @@ impl server_tools_server::ServerTools for Control {
     ) -> Result<Response<wire::ExternalReuseObservation>, Status> {
         Err(Status::unimplemented("Not exercised by this fixture"))
     }
+    async fn inspect_git_hub_computer(
+        &self,
+        _: tonic::Request<chapchoo_protocol::server_tools::GitHubComputerInspection>,
+    ) -> Result<
+        tonic::Response<chapchoo_protocol::server_tools::GitHubComputerInspectionResult>,
+        tonic::Status,
+    > {
+        Err(tonic::Status::unimplemented(
+            "GitHub Computer inspection is outside this fixture",
+        ))
+    }
+
+    async fn release_git_hub_computer_credential(
+        &self,
+        _: tonic::Request<chapchoo_protocol::server_tools::GitHubComputerCredentialRequest>,
+    ) -> Result<
+        tonic::Response<chapchoo_protocol::server_tools::GitHubComputerCredential>,
+        tonic::Status,
+    > {
+        Err(tonic::Status::unimplemented(
+            "GitHub Computer credentials are outside this fixture",
+        ))
+    }
+
     async fn prepare_external(
         &self,
         request: Request<wire::ExternalPreparation>,

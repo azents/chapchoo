@@ -1,9 +1,9 @@
 use super::*;
 use chapchoo_harness::{
     NativeAuthenticationBinding, NativeExternalPreparation, NativeExternalSupply,
-    NativeGoalRestore, NativeMcpDeclaration, NativeOptionalTools, NativeTextTarget,
-    NativeToolLifetime, NativeToolProvision, NativeToolScope, NativeToolsError, NativeToolsFuture,
-    NativeToolsProvider,
+    NativeGitHubAccess, NativeGitHubAccount, NativeGitHubProgram, NativeGoalRestore,
+    NativeMcpDeclaration, NativeOptionalTools, NativeTextTarget, NativeToolLifetime,
+    NativeToolProvision, NativeToolScope, NativeToolsError, NativeToolsFuture, NativeToolsProvider,
 };
 
 pub(in crate::connector) struct Provider {
@@ -98,6 +98,110 @@ impl Provider {
                 ))
             })
         })
+    }
+
+    async fn github_computer_access(
+        &self,
+        binding: &NativeAuthenticationBinding,
+    ) -> Result<Option<NativeGitHubAccess>, NativeToolsError> {
+        use chapchoo_protocol::server_tools as wire;
+        use std::time::Duration;
+
+        let recipient = Recipient {
+            agent_id: binding.agent_id.clone(),
+            conversation_id: binding.conversation_id.clone(),
+        };
+        let helper =
+            std::env::current_exe().map_err(|error| NativeToolsError::new(error.into()))?;
+        let execution_id = binding.execution_id.clone();
+        let lookup = async {
+            let route = self.route.snapshot()?;
+            let mut request = rpc::request(
+                wire::GitHubComputerInspection {
+                    caller: Some(rpc::scope(&route, &recipient)),
+                    execution_id: execution_id.clone(),
+                },
+                &route,
+            )?;
+            let deadline = Duration::from_secs(2);
+            request.set_timeout(deadline);
+            let result = tokio::time::timeout(
+                deadline,
+                rpc::client(&route).inspect_git_hub_computer(request),
+            )
+            .await??
+            .into_inner();
+            Ok::<_, AppError>(result.actor)
+        }
+        .await;
+        let actor = match lookup {
+            Ok(Some(actor))
+                if actor.id != 0
+                    && !actor.login.is_empty()
+                    && !actor.selection_revision.is_empty() =>
+            {
+                actor
+            }
+            Ok(None) => return Ok(None),
+            Ok(Some(_)) | Err(_) => {
+                return Ok(Some(NativeGitHubAccess {
+                    helper,
+                    account: None,
+                }));
+            }
+        };
+        let routes = self.route.clone();
+        let login = actor.login.clone();
+        let actor_id = actor.id;
+        let request = Arc::new(
+            move |program| -> NativeToolsFuture<'static, chapchoo_crypto::ExternalSecret> {
+                let routes = routes.clone();
+                let recipient = recipient.clone();
+                let execution_id = execution_id.clone();
+                let actor = actor.clone();
+                Box::pin(async move {
+                    let route = routes.snapshot().map_err(NativeToolsError::new)?;
+                    let program = match program {
+                        NativeGitHubProgram::Git => wire::GitHubComputerProgram::GitHttps,
+                        NativeGitHubProgram::Gh => wire::GitHubComputerProgram::Gh,
+                    };
+                    let mut request = rpc::request(
+                        wire::GitHubComputerCredentialRequest {
+                            caller: Some(rpc::scope(&route, &recipient)),
+                            execution_id,
+                            hostname: "github.com".into(),
+                            program: program as i32,
+                            selection_revision: actor.selection_revision.clone(),
+                        },
+                        &route,
+                    )
+                    .map_err(NativeToolsError::new)?;
+                    request.set_timeout(Duration::from_secs(20));
+                    let response = rpc::client(&route)
+                        .release_git_hub_computer_credential(request)
+                        .await
+                        .map_err(|error| NativeToolsError::new(error.into()))?
+                        .into_inner();
+                    let token = chapchoo_crypto::ExternalSecret::new(response.token)
+                        .map_err(|error| NativeToolsError::new(error.into()))?;
+                    if response.actor != Some(actor) {
+                        return Err(NativeToolsError::new(
+                            std::io::Error::other("GitHub Computer credential actor changed")
+                                .into(),
+                        ));
+                    }
+                    Ok(token)
+                })
+            },
+        );
+        Ok(Some(NativeGitHubAccess {
+            helper,
+            account: Some(NativeGitHubAccount {
+                login,
+                actor_id,
+                request,
+            }),
+        }))
     }
 
     pub(in crate::connector) fn new(
@@ -325,6 +429,7 @@ impl NativeToolsProvider for Provider {
                     std::io::Error::other("Native tool scope conflicts").into(),
                 ));
             }
+            let github_access = self.github_computer_access(binding).await?;
             let mut relay = Relay::start_builtin(
                 self.route.clone(),
                 Recipient {
@@ -360,7 +465,8 @@ impl NativeToolsProvider for Provider {
                         }),
                     )),
                 )
-                .with_goal_restore(self.goal_restore(binding.conversation_id.clone()))),
+                .with_goal_restore(self.goal_restore(binding.conversation_id.clone()))
+                .with_github_access(github_access)),
                 Err(primary) => {
                     let primary = match relay.finish().await {
                         Ok(()) => primary,

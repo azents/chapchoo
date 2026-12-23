@@ -52,6 +52,7 @@ async fn issue(
 pub(crate) async fn device_contract(
     store: &Store,
     owner: &SecretDigest,
+    refresh_requester: &SecretDigest,
     other: &SecretDigest,
     other_email: &chapchoo_domain::EmailAddress,
     team_id: &str,
@@ -282,7 +283,7 @@ pub(crate) async fn device_contract(
     };
     assert!(matches!(
         store
-            .admit_github_user_credential(owner, grant_target, now + 20_000, i64::MAX)
+            .admit_github_user_credential(owner.into(), grant_target, now + 20_000, i64::MAX)
             .await?,
         GitHubUserCredentialAdmission::Current(_)
     ));
@@ -354,13 +355,13 @@ pub(crate) async fn device_contract(
     store.leave_team(other, team_id, now + 23_400).await?;
     assert!(matches!(
         store
-            .admit_github_user_credential(owner, grant_target, now + 170_000, now + 170_000)
+            .admit_github_user_credential(owner.into(), grant_target, now + 170_000, now + 170_000)
             .await,
         Err(StoreError::InvalidTransition)
     ));
     let abandoned = now + 173_000;
     let GitHubUserCredentialAdmission::Rotate { step, .. } = store
-        .admit_github_user_credential(owner, grant_target, abandoned, abandoned + 500)
+        .admit_github_user_credential(owner.into(), grant_target, abandoned, abandoned + 500)
         .await?
     else {
         return Err("Expected a refresh claim before dispatch".into());
@@ -368,24 +369,28 @@ pub(crate) async fn device_contract(
     assert_eq!(step.until, abandoned + 500);
     assert!(
         !store
-            .finish_github_user_rotation(
-                owner,
-                grant_target,
-                &step,
-                GitHubRotationUpdate::NotDispatched,
-                abandoned + 1,
-            )
+            .finish_github_user_rotation(&step, GitHubRotationUpdate::NotDispatched, abandoned + 1,)
             .await?
     );
     assert!(
         !store
-            .start_github_user_rotation(owner, grant_target, &step, abandoned + 2)
+            .start_github_user_rotation(owner.into(), grant_target, &step, abandoned + 2)
             .await?
     );
     let renewal = now + 174_000;
     let (one, two) = tokio::try_join!(
-        store.admit_github_user_credential(owner, grant_target, renewal, i64::MAX),
-        store.admit_github_user_credential(owner, grant_target, renewal, i64::MAX),
+        store.admit_github_user_credential(
+            refresh_requester.into(),
+            grant_target,
+            renewal,
+            i64::MAX
+        ),
+        store.admit_github_user_credential(
+            refresh_requester.into(),
+            grant_target,
+            renewal,
+            i64::MAX
+        ),
     )?;
     let (step, original_revision) = match (one, two) {
         (
@@ -403,9 +408,23 @@ pub(crate) async fn device_contract(
     };
     assert!(
         store
-            .start_github_user_rotation(owner, grant_target, &step, renewal + 1)
+            .start_github_user_rotation(refresh_requester.into(), grant_target, &step, renewal + 1)
             .await?
     );
+    store
+        .logout_session(refresh_requester, renewal + 10)
+        .await?;
+    assert!(matches!(
+        store
+            .admit_github_user_credential(
+                refresh_requester.into(),
+                grant_target,
+                renewal + 11,
+                i64::MAX
+            )
+            .await,
+        Err(StoreError::Unauthenticated)
+    ));
     let renewed = VerifiedGitHubUser {
         actor_id: NonZeroU64::new(936).ok_or(StoreError::InvalidInput)?,
         login: "fixture-user".to_owned(),
@@ -415,8 +434,6 @@ pub(crate) async fn device_contract(
     assert!(
         store
             .finish_github_user_rotation(
-                owner,
-                grant_target,
                 &step,
                 GitHubRotationUpdate::Authorized(renewed),
                 renewal + 100
@@ -424,36 +441,30 @@ pub(crate) async fn device_contract(
             .await?
     );
     assert!(matches!(
-        store.admit_github_user_credential(owner, grant_target, renewal+101, i64::MAX).await?,
+        store.admit_github_user_credential(owner.into(), grant_target, renewal+101, i64::MAX).await?,
         GitHubUserCredentialAdmission::Current(grant) if grant.revision != original_revision &&
             grant.bundle.expose() == b"rotated-fixture-grant"
     ));
     let GitHubUserCredentialAdmission::Rotate { step, .. } = store
-        .admit_github_user_credential(owner, grant_target, now + 235_000, i64::MAX)
+        .admit_github_user_credential(owner.into(), grant_target, now + 235_000, i64::MAX)
         .await?
     else {
         return Err("Expected one subsequent rotation".into());
     };
     assert!(
         store
-            .start_github_user_rotation(owner, grant_target, &step, now + 235_001)
+            .start_github_user_rotation(owner.into(), grant_target, &step, now + 235_001)
             .await?
     );
     assert!(matches!(
         store
-            .admit_github_user_credential(owner, grant_target, step.until + 1, i64::MAX)
+            .admit_github_user_credential(owner.into(), grant_target, step.until + 1, i64::MAX)
             .await?,
         GitHubUserCredentialAdmission::SignInRequired
     ));
     assert!(
         !store
-            .finish_github_user_rotation(
-                owner,
-                grant_target,
-                &step,
-                GitHubRotationUpdate::Failed,
-                step.until + 2
-            )
+            .finish_github_user_rotation(&step, GitHubRotationUpdate::Failed, step.until + 2)
             .await?
     );
     let listed = store

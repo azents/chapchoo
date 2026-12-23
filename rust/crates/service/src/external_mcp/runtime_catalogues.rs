@@ -1,4 +1,9 @@
-use super::{CompleteMcpCatalogue, McpDiscoveryFailure, http::OutboundMcpHttp, list_tools};
+use super::{
+    CompleteMcpCatalogue, McpDiscoveryFailure,
+    github::{GitHubToolCredentials, GitHubUse},
+    http::OutboundMcpHttp,
+    list_tools,
+};
 use crate::ServiceError;
 use chapchoo_crypto::SecretDigest;
 use chapchoo_persistence::{
@@ -42,6 +47,7 @@ pub struct McpCatalogueDiscovery {
     http: OutboundMcpHttp,
     admission: Arc<Semaphore>,
     cache: Arc<Mutex<CatalogueCache>>,
+    github: GitHubToolCredentials,
 }
 
 impl fmt::Debug for McpCatalogueDiscovery {
@@ -58,7 +64,12 @@ impl Default for McpCatalogueDiscovery {
 
 impl McpCatalogueDiscovery {
     pub fn new() -> Self {
+        Self::with_github(GitHubToolCredentials::new())
+    }
+
+    pub(super) fn with_github(github: GitHubToolCredentials) -> Self {
         Self {
+            github,
             http: OutboundMcpHttp::new(),
             admission: Arc::new(Semaphore::new(DISCOVERIES_PER_PROCESS)),
             cache: Arc::new(Mutex::new(CatalogueCache::default())),
@@ -78,7 +89,9 @@ impl McpCatalogueDiscovery {
         let page = store
             .capture_mcp_settings_for_preparation(source, scope, after)
             .await?;
-        let mut items = self.prepare_batch(page.items, deadline).await;
+        let mut items = self
+            .prepare_batch(store, source, &scope.execution, page.items, deadline)
+            .await;
         let keys = items
             .iter()
             .map(|item| (item.integration_id.as_str(), &item.settings_key))
@@ -99,6 +112,9 @@ impl McpCatalogueDiscovery {
 
     async fn prepare_batch(
         &self,
+        store: &Store,
+        source: &ConnectorSource<'_>,
+        execution: &chapchoo_persistence::McpExecutionScope<'_>,
         saved: Vec<SavedMcpConnection>,
         deadline: Instant,
     ) -> Vec<McpCatalogueCandidate> {
@@ -108,7 +124,24 @@ impl McpCatalogueDiscovery {
                 let catalogue = match cached {
                     Some(catalogue) => Ok(catalogue),
                     None => {
-                        let result = self.fresh(&saved.target, deadline).await;
+                        let result = match self
+                            .github
+                            .target(
+                                saved.target,
+                                GitHubUse {
+                                    store,
+                                    connector: source,
+                                    execution,
+                                    integration_id: &saved.integration_id,
+                                    settings: &saved.settings_key,
+                                },
+                                deadline,
+                            )
+                            .await
+                        {
+                            Ok((target, _)) => self.fresh(&target, deadline).await,
+                            Err(error) => Err(error),
+                        };
                         if let Ok(catalogue) = &result {
                             self.cache.lock().remember(
                                 saved.settings_key.clone(),

@@ -17,7 +17,7 @@ use chapchoo_service::{
     AttachmentRetirementWorker, AttachmentRetryVerifier, AuthenticationService, ComputersService,
     ConnectorAttachmentData, ConversationAnswerService, ConversationInputService,
     ConversationService, ConversationStopService, ConversationToolBackend, DomainReason,
-    ExecutionAuthenticationService, ServerTools,
+    ExecutionAuthenticationService, ExternalMcpRuntime, ServerTools,
 };
 use std::{
     collections::HashMap,
@@ -164,7 +164,8 @@ impl Host {
                 .with_attachment_staging(|_, _| true)
                 .with_attachment_forwarding(|_, _| true);
         }
-        let server_tools = ServerToolServices::new(tool_owner, admission.clone());
+        let server_tools = ServerToolServices::new(tool_owner, admission.clone())
+            .with_external(ExternalMcpRuntime::new(store.clone()));
         let (server_tools, attachment_previews) = if attachments.is_some() {
             let (tools, preview) = server_tools.with_attachment_ingress();
             (tools, Some(preview.server()))

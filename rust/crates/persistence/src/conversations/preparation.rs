@@ -918,8 +918,8 @@ impl Store {
                             return Err(StoreError::InvalidInput);
                         }
                         let current = diesel::sql_query(dialect.query(
-                            "SELECT i.id,s.endpoint,s.token_nonce,s.token_ciphertext FROM agent_integrations i JOIN agent_mcp_settings s ON s.integration_id=i.id WHERE i.agent_id=? AND i.kind='MCP' ORDER BY i.id LIMIT 129"
-                        )).bind::<IdentitySql,_>(agent).load::<super::external_mcp::SavedRow>(connection).await?;
+                            "SELECT id,kind FROM agent_integrations WHERE agent_id=? AND kind IN ('MCP','GITHUB') ORDER BY id LIMIT 129"
+                        )).bind::<IdentitySql,_>(agent).load::<super::external_mcp::IntegrationRow>(connection).await?;
                         if current.len() != settings.len() {
                             return Ok(false);
                         }
@@ -928,11 +928,10 @@ impl Store {
                             let Some(digest) = expected.get(id.as_str()) else {
                                 return Ok(false);
                             };
-                            if !row
-                                .secret
-                                .settings_key(&self.cipher, draft.agent_id, &id)?
-                                .matches_digest(digest)
-                            {
+                            let Some(target)=super::external_mcp::external_target!(
+                                connection,dialect,agent,row.id,row.kind.as_str()
+                            ) else {return Ok(false);};
+                            if !target.key(self,draft.agent_id,&id)?.matches_digest(digest) {
                                 return Ok(false);
                             }
                         }

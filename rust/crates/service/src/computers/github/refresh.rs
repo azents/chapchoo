@@ -81,7 +81,7 @@ impl ComputersService {
                 .map_err(|_| GitHubConnectionError::Busy)?;
             let admission = self
                 .store
-                .admit_github_user_credential(actor, target, now, original_expiry)
+                .admit_github_user_credential(actor.into(), target, now, original_expiry)
                 .await
                 .map_err(ServiceError::from)?;
             match admission {
@@ -145,7 +145,7 @@ impl ComputersService {
                     };
                     let settled = self
                         .store
-                        .finish_github_user_rotation(actor, target, &step, update, clock.now()?)
+                        .finish_github_user_rotation(&step, update, clock.now()?)
                         .await
                         .map_err(ServiceError::from)?;
                     if let Some(failure) = failure {
@@ -181,7 +181,7 @@ impl ComputersService {
         if registration.registration.revision != step.registration_revision
             || !self
                 .store
-                .start_github_user_rotation(actor, target, step, clock.now()?)
+                .start_github_user_rotation(actor.into(), target, step, clock.now()?)
                 .await
                 .map_err(ServiceError::from)?
         {

@@ -41,7 +41,12 @@ pub use app_server::check_codex_attachment_prompt_budget;
 mod chat_items;
 mod continuation_route;
 pub use continuation_route::{ContinuationRoute, ContinuationRouteLease};
+mod github_computer;
 mod goal_restore;
+pub use github_computer::{
+    NativeGitHubAccess, NativeGitHubAccount, NativeGitHubProgram, NativeGitHubRequest,
+    run_native_git_hub_helper,
+};
 mod model_selection;
 pub use model_selection::{
     NativeModelAuthority, NativeModelChoice, NativeModelDispatch, NativeModelFuture,
@@ -1090,6 +1095,7 @@ struct Live {
     done: CancellationToken,
     ended: CancellationToken,
     restore: Option<goal_restore::Listener>,
+    _github: Option<github_computer::Listener>,
     session: Option<Session>,
     requests: Requests,
     _installation: RuntimeInstallation,
@@ -1484,8 +1490,19 @@ impl State {
         } else {
             None
         };
+        let search_path = applied.search_path()?;
+        let (github, search_path) = if let Some(access) = self
+            .pending_tools
+            .as_mut()
+            .and_then(crate::NativeToolProvision::take_github_access)
+        {
+            github_computer::Listener::start(access, &mut command, launch.path(), search_path)
+                .map_err(|_| Error::Storage)?
+        } else {
+            (None, search_path)
+        };
         command
-            .env("PATH", applied.search_path()?)
+            .env("PATH", search_path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1494,6 +1511,8 @@ impl State {
             Transport::CodexAppServer => Error::CodexSpawnFailed,
             Transport::Acp => Error::Process,
         })?;
+        let github =
+            github.filter(|listener| child.id().is_some_and(|pid| listener.bind(pid).is_ok()));
         #[cfg(target_os = "macos")]
         if let Some(PhysicalRuntime::Mac(scope)) = &mut self.scope {
             scope
@@ -1584,6 +1603,7 @@ impl State {
             done,
             ended,
             restore,
+            _github: github,
             session: None,
             requests,
             _installation: applied,
