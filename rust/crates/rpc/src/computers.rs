@@ -15,6 +15,7 @@ use std::{
 };
 use tonic::{Request, Response, Status};
 
+mod github;
 mod integrations;
 
 #[derive(Debug, Clone)]
@@ -254,6 +255,83 @@ fn next(items: usize, limit: i64, last: Option<&str>) -> Option<String> {
 }
 #[tonic::async_trait]
 impl wire::agents_server::Agents for AgentsAdapter {
+    async fn register_git_hub_pat(
+        &self,
+        request: Request<wire::RegisterGitHubPatRequest>,
+    ) -> Result<Response<wire::GitHubPatGrant>, Status> {
+        self.0.admit()?;
+        let actor = input::actor(&request)?;
+        let value = request.into_inner();
+        let pat = chapchoo_service::ExternalSecret::new(value.token)
+            .map_err(|_| Status::invalid_argument("A GitHub personal access token is required"))?;
+        let grant = self
+            .0
+            .service
+            .register_github_pat(&actor, &value.request_id, &pat, AcceptanceTime::System)
+            .await
+            .map_err(github::error)?;
+        Ok(Response::new(github::grant(grant)))
+    }
+
+    async fn list_git_hub_pat_grants(
+        &self,
+        request: Request<wire::GitHubPatPageRequest>,
+    ) -> Result<Response<wire::GitHubPatGrants>, Status> {
+        self.0.admit()?;
+        let actor = input::actor(&request)?;
+        let value = request.into_inner();
+        let page = self
+            .0
+            .service
+            .github_pat_grants(&actor, value.after.as_deref(), AcceptanceTime::System)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(wire::GitHubPatGrants {
+            items: page.items.into_iter().map(github::grant).collect(),
+            next_after: page.next_after,
+        }))
+    }
+
+    async fn get_git_hub_pat(
+        &self,
+        request: Request<wire::AgentRequest>,
+    ) -> Result<Response<wire::AgentGitHubPatSelection>, Status> {
+        self.0.admit()?;
+        let actor = input::actor(&request)?;
+        let value = request.into_inner();
+        let selection = self
+            .0
+            .service
+            .agent_github_pat(&actor, &value.agent_id, AcceptanceTime::System)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(github::selection(selection)))
+    }
+
+    async fn change_git_hub_pat(
+        &self,
+        request: Request<wire::ChangeGitHubPatRequest>,
+    ) -> Result<Response<wire::AgentIntegrationReceipt>, Status> {
+        self.0.admit()?;
+        let actor = input::actor(&request)?;
+        let value = request.into_inner();
+        let change = github::change(value.change.as_ref())?;
+        let receipt = self
+            .0
+            .service
+            .change_agent_github_pat(
+                &actor,
+                &value.agent_id,
+                &value.request_id,
+                value.prior_revision.as_deref(),
+                change,
+                AcceptanceTime::System,
+            )
+            .await
+            .map_err(github::error)?;
+        Ok(Response::new(integrations::receipt(receipt)?))
+    }
+
     async fn list_integrations(
         &self,
         request: Request<wire::AgentIntegrationListRequest>,

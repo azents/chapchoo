@@ -279,6 +279,36 @@ login/reload/restart. Authenticated runtime acceptance,
 immediate file adoption and successful model calls remain outside this component
 transfer's verification boundary.
 
+## GitHub PAT registration and selection RPCs
+
+The authenticated Agents service validates a PAT with GitHub's authenticated
+user endpoint before it saves a new grant. The same owner and request ID can
+recover the saved grant. The encrypted token fingerprint rejects a different
+request body for that ID. The response and list expose the grant ID and GitHub
+actor. GitHub credentials have their own encryption purpose bound to the
+Chapchoo owner and grant.
+
+Migration 56 adds `github_user_grants`, keyed by grant ID with unique
+`(owner_id, request_id)` receipts and cascading owner deletion, and
+`agent_github_bindings`, keyed by Agent. The binding references a GitHub
+integration row and a grant owned by the same user. Agent, integration and
+grant deletion cascade to the binding. An owner removes a binding by
+deleting its GitHub integration row. Other bindings and the saved grant
+remain. The Agent-owned revision in \`agent_github_revisions\` survives a
+disconnect. An older view of an empty selection cannot reconnect the
+Agent after a later connect and disconnect. Agent deletion removes its
+revision. The database refuses rollback while GitHub records remain.
+
+Agent selection checks current private ownership, Team membership, the
+grant owner and the expected binding revision. Control verifies the saved
+PAT and its recorded actor with GitHub before changing the binding. It
+rechecks local authority when publishing the selection. Receipt recovery and
+disconnect work without provider access. Management receipts preserve
+idempotency through response loss. The generic MCP list and mutation RPCs
+retain their MCP-only scope. The saved Computer authentication setting
+records a selection. Credential release and managed GitHub invocation are
+outside these RPCs.
+
 ## Connections
 
 - [Account RPC](account-rpc.md) — per-call credentials, generated contracts and group isolation.

@@ -226,6 +226,8 @@ async fn exercise(store: Store) -> Result<(), TestError> {
     assert_eq!(first.computer.id, recovered.computer.id);
     super::integrations::tests::management_contract(&store, &actor, &other_actor, &first.id, now)
         .await?;
+    super::integrations::github::tests::pat_contract(&store, &actor, &other_actor, &first.id, now)
+        .await?;
     let saved = first
         .authentication
         .as_ref()

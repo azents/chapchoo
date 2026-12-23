@@ -14,7 +14,9 @@ use chapchoo_persistence::{
 use std::fmt;
 use url::Url;
 
+mod github;
 mod integrations;
+pub use github::GitHubConnectionError;
 
 /// Captured before local stream preparation. Only the service constructs this
 /// admission context; a client cannot assert the expected owner or Connection ID.
@@ -86,6 +88,7 @@ impl ComputerPolicy {
 #[derive(Clone)]
 pub struct ComputersService {
     store: Store,
+    github: github::GitHubConnections,
     policy: ComputerPolicy,
     display: ComputerDisplayOverrides,
     mcp_test: crate::external_mcp::AgentMcpTest,
@@ -195,6 +198,7 @@ impl ComputersService {
     pub fn new(store: Store) -> Self {
         Self {
             mcp_test: crate::external_mcp::AgentMcpTest::new(store.clone()),
+            github: github::GitHubConnections::new(),
             store,
             policy: ComputerPolicy::default(),
             display: ComputerDisplayOverrides::default(),

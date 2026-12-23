@@ -10,6 +10,7 @@ mod computers;
 mod conversation;
 mod error;
 mod external_mcp;
+pub mod github;
 mod mail;
 mod password;
 mod server_tools;
@@ -38,7 +39,6 @@ pub use chapchoo_domain::{
     DisplaySettings, DockerDaemonId, EmailAddress, MembershipRole, Password, ProviderKind,
     ProviderSubstrate, TeamKind, TeamRole,
 };
-pub use chapchoo_persistence::PrepareDispatchAdmission;
 pub use chapchoo_persistence::{
     AcceptConversationInput, AgentAttachmentFile, AgentAuthenticationSelection,
     AgentCreationResult, AgentProfileImage, AgentRemoval, AgentSummary,
@@ -90,6 +90,10 @@ pub use chapchoo_persistence::{
     MacMoveAction, MacMoveState,
 };
 pub use chapchoo_persistence::{
+    AgentGitHubPatSelection, GitHubPatChange, GitHubPatGrant, GitHubPatPage,
+    PrepareDispatchAdmission,
+};
+pub use chapchoo_persistence::{
     AgentIntegrationAction, AgentIntegrationChange, AgentIntegrationReceipt, AgentMcpPage,
     McpAuthEdit, McpBearer, McpEndpoint, McpSettingsDraft,
 };
@@ -108,7 +112,9 @@ pub use chapchoo_persistence::{
 pub use chapchoo_persistence::{
     SessionDaysEdit, SessionDaysView, SessionPolicyEdits, SessionPolicyView,
 };
-pub use computers::{ComputerPolicy, ComputersService, PreparedComponentConnection};
+pub use computers::{
+    ComputerPolicy, ComputersService, GitHubConnectionError, PreparedComponentConnection,
+};
 pub use conversation::{
     AcceptedConversationAnswer, AcceptedConversationInput, AcceptedConversationStop,
     CallLeaseAction, ConversationAnswerAcceptance, ConversationAnswerDraft,
