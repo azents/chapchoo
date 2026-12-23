@@ -73,6 +73,7 @@ pub use email::{EmailAddress, InvalidEmail};
 pub use form_text::{FormTextRule, InvalidFormTextRule};
 pub use github::{
     GitHubAccess, GitHubPermission, GitHubRepositoryId, GitHubScope, InvalidGitHubScope,
+    is_github_app_client_id,
 };
 pub use handle::{Handle, InvalidHandle};
 pub use installation_setting::{EffectiveSetting, SettingSource};

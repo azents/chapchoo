@@ -8,7 +8,7 @@ use std::{
 };
 
 use chapchoo_crypto::ExternalSecret;
-use chapchoo_domain::{GitHubRepositoryId, GitHubScope};
+use chapchoo_domain::{GitHubRepositoryId, GitHubScope, is_github_app_client_id};
 use http_body_util::{BodyExt as _, Full, Limited};
 use octocrab::{
     AuthState, OctoBody, Octocrab, OctocrabBuilder,
@@ -683,7 +683,7 @@ fn permissions(scope: &GitHubScope) -> HashMap<String, String> {
 }
 
 fn validate_client_id(id: &str) -> Result<(), GitHubProviderError> {
-    if id.is_empty() || id.len() > 128 || !id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+    if !is_github_app_client_id(id) {
         return Err(GitHubProviderError::Rejected);
     }
     Ok(())
@@ -809,7 +809,7 @@ mod tests {
 
     #[test]
     fn invalid_inputs_cannot_become_provider_path_or_credential_components() {
-        assert_eq!(validate_client_id("Iv23Example9"), Ok(()));
+        assert_eq!(validate_client_id("Iv1.8a61f9b3a7aba766"), Ok(()));
         assert_eq!(
             validate_client_id("x/../../user"),
             Err(GitHubProviderError::Rejected)

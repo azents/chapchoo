@@ -5,6 +5,18 @@ use std::{collections::BTreeMap, num::NonZeroU64};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// GitHub client IDs are opaque path components, including documented dotted IDs.
+pub fn is_github_app_client_id(value: &str) -> bool {
+    value.len() <= 128
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct GitHubRepositoryId(NonZeroU64);
@@ -130,6 +142,25 @@ impl GitHubScope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_client_ids_accept_dotted_ids_and_reject_extra_path_segments() {
+        for valid in ["Iv1.8a61f9b3a7aba766", "Ov23Example", "App_56-variant"] {
+            assert!(is_github_app_client_id(valid));
+        }
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "Iv1../user",
+            "Iv1.%2f",
+            "Iv1.:secret",
+            "Iv1. x",
+        ] {
+            assert!(!is_github_app_client_id(invalid));
+        }
+        assert!(!is_github_app_client_id(&"x".repeat(129)));
+    }
 
     #[test]
     fn only_the_selected_grant_and_mandatory_metadata_are_accepted()
