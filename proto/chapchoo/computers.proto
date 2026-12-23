@@ -25,6 +25,10 @@ service Agents {
   rpc ChangeIntegration(AgentIntegrationChangeRequest) returns (AgentIntegrationReceipt);
   rpc IntegrationResult(AgentIntegrationResultRequest) returns (AgentIntegrationResult);
   rpc TestMcpConnection(TestMcpConnectionRequest) returns (TestMcpConnectionResult);
+  rpc RegisterGitHubPat(RegisterGitHubPatRequest) returns (GitHubPatGrant);
+  rpc ListGitHubPatGrants(GitHubPatPageRequest) returns (GitHubPatGrants);
+  rpc GetGitHubPat(AgentRequest) returns (AgentGitHubPatSelection);
+  rpc ChangeGitHubPat(ChangeGitHubPatRequest) returns (AgentIntegrationReceipt);
 }
 service Computers {
   rpc Get(AgentRequest) returns (Computer);
@@ -45,6 +49,42 @@ message AgentHandleRequest { string team_id = 1; string candidate = 2; }
 message HandleAvailability { bool available = 1; }
 message AgentListRequest { string team_id = 1; Page page = 2; }
 message AgentRequest { string agent_id = 1; }
+message RegisterGitHubPatRequest {
+  string request_id = 1;
+  bytes token = 2;
+}
+message GitHubPatGrant {
+  string id = 1;
+  uint64 account_id = 2;
+  string login = 3;
+}
+message GitHubPatPageRequest { optional string after = 1; }
+message GitHubPatGrants {
+  repeated GitHubPatGrant items = 1;
+  optional string next_after = 2;
+}
+message AgentGitHubPatSelection {
+  AgentGitHubPat binding = 1;
+  optional string revision = 2;
+}
+message AgentGitHubPat {
+  string integration_id = 1;
+  GitHubPatGrant grant = 2;
+  bool computer_authentication = 3;
+}
+message SelectGitHubPat {
+  string grant_id = 1;
+  bool computer_authentication = 2;
+}
+message ChangeGitHubPatRequest {
+  string agent_id = 1;
+  string request_id = 2;
+  optional string prior_revision = 3;
+  oneof change {
+    SelectGitHubPat select = 4;
+    google.protobuf.Empty disconnect = 5;
+  }
+}
 message AgentIntegrationListRequest { string agent_id = 1; optional string after = 2; }
 message AgentIntegrationList { repeated AgentIntegration items = 1; optional string next_after = 2; }
 message AgentIntegration {

@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+
 import process from "node:process";
 
 import { credentials, Metadata, status } from "@grpc/grpc-js";
@@ -206,6 +208,38 @@ async function main() {
       ),
     status.INVALID_ARGUMENT,
     "DOMAIN_REASON_INVALID_INPUT",
+  );
+  await rejected(
+    () => call(agents, "listGitHubPatGrants", {}),
+    status.UNAUTHENTICATED,
+    "DOMAIN_REASON_INVALID_SESSION",
+  );
+  const githubGrants = await call(
+    agents,
+    "listGitHubPatGrants",
+    {},
+    administrator.token,
+  );
+  check(
+    githubGrants.items.length === 0 && githubGrants.nextAfter === undefined,
+  );
+  await rejected(
+    () =>
+      call(
+        agents,
+        "registerGitHubPat",
+        {
+          requestId: "invalid-github-pat-fixture",
+          token: Buffer.from("fixture-without-a-github-pat-prefix"),
+        },
+        administrator.token,
+      ),
+    status.FAILED_PRECONDITION,
+    null,
+  );
+  check(
+    (await call(agents, "listGitHubPatGrants", {}, administrator.token)).items
+      .length === 0,
   );
   const catalogue = await call(
     agents,

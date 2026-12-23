@@ -22,6 +22,7 @@ mod conversation_work;
 mod display;
 mod email;
 mod form_text;
+mod github;
 mod handle;
 mod installation_setting;
 pub mod local_mcp;
@@ -70,6 +71,9 @@ pub enum NativeChatActivity {
 pub use display::{DisplayPatch, DisplaySettings, InvalidDisplaySettings};
 pub use email::{EmailAddress, InvalidEmail};
 pub use form_text::{FormTextRule, InvalidFormTextRule};
+pub use github::{
+    GitHubAccess, GitHubPermission, GitHubRepositoryId, GitHubScope, InvalidGitHubScope,
+};
 pub use handle::{Handle, InvalidHandle};
 pub use installation_setting::{EffectiveSetting, SettingSource};
 /// Latest millisecond representable by the account timestamp contract.

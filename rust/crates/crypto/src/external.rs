@@ -51,6 +51,7 @@ pub enum ExternalSecretKind {
     OpenAiApiKey,
     PendingDevice,
     McpBearer,
+    GitHubPat,
     InstallationSettings,
 }
 
@@ -76,6 +77,8 @@ impl<'a> ExternalSecretContext<'a> {
                 return Err(CryptoError::InvalidContext);
             }
             (ExternalSecretOwner::Agent(id), ExternalSecretKind::McpBearer) => id,
+            (ExternalSecretOwner::User(id), ExternalSecretKind::GitHubPat) => id,
+            (_, ExternalSecretKind::GitHubPat) => return Err(CryptoError::InvalidContext),
             (ExternalSecretOwner::Agent(_), _) | (_, ExternalSecretKind::McpBearer) => {
                 return Err(CryptoError::InvalidContext);
             }
@@ -110,6 +113,7 @@ impl<'a> ExternalSecretContext<'a> {
             ExternalSecretKind::OpenAiApiKey => b"openai-api-key".as_slice(),
             ExternalSecretKind::PendingDevice => b"pending-device".as_slice(),
             ExternalSecretKind::McpBearer => b"mcp-bearer".as_slice(),
+            ExternalSecretKind::GitHubPat => b"github-pat".as_slice(),
             ExternalSecretKind::InstallationSettings => b"installation-settings".as_slice(),
         };
         let mut bytes = b"chapchoo/external-secret\0".to_vec();
@@ -125,9 +129,9 @@ impl<'a> ExternalSecretContext<'a> {
             ExternalSecretKind::PendingDevice => cipher.device_attempt.as_slice(),
             ExternalSecretKind::McpBearer => cipher.mcp_auth.as_slice(),
             ExternalSecretKind::InstallationSettings => cipher.installation_settings.as_slice(),
-            ExternalSecretKind::ChatGpt | ExternalSecretKind::OpenAiApiKey => {
-                cipher.external_auth.as_slice()
-            }
+            ExternalSecretKind::ChatGpt
+            | ExternalSecretKind::OpenAiApiKey
+            | ExternalSecretKind::GitHubPat => cipher.external_auth.as_slice(),
         }
     }
 }

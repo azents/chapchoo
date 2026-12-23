@@ -194,6 +194,8 @@ macro_rules! own_integration_agent {
     }};
 }
 
+pub(crate) mod github;
+
 #[derive(diesel::QueryableByName)]
 struct SummaryRow {
     #[diesel(sql_type = IdentitySql)]
@@ -513,7 +515,7 @@ impl Store {
                     .bind::<Nullable<Binary>, _>(envelope.as_ref().map(ExternalSecretEnvelope::ciphertext))
                     .execute(connection).await?;
             } else if diesel::sql_query(
-                dialect.query("DELETE FROM agent_integrations WHERE id=? AND agent_id=?"),
+                dialect.query("DELETE FROM agent_integrations WHERE id=? AND agent_id=? AND kind='MCP'"),
             )
             .bind::<IdentitySql, _>(integration)
             .bind::<IdentitySql, _>(agent)

@@ -53,6 +53,10 @@ pub use computer_executions::{
     FreshPrepareDispatch, ManagedComputer, ManagedResourceKind, NativeRetirementAdmission,
     PrepareDispatchAdmission, ProviderMountReport, ProviderSource,
 };
+pub use computers::integrations::github::{
+    AgentGitHubPat, AgentGitHubPatSelection, GitHubPatChange, GitHubPatGrant, GitHubPatPage,
+    GitHubPatRegistration, GitHubPatSelection, GitHubPatSelectionPreparation, VerifiedGitHubPat,
+};
 pub use computers::integrations::{
     AgentIntegrationAction, AgentIntegrationChange, AgentIntegrationReceipt, AgentMcpPage,
     AgentMcpSummary, McpAuthEdit, McpBearer, McpEndpoint, McpSettingsDraft, McpTestTarget,

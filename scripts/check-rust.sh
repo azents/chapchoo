@@ -60,7 +60,7 @@ allowed = {
         "zeroize", "url", "base64", "tempfile", "parking_lot", "sha2", "aws-sdk-s3",
         "agent-client-protocol", "serde", "serde_json", "reqwest", "rustls",
         "rustls-platform-verifier", "thiserror", "rmcp", "futures-util", "mime", "sse-stream",
-        "rcgen", "tokio-rustls",
+        "octocrab", "oauth2", "tower", "http-body-util", "jiff", "rcgen", "tokio-rustls",
     },
     "chapchoo-rpc": {
         "chapchoo-changes", "futures-util",
