@@ -111,6 +111,15 @@ async fn exercise(store: Store) -> Result<(), TestError> {
             now,
         )
         .await?;
+    crate::external_auth::github::tests::device_contract(
+        &store,
+        &actor,
+        &other_actor,
+        &member_draft.email,
+        &collaborative.id,
+        now,
+    )
+    .await?;
     let images = store.agent_profile_images(&actor, None, 100, now).await?;
     let first_page = store.agent_profile_images(&actor, None, 2, now).await?;
     let second_page = store
@@ -228,6 +237,14 @@ async fn exercise(store: Store) -> Result<(), TestError> {
         .await?;
     super::integrations::github::tests::pat_contract(&store, &actor, &other_actor, &first.id, now)
         .await?;
+    super::integrations::github::tests::app_selection_contract(
+        &store,
+        &actor,
+        &other_actor,
+        &first.id,
+        now,
+    )
+    .await?;
     let saved = first
         .authentication
         .as_ref()

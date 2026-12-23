@@ -54,8 +54,10 @@ pub use computer_executions::{
     PrepareDispatchAdmission, ProviderMountReport, ProviderSource,
 };
 pub use computers::integrations::github::{
-    AgentGitHubPat, AgentGitHubPatSelection, GitHubPatChange, GitHubPatGrant, GitHubPatPage,
-    GitHubPatRegistration, GitHubPatSelection, GitHubPatSelectionPreparation, VerifiedGitHubPat,
+    AgentGitHubApp, AgentGitHubAppSelection, AgentGitHubPat, AgentGitHubPatSelection,
+    GitHubAppSelection, GitHubAppSource, GitHubAppSourceView, GitHubAppUserRevisions,
+    GitHubPatChange, GitHubPatGrant, GitHubPatPage, GitHubPatRegistration, GitHubPatSelection,
+    GitHubPatSelectionPreparation, VerifiedGitHubAppSelection, VerifiedGitHubPat,
 };
 pub use computers::integrations::{
     AgentIntegrationAction, AgentIntegrationChange, AgentIntegrationReceipt, AgentMcpPage,
@@ -132,6 +134,14 @@ pub use delivery::{DeliveryComputer, DeliveryExecution, DeliverySnapshot};
 pub use directory::{
     ComponentRoute, ConnectionOwner, ConnectionPreparation, ControlRegistration, DirectoryPolicy,
     ResolvedRoute,
+};
+pub use external_auth::github::{
+    GitHubAppChange, GitHubAppCredential, GitHubAppGrant, GitHubAppGrantPage, GitHubAppPage,
+    GitHubAppRegistration, GitHubAppReplacement, GitHubAppUserCredential, GitHubAppWithdrawal,
+    GitHubDeviceAdmission, GitHubDeviceFailure, GitHubDeviceSession, GitHubDeviceStartAdmission,
+    GitHubDeviceState, GitHubDeviceTarget, GitHubDeviceUpdate, GitHubGrantTarget,
+    GitHubIssuedDevice, GitHubRotation, GitHubRotationUpdate, GitHubUserCredentialAdmission,
+    NewGitHubDeviceSession, VerifiedGitHubUser,
 };
 pub use external_auth::{
     AgentAuthenticationSelection, AppliedExecutionAuthentication, AuthenticationAcceptedResult,

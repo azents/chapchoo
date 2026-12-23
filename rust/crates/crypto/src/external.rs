@@ -52,6 +52,10 @@ pub enum ExternalSecretKind {
     PendingDevice,
     McpBearer,
     GitHubPat,
+    GitHubAppRegistration,
+    GitHubDevice,
+    GitHubAppUserGrant,
+    GitHubBotKey,
     InstallationSettings,
 }
 
@@ -76,10 +80,24 @@ impl<'a> ExternalSecretContext<'a> {
             | (_, ExternalSecretKind::InstallationSettings) => {
                 return Err(CryptoError::InvalidContext);
             }
-            (ExternalSecretOwner::Agent(id), ExternalSecretKind::McpBearer) => id,
-            (ExternalSecretOwner::User(id), ExternalSecretKind::GitHubPat) => id,
-            (_, ExternalSecretKind::GitHubPat) => return Err(CryptoError::InvalidContext),
-            (ExternalSecretOwner::Agent(_), _) | (_, ExternalSecretKind::McpBearer) => {
+            (
+                ExternalSecretOwner::Agent(id),
+                ExternalSecretKind::McpBearer | ExternalSecretKind::GitHubBotKey,
+            ) => id,
+            (
+                ExternalSecretOwner::User(id),
+                ExternalSecretKind::GitHubPat
+                | ExternalSecretKind::GitHubDevice
+                | ExternalSecretKind::GitHubAppUserGrant,
+            ) => id,
+            (
+                _,
+                ExternalSecretKind::GitHubPat
+                | ExternalSecretKind::GitHubDevice
+                | ExternalSecretKind::GitHubAppUserGrant,
+            ) => return Err(CryptoError::InvalidContext),
+            (ExternalSecretOwner::Agent(_), _)
+            | (_, ExternalSecretKind::McpBearer | ExternalSecretKind::GitHubBotKey) => {
                 return Err(CryptoError::InvalidContext);
             }
             (ExternalSecretOwner::User(id) | ExternalSecretOwner::Team(id), _) => id,
@@ -114,6 +132,10 @@ impl<'a> ExternalSecretContext<'a> {
             ExternalSecretKind::PendingDevice => b"pending-device".as_slice(),
             ExternalSecretKind::McpBearer => b"mcp-bearer".as_slice(),
             ExternalSecretKind::GitHubPat => b"github-pat".as_slice(),
+            ExternalSecretKind::GitHubAppRegistration => b"github-app-registration".as_slice(),
+            ExternalSecretKind::GitHubDevice => b"github-device".as_slice(),
+            ExternalSecretKind::GitHubAppUserGrant => b"github-app-user-grant".as_slice(),
+            ExternalSecretKind::GitHubBotKey => b"github-bot-key".as_slice(),
             ExternalSecretKind::InstallationSettings => b"installation-settings".as_slice(),
         };
         let mut bytes = b"chapchoo/external-secret\0".to_vec();
@@ -126,12 +148,17 @@ impl<'a> ExternalSecretContext<'a> {
 
     fn key<'b>(&self, cipher: &'b CredentialCipher) -> &'b [u8] {
         match self.kind {
-            ExternalSecretKind::PendingDevice => cipher.device_attempt.as_slice(),
+            ExternalSecretKind::PendingDevice | ExternalSecretKind::GitHubDevice => {
+                cipher.device_attempt.as_slice()
+            }
             ExternalSecretKind::McpBearer => cipher.mcp_auth.as_slice(),
             ExternalSecretKind::InstallationSettings => cipher.installation_settings.as_slice(),
             ExternalSecretKind::ChatGpt
             | ExternalSecretKind::OpenAiApiKey
-            | ExternalSecretKind::GitHubPat => cipher.external_auth.as_slice(),
+            | ExternalSecretKind::GitHubAppRegistration
+            | ExternalSecretKind::GitHubAppUserGrant
+            | ExternalSecretKind::GitHubPat
+            | ExternalSecretKind::GitHubBotKey => cipher.external_auth.as_slice(),
         }
     }
 }

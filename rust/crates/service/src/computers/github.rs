@@ -9,11 +9,17 @@ use chapchoo_persistence::{
 use tokio::sync::Semaphore;
 
 use super::ComputersService;
+
+mod app;
+mod refresh;
+mod selection;
 use crate::{
     AcceptanceTime, AgentGitHubPatSelection, AgentIntegrationReceipt, GitHubPatChange,
     GitHubPatGrant, GitHubPatPage, ServiceError,
     github::{GitHubProvider, GitHubProviderError},
 };
+pub use app::{GitHubAppDeviceState, GitHubAppDeviceView, GitHubDeviceStart};
+pub use refresh::GitHubResolvedUser;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GitHubConnectionError {

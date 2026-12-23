@@ -18,13 +18,41 @@ import {
   type ServiceError,
   type UntypedServiceImplementation,
 } from "@grpc/grpc-js";
-import { AgentSelection, AuthenticationList } from "./authentication.js";
+import { AgentSelection, AuthenticationList, Scope } from "./authentication.js";
 import { Empty } from "./google/protobuf/empty.js";
 import { Timestamp } from "./google/protobuf/timestamp.js";
 
 export const protobufPackage = "chapchoo.computers";
 
 export const protobufFileName = "computers.proto";
+
+export enum GitHubDeviceFailure {
+  GIT_HUB_DEVICE_FAILURE_UNSPECIFIED = 0,
+  GIT_HUB_DEVICE_FAILURE_EXPIRED = 1,
+  GIT_HUB_DEVICE_FAILURE_ACCESS = 2,
+  GIT_HUB_DEVICE_FAILURE_PROVIDER = 3,
+  GIT_HUB_DEVICE_FAILURE_SUPERSEDED = 4,
+  GIT_HUB_DEVICE_FAILURE_MISSING_RESULT = 5,
+  GIT_HUB_DEVICE_FAILURE_CONFIGURATION = 6,
+  UNRECOGNIZED = -1,
+}
+
+export enum GitHubPermission {
+  GIT_HUB_PERMISSION_UNSPECIFIED = 0,
+  GIT_HUB_PERMISSION_ACTIONS = 1,
+  GIT_HUB_PERMISSION_CONTENTS = 2,
+  GIT_HUB_PERMISSION_DISCUSSIONS = 3,
+  GIT_HUB_PERMISSION_ISSUES = 4,
+  GIT_HUB_PERMISSION_PULL_REQUESTS = 5,
+  UNRECOGNIZED = -1,
+}
+
+export enum GitHubAccess {
+  GIT_HUB_ACCESS_UNSPECIFIED = 0,
+  GIT_HUB_ACCESS_READ = 1,
+  GIT_HUB_ACCESS_WRITE = 2,
+  UNRECOGNIZED = -1,
+}
 
 export enum AgentIntegrationAction {
   AGENT_INTEGRATION_ACTION_UNSPECIFIED = 0,
@@ -162,6 +190,154 @@ export interface AgentListRequest {
 
 export interface AgentRequest {
   agentId: string;
+}
+
+export interface SaveGitHubAppRequest {
+  scope: Scope | undefined;
+  requestId: string;
+  name: string;
+  clientId: string;
+  clientSecret: Buffer;
+  replace: ExistingGitHubApp | undefined;
+}
+
+export interface WithdrawGitHubAppRequest {
+  scope: Scope | undefined;
+  registration: ExistingGitHubApp | undefined;
+  requestId: string;
+}
+
+export interface ExistingGitHubApp {
+  id: string;
+  revision: string;
+}
+
+export interface GitHubAppRegistration {
+  id: string;
+  scope: Scope | undefined;
+  name: string;
+  clientId: string;
+  revision: string;
+}
+
+export interface GitHubAppsRequest {
+  scope: Scope | undefined;
+  after?: string | undefined;
+}
+
+export interface GitHubApps {
+  items: GitHubAppRegistration[];
+  nextAfter?: string | undefined;
+}
+
+export interface GitHubAppGrantsRequest {
+  scope: Scope | undefined;
+  registrationId: string;
+  after?: string | undefined;
+}
+
+export interface GitHubAppGrant {
+  id: string;
+  accountId: bigint;
+  login: string;
+  signInRequired: boolean;
+}
+
+export interface GitHubAppGrants {
+  items: GitHubAppGrant[];
+  nextAfter?: string | undefined;
+}
+
+export interface StartGitHubDeviceRequest {
+  scope: Scope | undefined;
+  registrationId: string;
+  requestId: string;
+  reauthorizeGrantId?: string | undefined;
+}
+
+export interface GitHubDeviceRequest {
+  scope: Scope | undefined;
+  registrationId: string;
+  sessionId: string;
+}
+
+export interface GitHubDeviceChallenge {
+  verificationUri: string;
+  userCode: string;
+  nextPollAt: Timestamp | undefined;
+}
+
+export interface GitHubDeviceAuthorized {
+  grantId: string;
+}
+
+export interface GitHubDeviceSession {
+  id: string;
+  expiresAt: Timestamp | undefined;
+  pending?: GitHubDeviceChallenge | undefined;
+  polling?: Empty | undefined;
+  authorized?: GitHubDeviceAuthorized | undefined;
+  failed?: GitHubDeviceFailure | undefined;
+  cancelled?: Empty | undefined;
+  starting?: Empty | undefined;
+}
+
+export interface GitHubPermissionGrant {
+  permission: GitHubPermission;
+  access: GitHubAccess;
+}
+
+export interface GitHubRepositoryAccess {
+  accountId: bigint;
+  repositoryIds: bigint[];
+  permissions: GitHubPermissionGrant[];
+}
+
+export interface GitHubAppUserSelection {
+  registrationScope: Scope | undefined;
+  registrationId: string;
+  grantId: string;
+}
+
+export interface GitHubAppBotSelection {
+  appId: bigint;
+  privateKey: Buffer;
+}
+
+export interface SelectGitHubAppRequest {
+  agentId: string;
+  requestId: string;
+  priorRevision?: string | undefined;
+  installationId: bigint;
+  repositoryAccess: GitHubRepositoryAccess | undefined;
+  computerAuthentication: boolean;
+  user?: GitHubAppUserSelection | undefined;
+  bot?: GitHubAppBotSelection | undefined;
+}
+
+export interface GitHubAppUserIdentity {
+  registrationId: string;
+  grantId: string;
+}
+
+export interface GitHubAppBotIdentity {
+  appId: bigint;
+}
+
+export interface AgentGitHubApp {
+  integrationId: string;
+  installationId: bigint;
+  repositoryAccess: GitHubRepositoryAccess | undefined;
+  actorId: bigint;
+  login: string;
+  computerAuthentication: boolean;
+  user?: GitHubAppUserIdentity | undefined;
+  bot?: GitHubAppBotIdentity | undefined;
+}
+
+export interface AgentGitHubAppSelection {
+  revision?: string | undefined;
+  binding: AgentGitHubApp | undefined;
 }
 
 export interface RegisterGitHubPatRequest {
@@ -1053,6 +1229,2046 @@ export const AgentRequest: MessageFns<AgentRequest> = {
   fromPartial<I extends Exact<DeepPartial<AgentRequest>, I>>(object: I): AgentRequest {
     const message = createBaseAgentRequest();
     message.agentId = object.agentId ?? "";
+    return message;
+  },
+};
+
+function createBaseSaveGitHubAppRequest(): SaveGitHubAppRequest {
+  return { scope: undefined, requestId: "", name: "", clientId: "", clientSecret: Buffer.alloc(0), replace: undefined };
+}
+
+export const SaveGitHubAppRequest: MessageFns<SaveGitHubAppRequest> = {
+  encode(message: SaveGitHubAppRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      Scope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.requestId !== "") {
+      writer.uint32(18).string(message.requestId);
+    }
+    if (message.name !== "") {
+      writer.uint32(26).string(message.name);
+    }
+    if (message.clientId !== "") {
+      writer.uint32(34).string(message.clientId);
+    }
+    if (message.clientSecret.length !== 0) {
+      writer.uint32(42).bytes(message.clientSecret);
+    }
+    if (message.replace !== undefined) {
+      ExistingGitHubApp.encode(message.replace, writer.uint32(50).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SaveGitHubAppRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSaveGitHubAppRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = Scope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.clientId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.clientSecret = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.replace = ExistingGitHubApp.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SaveGitHubAppRequest>, I>>(base?: I): SaveGitHubAppRequest {
+    return SaveGitHubAppRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SaveGitHubAppRequest>, I>>(object: I): SaveGitHubAppRequest {
+    const message = createBaseSaveGitHubAppRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null) ? Scope.fromPartial(object.scope) : undefined;
+    message.requestId = object.requestId ?? "";
+    message.name = object.name ?? "";
+    message.clientId = object.clientId ?? "";
+    message.clientSecret = object.clientSecret ?? Buffer.alloc(0);
+    message.replace = (object.replace !== undefined && object.replace !== null)
+      ? ExistingGitHubApp.fromPartial(object.replace)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseWithdrawGitHubAppRequest(): WithdrawGitHubAppRequest {
+  return { scope: undefined, registration: undefined, requestId: "" };
+}
+
+export const WithdrawGitHubAppRequest: MessageFns<WithdrawGitHubAppRequest> = {
+  encode(message: WithdrawGitHubAppRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      Scope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.registration !== undefined) {
+      ExistingGitHubApp.encode(message.registration, writer.uint32(18).fork()).join();
+    }
+    if (message.requestId !== "") {
+      writer.uint32(26).string(message.requestId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WithdrawGitHubAppRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWithdrawGitHubAppRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = Scope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.registration = ExistingGitHubApp.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WithdrawGitHubAppRequest>, I>>(base?: I): WithdrawGitHubAppRequest {
+    return WithdrawGitHubAppRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WithdrawGitHubAppRequest>, I>>(object: I): WithdrawGitHubAppRequest {
+    const message = createBaseWithdrawGitHubAppRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null) ? Scope.fromPartial(object.scope) : undefined;
+    message.registration = (object.registration !== undefined && object.registration !== null)
+      ? ExistingGitHubApp.fromPartial(object.registration)
+      : undefined;
+    message.requestId = object.requestId ?? "";
+    return message;
+  },
+};
+
+function createBaseExistingGitHubApp(): ExistingGitHubApp {
+  return { id: "", revision: "" };
+}
+
+export const ExistingGitHubApp: MessageFns<ExistingGitHubApp> = {
+  encode(message: ExistingGitHubApp, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.revision !== "") {
+      writer.uint32(18).string(message.revision);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ExistingGitHubApp {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseExistingGitHubApp();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.revision = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ExistingGitHubApp>, I>>(base?: I): ExistingGitHubApp {
+    return ExistingGitHubApp.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ExistingGitHubApp>, I>>(object: I): ExistingGitHubApp {
+    const message = createBaseExistingGitHubApp();
+    message.id = object.id ?? "";
+    message.revision = object.revision ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubAppRegistration(): GitHubAppRegistration {
+  return { id: "", scope: undefined, name: "", clientId: "", revision: "" };
+}
+
+export const GitHubAppRegistration: MessageFns<GitHubAppRegistration> = {
+  encode(message: GitHubAppRegistration, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.scope !== undefined) {
+      Scope.encode(message.scope, writer.uint32(18).fork()).join();
+    }
+    if (message.name !== "") {
+      writer.uint32(26).string(message.name);
+    }
+    if (message.clientId !== "") {
+      writer.uint32(34).string(message.clientId);
+    }
+    if (message.revision !== "") {
+      writer.uint32(42).string(message.revision);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubAppRegistration {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubAppRegistration();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.scope = Scope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.clientId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.revision = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubAppRegistration>, I>>(base?: I): GitHubAppRegistration {
+    return GitHubAppRegistration.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubAppRegistration>, I>>(object: I): GitHubAppRegistration {
+    const message = createBaseGitHubAppRegistration();
+    message.id = object.id ?? "";
+    message.scope = (object.scope !== undefined && object.scope !== null) ? Scope.fromPartial(object.scope) : undefined;
+    message.name = object.name ?? "";
+    message.clientId = object.clientId ?? "";
+    message.revision = object.revision ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubAppsRequest(): GitHubAppsRequest {
+  return { scope: undefined, after: undefined };
+}
+
+export const GitHubAppsRequest: MessageFns<GitHubAppsRequest> = {
+  encode(message: GitHubAppsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      Scope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.after !== undefined) {
+      writer.uint32(18).string(message.after);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubAppsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubAppsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = Scope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.after = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubAppsRequest>, I>>(base?: I): GitHubAppsRequest {
+    return GitHubAppsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubAppsRequest>, I>>(object: I): GitHubAppsRequest {
+    const message = createBaseGitHubAppsRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null) ? Scope.fromPartial(object.scope) : undefined;
+    message.after = object.after ?? undefined;
+    return message;
+  },
+};
+
+function createBaseGitHubApps(): GitHubApps {
+  return { items: [], nextAfter: undefined };
+}
+
+export const GitHubApps: MessageFns<GitHubApps> = {
+  encode(message: GitHubApps, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.items) {
+      GitHubAppRegistration.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextAfter !== undefined) {
+      writer.uint32(18).string(message.nextAfter);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubApps {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubApps();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.items.push(GitHubAppRegistration.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextAfter = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubApps>, I>>(base?: I): GitHubApps {
+    return GitHubApps.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubApps>, I>>(object: I): GitHubApps {
+    const message = createBaseGitHubApps();
+    message.items = object.items?.map((e) => GitHubAppRegistration.fromPartial(e)) || [];
+    message.nextAfter = object.nextAfter ?? undefined;
+    return message;
+  },
+};
+
+function createBaseGitHubAppGrantsRequest(): GitHubAppGrantsRequest {
+  return { scope: undefined, registrationId: "", after: undefined };
+}
+
+export const GitHubAppGrantsRequest: MessageFns<GitHubAppGrantsRequest> = {
+  encode(message: GitHubAppGrantsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      Scope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.registrationId !== "") {
+      writer.uint32(18).string(message.registrationId);
+    }
+    if (message.after !== undefined) {
+      writer.uint32(26).string(message.after);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubAppGrantsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubAppGrantsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = Scope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.registrationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.after = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubAppGrantsRequest>, I>>(base?: I): GitHubAppGrantsRequest {
+    return GitHubAppGrantsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubAppGrantsRequest>, I>>(object: I): GitHubAppGrantsRequest {
+    const message = createBaseGitHubAppGrantsRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null) ? Scope.fromPartial(object.scope) : undefined;
+    message.registrationId = object.registrationId ?? "";
+    message.after = object.after ?? undefined;
+    return message;
+  },
+};
+
+function createBaseGitHubAppGrant(): GitHubAppGrant {
+  return { id: "", accountId: 0n, login: "", signInRequired: false };
+}
+
+export const GitHubAppGrant: MessageFns<GitHubAppGrant> = {
+  encode(message: GitHubAppGrant, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.accountId !== 0n) {
+      if (BigInt.asUintN(64, message.accountId) !== message.accountId) {
+        throw new globalThis.Error("value provided for field message.accountId of type uint64 too large");
+      }
+      writer.uint32(16).uint64(message.accountId);
+    }
+    if (message.login !== "") {
+      writer.uint32(26).string(message.login);
+    }
+    if (message.signInRequired !== false) {
+      writer.uint32(32).bool(message.signInRequired);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubAppGrant {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubAppGrant();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.accountId = reader.uint64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.login = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.signInRequired = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubAppGrant>, I>>(base?: I): GitHubAppGrant {
+    return GitHubAppGrant.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubAppGrant>, I>>(object: I): GitHubAppGrant {
+    const message = createBaseGitHubAppGrant();
+    message.id = object.id ?? "";
+    message.accountId = (object.accountId !== undefined && object.accountId !== null) ? BigInt(object.accountId) : 0n;
+    message.login = object.login ?? "";
+    message.signInRequired = object.signInRequired ?? false;
+    return message;
+  },
+};
+
+function createBaseGitHubAppGrants(): GitHubAppGrants {
+  return { items: [], nextAfter: undefined };
+}
+
+export const GitHubAppGrants: MessageFns<GitHubAppGrants> = {
+  encode(message: GitHubAppGrants, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.items) {
+      GitHubAppGrant.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextAfter !== undefined) {
+      writer.uint32(18).string(message.nextAfter);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubAppGrants {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubAppGrants();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.items.push(GitHubAppGrant.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextAfter = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubAppGrants>, I>>(base?: I): GitHubAppGrants {
+    return GitHubAppGrants.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubAppGrants>, I>>(object: I): GitHubAppGrants {
+    const message = createBaseGitHubAppGrants();
+    message.items = object.items?.map((e) => GitHubAppGrant.fromPartial(e)) || [];
+    message.nextAfter = object.nextAfter ?? undefined;
+    return message;
+  },
+};
+
+function createBaseStartGitHubDeviceRequest(): StartGitHubDeviceRequest {
+  return { scope: undefined, registrationId: "", requestId: "", reauthorizeGrantId: undefined };
+}
+
+export const StartGitHubDeviceRequest: MessageFns<StartGitHubDeviceRequest> = {
+  encode(message: StartGitHubDeviceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      Scope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.registrationId !== "") {
+      writer.uint32(18).string(message.registrationId);
+    }
+    if (message.requestId !== "") {
+      writer.uint32(26).string(message.requestId);
+    }
+    if (message.reauthorizeGrantId !== undefined) {
+      writer.uint32(34).string(message.reauthorizeGrantId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StartGitHubDeviceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseStartGitHubDeviceRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = Scope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.registrationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.reauthorizeGrantId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<StartGitHubDeviceRequest>, I>>(base?: I): StartGitHubDeviceRequest {
+    return StartGitHubDeviceRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StartGitHubDeviceRequest>, I>>(object: I): StartGitHubDeviceRequest {
+    const message = createBaseStartGitHubDeviceRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null) ? Scope.fromPartial(object.scope) : undefined;
+    message.registrationId = object.registrationId ?? "";
+    message.requestId = object.requestId ?? "";
+    message.reauthorizeGrantId = object.reauthorizeGrantId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseGitHubDeviceRequest(): GitHubDeviceRequest {
+  return { scope: undefined, registrationId: "", sessionId: "" };
+}
+
+export const GitHubDeviceRequest: MessageFns<GitHubDeviceRequest> = {
+  encode(message: GitHubDeviceRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      Scope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.registrationId !== "") {
+      writer.uint32(18).string(message.registrationId);
+    }
+    if (message.sessionId !== "") {
+      writer.uint32(26).string(message.sessionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubDeviceRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubDeviceRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = Scope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.registrationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.sessionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubDeviceRequest>, I>>(base?: I): GitHubDeviceRequest {
+    return GitHubDeviceRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubDeviceRequest>, I>>(object: I): GitHubDeviceRequest {
+    const message = createBaseGitHubDeviceRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null) ? Scope.fromPartial(object.scope) : undefined;
+    message.registrationId = object.registrationId ?? "";
+    message.sessionId = object.sessionId ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubDeviceChallenge(): GitHubDeviceChallenge {
+  return { verificationUri: "", userCode: "", nextPollAt: undefined };
+}
+
+export const GitHubDeviceChallenge: MessageFns<GitHubDeviceChallenge> = {
+  encode(message: GitHubDeviceChallenge, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.verificationUri !== "") {
+      writer.uint32(10).string(message.verificationUri);
+    }
+    if (message.userCode !== "") {
+      writer.uint32(18).string(message.userCode);
+    }
+    if (message.nextPollAt !== undefined) {
+      Timestamp.encode(message.nextPollAt, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubDeviceChallenge {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubDeviceChallenge();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.verificationUri = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.userCode = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.nextPollAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubDeviceChallenge>, I>>(base?: I): GitHubDeviceChallenge {
+    return GitHubDeviceChallenge.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubDeviceChallenge>, I>>(object: I): GitHubDeviceChallenge {
+    const message = createBaseGitHubDeviceChallenge();
+    message.verificationUri = object.verificationUri ?? "";
+    message.userCode = object.userCode ?? "";
+    message.nextPollAt = (object.nextPollAt !== undefined && object.nextPollAt !== null)
+      ? Timestamp.fromPartial(object.nextPollAt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseGitHubDeviceAuthorized(): GitHubDeviceAuthorized {
+  return { grantId: "" };
+}
+
+export const GitHubDeviceAuthorized: MessageFns<GitHubDeviceAuthorized> = {
+  encode(message: GitHubDeviceAuthorized, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.grantId !== "") {
+      writer.uint32(10).string(message.grantId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubDeviceAuthorized {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubDeviceAuthorized();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.grantId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubDeviceAuthorized>, I>>(base?: I): GitHubDeviceAuthorized {
+    return GitHubDeviceAuthorized.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubDeviceAuthorized>, I>>(object: I): GitHubDeviceAuthorized {
+    const message = createBaseGitHubDeviceAuthorized();
+    message.grantId = object.grantId ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubDeviceSession(): GitHubDeviceSession {
+  return {
+    id: "",
+    expiresAt: undefined,
+    pending: undefined,
+    polling: undefined,
+    authorized: undefined,
+    failed: undefined,
+    cancelled: undefined,
+    starting: undefined,
+  };
+}
+
+export const GitHubDeviceSession: MessageFns<GitHubDeviceSession> = {
+  encode(message: GitHubDeviceSession, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.expiresAt !== undefined) {
+      Timestamp.encode(message.expiresAt, writer.uint32(18).fork()).join();
+    }
+    if (message.pending !== undefined) {
+      GitHubDeviceChallenge.encode(message.pending, writer.uint32(26).fork()).join();
+    }
+    if (message.polling !== undefined) {
+      Empty.encode(message.polling, writer.uint32(34).fork()).join();
+    }
+    if (message.authorized !== undefined) {
+      GitHubDeviceAuthorized.encode(message.authorized, writer.uint32(42).fork()).join();
+    }
+    if (message.failed !== undefined) {
+      writer.uint32(48).int32(message.failed);
+    }
+    if (message.cancelled !== undefined) {
+      Empty.encode(message.cancelled, writer.uint32(58).fork()).join();
+    }
+    if (message.starting !== undefined) {
+      Empty.encode(message.starting, writer.uint32(66).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubDeviceSession {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubDeviceSession();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.expiresAt = Timestamp.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.pending = GitHubDeviceChallenge.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.polling = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.authorized = GitHubDeviceAuthorized.decode(reader, reader.uint32());
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.failed = reader.int32() as any;
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.cancelled = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.starting = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubDeviceSession>, I>>(base?: I): GitHubDeviceSession {
+    return GitHubDeviceSession.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubDeviceSession>, I>>(object: I): GitHubDeviceSession {
+    const message = createBaseGitHubDeviceSession();
+    message.id = object.id ?? "";
+    message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null)
+      ? Timestamp.fromPartial(object.expiresAt)
+      : undefined;
+    message.pending = (object.pending !== undefined && object.pending !== null)
+      ? GitHubDeviceChallenge.fromPartial(object.pending)
+      : undefined;
+    message.polling = (object.polling !== undefined && object.polling !== null)
+      ? Empty.fromPartial(object.polling)
+      : undefined;
+    message.authorized = (object.authorized !== undefined && object.authorized !== null)
+      ? GitHubDeviceAuthorized.fromPartial(object.authorized)
+      : undefined;
+    message.failed = object.failed ?? undefined;
+    message.cancelled = (object.cancelled !== undefined && object.cancelled !== null)
+      ? Empty.fromPartial(object.cancelled)
+      : undefined;
+    message.starting = (object.starting !== undefined && object.starting !== null)
+      ? Empty.fromPartial(object.starting)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseGitHubPermissionGrant(): GitHubPermissionGrant {
+  return { permission: 0, access: 0 };
+}
+
+export const GitHubPermissionGrant: MessageFns<GitHubPermissionGrant> = {
+  encode(message: GitHubPermissionGrant, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.permission !== 0) {
+      writer.uint32(8).int32(message.permission);
+    }
+    if (message.access !== 0) {
+      writer.uint32(16).int32(message.access);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubPermissionGrant {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubPermissionGrant();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.permission = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.access = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubPermissionGrant>, I>>(base?: I): GitHubPermissionGrant {
+    return GitHubPermissionGrant.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubPermissionGrant>, I>>(object: I): GitHubPermissionGrant {
+    const message = createBaseGitHubPermissionGrant();
+    message.permission = object.permission ?? 0;
+    message.access = object.access ?? 0;
+    return message;
+  },
+};
+
+function createBaseGitHubRepositoryAccess(): GitHubRepositoryAccess {
+  return { accountId: 0n, repositoryIds: [], permissions: [] };
+}
+
+export const GitHubRepositoryAccess: MessageFns<GitHubRepositoryAccess> = {
+  encode(message: GitHubRepositoryAccess, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.accountId !== 0n) {
+      if (BigInt.asUintN(64, message.accountId) !== message.accountId) {
+        throw new globalThis.Error("value provided for field message.accountId of type uint64 too large");
+      }
+      writer.uint32(8).uint64(message.accountId);
+    }
+    if (message.repositoryIds.length !== 0) {
+      writer.uint32(18).fork();
+      for (const v of message.repositoryIds) {
+        if (BigInt.asUintN(64, v) !== v) {
+          throw new globalThis.Error("a value provided in array field repositoryIds of type uint64 is too large");
+        }
+        writer.uint64(v);
+      }
+      writer.join();
+    }
+    for (const v of message.permissions) {
+      GitHubPermissionGrant.encode(v!, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubRepositoryAccess {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubRepositoryAccess();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.accountId = reader.uint64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag === 16) {
+              message.repositoryIds.push(reader.uint64() as bigint);
+
+              continue;
+            }
+
+            if (tag === 18) {
+              const end2 = reader.uint32() + reader.pos;
+              while (reader.pos < end2) {
+                message.repositoryIds.push(reader.uint64() as bigint);
+              }
+
+              continue;
+            }
+
+            break;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.permissions.push(GitHubPermissionGrant.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubRepositoryAccess>, I>>(base?: I): GitHubRepositoryAccess {
+    return GitHubRepositoryAccess.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubRepositoryAccess>, I>>(object: I): GitHubRepositoryAccess {
+    const message = createBaseGitHubRepositoryAccess();
+    message.accountId = (object.accountId !== undefined && object.accountId !== null) ? BigInt(object.accountId) : 0n;
+    message.repositoryIds = object.repositoryIds?.map((e) => BigInt(e)) || [];
+    message.permissions = object.permissions?.map((e) => GitHubPermissionGrant.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseGitHubAppUserSelection(): GitHubAppUserSelection {
+  return { registrationScope: undefined, registrationId: "", grantId: "" };
+}
+
+export const GitHubAppUserSelection: MessageFns<GitHubAppUserSelection> = {
+  encode(message: GitHubAppUserSelection, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.registrationScope !== undefined) {
+      Scope.encode(message.registrationScope, writer.uint32(10).fork()).join();
+    }
+    if (message.registrationId !== "") {
+      writer.uint32(18).string(message.registrationId);
+    }
+    if (message.grantId !== "") {
+      writer.uint32(26).string(message.grantId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubAppUserSelection {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubAppUserSelection();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.registrationScope = Scope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.registrationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.grantId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubAppUserSelection>, I>>(base?: I): GitHubAppUserSelection {
+    return GitHubAppUserSelection.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubAppUserSelection>, I>>(object: I): GitHubAppUserSelection {
+    const message = createBaseGitHubAppUserSelection();
+    message.registrationScope = (object.registrationScope !== undefined && object.registrationScope !== null)
+      ? Scope.fromPartial(object.registrationScope)
+      : undefined;
+    message.registrationId = object.registrationId ?? "";
+    message.grantId = object.grantId ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubAppBotSelection(): GitHubAppBotSelection {
+  return { appId: 0n, privateKey: Buffer.alloc(0) };
+}
+
+export const GitHubAppBotSelection: MessageFns<GitHubAppBotSelection> = {
+  encode(message: GitHubAppBotSelection, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.appId !== 0n) {
+      if (BigInt.asUintN(64, message.appId) !== message.appId) {
+        throw new globalThis.Error("value provided for field message.appId of type uint64 too large");
+      }
+      writer.uint32(8).uint64(message.appId);
+    }
+    if (message.privateKey.length !== 0) {
+      writer.uint32(18).bytes(message.privateKey);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubAppBotSelection {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubAppBotSelection();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.appId = reader.uint64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.privateKey = Buffer.from(reader.bytes());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubAppBotSelection>, I>>(base?: I): GitHubAppBotSelection {
+    return GitHubAppBotSelection.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubAppBotSelection>, I>>(object: I): GitHubAppBotSelection {
+    const message = createBaseGitHubAppBotSelection();
+    message.appId = (object.appId !== undefined && object.appId !== null) ? BigInt(object.appId) : 0n;
+    message.privateKey = object.privateKey ?? Buffer.alloc(0);
+    return message;
+  },
+};
+
+function createBaseSelectGitHubAppRequest(): SelectGitHubAppRequest {
+  return {
+    agentId: "",
+    requestId: "",
+    priorRevision: undefined,
+    installationId: 0n,
+    repositoryAccess: undefined,
+    computerAuthentication: false,
+    user: undefined,
+    bot: undefined,
+  };
+}
+
+export const SelectGitHubAppRequest: MessageFns<SelectGitHubAppRequest> = {
+  encode(message: SelectGitHubAppRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.requestId !== "") {
+      writer.uint32(18).string(message.requestId);
+    }
+    if (message.priorRevision !== undefined) {
+      writer.uint32(26).string(message.priorRevision);
+    }
+    if (message.installationId !== 0n) {
+      if (BigInt.asUintN(64, message.installationId) !== message.installationId) {
+        throw new globalThis.Error("value provided for field message.installationId of type uint64 too large");
+      }
+      writer.uint32(32).uint64(message.installationId);
+    }
+    if (message.repositoryAccess !== undefined) {
+      GitHubRepositoryAccess.encode(message.repositoryAccess, writer.uint32(42).fork()).join();
+    }
+    if (message.computerAuthentication !== false) {
+      writer.uint32(48).bool(message.computerAuthentication);
+    }
+    if (message.user !== undefined) {
+      GitHubAppUserSelection.encode(message.user, writer.uint32(58).fork()).join();
+    }
+    if (message.bot !== undefined) {
+      GitHubAppBotSelection.encode(message.bot, writer.uint32(66).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SelectGitHubAppRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSelectGitHubAppRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.priorRevision = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.installationId = reader.uint64() as bigint;
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.repositoryAccess = GitHubRepositoryAccess.decode(reader, reader.uint32());
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.computerAuthentication = reader.bool();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.user = GitHubAppUserSelection.decode(reader, reader.uint32());
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.bot = GitHubAppBotSelection.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<SelectGitHubAppRequest>, I>>(base?: I): SelectGitHubAppRequest {
+    return SelectGitHubAppRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SelectGitHubAppRequest>, I>>(object: I): SelectGitHubAppRequest {
+    const message = createBaseSelectGitHubAppRequest();
+    message.agentId = object.agentId ?? "";
+    message.requestId = object.requestId ?? "";
+    message.priorRevision = object.priorRevision ?? undefined;
+    message.installationId = (object.installationId !== undefined && object.installationId !== null)
+      ? BigInt(object.installationId)
+      : 0n;
+    message.repositoryAccess = (object.repositoryAccess !== undefined && object.repositoryAccess !== null)
+      ? GitHubRepositoryAccess.fromPartial(object.repositoryAccess)
+      : undefined;
+    message.computerAuthentication = object.computerAuthentication ?? false;
+    message.user = (object.user !== undefined && object.user !== null)
+      ? GitHubAppUserSelection.fromPartial(object.user)
+      : undefined;
+    message.bot = (object.bot !== undefined && object.bot !== null)
+      ? GitHubAppBotSelection.fromPartial(object.bot)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseGitHubAppUserIdentity(): GitHubAppUserIdentity {
+  return { registrationId: "", grantId: "" };
+}
+
+export const GitHubAppUserIdentity: MessageFns<GitHubAppUserIdentity> = {
+  encode(message: GitHubAppUserIdentity, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.registrationId !== "") {
+      writer.uint32(10).string(message.registrationId);
+    }
+    if (message.grantId !== "") {
+      writer.uint32(18).string(message.grantId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubAppUserIdentity {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubAppUserIdentity();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.registrationId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.grantId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubAppUserIdentity>, I>>(base?: I): GitHubAppUserIdentity {
+    return GitHubAppUserIdentity.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubAppUserIdentity>, I>>(object: I): GitHubAppUserIdentity {
+    const message = createBaseGitHubAppUserIdentity();
+    message.registrationId = object.registrationId ?? "";
+    message.grantId = object.grantId ?? "";
+    return message;
+  },
+};
+
+function createBaseGitHubAppBotIdentity(): GitHubAppBotIdentity {
+  return { appId: 0n };
+}
+
+export const GitHubAppBotIdentity: MessageFns<GitHubAppBotIdentity> = {
+  encode(message: GitHubAppBotIdentity, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.appId !== 0n) {
+      if (BigInt.asUintN(64, message.appId) !== message.appId) {
+        throw new globalThis.Error("value provided for field message.appId of type uint64 too large");
+      }
+      writer.uint32(8).uint64(message.appId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GitHubAppBotIdentity {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseGitHubAppBotIdentity();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.appId = reader.uint64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<GitHubAppBotIdentity>, I>>(base?: I): GitHubAppBotIdentity {
+    return GitHubAppBotIdentity.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GitHubAppBotIdentity>, I>>(object: I): GitHubAppBotIdentity {
+    const message = createBaseGitHubAppBotIdentity();
+    message.appId = (object.appId !== undefined && object.appId !== null) ? BigInt(object.appId) : 0n;
+    return message;
+  },
+};
+
+function createBaseAgentGitHubApp(): AgentGitHubApp {
+  return {
+    integrationId: "",
+    installationId: 0n,
+    repositoryAccess: undefined,
+    actorId: 0n,
+    login: "",
+    computerAuthentication: false,
+    user: undefined,
+    bot: undefined,
+  };
+}
+
+export const AgentGitHubApp: MessageFns<AgentGitHubApp> = {
+  encode(message: AgentGitHubApp, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.integrationId !== "") {
+      writer.uint32(10).string(message.integrationId);
+    }
+    if (message.installationId !== 0n) {
+      if (BigInt.asUintN(64, message.installationId) !== message.installationId) {
+        throw new globalThis.Error("value provided for field message.installationId of type uint64 too large");
+      }
+      writer.uint32(16).uint64(message.installationId);
+    }
+    if (message.repositoryAccess !== undefined) {
+      GitHubRepositoryAccess.encode(message.repositoryAccess, writer.uint32(26).fork()).join();
+    }
+    if (message.actorId !== 0n) {
+      if (BigInt.asUintN(64, message.actorId) !== message.actorId) {
+        throw new globalThis.Error("value provided for field message.actorId of type uint64 too large");
+      }
+      writer.uint32(32).uint64(message.actorId);
+    }
+    if (message.login !== "") {
+      writer.uint32(42).string(message.login);
+    }
+    if (message.computerAuthentication !== false) {
+      writer.uint32(48).bool(message.computerAuthentication);
+    }
+    if (message.user !== undefined) {
+      GitHubAppUserIdentity.encode(message.user, writer.uint32(58).fork()).join();
+    }
+    if (message.bot !== undefined) {
+      GitHubAppBotIdentity.encode(message.bot, writer.uint32(66).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentGitHubApp {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentGitHubApp();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.integrationId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.installationId = reader.uint64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.repositoryAccess = GitHubRepositoryAccess.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.actorId = reader.uint64() as bigint;
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.login = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.computerAuthentication = reader.bool();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.user = GitHubAppUserIdentity.decode(reader, reader.uint32());
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.bot = GitHubAppBotIdentity.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentGitHubApp>, I>>(base?: I): AgentGitHubApp {
+    return AgentGitHubApp.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentGitHubApp>, I>>(object: I): AgentGitHubApp {
+    const message = createBaseAgentGitHubApp();
+    message.integrationId = object.integrationId ?? "";
+    message.installationId = (object.installationId !== undefined && object.installationId !== null)
+      ? BigInt(object.installationId)
+      : 0n;
+    message.repositoryAccess = (object.repositoryAccess !== undefined && object.repositoryAccess !== null)
+      ? GitHubRepositoryAccess.fromPartial(object.repositoryAccess)
+      : undefined;
+    message.actorId = (object.actorId !== undefined && object.actorId !== null) ? BigInt(object.actorId) : 0n;
+    message.login = object.login ?? "";
+    message.computerAuthentication = object.computerAuthentication ?? false;
+    message.user = (object.user !== undefined && object.user !== null)
+      ? GitHubAppUserIdentity.fromPartial(object.user)
+      : undefined;
+    message.bot = (object.bot !== undefined && object.bot !== null)
+      ? GitHubAppBotIdentity.fromPartial(object.bot)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseAgentGitHubAppSelection(): AgentGitHubAppSelection {
+  return { revision: undefined, binding: undefined };
+}
+
+export const AgentGitHubAppSelection: MessageFns<AgentGitHubAppSelection> = {
+  encode(message: AgentGitHubAppSelection, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.revision !== undefined) {
+      writer.uint32(10).string(message.revision);
+    }
+    if (message.binding !== undefined) {
+      AgentGitHubApp.encode(message.binding, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentGitHubAppSelection {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentGitHubAppSelection();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.revision = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.binding = AgentGitHubApp.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentGitHubAppSelection>, I>>(base?: I): AgentGitHubAppSelection {
+    return AgentGitHubAppSelection.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentGitHubAppSelection>, I>>(object: I): AgentGitHubAppSelection {
+    const message = createBaseAgentGitHubAppSelection();
+    message.revision = object.revision ?? undefined;
+    message.binding = (object.binding !== undefined && object.binding !== null)
+      ? AgentGitHubApp.fromPartial(object.binding)
+      : undefined;
     return message;
   },
 };
@@ -6820,6 +9036,103 @@ export const AgentsService = {
       Buffer.from(TestMcpConnectionResult.encode(value).finish()),
     responseDeserialize: (value: Buffer): TestMcpConnectionResult => TestMcpConnectionResult.decode(value),
   },
+  saveGitHubApp: {
+    path: "/chapchoo.computers.Agents/SaveGitHubApp" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SaveGitHubAppRequest): Buffer => Buffer.from(SaveGitHubAppRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SaveGitHubAppRequest => SaveGitHubAppRequest.decode(value),
+    responseSerialize: (value: GitHubAppRegistration): Buffer =>
+      Buffer.from(GitHubAppRegistration.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubAppRegistration => GitHubAppRegistration.decode(value),
+  },
+  withdrawGitHubApp: {
+    path: "/chapchoo.computers.Agents/WithdrawGitHubApp" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WithdrawGitHubAppRequest): Buffer =>
+      Buffer.from(WithdrawGitHubAppRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WithdrawGitHubAppRequest => WithdrawGitHubAppRequest.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
+  listGitHubApps: {
+    path: "/chapchoo.computers.Agents/ListGitHubApps" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubAppsRequest): Buffer => Buffer.from(GitHubAppsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubAppsRequest => GitHubAppsRequest.decode(value),
+    responseSerialize: (value: GitHubApps): Buffer => Buffer.from(GitHubApps.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubApps => GitHubApps.decode(value),
+  },
+  listGitHubAppGrants: {
+    path: "/chapchoo.computers.Agents/ListGitHubAppGrants" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubAppGrantsRequest): Buffer =>
+      Buffer.from(GitHubAppGrantsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubAppGrantsRequest => GitHubAppGrantsRequest.decode(value),
+    responseSerialize: (value: GitHubAppGrants): Buffer => Buffer.from(GitHubAppGrants.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubAppGrants => GitHubAppGrants.decode(value),
+  },
+  startGitHubDevice: {
+    path: "/chapchoo.computers.Agents/StartGitHubDevice" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: StartGitHubDeviceRequest): Buffer =>
+      Buffer.from(StartGitHubDeviceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): StartGitHubDeviceRequest => StartGitHubDeviceRequest.decode(value),
+    responseSerialize: (value: GitHubDeviceSession): Buffer => Buffer.from(GitHubDeviceSession.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubDeviceSession => GitHubDeviceSession.decode(value),
+  },
+  gitHubDeviceStatus: {
+    path: "/chapchoo.computers.Agents/GitHubDeviceStatus" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubDeviceRequest): Buffer => Buffer.from(GitHubDeviceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubDeviceRequest => GitHubDeviceRequest.decode(value),
+    responseSerialize: (value: GitHubDeviceSession): Buffer => Buffer.from(GitHubDeviceSession.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubDeviceSession => GitHubDeviceSession.decode(value),
+  },
+  pollGitHubDevice: {
+    path: "/chapchoo.computers.Agents/PollGitHubDevice" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubDeviceRequest): Buffer => Buffer.from(GitHubDeviceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubDeviceRequest => GitHubDeviceRequest.decode(value),
+    responseSerialize: (value: GitHubDeviceSession): Buffer => Buffer.from(GitHubDeviceSession.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubDeviceSession => GitHubDeviceSession.decode(value),
+  },
+  cancelGitHubDevice: {
+    path: "/chapchoo.computers.Agents/CancelGitHubDevice" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: GitHubDeviceRequest): Buffer => Buffer.from(GitHubDeviceRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): GitHubDeviceRequest => GitHubDeviceRequest.decode(value),
+    responseSerialize: (value: GitHubDeviceSession): Buffer => Buffer.from(GitHubDeviceSession.encode(value).finish()),
+    responseDeserialize: (value: Buffer): GitHubDeviceSession => GitHubDeviceSession.decode(value),
+  },
+  getGitHubApp: {
+    path: "/chapchoo.computers.Agents/GetGitHubApp" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: AgentGitHubAppSelection): Buffer =>
+      Buffer.from(AgentGitHubAppSelection.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentGitHubAppSelection => AgentGitHubAppSelection.decode(value),
+  },
+  selectGitHubApp: {
+    path: "/chapchoo.computers.Agents/SelectGitHubApp" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SelectGitHubAppRequest): Buffer =>
+      Buffer.from(SelectGitHubAppRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SelectGitHubAppRequest => SelectGitHubAppRequest.decode(value),
+    responseSerialize: (value: AgentIntegrationReceipt): Buffer =>
+      Buffer.from(AgentIntegrationReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentIntegrationReceipt => AgentIntegrationReceipt.decode(value),
+  },
   registerGitHubPat: {
     path: "/chapchoo.computers.Agents/RegisterGitHubPat" as const,
     requestStream: false as const,
@@ -6883,6 +9196,16 @@ export interface AgentsServer extends UntypedServiceImplementation {
   changeIntegration: handleUnaryCall<AgentIntegrationChangeRequest, AgentIntegrationReceipt>;
   integrationResult: handleUnaryCall<AgentIntegrationResultRequest, AgentIntegrationResult>;
   testMcpConnection: handleUnaryCall<TestMcpConnectionRequest, TestMcpConnectionResult>;
+  saveGitHubApp: handleUnaryCall<SaveGitHubAppRequest, GitHubAppRegistration>;
+  withdrawGitHubApp: handleUnaryCall<WithdrawGitHubAppRequest, Empty>;
+  listGitHubApps: handleUnaryCall<GitHubAppsRequest, GitHubApps>;
+  listGitHubAppGrants: handleUnaryCall<GitHubAppGrantsRequest, GitHubAppGrants>;
+  startGitHubDevice: handleUnaryCall<StartGitHubDeviceRequest, GitHubDeviceSession>;
+  gitHubDeviceStatus: handleUnaryCall<GitHubDeviceRequest, GitHubDeviceSession>;
+  pollGitHubDevice: handleUnaryCall<GitHubDeviceRequest, GitHubDeviceSession>;
+  cancelGitHubDevice: handleUnaryCall<GitHubDeviceRequest, GitHubDeviceSession>;
+  getGitHubApp: handleUnaryCall<AgentRequest, AgentGitHubAppSelection>;
+  selectGitHubApp: handleUnaryCall<SelectGitHubAppRequest, AgentIntegrationReceipt>;
   registerGitHubPat: handleUnaryCall<RegisterGitHubPatRequest, GitHubPatGrant>;
   listGitHubPatGrants: handleUnaryCall<GitHubPatPageRequest, GitHubPatGrants>;
   getGitHubPat: handleUnaryCall<AgentRequest, AgentGitHubPatSelection>;
@@ -7183,6 +9506,156 @@ export interface AgentsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: TestMcpConnectionResult) => void,
+  ): ClientUnaryCall;
+  saveGitHubApp(
+    request: SaveGitHubAppRequest,
+    callback: (error: ServiceError | null, response: GitHubAppRegistration) => void,
+  ): ClientUnaryCall;
+  saveGitHubApp(
+    request: SaveGitHubAppRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubAppRegistration) => void,
+  ): ClientUnaryCall;
+  saveGitHubApp(
+    request: SaveGitHubAppRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubAppRegistration) => void,
+  ): ClientUnaryCall;
+  withdrawGitHubApp(
+    request: WithdrawGitHubAppRequest,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  withdrawGitHubApp(
+    request: WithdrawGitHubAppRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  withdrawGitHubApp(
+    request: WithdrawGitHubAppRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  listGitHubApps(
+    request: GitHubAppsRequest,
+    callback: (error: ServiceError | null, response: GitHubApps) => void,
+  ): ClientUnaryCall;
+  listGitHubApps(
+    request: GitHubAppsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubApps) => void,
+  ): ClientUnaryCall;
+  listGitHubApps(
+    request: GitHubAppsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubApps) => void,
+  ): ClientUnaryCall;
+  listGitHubAppGrants(
+    request: GitHubAppGrantsRequest,
+    callback: (error: ServiceError | null, response: GitHubAppGrants) => void,
+  ): ClientUnaryCall;
+  listGitHubAppGrants(
+    request: GitHubAppGrantsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubAppGrants) => void,
+  ): ClientUnaryCall;
+  listGitHubAppGrants(
+    request: GitHubAppGrantsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubAppGrants) => void,
+  ): ClientUnaryCall;
+  startGitHubDevice(
+    request: StartGitHubDeviceRequest,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  startGitHubDevice(
+    request: StartGitHubDeviceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  startGitHubDevice(
+    request: StartGitHubDeviceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  gitHubDeviceStatus(
+    request: GitHubDeviceRequest,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  gitHubDeviceStatus(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  gitHubDeviceStatus(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  pollGitHubDevice(
+    request: GitHubDeviceRequest,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  pollGitHubDevice(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  pollGitHubDevice(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  cancelGitHubDevice(
+    request: GitHubDeviceRequest,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  cancelGitHubDevice(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  cancelGitHubDevice(
+    request: GitHubDeviceRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: GitHubDeviceSession) => void,
+  ): ClientUnaryCall;
+  getGitHubApp(
+    request: AgentRequest,
+    callback: (error: ServiceError | null, response: AgentGitHubAppSelection) => void,
+  ): ClientUnaryCall;
+  getGitHubApp(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentGitHubAppSelection) => void,
+  ): ClientUnaryCall;
+  getGitHubApp(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentGitHubAppSelection) => void,
+  ): ClientUnaryCall;
+  selectGitHubApp(
+    request: SelectGitHubAppRequest,
+    callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
+  ): ClientUnaryCall;
+  selectGitHubApp(
+    request: SelectGitHubAppRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
+  ): ClientUnaryCall;
+  selectGitHubApp(
+    request: SelectGitHubAppRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentIntegrationReceipt) => void,
   ): ClientUnaryCall;
   registerGitHubPat(
     request: RegisterGitHubPatRequest,

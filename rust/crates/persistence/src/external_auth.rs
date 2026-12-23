@@ -252,6 +252,8 @@ macro_rules! admit_scope {
     }};
 }
 
+pub(crate) mod github;
+
 #[derive(diesel::QueryableByName)]
 struct AuthenticationRow {
     #[diesel(sql_type=IdentitySql)]

@@ -6,6 +6,11 @@ use chapchoo_crypto::ExternalSecret;
 use diesel::sql_types::Bool;
 
 use super::*;
+mod managed;
+pub use managed::{
+    AgentGitHubApp, AgentGitHubAppSelection, GitHubAppSelection, GitHubAppSource,
+    GitHubAppSourceView, GitHubAppUserRevisions, VerifiedGitHubAppSelection,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubPatGrant {
@@ -453,8 +458,8 @@ impl Store {
                 verify(&row.payload_fingerprint, &fingerprint)?;
                 return row.receipt();
             }
-            let current = diesel::sql_query(dialect.query(READ_BINDING))
-                .bind::<IdentitySql, _>(agent).get_result::<BindingRow>(connection).await.optional()?;
+            let current = diesel::sql_query(dialect.query(managed::CURRENT_INTEGRATION))
+                .bind::<IdentitySql, _>(agent).get_result::<AgentRow>(connection).await.optional()?;
             let revision = diesel::sql_query(dialect.query(READ_REVISION))
                 .bind::<IdentitySql, _>(agent)
                 .get_result::<SelectionRevision>(connection).await.optional()?;
@@ -471,7 +476,9 @@ impl Store {
                     .bind::<IdentitySql, _>(agent).bind::<IdentitySql, _>(grant)
                     .get_result::<AgentRow>(connection).await.optional()?.ok_or(StoreError::NotFound)?;
                 let (integration, action) = if let Some(row) = current {
-                    (row.integration_id, AgentIntegrationAction::Update)
+                    diesel::sql_query(dialect.query("DELETE FROM agent_github_app_bindings WHERE agent_id=?"))
+                        .bind::<IdentitySql, _>(agent).execute(connection).await?;
+                    (row.id, AgentIntegrationAction::Update)
                 } else {
                     let integration = EntityId::generate(now)?;
                     diesel::sql_query(dialect.query(
@@ -498,12 +505,12 @@ impl Store {
                 let row = current.ok_or(StoreError::NotFound)?;
                 let count = diesel::sql_query(dialect.query(
                     "DELETE FROM agent_integrations WHERE id=? AND agent_id=? AND kind='GITHUB'"
-                )).bind::<IdentitySql, _>(row.integration_id).bind::<IdentitySql, _>(agent)
+                )).bind::<IdentitySql, _>(row.id).bind::<IdentitySql, _>(agent)
                     .execute(connection).await?;
                 if count != 1 {
                     return Err(StoreError::Conflict);
                 }
-                (row.integration_id, AgentIntegrationAction::Delete)
+                (row.id, AgentIntegrationAction::Delete)
             };
             diesel::sql_query(dialect.query(
                 "INSERT INTO agent_github_revisions (agent_id,revision) VALUES (?,?)
