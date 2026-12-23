@@ -81,6 +81,7 @@ async fn standalone_reopens_the_same_private_installation() -> Result<(), TestEr
         .get_result::<Count>(&mut database)?;
     assert_eq!(auth_count.total, 0);
     for expected in [
+        "00000000000057",
         "00000000000056",
         "00000000000055",
         "00000000000054",
@@ -381,6 +382,12 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
         "UPDATE local_agent_executions
          SET boot_identity='previous-boot-fixture', boot_signature=zeroblob(32)",
     )?;
+    assert_eq!(
+        database
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
+        "00000000000057"
+    );
     assert_eq!(
         database
             .revert_last_migration(SQLITE_MIGRATIONS)?

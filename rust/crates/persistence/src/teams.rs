@@ -844,6 +844,9 @@ impl Store {
                 Some(target_user_id),
                 now
             );
+            crate::external_auth::github::retire_member_github_authority!(
+                connection,dialect,team.id,target_user_id
+            );
             diesel::sql_query(
                 dialect.query("DELETE FROM memberships WHERE team_id=? AND user_id=?"),
             )
@@ -881,6 +884,9 @@ impl Store {
                 &team.id,
                 Some(user_id),
                 now
+            );
+            crate::external_auth::github::retire_member_github_authority!(
+                connection,dialect,team.id,user_id
             );
             diesel::sql_query(
                 dialect.query("DELETE FROM memberships WHERE team_id=? AND user_id=?"),

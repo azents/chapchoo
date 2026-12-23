@@ -72,7 +72,8 @@ impl GitHubAccess {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "StoredGitHubScope")]
 pub struct GitHubScope {
     account_id: NonZeroU64,
     repositories: Vec<GitHubRepositoryId>,
@@ -82,6 +83,21 @@ pub struct GitHubScope {
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 #[error("GitHub access must include an account, distinct repositories and at least one permission")]
 pub struct InvalidGitHubScope;
+
+#[derive(Deserialize)]
+struct StoredGitHubScope {
+    account_id: NonZeroU64,
+    repositories: Vec<GitHubRepositoryId>,
+    permissions: BTreeMap<GitHubPermission, GitHubAccess>,
+}
+
+impl TryFrom<StoredGitHubScope> for GitHubScope {
+    type Error = InvalidGitHubScope;
+
+    fn try_from(value: StoredGitHubScope) -> Result<Self, Self::Error> {
+        Self::new(value.account_id, value.repositories, value.permissions)
+    }
+}
 
 impl GitHubScope {
     pub const MAX_REPOSITORIES: usize = 500;

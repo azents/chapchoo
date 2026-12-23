@@ -226,3 +226,92 @@ impl GitHubPatRegistration {
         }
     }
 }
+
+pub(in crate::computers) async fn app_selection_contract(
+    store: &Store,
+    owner: &SecretDigest,
+    stranger: &SecretDigest,
+    agent: &str,
+    now: i64,
+) -> Result<(), TestError> {
+    use chapchoo_domain::{GitHubAccess, GitHubPermission, GitHubRepositoryId, GitHubScope};
+    use std::collections::BTreeMap;
+    let id = |id| NonZeroU64::new(id).ok_or(StoreError::InvalidInput);
+    let scope = GitHubScope::new(
+        id(1)?,
+        vec![GitHubRepositoryId::new(2).ok_or(StoreError::InvalidInput)?],
+        BTreeMap::from([(GitHubPermission::Contents, GitHubAccess::Read)]),
+    )?;
+    let key = ExternalSecret::new(b"synthetic-agent-bot-key".to_vec())?;
+    let before = store.agent_github_pat(owner, agent, now).await?;
+    let draft = GitHubAppSelection {
+        agent_id: agent,
+        request_id: "set-agent-bot",
+        prior_revision: before.revision.as_deref(),
+        installation_id: id(3)?,
+        scope: &scope,
+        computer_authentication: false,
+        source: GitHubAppSource::Bot {
+            app_id: id(4)?,
+            private_key: &key,
+        },
+    };
+    assert!(matches!(
+        store
+            .prepare_agent_github_app_selection(stranger, &draft, now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    assert!(
+        store
+            .prepare_agent_github_app_selection(owner, &draft, now)
+            .await?
+            .is_none()
+    );
+    let verified = VerifiedGitHubAppSelection {
+        actor_id: id(9)?,
+        login: "example[bot]",
+        user_revisions: None,
+    };
+    let accepted = store
+        .save_agent_github_app_selection(owner, &draft, &verified, now, now + 20_000)
+        .await?;
+    assert_eq!(
+        store
+            .prepare_agent_github_app_selection(owner, &draft, now)
+            .await?,
+        Some(accepted)
+    );
+    let selected = store.agent_github_app(owner, agent, now).await?;
+    let Some(bot) = selected.binding else {
+        return Err("Missing saved app binding".into());
+    };
+    assert!(matches!(bot.source,GitHubAppSourceView::Bot {app_id} if app_id == id(4)?));
+    assert_eq!(bot.scope, scope);
+    assert!(
+        store
+            .agent_github_pat(owner, agent, now)
+            .await?
+            .binding
+            .is_none()
+    );
+    let removed = store
+        .change_agent_github_pat(
+            owner,
+            agent,
+            "remove-agent-bot",
+            selected.revision.as_deref(),
+            GitHubPatChange::Disconnect,
+            now,
+        )
+        .await?;
+    assert_eq!(removed.id, bot.id);
+    assert!(
+        store
+            .agent_github_app(owner, agent, now)
+            .await?
+            .binding
+            .is_none()
+    );
+    Ok(())
+}

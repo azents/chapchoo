@@ -41,7 +41,7 @@ impl AuthenticationServices {
             .max_encoding_message_size(2 * 1024 * 1024)
     }
 }
-fn scope(value: Option<wire::Scope>) -> Result<app::AuthenticationScope, Status> {
+pub(crate) fn scope(value: Option<wire::Scope>) -> Result<app::AuthenticationScope, Status> {
     match value.and_then(|scope| scope.owner) {
         Some(wire::scope::Owner::Personal(())) => Ok(app::AuthenticationScope::Personal),
         Some(wire::scope::Owner::TeamId(team_id)) => {
@@ -51,7 +51,7 @@ fn scope(value: Option<wire::Scope>) -> Result<app::AuthenticationScope, Status>
         None => Err(reject(DomainReason::InvalidInput)),
     }
 }
-fn scope_wire(value: app::AuthenticationScope) -> wire::Scope {
+pub(crate) fn scope_wire(value: app::AuthenticationScope) -> wire::Scope {
     wire::Scope {
         owner: Some(match value {
             app::AuthenticationScope::Personal => wire::scope::Owner::Personal(()),

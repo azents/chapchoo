@@ -25,6 +25,16 @@ service Agents {
   rpc ChangeIntegration(AgentIntegrationChangeRequest) returns (AgentIntegrationReceipt);
   rpc IntegrationResult(AgentIntegrationResultRequest) returns (AgentIntegrationResult);
   rpc TestMcpConnection(TestMcpConnectionRequest) returns (TestMcpConnectionResult);
+  rpc SaveGitHubApp(SaveGitHubAppRequest) returns (GitHubAppRegistration);
+  rpc WithdrawGitHubApp(WithdrawGitHubAppRequest) returns (google.protobuf.Empty);
+  rpc ListGitHubApps(GitHubAppsRequest) returns (GitHubApps);
+  rpc ListGitHubAppGrants(GitHubAppGrantsRequest) returns (GitHubAppGrants);
+  rpc StartGitHubDevice(StartGitHubDeviceRequest) returns (GitHubDeviceSession);
+  rpc GitHubDeviceStatus(GitHubDeviceRequest) returns (GitHubDeviceSession);
+  rpc PollGitHubDevice(GitHubDeviceRequest) returns (GitHubDeviceSession);
+  rpc CancelGitHubDevice(GitHubDeviceRequest) returns (GitHubDeviceSession);
+  rpc GetGitHubApp(AgentRequest) returns (AgentGitHubAppSelection);
+  rpc SelectGitHubApp(SelectGitHubAppRequest) returns (AgentIntegrationReceipt);
   rpc RegisterGitHubPat(RegisterGitHubPatRequest) returns (GitHubPatGrant);
   rpc ListGitHubPatGrants(GitHubPatPageRequest) returns (GitHubPatGrants);
   rpc GetGitHubPat(AgentRequest) returns (AgentGitHubPatSelection);
@@ -49,6 +59,143 @@ message AgentHandleRequest { string team_id = 1; string candidate = 2; }
 message HandleAvailability { bool available = 1; }
 message AgentListRequest { string team_id = 1; Page page = 2; }
 message AgentRequest { string agent_id = 1; }
+message SaveGitHubAppRequest {
+  chapchoo.authentication.Scope scope = 1;
+  string request_id = 2;
+  string name = 3;
+  string client_id = 4;
+  bytes client_secret = 5;
+  ExistingGitHubApp replace = 6;
+}
+message WithdrawGitHubAppRequest {
+  chapchoo.authentication.Scope scope = 1;
+  ExistingGitHubApp registration = 2;
+  string request_id = 3;
+}
+message ExistingGitHubApp { string id = 1; string revision = 2; }
+message GitHubAppRegistration {
+  string id = 1;
+  chapchoo.authentication.Scope scope = 2;
+  string name = 3;
+  string client_id = 4;
+  string revision = 5;
+}
+message GitHubAppsRequest {
+  chapchoo.authentication.Scope scope = 1;
+  optional string after = 2;
+}
+message GitHubApps {
+  repeated GitHubAppRegistration items = 1;
+  optional string next_after = 2;
+}
+message GitHubAppGrantsRequest {
+  chapchoo.authentication.Scope scope = 1;
+  string registration_id = 2;
+  optional string after = 3;
+}
+message GitHubAppGrant {
+  string id = 1;
+  uint64 account_id = 2;
+  string login = 3;
+  bool sign_in_required = 4;
+}
+message GitHubAppGrants {
+  repeated GitHubAppGrant items = 1;
+  optional string next_after = 2;
+}
+message StartGitHubDeviceRequest {
+  chapchoo.authentication.Scope scope = 1;
+  string registration_id = 2;
+  string request_id = 3;
+  optional string reauthorize_grant_id = 4;
+}
+message GitHubDeviceRequest {
+  chapchoo.authentication.Scope scope = 1;
+  string registration_id = 2;
+  string session_id = 3;
+}
+message GitHubDeviceChallenge {
+  string verification_uri = 1;
+  string user_code = 2;
+  google.protobuf.Timestamp next_poll_at = 3;
+}
+message GitHubDeviceAuthorized { string grant_id = 1; }
+enum GitHubDeviceFailure {
+  GIT_HUB_DEVICE_FAILURE_UNSPECIFIED = 0;
+  GIT_HUB_DEVICE_FAILURE_EXPIRED = 1;
+  GIT_HUB_DEVICE_FAILURE_ACCESS = 2;
+  GIT_HUB_DEVICE_FAILURE_PROVIDER = 3;
+  GIT_HUB_DEVICE_FAILURE_SUPERSEDED = 4;
+  GIT_HUB_DEVICE_FAILURE_MISSING_RESULT = 5;
+  GIT_HUB_DEVICE_FAILURE_CONFIGURATION = 6;
+}
+message GitHubDeviceSession {
+  string id = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  oneof state {
+    GitHubDeviceChallenge pending = 3;
+    google.protobuf.Empty polling = 4;
+    GitHubDeviceAuthorized authorized = 5;
+    GitHubDeviceFailure failed = 6;
+    google.protobuf.Empty cancelled = 7;
+    google.protobuf.Empty starting = 8;
+  }
+}
+enum GitHubPermission {
+  GIT_HUB_PERMISSION_UNSPECIFIED = 0;
+  GIT_HUB_PERMISSION_ACTIONS = 1;
+  GIT_HUB_PERMISSION_CONTENTS = 2;
+  GIT_HUB_PERMISSION_DISCUSSIONS = 3;
+  GIT_HUB_PERMISSION_ISSUES = 4;
+  GIT_HUB_PERMISSION_PULL_REQUESTS = 5;
+}
+enum GitHubAccess {
+  GIT_HUB_ACCESS_UNSPECIFIED = 0;
+  GIT_HUB_ACCESS_READ = 1;
+  GIT_HUB_ACCESS_WRITE = 2;
+}
+message GitHubPermissionGrant { GitHubPermission permission = 1; GitHubAccess access = 2; }
+message GitHubRepositoryAccess {
+  uint64 account_id = 1;
+  repeated uint64 repository_ids = 2;
+  repeated GitHubPermissionGrant permissions = 3;
+}
+message GitHubAppUserSelection {
+  chapchoo.authentication.Scope registration_scope = 1;
+  string registration_id = 2;
+  string grant_id = 3;
+}
+message GitHubAppBotSelection { uint64 app_id = 1; bytes private_key = 2; }
+message SelectGitHubAppRequest {
+  string agent_id = 1;
+  string request_id = 2;
+  optional string prior_revision = 3;
+  uint64 installation_id = 4;
+  GitHubRepositoryAccess repository_access = 5;
+  bool computer_authentication = 6;
+  oneof source {
+    GitHubAppUserSelection user = 7;
+    GitHubAppBotSelection bot = 8;
+  }
+}
+message GitHubAppUserIdentity { string registration_id = 1; string grant_id = 2; }
+message GitHubAppBotIdentity { uint64 app_id = 1; }
+message AgentGitHubApp {
+  string integration_id = 1;
+  uint64 installation_id = 2;
+  GitHubRepositoryAccess repository_access = 3;
+  uint64 actor_id = 4;
+  string login = 5;
+  bool computer_authentication = 6;
+  oneof source {
+    GitHubAppUserIdentity user = 7;
+    GitHubAppBotIdentity bot = 8;
+  }
+}
+message AgentGitHubAppSelection {
+  optional string revision = 1;
+  AgentGitHubApp binding = 2;
+}
 message RegisterGitHubPatRequest {
   string request_id = 1;
   bytes token = 2;

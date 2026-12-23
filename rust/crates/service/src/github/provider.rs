@@ -66,6 +66,10 @@ pub enum GitHubProviderError {
     Unavailable,
     #[error("GitHub authorization timed out")]
     TimedOut,
+    #[error("The GitHub device code expired")]
+    DeviceExpired,
+    #[error("Device authorization is disabled for this GitHub App")]
+    DeviceDisabled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +97,21 @@ impl TryFrom<Author> for GitHubActor {
             login: value.login,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GitHubScopeRequest<'a> {
+    pub installation: NonZeroU64,
+    pub scope: &'a GitHubScope,
+    pub now_ms: i64,
+    pub deadline: tokio::time::Instant,
+}
+
+fn ensure_provider_deadline(deadline: tokio::time::Instant) -> Result<(), GitHubProviderError> {
+    if tokio::time::Instant::now() >= deadline {
+        return Err(GitHubProviderError::TimedOut);
+    }
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -143,6 +162,93 @@ impl DeviceChallenge {
 
     pub fn device_code(&self) -> &str {
         &self.codes.device_code
+    }
+}
+
+impl DeviceChallenge {
+    pub(crate) fn to_secret(&self) -> Result<ExternalSecret, GitHubProviderError> {
+        #[derive(Serialize)]
+        struct PrivateDevice<'a> {
+            device_code: &'a str,
+            user_code: &'a str,
+            verification_uri: &'static str,
+            expires_in: u64,
+            interval: u64,
+        }
+        let wire = PrivateDevice {
+            device_code: &self.codes.device_code,
+            user_code: &self.codes.user_code,
+            verification_uri: VERIFY_DEVICE,
+            expires_in: self.codes.expires_in,
+            interval: self.codes.interval,
+        };
+        let bytes = serde_json::to_vec(&wire).map_err(|_| GitHubProviderError::InvalidResponse)?;
+        ExternalSecret::new(bytes).map_err(|_| GitHubProviderError::InvalidResponse)
+    }
+
+    pub(crate) fn from_secret(secret: &ExternalSecret) -> Result<Self, GitHubProviderError> {
+        let codes: DeviceCodes = serde_json::from_slice(secret.expose())
+            .map_err(|_| GitHubProviderError::InvalidResponse)?;
+        validate_device(&codes)?;
+        Ok(Self { codes })
+    }
+}
+
+impl Drop for DeviceChallenge {
+    fn drop(&mut self) {
+        use zeroize::Zeroize as _;
+        self.codes.device_code.zeroize();
+        self.codes.user_code.zeroize();
+    }
+}
+
+impl GitHubUserGrant {
+    pub(crate) fn from_bundle(
+        actor: GitHubActor,
+        bundle: &ExternalSecret,
+    ) -> Result<Self, GitHubProviderError> {
+        #[derive(Deserialize, zeroize::ZeroizeOnDrop)]
+        struct PrivateTokens {
+            access: String,
+            access_expires_at_ms: Option<i64>,
+            refresh: Option<String>,
+            refresh_expires_at_ms: Option<i64>,
+        }
+        let saved: PrivateTokens = serde_json::from_slice(bundle.expose())
+            .map_err(|_| GitHubProviderError::InvalidResponse)?;
+        let access = credential(&saved.access, saved.access_expires_at_ms)?;
+        let refresh = saved
+            .refresh
+            .as_deref()
+            .map(|token| credential(token, saved.refresh_expires_at_ms))
+            .transpose()?;
+        Ok(Self {
+            actor,
+            access,
+            refresh,
+        })
+    }
+
+    pub(crate) fn token_bundle(&self) -> Result<ExternalSecret, GitHubProviderError> {
+        #[derive(Serialize)]
+        struct PrivateTokens<'a> {
+            access: &'a str,
+            access_expires_at_ms: Option<i64>,
+            refresh: Option<&'a str>,
+            refresh_expires_at_ms: Option<i64>,
+        }
+        let wire = PrivateTokens {
+            access: token_text(&self.access.token)?,
+            access_expires_at_ms: self.access.expires_at_ms,
+            refresh: self
+                .refresh
+                .as_ref()
+                .map(|value| token_text(&value.token))
+                .transpose()?,
+            refresh_expires_at_ms: self.refresh.as_ref().and_then(|value| value.expires_at_ms),
+        };
+        let bytes = serde_json::to_vec(&wire).map_err(|_| GitHubProviderError::InvalidResponse)?;
+        ExternalSecret::new(bytes).map_err(|_| GitHubProviderError::InvalidResponse)
     }
 }
 
@@ -201,15 +307,7 @@ impl GitHubProvider {
             .authenticate_as_device(&SecretString::from(client_id), [] as [&str; 0])
             .await
             .map_err(classify_sdk)?;
-        if codes.verification_uri != VERIFY_DEVICE
-            || !ascii_token(&codes.device_code, 4096)
-            || !ascii_token(&codes.user_code, 64)
-            || codes.interval == 0
-            || codes.interval >= codes.expires_in
-            || codes.expires_in > 1800
-        {
-            return Err(GitHubProviderError::InvalidResponse);
-        }
+        validate_device(&codes)?;
         Ok(DeviceChallenge { codes })
     }
 
@@ -218,6 +316,8 @@ impl GitHubProvider {
         client_id: &str,
         challenge: &DeviceChallenge,
         now_ms: i64,
+        deadline: tokio::time::Instant,
+        live_claim: impl std::future::Future<Output = Result<bool, GitHubProviderError>> + Send,
     ) -> Result<DevicePoll, GitHubProviderError> {
         validate_client_id(client_id)?;
         match challenge
@@ -237,6 +337,12 @@ impl GitHubProvider {
                     return Err(GitHubProviderError::InvalidResponse);
                 }
                 let access = token.access_token.expose_secret();
+                if !live_claim.await? {
+                    return Err(GitHubProviderError::Rejected);
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(GitHubProviderError::TimedOut);
+                }
                 let actor = self.actor(access).await?;
                 let access = credential(access, expiry(now_ms, token.expires_in)?)?;
                 let refresh = token
@@ -258,86 +364,97 @@ impl GitHubProvider {
     }
 
     /// Rotate once. The owner must serialize rotation and fence publication by revision.
-    pub async fn refresh_user(
-        &self,
-        client_id: &str,
-        client_secret: &ExternalSecret,
-        grant: &GitHubUserGrant,
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "State the Send contract for the detached service task"
+    )]
+    pub fn refresh_user<'a>(
+        &'a self,
+        client_id: &'a str,
+        client_secret: &'a ExternalSecret,
+        grant: &'a GitHubUserGrant,
         now_ms: i64,
-    ) -> Result<GitHubUserGrant, GitHubProviderError> {
-        use oauth2::{
-            AuthType, ClientId, ClientSecret, RefreshToken, TokenResponse as _, TokenUrl,
-        };
+        deadline: tokio::time::Instant,
+    ) -> impl std::future::Future<Output = Result<GitHubUserGrant, GitHubProviderError>> + Send + 'a
+    {
+        async move {
+            use oauth2::{
+                AuthType, ClientId, ClientSecret, RefreshToken, TokenResponse as _, TokenUrl,
+            };
 
-        validate_client_id(client_id)?;
-        let refresh = grant
-            .refresh
-            .as_ref()
-            .ok_or(GitHubProviderError::Rejected)?;
-        if refresh
-            .expires_at_ms
-            .is_some_and(|expires| expires <= now_ms)
-        {
-            return Err(GitHubProviderError::Rejected);
+            validate_client_id(client_id)?;
+            let refresh = grant
+                .refresh
+                .as_ref()
+                .ok_or(GitHubProviderError::Rejected)?;
+            if refresh
+                .expires_at_ms
+                .is_some_and(|expires| expires <= now_ms)
+            {
+                return Err(GitHubProviderError::Rejected);
+            }
+            let sdk = GitHubOAuth::new(ClientId::new(client_id.to_owned()))
+                .set_auth_type(AuthType::RequestBody)
+                .set_client_secret(ClientSecret::new(token_text(client_secret)?.to_owned()))
+                .set_token_uri(
+                    TokenUrl::new(TOKEN_URL.to_owned())
+                        .map_err(|_| GitHubProviderError::Unavailable)?,
+                );
+            let refresh = RefreshToken::new(token_text(&refresh.token)?.to_owned());
+            let http = self.http.clone();
+            let transport = move |request| Self::refresh_http(http.clone(), request);
+            let token = sdk
+                .exchange_refresh_token(&refresh)
+                .request_async(&transport)
+                .await
+                .map_err(|error| match error {
+                    oauth2::RequestTokenError::Request(failure) => failure,
+                    oauth2::RequestTokenError::ServerResponse(response)
+                        if invalid_refresh(response.error()) =>
+                    {
+                        GitHubProviderError::Rejected
+                    }
+                    _ => GitHubProviderError::InvalidResponse,
+                })?;
+            if token.token_type() != &oauth2::basic::BasicTokenType::Bearer {
+                return Err(GitHubProviderError::InvalidResponse);
+            }
+            let access = token.access_token().secret();
+            if tokio::time::Instant::now() >= deadline {
+                return Err(GitHubProviderError::TimedOut);
+            }
+            let actor = self.actor(access).await?;
+            if actor.id != grant.actor.id {
+                return Err(GitHubProviderError::Rejected);
+            }
+            let access_lifetime = token
+                .expires_in()
+                .map(|duration| usize::try_from(duration.as_secs()))
+                .transpose()
+                .map_err(|_| GitHubProviderError::InvalidResponse)?;
+            let next_refresh = token
+                .refresh_token()
+                .ok_or(GitHubProviderError::InvalidResponse)?;
+            Ok(GitHubUserGrant {
+                actor,
+                access: credential(access, expiry(now_ms, access_lifetime)?)?,
+                refresh: Some(credential(
+                    next_refresh.secret(),
+                    expiry(now_ms, token.extra_fields().refresh_token_expires_in)?,
+                )?),
+            })
         }
-        let sdk = GitHubOAuth::new(ClientId::new(client_id.to_owned()))
-            .set_auth_type(AuthType::RequestBody)
-            .set_client_secret(ClientSecret::new(token_text(client_secret)?.to_owned()))
-            .set_token_uri(
-                TokenUrl::new(TOKEN_URL.to_owned())
-                    .map_err(|_| GitHubProviderError::Unavailable)?,
-            );
-        let refresh = RefreshToken::new(token_text(&refresh.token)?.to_owned());
-        let transport = |request| self.refresh_http(request);
-        let token = sdk
-            .exchange_refresh_token(&refresh)
-            .request_async(&transport)
-            .await
-            .map_err(|error| match error {
-                oauth2::RequestTokenError::Request(failure) => failure,
-                oauth2::RequestTokenError::ServerResponse(response)
-                    if invalid_refresh(response.error()) =>
-                {
-                    GitHubProviderError::Rejected
-                }
-                _ => GitHubProviderError::InvalidResponse,
-            })?;
-        if token.token_type() != &oauth2::basic::BasicTokenType::Bearer {
-            return Err(GitHubProviderError::InvalidResponse);
-        }
-        let access = token.access_token().secret();
-        let actor = self.actor(access).await?;
-        if actor.id != grant.actor.id {
-            return Err(GitHubProviderError::Rejected);
-        }
-        let access_lifetime = token
-            .expires_in()
-            .map(|duration| usize::try_from(duration.as_secs()))
-            .transpose()
-            .map_err(|_| GitHubProviderError::InvalidResponse)?;
-        let next_refresh = token
-            .refresh_token()
-            .ok_or(GitHubProviderError::InvalidResponse)?;
-        Ok(GitHubUserGrant {
-            actor,
-            access: credential(access, expiry(now_ms, access_lifetime)?)?,
-            refresh: Some(credential(
-                next_refresh.secret(),
-                expiry(now_ms, token.extra_fields().refresh_token_expires_in)?,
-            )?),
-        })
     }
 
     async fn refresh_http(
-        &self,
+        http: reqwest::Client,
         request: oauth2::HttpRequest,
     ) -> Result<oauth2::HttpResponse, GitHubProviderError> {
         if request.method() != oauth2::http::Method::POST || request.uri() != TOKEN_URL {
             return Err(GitHubProviderError::InvalidResponse);
         }
         let (parts, body) = request.into_parts();
-        let mut response = self
-            .http
+        let mut response = http
             .post(TOKEN_URL)
             .headers(parts.headers)
             .body(body)
@@ -371,15 +488,48 @@ impl GitHubProvider {
             .map_err(|_| GitHubProviderError::InvalidResponse)
     }
 
+    pub(crate) async fn verify_app_user(
+        &self,
+        client_id: &str,
+        client_secret: &ExternalSecret,
+        user: &GitHubUserGrant,
+    ) -> Result<(), GitHubProviderError> {
+        validate_client_id(client_id)?;
+        let client = Octocrab::builder()
+            .basic_auth(client_id.to_owned(), token_text(client_secret)?.to_owned())
+            .build_with_reqwest(self.http.clone())
+            .map_err(classify_sdk)?;
+        let access = token_text(&user.access.token)?;
+        let record = client
+            .apps()
+            .application(client_id)
+            .check_token(access)
+            .await
+            .map_err(classify_sdk)?;
+        let echoed = Zeroizing::new(record.token);
+        if echoed.as_str() != access
+            || record.app.client_id != client_id
+            || record.user.as_ref().map(|author| author.id) != Some(UserId(user.actor.id.get()))
+        {
+            return Err(GitHubProviderError::Rejected);
+        }
+        Ok(())
+    }
+
     pub async fn scoped_user_access(
         &self,
         client_id: &str,
         client_secret: &ExternalSecret,
         user: &GitHubUserGrant,
-        installation: NonZeroU64,
-        scope: &GitHubScope,
-        now_ms: i64,
+        request: GitHubScopeRequest<'_>,
     ) -> Result<GitHubCredential, GitHubProviderError> {
+        let GitHubScopeRequest {
+            installation,
+            scope,
+            now_ms,
+            deadline,
+        } = request;
+        ensure_provider_deadline(deadline)?;
         validate_client_id(client_id)?;
         let client = Octocrab::builder()
             .basic_auth(client_id.to_owned(), token_text(client_secret)?.to_owned())
@@ -408,7 +558,7 @@ impl GitHubProvider {
         {
             return Err(GitHubProviderError::Scope);
         }
-        self.verify_user_repositories(&token, InstallationId(installation.get()), scope)
+        self.verify_user_repositories(&token, InstallationId(installation.get()), scope, deadline)
             .await?;
         let expires_at_ms = issued.expires_at.map(|time| time.as_millisecond());
         if expires_at_ms.is_some_and(|time| time <= now_ms) {
@@ -421,10 +571,15 @@ impl GitHubProvider {
         &self,
         app: NonZeroU64,
         private_key: &ExternalSecret,
-        installation: NonZeroU64,
-        scope: &GitHubScope,
-        now_ms: i64,
+        request: GitHubScopeRequest<'_>,
     ) -> Result<GitHubBotGrant, GitHubProviderError> {
+        let GitHubScopeRequest {
+            installation,
+            scope,
+            now_ms,
+            deadline,
+        } = request;
+        ensure_provider_deadline(deadline)?;
         let key = EncodingKey::from_rsa_pem(private_key.expose())
             .map_err(|_| GitHubProviderError::Rejected)?;
         let app_id = AppId(app.get());
@@ -445,6 +600,7 @@ impl GitHubProvider {
         {
             return Err(GitHubProviderError::Scope);
         }
+        ensure_provider_deadline(deadline)?;
         let app = client.apps().get().await.map_err(classify_sdk)?;
         let slug = app
             .slug
@@ -464,6 +620,7 @@ impl GitHubProvider {
                 .collect(),
         );
         request.permissions = Some(permissions(scope));
+        ensure_provider_deadline(deadline)?;
         let issued = client
             .apps()
             .create_installation_access_token(installation_id, &request)
@@ -476,6 +633,7 @@ impl GitHubProvider {
             .map(|time| time.as_millisecond())
             .filter(|time| *time > now_ms)
             .ok_or(GitHubProviderError::InvalidResponse)?;
+        ensure_provider_deadline(deadline)?;
         let account = self
             .bearer_client(&token)?
             .users(&login)
@@ -551,10 +709,12 @@ impl GitHubProvider {
         token: &str,
         installation: InstallationId,
         scope: &GitHubScope,
+        deadline: tokio::time::Instant,
     ) -> Result<(), GitHubProviderError> {
         let client = self.bearer_client(token)?;
         let mut repositories = Vec::new();
         for page in 1..=5u32 {
+            ensure_provider_deadline(deadline)?;
             let result = client
                 .current()
                 .installation_repositories(installation)
@@ -592,12 +752,40 @@ impl GitHubProvider {
     }
 
     fn device_client(&self) -> Result<Octocrab, GitHubProviderError> {
-        Octocrab::builder()
-            .base_uri(LOGIN)
-            .map_err(classify_sdk)?
-            .add_header(ACCEPT, "application/json".to_owned())
-            .build_with_reqwest(self.http.clone())
-            .map_err(classify_sdk)
+        let connector = ReqwestConnector::new(self.http.clone());
+        let transport = service_fn(move |request: oauth2::http::Request<OctoBody>| {
+            let connector = connector.clone();
+            async move {
+                let (parts, body) = connector
+                    .oneshot(request)
+                    .await
+                    .map_err(classify_sdk)?
+                    .into_parts();
+                let bytes = Limited::new(body, MAX_REFRESH_RESPONSE)
+                    .collect()
+                    .await
+                    .map_err(|_| GitHubProviderError::InvalidResponse)?
+                    .to_bytes();
+                if parts.status.is_success() {
+                    classify_device_response(&bytes)?;
+                }
+                Ok::<_, GitHubProviderError>(oauth2::http::Response::from_parts(
+                    parts,
+                    Full::new(bytes),
+                ))
+            }
+        });
+        let headers = Arc::new(vec![
+            (USER_AGENT, HeaderValue::from_static("chapchoo")),
+            (ACCEPT, HeaderValue::from_static("application/json")),
+        ]);
+        OctocrabBuilder::new_empty()
+            .with_service(transport)
+            .with_layer(&BaseUriLayer::new(oauth2::http::Uri::from_static(LOGIN)))
+            .with_layer(&ExtraHeadersLayer::new(headers))
+            .with_auth(AuthState::None)
+            .build()
+            .map_err(|never| match never {})
     }
 
     fn bearer_client(&self, token: &str) -> Result<Octocrab, GitHubProviderError> {
@@ -610,6 +798,26 @@ impl GitHubProvider {
             .personal_token(token.to_owned())
             .build_with_reqwest(self.http.clone())
             .map_err(classify_sdk)
+    }
+}
+
+fn classify_device_response(bytes: &[u8]) -> Result<(), GitHubProviderError> {
+    #[derive(Deserialize)]
+    struct ErrorCode<'a> {
+        error: Option<&'a str>,
+    }
+    let code = serde_json::from_slice::<ErrorCode<'_>>(bytes)
+        .map_err(|_| GitHubProviderError::InvalidResponse)?;
+    match code.error {
+        Some("access_denied" | "bad_verification_code" | "incorrect_device_code") => {
+            Err(GitHubProviderError::Rejected)
+        }
+        Some("expired_token") => Err(GitHubProviderError::DeviceExpired),
+        Some("device_flow_disabled" | "incorrect_client_credentials") => {
+            Err(GitHubProviderError::DeviceDisabled)
+        }
+        Some("authorization_pending" | "slow_down") | None => Ok(()),
+        Some(_) => Err(GitHubProviderError::InvalidResponse),
     }
 }
 
@@ -680,6 +888,19 @@ fn permissions(scope: &GitHubScope) -> HashMap<String, String> {
             )
         })
         .collect()
+}
+
+fn validate_device(codes: &DeviceCodes) -> Result<(), GitHubProviderError> {
+    if codes.verification_uri != VERIFY_DEVICE
+        || !ascii_token(&codes.device_code, 4096)
+        || !ascii_token(&codes.user_code, 64)
+        || codes.interval == 0
+        || codes.interval >= codes.expires_in
+        || codes.expires_in > 1800
+    {
+        return Err(GitHubProviderError::InvalidResponse);
+    }
+    Ok(())
 }
 
 fn validate_client_id(id: &str) -> Result<(), GitHubProviderError> {
@@ -769,6 +990,34 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    #[test]
+    fn device_exchange_preserves_provider_failure_causes() {
+        assert_eq!(
+            classify_device_response(br#"{"error":"access_denied"}"#),
+            Err(GitHubProviderError::Rejected)
+        );
+        assert_eq!(
+            classify_device_response(br#"{"error":"expired_token"}"#),
+            Err(GitHubProviderError::DeviceExpired)
+        );
+        assert_eq!(
+            classify_device_response(br#"{"error":"device_flow_disabled"}"#),
+            Err(GitHubProviderError::DeviceDisabled)
+        );
+        assert_eq!(
+            classify_device_response(br#"{"error":"authorization_pending"}"#),
+            Ok(())
+        );
+        assert_eq!(
+            classify_device_response(br#"{"error":"slow_down"}"#),
+            Ok(())
+        );
+        assert_eq!(
+            classify_device_response(br#"{"access_token":"fixture"}"#),
+            Ok(())
+        );
+    }
 
     #[test]
     fn installation_requires_complete_evidence_before_sdk_discards_fields()

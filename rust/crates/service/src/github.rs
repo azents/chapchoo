@@ -4,5 +4,5 @@ mod provider;
 
 pub use provider::{
     DeviceChallenge, DevicePoll, GitHubActor, GitHubBotGrant, GitHubCredential, GitHubProvider,
-    GitHubProviderError, GitHubUserGrant,
+    GitHubProviderError, GitHubScopeRequest, GitHubUserGrant,
 };

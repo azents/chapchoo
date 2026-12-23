@@ -90,6 +90,12 @@ pub use chapchoo_persistence::{
     MacMoveAction, MacMoveState,
 };
 pub use chapchoo_persistence::{
+    AgentGitHubApp, AgentGitHubAppSelection, GitHubAppChange, GitHubAppGrant, GitHubAppGrantPage,
+    GitHubAppPage, GitHubAppRegistration, GitHubAppReplacement, GitHubAppSelection,
+    GitHubAppSource, GitHubAppSourceView, GitHubAppWithdrawal, GitHubDeviceFailure,
+    GitHubDeviceTarget, GitHubGrantTarget,
+};
+pub use chapchoo_persistence::{
     AgentGitHubPatSelection, GitHubPatChange, GitHubPatGrant, GitHubPatPage,
     PrepareDispatchAdmission,
 };
@@ -113,7 +119,8 @@ pub use chapchoo_persistence::{
     SessionDaysEdit, SessionDaysView, SessionPolicyEdits, SessionPolicyView,
 };
 pub use computers::{
-    ComputerPolicy, ComputersService, GitHubConnectionError, PreparedComponentConnection,
+    ComputerPolicy, ComputersService, GitHubAppDeviceState, GitHubAppDeviceView,
+    GitHubConnectionError, GitHubDeviceStart, GitHubResolvedUser, PreparedComponentConnection,
 };
 pub use conversation::{
     AcceptedConversationAnswer, AcceptedConversationInput, AcceptedConversationStop,
