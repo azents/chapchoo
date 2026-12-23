@@ -688,6 +688,7 @@ export function useGitHubTools({
   }
 
   function chooseInstallation(value: string | null) {
+    if (busy) return;
     setInstallationId(value ?? undefined);
     setRepositories(undefined);
     setSelectedRepos([]);

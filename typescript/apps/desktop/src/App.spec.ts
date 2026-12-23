@@ -1375,6 +1375,10 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
   const firstAccountPage = new Promise<void>((resolve) => {
     releaseAccounts = resolve;
   });
+  let finishFirstRepositoryPage = (): void => {};
+  const firstRepositoryPage = new Promise<void>((resolve) => {
+    finishFirstRepositoryPage = resolve;
+  });
   let deviceStarts = 0;
   const cancellations: string[] = [];
   const grantPages: string[] = [];
@@ -1480,6 +1484,33 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
             }).finish(),
           );
         }
+        case "scope_choices": {
+          const { installationId } =
+            GitHub.GitHubScopeChoicesRequest.decode(request);
+          if (installationId === 1n) await firstRepositoryPage;
+          const installations = [1n, 2n].map((id) => ({
+            id,
+            accountId: id,
+            account: `Account ${id}`,
+            permissions: [],
+          }));
+          return Array.from(
+            GitHub.GitHubScopeChoices.encode({
+              installations: installationId === 0n ? installations : [],
+              repositories:
+                installationId === 0n
+                  ? []
+                  : [
+                      {
+                        id: installationId,
+                        fullName: `fixture/repo-${installationId}`,
+                      },
+                    ],
+              nextPage: 0,
+              actorLogin: "other-app-account",
+            }).finish(),
+          );
+        }
         default:
           throw new Error(`Unexpected GitHub fixture operation: ${operation}`);
       }
@@ -1541,6 +1572,27 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
   await expect
     .poll(() => cancellations)
     .toEqual([registrationIds.first, registrationIds.second]);
+  await dialog
+    .getByRole("button", { name: "Find available GitHub access" })
+    .click();
+  const installation = dialog.getByRole("combobox", {
+    name: "GitHub installation",
+  });
+  await installation.click();
+  await page.getByRole("option", { name: "Account 1" }).click();
+  await expect(installation).toBeDisabled();
+  finishFirstRepositoryPage();
+  await expect(
+    dialog.getByRole("checkbox", { name: "fixture/repo-1" }),
+  ).toBeVisible();
+  await installation.click();
+  await page.getByRole("option", { name: "Account 2" }).click();
+  await expect(
+    dialog.getByRole("checkbox", { name: "fixture/repo-2" }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("checkbox", { name: "fixture/repo-1" }),
+  ).toHaveCount(0);
 });
 
 test("pairs only after explicit confirmation, pauses and removes the chosen device", async ({

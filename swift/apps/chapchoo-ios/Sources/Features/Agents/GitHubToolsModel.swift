@@ -26,6 +26,7 @@ final class GitHubToolsModel {
   struct DeviceAttempt {
     let scope: Chapchoo_Authentication_Scope
     let registration: String
+    let generation: UInt64
     var session: Chapchoo_Computers_GitHubDeviceSession
 
     var request: Chapchoo_Computers_GitHubDeviceRequest {
@@ -49,6 +50,7 @@ final class GitHubToolsModel {
   private(set) var repositories: [Chapchoo_Computers_GitHubRepositoryChoice] = []
   private(set) var actor = ""
   private(set) var device: DeviceAttempt?
+  private var deviceGeneration: UInt64 = 0
 
   var mode: Mode = .token
   var registrationID: String?
@@ -239,9 +241,9 @@ final class GitHubToolsModel {
   }
 
   private func readGrants(_ registration: String, scope: Chapchoo_Authentication_Scope)
-    async throws
+    async throws -> [Chapchoo_Computers_GitHubAppGrant]
   {
-    grants = try await collectClientPages { cursor in
+    try await collectClientPages { cursor in
       let page = try await active.listGitHubAppGrants(
         .with {
           $0.scope = scope
@@ -253,11 +255,24 @@ final class GitHubToolsModel {
   }
 
   func changeRegistration() async {
+    retireDevice()
     clearScope()
     grantID = nil
     grants = []
-    guard let registrationID else { return }
-    await perform { try await readGrants(registrationID, scope: scope) }
+    guard let registrationID, mode == .user else { return }
+    let registrationScope = scope
+    await perform {
+      let accounts = try await readGrants(registrationID, scope: registrationScope)
+      try Task.checkCancellation()
+      guard matchesRegistration(registrationID, scope: registrationScope) else { return }
+      grants = accounts
+    }
+  }
+
+  private func matchesRegistration(
+    _ registration: String, scope registrationScope: Chapchoo_Authentication_Scope
+  ) -> Bool {
+    mode == .user && registrationID == registration && scope == registrationScope
   }
 
   func registerApp() async {
@@ -273,6 +288,7 @@ final class GitHubToolsModel {
         })
       try Task.checkCancellation()
       clientSecret = ""
+      retireDevice()
       registrations.append(registration)
       registrationID = registration.id
       grantID = nil
@@ -282,8 +298,10 @@ final class GitHubToolsModel {
   }
 
   func startDevice(renew: Bool) async {
-    guard let registrationID else { return }
+    guard let registrationID, mode == .user else { return }
     await perform {
+      retireDevice()
+      let generation = deviceGeneration
       let registrationScope = scope
       let session = try await active.startGitHubDevice(
         .with {
@@ -292,20 +310,36 @@ final class GitHubToolsModel {
           $0.requestID = UUID().uuidString
           if renew, let grantID { $0.reauthorizeGrantID = grantID }
         })
-      try Task.checkCancellation()
-      device = DeviceAttempt(
-        scope: registrationScope, registration: registrationID, session: session)
+      let attempt = DeviceAttempt(
+        scope: registrationScope, registration: registrationID, generation: generation,
+        session: session)
+      guard !Task.isCancelled, generation == deviceGeneration,
+        matchesRegistration(registrationID, scope: registrationScope)
+      else {
+        cancel(attempt)
+        return
+      }
+      device = attempt
     }
+  }
+
+  private func currentAttempt(id: String) -> DeviceAttempt? {
+    guard let device, device.session.id == id, device.generation == deviceGeneration,
+      matchesRegistration(device.registration, scope: device.scope)
+    else { return nil }
+    return device
   }
 
   func observeDevice(id: String) async {
     do {
-      while var attempt = device, attempt.session.id == id {
+      while var attempt = currentAttempt(id: id) {
         let delay: TimeInterval
         switch attempt.session.state {
         case .authorized(let result):
-          try await readGrants(attempt.registration, scope: attempt.scope)
+          let accounts = try await readGrants(attempt.registration, scope: attempt.scope)
           try Task.checkCancellation()
+          guard currentAttempt(id: id) != nil else { return }
+          grants = accounts
           grantID = result.grantID
           device = nil
           clearScope()
@@ -320,22 +354,35 @@ final class GitHubToolsModel {
           return
         }
         try await Task.sleep(for: .seconds(delay))
+        guard currentAttempt(id: id) != nil else { return }
         attempt.session = try await active.pollGitHubDevice(attempt.request)
         try Task.checkCancellation()
-        guard device?.session.id == id else { return }
+        guard currentAttempt(id: id) != nil else { return }
         device = attempt
       }
     } catch is CancellationError {
       return
     } catch {
-      if !Task.isCancelled { self.error = ClientModel.message(error) }
+      guard !Task.isCancelled, currentAttempt(id: id) != nil else { return }
+      retireDevice()
+      self.error = ClientModel.message(error)
     }
   }
 
-  func cancelDevice() async {
+  func retireDevice() {
+    deviceGeneration &+= 1
     guard let attempt = device else { return }
     device = nil
-    await perform { _ = try await active.cancelGitHubDevice(attempt.request) }
+    cancel(attempt)
+  }
+
+  private func cancel(_ attempt: DeviceAttempt) {
+    switch attempt.session.state {
+    case .starting, .pending, .polling:
+      Task { [active] in _ = try? await active.cancelGitHubDevice(attempt.request) }
+    case .authorized, .failed, .cancelled, nil:
+      break
+    }
   }
 
   private func scopePage(page: UInt32, installationID: UInt64) async throws

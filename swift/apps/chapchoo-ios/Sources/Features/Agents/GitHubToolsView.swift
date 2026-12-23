@@ -51,7 +51,10 @@ struct GitHubToolsView: View {
     .task(id: model.device?.session.id) {
       if let id = model.device?.session.id { await model.observeDevice(id: id) }
     }
-    .onDisappear { model.clearSecrets() }
+    .onDisappear {
+      model.retireDevice()
+      model.clearSecrets()
+    }
     .confirmationDialog("Disconnect GitHub?", isPresented: $disconnecting) {
       Button("Disconnect", role: .destructive) { Task { await model.disconnect() } }
     } message: {
@@ -115,6 +118,7 @@ struct GitHubToolsView: View {
         Text("As a GitHub bot").tag(GitHubToolsModel.Mode.bot)
       }
       .onChange(of: model.mode) {
+        model.retireDevice()
         model.clearScope()
         Task { await model.loadCatalog() }
       }
@@ -138,7 +142,7 @@ struct GitHubToolsView: View {
       Button("Cancel", role: .cancel) {
         model.clearSecrets()
         editing = false
-        Task { await model.cancelDevice() }
+        model.retireDevice()
       }
       .disabled(model.busy)
     }
@@ -183,6 +187,7 @@ struct GitHubToolsView: View {
       if model.allowsTeamRegistration {
         Toggle("Use a Team GitHub App", isOn: $form.useTeamRegistration)
           .onChange(of: model.useTeamRegistration) {
+            model.retireDevice()
             model.registrationID = nil
             Task {
               await model.changeRegistration()
@@ -196,7 +201,10 @@ struct GitHubToolsView: View {
           Text(app.name).tag(Optional(app.id))
         }
       }
-      .onChange(of: model.registrationID) { Task { await model.changeRegistration() } }
+      .onChange(of: model.registrationID) {
+        model.retireDevice()
+        Task { await model.changeRegistration() }
+      }
       DisclosureGroup("Register a GitHub App", isExpanded: $registeringApp) {
         TextField("App name", text: $form.appName)
         TextField("Client ID", text: $form.clientID)
@@ -207,13 +215,21 @@ struct GitHubToolsView: View {
           .disabled(model.appName.isEmpty || model.clientID.isEmpty || model.clientSecret.isEmpty)
       }
       if model.registrationID != nil {
-        Picker("GitHub account", selection: $form.grantID) {
+        Picker(
+          "GitHub account",
+          selection: Binding(
+            get: { model.grantID },
+            set: { value in
+              model.retireDevice()
+              model.grantID = value
+              model.clearScope()
+            })
+        ) {
           Text("Select an account").tag(nil as String?)
           ForEach(model.grants, id: \.id) { grant in
             Text("@\(grant.login)").tag(Optional(grant.id))
           }
         }
-        .onChange(of: model.grantID) { model.clearScope() }
         if model.device == nil {
           if model.selectedGrant?.signInRequired == true {
             Button("Sign In Again") { Task { await model.startDevice(renew: true) } }
@@ -231,7 +247,7 @@ struct GitHubToolsView: View {
         } else {
           ProgressView("Waiting for GitHub…")
         }
-        Button("Cancel Sign-in") { Task { await model.cancelDevice() } }
+        Button("Cancel Sign-in") { model.retireDevice() }
       }
     }
   }

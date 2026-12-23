@@ -453,6 +453,7 @@ export function GitHubToolsView({
               {installations && (
                 <Select
                   label="GitHub installation"
+                  disabled={busy}
                   data={installations.installations.map((item) => ({
                     label: item.account,
                     value: item.id.toString(),
