@@ -71,6 +71,21 @@ impl GitHubToolCredentials {
         }
     }
 
+    pub(super) async fn comment_target(
+        &self,
+        token: &ExternalSecret,
+        owner: &str,
+        repository: &str,
+        number: u64,
+    ) -> Option<crate::github::GitHubCommentTarget> {
+        self.provider
+            .as_ref()
+            .ok()?
+            .comment_target(token, owner, repository, number)
+            .await
+            .ok()
+    }
+
     pub(super) async fn target(
         &self,
         target: BoundExternalMcpTarget,
@@ -110,7 +125,7 @@ impl GitHubToolCredentials {
                 usage.integration_id,
                 usage.settings,
                 bearer.grant_revision.as_deref(),
-                false,
+                None,
             ),
         )
         .await
@@ -186,7 +201,7 @@ impl GitHubToolCredentials {
                                 usage.connector,
                                 usage.execution,
                                 usage.integration_id,
-                                &target.revision,
+                                &target.credential_revision,
                             );
                             self.refresh_runtime_user(
                                 usage.store,

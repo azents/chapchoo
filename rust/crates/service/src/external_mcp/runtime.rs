@@ -83,6 +83,7 @@ impl ScopeKey {
 struct Selection {
     key: ScopeKey,
     tools: Vec<(String, SecretDigest, CompleteMcpCatalogue)>,
+    slots: Vec<(String, u64)>,
 }
 
 #[derive(Debug)]
@@ -191,7 +192,7 @@ impl ExternalMcpRuntime {
                 &selected.integration_id,
                 &selected.settings_key,
                 current_grant,
-                true,
+                Some(revision),
             ),
         )
         .await
@@ -225,7 +226,7 @@ impl ExternalMcpRuntime {
                 &selected.integration_id,
                 &selected.settings_key,
                 bearer.grant_revision.as_deref(),
-                true,
+                Some(revision),
             ),
         )
         .await
@@ -431,6 +432,10 @@ impl ExternalMcpRuntime {
         retained.push_back(Selection {
             key,
             tools: selected,
+            slots: entries
+                .iter()
+                .map(|item| (item.integration_id.clone(), item.model_slot))
+                .collect(),
         });
         Ok(ExternalCataloguePage {
             catalogues: entries,
@@ -460,6 +465,173 @@ impl ExternalMcpRuntime {
             .lock()
             .retain(|selection| !retired.contains(&&selection.key));
         Ok(())
+    }
+
+    pub(crate) async fn github_comment_preview(
+        &self,
+        source: &ConnectorSource<'_>,
+        conversation: &str,
+        target: &chapchoo_persistence::ConversationDeliveryTarget,
+        candidate: crate::conversation::normalize::github::GitHubCommentCandidate,
+    ) -> Option<crate::conversation::normalize::github::GitHubCommentPreview> {
+        use crate::conversation::normalize::github::{
+            CommentOccurrence, CommentResult, GitHubCommentPreview, GitHubCommentTarget,
+        };
+        use chapchoo_domain::{GitHubAccess, GitHubPermission, local_mcp::short_external_name};
+        use chapchoo_persistence::{BoundExternalMcpTarget, GitHubConnectionIdentity};
+
+        let retained: Vec<_> = self
+            .selected
+            .lock()
+            .iter()
+            .rev()
+            .filter(|entry| {
+                entry.key.session == source.session_id
+                    && entry.key.control == source.control_id
+                    && entry.key.connection == source.connection_id
+                    && entry.key.conversation == conversation
+            })
+            .filter_map(|entry| {
+                let (id, _) = entry.slots.iter().find(|(_, slot)| {
+                    short_external_name(*slot).as_deref() == Some(candidate.server.as_str())
+                })?;
+                let (id, settings, _) = entry.tools.iter().find(|(tool_id, _, catalogue)| {
+                    id == tool_id
+                        && catalogue.tool(&candidate.tool).is_some_and(|tool| {
+                            crate::conversation::normalize::github::compatible_schema(
+                                &candidate, tool,
+                            )
+                        })
+                })?;
+                Some((entry.key.clone(), id.clone(), settings.clone()))
+            })
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        tokio::time::timeout_at(deadline, async {
+            for (key, id, settings) in retained {
+                let preparation = key.retention().preparation;
+                let scope = McpAppliedScope {
+                    preparation,
+                    target,
+                };
+                if let CommentOccurrence::NotExecuted(rejection) = &candidate.outcome {
+                    if self
+                        .store
+                        .is_applied_github_capture(source, &scope, &id)
+                        .await
+                        .ok()?
+                    {
+                        return Some(GitHubCommentPreview {
+                            login: None,
+                            target: None,
+                            body: candidate.body,
+                            result: Some((*rejection).into()),
+                        });
+                    }
+                    continue;
+                }
+                let Ok(BoundExternalMcpTarget::GitHub(binding)) = self
+                    .store
+                    .admit_mcp_settings_for_call(source, &scope, &id, &settings)
+                    .await
+                else {
+                    continue;
+                };
+                let actor = computer_github_actor(&binding);
+                let app_scope = match &binding.identity {
+                    GitHubConnectionIdentity::Bot { scope, .. }
+                    | GitHubConnectionIdentity::User { scope, .. } => Some(scope.clone()),
+                    GitHubConnectionIdentity::Pat { .. } => None,
+                };
+                let bearer = self
+                    .github
+                    .resolve(
+                        *binding,
+                        super::github::GitHubUse {
+                            store: &self.store,
+                            connector: source,
+                            execution: &scope.preparation.execution,
+                            integration_id: &id,
+                            settings: &settings,
+                        },
+                        deadline,
+                    )
+                    .await
+                    .ok()?;
+                let verified = self
+                    .github
+                    .comment_target(
+                        &bearer.token,
+                        &candidate.owner,
+                        &candidate.repository,
+                        candidate.number,
+                    )
+                    .await?;
+                self.store
+                    .verify_github_bearer(
+                        source,
+                        &scope.preparation.execution,
+                        &id,
+                        &settings,
+                        bearer.grant_revision.as_deref(),
+                        None,
+                    )
+                    .await
+                    .ok()?;
+                if let Some(scope) = app_scope {
+                    let permission = if verified.pull_request {
+                        GitHubPermission::PullRequests
+                    } else {
+                        GitHubPermission::Issues
+                    };
+                    if scope.account_id().get() != verified.owner_id
+                        || !scope
+                            .repositories()
+                            .iter()
+                            .any(|repository| repository.get() == verified.repository_id)
+                        || scope.permissions().get(&permission) != Some(&GitHubAccess::Write)
+                    {
+                        return None;
+                    }
+                }
+                let (login, comment_id, result) = match candidate.outcome {
+                    CommentOccurrence::NotExecuted(_) => return None,
+                    CommentOccurrence::Approval => (Some(actor.login), None, None),
+                    CommentOccurrence::ProviderError => {
+                        (None, None, Some(CommentResult::ProviderError))
+                    }
+                    CommentOccurrence::VerificationFailed => {
+                        (None, None, Some(CommentResult::VerificationFailed))
+                    }
+                    CommentOccurrence::Published { id, url }
+                        if url == format!("{}#issuecomment-{id}", verified.url) =>
+                    {
+                        (None, Some(id.to_string()), Some(CommentResult::Posted))
+                    }
+                    CommentOccurrence::Published { .. } => {
+                        (None, None, Some(CommentResult::VerificationFailed))
+                    }
+                };
+                return Some(GitHubCommentPreview {
+                    login,
+                    target: Some(GitHubCommentTarget {
+                        url: verified.url,
+                        repository: verified.repository,
+                        repository_id: verified.repository_id.to_string(),
+                        issue_id: verified.issue_id.to_string(),
+                        number: candidate.number,
+                        pull_request: verified.pull_request,
+                        comment_id,
+                    }),
+                    body: candidate.body,
+                    result,
+                });
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     pub async fn call(

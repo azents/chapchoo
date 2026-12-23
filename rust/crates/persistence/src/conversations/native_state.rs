@@ -17,6 +17,7 @@ pub enum ChatProgress {
     Computer,
     Writing,
     External(Option<String>),
+    GitHub,
     OtherBuiltin,
 }
 
@@ -26,6 +27,8 @@ struct ActivityRow {
     activity: String,
     #[diesel(sql_type=Nullable<Text>)]
     display_name: Option<String>,
+    #[diesel(sql_type=Nullable<Text>)]
+    integration_kind: Option<String>,
 }
 
 impl ActivityRow {
@@ -34,6 +37,9 @@ impl ActivityRow {
             "THINKING" => ChatProgress::Thinking,
             "COMPUTER" => ChatProgress::Computer,
             "WRITING" => ChatProgress::Writing,
+            "EXTERNAL" if self.integration_kind.as_deref() == Some("GITHUB") => {
+                ChatProgress::GitHub
+            }
             "EXTERNAL" => ChatProgress::External(self.display_name),
             "OTHER_BUILTIN" => ChatProgress::OtherBuiltin,
             _ => return Err(StoreError::Integrity),
@@ -54,10 +60,23 @@ pub struct ConversationNativePreparation {
     pub node: String,
     pub adapter: String,
     pub codex: String,
+    #[serde(default)]
+    pub github_computer_revision: Option<String>,
 }
 impl ConversationNativePreparation {
     fn validate(&self) -> Result<(), StoreError> {
         if self.codex.is_empty() || self.node.is_empty() != self.adapter.is_empty() {
+            return Err(StoreError::InvalidInput);
+        }
+        if self
+            .github_computer_revision
+            .as_deref()
+            .is_some_and(|revision| {
+                revision.is_empty()
+                    || revision.len() > 128
+                    || !revision.bytes().all(|byte| byte.is_ascii_graphic())
+            })
+        {
             return Err(StoreError::InvalidInput);
         }
         for version in [&self.node, &self.adapter, &self.codex] {
@@ -284,7 +303,12 @@ impl Store {
                                 .preparation
                                 .as_ref()
                                 .zip(preparation.as_ref())
-                                .is_some_and(|(a, b)| a != b)
+                                .is_some_and(|(a, b)| {
+                                    // A new launcher can report a different socket outcome
+                                    // while using the same retained capture position.
+                                    a.freshness != b.freshness || a.node != b.node
+                                        || a.adapter != b.adapter || a.codex != b.codex
+                                })
                             || previous
                                 .authentication_id
                                 .zip(authentication)
@@ -422,7 +446,7 @@ impl Store {
             {
                 let clock = crate::directory::database_now!(connection, dialect);
                 view.chat_progress = diesel::sql_query(dialect.query(
-                    "SELECT a.activity,i.display_name FROM conversation_chat_activity a
+                    "SELECT a.activity,i.display_name,i.kind AS integration_kind FROM conversation_chat_activity a
                      JOIN connector_connections r ON r.connection_id=a.connection_id AND r.computer_id=?
                      JOIN connector_sessions s ON s.id=r.session_id AND s.execution_id=a.execution_id AND s.revoked_at IS NULL
                      JOIN control_instances ct ON ct.id=r.control_id AND ct.draining=FALSE

@@ -11,6 +11,50 @@ struct LiveChatQuestion: Identifiable, Sendable {
   }
 
   struct Permission: Decodable, Sendable {
+    struct GitHubComment: Decodable, Sendable {
+      enum Result: String, Decodable, Sendable {
+        case posted, providerError, verificationFailed, authenticationRequired, cancelled
+
+        var beforeDispatch: Bool {
+          self == .authenticationRequired || self == .cancelled
+        }
+      }
+
+      let login: String?
+      let repository: String?
+      let number: Int?
+      let pullRequest: Bool?
+      let url: URL?
+      let body: String
+      let commentId: String?
+      let result: Result?
+
+      var targetURL: URL? {
+        guard let number, number > 0, let repository, let pullRequest, let url,
+          url.scheme == "https",
+          url.host() == "github.com",
+          url.user() == nil,
+          url.password() == nil,
+          url.port == nil,
+          url.query() == nil,
+          url.fragment() == nil
+        else { return nil }
+        let segments = repository.split(separator: "/", omittingEmptySubsequences: false)
+        guard segments.count == 2, segments.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
+        else { return nil }
+        let target = pullRequest ? "pull" : "issues"
+        guard url.path() == "/\(repository)/\(target)/\(number)" else { return nil }
+        if let commentId {
+          guard let id = UInt64(commentId), id > 0,
+            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+          else { return nil }
+          components.fragment = "issuecomment-\(id)"
+          return components.url
+        }
+        return url
+      }
+    }
+
     struct Subject: Decodable, Sendable {
       struct ToolCall: Decodable, Sendable {
         struct Location: Decodable, Sendable {
@@ -85,6 +129,7 @@ struct LiveChatQuestion: Identifiable, Sendable {
     let description: String?
     let options: [PermissionOption]
     let subject: Subject?
+    let githubComment: GitHubComment?
   }
 
   struct Form: Decodable, Sendable {
@@ -354,7 +399,11 @@ extension ActiveClient {
       ]
       var fields: [AgentWorkField] = []
       for field in available.fields where field.totalBytes > 0 {
-        if preview, !previewFields.contains(field.field) { continue }
+        if preview, !previewFields.contains(field.field) {
+          guard field.field == .toolOutput, field.totalBytes <= 32_768,
+            fields.contains(where: { $0.kind == .description_ && $0.body == "GitHub comment" })
+          else { continue }
+        }
         let bytes = try await readRecordField(
           record, metadata: field, api: api, headers: headers, limit: preview ? 32_768 : nil)
         let content = presentRecordField(bytes, kind: field.field, preview: preview)

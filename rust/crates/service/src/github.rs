@@ -4,5 +4,7 @@ mod provider;
 
 pub use provider::{
     DeviceChallenge, DevicePoll, GitHubActor, GitHubBotGrant, GitHubCredential, GitHubProvider,
-    GitHubProviderError, GitHubScopeRequest, GitHubUserGrant,
+    GitHubProviderError, GitHubScopeChoices, GitHubScopeRequest, GitHubUserGrant,
 };
+
+pub(crate) use provider::{GitHubCommentTarget, GitHubScopeOrigin};

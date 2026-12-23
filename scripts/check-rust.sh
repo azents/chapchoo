@@ -61,6 +61,8 @@ allowed = {
         "agent-client-protocol", "serde", "serde_json", "reqwest", "rustls",
         "rustls-platform-verifier", "thiserror", "rmcp", "futures-util", "mime", "sse-stream",
         "octocrab", "oauth2", "tower", "http-body-util", "jiff", "rcgen", "tokio-rustls",
+        # Validate captured arguments against the selected MCP input schema.
+        "jsonschema",
     },
     "chapchoo-rpc": {
         "chapchoo-changes", "futures-util",

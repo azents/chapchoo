@@ -139,3 +139,15 @@ pub(super) async fn desktop_open_device() -> DesktopResult<()> {
 pub(super) async fn chat_open_external(url: String) -> DesktopResult<()> {
     settings::chat_open_external(url).await
 }
+
+#[tauri::command]
+pub(super) async fn desktop_local_github_call(
+    state: State<'_, DesktopState>,
+    operation: crate::client::github::GitHubOperation,
+    payload: Vec<u8>,
+) -> Result<Vec<u8>, crate::client::connections::Error> {
+    use crate::client::connections::Error;
+    let host = state.host().await.map_err(|_| Error::MacUnavailable)?;
+    host.check().map_err(|_| Error::MacUnavailable)?;
+    crate::client::github::local_call(&host.computers, &host.owner, operation, payload).await
+}

@@ -18,13 +18,14 @@ pub struct GitHubResolvedUser {
 }
 
 impl ComputersService {
-    pub async fn resolve_github_app_user(
+    pub async fn resolve_github_app_user<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         target: GitHubGrantTarget<'_>,
         clock: AcceptanceTime,
         deadline: Instant,
     ) -> Result<GitHubResolvedUser, GitHubConnectionError> {
+        let actor = actor.into();
         let observed_at = Instant::now();
         let time_limit = deadline.min(observed_at + Duration::from_secs(15));
         let original_expiry = clock.now()?.saturating_add(
@@ -36,14 +37,14 @@ impl ComputersService {
             .unwrap_or(15_000),
         );
         let service = self.clone();
-        let actor = actor.clone();
+        let actor = GitHubOwner::from(actor);
         let scope = target.scope.clone();
         let registration_id = target.registration_id.to_owned();
         let grant_id = target.grant_id.to_owned();
         let work = tokio::spawn(async move {
             service
                 .run_github_user_resolution(
-                    &actor,
+                    actor.admission(),
                     GitHubGrantTarget {
                         scope: &scope,
                         registration_id: &registration_id,
@@ -62,7 +63,7 @@ impl ComputersService {
 
     async fn run_github_user_resolution(
         &self,
-        actor: &SecretDigest,
+        actor: OwnerAdmission<'_>,
         target: GitHubGrantTarget<'_>,
         clock: AcceptanceTime,
         (time_limit, original_expiry): (Instant, i64),
@@ -161,7 +162,7 @@ impl ComputersService {
 
     async fn rotate_github_user(
         &self,
-        actor: &SecretDigest,
+        actor: OwnerAdmission<'_>,
         target: GitHubGrantTarget<'_>,
         grant: &GitHubAppUserCredential,
         step: &GitHubRotation,

@@ -44,6 +44,7 @@ pub struct NativeComponentVersions {
 pub struct NativePreparationObservation {
     pub freshness: Freshness,
     pub versions: NativeComponentVersions,
+    pub github_computer_revision: Option<String>,
 }
 
 /// An exact complete combination, retained until physical retirement.

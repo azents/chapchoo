@@ -8,7 +8,9 @@ use std::{
 };
 
 use chapchoo_crypto::ExternalSecret;
-use chapchoo_domain::{GitHubRepositoryId, GitHubScope, is_github_app_client_id};
+use chapchoo_domain::{
+    GitHubAccess, GitHubPermission, GitHubRepositoryId, GitHubScope, is_github_app_client_id,
+};
 use http_body_util::{BodyExt as _, Full, Limited};
 use octocrab::{
     AuthState, OctoBody, Octocrab, OctocrabBuilder,
@@ -38,6 +40,36 @@ const MAX_REFRESH_RESPONSE: usize = 64 * 1024;
 // 500 repositories. Bound that response separately from OAuth token exchange.
 const MAX_INSTALLATION_RESPONSE: usize = 8 * 1024 * 1024;
 const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
+
+pub(crate) enum GitHubScopeOrigin<'a> {
+    User(&'a GitHubUserGrant),
+    Bot {
+        app: NonZeroU64,
+        private_key: &'a ExternalSecret,
+    },
+}
+
+#[derive(Debug)]
+pub struct GitHubInstallationChoice {
+    pub id: NonZeroU64,
+    pub account_id: NonZeroU64,
+    pub account: String,
+    pub permissions: BTreeMap<GitHubPermission, GitHubAccess>,
+}
+
+#[derive(Debug)]
+pub struct GitHubRepositoryChoice {
+    pub id: NonZeroU64,
+    pub full_name: String,
+}
+
+#[derive(Debug)]
+pub struct GitHubScopeChoices {
+    pub actor_login: String,
+    pub installations: Vec<GitHubInstallationChoice>,
+    pub repositories: Vec<GitHubRepositoryChoice>,
+    pub next_page: Option<u32>,
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 struct GitHubRefreshLifetime {
@@ -257,6 +289,15 @@ pub enum DevicePoll {
     Pending,
     SlowDown,
     Authorized(GitHubUserGrant),
+}
+
+pub(crate) struct GitHubCommentTarget {
+    pub issue_id: u64,
+    pub repository_id: u64,
+    pub owner_id: u64,
+    pub repository: String,
+    pub pull_request: bool,
+    pub url: String,
 }
 
 #[derive(Clone, Debug)]
@@ -514,6 +555,203 @@ impl GitHubProvider {
             return Err(GitHubProviderError::Rejected);
         }
         Ok(())
+    }
+
+    pub(crate) async fn comment_target(
+        &self,
+        token: &ExternalSecret,
+        owner: &str,
+        repository: &str,
+        number: u64,
+    ) -> Result<GitHubCommentTarget, GitHubProviderError> {
+        let client = self.bearer_client(token_text(token)?)?;
+        let issues = client.issues(owner, repository);
+        let repos = client.repos(owner, repository);
+        let (issue, repo) =
+            tokio::try_join!(issues.get(number), repos.get()).map_err(classify_sdk)?;
+        let full_name = repo.full_name.ok_or(GitHubProviderError::InvalidResponse)?;
+        let repo_owner = repo.owner.ok_or(GitHubProviderError::InvalidResponse)?;
+        let expected = format!("{owner}/{repository}");
+        let kind = if issue.pull_request.is_some() {
+            "pull"
+        } else {
+            "issues"
+        };
+        let url = format!("https://github.com/{full_name}/{kind}/{number}");
+        if issue.number != number
+            || !full_name.eq_ignore_ascii_case(&expected)
+            || issue.repository_url != repo.url
+            || repo.url.as_str() != format!("https://api.github.com/repos/{full_name}")
+            || issue.html_url.as_str() != url
+            || issue.id.0 == 0
+            || repo.id.0 == 0
+            || repo_owner.id.0 == 0
+        {
+            return Err(GitHubProviderError::InvalidResponse);
+        }
+        Ok(GitHubCommentTarget {
+            issue_id: issue.id.0,
+            repository_id: repo.id.0,
+            owner_id: repo_owner.id.0,
+            repository: full_name,
+            pull_request: issue.pull_request.is_some(),
+            url,
+        })
+    }
+
+    pub(crate) async fn scope_choices(
+        &self,
+        origin: GitHubScopeOrigin<'_>,
+        installation: Option<NonZeroU64>,
+        page: u32,
+    ) -> Result<GitHubScopeChoices, GitHubProviderError> {
+        const PAGE_SIZE: u8 = 25;
+        if page == 0 || page > 100 {
+            return Err(GitHubProviderError::Scope);
+        }
+        let (client, bot, actor_login) = match origin {
+            GitHubScopeOrigin::User(user) => (
+                self.bearer_client(token_text(&user.access.token)?)?,
+                false,
+                user.actor.login.clone(),
+            ),
+            GitHubScopeOrigin::Bot { app, private_key } => {
+                let key = EncodingKey::from_rsa_pem(private_key.expose())
+                    .map_err(|_| GitHubProviderError::Rejected)?;
+                let client = Octocrab::builder()
+                    .app(AppId(app.get()), key)
+                    .build_with_reqwest(self.http.clone())
+                    .map_err(classify_sdk)?;
+                let app = client.apps().get().await.map_err(classify_sdk)?;
+                let slug = app
+                    .slug
+                    .filter(|slug| validate_app_slug(slug))
+                    .ok_or(GitHubProviderError::InvalidResponse)?;
+                (client, true, format!("{slug}[bot]"))
+            }
+        };
+        if let Some(installation) = installation {
+            let installation = InstallationId(installation.get());
+            let (repositories, total_count) = if bot {
+                let mut request = CreateInstallationAccessToken::default();
+                request.permissions = Some(HashMap::from([("metadata".into(), "read".into())]));
+                let token = client
+                    .apps()
+                    .create_installation_access_token(installation, &request)
+                    .await
+                    .map_err(classify_sdk)?;
+                let token = Zeroizing::new(token.token);
+                let page = self
+                    .bearer_client(&token)?
+                    .apps()
+                    .installation_repositories()
+                    .per_page(PAGE_SIZE)
+                    .page(page)
+                    .send()
+                    .await
+                    .map_err(classify_sdk)?;
+                (page.repositories, page.total_count)
+            } else {
+                let page = client
+                    .current()
+                    .installation_repositories(installation)
+                    .per_page(PAGE_SIZE)
+                    .page(page)
+                    .send()
+                    .await
+                    .map_err(classify_sdk)?;
+                (page.repositories, page.total_count)
+            };
+            let repositories = repositories
+                .into_iter()
+                .map(|repo| {
+                    Ok(GitHubRepositoryChoice {
+                        id: NonZeroU64::new(repo.id.0)
+                            .ok_or(GitHubProviderError::InvalidResponse)?,
+                        full_name: repo
+                            .full_name
+                            .filter(|name| name.len() <= 320)
+                            .ok_or(GitHubProviderError::InvalidResponse)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, GitHubProviderError>>()?;
+            return Ok(GitHubScopeChoices {
+                actor_login,
+                installations: Vec::new(),
+                repositories,
+                next_page: (usize::try_from(page).unwrap_or(0) * usize::from(PAGE_SIZE)
+                    < total_count)
+                    .then_some(page + 1),
+            });
+        }
+        #[derive(Deserialize)]
+        struct InstallationPage {
+            installations: Vec<InstallationChoices>,
+        }
+        #[derive(Deserialize)]
+        struct InstallationChoices {
+            id: NonZeroU64,
+            account: Author,
+            permissions: BTreeMap<String, String>,
+            suspended_at: Option<String>,
+        }
+        // Octocrab's installation model does not retain all repository permissions.
+        // Decode the small public installation response using the same authenticated SDK.
+        let values = if bot {
+            client
+                .get::<Vec<InstallationChoices>, _, _>(
+                    "/app/installations",
+                    Some(&[("page", page), ("per_page", u32::from(PAGE_SIZE))]),
+                )
+                .await
+                .map_err(classify_sdk)?
+        } else {
+            client
+                .get::<InstallationPage, _, _>(
+                    "/user/installations",
+                    Some(&[("page", page), ("per_page", u32::from(PAGE_SIZE))]),
+                )
+                .await
+                .map_err(classify_sdk)?
+                .installations
+        };
+        let next_page = (values.len() == usize::from(PAGE_SIZE)).then_some(page + 1);
+        let installations = values
+            .into_iter()
+            .filter(|value| value.suspended_at.is_none())
+            .map(|value| {
+                let permissions = [
+                    GitHubPermission::Contents,
+                    GitHubPermission::Issues,
+                    GitHubPermission::PullRequests,
+                    GitHubPermission::Actions,
+                    GitHubPermission::Discussions,
+                ]
+                .into_iter()
+                .filter_map(|permission| {
+                    let access = match value.permissions.get(permission.provider_name())?.as_str() {
+                        "read" => GitHubAccess::Read,
+                        "write" => GitHubAccess::Write,
+                        _ => return None,
+                    };
+                    Some((permission, access))
+                })
+                .collect();
+                Ok(GitHubInstallationChoice {
+                    id: value.id,
+                    account_id: NonZeroU64::new(value.account.id.0)
+                        .ok_or(GitHubProviderError::InvalidResponse)?,
+                    account: value.account.login,
+                    permissions,
+                })
+            })
+            .collect::<Result<Vec<_>, GitHubProviderError>>()?;
+        Ok(GitHubScopeChoices {
+            actor_login,
+            installations,
+            repositories: Vec::new(),
+            next_page,
+        })
     }
 
     pub async fn scoped_user_access(

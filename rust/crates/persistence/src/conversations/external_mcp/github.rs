@@ -14,6 +14,7 @@ use super::*;
 #[derive(Debug)]
 pub struct SavedGitHubConnection {
     pub revision: String,
+    pub credential_revision: String,
     pub computer_authentication: bool,
     pub identity: GitHubConnectionIdentity,
 }
@@ -59,6 +60,8 @@ pub(in crate::conversations) struct PatBindingRow {
     #[diesel(sql_type = Text)]
     revision: String,
     #[diesel(sql_type = Text)]
+    credential_revision: String,
+    #[diesel(sql_type = Text)]
     actor_id: String,
     #[diesel(sql_type = Text)]
     login: String,
@@ -74,6 +77,8 @@ pub(in crate::conversations) struct PatBindingRow {
 pub(in crate::conversations) struct BotBindingRow {
     #[diesel(sql_type = Text)]
     revision: String,
+    #[diesel(sql_type = Text)]
+    credential_revision: String,
     #[diesel(sql_type = Text)]
     app_id: String,
     #[diesel(sql_type = Text)]
@@ -96,6 +101,8 @@ pub(in crate::conversations) struct BotBindingRow {
 pub(in crate::conversations) struct UserBindingRow {
     #[diesel(sql_type = Text)]
     revision: String,
+    #[diesel(sql_type = Text)]
+    credential_revision: String,
     #[diesel(sql_type = Bool)]
     computer_authentication: bool,
     #[diesel(sql_type = Text)]
@@ -133,7 +140,7 @@ pub(in crate::conversations) struct UserBindingRow {
 }
 
 pub(in crate::conversations) const PAT: &str =
-    "SELECT b.owner_id,b.grant_id,r.revision,g.actor_id,g.login,b.computer_authentication,g.token_nonce,g.token_ciphertext
+    "SELECT b.owner_id,b.grant_id,r.revision,COALESCE(r.credential_revision,r.revision) AS credential_revision,g.actor_id,g.login,b.computer_authentication,g.token_nonce,g.token_ciphertext
      FROM agent_github_bindings b
      JOIN agents a ON a.id=b.agent_id AND a.owner_user_id=b.owner_id
      JOIN memberships m ON m.user_id=a.owner_user_id AND m.team_id=a.team_id
@@ -142,7 +149,7 @@ pub(in crate::conversations) const PAT: &str =
      WHERE b.agent_id=? AND b.integration_id=?";
 
 pub(in crate::conversations) const BOT: &str =
-    "SELECT r.revision,b.app_id,b.installation_id,b.scope,b.actor_id,b.login,b.computer_authentication,b.private_key_nonce,b.private_key_ciphertext
+    "SELECT r.revision,COALESCE(r.credential_revision,r.revision) AS credential_revision,b.app_id,b.installation_id,b.scope,b.actor_id,b.login,b.computer_authentication,b.private_key_nonce,b.private_key_ciphertext
      FROM agent_github_app_bindings b
      JOIN agents a ON a.id=b.agent_id
      JOIN memberships m ON m.user_id=a.owner_user_id AND m.team_id=a.team_id
@@ -150,7 +157,7 @@ pub(in crate::conversations) const BOT: &str =
      WHERE b.agent_id=? AND b.integration_id=? AND b.app_id IS NOT NULL";
 
 pub(in crate::conversations) const USER: &str =
-    "SELECT r.revision,b.computer_authentication,b.installation_id,b.scope,g.user_id,g.id AS grant_id,
+    "SELECT r.revision,COALESCE(r.credential_revision,r.revision) AS credential_revision,b.computer_authentication,b.installation_id,b.scope,g.user_id,g.id AS grant_id,
         g.revision AS grant_revision,g.github_actor_id AS actor_id,g.login,g.token_nonce,g.token_ciphertext,g.expires_at,
         app.id AS registration_id,app.revision AS registration_revision,app.owner_team_id,app.client_id,
         app.client_secret_nonce,app.client_secret_ciphertext
@@ -224,6 +231,14 @@ macro_rules! github_binding {
 pub(in crate::conversations) use github_binding;
 
 impl GitHubBindingRow {
+    pub(super) fn revision(&self) -> &str {
+        match self {
+            Self::Pat(row) => &row.revision,
+            Self::Bot(row) => &row.revision,
+            Self::User(row) => &row.revision,
+        }
+    }
+
     pub(super) fn grant_revision(&self) -> Option<&str> {
         match self {
             Self::User(row) => Some(&row.grant_revision),
@@ -246,9 +261,13 @@ impl GitHubBindingRow {
         id: &str,
     ) -> Result<SecretDigest, StoreError> {
         let (kind, revision, app_revision) = match self {
-            Self::Pat(row) => ("PAT", &row.revision, ""),
-            Self::Bot(row) => ("BOT", &row.revision, ""),
-            Self::User(row) => ("USER", &row.revision, row.registration_revision.as_str()),
+            Self::Pat(row) => ("PAT", &row.credential_revision, ""),
+            Self::Bot(row) => ("BOT", &row.credential_revision, ""),
+            Self::User(row) => (
+                "USER",
+                &row.credential_revision,
+                row.registration_revision.as_str(),
+            ),
         };
         Ok(store.cipher.external_request_fingerprint(
             &ExternalSecretContext::new(
@@ -286,6 +305,7 @@ impl GitHubBindingRow {
                 let grant = row.grant_id.to_dto(EntityKind::GitHubGrant);
                 Ok(SavedGitHubConnection {
                     revision: row.revision,
+                    credential_revision: row.credential_revision,
                     computer_authentication: row.computer_authentication,
                     identity: GitHubConnectionIdentity::Pat {
                         actor_id: row.actor_id.parse().map_err(|_| StoreError::Integrity)?,
@@ -302,6 +322,7 @@ impl GitHubBindingRow {
             }
             Self::Bot(row) => Ok(SavedGitHubConnection {
                 revision: row.revision,
+                credential_revision: row.credential_revision,
                 computer_authentication: row.computer_authentication,
                 identity: GitHubConnectionIdentity::Bot {
                     app_id: row.app_id.parse().map_err(|_| StoreError::Integrity)?,
@@ -345,6 +366,7 @@ impl GitHubBindingRow {
                 )?;
                 Ok(SavedGitHubConnection {
                     revision: row.revision,
+                    credential_revision: row.credential_revision,
                     computer_authentication: row.computer_authentication,
                     identity: GitHubConnectionIdentity::User {
                         registration_id,

@@ -237,6 +237,89 @@ impl Store {
     ) -> Result<ConversationSummary, StoreError> {
         self.ingest_pair(source, conversation_id, pair, &[]).await
     }
+    /// The preceding captured turn must establish the approval's active work.
+    pub async fn captured_running_turn(
+        &self,
+        source: &ConnectorSource<'_>,
+        conversation_id: &str,
+        target: &ConversationDeliveryTarget,
+        position: &SourcePosition,
+        turn: &str,
+    ) -> Result<bool, StoreError> {
+        #[derive(diesel::QueryableByName)]
+        struct Foreground {
+            #[diesel(sql_type = Binary)]
+            content: Vec<u8>,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct CapturedTurn {
+            state: String,
+            work_id: Option<String>,
+        }
+
+        let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
+        operation!(self, |connection, dialect| {
+            let row = source_conversation!(connection, dialect, source, id);
+            if row.source_snapshot.as_deref() != Some(target.snapshot.as_str())
+                || row.native_session_id.as_deref() != Some(target.native_session.as_str())
+                || row.source_ordinal.checked_add(1) != Some(position.ordinal())
+            {
+                return Ok(false);
+            }
+            let state = diesel::sql_query(dialect.query(
+                "SELECT f.content FROM conversation_record_fields f
+                 JOIN conversation_records r USING(conversation_id,record_kind,native_id)
+                 WHERE f.conversation_id=? AND r.source_snapshot=? AND f.native_id=?
+                   AND f.record_kind='STATE' AND f.field_name='FOREGROUND' AND f.updated_ordinal<?",
+            ))
+            .bind::<IdentitySql, _>(id)
+            .bind::<Text, _>(target.snapshot.as_str())
+            .bind::<Text, _>(target.native_session.as_str())
+            .bind::<BigInt, _>(position.ordinal())
+            .get_result::<Foreground>(connection)
+            .await
+            .optional()?;
+            Ok(state.is_some_and(|state| {
+                serde_json::from_slice::<CapturedTurn>(&state.content).is_ok_and(|state| {
+                    state.state == "running" && state.work_id.as_deref() == Some(turn)
+                })
+            }))
+        })
+    }
+
+    /// Recover the first committed projection without resolving its external
+    /// evidence again after the source acknowledges a duplicate delivery.
+    pub async fn replay_captured_source(
+        &self,
+        source: &ConnectorSource<'_>,
+        conversation_id: &str,
+        snapshot: &SnapshotId,
+        position: &SourcePosition,
+        raw: &[u8],
+    ) -> Result<ConversationSummary, StoreError> {
+        let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
+        operation!(self, |connection, dialect| {
+            let row = source_conversation!(connection, dialect, source, id);
+            if row.source_snapshot.as_deref() != Some(snapshot.as_str()) {
+                return Err(StoreError::Conflict);
+            }
+            diesel::sql_query(dialect.query(
+                "SELECT ordinal FROM conversation_event_pairs WHERE conversation_id=? AND occurrence_id=? AND source_snapshot=? AND ordinal=? AND raw_event=?",
+            ))
+            .bind::<IdentitySql,_>(id)
+            .bind::<Text,_>(position.occurrence().as_str())
+            .bind::<Text,_>(snapshot.as_str())
+            .bind::<BigInt,_>(position.ordinal())
+            .bind::<Binary,_>(raw)
+            .get_result::<ExistingPair>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::Conflict)?;
+            row.summary()
+        })
+    }
+
     /// Pair, cursor and normalized record fields are one completed publication.
     pub async fn ingest_conversation_records(
         &self,

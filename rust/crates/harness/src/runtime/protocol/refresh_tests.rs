@@ -51,6 +51,7 @@ async fn live_state_with_scope(
             versions: versions.clone(),
         }),
         preparation: crate::NativePreparationObservation {
+            github_computer_revision: None,
             freshness: crate::Freshness::Current,
             versions,
         },
@@ -71,6 +72,7 @@ async fn live_state_with_scope(
         tools: None,
         instructions: Default::default(),
         tool_catalog: Vec::new(),
+        github_profile: Default::default(),
     });
     Ok((saved, state, observations))
 }
@@ -259,6 +261,7 @@ async fn reconnect_reuses_the_restored_thread_without_adopting_old_external_tool
         intent: NativeSetupIntent::Existing(target.clone()),
         instructions: Default::default(),
         tool_catalog: Vec::new(),
+        github_profile: Default::default(),
     };
     let mut mismatched = operation.clone();
     mismatched.tool_catalog = b"changed".to_vec();
@@ -349,6 +352,7 @@ async fn deferred_setup_resolves_optional_tools_only_at_the_idle_cut() -> Result
         }),
         instructions: Default::default(),
         tool_catalog: Vec::new(),
+        github_profile: Default::default(),
     };
     let settings = Arc::new(Settings {
         saved: AtomicUsize::new(1),

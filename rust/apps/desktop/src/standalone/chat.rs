@@ -369,6 +369,7 @@ enum Progress {
     Computer,
     Writing,
     OtherBuiltin,
+    Github,
     External { display_name: Option<String> },
 }
 
@@ -379,6 +380,7 @@ impl From<ChatProgress> for Progress {
             ChatProgress::Computer => Self::Computer,
             ChatProgress::Writing => Self::Writing,
             ChatProgress::OtherBuiltin => Self::OtherBuiltin,
+            ChatProgress::GitHub => Self::Github,
             ChatProgress::External(display_name) => Self::External { display_name },
         }
     }

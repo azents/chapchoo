@@ -36,7 +36,11 @@ struct ChatQuestionView: View {
   @ViewBuilder private func permissionForm(_ permission: LiveChatQuestion.Permission) -> some View {
     Section {
       Text(permission.title).font(.headline)
-      if let description = permission.description { Text(description) }
+      if let comment = permission.githubComment, comment.targetURL != nil {
+        GitHubCommentDetails(comment: comment)
+      } else if let description = permission.description {
+        Text(description)
+      }
       if let command = permission.subject?.command {
         Text(command).font(.body.monospaced()).textSelection(.enabled)
       }
@@ -238,4 +242,44 @@ struct ChatQuestionView: View {
 func formTextFits(_ text: String, minimum: Int?, maximum: Int?) -> Bool {
   let length = text.unicodeScalars.count
   return length >= (minimum ?? 0) && length <= (maximum ?? Int.max)
+}
+
+struct GitHubCommentDetails: View {
+  let comment: LiveChatQuestion.Permission.GitHubComment
+  var showBody = true
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+      switch comment.result {
+      case .posted:
+        Text("GitHub comment posted").fontWeight(.semibold)
+      case .providerError:
+        Text("GitHub returned a comment error").fontWeight(.semibold)
+      case .verificationFailed:
+        Text("Could not verify the GitHub comment").fontWeight(.semibold)
+      case .authenticationRequired:
+        Text("GitHub authentication failed before posting").fontWeight(.semibold)
+        Text("Check the Agent’s GitHub connection in settings.")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      case .cancelled:
+        Text("GitHub comment cancelled before posting").fontWeight(.semibold)
+      case nil:
+        if let login = comment.login { Text("GitHub · @\(login)").fontWeight(.semibold) }
+      }
+      if let target = comment.targetURL, let repository = comment.repository,
+        let number = comment.number
+      {
+        switch comment.result {
+        case .providerError, .verificationFailed:
+          Link("Check the original thread in GitHub", destination: target)
+        case .posted, nil:
+          Link("\(repository)#\(number)", destination: target)
+        case .authenticationRequired, .cancelled:
+          EmptyView()
+        }
+      }
+      if showBody { Text(comment.body).textSelection(.enabled) }
+    }
+  }
 }

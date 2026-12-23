@@ -159,6 +159,7 @@ pub(super) async fn exercise(
     // Old reports remain unknown until one physical owner explicitly supplies details.
     let unknown = running.clone();
     let preparation = chapchoo_persistence::ConversationNativePreparation {
+        github_computer_revision: None,
         freshness: chapchoo_persistence::ConversationPreparationFreshness::Current,
         node: "24.0.0".into(),
         adapter: "2.6.0".into(),
@@ -189,8 +190,34 @@ pub(super) async fn exercise(
             .ok_or("Missing explicit details")?,
         running
     );
+    let github_enabled = Observation {
+        preparation: Some(chapchoo_persistence::ConversationNativePreparation {
+            github_computer_revision: Some("github-revision".into()),
+            ..preparation.clone()
+        }),
+        ..running.clone()
+    };
+    store
+        .observe_conversation_native(&source, conversation, &github_enabled, None)
+        .await?;
+    assert_eq!(
+        store
+            .conversation_native_observation(&owner, &f.agent.id, conversation, f.now)
+            .await?,
+        Some(github_enabled)
+    );
+    store
+        .observe_conversation_native(&source, conversation, &running, None)
+        .await?;
+    assert_eq!(
+        store
+            .conversation_native_observation(&owner, &f.agent.id, conversation, f.now)
+            .await?,
+        Some(running.clone())
+    );
     let conflicting = Observation {
         preparation: Some(chapchoo_persistence::ConversationNativePreparation {
+            github_computer_revision: None,
             codex: "0.166.0".into(),
             ..preparation.clone()
         }),
@@ -253,6 +280,7 @@ pub(super) async fn exercise(
         work_id: None,
         // A later captured position can describe a later physical start.
         preparation: Some(chapchoo_persistence::ConversationNativePreparation {
+            github_computer_revision: None,
             freshness:
                 chapchoo_persistence::ConversationPreparationFreshness::TransientLookupFailure,
             ..preparation

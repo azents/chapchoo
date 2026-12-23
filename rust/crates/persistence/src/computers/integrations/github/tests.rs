@@ -163,7 +163,7 @@ pub(in crate::computers) async fn pat_contract(
             agent,
             "enable-computer",
             Some("select-pat"),
-            select(&grant.id, true),
+            GitHubPatChange::SetComputerAuthentication(true),
             now,
         )
         .await?;

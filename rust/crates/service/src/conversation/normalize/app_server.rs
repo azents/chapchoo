@@ -507,7 +507,9 @@ pub(super) fn turn(
         return Err(NativeNormalizationError::InvalidEvent);
     }
     let state = match (method, frame.turn.status.as_str()) {
-        ("turn/started", "inProgress") => serde_json::json!({"state": "running"}),
+        ("turn/started", "inProgress") => {
+            serde_json::json!({"state": "running", "workId": frame.turn.id})
+        }
         ("turn/completed", "completed" | "failed" | "interrupted") => {
             serde_json::json!({"state": "idle"})
         }

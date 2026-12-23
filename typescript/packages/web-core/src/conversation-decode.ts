@@ -146,6 +146,44 @@ const arrayField = common.extend({
     anyOf: z.array(titled).nonempty().optional(),
   }),
 });
+const githubComment = z.strictObject({
+  login: z
+    .string()
+    .regex(/^[A-Za-z0-9-]{1,39}(?:\[bot\])?$/u)
+    .nullable(),
+  repository: z
+    .string()
+    .regex(/^[A-Za-z0-9-]{1,39}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/u),
+  number: z.number().int().min(1).max(2147483647),
+  pullRequest: z.boolean(),
+  issueId: z.string().regex(/^[1-9]\d*$/u),
+  repositoryId: z.string().regex(/^[1-9]\d*$/u),
+  url: z.string(),
+  body: z.string().min(1).max(8192),
+  commentId: z
+    .string()
+    .regex(/^[1-9]\d*$/u)
+    .nullable(),
+  result: z.enum(["posted", "providerError", "verificationFailed"]).nullable(),
+});
+const githubCommentRejection = z.strictObject({
+  login: z.null(),
+  body: z.string().min(1).max(8192),
+  result: z.enum(["authenticationRequired", "cancelled"]),
+});
+export function decodeGitHubCommentResult(json: string) {
+  try {
+    const output: unknown = JSON.parse(json);
+    const result = z
+      .object({
+        githubCommentResult: z.union([githubComment, githubCommentRejection]),
+      })
+      .safeParse(output);
+    return result.success ? result.data.githubCommentResult : undefined;
+  } catch {
+    return undefined;
+  }
+}
 const permission = z.looseObject({
   sessionId: z.string(),
   title: z.string(),
@@ -160,6 +198,7 @@ const permission = z.looseObject({
     )
     .nonempty(),
   subject: z.unknown().optional(),
+  githubComment: z.unknown().optional(),
 });
 const commandSubject = z.looseObject({
   type: z.literal("command"),
@@ -271,10 +310,15 @@ export function decodeQuestion(value: unknown, session: string): Question {
     new Set(p.data.options.map((o) => o.optionId)).size ===
       p.data.options.length
   ) {
+    const github = githubComment.safeParse(p.data.githubComment);
     const command = commandSubject.safeParse(p.data.subject);
     const tool = toolSubject.safeParse(p.data.subject);
     return {
       type: "permission",
+      githubComment:
+        github.success && github.data.login
+          ? { ...github.data, login: github.data.login }
+          : undefined,
       title: p.data.title,
       description: p.data.description ?? undefined,
       options: p.data.options.map((o) => ({

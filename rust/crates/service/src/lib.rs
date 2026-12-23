@@ -135,10 +135,11 @@ pub use conversation::{
 };
 pub use error::{DomainReason, InfrastructureReport, ServiceError};
 pub use external_mcp::{
-    AgentMcpTestOutcome, CompleteMcpCatalogue, ExternalCatalogue, ExternalCataloguePage,
-    ExternalMcpCall, ExternalMcpCallOutcome, ExternalMcpInvocation, ExternalMcpRejection,
-    ExternalMcpRuntime, McpCatalogueCandidate, McpCatalogueCandidatePage, McpCatalogueDiscovery,
-    McpDiscoveryFailure, McpPreparationFailure, McpTestEdit, native_mcp_list,
+    AgentMcpTestOutcome, CompleteMcpCatalogue, EXTERNAL_CALL_REJECTION_FIELD,
+    ExternalCallRejection, ExternalCatalogue, ExternalCataloguePage, ExternalMcpCall,
+    ExternalMcpCallOutcome, ExternalMcpInvocation, ExternalMcpRejection, ExternalMcpRuntime,
+    McpCatalogueCandidate, McpCatalogueCandidatePage, McpCatalogueDiscovery, McpDiscoveryFailure,
+    McpPreparationFailure, McpTestEdit, native_mcp_list,
 };
 pub use mail::{MailFailure, MailFuture, MailMessage, MailPurpose, Mailer};
 pub use password::PasswordWork;
@@ -153,3 +154,5 @@ pub use service::{
     AccountsConfig, AccountsService, CodeChallenge, GrantsPage, IssuedGrant, LoginMethods,
 };
 pub use time::AcceptanceTime;
+
+pub use computers::GitHubScopeSource;

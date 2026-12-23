@@ -443,14 +443,7 @@ impl NativeOwner {
                 };
                 match command {
                     Command::Preparation(result) => {
-                        let observation =
-                            state
-                                .live
-                                .as_ref()
-                                .map(|live| crate::NativePreparationObservation {
-                                    freshness: live.preparation.freshness,
-                                    versions: live.preparation.versions.clone(),
-                                });
+                        let observation = state.live.as_ref().map(|live| live.preparation.clone());
                         let _ = result.send(observation);
                     }
                     Command::AuthenticationBinding(result) => {
@@ -981,6 +974,7 @@ impl RuntimeInstallation {
             Self::Hosted(applied) => crate::NativePreparationObservation {
                 freshness: applied.freshness,
                 versions: applied.versions.clone(),
+                github_computer_revision: None,
             },
             #[cfg(target_os = "macos")]
             Self::Mac(applied) => crate::NativePreparationObservation {
@@ -990,6 +984,7 @@ impl RuntimeInstallation {
                     adapter: String::new(),
                     codex: applied.version().to_owned(),
                 },
+                github_computer_revision: None,
             },
         }
     }
@@ -1110,11 +1105,13 @@ struct Live {
     tools: Option<crate::NativeToolProvision>,
     instructions: chapchoo_domain::ProjectInstructions,
     tool_catalog: Vec<u8>,
+    github_profile: crate::NativeGitHubProfile,
 }
 struct StartConfiguration<'a> {
     scope: &'a crate::NativeToolScope,
     instructions: &'a chapchoo_domain::ProjectInstructions,
     tool_catalog: &'a [u8],
+    github_profile: &'a crate::NativeGitHubProfile,
     empty_scope: bool,
 }
 impl State {
@@ -1364,7 +1361,7 @@ impl State {
                 )
             }
         };
-        let preparation = applied.observation();
+        let mut preparation = applied.observation();
         let admitted = authentication
             .acquire(chapchoo_domain::LaunchCapture {
                 snapshot: source.snapshot()?,
@@ -1596,6 +1593,11 @@ impl State {
                 )
             }
         };
+        if github.is_some()
+            && let crate::NativeGitHubProfile::Enabled(revision) = config.github_profile
+        {
+            preparation.github_computer_revision = Some(revision.clone());
+        }
         self.live = Some(Live {
             child,
             protocol,
@@ -1618,6 +1620,7 @@ impl State {
             tools: self.pending_tools.take(),
             instructions: config.instructions.clone(),
             tool_catalog: config.tool_catalog.to_vec(),
+            github_profile: config.github_profile.clone(),
         });
         let session = tokio::time::timeout_at(deadline, async {
             match pending {
@@ -1988,6 +1991,7 @@ mod tests {
                 }),
                 instructions: Default::default(),
                 tool_catalog: Vec::new(),
+                github_profile: Default::default(),
             },
             authentication: Arc::new(UnusedAuth),
             tools: Arc::new(RoutedTools(first.route())),

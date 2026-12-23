@@ -30,6 +30,7 @@ import { ActivitySettings } from "./ActivitySettings";
 import classes from "./Chat.module.css";
 import { ComposerFilePicker, ComposerFiles } from "./ChatFiles";
 import { ConversationBody, ConversationContent } from "./ConversationBody";
+import { GitHubResultDetails } from "./ToolRecordDetails";
 import { RecentConversationRecord } from "./ConversationRecord";
 import { ModelSelectionEntry } from "./ModelSelection";
 import { OutgoingIcon } from "./OutgoingIcon";
@@ -950,12 +951,17 @@ export function Chat(props: ChatProps): ReactElement {
                       </Text>
                     ) : null}
                     {records.slice(-5).map((record) => (
-                      <RecentConversationRecord
-                        key={record.key}
-                        record={record}
-                        copy={c}
-                        onOpen={() => props.conversation.onHistory(record)}
-                      />
+                      <div key={record.key}>
+                        <RecentConversationRecord
+                          record={record}
+                          copy={c}
+                          onOpen={() => props.conversation.onHistory(record)}
+                        />
+                        {record.toolOutput &&
+                        record.description === "GitHub comment" ? (
+                          <GitHubResultDetails json={record.toolOutput.json} />
+                        ) : null}
+                      </div>
                     ))}
                   </div>
                 </section>

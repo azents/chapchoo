@@ -3,6 +3,7 @@
 pub(crate) mod changes;
 pub(crate) mod connections;
 pub(crate) mod files;
+pub(crate) mod github;
 pub(crate) mod mac_host;
 mod message_cache;
 pub(crate) mod operations;

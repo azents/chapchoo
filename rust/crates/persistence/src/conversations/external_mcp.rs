@@ -224,6 +224,47 @@ struct GitHubDispatchGate<'a> {
     claim: &'a (dyn Fn() -> bool + Sync),
 }
 
+macro_rules! applied_mcp_preparation {
+    ($connection:expr, $dialect:expr, $execution:expr, $conversation:expr,
+        $agent:expr, $operation:expr, $connection_id:expr, $target:expr) => {{
+        diesel::sql_query($dialect.query(
+                "SELECT COALESCE(p.external_predecessor_id,e.operation_id) AS operation_id
+                 FROM conversations c
+                 JOIN agent_conversations a ON a.agent_id=c.agent_id AND a.conversation_id=c.id
+                 LEFT JOIN project_instruction_evidence e
+                   ON e.conversation_id=c.id AND e.agent_id=c.agent_id AND e.operation_id=c.current_preparation_operation_id
+                   AND e.applied_at IS NOT NULL AND e.applied_snapshot=c.source_snapshot AND e.applied_native_session=c.native_session_id
+                   AND e.execution_id=?
+                 LEFT JOIN conversation_startups p
+                   ON p.operation_id=c.current_preparation_operation_id AND p.conversation_id=c.id
+                   AND (p.preparation_state='POSSIBLE' OR
+                        (p.preparation_state='READY' AND p.external_selection_reused=TRUE AND e.operation_id IS NOT NULL))
+                   AND p.execution_id=?
+                   AND p.intended_snapshot=c.source_snapshot AND p.intended_native_session=c.native_session_id
+                 LEFT JOIN conversation_startups s
+                   ON s.operation_id=COALESCE(p.external_predecessor_id,e.operation_id)
+                   AND s.conversation_id=c.id AND s.execution_id=COALESCE(e.execution_id,p.execution_id)
+                 LEFT JOIN conversation_input_preparation i
+                   ON i.operation_id=COALESCE(p.external_predecessor_id,e.operation_id)
+                   AND i.execution_id=COALESCE(e.execution_id,p.execution_id)
+                 WHERE c.id=? AND c.agent_id=? AND COALESCE(p.external_predecessor_id,e.operation_id)=?
+                   AND COALESCE(s.external_ready_connection_id,i.ready_connection_id)=?
+                   AND c.source_state='READY' AND c.source_snapshot=? AND c.native_session_id=?",
+            ))
+            .bind::<IdentitySql, _>($execution)
+            .bind::<IdentitySql, _>($execution)
+            .bind::<IdentitySql, _>($conversation)
+            .bind::<IdentitySql, _>($agent)
+            .bind::<IdentitySql, _>($operation)
+            .bind::<IdentitySql, _>($connection_id)
+            .bind::<Text, _>($target.snapshot.as_str())
+            .bind::<Text, _>($target.native_session.as_str())
+            .get_result::<AppliedPreparation>($connection)
+            .await
+            .optional()
+    }};
+}
+
 impl Store {
     /// Keep only selections whose preparation and component route still exist.
     pub async fn retained_mcp_selections(
@@ -511,7 +552,7 @@ impl Store {
         integration_id: &str,
         settings: &SecretDigest,
         grant_revision: Option<&str>,
-        computer: bool,
+        computer_revision: Option<&str>,
     ) -> Result<(), StoreError> {
         let (agent, conversation, execution) = scope.ids()?;
         let integration = EntityId::from_dto(EntityKind::AgentIntegration, integration_id)?;
@@ -523,11 +564,15 @@ impl Store {
                 .settings_key(self, scope.agent_id, integration_id)?
                 .matches_digest(settings)
                 || github.grant_revision() != grant_revision
-                || computer && !github.computer_authentication()
+                || computer_revision.is_some_and(|revision| {
+                    github.revision() != revision || !github.computer_authentication()
+                })
             {
                 return Err(StoreError::Conflict);
             }
-            if computer && current_work_stopping!(connection, dialect, conversation, execution) {
+            if computer_revision.is_some()
+                && current_work_stopping!(connection, dialect, conversation, execution)
+            {
                 return Err(StoreError::InvalidTransition);
             }
             Ok(())
@@ -546,6 +591,46 @@ impl Store {
             .admit_external_call(source, scope, integration, settings, None)
             .await?;
         row.open(self, scope.preparation.execution.agent_id, integration)
+    }
+
+    /// Verify which integration produced a captured pre-dispatch rejection.
+    /// Receipt projection has no access to provider credentials.
+    pub async fn is_applied_github_capture(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: &McpAppliedScope<'_>,
+        integration: &str,
+    ) -> Result<bool, StoreError> {
+        let (agent, conversation, execution) = scope.preparation.execution.ids()?;
+        let operation = EntityId::from_dto(
+            EntityKind::ConversationOperation,
+            scope.preparation.operation_id,
+        )?;
+        let integration = EntityId::from_dto(EntityKind::AgentIntegration, integration)?;
+        let connection_id = EntityId::from_dto(EntityKind::Connection, source.connection_id)?;
+        operation!(self, |connection, dialect| {
+            check_mcp_execution!(connection, dialect, source, agent, conversation, execution);
+            let registered = diesel::sql_query(dialect.query(
+                "SELECT id,kind FROM agent_integrations WHERE agent_id=? AND id=? AND kind='GITHUB'",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(integration)
+            .get_result::<IntegrationRow>(connection)
+            .await
+            .optional()?
+            .is_some();
+            let applied = applied_mcp_preparation!(
+                connection,
+                dialect,
+                execution,
+                conversation,
+                agent,
+                operation,
+                connection_id,
+                scope.target
+            )?;
+            Ok(registered && applied.is_some_and(|row| row.operation_id == operation))
+        })
     }
 
     /// The one-shot claim is made under the same Agent team lock that admits Stop.
@@ -610,41 +695,16 @@ impl Store {
             // A possible exact-context refresh can prepare the next supply
             // without revoking the predecessor still serving the current turn.
             // Ready may explicitly preserve that same applied selection.
-            let applied = diesel::sql_query(dialect.query(
-                "SELECT COALESCE(p.external_predecessor_id,e.operation_id) AS operation_id
-                 FROM conversations c
-                 JOIN agent_conversations a ON a.agent_id=c.agent_id AND a.conversation_id=c.id
-                 LEFT JOIN project_instruction_evidence e
-                   ON e.conversation_id=c.id AND e.agent_id=c.agent_id AND e.operation_id=c.current_preparation_operation_id
-                   AND e.applied_at IS NOT NULL AND e.applied_snapshot=c.source_snapshot AND e.applied_native_session=c.native_session_id
-                   AND e.execution_id=?
-                 LEFT JOIN conversation_startups p
-                   ON p.operation_id=c.current_preparation_operation_id AND p.conversation_id=c.id
-                   AND (p.preparation_state='POSSIBLE' OR
-                        (p.preparation_state='READY' AND p.external_selection_reused=TRUE AND e.operation_id IS NOT NULL))
-                   AND p.execution_id=?
-                   AND p.intended_snapshot=c.source_snapshot AND p.intended_native_session=c.native_session_id
-                 LEFT JOIN conversation_startups s
-                   ON s.operation_id=COALESCE(p.external_predecessor_id,e.operation_id)
-                   AND s.conversation_id=c.id AND s.execution_id=COALESCE(e.execution_id,p.execution_id)
-                 LEFT JOIN conversation_input_preparation i
-                   ON i.operation_id=COALESCE(p.external_predecessor_id,e.operation_id)
-                   AND i.execution_id=COALESCE(e.execution_id,p.execution_id)
-                 WHERE c.id=? AND c.agent_id=? AND COALESCE(p.external_predecessor_id,e.operation_id)=?
-                   AND COALESCE(s.external_ready_connection_id,i.ready_connection_id)=?
-                   AND c.source_state='READY' AND c.source_snapshot=? AND c.native_session_id=?",
-            ))
-            .bind::<IdentitySql, _>(execution)
-            .bind::<IdentitySql, _>(execution)
-            .bind::<IdentitySql, _>(conversation)
-            .bind::<IdentitySql, _>(agent)
-            .bind::<IdentitySql, _>(operation)
-            .bind::<IdentitySql, _>(connection_id)
-            .bind::<Text, _>(scope.target.snapshot.as_str())
-            .bind::<Text, _>(scope.target.native_session.as_str())
-            .get_result::<AppliedPreparation>(connection)
-            .await
-            .optional()?;
+            let applied = applied_mcp_preparation!(
+                connection,
+                dialect,
+                execution,
+                conversation,
+                agent,
+                operation,
+                connection_id,
+                scope.target
+            )?;
             if !applied.is_some_and(|row| row.operation_id == operation) {
                 return Err(StoreError::InvalidTransition);
             }

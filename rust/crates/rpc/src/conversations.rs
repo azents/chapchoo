@@ -35,6 +35,7 @@ fn chat_progress(activity: chapchoo_service::ChatProgress) -> wire::ChatProgress
         A::Computer => (K::Computer, None),
         A::Writing => (K::Writing, None),
         A::External(name) => (K::External, name),
+        A::GitHub => (K::GitHub, None),
         A::OtherBuiltin => (K::OtherBuiltin, None),
     };
     wire::ChatProgress {
@@ -678,6 +679,7 @@ impl Conversations for ConversationServices {
                 node: value.node,
                 adapter: value.adapter,
                 codex: value.codex,
+                github_computer_revision: None,
             }),
             authentication_id: observed.authentication_id,
             applied_supply: observed.applied_supply.map(wire_supply),

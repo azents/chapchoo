@@ -262,12 +262,13 @@ macro_rules! settle_device {
 }
 
 impl Store {
-    pub async fn admit_github_device_start(
+    pub async fn admit_github_device_start<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         input: NewGitHubDeviceSession<'_>,
         now: i64,
     ) -> Result<GitHubDeviceStartAdmission, StoreError> {
+        let actor = actor.into();
         request_id(input.request_id)?;
         let registration = EntityId::from_dto(EntityKind::GitHubApp, input.registration_id)?;
         let old = input
@@ -275,9 +276,9 @@ impl Store {
             .map(|id| EntityId::from_dto(EntityKind::GitHubGrant, id))
             .transpose()?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner = admit_scope!(connection, dialect, input.scope, &user.id, false);
-            let caller = EntityId::from_dto(EntityKind::User, &user.id)?;
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+            let owner = admit_scope!(connection, dialect, input.scope, &user, false);
+            let caller = EntityId::from_dto(EntityKind::User, &user)?;
             let app = registration!(connection, dialect, owner, registration);
             let sql = format!("{DEVICE_COLUMNS} WHERE user_id=? AND request_id=?");
             if let Some(existing) = diesel::sql_query(dialect.query(&sql))
@@ -301,11 +302,11 @@ impl Store {
                     );
                     return Ok(GitHubDeviceStartAdmission::Observe(
                         device_by_id!(connection, dialect, caller, registration, existing.id)
-                            .view(self, &user.id)?,
+                            .view(self, &user)?,
                     ));
                 }
                 return Ok(GitHubDeviceStartAdmission::Observe(
-                    existing.view(self, &user.id)?,
+                    existing.view(self, &user)?,
                 ));
             }
             let previous = if let Some(grant) = old {
@@ -335,29 +336,26 @@ impl Store {
         })
     }
 
-    #[expect(
-        clippy::manual_async_fn,
-        reason = "State the Send contract for the detached service task"
-    )]
     pub fn finish_github_device_start<'a>(
         &'a self,
-        actor: &'a SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>> + Send,
         target: GitHubDeviceTarget<'a>,
         result: Result<GitHubIssuedDevice, GitHubDeviceFailure>,
         now: i64,
     ) -> impl std::future::Future<Output = Result<GitHubDeviceSession, StoreError>> + Send + 'a
     {
+        let actor = actor.into();
         async move {
             let registration = EntityId::from_dto(EntityKind::GitHubApp, target.registration_id)?;
             let id = EntityId::from_dto(EntityKind::GitHubDevice, target.session_id)?;
             operation!(self, |connection, dialect| {
-                let user = authenticate!(connection, dialect, actor, now);
-                let owner = admit_scope!(connection, dialect, target.scope, &user.id, false);
-                let caller = EntityId::from_dto(EntityKind::User, &user.id)?;
+                let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+                let owner = admit_scope!(connection, dialect, target.scope, &user, false);
+                let caller = EntityId::from_dto(EntityKind::User, &user)?;
                 let app = registration!(connection, dialect, owner, registration);
                 let row = device_by_id!(connection, dialect, caller, registration, id);
                 if row.phase != "ISSUING" {
-                    return row.view(self, &user.id);
+                    return row.view(self, &user);
                 }
                 let now = now.max(crate::directory::database_now!(connection, dialect));
                 let failure = row
@@ -387,7 +385,7 @@ impl Store {
                 } else if let Ok(challenge) = &result {
                     let envelope = self.cipher.protect_external(
                         &context(
-                            &OwnerContext::User(user.id.clone()),
+                            &OwnerContext::User(user.clone()),
                             target.session_id,
                             ExternalSecretKind::GitHubDevice,
                         )?,
@@ -403,29 +401,26 @@ impl Store {
                         .bind::<Binary,_>(envelope.nonce().as_slice()).bind::<Binary,_>(envelope.ciphertext())
                         .bind::<IdentitySql,_>(id).execute(connection).await?;
                 }
-                device_by_id!(connection, dialect, caller, registration, id).view(self, &user.id)
+                device_by_id!(connection, dialect, caller, registration, id).view(self, &user)
             })
         }
     }
 
-    #[expect(
-        clippy::manual_async_fn,
-        reason = "State the Send contract for the detached service task"
-    )]
     pub fn github_device_transport_current<'a>(
         &'a self,
-        actor: &'a SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'a>> + Send,
         target: GitHubDeviceTarget<'a>,
         now: i64,
     ) -> impl std::future::Future<Output = Result<bool, StoreError>> + Send + 'a {
+        let actor = actor.into();
         async move {
             let registration = EntityId::from_dto(EntityKind::GitHubApp, target.registration_id)?;
             let id = EntityId::from_dto(EntityKind::GitHubDevice, target.session_id)?;
             operation!(self, |connection, dialect| {
-                let user = authenticate!(connection, dialect, actor, now);
-                let owner = admit_scope!(connection, dialect, target.scope, &user.id, false);
+                let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+                let owner = admit_scope!(connection, dialect, target.scope, &user, false);
                 let app = registration!(connection, dialect, owner, registration);
-                let caller = EntityId::from_dto(EntityKind::User, &user.id)?;
+                let caller = EntityId::from_dto(EntityKind::User, &user)?;
                 let row = device_by_id!(connection, dialect, caller, registration, id);
                 let owns_step = match target.poll_id {
                     None => row.phase == "ISSUING",
@@ -437,20 +432,21 @@ impl Store {
         }
     }
 
-    pub async fn github_device_status(
+    pub async fn github_device_status<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         scope: &AuthenticationScope,
         registration_id: &str,
         session_id: &str,
         now: i64,
     ) -> Result<GitHubDeviceSession, StoreError> {
+        let actor = actor.into();
         let reg = EntityId::from_dto(EntityKind::GitHubApp, registration_id)?;
         let id = EntityId::from_dto(EntityKind::GitHubDevice, session_id)?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner_id = EntityId::from_dto(EntityKind::User, &user.id)?;
-            let owner = admit_scope!(connection, dialect, scope, &user.id, false);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+            let owner_id = EntityId::from_dto(EntityKind::User, &user)?;
+            let owner = admit_scope!(connection, dialect, scope, &user, false);
             let query = format!(
                 "SELECT revision,withdrawal_request_id,withdrawal_prior_revision FROM github_app_registrations WHERE id=? AND {OWNER_WHERE}"
             );
@@ -464,7 +460,7 @@ impl Store {
                 .ok_or(StoreError::NotFound)?;
             let row = device_by_id!(connection, dialect, owner_id, reg, id);
             if registered.withdrawal_request_id.is_some() {
-                return row.view(self, &user.id);
+                return row.view(self, &user);
             }
             let now = now.max(crate::directory::database_now!(connection, dialect));
             if let Some(failure) = row.active_failure(&registered.revision, now) {
@@ -476,26 +472,27 @@ impl Store {
                     Some(failure.name()),
                     None::<EntityId>
                 );
-                return device_by_id!(connection, dialect, owner_id, reg, id).view(self, &user.id);
+                return device_by_id!(connection, dialect, owner_id, reg, id).view(self, &user);
             }
-            row.view(self, &user.id)
+            row.view(self, &user)
         })
     }
 
-    pub async fn admit_github_device_poll(
+    pub async fn admit_github_device_poll<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         scope: &AuthenticationScope,
         registration_id: &str,
         session_id: &str,
         now: i64,
     ) -> Result<GitHubDeviceAdmission, StoreError> {
+        let actor = actor.into();
         let reg = EntityId::from_dto(EntityKind::GitHubApp, registration_id)?;
         let id = EntityId::from_dto(EntityKind::GitHubDevice, session_id)?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner_id = EntityId::from_dto(EntityKind::User, &user.id)?;
-            let owner = admit_scope!(connection, dialect, scope, &user.id, false);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+            let owner_id = EntityId::from_dto(EntityKind::User, &user)?;
+            let owner = admit_scope!(connection, dialect, scope, &user, false);
             let query = format!(
                 "SELECT revision,withdrawal_request_id,withdrawal_prior_revision FROM github_app_registrations WHERE id=? AND {OWNER_WHERE}"
             );
@@ -509,7 +506,7 @@ impl Store {
                 .ok_or(StoreError::NotFound)?;
             let row = device_by_id!(connection, dialect, owner_id, reg, id);
             if registered.withdrawal_request_id.is_some() {
-                return Ok(GitHubDeviceAdmission::Observe(row.view(self, &user.id)?));
+                return Ok(GitHubDeviceAdmission::Observe(row.view(self, &user)?));
             }
             let reg_row = registration!(connection, dialect, owner, reg);
             if let Some(failure) = row.active_failure(&reg_row.revision, now) {
@@ -522,13 +519,13 @@ impl Store {
                     None::<EntityId>
                 );
                 return Ok(GitHubDeviceAdmission::Observe(
-                    device_by_id!(connection, dialect, owner_id, reg, id).view(self, &user.id)?,
+                    device_by_id!(connection, dialect, owner_id, reg, id).view(self, &user)?,
                 ));
             }
             if row.phase != "PENDING" || now < row.next_poll_at {
-                return Ok(GitHubDeviceAdmission::Observe(row.view(self, &user.id)?));
+                return Ok(GitHubDeviceAdmission::Observe(row.view(self, &user)?));
             }
-            let challenge = row.challenge(self, &user.id)?;
+            let challenge = row.challenge(self, &user)?;
             let poll_id = EntityId::generate(now)?.to_dto(EntityKind::GitHubDevice);
             let until = now.saturating_add(POLL_BUDGET_MS).min(row.expires_at);
             let affected = diesel::sql_query(dialect.query(
@@ -549,19 +546,20 @@ impl Store {
         })
     }
 
-    pub async fn finish_github_device(
+    pub async fn finish_github_device<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         attempt: GitHubDeviceTarget<'_>,
         update: GitHubDeviceUpdate,
         now: i64,
     ) -> Result<GitHubDeviceSession, StoreError> {
+        let actor = actor.into();
         let reg = EntityId::from_dto(EntityKind::GitHubApp, attempt.registration_id)?;
         let id = EntityId::from_dto(EntityKind::GitHubDevice, attempt.session_id)?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            let owner_id = EntityId::from_dto(EntityKind::User, &user.id)?;
-            let owner = admit_scope!(connection, dialect, attempt.scope, &user.id, false);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+            let owner_id = EntityId::from_dto(EntityKind::User, &user)?;
+            let owner = admit_scope!(connection, dialect, attempt.scope, &user, false);
             let app = registration!(connection, dialect, owner, reg);
             let row = device_by_id!(connection, dialect, owner_id, reg, id);
             let now = now.max(crate::directory::database_now!(connection, dialect));
@@ -575,7 +573,7 @@ impl Store {
                     None::<EntityId>
                 );
             } else if !matches!(row.phase.as_str(), "ISSUING" | "PENDING" | "POLLING") {
-                return row.view(self, &user.id);
+                return row.view(self, &user);
             } else if matches!(update, GitHubDeviceUpdate::Cancel) {
                 settle_device!(
                     connection,
@@ -656,7 +654,7 @@ impl Store {
                             let revision = EntityId::generate(now)?.to_dto(EntityKind::GitHubGrant);
                             let encrypted = self.cipher.protect_external(
                                 &context(
-                                    &OwnerContext::User(user.id.clone()),
+                                    &OwnerContext::User(user.clone()),
                                     &pub_id,
                                     ExternalSecretKind::GitHubAppUserGrant,
                                 )?,
@@ -684,7 +682,7 @@ impl Store {
                     GitHubDeviceUpdate::Cancel => return Err(StoreError::InvalidTransition),
                 }
             }
-            device_by_id!(connection, dialect, owner_id, reg, id).view(self, &user.id)
+            device_by_id!(connection, dialect, owner_id, reg, id).view(self, &user)
         })
     }
 }

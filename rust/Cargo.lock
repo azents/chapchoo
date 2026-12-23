@@ -1302,6 +1302,7 @@ dependencies = [
  "futures-util",
  "http-body-util",
  "jiff 0.2.38",
+ "jsonschema",
  "mime",
  "oauth2",
  "octocrab",

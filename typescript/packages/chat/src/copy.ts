@@ -848,6 +848,8 @@ export function chatProgressStatus(
       return copy.composing;
     case "otherBuiltin":
       return copy.working;
+    case "github":
+      return copy.usingIntegration("GitHub");
     case "external":
       return progress.displayName
         ? copy.usingIntegration(progress.displayName)

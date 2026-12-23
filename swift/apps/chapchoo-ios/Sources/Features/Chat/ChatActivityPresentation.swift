@@ -86,6 +86,8 @@ extension ChatSnapshot {
       return .working(String(localized: "Using computer"))
     case .writing:
       return .working(String(localized: "Writing"))
+    case .gitHub:
+      return .working(String(localized: "Using GitHub"))
     case .external:
       if progress.hasDisplayName && !progress.displayName.isEmpty {
         return .working(String(localized: "Using \(progress.displayName)"))

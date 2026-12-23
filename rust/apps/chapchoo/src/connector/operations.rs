@@ -285,17 +285,18 @@ impl Operations {
                                 "Project instruction document does not match its originals".into(),
                             );
                         }
-                        let tools = Arc::new(
+                        let (tools, github_profile) =
                             super::server_tools::Provider::new(route, scope.clone(), ordering)
                                 .with_agent_files(agent_files)
                                 .with_expected_catalog(&evidence.tool_catalog)?
                                 .with_setup_route(setup_route.clone(), connection_id.clone())
                                 .select_external(
                                     origin,
-                                    evidence.execution_id,
+                                    evidence.execution_id.clone(),
                                     evidence.operation_id,
-                                ),
-                        );
+                                )
+                                .observe_github_computer(&evidence.execution_id)
+                                .await;
                         let rx = native.admit_setup_with_authentication(
                             NativeSetupOperation {
                                 operation_id: command.operation_id.clone(),
@@ -304,9 +305,10 @@ impl Operations {
                                 intent,
                                 instructions,
                                 tool_catalog: evidence.tool_catalog,
+                                github_profile,
                             },
                             authentication,
-                            tools,
+                            Arc::new(tools),
                         )?;
                         Ok(rx)
                     }

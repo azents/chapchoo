@@ -45,6 +45,7 @@ pub enum GitHubPatChange<'a> {
         computer_authentication: bool,
     },
     Disconnect,
+    SetComputerAuthentication(bool),
 }
 
 #[derive(Debug)]
@@ -166,25 +167,26 @@ fn pat_context<'a>(
 
 impl Store {
     /// Reuse the existing receipt before sending a credential to GitHub.
-    pub async fn prepare_github_pat_registration(
+    pub async fn prepare_github_pat_registration<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         request_id: &str,
         secret: &ExternalSecret,
         now: i64,
     ) -> Result<GitHubPatRegistration, StoreError> {
+        let actor = actor.into();
         if !valid_id(request_id) || secret.expose().len() > 8192 {
             return Err(StoreError::InvalidInput);
         }
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
             let fingerprint = self.cipher.external_request_fingerprint(
-                &pat_context(&user.id, &user.id)?,
+                &pat_context(&user, &user)?,
                 "REGISTER_GITHUB_PAT",
                 &[request_id.as_bytes(), secret.expose()],
             )?;
             let row = diesel::sql_query(dialect.query(READ_GRANT))
-                .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
+                .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user)?)
                 .bind::<Text, _>(request_id)
                 .get_result::<GrantRow>(connection)
                 .await
@@ -192,17 +194,18 @@ impl Store {
             if let Some(row) = row {
                 Ok(GitHubPatRegistration::Saved(row.verify(&fingerprint)?))
             } else {
-                Ok(GitHubPatRegistration::Verify { owner_id: user.id })
+                Ok(GitHubPatRegistration::Verify { owner_id: user })
             }
         })
     }
 
-    pub async fn save_verified_github_pat(
+    pub async fn save_verified_github_pat<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         registration: VerifiedGitHubPat<'_>,
         now: i64,
     ) -> Result<GitHubPatGrant, StoreError> {
+        let actor = actor.into();
         let VerifiedGitHubPat {
             owner_id,
             request_id,
@@ -227,8 +230,8 @@ impl Store {
             &[request_id.as_bytes(), secret.expose()],
         )?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
-            if user.id != owner_id {
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
+            if user != owner_id {
                 return Err(StoreError::Unauthenticated);
             }
             if let Some(row) = diesel::sql_query(dialect.query(READ_GRANT))
@@ -262,17 +265,18 @@ impl Store {
         })
     }
 
-    pub async fn github_pat_grants(
+    pub async fn github_pat_grants<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         after: Option<&str>,
         now: i64,
     ) -> Result<GitHubPatPage, StoreError> {
+        let actor = actor.into();
         let cursor = after
             .map(|id| EntityId::from_dto(EntityKind::GitHubGrant, id))
             .transpose()?;
         operation!(self, |connection, dialect| {
-            let user = authenticate!(connection, dialect, actor, now);
+            let user = crate::models::admit_owner!(self, connection, dialect, actor, now);
             let key_type = match dialect {
                 Dialect::Postgres => "UUID",
                 Dialect::Sqlite => "BLOB",
@@ -282,7 +286,7 @@ impl Store {
                  WHERE owner_id=? AND (CAST(? AS {key_type}) IS NULL OR id>?) ORDER BY id LIMIT ?"
             );
             let mut rows = diesel::sql_query(dialect.query(&sql))
-                .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
+                .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user)?)
                 .bind::<Nullable<IdentitySql>, _>(cursor)
                 .bind::<Nullable<IdentitySql>, _>(cursor)
                 .bind::<BigInt, _>(i64::from(PAGE_SIZE) + 1)
@@ -303,15 +307,17 @@ impl Store {
         })
     }
 
-    pub async fn agent_github_pat(
+    pub async fn agent_github_pat<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         agent_id: &str,
         now: i64,
     ) -> Result<AgentGitHubPatSelection, StoreError> {
+        let actor = actor.into();
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         operation!(self, |connection, dialect| {
-            let agent = own_integration_agent!(connection, dialect, actor, agent, agent_id, now);
+            let agent =
+                own_integration_agent!(self, connection, dialect, actor, agent, agent_id, now);
             let revision = diesel::sql_query(dialect.query(READ_REVISION))
                 .bind::<IdentitySql, _>(agent)
                 .get_result::<SelectionRevision>(connection)
@@ -330,15 +336,16 @@ impl Store {
     }
 
     /// Check ownership and an accepted replay before any GitHub lookup.
-    pub async fn prepare_agent_github_pat_selection(
+    pub async fn prepare_agent_github_pat_selection<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         agent_id: &str,
         request_id: &str,
         prior_revision: Option<&str>,
         selection: GitHubPatSelection<'_>,
         now: i64,
     ) -> Result<GitHubPatSelectionPreparation, StoreError> {
+        let actor = actor.into();
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let grant = EntityId::from_dto(EntityKind::GitHubGrant, selection.grant_id)?;
         let fingerprint = self.github_selection_fingerprint(
@@ -348,7 +355,8 @@ impl Store {
             Some(selection),
         )?;
         operation!(self, |connection, dialect| {
-            let agent = own_integration_agent!(connection, dialect, actor, agent, agent_id, now);
+            let agent =
+                own_integration_agent!(self, connection, dialect, actor, agent, agent_id, now);
             if let Some(row) = diesel::sql_query(dialect.query(RECEIPT_ROW))
                 .bind::<IdentitySql, _>(agent)
                 .bind::<Text, _>(request_id)
@@ -419,15 +427,16 @@ impl Store {
         )?)
     }
 
-    pub async fn change_agent_github_pat(
+    pub async fn change_agent_github_pat<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         agent_id: &str,
         request_id: &str,
         prior_revision: Option<&str>,
         change: GitHubPatChange<'_>,
         now: i64,
     ) -> Result<AgentIntegrationReceipt, StoreError> {
+        let actor = actor.into();
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let choice = match change {
             GitHubPatChange::Select {
@@ -437,10 +446,25 @@ impl Store {
                 grant_id,
                 computer_authentication,
             }),
-            GitHubPatChange::Disconnect => None,
+            GitHubPatChange::Disconnect | GitHubPatChange::SetComputerAuthentication(_) => None,
         };
-        let fingerprint =
-            self.github_selection_fingerprint(agent_id, request_id, prior_revision, choice)?;
+        let fingerprint = match change {
+            GitHubPatChange::SetComputerAuthentication(enabled) => {
+                if !valid_id(request_id) || !prior_revision.is_some_and(valid_id) {
+                    return Err(StoreError::InvalidInput);
+                }
+                self.cipher.external_request_fingerprint(
+                    &context(agent_id, agent_id)?,
+                    "GITHUB_COMPUTER_AUTHENTICATION",
+                    &[
+                        request_id.as_bytes(),
+                        prior_revision.unwrap_or_default().as_bytes(),
+                        &[u8::from(enabled)],
+                    ],
+                )?
+            }
+            _ => self.github_selection_fingerprint(agent_id, request_id, prior_revision, choice)?,
+        };
         let selection = choice
             .map(|choice| {
                 Ok::<_, StoreError>((
@@ -450,7 +474,7 @@ impl Store {
             })
             .transpose()?;
         operation!(self, notify Agent(agent_id), |connection, dialect| {
-            let agent = own_integration_agent!(connection, dialect, actor, agent, agent_id, now);
+            let agent = own_integration_agent!(self, connection, dialect, actor, agent, agent_id, now);
             if let Some(row) = diesel::sql_query(dialect.query(RECEIPT_ROW))
                 .bind::<IdentitySql, _>(agent).bind::<Text, _>(request_id)
                 .get_result::<ReceiptRow>(connection).await.optional()?
@@ -501,6 +525,20 @@ impl Store {
                     return Err(StoreError::Conflict);
                 }
                 (integration, action)
+            } else if let GitHubPatChange::SetComputerAuthentication(enabled) = change {
+                let row = current.ok_or(StoreError::NotFound)?;
+                let pat = diesel::sql_query(dialect.query(
+                    "UPDATE agent_github_bindings SET computer_authentication=? WHERE agent_id=? AND integration_id=?",
+                )).bind::<Bool,_>(enabled).bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(row.id)
+                    .execute(connection).await?;
+                let app = diesel::sql_query(dialect.query(
+                    "UPDATE agent_github_app_bindings SET computer_authentication=? WHERE agent_id=? AND integration_id=?",
+                )).bind::<Bool,_>(enabled).bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(row.id)
+                    .execute(connection).await?;
+                if pat + app != 1 {
+                    return Err(StoreError::Integrity);
+                }
+                (row.id, AgentIntegrationAction::Update)
             } else {
                 let row = current.ok_or(StoreError::NotFound)?;
                 let count = diesel::sql_query(dialect.query(
@@ -514,8 +552,11 @@ impl Store {
             };
             diesel::sql_query(dialect.query(
                 "INSERT INTO agent_github_revisions (agent_id,revision) VALUES (?,?)
-                 ON CONFLICT (agent_id) DO UPDATE SET revision=excluded.revision"
-            )).bind::<IdentitySql, _>(agent).bind::<Text, _>(request_id).execute(connection).await?;
+                 ON CONFLICT (agent_id) DO UPDATE SET revision=excluded.revision,
+                   credential_revision=CASE WHEN ? THEN COALESCE(agent_github_revisions.credential_revision,agent_github_revisions.revision) ELSE NULL END"
+            )).bind::<IdentitySql, _>(agent).bind::<Text, _>(request_id)
+                .bind::<Bool,_>(matches!(change, GitHubPatChange::SetComputerAuthentication(_)))
+                .execute(connection).await?;
             diesel::sql_query(dialect.query(
                 "INSERT INTO agent_integration_receipts (agent_id,request_id,payload_fingerprint,integration_id,action,accepted_at)
                  VALUES (?,?,?,?,?,?)"

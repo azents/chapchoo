@@ -81,6 +81,7 @@ pub(super) async fn exercise(
         foreground: c::Foreground::Running as i32,
         work_id: Some("work-live".into()),
         preparation: Some(c::NativePreparation {
+            github_computer_revision: None,
             freshness: c::PreparationFreshness::TransientLookupFailure as i32,
             node: "24.0.0".into(),
             adapter: "2.6.0".into(),

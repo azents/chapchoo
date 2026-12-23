@@ -439,9 +439,31 @@ export function ConversationQuestion({
       {question.type === "form" && question.schemaTitle ? (
         <Text fw={600}>{question.schemaTitle}</Text>
       ) : null}
-      {question.description ? <Markdown text={question.description} /> : null}
+      {question.description &&
+      (question.type !== "permission" || !question.githubComment) ? (
+        <Markdown text={question.description} />
+      ) : null}
       {question.type === "permission" ? (
         <>
+          {question.githubComment ? (
+            <Stack gap="xs">
+              <Text fw={600}>GitHub · @{question.githubComment.login}</Text>
+              <a
+                href={`https://github.com/${question.githubComment.repository}/${question.githubComment.pullRequest ? "pull" : "issues"}/${question.githubComment.number}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {question.githubComment.repository}#
+                {question.githubComment.number}
+              </a>
+              <Text
+                component="div"
+                style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+              >
+                {question.githubComment.body}
+              </Text>
+            </Stack>
+          ) : null}
           <ConversationContent parts={question.content} />
           {question.locations.map((location) => (
             <pre key={`${location.path}:${location.line}`}>

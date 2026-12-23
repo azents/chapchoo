@@ -4,7 +4,6 @@ use super::{AgentTeamRow, valid_id, valid_name};
 use crate::{
     Store, StoreError,
     entity_id::{EntityId, EntityKind, IdentitySql},
-    models::authenticate,
     store::{Dialect, operation},
 };
 use chapchoo_crypto::{
@@ -174,9 +173,9 @@ struct AgentRow {
 
 // Keep lock order aligned with the surrounding private Agent operations.
 macro_rules! own_integration_agent {
-    ($connection:expr, $dialect:expr, $actor:expr, $agent:expr, $agent_id:expr, $now:expr) => {{
-        let user = authenticate!($connection, $dialect, $actor, $now);
-        lock_owned_agent_team!($connection, $dialect, $agent_id, &user.id);
+    ($store:expr, $connection:expr, $dialect:expr, $actor:expr, $agent:expr, $agent_id:expr, $now:expr) => {{
+        let user = crate::models::admit_owner!($store, $connection, $dialect, $actor, $now);
+        lock_owned_agent_team!($connection, $dialect, $agent_id, &user);
         let sql = match $dialect {
             Dialect::Postgres => {
                 "SELECT id FROM agents WHERE id=? AND owner_user_id=? FOR NO KEY UPDATE"
@@ -185,7 +184,7 @@ macro_rules! own_integration_agent {
         };
         diesel::sql_query($dialect.query(sql))
             .bind::<IdentitySql, _>($agent)
-            .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user.id)?)
+            .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::User, &user)?)
             .get_result::<AgentRow>($connection)
             .await
             .optional()?
@@ -348,7 +347,8 @@ impl Store {
             .map(|a| EntityId::from_dto(EntityKind::AgentIntegration, a))
             .transpose()?;
         operation!(self, |connection, dialect| {
-            let agent = own_integration_agent!(connection, dialect, actor, agent, agent_id, now);
+            let agent =
+                own_integration_agent!(self, connection, dialect, actor, agent, agent_id, now);
             let key_type = match dialect {
                 Dialect::Postgres => "UUID",
                 Dialect::Sqlite => "BLOB",
@@ -379,19 +379,21 @@ impl Store {
         })
     }
 
-    pub async fn agent_integration_result(
+    pub async fn agent_integration_result<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<crate::OwnerAdmission<'actor>> + Send,
         agent_id: &str,
         request_id: &str,
         now: i64,
     ) -> Result<Option<AgentIntegrationReceipt>, StoreError> {
+        let actor = actor.into();
         if !valid_id(request_id) {
             return Err(StoreError::InvalidInput);
         }
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         operation!(self, |connection, dialect| {
-            let agent = own_integration_agent!(connection, dialect, actor, agent, agent_id, now);
+            let agent =
+                own_integration_agent!(self, connection, dialect, actor, agent, agent_id, now);
             diesel::sql_query(dialect.query(RECEIPT_ROW))
                 .bind::<IdentitySql, _>(agent)
                 .bind::<Text, _>(request_id)
@@ -460,7 +462,7 @@ impl Store {
             )?
         };
         operation!(self, notify Agent(agent_id), |connection, dialect| {
-            let agent = own_integration_agent!(connection, dialect, actor, agent, agent_id, now);
+            let agent = own_integration_agent!(self, connection, dialect, actor, agent, agent_id, now);
             if let Some(row) = diesel::sql_query(dialect.query(RECEIPT_ROW))
                 .bind::<IdentitySql, _>(agent)
                 .bind::<Text, _>(request_id)
@@ -553,7 +555,8 @@ impl Store {
             .map(|id| EntityId::from_dto(EntityKind::AgentIntegration, id))
             .transpose()?;
         let stored = operation!(self, |connection, dialect| {
-            let agent = own_integration_agent!(connection, dialect, actor, agent, agent_id, now);
+            let agent =
+                own_integration_agent!(self, connection, dialect, actor, agent, agent_id, now);
             if let Some(integration) = integration {
                 Ok(Some(
                     diesel::sql_query(dialect.query(SECRET_ROW))

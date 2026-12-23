@@ -101,63 +101,68 @@ impl fmt::Debug for GitHubDeviceStart<'_> {
 }
 
 impl ComputersService {
-    pub async fn save_github_app(
+    pub async fn save_github_app<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         change: GitHubAppChange<'_>,
         clock: AcceptanceTime,
     ) -> Result<GitHubAppRegistration, ServiceError> {
+        let actor = actor.into();
         Ok(self
             .store
             .save_github_app(actor, change, clock.now()?)
             .await?)
     }
 
-    pub async fn withdraw_github_app(
+    pub async fn withdraw_github_app<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         draft: crate::GitHubAppWithdrawal<'_>,
         clock: AcceptanceTime,
     ) -> Result<(), ServiceError> {
+        let actor = actor.into();
         Ok(self
             .store
             .withdraw_github_app(actor, draft, clock.now()?)
             .await?)
     }
 
-    pub async fn github_apps(
+    pub async fn github_apps<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         scope: &AuthenticationScope,
         after: Option<&str>,
         clock: AcceptanceTime,
     ) -> Result<GitHubAppPage, ServiceError> {
+        let actor = actor.into();
         Ok(self
             .store
             .github_apps(actor, scope, after, clock.now()?)
             .await?)
     }
 
-    pub async fn github_app_grants(
+    pub async fn github_app_grants<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         scope: &AuthenticationScope,
         registration_id: &str,
         after: Option<&str>,
         clock: AcceptanceTime,
     ) -> Result<crate::GitHubAppGrantPage, ServiceError> {
+        let actor = actor.into();
         Ok(self
             .store
             .github_app_grants(actor, scope, registration_id, after, clock.now()?)
             .await?)
     }
 
-    pub async fn start_github_device(
+    pub async fn start_github_device<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         start: GitHubDeviceStart<'_>,
         clock: AcceptanceTime,
     ) -> Result<GitHubAppDeviceView, GitHubConnectionError> {
+        let actor = actor.into();
         let observed_at = Instant::now();
         let admission = clock.now()?;
         let slot = self
@@ -167,7 +172,7 @@ impl ComputersService {
             .try_acquire_owned()
             .map_err(|_| GitHubConnectionError::Busy)?;
         let service = self.clone();
-        let actor = actor.clone();
+        let actor = GitHubOwner::from(actor);
         let scope = start.scope.clone();
         let registration_id = start.registration_id.to_owned();
         let request_id = start.request_id.to_owned();
@@ -177,7 +182,7 @@ impl ComputersService {
             let claim = service
                 .store
                 .admit_github_device_start(
-                    &actor,
+                    actor.admission(),
                     NewGitHubDeviceSession {
                         scope: &scope,
                         registration_id: &registration_id,
@@ -204,7 +209,7 @@ impl ComputersService {
                     };
                     let result = if service
                         .store
-                        .github_device_transport_current(&actor, target, clock.now()?)
+                        .github_device_transport_current(actor.admission(), target, clock.now()?)
                         .await
                         .map_err(ServiceError::from)?
                         && Instant::now() < deadline
@@ -224,7 +229,7 @@ impl ComputersService {
                     };
                     let session = service
                         .store
-                        .finish_github_device_start(&actor, target, result, clock.now()?)
+                        .finish_github_device_start(actor.admission(), target, result, clock.now()?)
                         .await
                         .map_err(ServiceError::from)?;
                     Ok(session.try_into()?)
@@ -255,12 +260,13 @@ impl ComputersService {
         })
     }
 
-    pub async fn github_device_status(
+    pub async fn github_device_status<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         target: GitHubDeviceTarget<'_>,
         clock: AcceptanceTime,
     ) -> Result<GitHubAppDeviceView, GitHubConnectionError> {
+        let actor = actor.into();
         let session = self
             .store
             .github_device_status(
@@ -275,12 +281,13 @@ impl ComputersService {
         Ok(session.try_into()?)
     }
 
-    pub async fn poll_github_device(
+    pub async fn poll_github_device<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         target: GitHubDeviceTarget<'_>,
         clock: AcceptanceTime,
     ) -> Result<GitHubAppDeviceView, GitHubConnectionError> {
+        let actor = actor.into();
         let observed_at = Instant::now();
         let now = clock.now()?;
         let slot = self
@@ -290,7 +297,7 @@ impl ComputersService {
             .try_acquire_owned()
             .map_err(|_| GitHubConnectionError::Busy)?;
         let service = self.clone();
-        let caller = actor.clone();
+        let caller = GitHubOwner::from(actor);
         let scope = target.scope.clone();
         let registration = target.registration_id.to_owned();
         let session = target.session_id.to_owned();
@@ -298,7 +305,7 @@ impl ComputersService {
             let _slot = slot;
             service
                 .advance_github_device(
-                    &caller,
+                    caller.admission(),
                     GitHubDeviceTarget {
                         scope: &scope,
                         registration_id: &registration,
@@ -316,7 +323,7 @@ impl ComputersService {
 
     async fn advance_github_device(
         &self,
-        actor: &SecretDigest,
+        actor: OwnerAdmission<'_>,
         target: GitHubDeviceTarget<'_>,
         clock: AcceptanceTime,
         (observed_at, now): (Instant, i64),
@@ -443,12 +450,13 @@ impl ComputersService {
         }
     }
 
-    pub async fn cancel_github_device(
+    pub async fn cancel_github_device<'actor>(
         &self,
-        actor: &SecretDigest,
+        actor: impl Into<OwnerAdmission<'actor>> + Send,
         target: GitHubDeviceTarget<'_>,
         clock: AcceptanceTime,
     ) -> Result<GitHubAppDeviceView, GitHubConnectionError> {
+        let actor = actor.into();
         let view = self
             .store
             .finish_github_device(actor, target, GitHubDeviceUpdate::Cancel, clock.now()?)

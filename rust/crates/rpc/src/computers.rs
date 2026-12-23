@@ -16,6 +16,7 @@ use std::{
 use tonic::{Request, Response, Status};
 
 mod github;
+pub use github::GitHubClient;
 mod integrations;
 
 #[derive(Debug, Clone)]
@@ -255,39 +256,26 @@ fn next(items: usize, limit: i64, last: Option<&str>) -> Option<String> {
 }
 #[tonic::async_trait]
 impl wire::agents_server::Agents for AgentsAdapter {
+    async fn git_hub_scope_choices(
+        &self,
+        request: Request<wire::GitHubScopeChoicesRequest>,
+    ) -> Result<Response<wire::GitHubScopeChoices>, Status> {
+        self.0.admit()?;
+        let actor = input::actor(&request)?;
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .git_hub_scope_choices(request)
+            .await
+    }
+
     async fn save_git_hub_app(
         &self,
         request: Request<wire::SaveGitHubAppRequest>,
     ) -> Result<Response<wire::GitHubAppRegistration>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let scope = crate::authentication::scope(value.scope)?;
-        let secret = chapchoo_service::ExternalSecret::new(value.client_secret)
-            .map_err(|_| Status::invalid_argument("A GitHub App client secret is required"))?;
-        let registration = self
-            .0
-            .service
-            .save_github_app(
-                &actor,
-                chapchoo_service::GitHubAppChange {
-                    scope: &scope,
-                    request_id: &value.request_id,
-                    name: &value.name,
-                    client_id: &value.client_id,
-                    client_secret: &secret,
-                    replace: value.replace.as_ref().map(|replace| {
-                        chapchoo_service::GitHubAppReplacement {
-                            id: &replace.id,
-                            revision: &replace.revision,
-                        }
-                    }),
-                },
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .save_git_hub_app(request)
             .await
-            .map_err(status)?;
-        Ok(Response::new(github::registration(registration)))
     }
 
     async fn withdraw_git_hub_app(
@@ -296,26 +284,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<()>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let scope = crate::authentication::scope(value.scope)?;
-        let registration = value
-            .registration
-            .ok_or_else(|| Status::invalid_argument("A GitHub App registration is required"))?;
-        self.0
-            .service
-            .withdraw_github_app(
-                &actor,
-                chapchoo_service::GitHubAppWithdrawal {
-                    scope: &scope,
-                    registration_id: &registration.id,
-                    request_id: &value.request_id,
-                    prior_revision: &registration.revision,
-                },
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .withdraw_git_hub_app(request)
             .await
-            .map_err(status)?;
-        Ok(Response::new(()))
     }
 
     async fn list_git_hub_apps(
@@ -324,23 +295,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::GitHubApps>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let scope = crate::authentication::scope(value.scope)?;
-        let result = self
-            .0
-            .service
-            .github_apps(
-                &actor,
-                &scope,
-                value.after.as_deref(),
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .list_git_hub_apps(request)
             .await
-            .map_err(status)?;
-        Ok(Response::new(wire::GitHubApps {
-            items: result.items.into_iter().map(github::registration).collect(),
-            next_after: result.next_after,
-        }))
     }
 
     async fn list_git_hub_app_grants(
@@ -349,34 +306,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::GitHubAppGrants>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let scope = crate::authentication::scope(value.scope)?;
-        let page = self
-            .0
-            .service
-            .github_app_grants(
-                &actor,
-                &scope,
-                &value.registration_id,
-                value.after.as_deref(),
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .list_git_hub_app_grants(request)
             .await
-            .map_err(status)?;
-        let items = page
-            .items
-            .into_iter()
-            .map(|item| wire::GitHubAppGrant {
-                id: item.id,
-                account_id: item.actor_id.get(),
-                login: item.login,
-                sign_in_required: item.sign_in_required,
-            })
-            .collect();
-        Ok(Response::new(wire::GitHubAppGrants {
-            items,
-            next_after: page.next_after,
-        }))
     }
 
     async fn start_git_hub_device(
@@ -385,24 +317,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::GitHubDeviceSession>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let scope = crate::authentication::scope(value.scope)?;
-        let result = self
-            .0
-            .service
-            .start_github_device(
-                &actor,
-                chapchoo_service::GitHubDeviceStart {
-                    scope: &scope,
-                    registration_id: &value.registration_id,
-                    request_id: &value.request_id,
-                    reauthorize_grant_id: value.reauthorize_grant_id.as_deref(),
-                },
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .start_git_hub_device(request)
             .await
-            .map_err(github::error)?;
-        Ok(Response::new(github::device(result)?))
     }
 
     async fn git_hub_device_status(
@@ -411,24 +328,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::GitHubDeviceSession>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let scope = crate::authentication::scope(value.scope)?;
-        let result = self
-            .0
-            .service
-            .github_device_status(
-                &actor,
-                chapchoo_service::GitHubDeviceTarget {
-                    scope: &scope,
-                    registration_id: &value.registration_id,
-                    session_id: &value.session_id,
-                    poll_id: None,
-                },
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .git_hub_device_status(request)
             .await
-            .map_err(github::error)?;
-        Ok(Response::new(github::device(result)?))
     }
 
     async fn poll_git_hub_device(
@@ -437,24 +339,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::GitHubDeviceSession>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let scope = crate::authentication::scope(value.scope)?;
-        let result = self
-            .0
-            .service
-            .poll_github_device(
-                &actor,
-                chapchoo_service::GitHubDeviceTarget {
-                    scope: &scope,
-                    registration_id: &value.registration_id,
-                    session_id: &value.session_id,
-                    poll_id: None,
-                },
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .poll_git_hub_device(request)
             .await
-            .map_err(github::error)?;
-        Ok(Response::new(github::device(result)?))
     }
 
     async fn cancel_git_hub_device(
@@ -463,24 +350,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::GitHubDeviceSession>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let scope = crate::authentication::scope(value.scope)?;
-        let result = self
-            .0
-            .service
-            .cancel_github_device(
-                &actor,
-                chapchoo_service::GitHubDeviceTarget {
-                    scope: &scope,
-                    registration_id: &value.registration_id,
-                    session_id: &value.session_id,
-                    poll_id: None,
-                },
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .cancel_git_hub_device(request)
             .await
-            .map_err(github::error)?;
-        Ok(Response::new(github::device(result)?))
     }
 
     async fn get_git_hub_app(
@@ -489,78 +361,20 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::AgentGitHubAppSelection>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let selection = self
-            .0
-            .service
-            .agent_github_app(&actor, &value.agent_id, AcceptanceTime::System)
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .get_git_hub_app(request)
             .await
-            .map_err(status)?;
-        Ok(Response::new(github::app_selection(selection)))
     }
 
     async fn select_git_hub_app(
         &self,
         request: Request<wire::SelectGitHubAppRequest>,
     ) -> Result<Response<wire::AgentIntegrationReceipt>, Status> {
-        use chapchoo_service::{GitHubAppSelection, GitHubAppSource};
-        use std::num::NonZeroU64;
-        use wire::select_git_hub_app_request::Source;
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let installation_id = NonZeroU64::new(value.installation_id)
-            .ok_or_else(|| Status::invalid_argument("A GitHub App installation is required"))?;
-        let access = github::repository_access(value.repository_access)?;
-        let (source, scope, key, grant_id, registration_id);
-        match value.source {
-            Some(Source::User(user)) => {
-                scope = Some(crate::authentication::scope(user.registration_scope)?);
-                grant_id = user.grant_id;
-                registration_id = user.registration_id;
-                source = GitHubAppSource::User {
-                    grant_id: &grant_id,
-                    registration_id: &registration_id,
-                };
-            }
-            Some(Source::Bot(bot)) => {
-                let app_id = NonZeroU64::new(bot.app_id)
-                    .ok_or_else(|| Status::invalid_argument("A GitHub App identity is required"))?;
-                key = chapchoo_service::ExternalSecret::new(bot.private_key).map_err(|_| {
-                    Status::invalid_argument("A GitHub App private key is required")
-                })?;
-                scope = None;
-                source = GitHubAppSource::Bot {
-                    app_id,
-                    private_key: &key,
-                };
-            }
-            None => {
-                return Err(Status::invalid_argument(
-                    "A GitHub App authorization is required",
-                ));
-            }
-        }
-        let receipt = self
-            .0
-            .service
-            .select_github_app(
-                &actor,
-                &GitHubAppSelection {
-                    agent_id: &value.agent_id,
-                    request_id: &value.request_id,
-                    prior_revision: value.prior_revision.as_deref(),
-                    installation_id,
-                    scope: &access,
-                    source,
-                    computer_authentication: value.computer_authentication,
-                },
-                scope.as_ref(),
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .select_git_hub_app(request)
             .await
-            .map_err(github::error)?;
-        Ok(Response::new(integrations::receipt(receipt)?))
     }
 
     async fn register_git_hub_pat(
@@ -569,16 +383,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::GitHubPatGrant>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let pat = chapchoo_service::ExternalSecret::new(value.token)
-            .map_err(|_| Status::invalid_argument("A GitHub personal access token is required"))?;
-        let grant = self
-            .0
-            .service
-            .register_github_pat(&actor, &value.request_id, &pat, AcceptanceTime::System)
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .register_git_hub_pat(request)
             .await
-            .map_err(github::error)?;
-        Ok(Response::new(github::grant(grant)))
     }
 
     async fn list_git_hub_pat_grants(
@@ -587,17 +394,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::GitHubPatGrants>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let page = self
-            .0
-            .service
-            .github_pat_grants(&actor, value.after.as_deref(), AcceptanceTime::System)
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .list_git_hub_pat_grants(request)
             .await
-            .map_err(status)?;
-        Ok(Response::new(wire::GitHubPatGrants {
-            items: page.items.into_iter().map(github::grant).collect(),
-            next_after: page.next_after,
-        }))
     }
 
     async fn get_git_hub_pat(
@@ -606,14 +405,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::AgentGitHubPatSelection>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let selection = self
-            .0
-            .service
-            .agent_github_pat(&actor, &value.agent_id, AcceptanceTime::System)
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .get_git_hub_pat(request)
             .await
-            .map_err(status)?;
-        Ok(Response::new(github::selection(selection)))
     }
 
     async fn change_git_hub_pat(
@@ -622,22 +416,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::AgentIntegrationReceipt>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let change = github::change(value.change.as_ref())?;
-        let receipt = self
-            .0
-            .service
-            .change_agent_github_pat(
-                &actor,
-                &value.agent_id,
-                &value.request_id,
-                value.prior_revision.as_deref(),
-                change,
-                AcceptanceTime::System,
-            )
+        GitHubClient::new(&self.0.service, (&actor).into())
+            .change_git_hub_pat(request)
             .await
-            .map_err(github::error)?;
-        Ok(Response::new(integrations::receipt(receipt)?))
     }
 
     async fn list_integrations(
@@ -690,21 +471,9 @@ impl wire::agents_server::Agents for AgentsAdapter {
     ) -> Result<Response<wire::AgentIntegrationResult>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;
-        let value = request.into_inner();
-        let receipt = self
-            .0
-            .service
-            .agent_integration_result(
-                &actor,
-                &value.agent_id,
-                &value.request_id,
-                AcceptanceTime::System,
-            )
+        github::GitHubClient::new(&self.0.service, (&actor).into())
+            .integration_result(request)
             .await
-            .map_err(status)?
-            .map(integrations::receipt)
-            .transpose()?;
-        Ok(Response::new(wire::AgentIntegrationResult { receipt }))
     }
 
     async fn test_mcp_connection(

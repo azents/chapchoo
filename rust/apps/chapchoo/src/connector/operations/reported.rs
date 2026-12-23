@@ -213,6 +213,7 @@ mod tests {
                 intent: setup.intent.clone(),
                 instructions: Default::default(),
                 tool_catalog: Vec::new(),
+                github_profile: Default::default(),
             },
             Arc::new(authentication),
             Arc::new(tools),
