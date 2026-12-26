@@ -281,6 +281,22 @@ impl wire::agents_server::Agents for AgentsAdapter {
         tasks::read_document(&self.0.service, request).await
     }
 
+    async fn task_activity(
+        &self,
+        request: Request<wire::AgentTaskActivityRequest>,
+    ) -> Result<Response<wire::AgentTaskActivity>, Status> {
+        self.0.admit()?;
+        tasks::activity(&self.0.service, request).await
+    }
+
+    async fn control_task_execution(
+        &self,
+        request: Request<wire::AgentTaskExecutionCommand>,
+    ) -> Result<Response<wire::AgentTaskExecutionReceipt>, Status> {
+        self.0.admit()?;
+        tasks::execution(&self.0.service, request).await
+    }
+
     async fn change_task(
         &self,
         request: Request<wire::AgentTaskChange>,

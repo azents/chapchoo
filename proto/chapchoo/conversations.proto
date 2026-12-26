@@ -148,7 +148,9 @@ message ProjectInstructionEvidence {
  string agent_id = 1; string conversation_id = 2; string operation_id = 3; string execution_id = 4;
  repeated InstructionSource sources = 5; string rendered_document = 6; int64 created_at = 7;
  bytes tool_catalog = 8; NativeTarget applied_target = 9; optional int64 applied_at = 10;
+ TaskGuidanceMaterial task_guidance = 11;
 }
+message TaskGuidanceMaterial { uint32 revision = 1; string content = 2; bytes sha256 = 3; }
 message ProjectInstructionsRequest { CaptureSource source = 1; string agent_id = 2; string conversation_id = 3; string operation_id = 4; }
 // Chat scope follows product conversation ownership, not a native snapshot.
 message MessageScope { string agent_id = 1; string conversation_id = 2; }
@@ -436,6 +438,11 @@ service ConnectorCapture {
   rpc ReportNativeHook(NativeHookReport) returns (NativeHookOutcome);
   rpc BeginContinuation(ContinuationHandoff) returns (ContinuationGrant);
   rpc CloseContinuation(ContinuationHandoff) returns (google.protobuf.Empty);
+  rpc BeginTaskReview(TaskDispatchRequest) returns (OptionalTaskReview);
+  rpc SettleTaskReview(TaskReviewReport) returns (google.protobuf.Empty);
+  rpc BeginTaskDispatch(TaskDispatchRequest) returns (OptionalTaskDispatch);
+  rpc CheckTaskDispatch(TaskDispatchCheck) returns (google.protobuf.Empty);
+  rpc DeclineTaskDispatch(TaskDispatchDecline) returns (google.protobuf.Empty);
   rpc ReadGoalContext(GoalContextRequest) returns (GoalContext);
   rpc ReportRequest(LiveRequestReport) returns (LiveRequestObservation);
   rpc CheckStop(StopCheck) returns (google.protobuf.Empty);
@@ -671,6 +678,61 @@ message ContinuationGrant {
   // Absent after the first grant. Recovery never repeats forwarding authority.
   GoalContext context = 1;
 }
+message OptionalTaskReview { TaskReview review = 1; }
+message TaskReview {
+  string review_id = 1;
+  int64 now_ms = 2;
+  repeated TaskReviewCandidate tasks = 3;
+}
+message TaskReviewCandidate {
+  string task_id = 1;
+  int64 revision = 2;
+  optional int64 due_at_ms = 3;
+  optional int64 observation_until_ms = 4;
+  string instruction = 5;
+  optional string handover = 6;
+  optional string recent_changes = 7;
+}
+message TaskReviewReport {
+  TaskDispatchRequest request = 1;
+  string review_id = 2;
+  oneof result {
+    TaskReviewDecisions decisions = 3;
+    google.protobuf.Empty failed = 4;
+  }
+}
+message TaskReviewDecisions { repeated TaskReviewDecision items = 1; }
+message TaskReviewDecision {
+  string task_id = 1;
+  bool select = 2;
+  string reason = 3;
+  optional int64 revisit_at_ms = 4;
+}
+message TaskDispatchRequest { CaptureSource source = 1; ModelTarget target = 2; }
+message OptionalTaskDispatch { TaskDispatch dispatch = 1; }
+message TaskDispatch {
+  string operation_id = 1;
+  optional string expected_work = 2;
+  repeated TaskRunAssignment runs = 3;
+}
+message TaskRunAssignment {
+  string run_id = 1;
+  string task_id = 2;
+  int64 task_revision = 3;
+  int64 due_at_ms = 4;
+  uint32 attempt = 5;
+  oneof purpose {
+    string delayed_reminder = 6;
+    ScheduledTaskAction action = 7;
+    google.protobuf.Empty review_selection = 8;
+    google.protobuf.Empty manual = 9;
+    google.protobuf.Empty stopped = 10;
+  }
+}
+message ScheduledTaskAction { string instruction = 1; bool report_every_occurrence = 2; }
+message TaskDispatchCheck { TaskDispatchRequest request = 1; string operation_id = 2; }
+message TaskDispatchDecline { TaskDispatchRequest request = 1; string operation_id = 2; bool skill_unavailable = 3; }
+
 message GoalContextRequest {
   CaptureSource source = 1;
   string conversation_id = 2;

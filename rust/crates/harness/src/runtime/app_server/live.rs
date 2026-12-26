@@ -19,6 +19,7 @@ struct Ingress {
     root: OnceLock<Root>,
     requests: SyncMutex<BTreeMap<String, LiveRequest>>,
     file_changes: SyncMutex<BTreeMap<String, String>>,
+    task_inputs: SyncMutex<std::collections::BTreeSet<String>>,
 }
 
 struct CaptionFeed {
@@ -94,6 +95,7 @@ impl Connection {
             root: OnceLock::new(),
             requests: SyncMutex::default(),
             file_changes: SyncMutex::default(),
+            task_inputs: SyncMutex::default(),
         });
         let receive = ingress.clone();
         let captions = Arc::new(SyncMutex::new(None));
@@ -217,6 +219,11 @@ impl Connection {
                 activity_sources: super::progress::ToolSources::new(declarations),
             })
             .map_err(|_| Error::CaptureConflict)?;
+        if opened.identified_idle {
+            self.ingress
+                .observations
+                .record_initial_app_server_idle(&self.ingress.capture, &id)?;
+        }
         Ok(LiveThread {
             connection: self,
             id,
@@ -346,6 +353,10 @@ impl Ingress {
                             .lock()
                             .map_err(|_| Error::Protocol)?
                             .clear();
+                        self.task_inputs
+                            .lock()
+                            .map_err(|_| Error::Protocol)?
+                            .clear();
                     }
                     Ok(())
                 })?;
@@ -379,8 +390,23 @@ impl Ingress {
                 self.observations.with_work(|turn| {
                     if turn.is_some() && frame["params"]["turnId"].as_str() == turn {
                         if method == "item/started" {
-                            root.insertions.observe(&frame)?;
                             let item = &frame["params"]["item"];
+                            root.insertions.observe(&frame, |operation| {
+                                if operation.starts_with(chapchoo_domain::AGENT_TASK_INSERTION_PREFIX) {
+                                    let id = item["id"].as_str().ok_or(Error::Protocol)?;
+                                    let evidence = json!({
+                                        "method": "item/started",
+                                        "params": {
+                                            "threadId": root.target.native_session.as_str(),
+                                            "turnId": turn,
+                                            "item": {"type": "userMessage", "id": id, "clientId": operation}
+                                        }
+                                    });
+                                    self.capture.append(&evidence.to_string(), None)?;
+                                    self.task_inputs.lock().map_err(|_| Error::Protocol)?.insert(id.to_owned());
+                                }
+                                Ok(())
+                            })?;
                             if item["type"] == "fileChange"
                                 && let Some(id) =
                                     item["id"].as_str().filter(|id| super::valid_key(id))
@@ -394,6 +420,13 @@ impl Ingress {
                                 }
                             }
                         } else {
+                            if method == "item/completed"
+                                && frame["params"]["item"]["type"] == "userMessage"
+                                && let Some(item) = frame["params"]["item"]["id"].as_str()
+                                && self.task_inputs.lock().map_err(|_| Error::Protocol)?.contains(item)
+                            {
+                                return Ok(());
+                            }
                             if method == "item/completed"
                                 && frame["params"]["item"]["type"] == "fileChange"
                                 && let Some(id) = frame["params"]["item"]["id"].as_str()
@@ -614,7 +647,68 @@ impl LiveThread {
             id: self.id.clone(),
             model: None,
             full_access: self.full_access_at_open,
+            identified_idle: false,
         }
+    }
+
+    pub(in crate::runtime) async fn verify_task_skill(
+        &self,
+        skill: &task_guidance::ManagedSkill,
+    ) -> Result<(), Error> {
+        call(
+            &self.connection.client,
+            ProtocolStage::Session,
+            "skills/extraRoots/set",
+            json!({"extraRoots": [skill.root()]}),
+        )
+        .await?;
+        self.discover_task_skill(skill).await
+    }
+
+    pub(in crate::runtime) async fn discover_task_skill(
+        &self,
+        skill: &task_guidance::ManagedSkill,
+    ) -> Result<(), Error> {
+        #[derive(serde::Deserialize)]
+        struct List {
+            data: Vec<Skills>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Skills {
+            cwd: std::path::PathBuf,
+            skills: Vec<Skill>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Skill {
+            name: String,
+            path: std::path::PathBuf,
+            enabled: bool,
+        }
+        let link = &self.connection.client;
+        let discovered: List = serde_json::from_value(
+            call(
+                link,
+                ProtocolStage::Session,
+                "skills/list",
+                json!({"cwds": [&self.cwd], "forceReload": true}),
+            )
+            .await?,
+        )
+        .map_err(|_| Error::Protocol)?;
+        let path = skill.path();
+        let matches = discovered
+            .data
+            .iter()
+            .filter(|entry| entry.cwd == self.cwd)
+            .flat_map(|entry| &entry.skills)
+            .filter(|entry| {
+                entry.enabled && entry.name == task_guidance::NAME && entry.path == path
+            })
+            .count();
+        if matches != 1 {
+            return Err(Error::NotAdmitted);
+        }
+        skill.verify()
     }
 
     pub(in crate::runtime) fn models(&self) -> Option<NativeModelOptions> {
@@ -622,12 +716,24 @@ impl LiveThread {
             .then(|| self.options.clone())
     }
 
+    #[cfg(test)]
     pub(in crate::runtime) fn enqueue_prompt(
         &self,
         text: &ConversationText,
         model: Option<&str>,
         tuning: &chapchoo_domain::ConversationModelTuning,
     ) -> Result<impl Future<Output = Result<String, Error>> + use<>, Error> {
+        let pending = self.enqueue_typed_prompt(text, model, tuning, None)?;
+        Ok(async move { Ok(pending.await?.item) })
+    }
+
+    pub(in crate::runtime) fn enqueue_typed_prompt(
+        &self,
+        text: &ConversationText,
+        model: Option<&str>,
+        tuning: &chapchoo_domain::ConversationModelTuning,
+        task: Option<task_guidance::TaskInput<'_>>,
+    ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
         if model.is_some_and(|id| {
             !self
                 .options
@@ -667,7 +773,7 @@ impl LiveThread {
             .root
             .get()
             .ok_or(Error::NotAdmitted)?;
-        let pending = self.thread().submit_with_options(
+        self.thread().submit_with_options(
             &root.insertions,
             text,
             TurnOptions {
@@ -675,9 +781,26 @@ impl LiveThread {
                 effort: tuning.effort.as_deref(),
                 tier: tuning.speed.map(service_tier),
                 permissions,
+                task,
             },
-        )?;
-        Ok(async move { Ok(pending.await?.item) })
+        )
+    }
+
+    pub(in crate::runtime) fn steer_task(
+        &self,
+        text: &ConversationText,
+        expected_turn: &str,
+        task: task_guidance::TaskInput<'_>,
+    ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
+        let ingress = &self.connection.ingress;
+        let root = ingress.root.get().ok_or(Error::NotAdmitted)?;
+        ingress.observations.with_interactive_work(|turn| {
+            if turn != Some(expected_turn) {
+                return Err(Error::NotAdmitted);
+            }
+            self.thread()
+                .steer_with_task(&root.insertions, expected_turn, text, Some(task))
+        })
     }
 
     pub(in crate::runtime) fn steering(

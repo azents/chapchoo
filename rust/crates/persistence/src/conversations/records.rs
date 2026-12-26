@@ -375,6 +375,11 @@ impl Store {
                 .bind::<IdentitySql,_>(id).bind::<Text,_>(pair.snapshot.as_str()).bind::<BigInt,_>(pair.position.ordinal())
                 .bind::<Text,_>(pair.position.occurrence().as_str()).bind::<Binary,_>(&pair.raw).bind::<Binary,_>(&pair.normalized)
                 .execute(connection).await?;
+            if let Some(input) = super::task_dispatch::TaskInsertion::from_captured(&pair.raw) {
+                super::task_dispatch::attribute_task_input!(connection, dialect, id, pair, input);
+            } else if let Some(failure) = super::task_dispatch::TaskTurnFailure::from_captured(&pair.raw) {
+                super::task_dispatch::attribute_task_failure!(connection, dialect, id, pair, failure);
+            }
             project_records!(connection, dialect, id, pair, records);
             diesel::sql_query(
                 dialect.query(

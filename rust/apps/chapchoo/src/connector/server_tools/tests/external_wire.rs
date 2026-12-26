@@ -40,8 +40,8 @@ impl server_tools_server::ServerTools for Control {
             return Err(Status::unauthenticated("Expected fixture route"));
         }
         Ok(Response::new(wire::CatalogResponse {
-            catalog_json: br#"{"tools":[{"name":"send","inputSchema":{"type":"object"}}]}"#
-                .to_vec(),
+            catalog_json: chapchoo_service::ConversationToolBackend::catalog_definition()
+                .map_err(|_| Status::internal("Fixture catalogue unavailable"))?,
         }))
     }
     async fn invoke(
@@ -231,8 +231,9 @@ async fn external_http_mcp_uses_exact_component_scope_and_does_not_latch_reply_l
             config.auth_header = Some(bearer);
             let builtin = Profile.serve(StreamableHttpClientTransport::with_client(http_client()?, config)).await?;
             let tools = builtin.list_all_tools().await?;
-            assert_eq!(tools.len(), 1);
-            assert_eq!(tools[0].name, "send");
+            assert!(tools.iter().map(|tool| tool.name.as_ref()).eq(
+                std::iter::once("send").chain(chapchoo_domain::AGENT_TASK_MANAGEMENT_TOOLS),
+            ));
             relay.lock().await.verify().await?;
             builtin.cancel().await?;
             peer.prepare_release.add_permits(1);

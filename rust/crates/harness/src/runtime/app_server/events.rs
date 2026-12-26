@@ -82,9 +82,10 @@ fn required_key(value: &Value) -> Result<&str, Error> {
 
 /// One insertion can be in flight on the actor's serial submission lane.
 /// Dropping the waiter does not discard this reservation or grant a retry.
+#[derive(Clone)]
 pub(super) struct Insertions {
     root: NativeConversationId,
-    pending: Mutex<Option<Pending>>,
+    pending: std::sync::Arc<Mutex<Option<Pending>>>,
 }
 
 struct Pending {
@@ -94,31 +95,49 @@ struct Pending {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Inserted {
+pub(in crate::runtime) struct Inserted {
     pub(super) turn: String,
-    pub(super) item: String,
+    pub(in crate::runtime) item: String,
 }
 
 impl Insertions {
     pub(super) fn new(root: NativeConversationId) -> Self {
         Self {
             root,
-            pending: Mutex::new(None),
+            pending: Default::default(),
         }
     }
 
     /// Reserve and enqueue together. Only a known pre-publication failure
     /// clears the reservation without a matching live event.
+    #[cfg(test)]
     pub(super) fn publish<T>(
         &self,
         expected_turn: Option<&str>,
         enqueue: impl FnOnce(&str) -> Result<T, Error>,
     ) -> Result<(T, oneshot::Receiver<Inserted>), Error> {
+        self.publish_marked(expected_turn, None, enqueue)
+    }
+
+    pub(super) fn publish_marked<T>(
+        &self,
+        expected_turn: Option<&str>,
+        marker: Option<&str>,
+        enqueue: impl FnOnce(&str) -> Result<T, Error>,
+    ) -> Result<(T, oneshot::Receiver<Inserted>), Error> {
         let mut slot = self.pending.lock().map_err(|_| Error::Protocol)?;
         if slot.is_some() {
-            return Err(Error::DeliveryUncertain);
+            return Err(if marker.is_some() {
+                Error::NotAdmitted
+            } else {
+                Error::DeliveryUncertain
+            });
         }
-        let marker = super::super::observations::token("insertion")?;
+        let marker = match marker {
+            Some(marker) if valid_key(marker) => marker.to_owned(),
+            Some(_) => return Err(Error::NotAdmitted),
+            None => super::super::observations::token("insertion")?,
+        };
         let (reply, receipt) = oneshot::channel();
         let posted = enqueue(&marker)?;
         *slot = Some(Pending {
@@ -129,7 +148,25 @@ impl Insertions {
         Ok((posted, receipt))
     }
 
-    pub(super) fn observe(&self, frame: &Value) -> Result<(), Error> {
+    /// Release only a task with an explicit pre-insertion rejection.
+    pub(super) fn clear_rejected_task(&self, marker: &str) -> Result<bool, Error> {
+        let mut slot = self.pending.lock().map_err(|_| Error::Protocol)?;
+        if slot
+            .as_ref()
+            .is_some_and(|pending| pending.marker == marker)
+        {
+            *slot = None;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub(super) fn observe(
+        &self,
+        frame: &Value,
+        before_receipt: impl FnOnce(&str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let Some(Observation::InputInserted {
             turn,
             item,
@@ -149,6 +186,7 @@ impl Insertions {
         {
             return Err(Error::Protocol);
         }
+        before_receipt(operation)?;
         if let Some(pending) = slot.take() {
             let _ = pending.reply.send(Inserted {
                 turn: turn.to_owned(),

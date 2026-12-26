@@ -29,6 +29,46 @@ export enum AgentTaskDocumentField {
   UNRECOGNIZED = -1,
 }
 
+export enum AgentTaskReviewOutcome {
+  AGENT_TASK_REVIEW_OUTCOME_UNSPECIFIED = 0,
+  AGENT_TASK_REVIEW_OUTCOME_SELECTED = 1,
+  AGENT_TASK_REVIEW_OUTCOME_WAIT = 2,
+  AGENT_TASK_REVIEW_OUTCOME_FAILED = 3,
+  UNRECOGNIZED = -1,
+}
+
+export enum AgentTaskRecurrence {
+  AGENT_TASK_RECURRENCE_UNSPECIFIED = 0,
+  AGENT_TASK_RECURRENCE_ONCE = 1,
+  AGENT_TASK_RECURRENCE_ELAPSED_SECONDS = 2,
+  AGENT_TASK_RECURRENCE_DAILY = 3,
+  AGENT_TASK_RECURRENCE_WEEKDAYS = 4,
+  AGENT_TASK_RECURRENCE_WEEKLY = 5,
+  AGENT_TASK_RECURRENCE_MONTHLY = 6,
+  AGENT_TASK_RECURRENCE_LAST_DAY_OF_MONTH = 7,
+  UNRECOGNIZED = -1,
+}
+
+export enum AgentTaskExecutionState {
+  AGENT_TASK_EXECUTION_STATE_UNSPECIFIED = 0,
+  AGENT_TASK_EXECUTION_STATE_QUEUED = 1,
+  AGENT_TASK_EXECUTION_STATE_RUNNING = 2,
+  AGENT_TASK_EXECUTION_STATE_SUCCEEDED = 3,
+  AGENT_TASK_EXECUTION_STATE_FAILED = 4,
+  AGENT_TASK_EXECUTION_STATE_CANCELLED = 5,
+  AGENT_TASK_EXECUTION_STATE_SKIPPED = 6,
+  UNRECOGNIZED = -1,
+}
+
+export enum AgentTaskExecutionCause {
+  AGENT_TASK_EXECUTION_CAUSE_UNSPECIFIED = 0,
+  AGENT_TASK_EXECUTION_CAUSE_SCHEDULE = 1,
+  AGENT_TASK_EXECUTION_CAUSE_MANUAL = 2,
+  AGENT_TASK_EXECUTION_CAUSE_REVIEW = 3,
+  AGENT_TASK_EXECUTION_CAUSE_EVENT = 4,
+  UNRECOGNIZED = -1,
+}
+
 export enum GitHubDeviceFailure {
   GIT_HUB_DEVICE_FAILURE_UNSPECIFIED = 0,
   GIT_HUB_DEVICE_FAILURE_EXPIRED = 1,
@@ -209,6 +249,60 @@ export interface AgentTaskDocumentChunk {
 
 export interface PauseAgentTask {
   resumeAtMs?: bigint | undefined;
+}
+
+export interface AgentTaskActivityRequest {
+  task: AgentTaskRequest | undefined;
+  before?: string | undefined;
+  limit: number;
+}
+
+export interface AgentTaskActivity {
+  schedules: AgentTaskSchedule[];
+  executions: AgentTaskExecution[];
+  nextCursor?: string | undefined;
+  canRunOnce: boolean;
+  conversationId?: string | undefined;
+  lastCheckedAtMs?: bigint | undefined;
+  review: AgentTaskReviewSummary | undefined;
+}
+
+export interface AgentTaskReviewSummary {
+  reviewedAtMs: bigint;
+  outcome: AgentTaskReviewOutcome;
+}
+
+export interface AgentTaskSchedule {
+  scheduleId: string;
+  timeZone: string;
+  recurrence: AgentTaskRecurrence;
+  elapsedSeconds?: number | undefined;
+  nextAtMs?: bigint | undefined;
+  pendingAtMs?: bigint | undefined;
+  calendarNeedsResolution: boolean;
+  fixedReminder: boolean;
+}
+
+export interface AgentTaskExecution {
+  runId: string;
+  cause: AgentTaskExecutionCause;
+  state: AgentTaskExecutionState;
+  dueAtMs: bigint;
+  admittedAtMs: bigint;
+  finishedAtMs?: bigint | undefined;
+  evidence?: string | undefined;
+  reportMessageId?: string | undefined;
+}
+
+export interface AgentTaskExecutionCommand {
+  task: AgentTaskRequest | undefined;
+  requestId: string;
+  runOnceRevision?: bigint | undefined;
+  stopRunId?: string | undefined;
+}
+
+export interface AgentTaskExecutionReceipt {
+  runId: string;
 }
 
 export interface AgentTaskChange {
@@ -1573,6 +1667,773 @@ export const PauseAgentTask: MessageFns<PauseAgentTask> = {
     message.resumeAtMs = (object.resumeAtMs !== undefined && object.resumeAtMs !== null)
       ? BigInt(object.resumeAtMs)
       : undefined;
+    return message;
+  },
+};
+
+function createBaseAgentTaskActivityRequest(): AgentTaskActivityRequest {
+  return { task: undefined, before: undefined, limit: 0 };
+}
+
+export const AgentTaskActivityRequest: MessageFns<AgentTaskActivityRequest> = {
+  encode(message: AgentTaskActivityRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.task !== undefined) {
+      AgentTaskRequest.encode(message.task, writer.uint32(10).fork()).join();
+    }
+    if (message.before !== undefined) {
+      writer.uint32(18).string(message.before);
+    }
+    if (message.limit !== 0) {
+      writer.uint32(24).uint32(message.limit);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskActivityRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskActivityRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.task = AgentTaskRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.before = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.limit = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskActivityRequest>, I>>(base?: I): AgentTaskActivityRequest {
+    return AgentTaskActivityRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskActivityRequest>, I>>(object: I): AgentTaskActivityRequest {
+    const message = createBaseAgentTaskActivityRequest();
+    message.task = (object.task !== undefined && object.task !== null)
+      ? AgentTaskRequest.fromPartial(object.task)
+      : undefined;
+    message.before = object.before ?? undefined;
+    message.limit = object.limit ?? 0;
+    return message;
+  },
+};
+
+function createBaseAgentTaskActivity(): AgentTaskActivity {
+  return {
+    schedules: [],
+    executions: [],
+    nextCursor: undefined,
+    canRunOnce: false,
+    conversationId: undefined,
+    lastCheckedAtMs: undefined,
+    review: undefined,
+  };
+}
+
+export const AgentTaskActivity: MessageFns<AgentTaskActivity> = {
+  encode(message: AgentTaskActivity, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.schedules) {
+      AgentTaskSchedule.encode(v!, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.executions) {
+      AgentTaskExecution.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.nextCursor !== undefined) {
+      writer.uint32(26).string(message.nextCursor);
+    }
+    if (message.canRunOnce !== false) {
+      writer.uint32(32).bool(message.canRunOnce);
+    }
+    if (message.conversationId !== undefined) {
+      writer.uint32(42).string(message.conversationId);
+    }
+    if (message.lastCheckedAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.lastCheckedAtMs) !== message.lastCheckedAtMs) {
+        throw new globalThis.Error("value provided for field message.lastCheckedAtMs of type int64 too large");
+      }
+      writer.uint32(48).int64(message.lastCheckedAtMs);
+    }
+    if (message.review !== undefined) {
+      AgentTaskReviewSummary.encode(message.review, writer.uint32(58).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskActivity {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskActivity();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.schedules.push(AgentTaskSchedule.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.executions.push(AgentTaskExecution.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.nextCursor = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.canRunOnce = reader.bool();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.lastCheckedAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.review = AgentTaskReviewSummary.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskActivity>, I>>(base?: I): AgentTaskActivity {
+    return AgentTaskActivity.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskActivity>, I>>(object: I): AgentTaskActivity {
+    const message = createBaseAgentTaskActivity();
+    message.schedules = object.schedules?.map((e) => AgentTaskSchedule.fromPartial(e)) || [];
+    message.executions = object.executions?.map((e) => AgentTaskExecution.fromPartial(e)) || [];
+    message.nextCursor = object.nextCursor ?? undefined;
+    message.canRunOnce = object.canRunOnce ?? false;
+    message.conversationId = object.conversationId ?? undefined;
+    message.lastCheckedAtMs = (object.lastCheckedAtMs !== undefined && object.lastCheckedAtMs !== null)
+      ? BigInt(object.lastCheckedAtMs)
+      : undefined;
+    message.review = (object.review !== undefined && object.review !== null)
+      ? AgentTaskReviewSummary.fromPartial(object.review)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseAgentTaskReviewSummary(): AgentTaskReviewSummary {
+  return { reviewedAtMs: 0n, outcome: 0 };
+}
+
+export const AgentTaskReviewSummary: MessageFns<AgentTaskReviewSummary> = {
+  encode(message: AgentTaskReviewSummary, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.reviewedAtMs !== 0n) {
+      if (BigInt.asIntN(64, message.reviewedAtMs) !== message.reviewedAtMs) {
+        throw new globalThis.Error("value provided for field message.reviewedAtMs of type int64 too large");
+      }
+      writer.uint32(8).int64(message.reviewedAtMs);
+    }
+    if (message.outcome !== 0) {
+      writer.uint32(16).int32(message.outcome);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskReviewSummary {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskReviewSummary();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.reviewedAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.outcome = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskReviewSummary>, I>>(base?: I): AgentTaskReviewSummary {
+    return AgentTaskReviewSummary.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskReviewSummary>, I>>(object: I): AgentTaskReviewSummary {
+    const message = createBaseAgentTaskReviewSummary();
+    message.reviewedAtMs = (object.reviewedAtMs !== undefined && object.reviewedAtMs !== null)
+      ? BigInt(object.reviewedAtMs)
+      : 0n;
+    message.outcome = object.outcome ?? 0;
+    return message;
+  },
+};
+
+function createBaseAgentTaskSchedule(): AgentTaskSchedule {
+  return {
+    scheduleId: "",
+    timeZone: "",
+    recurrence: 0,
+    elapsedSeconds: undefined,
+    nextAtMs: undefined,
+    pendingAtMs: undefined,
+    calendarNeedsResolution: false,
+    fixedReminder: false,
+  };
+}
+
+export const AgentTaskSchedule: MessageFns<AgentTaskSchedule> = {
+  encode(message: AgentTaskSchedule, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scheduleId !== "") {
+      writer.uint32(10).string(message.scheduleId);
+    }
+    if (message.timeZone !== "") {
+      writer.uint32(18).string(message.timeZone);
+    }
+    if (message.recurrence !== 0) {
+      writer.uint32(24).int32(message.recurrence);
+    }
+    if (message.elapsedSeconds !== undefined) {
+      writer.uint32(32).uint32(message.elapsedSeconds);
+    }
+    if (message.nextAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.nextAtMs) !== message.nextAtMs) {
+        throw new globalThis.Error("value provided for field message.nextAtMs of type int64 too large");
+      }
+      writer.uint32(40).int64(message.nextAtMs);
+    }
+    if (message.pendingAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.pendingAtMs) !== message.pendingAtMs) {
+        throw new globalThis.Error("value provided for field message.pendingAtMs of type int64 too large");
+      }
+      writer.uint32(48).int64(message.pendingAtMs);
+    }
+    if (message.calendarNeedsResolution !== false) {
+      writer.uint32(56).bool(message.calendarNeedsResolution);
+    }
+    if (message.fixedReminder !== false) {
+      writer.uint32(64).bool(message.fixedReminder);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskSchedule {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskSchedule();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scheduleId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.timeZone = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.recurrence = reader.int32() as any;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.elapsedSeconds = reader.uint32();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.nextAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.pendingAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.calendarNeedsResolution = reader.bool();
+            continue;
+          }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.fixedReminder = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskSchedule>, I>>(base?: I): AgentTaskSchedule {
+    return AgentTaskSchedule.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskSchedule>, I>>(object: I): AgentTaskSchedule {
+    const message = createBaseAgentTaskSchedule();
+    message.scheduleId = object.scheduleId ?? "";
+    message.timeZone = object.timeZone ?? "";
+    message.recurrence = object.recurrence ?? 0;
+    message.elapsedSeconds = object.elapsedSeconds ?? undefined;
+    message.nextAtMs = (object.nextAtMs !== undefined && object.nextAtMs !== null)
+      ? BigInt(object.nextAtMs)
+      : undefined;
+    message.pendingAtMs = (object.pendingAtMs !== undefined && object.pendingAtMs !== null)
+      ? BigInt(object.pendingAtMs)
+      : undefined;
+    message.calendarNeedsResolution = object.calendarNeedsResolution ?? false;
+    message.fixedReminder = object.fixedReminder ?? false;
+    return message;
+  },
+};
+
+function createBaseAgentTaskExecution(): AgentTaskExecution {
+  return {
+    runId: "",
+    cause: 0,
+    state: 0,
+    dueAtMs: 0n,
+    admittedAtMs: 0n,
+    finishedAtMs: undefined,
+    evidence: undefined,
+    reportMessageId: undefined,
+  };
+}
+
+export const AgentTaskExecution: MessageFns<AgentTaskExecution> = {
+  encode(message: AgentTaskExecution, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.runId !== "") {
+      writer.uint32(10).string(message.runId);
+    }
+    if (message.cause !== 0) {
+      writer.uint32(16).int32(message.cause);
+    }
+    if (message.state !== 0) {
+      writer.uint32(24).int32(message.state);
+    }
+    if (message.dueAtMs !== 0n) {
+      if (BigInt.asIntN(64, message.dueAtMs) !== message.dueAtMs) {
+        throw new globalThis.Error("value provided for field message.dueAtMs of type int64 too large");
+      }
+      writer.uint32(32).int64(message.dueAtMs);
+    }
+    if (message.admittedAtMs !== 0n) {
+      if (BigInt.asIntN(64, message.admittedAtMs) !== message.admittedAtMs) {
+        throw new globalThis.Error("value provided for field message.admittedAtMs of type int64 too large");
+      }
+      writer.uint32(40).int64(message.admittedAtMs);
+    }
+    if (message.finishedAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.finishedAtMs) !== message.finishedAtMs) {
+        throw new globalThis.Error("value provided for field message.finishedAtMs of type int64 too large");
+      }
+      writer.uint32(48).int64(message.finishedAtMs);
+    }
+    if (message.evidence !== undefined) {
+      writer.uint32(58).string(message.evidence);
+    }
+    if (message.reportMessageId !== undefined) {
+      writer.uint32(66).string(message.reportMessageId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskExecution {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskExecution();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.runId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.cause = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.state = reader.int32() as any;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.dueAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.admittedAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.finishedAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.evidence = reader.string();
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.reportMessageId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskExecution>, I>>(base?: I): AgentTaskExecution {
+    return AgentTaskExecution.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskExecution>, I>>(object: I): AgentTaskExecution {
+    const message = createBaseAgentTaskExecution();
+    message.runId = object.runId ?? "";
+    message.cause = object.cause ?? 0;
+    message.state = object.state ?? 0;
+    message.dueAtMs = (object.dueAtMs !== undefined && object.dueAtMs !== null) ? BigInt(object.dueAtMs) : 0n;
+    message.admittedAtMs = (object.admittedAtMs !== undefined && object.admittedAtMs !== null)
+      ? BigInt(object.admittedAtMs)
+      : 0n;
+    message.finishedAtMs = (object.finishedAtMs !== undefined && object.finishedAtMs !== null)
+      ? BigInt(object.finishedAtMs)
+      : undefined;
+    message.evidence = object.evidence ?? undefined;
+    message.reportMessageId = object.reportMessageId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseAgentTaskExecutionCommand(): AgentTaskExecutionCommand {
+  return { task: undefined, requestId: "", runOnceRevision: undefined, stopRunId: undefined };
+}
+
+export const AgentTaskExecutionCommand: MessageFns<AgentTaskExecutionCommand> = {
+  encode(message: AgentTaskExecutionCommand, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.task !== undefined) {
+      AgentTaskRequest.encode(message.task, writer.uint32(10).fork()).join();
+    }
+    if (message.requestId !== "") {
+      writer.uint32(18).string(message.requestId);
+    }
+    if (message.runOnceRevision !== undefined) {
+      if (BigInt.asIntN(64, message.runOnceRevision) !== message.runOnceRevision) {
+        throw new globalThis.Error("value provided for field message.runOnceRevision of type int64 too large");
+      }
+      writer.uint32(24).int64(message.runOnceRevision);
+    }
+    if (message.stopRunId !== undefined) {
+      writer.uint32(34).string(message.stopRunId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskExecutionCommand {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskExecutionCommand();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.task = AgentTaskRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.runOnceRevision = reader.int64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.stopRunId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskExecutionCommand>, I>>(base?: I): AgentTaskExecutionCommand {
+    return AgentTaskExecutionCommand.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskExecutionCommand>, I>>(object: I): AgentTaskExecutionCommand {
+    const message = createBaseAgentTaskExecutionCommand();
+    message.task = (object.task !== undefined && object.task !== null)
+      ? AgentTaskRequest.fromPartial(object.task)
+      : undefined;
+    message.requestId = object.requestId ?? "";
+    message.runOnceRevision = (object.runOnceRevision !== undefined && object.runOnceRevision !== null)
+      ? BigInt(object.runOnceRevision)
+      : undefined;
+    message.stopRunId = object.stopRunId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseAgentTaskExecutionReceipt(): AgentTaskExecutionReceipt {
+  return { runId: "" };
+}
+
+export const AgentTaskExecutionReceipt: MessageFns<AgentTaskExecutionReceipt> = {
+  encode(message: AgentTaskExecutionReceipt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.runId !== "") {
+      writer.uint32(10).string(message.runId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskExecutionReceipt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskExecutionReceipt();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.runId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskExecutionReceipt>, I>>(base?: I): AgentTaskExecutionReceipt {
+    return AgentTaskExecutionReceipt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskExecutionReceipt>, I>>(object: I): AgentTaskExecutionReceipt {
+    const message = createBaseAgentTaskExecutionReceipt();
+    message.runId = object.runId ?? "";
     return message;
   },
 };

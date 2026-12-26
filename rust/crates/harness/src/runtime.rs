@@ -62,6 +62,10 @@ pub use inputs::{NativeInputObservation, NativeInputOperation, NativeTextTarget}
 mod setup;
 mod steering;
 mod stops;
+mod task_guidance;
+mod task_judge;
+pub use task_guidance::TaskGuidance;
+pub use task_judge::{JudgeDecision, TaskJudge};
 pub(crate) mod voice;
 use observations::Observations;
 pub use observations::{NativeForeground, NativeNormalEnding, NativeObservation, NativeWorkTarget};
@@ -239,6 +243,18 @@ impl Pending {
     }
 }
 type Requests = Arc<Mutex<BTreeMap<String, (chapchoo_domain::SourcePosition, Pending)>>>;
+/// One admitted task delivery tied to the current working launch and turn.
+pub struct NativeTaskOperation {
+    pub input: NativeInputOperation,
+    pub owner: NativeAuthenticationBinding,
+    pub expected_turn: Option<String>,
+}
+impl fmt::Debug for NativeTaskOperation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("NativeTaskOperation([REDACTED])")
+    }
+}
+
 enum Command {
     Voice(voice::Operation),
     WatchCaptions {
@@ -284,6 +300,16 @@ enum Command {
         bool,
         OwnedSemaphorePermit,
         oneshot::Sender<Result<NativePromptAcceptance, Error>>,
+    ),
+    TaskJudge(
+        NativeAuthenticationBinding,
+        oneshot::Sender<Result<TaskJudge, Error>>,
+    ),
+    Task(
+        NativeTaskOperation,
+        NativeModelDispatch,
+        OwnedSemaphorePermit,
+        oneshot::Sender<Result<(), Error>>,
     ),
     Continuation(
         NativeNormalEnding,
@@ -591,6 +617,29 @@ impl NativeOwner {
                         };
                         let _ = result.send(outcome);
                     }
+                    Command::TaskJudge(owner, result) => {
+                        let prepared = state
+                            .live
+                            .as_ref()
+                            .filter(|live| {
+                                !state.blocked
+                                    && !live.protocol.is_finished()
+                                    && authentication::same_application(
+                                        &live._authentication,
+                                        &owner,
+                                    )
+                            })
+                            .ok_or(Error::NotAdmitted)
+                            .and_then(|live| TaskJudge::for_live(live, state.storage.temporary()));
+                        let _ = result.send(prepared);
+                    }
+                    Command::Task(operation, models, _permit, result) => {
+                        let outcome = tokio::select! {
+                            _=stopping.cancelled()=>Err(Error::DeliveryUncertain),
+                            outcome=state.dispatch_task(operation,&models)=>outcome,
+                        };
+                        let _ = result.send(outcome);
+                    }
                     Command::Continuation(ending, text, operation, models, _permit, result) => {
                         let outcome = tokio::select! {
                             _=stopping.cancelled()=>Err(Error::DeliveryUncertain),
@@ -819,6 +868,34 @@ impl NativeHandle {
         self.submit_input(operation, Some(owner), Some(models), true)
             .await
     }
+    pub async fn task_judge(&self, owner: NativeAuthenticationBinding) -> Result<TaskJudge, Error> {
+        let (result, rx) = oneshot::channel();
+        self.sender
+            .try_send(Command::TaskJudge(owner, result))
+            .map_err(|_| Error::NotAdmitted)?;
+        rx.await.map_err(|_| Error::Process)?
+    }
+
+    pub async fn dispatch_task(
+        &self,
+        operation: NativeTaskOperation,
+        models: NativeModelDispatch,
+    ) -> Result<(), Error> {
+        operation.input.validate()?;
+        let size =
+            u32::try_from(operation.input.text.as_str().len()).map_err(|_| Error::NotAdmitted)?;
+        let permit = self
+            .payload_budget
+            .clone()
+            .try_acquire_many_owned(size)
+            .map_err(|_| Error::NotAdmitted)?;
+        let (result, rx) = oneshot::channel();
+        self.sender
+            .try_send(Command::Task(operation, models, permit, result))
+            .map_err(|_| Error::NotAdmitted)?;
+        rx.await.map_err(|_| Error::DeliveryUncertain)?
+    }
+
     /// Consume a caller-authorized continuation at its exact live ending. A
     /// lost acceptance response cannot make that ending usable again.
     pub async fn continue_after_ending(
@@ -1146,6 +1223,8 @@ struct Live {
     requested_supply: HarnessSupply,
     applied_supply: HarnessSupply,
     _launch: tempfile::TempDir,
+    task_guidance: Option<TaskGuidance>,
+    task_skill: Option<task_guidance::ManagedSkill>,
     capture: crate::CaptureLog,
     observations: Arc<Observations>,
     _authentication: NativeAuthenticationBinding,
@@ -1238,6 +1317,88 @@ impl State {
             .completed(&operation.operation_id, outcome.clone())?;
         Ok(outcome)
     }
+    async fn dispatch_task(
+        &mut self,
+        operation: NativeTaskOperation,
+        models: &NativeModelDispatch,
+    ) -> Result<(), Error> {
+        let NativeTaskOperation {
+            input,
+            owner,
+            expected_turn,
+        } = operation;
+        let live = self.live.as_mut().ok_or(Error::NotAdmitted)?;
+        if self.blocked
+            || live.protocol.is_finished()
+            || !authentication::same_application(&live._authentication, &owner)
+            || live.capture.snapshot()? != input.target.snapshot
+            || !input
+                .operation_id
+                .starts_with(chapchoo_domain::AGENT_TASK_INSERTION_PREFIX)
+        {
+            return Err(Error::NotAdmitted);
+        }
+        task_guidance::apply(live)
+            .await
+            .map_err(|error| match error {
+                Error::NotAdmitted => Error::NotAdmitted,
+                _ => Error::TaskGuidanceUnavailable,
+            })?;
+        let skill = live
+            .task_skill
+            .as_ref()
+            .ok_or(Error::TaskGuidanceUnavailable)?;
+        let Some(Session::AppServer(thread)) = &live.session else {
+            return Err(Error::NotAdmitted);
+        };
+        if thread.id() != input.target.native_session.as_str() || thread.is_closed() {
+            return Err(Error::NotAdmitted);
+        }
+        tokio::time::timeout(Duration::from_secs(3), thread.discover_task_skill(skill))
+            .await
+            .map_err(|_| Error::TaskGuidanceUnavailable)?
+            .map_err(|_| Error::TaskGuidanceUnavailable)?;
+        let path = skill.path();
+        let task = task_guidance::TaskInput {
+            operation: &input.operation_id,
+            skill: &path,
+        };
+        let id = input
+            .operation_id
+            .strip_prefix(chapchoo_domain::AGENT_TASK_INSERTION_PREFIX)
+            .ok_or(Error::NotAdmitted)?;
+        let check = NativeModelStart {
+            conversation_id: owner.conversation_id,
+            launch_operation_id: owner.operation_id,
+            operation_id: id.to_owned(),
+            target: input.target.clone(),
+        };
+        models.authority.check_task(&check).await?;
+        if let Some(turn) = expected_turn {
+            let receipt = models
+                .route
+                .publish(|| thread.steer_task(&input.text, &turn, task))?;
+            return tokio::time::timeout(Duration::from_secs(10), receipt)
+                .await
+                .map_err(|_| Error::DeliveryUncertain)?
+                .map(|_| ());
+        }
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            model_selection::prompt_with_task(
+                live,
+                model_selection::PromptKind::Ordinary { managed: true },
+                id,
+                &input.text,
+                Some(models),
+                Some(task),
+            ),
+        )
+        .await
+        .map_err(|_| Error::DeliveryUncertain)?
+        .map(|_| ())
+    }
+
     async fn continue_after_ending(
         &mut self,
         ending: NativeNormalEnding,
@@ -1351,6 +1512,10 @@ impl State {
                     },
                     tools.external_preparation(),
                 );
+            }
+            if let Some(material) = tools.task_guidance() {
+                live.task_guidance = Some(material.clone());
+                let _ = task_guidance::apply(live).await;
             }
             return Ok(native_session);
         }
@@ -1661,6 +1826,8 @@ impl State {
             requested_supply: supply,
             applied_supply: effective_supply,
             _launch: launch,
+            task_guidance: tools.task_guidance().cloned(),
+            task_skill: None,
             capture: source,
             observations,
             _authentication: binding,
@@ -1726,6 +1893,7 @@ impl State {
             .map_err(Error::ToolsVerification)?;
         live.observations.enable_normal_endings()?;
         provision.bind_verified_target(target);
+        let _ = task_guidance::apply(live).await;
         Ok(id)
     }
     async fn respond_to(

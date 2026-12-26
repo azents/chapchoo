@@ -192,6 +192,11 @@ impl Host {
         let stop = CancellationToken::new();
         let (startup_stop, startup_rx) = watch::channel(false);
         let mut workers = Vec::new();
+        workers.push(tokio::spawn(chapchoo::task_scheduling::run(
+            store.clone(),
+            admission.clone(),
+            stop.clone(),
+        )));
         if let Some(files) = &attachments {
             let mut retire = AttachmentRetirementWorker::start(files.bytes())?;
             let stop = stop.clone();

@@ -86,7 +86,7 @@ allowed = {
         "http-body-util", "rcgen", "tempfile",
     },
     "chapchoo-harness": {
-        "agent-client-protocol", "chapchoo-domain", "chapchoo-crypto", "tokio", "tokio-util",
+        "async-openai", "agent-client-protocol", "chapchoo-domain", "chapchoo-crypto", "tokio", "tokio-util",
         "futures-util", "libproc", "nix", "reqwest", "rustix", "rustls", "rustls-platform-verifier",
         "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff", "chapchoo-attachment-raster",
     },

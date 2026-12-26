@@ -99,6 +99,11 @@ macro_rules! capture_fixture {
 }
 
 capture_fixture!(
+    begin_task_review: TaskDispatchRequest -> captured::OptionalTaskReview,
+    settle_task_review: TaskReviewReport -> (),
+    begin_task_dispatch: TaskDispatchRequest -> captured::OptionalTaskDispatch,
+    check_task_dispatch: TaskDispatchCheck -> (),
+    decline_task_dispatch: TaskDispatchDecline -> (),
     read_project_instructions: ProjectInstructionsRequest -> captured::ProjectInstructionEvidence,
     inspect: CaptureRequest -> captured::CaptureState,
     bind: BindCaptureRequest -> captured::CaptureState,

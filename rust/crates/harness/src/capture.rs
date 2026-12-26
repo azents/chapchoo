@@ -486,7 +486,8 @@ fn event_native(raw: &str) -> Result<NativeConversationId, Error> {
         | "item/completed"
         | "item/agentMessage/delta"
         | "turn/started"
-        | "turn/completed" => {
+        | "turn/completed"
+        | "thread/status/changed" => {
             if envelope.id.is_some() {
                 return Err(Error::CaptureCorrupt);
             }

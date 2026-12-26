@@ -17,6 +17,7 @@ pub(in crate::connector) struct Provider {
     external_request: Option<ExternalRequest>,
     external: PreparedExternal,
     github: GitHubInspection,
+    task_guidance: Option<chapchoo_harness::TaskGuidance>,
 }
 #[derive(Clone, Default)]
 enum GitHubInspection {
@@ -251,10 +252,19 @@ impl Provider {
             expected_catalog: None,
             external: PreparedExternal::default(),
             github: GitHubInspection::Disabled,
+            task_guidance: None,
             external_request: None,
             setup_route: None,
         }
     }
+    pub(in crate::connector) fn with_task_guidance(
+        mut self,
+        guidance: Option<chapchoo_harness::TaskGuidance>,
+    ) -> Self {
+        self.task_guidance = guidance;
+        self
+    }
+
     pub(in crate::connector) fn with_setup_route(
         mut self,
         route: chapchoo_harness::ContinuationRoute,
@@ -390,6 +400,10 @@ impl NativeToolsProvider for Provider {
         self.setup_route.as_ref().map(|(_, id)| id.as_str())
     }
 
+    fn task_guidance(&self) -> Option<&chapchoo_harness::TaskGuidance> {
+        self.task_guidance.as_ref()
+    }
+
     fn has_pending_external(&self) -> bool {
         self.external_request.is_some()
     }
@@ -444,6 +458,7 @@ impl NativeToolsProvider for Provider {
                 external_request: None,
                 external,
                 github: self.github.clone(),
+                task_guidance: self.task_guidance.clone(),
             }) as Arc<dyn NativeToolsProvider>))
         })
     }

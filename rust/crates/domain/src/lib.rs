@@ -60,8 +60,8 @@ pub use attachment_input::{
 pub use attachment_limits::{AttachmentLimitExceeded, AttachmentLimits};
 pub use conversation_work::{SendAction, WorkTask, WorkTaskStatus};
 pub use task_schedule::{
-    InvalidTaskSchedule, LocalTimeResolution, TaskOccurrenceWindow, TaskRecurrence,
-    TaskScheduleTime,
+    AGENT_TASK_INSERTION_PREFIX, AGENT_TASK_MANAGEMENT_TOOLS, InvalidTaskSchedule,
+    LocalTimeResolution, TaskOccurrenceWindow, TaskRecurrence, TaskScheduleTime,
 };
 
 /// Display-safe classification of a live native observation, not a tool ID.

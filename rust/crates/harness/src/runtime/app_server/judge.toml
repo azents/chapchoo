@@ -1,0 +1,38 @@
+web_search = "disabled"
+include_environment_context = false
+include_environment_context_time = false
+include_permissions_instructions = false
+cli_auth_credentials_store = "file"
+projects = {}
+mcp_servers = {}
+
+[skills]
+include_instructions = false
+
+[skills.bundled]
+enabled = false
+
+[agents]
+enabled = false
+
+[tools.update_plan]
+enabled = false
+
+[tools.experimental_request_user_input]
+enabled = false
+
+[features]
+shell_tool = false
+goals = false
+view_image = false
+apps = false
+plugins = false
+memories = false
+multi_agent = false
+multi_agent_v2 = false
+image_generation = false
+request_permissions_tool = false
+code_mode = false
+remote_models = false
+current_time_reminder = false
+sleep_tool = false

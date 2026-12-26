@@ -186,6 +186,8 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
         requested_supply: applied_choice.clone(),
         applied_supply: applied_choice.clone(),
         _launch: launch,
+        task_guidance: None,
+        task_skill: None,
         capture: source.clone(),
         observations: Arc::default(),
         _authentication: binding.clone(),

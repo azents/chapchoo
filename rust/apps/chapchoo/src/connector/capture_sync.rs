@@ -1,6 +1,8 @@
 //! Coalesced captured-copy synchronization and live ending reporting.
 mod endings;
 mod live;
+mod task_dispatch;
+mod task_review;
 use super::*;
 use chapchoo_domain::{EventOccurrenceId, SnapshotId, SourcePosition};
 use chapchoo_harness::{CaptureLog, CapturePass, NativeHandle};
@@ -18,6 +20,7 @@ pub(super) struct CaptureSync {
     published: PublishedRequests,
     endings: Arc<tokio::sync::Mutex<endings::Delivery>>,
     tasks: JoinSet<Result<(), AppError>>,
+    review: JoinSet<Result<(), AppError>>,
     sample_sequence: i64,
     stop: CancellationToken,
 }
@@ -35,6 +38,7 @@ impl CaptureSync {
                 ordering, models,
             ))),
             tasks: JoinSet::new(),
+            review: JoinSet::new(),
             sample_sequence: 0,
             stop: CancellationToken::new(),
         }
@@ -53,6 +57,21 @@ impl CaptureSync {
                     tracing::warn!(error=?error,"Captured source synchronization failed; retained observations remain available")
                 }
             }
+        }
+        while let Some(result) = self.review.try_join_next() {
+            if result?.is_err() {
+                tracing::debug!("Task review could not report its disposition");
+            }
+        }
+        if self.review.is_empty() {
+            self.review.spawn(task_review::advance(
+                self.native.clone(),
+                channel.clone(),
+                origin.clone(),
+                BearerSecret::parse(key.expose().to_owned())?,
+                self.stop.clone(),
+                route.clone(),
+            ));
         }
         if !self.tasks.is_empty() {
             return Ok(());
@@ -87,20 +106,31 @@ impl CaptureSync {
             synchronize(source, channel.clone(), origin.clone(), &key, &stop).await?;
             if settlement.is_ok() {
                 endings
-                    .advance(&native, channel.clone(), &origin, &key, &stop, route)
+                    .advance(
+                        &native,
+                        channel.clone(),
+                        &origin,
+                        &key,
+                        &stop,
+                        route.clone(),
+                    )
                     .await?;
             }
             settlement?;
             publish_live(
-                native,
-                channel,
-                origin,
+                native.clone(),
+                channel.clone(),
+                origin.clone(),
                 &key,
                 &stop,
                 published,
                 sample_sequence,
             )
-            .await
+            .await?;
+            if stop.is_cancelled() {
+                return Ok(());
+            }
+            task_dispatch::advance(&native, &models, channel, &origin, &key, route).await
         });
         Ok(())
     }
@@ -116,6 +146,11 @@ impl CaptureSync {
                 }
                 Ok(Ok(())) => {}
                 Err(error) => result = crate::completion::complete(result, Err(error.into())),
+            }
+        }
+        while let Some(completed) = self.review.join_next().await {
+            if let Err(error) = completed {
+                result = crate::completion::complete(result, Err(error.into()));
             }
         }
         result

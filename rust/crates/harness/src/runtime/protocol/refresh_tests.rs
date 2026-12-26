@@ -58,6 +58,8 @@ async fn live_state_with_scope(
         requested_supply: HarnessSupply::Managed,
         applied_supply: HarnessSupply::Managed,
         _launch: launch,
+        task_guidance: None,
+        task_skill: None,
         capture,
         observations: observations.clone(),
         api_key_source: None,

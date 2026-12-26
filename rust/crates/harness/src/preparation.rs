@@ -452,7 +452,9 @@ fn compatible_codex(value: &str) -> bool {
     value == CODEX_VERSION
 }
 
-fn acquisition_client(redirect: reqwest::redirect::Policy) -> Result<reqwest::Client, Error> {
+pub(crate) fn acquisition_client(
+    redirect: reqwest::redirect::Policy,
+) -> Result<reqwest::Client, Error> {
     use rustls_platform_verifier::BuilderVerifierExt;
     let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
