@@ -101,7 +101,21 @@ async function connectMcp(servers) {
   mcp = client;
   await client.connect(transport);
   const catalog = await client.listTools();
-  if (catalog.tools.map((tool) => tool.name).join(",") !== "send,hang_up")
+  const expectedTools = [
+    "change_task",
+    "hang_up",
+    "list_tasks",
+    "read_task",
+    "save_task",
+    "schedule_task",
+    "send",
+    "submit_task_results",
+  ];
+  const actualTools = catalog.tools.map((tool) => tool.name).sort();
+  if (
+    actualTools.length !== expectedTools.length ||
+    actualTools.some((name, index) => name !== expectedTools[index])
+  )
     throw new Error("Fixture requires its exact server-tools catalog");
   mcpTools = catalog.tools;
 }
