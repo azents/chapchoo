@@ -16,6 +16,10 @@ service Agents {
   rpc List(AgentListRequest) returns (AgentList);
   rpc Get(AgentRequest) returns (Agent);
   rpc GetInTeam(TeamAgentRequest) returns (Agent);
+  rpc ListTasks(AgentTaskPageRequest) returns (AgentTaskPage);
+  rpc GetTask(AgentTaskRequest) returns (AgentTaskDetail);
+  rpc ReadTaskDocument(AgentTaskDocumentRequest) returns (AgentTaskDocumentChunk);
+  rpc ChangeTask(AgentTaskChange) returns (AgentTaskChangeReceipt);
   rpc UpdateProfile(UpdateAgentProfileRequest) returns (Agent);
   rpc GetSystemPrompt(AgentRequest) returns (SystemPrompt);
   rpc SaveSystemPrompt(SaveSystemPromptRequest) returns (SystemPrompt);
@@ -41,6 +45,75 @@ service Agents {
   rpc GetGitHubPat(AgentRequest) returns (AgentGitHubPatSelection);
   rpc ChangeGitHubPat(ChangeGitHubPatRequest) returns (AgentIntegrationReceipt);
 }
+message AgentTaskPageRequest {
+  string agent_id = 1;
+  optional string before = 2;
+  uint32 limit = 3;
+}
+message AgentTaskPage {
+  repeated AgentTaskSummary tasks = 1;
+  optional string next_cursor = 2;
+}
+enum AgentTaskState {
+  AGENT_TASK_STATE_UNSPECIFIED = 0;
+  AGENT_TASK_STATE_ACTIVE = 1;
+  AGENT_TASK_STATE_PAUSED = 2;
+  AGENT_TASK_STATE_COMPLETED = 3;
+}
+message AgentTaskSummary {
+  string task_id = 1;
+  string title = 2;
+  int64 revision = 3;
+  AgentTaskState state = 4;
+  optional int64 resume_at_ms = 5;
+  optional int64 due_at_ms = 6;
+  int64 changed_at_ms = 7;
+}
+message AgentTaskRequest {
+  string agent_id = 1;
+  string task_id = 2;
+}
+message AgentTaskDetail {
+  AgentTaskSummary summary = 1;
+  string instruction = 2;
+  bool has_working_document = 3;
+  bool has_handover = 4;
+  optional int64 observation_until_ms = 5;
+}
+enum AgentTaskDocumentField {
+  AGENT_TASK_DOCUMENT_FIELD_UNSPECIFIED = 0;
+  AGENT_TASK_DOCUMENT_FIELD_WORKING_DOCUMENT = 1;
+  AGENT_TASK_DOCUMENT_FIELD_HANDOVER = 2;
+}
+message AgentTaskDocumentRequest {
+  AgentTaskRequest task = 1;
+  int64 expected_revision = 2;
+  AgentTaskDocumentField field = 3;
+  uint32 offset = 4;
+}
+message AgentTaskDocumentChunk {
+  uint32 total_bytes = 1;
+  bytes bytes = 2;
+}
+message PauseAgentTask { optional int64 resume_at_ms = 1; }
+message AgentTaskChange {
+  AgentTaskRequest task = 1;
+  string request_id = 2;
+  int64 expected_revision = 3;
+  oneof action {
+    PauseAgentTask pause = 4;
+    google.protobuf.Empty resume = 5;
+    google.protobuf.Empty complete = 6;
+    google.protobuf.Empty reopen = 7;
+    google.protobuf.Empty confirm_delete = 8;
+  }
+}
+message AgentTaskChangeReceipt {
+  string task_id = 1;
+  int64 revision = 2;
+  bool deleted = 3;
+}
+
 service Computers {
   rpc Get(AgentRequest) returns (Computer);
   rpc RequestLifecycle(LifecycleRequest) returns (Agent);

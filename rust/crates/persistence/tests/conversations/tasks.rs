@@ -188,6 +188,144 @@ async fn exercise(store: &Store, fixture: &Fixture) -> Result<(), TestError> {
     Ok(())
 }
 
+async fn exercise_occurrences(store: &Store, fixture: &Fixture) -> Result<(), TestError> {
+    use chapchoo_domain::{LocalTimeResolution, TaskRecurrence};
+    use chapchoo_persistence::{
+        AgentTaskScheduleDefinition, AgentTaskSchedulePurpose, ConversationMessageWindow,
+        CurrentMessagePageRequest,
+    };
+
+    let owner = fixture.owner.digest();
+    let agent = &fixture.agent.id;
+    let now = fixture.now;
+    let task = store
+        .apply_agent_task_command(
+            &owner,
+            agent,
+            "trip-reminders",
+            AgentTaskCommand::Create(content("Trip reminders")),
+            now,
+        )
+        .await?;
+    let definition = AgentTaskScheduleDefinition {
+        first_at_ms: now - 1_000,
+        time_zone: "Asia/Seoul".into(),
+        recurrence: TaskRecurrence::Once,
+        resolution: LocalTimeResolution::RequireUnambiguous,
+        end_at_ms: None,
+        purpose: AgentTaskSchedulePurpose::FixedReminder {
+            message: "Remember your passport.".into(),
+        },
+    };
+    let schedule = store
+        .create_agent_task_schedule(&owner, agent, &task.task_id, "passport", &definition, now)
+        .await?;
+    let replay = store
+        .create_agent_task_schedule(&owner, agent, &task.task_id, "passport", &definition, now)
+        .await?;
+    assert_eq!(schedule, replay);
+    let second = store
+        .create_agent_task_schedule(
+            &owner,
+            agent,
+            &task.task_id,
+            "other-reminder",
+            &definition,
+            now,
+        )
+        .await?;
+    assert_ne!(schedule, second);
+    let due = store.due_agent_task_schedules(10).await?;
+    assert!(due.contains(&schedule) && due.contains(&second));
+
+    let (first, concurrent) = tokio::try_join!(
+        store.admit_agent_task_occurrence(&schedule, now - 2_000),
+        store.admit_agent_task_occurrence(&schedule, now - 2_000),
+    )?;
+    assert!(first.is_none() || concurrent.is_none());
+    let accepted = first.or(concurrent).ok_or("Expected one admission")?;
+    assert_eq!(accepted.due_at_ms, definition.first_at_ms);
+    let other = store
+        .admit_agent_task_occurrence(&second, now - 2_000)
+        .await?
+        .ok_or("Other schedule remains eligible")?;
+    assert!(
+        store
+            .admit_agent_task_occurrence(&schedule, now - 2_000)
+            .await?
+            .is_none()
+    );
+    assert!(
+        store
+            .ready_agent_task_reminders(10)
+            .await?
+            .contains(&accepted.id)
+    );
+
+    let (receipt, replay) = tokio::try_join!(
+        store.publish_agent_task_reminder(&accepted.id),
+        store.publish_agent_task_reminder(&accepted.id),
+    )?;
+    let receipt = receipt.ok_or("Expected a Chat receipt")?;
+    assert_eq!(replay.as_deref(), Some(receipt.as_str()));
+    let page = store
+        .current_message_page(
+            &owner,
+            CurrentMessagePageRequest {
+                agent_id: agent,
+                team_id: Some(&fixture.team_id),
+                expected_conversation_id: None,
+                exact_conversation_id: None,
+                cached_head: None,
+                window: ConversationMessageWindow::Latest,
+                limit: 10,
+            },
+            now,
+        )
+        .await?;
+    assert_eq!(page.region.messages.len(), 1);
+    assert_eq!(page.region.messages[0].receipt.id, receipt);
+    let completed = store
+        .apply_agent_task_command(
+            &owner,
+            agent,
+            "complete-occurrences",
+            AgentTaskCommand::Change {
+                task_id: task.task_id.clone(),
+                expected_revision: task.revision,
+                mutation: AgentTaskMutation::Complete,
+            },
+            now,
+        )
+        .await?;
+    store
+        .apply_agent_task_command(
+            &owner,
+            agent,
+            "reopen-occurrences",
+            AgentTaskCommand::Change {
+                task_id: task.task_id.clone(),
+                expected_revision: completed.revision,
+                mutation: AgentTaskMutation::Reopen,
+            },
+            now,
+        )
+        .await?;
+    assert!(
+        store
+            .publish_agent_task_reminder(&other.id)
+            .await?
+            .is_none()
+    );
+    assert!(
+        !store
+            .ready_agent_task_reminders(10)
+            .await?
+            .contains(&other.id)
+    );
+    Ok(())
+}
+
 #[test]
 fn sqlite_agent_task_storage() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
@@ -202,6 +340,7 @@ fn sqlite_agent_task_storage() -> Result<(), TestError> {
     let store = runtime.block_on(Store::connect_sqlite(path.clone(), cipher))?;
     let fixture = runtime.block_on(fixture(&store))?;
     runtime.block_on(exercise(&store, &fixture))?;
+    runtime.block_on(exercise_occurrences(&store, &fixture))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
     Ok(())
@@ -234,6 +373,7 @@ fn postgres_agent_task_storage() -> Result<(), TestError> {
         let store = runtime.block_on(Store::connect_postgres(url.clone(), cipher))?;
         let fixture = runtime.block_on(fixture(&store))?;
         runtime.block_on(exercise(&store, &fixture))?;
+        runtime.block_on(exercise_occurrences(&store, &fixture))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         assert!(
             connection

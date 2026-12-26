@@ -378,6 +378,7 @@ message OwnerLiveRequests { string agent_id = 1; string conversation_id = 2; Nat
 message LiveRequest {
   string responder_token = 1; SourcePosition occurrence = 2; RequestKind kind = 3;
   optional string answer_request_id = 4;
+  optional int64 approval_deadline_at_ms = 5;
 }
 message LiveRequestList { repeated LiveRequest requests = 1; }
 enum RecordKind {
@@ -436,7 +437,7 @@ service ConnectorCapture {
   rpc BeginContinuation(ContinuationHandoff) returns (ContinuationGrant);
   rpc CloseContinuation(ContinuationHandoff) returns (google.protobuf.Empty);
   rpc ReadGoalContext(GoalContextRequest) returns (GoalContext);
-  rpc ReportRequest(LiveRequestReport) returns (google.protobuf.Empty);
+  rpc ReportRequest(LiveRequestReport) returns (LiveRequestObservation);
   rpc CheckStop(StopCheck) returns (google.protobuf.Empty);
   rpc CheckCallLease(ConnectorCallLeaseCheck) returns (ConnectorCallLeaseGrant);
   rpc ReportStop(StopReport) returns (google.protobuf.Empty);
@@ -678,6 +679,7 @@ message GoalContextRequest {
 message GoalContext {
   // Complete current projection; success with an empty set is the UTF-8 value `[]`.
   bytes projection = 1;
+  bool approval_guidance = 2;
 }
 message InitialNativeContext { bool allow_fresh = 1; bool require_retained_source = 2; }
 message HarnessSupply {
@@ -775,6 +777,10 @@ enum RequestKind { REQUEST_KIND_UNSPECIFIED = 0; REQUEST_KIND_PERMISSION = 1; RE
 message LiveRequestReport {
   CaptureSource source = 1; string conversation_id = 2; NativeTarget target = 3;
   SourcePosition position = 4; RequestKind kind = 5; string responder_token = 6; bool open = 7;
+}
+message LiveRequestObservation {
+  optional int64 approval_deadline_at_ms = 1;
+  bool approval_expired = 2;
 }
 message WorkTarget { NativeTarget source = 1; string work_id = 2; }
 message StopCommand { string conversation_id = 1; string operation_id = 2; WorkTarget target = 3; }

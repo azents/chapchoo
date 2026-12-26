@@ -185,8 +185,12 @@ impl State {
         {
             return Err(Error::NotAdmitted);
         }
-        self.respond_to(operation.response.clone(), Some(&operation.occurrence))
-            .await
+        self.respond_to(
+            operation.response.clone(),
+            Some(&operation.occurrence),
+            false,
+        )
+        .await
     }
 }
 impl NativeHandle {

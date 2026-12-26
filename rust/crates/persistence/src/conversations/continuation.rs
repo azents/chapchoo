@@ -4,6 +4,7 @@ use super::{delivery::current, records::source_conversation, *};
 use crate::ConnectorSource;
 
 mod forwarding;
+pub use forwarding::ConversationContinuationContext;
 
 pub(super) use forwarding::require_continuation_order;
 
@@ -83,6 +84,7 @@ fn verify_terminal(
     raw: &[u8],
     target: &ConversationDeliveryTarget,
     work_id: &str,
+    expired_approval: bool,
 ) -> Result<(), StoreError> {
     #[derive(serde::Deserialize)]
     #[serde(tag = "method")]
@@ -138,7 +140,8 @@ fn verify_terminal(
             !reply_id_present
                 && params.thread_id == target.native_session.as_str()
                 && params.turn.id == work_id
-                && params.turn.status == "completed"
+                && (params.turn.status == "completed"
+                    || (expired_approval && params.turn.status == "interrupted"))
         }
     };
     if matches {
@@ -146,6 +149,12 @@ fn verify_terminal(
     } else {
         Err(StoreError::InvalidTransition)
     }
+}
+
+#[derive(diesel::QueryableByName)]
+struct ApprovalGuidanceRow {
+    #[diesel(sql_type=diesel::sql_types::Bool)]
+    enabled: bool,
 }
 
 impl Store {
@@ -217,7 +226,23 @@ impl Store {
             .bind::<IdentitySql, _>(id).bind::<Text, _>(snapshot)
             .bind::<Text, _>(occurrence).bind::<BigInt, _>(ordinal)
             .get_result::<CapturedEnding>(connection).await.optional()?.ok_or(StoreError::InvalidTransition)?;
-            verify_terminal(&captured.raw_event, &ending.target, &ending.work_id)?;
+            let expired = diesel::sql_query(dialect.query(
+                "SELECT EXISTS(SELECT 1 FROM conversation_requests r
+                 WHERE r.conversation_id=? AND r.execution_id=? AND r.source_snapshot=?
+                   AND r.native_session_id=? AND r.approval_work_id=? AND r.ordinal<?
+                   AND r.request_kind='PERMISSION' AND r.approval_expired_at>0
+                   AND NOT EXISTS (
+                       SELECT 1 FROM conversation_stops s
+                       WHERE s.conversation_id=r.conversation_id AND s.execution_id=r.execution_id
+                         AND s.source_snapshot=r.source_snapshot AND s.native_session_id=r.native_session_id
+                         AND s.work_id=r.approval_work_id AND s.stop_state<>'REJECTED'
+                   )) AS enabled",
+            ))
+            .bind::<IdentitySql, _>(id).bind::<IdentitySql, _>(execution)
+            .bind::<Text, _>(snapshot).bind::<Text, _>(native)
+            .bind::<Text, _>(&ending.work_id).bind::<BigInt, _>(ordinal)
+            .get_result::<ApprovalGuidanceRow>(connection).await?.enabled;
+            verify_terminal(&captured.raw_event, &ending.target, &ending.work_id, expired)?;
             let now = crate::directory::database_now!(connection, dialect);
             let inserted = diesel::sql_query(dialect.query(
                 "INSERT INTO conversation_ending_decisions(conversation_id,execution_id,launch_operation_id,source_snapshot,native_session_id,ordinal,occurrence_id,work_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
@@ -235,7 +260,16 @@ impl Store {
             if super::goals::current_projection!(connection, dialect, id).is_none() {
                 return Ok(ConversationContinuationDecision::NoAction);
             }
-            let charged = diesel::sql_query(dialect.query(
+            // The expired request's recovery guidance gets one qualified slot.
+            // Ordinary queued input can proceed once this handoff closes.
+            if expired {
+                if super::goals::forwarding_projection(
+                    &super::goals::current_goals!(connection, dialect, id)
+                )?.is_none() {
+                    return Ok(ConversationContinuationDecision::NoAction);
+                }
+            } else {
+                let charged = diesel::sql_query(dialect.query(
                 "INSERT INTO conversation_continuation_counts(conversation_id,admissions)
                  SELECT ?,1 WHERE EXISTS (
                    SELECT 1 FROM conversation_goals g LEFT JOIN conversation_work_items w USING (conversation_id,goal_key)
@@ -249,12 +283,14 @@ impl Store {
             if charged != 1 {
                 return Ok(ConversationContinuationDecision::NoAction);
             }
+            }
             let operation = EntityId::generate(now)?;
             diesel::sql_query(dialect.query(
-                "INSERT INTO conversation_continuation_inputs(conversation_id,execution_id,source_snapshot,occurrence_id,id) VALUES(?,?,?,?,?)",
+                "INSERT INTO conversation_continuation_inputs(conversation_id,execution_id,source_snapshot,occurrence_id,id,approval_guidance) VALUES(?,?,?,?,?,?)",
             ))
             .bind::<IdentitySql, _>(id).bind::<IdentitySql, _>(execution)
             .bind::<Text, _>(snapshot).bind::<Text, _>(occurrence).bind::<IdentitySql, _>(operation)
+            .bind::<diesel::sql_types::Bool, _>(expired)
             .execute(connection).await?;
             Ok(ConversationContinuationDecision::Admitted {
                 operation_id: operation.to_dto(EntityKind::ConversationOperation),

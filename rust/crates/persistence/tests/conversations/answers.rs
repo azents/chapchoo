@@ -94,6 +94,7 @@ pub(super) async fn exercise(
     assert_eq!(live[0].responder_token, request.responder_token);
     assert_eq!(live[0].occurrence, request.occurrence);
     assert!(live[0].answer_request_id.is_none());
+    assert!(live[0].approval_deadline_at.is_none());
     assert_eq!(retained.content, question);
     assert_eq!(retained.occurrence, request.occurrence);
     assert_eq!(retained.kind, Kind::Form);
@@ -475,9 +476,20 @@ pub(super) async fn exercise(
                 },
             )
             .await?;
-        store
+        let issued = store
             .observe_conversation_request(&source, conversation, &target, &request)
             .await?;
+        assert!(!issued.approval_expired);
+        assert_eq!(
+            issued.approval_deadline_at.is_some(),
+            request.kind == Kind::Permission
+        );
+        assert_eq!(
+            store
+                .observe_conversation_request(&source, conversation, &target, &request)
+                .await?,
+            issued
+        );
         let draft = AnswerDraft {
             request_id: &token,
             responder_token: &token,

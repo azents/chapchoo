@@ -62,6 +62,7 @@ struct Observed {
     ending_evidence_enabled: bool,
     live_running: bool,
     stop_published: bool,
+    expiry_cancellation_published: bool,
     normal_ending: Option<NativeNormalEnding>,
     ending_decided: bool,
     continuation_published: bool,
@@ -329,6 +330,7 @@ impl Observations {
             state.work = None;
             state.live_running = false;
             state.stop_published = false;
+            state.expiry_cancellation_published = false;
         } else {
             if state.work.is_none() {
                 state.work = Some(token("work")?);
@@ -422,6 +424,10 @@ impl Observations {
         match terminal {
             Some(normal) if state.work.as_deref() == Some(turn) => {
                 let position = capture.append(raw, None)?;
+                let normal = normal
+                    || (state.expiry_cancellation_published
+                        && frame["params"]["turn"]["status"] == "interrupted");
+
                 Self::transition(
                     &mut state,
                     NativeForeground::Idle,
@@ -594,6 +600,20 @@ impl Observations {
     ) -> Result<T, Error> {
         let state = self.0.lock().map_err(|_| Error::Protocol)?;
         publish(state.work.as_deref().filter(|_| !state.stop_published))
+    }
+
+    pub(super) fn with_expiry_cancellation(
+        &self,
+        publish: impl FnOnce(Option<&str>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut state = self.0.lock().map_err(|_| Error::Protocol)?;
+        let turn = state.work.as_deref().filter(|_| !state.stop_published);
+        if turn.is_none() {
+            return Err(Error::NotAdmitted);
+        }
+        publish(turn)?;
+        state.expiry_cancellation_published = true;
+        Ok(())
     }
 
     pub(super) fn restore_work(&self) -> Option<NativeWorkTarget> {
@@ -806,6 +826,48 @@ mod tests {
         assert_eq!(observations.normal_ending()?, Some(ending));
         observations.record_live(&capture, &running)?;
         assert!(observations.normal_ending()?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn expiry_cancellation_qualifies_only_the_current_interrupted_turn() -> Result<(), TestError> {
+        let (_root, capture, observations) = fixture()?;
+        observations.enable_normal_endings()?;
+        let target = NativeTextTarget {
+            snapshot: capture.snapshot()?,
+            native_session: capture.native_session()?.ok_or("Missing native target")?,
+        };
+        for (id, status, expiry, qualifies) in [
+            ("ordinary-cancel", "interrupted", false, false),
+            ("expiry-cancel", "interrupted", true, true),
+            ("following-cancel", "interrupted", false, false),
+            ("failed", "failed", true, false),
+        ] {
+            let event = |method, status| {
+                serde_json::json!({
+                    "method": method,
+                    "params": {"threadId": "native", "turn": {"id": id, "status": status}}
+                })
+                .to_string()
+            };
+            observations.record_app_server_turn(
+                &capture,
+                &event("turn/started", "inProgress"),
+                &target,
+            )?;
+            if expiry {
+                observations.with_expiry_cancellation(|turn| {
+                    assert_eq!(turn, Some(id));
+                    Ok(())
+                })?;
+            }
+            observations.record_app_server_turn(
+                &capture,
+                &event("turn/completed", status),
+                &target,
+            )?;
+            assert_eq!(observations.normal_ending()?.is_some(), qualifies);
+        }
         Ok(())
     }
 

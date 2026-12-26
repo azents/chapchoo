@@ -1,5 +1,5 @@
 use super::*;
-use chapchoo_harness::{InteractiveRequest, NativeForeground};
+use chapchoo_harness::{InteractiveRequest, InteractiveResponse, NativeForeground};
 pub(super) async fn publish_live(
     native: NativeHandle,
     channel: Channel,
@@ -142,13 +142,25 @@ pub(super) async fn publish_live(
         return Ok(());
     }
     let mut active = BTreeMap::new();
+    let mut expirations = BTreeMap::new();
     let requests = match pending {
         Some(requests) => requests?,
         None => native.pending_requests().await?,
     };
     for pending in requests {
         let (token, position, kind) = match pending {
-            InteractiveRequest::Permission { id, occurrence, .. } => {
+            InteractiveRequest::Permission {
+                id,
+                occurrence,
+                request,
+            } => {
+                expirations.insert(
+                    id.clone(),
+                    (
+                        occurrence.clone(),
+                        InteractiveResponse::expire_permission(id.clone(), &request),
+                    ),
+                );
                 (id, occurrence, captured::RequestKind::Permission)
             }
             InteractiveRequest::Form { id, occurrence, .. } => {
@@ -192,7 +204,21 @@ pub(super) async fn publish_live(
         if stop.is_cancelled() {
             return Ok(());
         }
-        client.report_request(request(report.clone(), key)?).await?;
+        let observation = client
+            .report_request(request(report.clone(), key)?)
+            .await?
+            .into_inner();
+        if observation.approval_expired
+            && let Some((occurrence, response)) = expirations.remove(&report.responder_token)
+        {
+            match native
+                .respond_to_expired_permission(occurrence, response)
+                .await
+            {
+                Ok(()) | Err(chapchoo_harness::Error::NotAdmitted) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
     *published.lock().await = active;
     Ok(())

@@ -216,6 +216,7 @@ pub(super) async fn live(
                     chapchoo_service::ConversationRequestKind::Form => wire::RequestKind::Form,
                 } as i32,
                 answer_request_id: value.answer_request_id,
+                approval_deadline_at_ms: value.approval_deadline_at,
             })
             .collect(),
     }))

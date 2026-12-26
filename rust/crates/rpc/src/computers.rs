@@ -18,6 +18,7 @@ use tonic::{Request, Response, Status};
 mod github;
 pub use github::GitHubClient;
 mod integrations;
+mod tasks;
 
 #[derive(Debug, Clone)]
 pub struct ComputerServices {
@@ -256,6 +257,38 @@ fn next(items: usize, limit: i64, last: Option<&str>) -> Option<String> {
 }
 #[tonic::async_trait]
 impl wire::agents_server::Agents for AgentsAdapter {
+    async fn list_tasks(
+        &self,
+        request: Request<wire::AgentTaskPageRequest>,
+    ) -> Result<Response<wire::AgentTaskPage>, Status> {
+        self.0.admit()?;
+        tasks::list(&self.0.service, request).await
+    }
+
+    async fn get_task(
+        &self,
+        request: Request<wire::AgentTaskRequest>,
+    ) -> Result<Response<wire::AgentTaskDetail>, Status> {
+        self.0.admit()?;
+        tasks::detail(&self.0.service, request).await
+    }
+
+    async fn read_task_document(
+        &self,
+        request: Request<wire::AgentTaskDocumentRequest>,
+    ) -> Result<Response<wire::AgentTaskDocumentChunk>, Status> {
+        self.0.admit()?;
+        tasks::read_document(&self.0.service, request).await
+    }
+
+    async fn change_task(
+        &self,
+        request: Request<wire::AgentTaskChange>,
+    ) -> Result<Response<wire::AgentTaskChangeReceipt>, Status> {
+        self.0.admit()?;
+        tasks::change(&self.0.service, request).await
+    }
+
     async fn git_hub_scope_choices(
         &self,
         request: Request<wire::GitHubScopeChoicesRequest>,

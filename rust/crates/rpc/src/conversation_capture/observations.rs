@@ -113,7 +113,7 @@ fn decode_activity(
 pub(super) async fn request(
     service: &ConversationCaptureServices,
     request: Request<wire::LiveRequestReport>,
-) -> Result<Response<()>, Status> {
+) -> Result<Response<wire::LiveRequestObservation>, Status> {
     service.admit()?;
     let credential = actor(&request)?;
     let value = request.into_inner();
@@ -125,7 +125,7 @@ pub(super) async fn request(
         Ok(wire::RequestKind::Permission) => ConversationRequestKind::Permission,
         _ => return Err(Status::invalid_argument("Request kind is invalid")),
     };
-    service
+    let observation = service
         .service
         .observe_request(
             &source(&origin, &credential),
@@ -142,5 +142,8 @@ pub(super) async fn request(
         )
         .await
         .map_err(status)?;
-    Ok(Response::new(()))
+    Ok(Response::new(wire::LiveRequestObservation {
+        approval_deadline_at_ms: observation.approval_deadline_at,
+        approval_expired: observation.approval_expired,
+    }))
 }

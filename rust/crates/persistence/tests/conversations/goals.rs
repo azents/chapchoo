@@ -206,7 +206,8 @@ async fn exercise(
             .into_iter()
             .flatten()
             .next()
-            .ok_or("No continuation forwarding projection")?,
+            .ok_or("No continuation forwarding projection")?
+            .projection,
     )?;
     assert!(projection.contains("Objective A") && projection.contains("Latest objective"));
     assert!(!projection.contains("Reply to the user's messages"));
@@ -396,7 +397,7 @@ async fn settlement_before_grant(
         .begin_conversation_continuation(&source, conversation, &operation_id, first)
         .await?
         .ok_or("Work completion displaced the other eligible goal")?;
-    let projection: serde_json::Value = serde_json::from_slice(&projection)?;
+    let projection: serde_json::Value = serde_json::from_slice(&projection.projection)?;
     assert_eq!(
         projection,
         serde_json::json!([{
@@ -759,6 +760,7 @@ fn sqlite_goal_projection_and_continuation_admission() -> Result<(), TestError> 
         Ok(())
     }))?;
     for expected in [
+        "00000000000060",
         "00000000000059",
         "00000000000058",
         "00000000000057",
@@ -849,6 +851,7 @@ fn postgres_goal_projection_and_continuation_admission() -> Result<(), TestError
             })
         }))?;
         for expected in [
+            "00000000000060",
             "00000000000059",
             "00000000000058",
             "00000000000057",

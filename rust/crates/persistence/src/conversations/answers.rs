@@ -23,6 +23,7 @@ pub struct LiveConversationRequest {
     pub open: bool,
 }
 pub struct ConversationLiveRequestReference {
+    pub approval_deadline_at: Option<i64>,
     pub responder_token: String,
     pub occurrence: SourcePosition,
     pub kind: ConversationRequestKind,
@@ -162,6 +163,19 @@ safe_debug!(
     ConversationAnswerForwardingAdmission
 );
 
+const APPROVAL_WINDOW_MS: i64 = 180_000;
+
+fn approval_deadline_elapsed(deadline: Option<i64>, now: i64) -> bool {
+    deadline.is_some_and(|deadline| now >= deadline)
+}
+
+/// Server observation of the original request on the current native route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConversationRequestObservation {
+    pub approval_deadline_at: Option<i64>,
+    pub approval_expired: bool,
+}
+
 #[derive(diesel::QueryableByName)]
 struct RequestRow {
     #[diesel(sql_type=IdentitySql)]
@@ -178,6 +192,10 @@ struct RequestRow {
     request_kind: String,
     #[diesel(sql_type=diesel::sql_types::Bool)]
     is_open: bool,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    approval_deadline_at: Option<i64>,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    approval_expired_at: Option<i64>,
 }
 impl RequestRow {
     fn matches(
@@ -392,6 +410,8 @@ impl Store {
             request_kind: String,
             #[diesel(sql_type=Nullable<Text>)]
             answer_request_id: Option<String>,
+            #[diesel(sql_type=Nullable<BigInt>)]
+            approval_deadline_at: Option<i64>,
         }
         let actor = actor.into();
         operation!(self, |connection, dialect| {
@@ -403,10 +423,11 @@ impl Store {
             if row.source_state != "READY" {
                 return Err(StoreError::InvalidTransition);
             }
+            let database_time = crate::directory::database_now!(connection, dialect);
             let values = diesel::sql_query(dialect.query(
-                "SELECT r.responder_token,r.ordinal,r.occurrence_id,r.request_kind,(SELECT a.request_id FROM conversation_answers a WHERE a.conversation_id=r.conversation_id AND a.responder_token=r.responder_token) AS answer_request_id FROM conversation_requests r JOIN current_connector_executions c ON c.computer_id=? AND (c.local_agent_id IS NULL OR c.local_agent_id=?) AND c.execution_id=r.execution_id WHERE r.conversation_id=? AND r.source_snapshot=? AND r.native_session_id=? AND r.is_open=TRUE ORDER BY r.ordinal,r.responder_token LIMIT 33",
+                "SELECT r.responder_token,r.ordinal,r.occurrence_id,r.request_kind,(SELECT a.request_id FROM conversation_answers a WHERE a.conversation_id=r.conversation_id AND a.responder_token=r.responder_token) AS answer_request_id,r.approval_deadline_at FROM conversation_requests r JOIN current_connector_executions c ON c.computer_id=? AND (c.local_agent_id IS NULL OR c.local_agent_id=?) AND c.execution_id=r.execution_id WHERE r.conversation_id=? AND r.source_snapshot=? AND r.native_session_id=? AND r.is_open=TRUE AND (r.approval_deadline_at IS NULL OR r.approval_deadline_at>? OR EXISTS (SELECT 1 FROM conversation_answers a WHERE a.conversation_id=r.conversation_id AND a.responder_token=r.responder_token)) ORDER BY r.ordinal,r.responder_token LIMIT 33",
             )).bind::<IdentitySql,_>(owner.computer_id).bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(id)
-                .bind::<Text,_>(target.snapshot.as_str()).bind::<Text,_>(target.native_session.as_str())
+                .bind::<Text,_>(target.snapshot.as_str()).bind::<Text,_>(target.native_session.as_str()).bind::<BigInt,_>(database_time)
                 .load::<Live>(connection).await?;
             if values.len() > 32 {
                 return Err(StoreError::Integrity);
@@ -428,6 +449,7 @@ impl Store {
                             _ => return Err(StoreError::Integrity),
                         },
                         answer_request_id: value.answer_request_id,
+                        approval_deadline_at: value.approval_deadline_at,
                     })
                 })
                 .collect()
@@ -588,7 +610,7 @@ impl Store {
         conversation_id: &str,
         target: &ConversationDeliveryTarget,
         request: &LiveConversationRequest,
-    ) -> Result<(), StoreError> {
+    ) -> Result<ConversationRequestObservation, StoreError> {
         request_id(&request.responder_token)?;
         let id = EntityId::from_dto(EntityKind::Conversation, conversation_id)?;
         operation!(self, notify Conversation(conversation_id), |connection, dialect| {
@@ -601,6 +623,7 @@ impl Store {
             if pair.is_none_or(|pair| pair.n != request.occurrence.ordinal()) {
                 return Err(StoreError::InvalidTransition);
             }
+            let database_time = crate::directory::database_now!(connection, dialect);
             if let Some(previous) = request!(connection, dialect, id, &request.responder_token) {
                 if !previous.matches(route._execution_id, target, request) {
                     return Err(StoreError::Conflict);
@@ -609,14 +632,38 @@ impl Store {
                     diesel::sql_query(dialect.query("UPDATE conversation_requests SET is_open=FALSE WHERE conversation_id=? AND responder_token=?"))
                         .bind::<IdentitySql,_>(id).bind::<Text,_>(&request.responder_token).execute(connection).await?;
                 }
-                return Ok(());
+                let mut expired = previous.approval_expired_at.is_some();
+                if request.open && previous.is_open && !expired
+                    && approval_deadline_elapsed(previous.approval_deadline_at, database_time)
+                {
+                    let written = diesel::sql_query(dialect.query(
+                        "UPDATE conversation_requests SET approval_expired_at=?
+                         WHERE conversation_id=? AND responder_token=? AND approval_expired_at IS NULL
+                           AND NOT EXISTS (SELECT 1 FROM conversation_answers a
+                              WHERE a.conversation_id=conversation_requests.conversation_id AND a.responder_token=conversation_requests.responder_token)"
+                    ))
+                    .bind::<BigInt, _>(database_time).bind::<IdentitySql, _>(id)
+                    .bind::<Text, _>(&request.responder_token).execute(connection).await?;
+                    expired = written != 0;
+                }
+                return Ok(ConversationRequestObservation {
+                    approval_deadline_at: previous.approval_deadline_at,
+                    approval_expired: expired && request.open && previous.is_open,
+                });
             }
-            diesel::sql_query(dialect.query("INSERT INTO conversation_requests(conversation_id,responder_token,execution_id,source_snapshot,native_session_id,ordinal,occurrence_id,request_kind,is_open) VALUES(?,?,?,?,?,?,?,?,?)"))
+            let deadline = (request.kind == ConversationRequestKind::Permission && request.open)
+                .then_some(database_time.saturating_add(APPROVAL_WINDOW_MS));
+            diesel::sql_query(dialect.query("INSERT INTO conversation_requests(conversation_id,responder_token,execution_id,source_snapshot,native_session_id,ordinal,occurrence_id,request_kind,is_open,approval_deadline_at,approval_work_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT work_id FROM conversation_native_state
+                   WHERE conversation_id=? AND execution_id=? AND source_snapshot=? AND native_session_id=? AND foreground<>'IDLE'))"))
                 .bind::<IdentitySql,_>(id).bind::<Text,_>(&request.responder_token).bind::<IdentitySql,_>(route._execution_id)
                 .bind::<Text,_>(target.snapshot.as_str()).bind::<Text,_>(target.native_session.as_str())
                 .bind::<BigInt,_>(request.occurrence.ordinal()).bind::<Text,_>(request.occurrence.occurrence().as_str())
-                .bind::<Text,_>(request.kind.database()).bind::<diesel::sql_types::Bool,_>(request.open).execute(connection).await?;
-            Ok(())
+                .bind::<Text,_>(request.kind.database()).bind::<diesel::sql_types::Bool,_>(request.open).bind::<Nullable<BigInt>,_>(deadline)
+                .bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(route._execution_id)
+                .bind::<Text,_>(target.snapshot.as_str()).bind::<Text,_>(target.native_session.as_str())
+                .execute(connection).await?;
+            Ok(ConversationRequestObservation { approval_deadline_at: deadline, approval_expired: false })
         })
     }
     /// Read the original normalized question under current private/source authority.
@@ -732,10 +779,20 @@ impl Store {
             if execution != Some(request.execution_id) {
                 return Err(StoreError::InvalidTransition);
             }
-            let operation = EntityId::generate(now)?;
+            let accepted_at = if request.approval_deadline_at.is_some() {
+                crate::directory::database_now!(connection, dialect)
+            } else {
+                now
+            };
+            if request.approval_expired_at.is_some()
+                || approval_deadline_elapsed(request.approval_deadline_at, accepted_at)
+            {
+                return Err(StoreError::InvalidTransition);
+            }
+            let operation = EntityId::generate(accepted_at)?;
             diesel::sql_query(dialect.query("INSERT INTO conversation_answers(id,conversation_id,request_id,responder_token,ordinal,occurrence_id,answer,accepted_at,delivery_state) VALUES(?,?,?,?,?,?,?,?,'ACCEPTED')"))
                 .bind::<IdentitySql,_>(operation).bind::<IdentitySql,_>(id).bind::<Text,_>(draft.request_id).bind::<Text,_>(draft.responder_token)
-                .bind::<BigInt,_>(request.ordinal).bind::<Text,_>(&request.occurrence_id).bind::<Binary,_>(&bytes).bind::<BigInt,_>(now).execute(connection).await?;
+                .bind::<BigInt,_>(request.ordinal).bind::<Text,_>(&request.occurrence_id).bind::<Binary,_>(&bytes).bind::<BigInt,_>(accepted_at).execute(connection).await?;
             let receipt = answer!(connection, dialect, id, draft.request_id)
                 .ok_or(StoreError::Integrity)?
                 .receipt()?;
@@ -860,5 +917,20 @@ impl Store {
                 .map(AnswerRow::receipt)
                 .transpose()
         })
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn action_window_closes_at_the_boundary_and_forms_remain_eligible() {
+        let issued_at = 1_000;
+        let deadline = Some(issued_at + APPROVAL_WINDOW_MS);
+        assert!(!approval_deadline_elapsed(deadline, issued_at + 179_999));
+        assert!(approval_deadline_elapsed(deadline, issued_at + 180_000));
+        assert!(approval_deadline_elapsed(deadline, issued_at + 180_001));
+        assert!(!approval_deadline_elapsed(None, i64::MAX));
     }
 }

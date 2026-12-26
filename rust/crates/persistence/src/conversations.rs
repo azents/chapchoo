@@ -25,12 +25,16 @@ mod startup;
 mod stops;
 mod supply;
 mod system_prompts;
+mod task_schedules;
 mod tasks;
 mod voice_calls;
 mod waiting;
 mod work;
 pub use attachment_original::{ChatOriginalScope, OwnedChatOriginal};
 pub use system_prompts::{MAX_SYSTEM_PROMPT_BYTES, ProjectInstructionEvidence};
+pub use task_schedules::{
+    AgentTaskRunAdmission, AgentTaskScheduleDefinition, AgentTaskSchedulePurpose, TaskReportPolicy,
+};
 pub use tasks::{
     AgentTask, AgentTaskCommand, AgentTaskContent, AgentTaskMutation, AgentTaskPage,
     AgentTaskReceipt, AgentTaskState, AgentTaskSummary,
@@ -66,7 +70,8 @@ pub use answers::{
     ConversationAnswerChunk, ConversationAnswerDelivery, ConversationAnswerForwardingAdmission,
     ConversationAnswerQuestion, ConversationAnswerReceipt, ConversationAnswerReference,
     ConversationAnswerResult, ConversationAnswerValue, ConversationFormAnswer,
-    ConversationLiveRequestReference, ConversationRequestKind, LiveConversationRequest,
+    ConversationLiveRequestReference, ConversationRequestKind, ConversationRequestObservation,
+    LiveConversationRequest,
 };
 pub use attachment_pickup::{
     AttachmentPickup, PendingAttachment, QueuedAttachmentPreparation, StagedAttachment,
@@ -79,7 +84,9 @@ pub use attachments::{
     ReservedUserS3Preview, RetiredChatObject, SettledUserS3Preview, VerifiedPendingBytes,
 };
 use authority::{connector, owned_agent};
-pub use continuation::{ConversationContinuationDecision, ConversationNormalEnding};
+pub use continuation::{
+    ConversationContinuationContext, ConversationContinuationDecision, ConversationNormalEnding,
+};
 pub use delivery::{
     AttachmentForwardingStage, AttachmentPickupCompletion, ConversationDeliveryTarget,
     ConversationForwardingAdmission, ConversationForwardingGrant, ConversationInputChunk,

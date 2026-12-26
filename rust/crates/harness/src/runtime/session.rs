@@ -106,11 +106,13 @@ impl Session {
         pending: &Requests,
         response: InteractiveResponse,
         exact: Option<&chapchoo_domain::SourcePosition>,
+        expiry: bool,
     ) -> Result<(), Error> {
         match self {
             Self::Acp(session) => {
                 requests::respond_exact(pending, session.session_id(), response, exact).await
             }
+            Self::AppServer(thread) if expiry => thread.respond_with_expiry(response, exact, true),
             Self::AppServer(thread) => thread.respond(response, exact),
         }
     }

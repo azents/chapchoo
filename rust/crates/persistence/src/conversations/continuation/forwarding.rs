@@ -9,6 +9,8 @@ struct DeliveryRow {
     delivery_state: String,
     #[diesel(sql_type=diesel::sql_types::Bool)]
     current_launch: bool,
+    #[diesel(sql_type=diesel::sql_types::Bool)]
+    approval_guidance: bool,
 }
 
 macro_rules! require_continuation_order {
@@ -43,7 +45,7 @@ macro_rules! qualified_continuation {
         current(&conversation, conversation.agent_id, &$ending.target)?;
         let route = connector!($connection, $dialect, $source);
         diesel::sql_query($dialect.query(
-            "SELECT q.delivery_state, EXISTS(SELECT 1 FROM execution_authentication_applications a WHERE a.operation_id=d.launch_operation_id AND a.is_current=TRUE) AS current_launch
+            "SELECT q.delivery_state,q.approval_guidance, EXISTS(SELECT 1 FROM execution_authentication_applications a WHERE a.operation_id=d.launch_operation_id AND a.is_current=TRUE) AS current_launch
              FROM conversation_continuation_inputs q JOIN conversation_ending_decisions d USING(conversation_id,execution_id,source_snapshot,occurrence_id)
              WHERE q.id=? AND q.conversation_id=? AND q.execution_id=? AND q.source_snapshot=? AND d.native_session_id=? AND q.occurrence_id=? AND d.ordinal=? AND d.work_id=? AND d.launch_operation_id=?",
         ))
@@ -63,6 +65,17 @@ macro_rules! qualified_continuation {
     }};
 }
 
+pub struct ConversationContinuationContext {
+    pub projection: Vec<u8>,
+    pub approval_guidance: bool,
+}
+
+impl fmt::Debug for ConversationContinuationContext {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ConversationContinuationContext([REDACTED])")
+    }
+}
+
 impl Store {
     /// Grant once, from the exact admitted ending, with the current context.
     /// A lost grant response is possible forwarding, never permission to resend.
@@ -72,7 +85,7 @@ impl Store {
         conversation: &str,
         operation: &str,
         ending: &ConversationNormalEnding,
-    ) -> Result<Option<Vec<u8>>, StoreError> {
+    ) -> Result<Option<ConversationContinuationContext>, StoreError> {
         let id = EntityId::from_dto(EntityKind::Conversation, conversation)?;
         let operation = EntityId::from_dto(EntityKind::ConversationOperation, operation)?;
         operation!(self, |connection, dialect| {
@@ -101,7 +114,12 @@ impl Store {
             if changed != 1 {
                 return Err(StoreError::Conflict);
             }
-            Ok(projection)
+            Ok(
+                projection.map(|projection| ConversationContinuationContext {
+                    projection,
+                    approval_guidance: row.approval_guidance,
+                }),
+            )
         })
     }
 

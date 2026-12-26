@@ -30,6 +30,7 @@ use crate::{
 
 type BackendTasks = JoinSet<Result<(), AppError>>;
 mod attachments;
+mod task_scheduling;
 #[derive(Default)]
 struct BackendOwners {
     // Control drain and authentication shutdown can still commit changes.
@@ -290,6 +291,13 @@ async fn start_backends(
         tasks,
     )?;
     if groups.contains(ServiceGroup::Control) {
+        let task_store = store.clone();
+        let task_shutdown = stop.clone();
+        let task_admission = admission.clone();
+        tasks.spawn(async move {
+            task_scheduling::run(task_store, task_admission, task_shutdown).await;
+            Ok(())
+        });
         let client = Arc::new(chapchoo_openai_auth::OpenAiDeviceClient::new()?);
         owners.execution = Some(Arc::new(ExecutionAuthenticationService::new(
             store.clone(),
