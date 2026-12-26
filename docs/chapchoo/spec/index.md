@@ -54,6 +54,13 @@ preserves the original volume; [Kubernetes](domain/computer-kubernetes.md)
 requires exact UID and ordered terminal evidence. [Peer delivery](domain/peer-delivery.md)
 re-resolves only explicit ownership rejection, never uncertain effects.
 
+### How does an Agent keep track of ongoing responsibilities?
+
+[Private Agent Tasks](domain/agent-task-storage.md) describes schedules, reviews,
+native assignments, durable outcomes and the per-Agent owner surface.
+[Server tools](domain/server-tools.md#ongoing-agent-responsibilities) expose task
+management and report publication within the current conversation authority.
+
 ### Which behavior is presentation, and which is account state?
 
 [General/Admin ownership](domain/account-web.md) separates app responsibilities.
@@ -77,7 +84,7 @@ real Docker, browser journeys and live cluster rollout.
 
 - [Repository-owned entity identity](domain/repository-identity.md) — UUIDv7 issuance, compact storage, opaque DTOs and explicit preserving cutover.
 - [Agent handles and saved profiles](domain/agent-profile.md) — immutable handles, editable saved presentation, catalogue/palette choices and exact uncertain-creation recovery.
-- [Private Agent task storage](domain/agent-task-storage.md) — durable owner-scoped responsibilities and revision-checked commands.
+- [Private Agent task storage](domain/agent-task-storage.md) — durable owner-scoped responsibilities, execution and inspection.
 - [Agent instructions and default project](domain/agent-instructions.md) — Save-only owner settings, latest-only system prompt and same-context prompt/tool refresh.
 - [Credential primitives](domain/credential-primitives.md) — email/password values, bearers, encryption and hashing.
 - [Backend authentication](domain/backend-authentication.md) — scoped catalogue, explicit device acquisition and saved Agent references without Computer delivery.

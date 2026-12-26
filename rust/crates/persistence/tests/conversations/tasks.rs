@@ -19,6 +19,20 @@ async fn exercise(store: &Store, fixture: &Fixture) -> Result<(), TestError> {
     let other = fixture.other.digest();
     let agent = &fixture.agent.id;
     let now = fixture.now;
+    let mut invalid = content("Invalid due time");
+    invalid.due_at_ms = Some(i64::MAX);
+    assert!(matches!(
+        store
+            .apply_agent_task_command(
+                &owner,
+                agent,
+                "invalid-task-time",
+                AgentTaskCommand::Create(invalid),
+                now,
+            )
+            .await,
+        Err(StoreError::InvalidInput)
+    ));
     let first = store.apply_agent_task_command(
         &owner,
         agent,
@@ -210,6 +224,7 @@ async fn exercise_occurrences(store: &Store, fixture: &Fixture) -> Result<(), Te
         .await?;
     let definition = AgentTaskScheduleDefinition {
         first_at_ms: now - 1_000,
+        before_task_due_ms: None,
         time_zone: "Asia/Seoul".into(),
         recurrence: TaskRecurrence::Once,
         resolution: LocalTimeResolution::RequireUnambiguous,
@@ -371,6 +386,110 @@ async fn exercise_occurrences(store: &Store, fixture: &Fixture) -> Result<(), Te
             .await?
             .contains(&other.id)
     );
+    let mut trip = content("Departure");
+    trip.due_at_ms = Some(now + 60_000);
+    let deadline = store
+        .apply_agent_task_command(
+            &owner,
+            agent,
+            "create-departure",
+            AgentTaskCommand::Create(trip.clone()),
+            now,
+        )
+        .await?;
+    let relative = AgentTaskScheduleDefinition {
+        first_at_ms: now + 50_000,
+        before_task_due_ms: Some(10_000),
+        time_zone: "Asia/Seoul".into(),
+        recurrence: TaskRecurrence::Once,
+        resolution: LocalTimeResolution::RequireUnambiguous,
+        end_at_ms: None,
+        purpose: AgentTaskSchedulePurpose::AgentAction {
+            instruction: "Check the departure airport.".into(),
+            report: chapchoo_persistence::TaskReportPolicy::EveryOccurrence,
+        },
+    };
+    let checkpoint = store
+        .create_agent_task_schedule(
+            &owner,
+            agent,
+            &deadline.task_id,
+            "departure-check",
+            &relative,
+            now,
+        )
+        .await?;
+    assert!(
+        !store
+            .due_agent_task_schedules(50)
+            .await?
+            .contains(&checkpoint)
+    );
+    trip.due_at_ms = Some(now + 9_000);
+    let updated = store
+        .apply_agent_task_command(
+            &owner,
+            agent,
+            "change-departure",
+            AgentTaskCommand::Change {
+                task_id: deadline.task_id.clone(),
+                expected_revision: deadline.revision,
+                mutation: AgentTaskMutation::ReplaceContent(trip.clone()),
+            },
+            now,
+        )
+        .await?;
+    assert_eq!(
+        store
+            .create_agent_task_schedule(
+                &owner,
+                agent,
+                &deadline.task_id,
+                "departure-check",
+                &relative,
+                now,
+            )
+            .await?,
+        checkpoint
+    );
+    let occurrence = store
+        .admit_agent_task_occurrence(&checkpoint, now - 2_000)
+        .await?
+        .ok_or("Expected the moved checkpoint")?;
+    assert_eq!(occurrence.due_at_ms, now - 1_000);
+    trip.due_at_ms = Some(now + 8_000);
+    let retimed = store
+        .apply_agent_task_command(
+            &owner,
+            agent,
+            "change-departure-after-admission",
+            AgentTaskCommand::Change {
+                task_id: deadline.task_id.clone(),
+                expected_revision: updated.revision,
+                mutation: AgentTaskMutation::ReplaceContent(trip),
+            },
+            now,
+        )
+        .await?;
+    assert!(
+        !store
+            .due_agent_task_schedules(50)
+            .await?
+            .contains(&checkpoint)
+    );
+    store
+        .apply_agent_task_command(
+            &owner,
+            agent,
+            "complete-departure-check",
+            AgentTaskCommand::Change {
+                task_id: deadline.task_id,
+                expected_revision: retimed.revision,
+                mutation: AgentTaskMutation::Complete,
+            },
+            now,
+        )
+        .await?;
     Ok(())
 }
 
@@ -568,6 +687,7 @@ async fn exercise_execution(
 
     let definition = AgentTaskScheduleDefinition {
         first_at_ms: f.now - 1_000,
+        before_task_due_ms: None,
         time_zone: "UTC".into(),
         recurrence: TaskRecurrence::Once,
         resolution: LocalTimeResolution::RequireUnambiguous,
@@ -899,6 +1019,7 @@ async fn exercise_execution(
     let scheduled = f.now - 60_000;
     let recurring = AgentTaskScheduleDefinition {
         first_at_ms: scheduled,
+        before_task_due_ms: None,
         time_zone: "UTC".into(),
         recurrence: TaskRecurrence::ElapsedSeconds(120),
         resolution: LocalTimeResolution::RequireUnambiguous,

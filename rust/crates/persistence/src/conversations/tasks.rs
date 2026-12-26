@@ -97,6 +97,10 @@ impl AgentTaskContent {
     fn validate(&self) -> Result<(), StoreError> {
         if !valid_text(&self.title, MAX_TITLE_BYTES, true)
             || !valid_text(&self.instruction, MAX_INSTRUCTION_BYTES, true)
+            || [self.due_at_ms, self.observation_until_ms]
+                .into_iter()
+                .flatten()
+                .any(|at| !chapchoo_domain::TaskScheduleTime::valid_timestamp(at))
             || [
                 (&self.working_document, MAX_DOCUMENT_BYTES),
                 (&self.handover, MAX_HANDOVER_BYTES),
@@ -280,7 +284,12 @@ fn transition(
         (
             AgentTaskState::Active | AgentTaskState::Paused { .. },
             AgentTaskMutation::Pause { resume_at_ms },
-        ) if resume_at_ms.is_none_or(|at| at > now) => Ok(("PAUSED", *resume_at_ms)),
+        ) if resume_at_ms.is_none_or(|at| {
+            at > now && chapchoo_domain::TaskScheduleTime::valid_timestamp(at)
+        }) =>
+        {
+            Ok(("PAUSED", *resume_at_ms))
+        }
         (AgentTaskState::Paused { .. }, AgentTaskMutation::Resume)
         | (AgentTaskState::Completed, AgentTaskMutation::Reopen) => Ok(("ACTIVE", None)),
         (AgentTaskState::Active | AgentTaskState::Paused { .. }, AgentTaskMutation::Complete) => {
@@ -513,6 +522,11 @@ impl Store {
                                 .await?;
                         }
                         AgentTaskMutation::ReplaceContent(content) => {
+                            if content.due_at_ms != current.due_at {
+                                super::task_schedules::retime_relative_checkpoints!(
+                                    connection, dialect, id, content.due_at_ms
+                                );
+                            }
                             diesel::sql_query(dialect.query(
                                 "UPDATE agent_tasks SET title=?,instruction=?,working_document=?,handover=?,change_summary=?,due_at=?,observation_until=?,review_enabled=?,revision=?,changed_at=? WHERE id=?"
                             ))

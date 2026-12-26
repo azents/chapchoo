@@ -13,7 +13,9 @@ Use the current user's time zone and preserve the explicitly agreed local time.
 Choose a fixed reminder for a promised message that needs no inspection.
 Choose an Agent action for a check or other work that requires execution.
 Read the current schedules before moving an occurrence. Use the exact schedule
-ID and original instant to move just the requested occurrence.
+ID and original instant to move just the requested occurrence. For a one-time
+preparation step that should move with a task deadline, set its lead with
+`before_task_due_ms`. Update the deadline to move outstanding linked checks.
 
 Confirm only committed changes. Speak about the promise in ordinary language.
 Acknowledge what you will do and when it matters. Keep task identifiers and

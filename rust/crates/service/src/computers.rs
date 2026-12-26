@@ -22,6 +22,7 @@ pub use github::{
     GitHubAppDeviceState, GitHubAppDeviceView, GitHubConnectionError, GitHubDeviceStart,
     GitHubResolvedUser,
 };
+pub use tasks::TaskOwnerAttention;
 
 /// Captured before local stream preparation. Only the service constructs this
 /// admission context; a client cannot assert the expected owner or Connection ID.

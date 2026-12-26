@@ -8,6 +8,7 @@ pub(crate) mod mac_host;
 mod message_cache;
 pub(crate) mod operations;
 mod registry;
+pub(crate) mod tasks;
 
 use std::{sync::Arc, time::Duration};
 

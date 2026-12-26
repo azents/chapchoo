@@ -14,14 +14,12 @@ import {
   Text,
   Tooltip,
 } from "@mantine/core";
-import ReactMarkdown from "react-markdown";
-import remarkBreaks from "remark-breaks";
-import remarkGfm from "remark-gfm";
 import { ChatPresence } from "../ChatPresence";
 import { nativeStatus, permissionScope, requestErrorLabel } from "../copy";
 import { recordPublication } from "../recordPresentation";
 import { ChatFiles } from "./ChatFiles";
 import classes from "./ConversationBody.module.css";
+import { ConversationMarkdown } from "./ConversationMarkdown";
 import {
   ContentDisclosure,
   ConversationRecordDisclosure,
@@ -46,32 +44,6 @@ import type {
 } from "@chapchoo/web-core/conversation-types";
 import type { ReactElement, ReactNode } from "react";
 
-function Markdown({
-  text,
-  preserveLineBreaks = false,
-}: {
-  text: string;
-  preserveLineBreaks?: boolean;
-}): ReactElement {
-  return (
-    <div className={classes.markdown}>
-      <ReactMarkdown
-        remarkPlugins={
-          preserveLineBreaks ? [remarkGfm, remarkBreaks] : [remarkGfm]
-        }
-        skipHtml
-        components={{
-          a: (props) => (
-            <a {...props} target="_blank" rel="noopener noreferrer" />
-          ),
-          img: ({ alt }) => <span>{alt}</span>,
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
-}
 function UserMessageBody({
   children,
   copy,
@@ -113,7 +85,7 @@ export function ConversationContent({
           rawText ? (
             <pre key={index}>{part.text}</pre>
           ) : (
-            <Markdown key={index} text={part.text} />
+            <ConversationMarkdown key={index} text={part.text} />
           )
         ) : part.type === "diff" ? (
           <RecordDiff
@@ -441,7 +413,7 @@ export function ConversationQuestion({
       ) : null}
       {question.description &&
       (question.type !== "permission" || !question.githubComment) ? (
-        <Markdown text={question.description} />
+        <ConversationMarkdown text={question.description} />
       ) : null}
       {question.type === "permission" ? (
         <>
@@ -792,7 +764,10 @@ export function ConversationBody({
                   {message.voiceCaption ? (
                     <Text>{message.text}</Text>
                   ) : message.text ? (
-                    <Markdown text={message.text} preserveLineBreaks />
+                    <ConversationMarkdown
+                      text={message.text}
+                      preserveLineBreaks
+                    />
                   ) : null}
                   {attachmentAccess && message.attachments?.length ? (
                     <ChatFiles
@@ -817,7 +792,7 @@ export function ConversationBody({
                   {message.voiceCaption ? (
                     <Text>{message.text}</Text>
                   ) : (
-                    <Markdown text={message.text} />
+                    <ConversationMarkdown text={message.text} />
                   )}
                   {attachmentAccess && message.attachments?.length ? (
                     <ChatFiles
@@ -958,7 +933,7 @@ export function ConversationBody({
                 ) : (
                   <>
                     {record.description ? (
-                      <Markdown text={record.description} />
+                      <ConversationMarkdown text={record.description} />
                     ) : null}
                     {record.toolInput ? (
                       <section aria-label={copy.toolInput}>
@@ -985,7 +960,7 @@ export function ConversationBody({
                         ))}
                       </ol>
                     ) : record.plan?.type === "text" ? (
-                      <Markdown text={record.plan.text} />
+                      <ConversationMarkdown text={record.plan.text} />
                     ) : null}
                     {record.locations.map((location) => (
                       <pre key={location.path}>
@@ -1038,7 +1013,7 @@ export function ConversationBody({
             {input.text || (attachmentAccess && input.attachments?.length) ? (
               <UserMessageBody copy={copy}>
                 {input.text ? (
-                  <Markdown text={input.text} preserveLineBreaks />
+                  <ConversationMarkdown text={input.text} preserveLineBreaks />
                 ) : null}
                 {attachmentAccess && input.attachments?.length ? (
                   <ChatFiles
@@ -1070,7 +1045,7 @@ export function ConversationBody({
               data-kind="user"
             >
               <UserMessageBody copy={copy}>
-                <Markdown text={draft.text} preserveLineBreaks />
+                <ConversationMarkdown text={draft.text} preserveLineBreaks />
                 {draft.fileNames.map((name, index) => (
                   <Text key={`${index}:${name}`} size="sm">
                     {name}

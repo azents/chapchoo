@@ -74,6 +74,8 @@ pub(super) fn definitions() -> [Value; 6] {
                     "type": "object",
                     "properties": {
                         "first_at_ms": {"type": "integer"},
+                        "before_task_due_ms": {"type": "integer", "minimum": 1,
+                            "description": "Optional lead time relative to the task deadline. For a one-time Agent action only. Set first_at_ms to the task deadline minus this lead. Updating the task deadline moves the outstanding checkpoint."},
                         "time_zone": {"type": "string"},
                         "recurrence": {
                             "anyOf": [

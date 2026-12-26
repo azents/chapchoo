@@ -1,3 +1,4 @@
+import * as Tasks from "@chapchoo/rpc-client/wire/computers";
 import { GitHubWire as GitHub } from "@chapchoo/web-core/github-tools";
 import { expect, test } from "@playwright/test";
 import type { Agent, Connection } from "./desktop";
@@ -5,6 +6,7 @@ import type { Locator, Page } from "@playwright/test";
 
 declare global {
   interface Window {
+    fixtureTask?: (operation: string, payload: number[]) => Promise<number[]>;
     fixtureGitHub?: (operation: string, payload: number[]) => Promise<number[]>;
   }
 }
@@ -308,6 +310,13 @@ async function installFixture(
                 };
               case "desktop_agents":
                 return agents;
+              case "desktop_local_task_call":
+                return (
+                  window.fixtureTask?.(
+                    args.operation ?? "",
+                    args.payload ?? [],
+                  ) ?? []
+                );
               case "desktop_local_github_call":
                 return (
                   window.fixtureGitHub?.(
@@ -951,6 +960,129 @@ test("opens the Agent detail page and updates the saved profile", async ({
   await expect(
     page.getByRole("navigation").getByRole("button", { name: "Atlas Prime" }),
   ).toBeVisible();
+});
+
+test("inspects one Agent’s work and returns to its existing draft", async ({
+  page,
+}) => {
+  const summary: Tasks.AgentTaskSummary = {
+    taskId: "passport-task",
+    title: "Passport check",
+    revision: 2n,
+    state: Tasks.AgentTaskState.AGENT_TASK_STATE_ACTIVE,
+    changedAtMs: 1n,
+  };
+  const executions = new Map<string, string>();
+  const attempts: string[] = [];
+  await page.exposeFunction(
+    "fixtureTask",
+    (operation: string, payload: number[]): number[] => {
+      const bytes = Uint8Array.from(payload);
+      if (operation === "list") {
+        expect(Tasks.AgentTaskPageRequest.decode(bytes).agentId).toBe(first.id);
+        return Array.from(
+          Tasks.AgentTaskPage.encode({
+            tasks: [summary],
+            attention: Tasks.AgentTaskAttention.AGENT_TASK_ATTENTION_APPROVAL,
+          }).finish(),
+        );
+      }
+      if (operation === "get") {
+        expect(Tasks.AgentTaskRequest.decode(bytes).taskId).toBe(
+          summary.taskId,
+        );
+        return Array.from(
+          Tasks.AgentTaskDetail.encode({
+            summary,
+            instruction: "Check the passport before leaving.",
+            hasWorkingDocument: true,
+            hasHandover: false,
+          }).finish(),
+        );
+      }
+      if (operation === "document") {
+        expect(
+          Tasks.AgentTaskDocumentRequest.decode(bytes).expectedRevision,
+        ).toBe(2n);
+        const text = new TextEncoder().encode("- [ ] Passport");
+        return Array.from(
+          Tasks.AgentTaskDocumentChunk.encode({
+            bytes: text,
+            totalBytes: text.length,
+          }).finish(),
+        );
+      }
+      if (operation === "execute") {
+        const command = Tasks.AgentTaskExecutionCommand.decode(bytes);
+        expect(command.task?.taskId).toBe(summary.taskId);
+        expect(command.runOnceRevision).toBe(2n);
+        attempts.push(command.requestId);
+        if (!executions.has(command.requestId)) {
+          executions.set(command.requestId, "run-1");
+          if (attempts.length === 1) throw new Error("Lost execution receipt");
+        }
+        return Array.from(
+          Tasks.AgentTaskExecutionReceipt.encode({ runId: "run-1" }).finish(),
+        );
+      }
+      if (operation === "activity") {
+        return Array.from(
+          Tasks.AgentTaskActivity.encode({
+            schedules: [],
+            canRunOnce: true,
+            review: undefined,
+            executions: [...executions.values()].map((runId) => ({
+              runId,
+              cause:
+                Tasks.AgentTaskExecutionCause.AGENT_TASK_EXECUTION_CAUSE_MANUAL,
+              state:
+                Tasks.AgentTaskExecutionState.AGENT_TASK_EXECUTION_STATE_QUEUED,
+              dueAtMs: 1n,
+              admittedAtMs: 1n,
+            })),
+          }).finish(),
+        );
+      }
+      throw new Error(`Unexpected task operation ${operation}`);
+    },
+  );
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await page.getByRole("textbox", { name: "Message" }).fill("Keep my draft.");
+  await page.getByRole("button", { name: "Activity: Atlas" }).click();
+  await page.getByRole("link", { name: "Atlas Agent details" }).click();
+  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Review approval in chat", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /Passport check/ }).click();
+  await expect(
+    page.getByText("Check the passport before leaving."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Working document" }).click();
+  const document = page.getByRole("dialog", { name: "Working document" });
+  await expect(document.getByText("Passport", { exact: true })).toBeVisible();
+  await document.getByRole("button", { name: "Close" }).click();
+  const runOnce = page.getByRole("button", { name: "Run once" });
+  await runOnce.click();
+  await expect(page.getByRole("alert")).toContainText(
+    "temporarily unavailable",
+  );
+  await runOnce.click();
+  await expect(page.getByText(/Queued/)).toBeVisible();
+  await page.getByRole("button", { name: "Discuss in chat" }).click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toContainText(
+    "Keep my draft.",
+  );
+  await expect(page.getByRole("textbox", { name: "Message" })).toContainText(
+    "Passport check",
+  );
+  expect(attempts).toHaveLength(2);
+  expect(executions.size).toBe(1);
 });
 
 test("edits exact Agent instructions, keeps a failed draft and clears the saved prompt", async ({

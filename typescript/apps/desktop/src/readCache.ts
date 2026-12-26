@@ -15,6 +15,9 @@ export interface RetainedChat {
   messages: MessageReadSession;
   position: ChatReadingPosition | undefined;
   draft: string;
+  draftFiles: File[];
+  taskReportId?: string;
+  taskHistory?: boolean;
   submissions: ChatSubmission[];
 }
 
@@ -80,6 +83,7 @@ export class DesktopReadCache {
       ),
       position: undefined,
       draft: "",
+      draftFiles: [],
       submissions: [],
     };
     this.chats.set(key, { context, value });

@@ -384,7 +384,9 @@ struct CreateAgentView: View {
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+          Button("Close", systemImage: "xmark") { dismiss() }
+            .labelStyle(.iconOnly)
+            .accessibilityIdentifier("close-agent-creation")
         }
       }
       .sheet(isPresented: $modelSheet, onDismiss: { Task { await flow.loadConnections() } }) {

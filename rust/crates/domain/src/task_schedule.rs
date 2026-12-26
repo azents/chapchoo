@@ -66,6 +66,10 @@ pub struct TaskScheduleTime {
 }
 
 impl TaskScheduleTime {
+    pub fn valid_timestamp(milliseconds: i64) -> bool {
+        timestamp(milliseconds).is_ok()
+    }
+
     pub fn new(
         first_at_ms: i64,
         time_zone: &str,

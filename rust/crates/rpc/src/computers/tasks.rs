@@ -1,18 +1,18 @@
 //! Typed Client projections for private Agent responsibilities.
 
 use super::*;
+use chapchoo_service::OwnerAdmission;
 use chapchoo_service::{AgentTaskCommand, AgentTaskMutation, AgentTaskState, AgentTaskSummary};
 
 const DEFAULT_LIMIT: u32 = 30;
 const MAX_LIMIT: u32 = 50;
 const DOCUMENT_CHUNK_BYTES: usize = 32 * 1024;
 
-pub(super) async fn list(
+async fn list(
     service: &ComputersService,
-    request: Request<wire::AgentTaskPageRequest>,
+    actor: OwnerAdmission<'_>,
+    value: wire::AgentTaskPageRequest,
 ) -> Result<Response<wire::AgentTaskPage>, Status> {
-    let actor = input::actor(&request)?;
-    let value = request.into_inner();
     let limit = match value.limit {
         0 => DEFAULT_LIMIT,
         n if n <= MAX_LIMIT => n,
@@ -20,7 +20,7 @@ pub(super) async fn list(
     };
     let page = service
         .agent_tasks(
-            &actor,
+            actor,
             &value.agent_id,
             value.before.as_deref(),
             i64::from(limit),
@@ -28,21 +28,38 @@ pub(super) async fn list(
         )
         .await
         .map_err(status)?;
+    let attention = if value.before.is_none() {
+        match service
+            .agent_task_attention(actor, &value.agent_id, AcceptanceTime::System)
+            .await
+            .map_err(status)?
+        {
+            Some(chapchoo_service::TaskOwnerAttention::Approval) => {
+                wire::AgentTaskAttention::Approval
+            }
+            Some(chapchoo_service::TaskOwnerAttention::Connection) => {
+                wire::AgentTaskAttention::Connection
+            }
+            None => wire::AgentTaskAttention::Unspecified,
+        }
+    } else {
+        wire::AgentTaskAttention::Unspecified
+    };
     Ok(Response::new(wire::AgentTaskPage {
         tasks: page.tasks.into_iter().map(summary).collect(),
         next_cursor: page.next_cursor,
+        attention: attention.into(),
     }))
 }
 
-pub(super) async fn detail(
+async fn detail(
     service: &ComputersService,
-    request: Request<wire::AgentTaskRequest>,
+    actor: OwnerAdmission<'_>,
+    value: wire::AgentTaskRequest,
 ) -> Result<Response<wire::AgentTaskDetail>, Status> {
-    let actor = input::actor(&request)?;
-    let value = request.into_inner();
     let task = service
         .agent_task(
-            &actor,
+            actor,
             &value.agent_id,
             &value.task_id,
             AcceptanceTime::System,
@@ -58,18 +75,17 @@ pub(super) async fn detail(
     }))
 }
 
-pub(super) async fn read_document(
+async fn read_document(
     service: &ComputersService,
-    request: Request<wire::AgentTaskDocumentRequest>,
+    actor: OwnerAdmission<'_>,
+    value: wire::AgentTaskDocumentRequest,
 ) -> Result<Response<wire::AgentTaskDocumentChunk>, Status> {
-    let actor = input::actor(&request)?;
-    let value = request.into_inner();
     let scope = value
         .task
         .ok_or_else(|| Status::invalid_argument("Task is required"))?;
     let task = service
         .agent_task(
-            &actor,
+            actor,
             &scope.agent_id,
             &scope.task_id,
             AcceptanceTime::System,
@@ -98,12 +114,11 @@ pub(super) async fn read_document(
     }))
 }
 
-pub(super) async fn change(
+async fn change(
     service: &ComputersService,
-    request: Request<wire::AgentTaskChange>,
+    actor: OwnerAdmission<'_>,
+    value: wire::AgentTaskChange,
 ) -> Result<Response<wire::AgentTaskChangeReceipt>, Status> {
-    let actor = input::actor(&request)?;
-    let value = request.into_inner();
     let scope = value
         .task
         .ok_or_else(|| Status::invalid_argument("Task is required"))?;
@@ -122,7 +137,7 @@ pub(super) async fn change(
     };
     let result = service
         .change_agent_task(
-            &actor,
+            actor,
             &scope.agent_id,
             &value.request_id,
             AgentTaskCommand::Change {
@@ -158,15 +173,14 @@ fn summary(value: AgentTaskSummary) -> wire::AgentTaskSummary {
     }
 }
 
-pub(super) async fn activity(
+async fn activity(
     service: &ComputersService,
-    request: Request<wire::AgentTaskActivityRequest>,
+    actor: OwnerAdmission<'_>,
+    value: wire::AgentTaskActivityRequest,
 ) -> Result<Response<wire::AgentTaskActivity>, Status> {
     use chapchoo_service::{
         TaskExecutionCause as Cause, TaskExecutionState as State, TaskOwnerScope, TaskReviewOutcome,
     };
-    let actor = input::actor(&request)?;
-    let value = request.into_inner();
     let limit = match value.limit {
         0 => 5,
         limit @ 1..=5 => limit,
@@ -181,7 +195,7 @@ pub(super) async fn activity(
         .ok_or_else(|| Status::invalid_argument("Task is required"))?;
     let page = service
         .agent_task_activity(
-            &actor,
+            actor,
             &TaskOwnerScope {
                 agent_id: &scope.agent_id,
                 task_id: &scope.task_id,
@@ -266,14 +280,13 @@ fn schedule(value: chapchoo_service::TaskScheduleSummary) -> wire::AgentTaskSche
     }
 }
 
-pub(super) async fn execution(
+async fn execution(
     service: &ComputersService,
-    request: Request<wire::AgentTaskExecutionCommand>,
+    actor: OwnerAdmission<'_>,
+    value: wire::AgentTaskExecutionCommand,
 ) -> Result<Response<wire::AgentTaskExecutionReceipt>, Status> {
     use chapchoo_service::{TaskExecutionAction, TaskOwnerScope};
     use wire::agent_task_execution_command::Action;
-    let actor = input::actor(&request)?;
-    let value = request.into_inner();
     let scope = value
         .task
         .ok_or_else(|| Status::invalid_argument("Task is required"))?;
@@ -289,7 +302,7 @@ pub(super) async fn execution(
     };
     let run_id = service
         .control_task_execution(
-            &actor,
+            actor,
             &TaskOwnerScope {
                 agent_id: &scope.agent_id,
                 task_id: &scope.task_id,
@@ -301,4 +314,64 @@ pub(super) async fn execution(
         .await
         .map_err(status)?;
     Ok(Response::new(wire::AgentTaskExecutionReceipt { run_id }))
+}
+
+/// The same task adapter serves authenticated Client sessions and the local owner.
+pub struct TaskClient<'a> {
+    service: &'a ComputersService,
+    actor: OwnerAdmission<'a>,
+}
+
+impl std::fmt::Debug for TaskClient<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("TaskClient([REDACTED])")
+    }
+}
+
+impl<'a> TaskClient<'a> {
+    pub fn new(service: &'a ComputersService, actor: OwnerAdmission<'a>) -> Self {
+        Self { service, actor }
+    }
+
+    pub async fn list_tasks(
+        &self,
+        request: Request<wire::AgentTaskPageRequest>,
+    ) -> Result<Response<wire::AgentTaskPage>, Status> {
+        list(self.service, self.actor, request.into_inner()).await
+    }
+
+    pub async fn get_task(
+        &self,
+        request: Request<wire::AgentTaskRequest>,
+    ) -> Result<Response<wire::AgentTaskDetail>, Status> {
+        detail(self.service, self.actor, request.into_inner()).await
+    }
+
+    pub async fn read_task_document(
+        &self,
+        request: Request<wire::AgentTaskDocumentRequest>,
+    ) -> Result<Response<wire::AgentTaskDocumentChunk>, Status> {
+        read_document(self.service, self.actor, request.into_inner()).await
+    }
+
+    pub async fn task_activity(
+        &self,
+        request: Request<wire::AgentTaskActivityRequest>,
+    ) -> Result<Response<wire::AgentTaskActivity>, Status> {
+        activity(self.service, self.actor, request.into_inner()).await
+    }
+
+    pub async fn control_task_execution(
+        &self,
+        request: Request<wire::AgentTaskExecutionCommand>,
+    ) -> Result<Response<wire::AgentTaskExecutionReceipt>, Status> {
+        execution(self.service, self.actor, request.into_inner()).await
+    }
+
+    pub async fn change_task(
+        &self,
+        request: Request<wire::AgentTaskChange>,
+    ) -> Result<Response<wire::AgentTaskChangeReceipt>, Status> {
+        change(self.service, self.actor, request.into_inner()).await
+    }
 }

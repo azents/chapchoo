@@ -17,6 +17,7 @@ use tonic::{Request, Response, Status};
 
 mod github;
 pub use github::GitHubClient;
+pub use tasks::TaskClient;
 mod integrations;
 mod tasks;
 
@@ -262,7 +263,10 @@ impl wire::agents_server::Agents for AgentsAdapter {
         request: Request<wire::AgentTaskPageRequest>,
     ) -> Result<Response<wire::AgentTaskPage>, Status> {
         self.0.admit()?;
-        tasks::list(&self.0.service, request).await
+        let actor = input::actor(&request)?;
+        TaskClient::new(&self.0.service, (&actor).into())
+            .list_tasks(request)
+            .await
     }
 
     async fn get_task(
@@ -270,7 +274,10 @@ impl wire::agents_server::Agents for AgentsAdapter {
         request: Request<wire::AgentTaskRequest>,
     ) -> Result<Response<wire::AgentTaskDetail>, Status> {
         self.0.admit()?;
-        tasks::detail(&self.0.service, request).await
+        let actor = input::actor(&request)?;
+        TaskClient::new(&self.0.service, (&actor).into())
+            .get_task(request)
+            .await
     }
 
     async fn read_task_document(
@@ -278,7 +285,10 @@ impl wire::agents_server::Agents for AgentsAdapter {
         request: Request<wire::AgentTaskDocumentRequest>,
     ) -> Result<Response<wire::AgentTaskDocumentChunk>, Status> {
         self.0.admit()?;
-        tasks::read_document(&self.0.service, request).await
+        let actor = input::actor(&request)?;
+        TaskClient::new(&self.0.service, (&actor).into())
+            .read_task_document(request)
+            .await
     }
 
     async fn task_activity(
@@ -286,7 +296,10 @@ impl wire::agents_server::Agents for AgentsAdapter {
         request: Request<wire::AgentTaskActivityRequest>,
     ) -> Result<Response<wire::AgentTaskActivity>, Status> {
         self.0.admit()?;
-        tasks::activity(&self.0.service, request).await
+        let actor = input::actor(&request)?;
+        TaskClient::new(&self.0.service, (&actor).into())
+            .task_activity(request)
+            .await
     }
 
     async fn control_task_execution(
@@ -294,7 +307,10 @@ impl wire::agents_server::Agents for AgentsAdapter {
         request: Request<wire::AgentTaskExecutionCommand>,
     ) -> Result<Response<wire::AgentTaskExecutionReceipt>, Status> {
         self.0.admit()?;
-        tasks::execution(&self.0.service, request).await
+        let actor = input::actor(&request)?;
+        TaskClient::new(&self.0.service, (&actor).into())
+            .control_task_execution(request)
+            .await
     }
 
     async fn change_task(
@@ -302,7 +318,10 @@ impl wire::agents_server::Agents for AgentsAdapter {
         request: Request<wire::AgentTaskChange>,
     ) -> Result<Response<wire::AgentTaskChangeReceipt>, Status> {
         self.0.admit()?;
-        tasks::change(&self.0.service, request).await
+        let actor = input::actor(&request)?;
+        TaskClient::new(&self.0.service, (&actor).into())
+            .change_task(request)
+            .await
     }
 
     async fn git_hub_scope_choices(

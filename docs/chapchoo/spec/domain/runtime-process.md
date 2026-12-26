@@ -44,7 +44,10 @@ into known nonexecution. Cleanup failures remain combined with the backend cause
 Control owns bounded [task scheduling and fixed reminder publication](agent-task-storage.md#schedule-admission-and-fixed-reminders).
 It uses database due time, pauses claims when admission closes and joins the
 worker during shutdown. A discontinuity in database observations requires
-review for older admitted work before publication.
+review for older admitted work before publication. The same worker maintains
+per-run connection budgets and publishes admitted [task reports](agent-task-storage.md#execution-reviews-and-recovery).
+The Connector advances scoped reviews and native assignment while its current
+execution route is open.
 
 Unary gRPC health for an empty service, either common service or any domain
 service actually registered on the listener rereads read-only database

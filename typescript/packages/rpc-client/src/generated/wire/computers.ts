@@ -14,6 +14,13 @@ export const protobufPackage = "chapchoo.computers";
 
 export const protobufFileName = "computers.proto";
 
+export enum AgentTaskAttention {
+  AGENT_TASK_ATTENTION_UNSPECIFIED = 0,
+  AGENT_TASK_ATTENTION_APPROVAL = 1,
+  AGENT_TASK_ATTENTION_CONNECTION = 2,
+  UNRECOGNIZED = -1,
+}
+
 export enum AgentTaskState {
   AGENT_TASK_STATE_UNSPECIFIED = 0,
   AGENT_TASK_STATE_ACTIVE = 1,
@@ -210,6 +217,7 @@ export interface AgentTaskPageRequest {
 export interface AgentTaskPage {
   tasks: AgentTaskSummary[];
   nextCursor?: string | undefined;
+  attention: AgentTaskAttention;
 }
 
 export interface AgentTaskSummary {
@@ -1054,7 +1062,7 @@ export const AgentTaskPageRequest: MessageFns<AgentTaskPageRequest> = {
 };
 
 function createBaseAgentTaskPage(): AgentTaskPage {
-  return { tasks: [], nextCursor: undefined };
+  return { tasks: [], nextCursor: undefined, attention: 0 };
 }
 
 export const AgentTaskPage: MessageFns<AgentTaskPage> = {
@@ -1064,6 +1072,9 @@ export const AgentTaskPage: MessageFns<AgentTaskPage> = {
     }
     if (message.nextCursor !== undefined) {
       writer.uint32(18).string(message.nextCursor);
+    }
+    if (message.attention !== 0) {
+      writer.uint32(24).int32(message.attention);
     }
     return writer;
   },
@@ -1097,6 +1108,14 @@ export const AgentTaskPage: MessageFns<AgentTaskPage> = {
             message.nextCursor = reader.string();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.attention = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1116,6 +1135,7 @@ export const AgentTaskPage: MessageFns<AgentTaskPage> = {
     const message = createBaseAgentTaskPage();
     message.tasks = object.tasks?.map((e) => AgentTaskSummary.fromPartial(e)) || [];
     message.nextCursor = object.nextCursor ?? undefined;
+    message.attention = object.attention ?? 0;
     return message;
   },
 };

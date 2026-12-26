@@ -385,6 +385,7 @@ pub mod computers {
         AgentTaskPage,
         AgentTaskSummary,
         AgentTaskState,
+        AgentTaskAttention,
         AgentTaskRequest,
         AgentTaskDetail,
         AgentTaskDocumentField,

@@ -322,6 +322,9 @@ importers:
       '@chapchoo/chat':
         specifier: workspace:*
         version: link:../../packages/chat
+      '@chapchoo/rpc-client':
+        specifier: workspace:*
+        version: link:../../packages/rpc-client
       '@chapchoo/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -443,6 +446,9 @@ importers:
 
   typescript/packages/chat:
     dependencies:
+      '@chapchoo/rpc-client':
+        specifier: workspace:*
+        version: link:../rpc-client
       '@chapchoo/ui':
         specifier: workspace:*
         version: link:../ui

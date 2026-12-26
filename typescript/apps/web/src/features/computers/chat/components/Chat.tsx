@@ -66,6 +66,7 @@ export function Chat(props: ChatProps): ReactElement {
         basePath={p.basePath}
         detailLink={{
           href: agentPath(p.basePath, p.data.teamHandle, agent.handle),
+          onClick: props.onOpenAgentDetails,
         }}
         attachmentAccess={
           attachmentConversation
