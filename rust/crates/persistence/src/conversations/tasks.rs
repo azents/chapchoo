@@ -1,0 +1,471 @@
+//! Private, durable Agent responsibilities and their owner commands.
+
+use super::{authority::product_owned_agent, *};
+use crate::OwnerAdmission;
+use chapchoo_crypto::payload_fingerprint;
+use diesel::{QueryableByName, sql_types::Bool};
+use serde::Serialize;
+
+const MAX_PAGE_SIZE: i64 = 100;
+const MAX_TITLE_BYTES: usize = 512;
+const MAX_INSTRUCTION_BYTES: usize = 16 * 1024;
+const MAX_DOCUMENT_BYTES: usize = 64 * 1024;
+const MAX_HANDOVER_BYTES: usize = 16 * 1024;
+const MAX_CHANGE_SUMMARY_BYTES: usize = 8 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentTaskState {
+    Active,
+    Paused { resume_at_ms: Option<i64> },
+    Completed,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct AgentTaskContent {
+    pub title: String,
+    pub instruction: String,
+    pub working_document: Option<String>,
+    pub handover: Option<String>,
+    pub change_summary: Option<String>,
+    pub due_at_ms: Option<i64>,
+    pub observation_until_ms: Option<i64>,
+}
+
+fn valid_text(value: &str, limit: usize, required: bool) -> bool {
+    value.len() <= limit && !value.contains('\0') && (!required || !value.trim().is_empty())
+}
+
+impl AgentTaskContent {
+    fn validate(&self) -> Result<(), StoreError> {
+        if !valid_text(&self.title, MAX_TITLE_BYTES, true)
+            || !valid_text(&self.instruction, MAX_INSTRUCTION_BYTES, true)
+            || [
+                (&self.working_document, MAX_DOCUMENT_BYTES),
+                (&self.handover, MAX_HANDOVER_BYTES),
+                (&self.change_summary, MAX_CHANGE_SUMMARY_BYTES),
+            ]
+            .into_iter()
+            .any(|(value, limit)| {
+                value
+                    .as_ref()
+                    .is_some_and(|value| !valid_text(value, limit, false))
+            })
+        {
+            return Err(StoreError::InvalidInput);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct AgentTaskSummary {
+    pub id: String,
+    pub title: String,
+    pub revision: i64,
+    pub state: AgentTaskState,
+    pub due_at_ms: Option<i64>,
+    pub created_at_ms: i64,
+    pub changed_at_ms: i64,
+}
+
+#[derive(Debug)]
+pub struct AgentTask {
+    pub summary: AgentTaskSummary,
+    pub content: AgentTaskContent,
+}
+
+#[derive(Debug)]
+pub struct AgentTaskPage {
+    pub tasks: Vec<AgentTaskSummary>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub enum AgentTaskMutation {
+    ReplaceContent(AgentTaskContent),
+    Pause { resume_at_ms: Option<i64> },
+    Resume,
+    Complete,
+    Reopen,
+    ConfirmDelete,
+}
+
+#[derive(Serialize)]
+pub enum AgentTaskCommand {
+    Create(AgentTaskContent),
+    Change {
+        task_id: String,
+        expected_revision: i64,
+        mutation: AgentTaskMutation,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct AgentTaskReceipt {
+    pub task_id: String,
+    pub revision: i64,
+    pub deleted: bool,
+}
+
+#[derive(diesel::QueryableByName)]
+struct SummaryRow {
+    #[diesel(sql_type=IdentitySql)]
+    id: EntityId,
+    #[diesel(sql_type=Text)]
+    title: String,
+    #[diesel(sql_type=BigInt)]
+    revision: i64,
+    #[diesel(sql_type=Text)]
+    state: String,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    resume_at: Option<i64>,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    due_at: Option<i64>,
+    #[diesel(sql_type=BigInt)]
+    created_at: i64,
+    #[diesel(sql_type=BigInt)]
+    changed_at: i64,
+}
+
+impl SummaryRow {
+    fn state(&self) -> Result<AgentTaskState, StoreError> {
+        match self.state.as_str() {
+            "ACTIVE" => Ok(AgentTaskState::Active),
+            "PAUSED" => Ok(AgentTaskState::Paused {
+                resume_at_ms: self.resume_at,
+            }),
+            "COMPLETED" => Ok(AgentTaskState::Completed),
+            _ => Err(StoreError::Integrity),
+        }
+    }
+
+    fn into_summary(self) -> Result<AgentTaskSummary, StoreError> {
+        let state = self.state()?;
+        Ok(AgentTaskSummary {
+            id: self.id.to_dto(EntityKind::AgentTask),
+            title: self.title,
+            revision: self.revision,
+            state,
+            due_at_ms: self.due_at,
+            created_at_ms: self.created_at,
+            changed_at_ms: self.changed_at,
+        })
+    }
+}
+
+#[derive(diesel::QueryableByName)]
+struct TaskRow {
+    #[diesel(embed)]
+    summary: SummaryRow,
+    #[diesel(sql_type=Text)]
+    instruction: String,
+    #[diesel(sql_type=Nullable<Text>)]
+    working_document: Option<String>,
+    #[diesel(sql_type=Nullable<Text>)]
+    handover: Option<String>,
+    #[diesel(sql_type=Nullable<Text>)]
+    change_summary: Option<String>,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    observation_until: Option<i64>,
+}
+
+impl TaskRow {
+    fn into_task(self) -> Result<AgentTask, StoreError> {
+        let summary = self.summary.into_summary()?;
+        let content = AgentTaskContent {
+            title: summary.title.clone(),
+            instruction: self.instruction,
+            working_document: self.working_document,
+            handover: self.handover,
+            change_summary: self.change_summary,
+            due_at_ms: summary.due_at_ms,
+            observation_until_ms: self.observation_until,
+        };
+        Ok(AgentTask { summary, content })
+    }
+}
+
+#[derive(diesel::QueryableByName)]
+struct ReceiptRow {
+    #[diesel(sql_type=IdentitySql)]
+    task_id: EntityId,
+    #[diesel(sql_type=Binary)]
+    payload_hash: Vec<u8>,
+    #[diesel(sql_type=BigInt)]
+    revision: i64,
+    #[diesel(sql_type=Bool)]
+    deleted: bool,
+}
+
+impl ReceiptRow {
+    fn into_receipt(self, fingerprint: [u8; 32]) -> Result<AgentTaskReceipt, StoreError> {
+        if self.payload_hash != fingerprint {
+            return Err(StoreError::Conflict);
+        }
+        Ok(AgentTaskReceipt {
+            task_id: self.task_id.to_dto(EntityKind::AgentTask),
+            revision: self.revision,
+            deleted: self.deleted,
+        })
+    }
+}
+
+fn transition(
+    state: AgentTaskState,
+    mutation: &AgentTaskMutation,
+    now: i64,
+) -> Result<(&'static str, Option<i64>), StoreError> {
+    match (state, mutation) {
+        (
+            AgentTaskState::Active | AgentTaskState::Paused { .. },
+            AgentTaskMutation::Pause { resume_at_ms },
+        ) if resume_at_ms.is_none_or(|at| at > now) => Ok(("PAUSED", *resume_at_ms)),
+        (AgentTaskState::Paused { .. }, AgentTaskMutation::Resume)
+        | (AgentTaskState::Completed, AgentTaskMutation::Reopen) => Ok(("ACTIVE", None)),
+        (AgentTaskState::Active | AgentTaskState::Paused { .. }, AgentTaskMutation::Complete) => {
+            Ok(("COMPLETED", None))
+        }
+        _ => Err(StoreError::InvalidTransition),
+    }
+}
+
+const SUMMARY_COLUMNS: &str = "id,title,revision,state,resume_at,due_at,created_at,changed_at";
+
+impl Store {
+    pub async fn agent_tasks<'a>(
+        &self,
+        actor: impl Into<OwnerAdmission<'a>>,
+        agent_id: &str,
+        before: Option<&str>,
+        limit: i64,
+        now: i64,
+    ) -> Result<AgentTaskPage, StoreError> {
+        if !(1..=MAX_PAGE_SIZE).contains(&limit) {
+            return Err(StoreError::InvalidInput);
+        }
+        let actor = actor.into();
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let cursor = before
+            .map(|id| EntityId::from_dto(EntityKind::AgentTask, id))
+            .transpose()?;
+        operation!(self, |connection, dialect| {
+            let context = product_owned_agent!(self, connection, dialect, actor, agent, now);
+            if context.desired_state == "DELETING" {
+                return Err(StoreError::NotFound);
+            }
+            let rows = diesel::sql_query(dialect.query(&format!(
+                "SELECT {SUMMARY_COLUMNS} FROM agent_tasks WHERE agent_id=?
+                 AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?"
+            )))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<Nullable<IdentitySql>, _>(cursor)
+            .bind::<Nullable<IdentitySql>, _>(cursor)
+            .bind::<BigInt, _>(limit + 1)
+            .load::<SummaryRow>(connection)
+            .await?;
+            let has_next = i64::try_from(rows.len()).map_err(|_| StoreError::InvalidInput)? > limit;
+            let tasks = rows
+                .into_iter()
+                .take(usize::try_from(limit).map_err(|_| StoreError::InvalidInput)?)
+                .map(SummaryRow::into_summary)
+                .collect::<Result<Vec<_>, _>>()?;
+            let next_cursor = tasks.last().filter(|_| has_next).map(|row| row.id.clone());
+            Ok(AgentTaskPage { tasks, next_cursor })
+        })
+    }
+
+    pub async fn agent_task<'a>(
+        &self,
+        actor: impl Into<OwnerAdmission<'a>>,
+        agent_id: &str,
+        task_id: &str,
+        now: i64,
+    ) -> Result<AgentTask, StoreError> {
+        let actor = actor.into();
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let task = EntityId::from_dto(EntityKind::AgentTask, task_id)?;
+        operation!(self, |connection, dialect| {
+            let context = product_owned_agent!(self, connection, dialect, actor, agent, now);
+            if context.desired_state == "DELETING" {
+                return Err(StoreError::NotFound);
+            }
+            diesel::sql_query(dialect.query(&format!(
+                "SELECT {SUMMARY_COLUMNS},instruction,working_document,handover,change_summary,observation_until
+                 FROM agent_tasks WHERE agent_id=? AND id=?"
+            )))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(task)
+            .get_result::<TaskRow>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::NotFound)?
+            .into_task()
+        })
+    }
+
+    pub async fn apply_agent_task_command<'a>(
+        &self,
+        actor: impl Into<OwnerAdmission<'a>>,
+        agent_id: &str,
+        request_id: &str,
+        command: AgentTaskCommand,
+        now: i64,
+    ) -> Result<AgentTaskReceipt, StoreError> {
+        if !(1..=128).contains(&request_id.len())
+            || !request_id.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            return Err(StoreError::InvalidInput);
+        }
+        if let AgentTaskCommand::Change { task_id, .. } = &command {
+            EntityId::from_dto(EntityKind::AgentTask, task_id)?;
+        }
+        match &command {
+            AgentTaskCommand::Create(content)
+            | AgentTaskCommand::Change {
+                mutation: AgentTaskMutation::ReplaceContent(content),
+                ..
+            } => {
+                content.validate()?;
+            }
+            AgentTaskCommand::Change { .. } => {}
+        }
+        let actor = actor.into();
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let payload = serde_json::to_vec(&command).map_err(|_| StoreError::InvalidInput)?;
+        let fingerprint = payload_fingerprint("agent-task-command-v1", &[&payload]);
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
+            let context = product_owned_agent!(self, connection, dialect, actor, agent, now);
+            if context.desired_state == "DELETING" {
+                return Err(StoreError::NotFound);
+            }
+            if let Some(receipt) = diesel::sql_query(dialect.query(
+                "SELECT task_id,payload_hash,revision,deleted FROM agent_task_commands WHERE agent_id=? AND request_id=?"
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<Text, _>(request_id)
+            .get_result::<ReceiptRow>(connection)
+            .await
+            .optional()? {
+                return receipt.into_receipt(fingerprint);
+            }
+            let changed_at = crate::directory::database_now!(connection, dialect);
+            let (task_id, revision, deleted) = match &command {
+                AgentTaskCommand::Create(content) => {
+                    let id = EntityId::generate(changed_at)?;
+                    diesel::sql_query(dialect.query(
+                        "INSERT INTO agent_tasks
+                          (id,agent_id,revision,state,title,instruction,working_document,handover,change_summary,due_at,observation_until,created_at,changed_at)
+                         VALUES (?,?,1,'ACTIVE',?,?,?,?,?,?,?,?,?)"
+                    ))
+                    .bind::<IdentitySql, _>(id)
+                    .bind::<IdentitySql, _>(agent)
+                    .bind::<Text, _>(&content.title)
+                    .bind::<Text, _>(&content.instruction)
+                    .bind::<Nullable<Text>, _>(content.working_document.as_deref())
+                    .bind::<Nullable<Text>, _>(content.handover.as_deref())
+                    .bind::<Nullable<Text>, _>(content.change_summary.as_deref())
+                    .bind::<Nullable<BigInt>, _>(content.due_at_ms)
+                    .bind::<Nullable<BigInt>, _>(content.observation_until_ms)
+                    .bind::<BigInt, _>(changed_at)
+                    .bind::<BigInt, _>(changed_at)
+                    .execute(connection)
+                    .await?;
+                    (id, 1, false)
+                }
+                AgentTaskCommand::Change { task_id, expected_revision, mutation } => {
+                    let id = EntityId::from_dto(EntityKind::AgentTask, task_id)?;
+                    let current = diesel::sql_query(dialect.query(&format!(
+                        "SELECT {SUMMARY_COLUMNS} FROM agent_tasks WHERE agent_id=? AND id=?"
+                    )))
+                    .bind::<IdentitySql, _>(agent)
+                    .bind::<IdentitySql, _>(id)
+                    .get_result::<SummaryRow>(connection)
+                    .await
+                    .optional()?
+                    .ok_or(StoreError::NotFound)?;
+                    if current.revision != *expected_revision {
+                        return Err(StoreError::Conflict);
+                    }
+                    let revision = current.revision.checked_add(1).ok_or(StoreError::Conflict)?;
+                    let changed_at = changed_at.max(current.changed_at);
+                    let deleted = matches!(mutation, AgentTaskMutation::ConfirmDelete);
+                    match mutation {
+                        AgentTaskMutation::ConfirmDelete => {
+                            diesel::sql_query(dialect.query("DELETE FROM agent_tasks WHERE id=?"))
+                                .bind::<IdentitySql, _>(id)
+                                .execute(connection)
+                                .await?;
+                        }
+                        AgentTaskMutation::ReplaceContent(content) => {
+                            diesel::sql_query(dialect.query(
+                                "UPDATE agent_tasks SET title=?,instruction=?,working_document=?,handover=?,change_summary=?,due_at=?,observation_until=?,revision=?,changed_at=? WHERE id=?"
+                            ))
+                            .bind::<Text, _>(&content.title)
+                            .bind::<Text, _>(&content.instruction)
+                            .bind::<Nullable<Text>, _>(content.working_document.as_deref())
+                            .bind::<Nullable<Text>, _>(content.handover.as_deref())
+                            .bind::<Nullable<Text>, _>(content.change_summary.as_deref())
+                            .bind::<Nullable<BigInt>, _>(content.due_at_ms)
+                            .bind::<Nullable<BigInt>, _>(content.observation_until_ms)
+                            .bind::<BigInt, _>(revision)
+                            .bind::<BigInt, _>(changed_at)
+                            .bind::<IdentitySql, _>(id)
+                            .execute(connection)
+                            .await?;
+                        }
+                        _ => {
+                            let (state, resume_at) = transition(current.state()?, mutation, changed_at)?;
+                            diesel::sql_query(dialect.query(
+                                "UPDATE agent_tasks SET state=?,resume_at=?,revision=?,changed_at=? WHERE id=?"
+                            ))
+                            .bind::<Text, _>(state)
+                            .bind::<Nullable<BigInt>, _>(resume_at)
+                            .bind::<BigInt, _>(revision)
+                            .bind::<BigInt, _>(changed_at)
+                            .bind::<IdentitySql, _>(id)
+                            .execute(connection)
+                            .await?;
+                        }
+                    }
+                    (id, revision, deleted)
+                }
+            };
+            diesel::sql_query(dialect.query(
+                "INSERT INTO agent_task_commands (agent_id,request_id,payload_hash,task_id,revision,deleted) VALUES (?,?,?,?,?,?)"
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<Text, _>(request_id)
+            .bind::<Binary, _>(fingerprint.as_slice())
+            .bind::<IdentitySql, _>(task_id)
+            .bind::<BigInt, _>(revision)
+            .bind::<Bool, _>(deleted)
+            .execute(connection)
+            .await?;
+            Ok(AgentTaskReceipt { task_id: task_id.to_dto(EntityKind::AgentTask), revision, deleted })
+        })
+    }
+}
+
+impl fmt::Debug for AgentTaskContent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AgentTaskContent([REDACTED])")
+    }
+}
+
+impl fmt::Debug for AgentTaskSummary {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AgentTaskSummary([REDACTED])")
+    }
+}
+
+impl fmt::Debug for AgentTaskCommand {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AgentTaskCommand([REDACTED])")
+    }
+}
+
+impl fmt::Debug for AgentTaskReceipt {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AgentTaskReceipt([REDACTED])")
+    }
+}

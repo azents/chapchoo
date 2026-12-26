@@ -120,6 +120,8 @@ reconciler or perform external resource effects.
 
 ## Connections
 
+- [Agent task storage](agent-task-storage.md) records private responsibilities under the same live owner gate.
+
 - [Agent handles and saved profiles](agent-profile.md) — final immutable handles, catalogue-backed presentation, profile-only changes and exact creation recovery.
 - [Repository identity](repository-identity.md) — acceptance owns issuance; handles, native witnesses and request keys retain separate authority.
 - [Account and Team transaction contracts](account-transactions.md) — Account, session, membership and invitation state changes complete under current database authority before external delivery.

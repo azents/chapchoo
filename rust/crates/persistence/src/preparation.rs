@@ -12,7 +12,7 @@ use std::{error::Error, path::Path};
 
 pub const SQLITE_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/sqlite");
 pub const POSTGRES_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgres");
-pub(crate) const VERSIONS: [&str; 58] = [
+pub(crate) const VERSIONS: [&str; 59] = [
     "00000000000001",
     "00000000000002",
     "00000000000003",
@@ -71,6 +71,7 @@ pub(crate) const VERSIONS: [&str; 58] = [
     "00000000000056",
     "00000000000057",
     "00000000000058",
+    "00000000000059",
 ];
 const PG_LOCK: i64 = 1_960_261_029;
 #[cfg(test)]
@@ -100,6 +101,8 @@ fn prepared_product_query() -> String {
         "provider_registration_credentials",
         "computers",
         "agents",
+        "agent_tasks",
+        "agent_task_commands",
         "agent_creation_receipts",
         "computer_executions",
         "computer_resources",
