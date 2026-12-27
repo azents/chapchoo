@@ -27,7 +27,7 @@ struct ChatPresenceView: View {
     Button(action: open) {
       AgentMascot(assetKey: agent.mascot, size: compact ? 44 : 60)
         .padding(2)
-        .background { surface(in: Circle()) }
+        .background { palette.floatingSurface(in: Circle()) }
         .contentShape(.circle)
     }
     .buttonStyle(.plain)
@@ -92,7 +92,7 @@ struct ChatPresenceView: View {
       }
     }
     .fixedSize(horizontal: true, vertical: false)
-    .background { surface(in: shape, issue: isIssue) }
+    .background { palette.floatingSurface(in: shape, issue: isIssue) }
     .modifier(ActivityPulse(active: presentation.isWorking, tint: palette.ink, shape: shape))
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: presentation)
   }
@@ -102,9 +102,12 @@ struct ChatPresenceView: View {
     return false
   }
 
-  private func surface<S: InsettableShape>(in shape: S, issue: Bool = false) -> some View {
+}
+
+extension AgentColors {
+  func floatingSurface<S: InsettableShape>(in shape: S, issue: Bool = false) -> some View {
     shape
-      .fill(issue ? ChapchooTheme.overlay : palette.surface.opacity(0.34))
+      .fill(issue ? ChapchooTheme.overlay : self.surface.opacity(0.34))
       .overlay {
         if issue { shape.fill(ChapchooTheme.danger.opacity(0.10)) }
       }
@@ -116,8 +119,8 @@ struct ChatPresenceView: View {
           )
         )
       }
-      .overlay { shape.strokeBorder(palette.border) }
-      .shadow(color: palette.ink.opacity(0.04), radius: 8, y: 2)
+      .overlay { shape.strokeBorder(border) }
+      .shadow(color: ink.opacity(0.04), radius: 8, y: 2)
       .allowsHitTesting(false)
   }
 }

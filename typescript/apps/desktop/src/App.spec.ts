@@ -1665,8 +1665,8 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
     .getByRole("link", { name: /Agent details/ })
     .click();
   await page.getByRole("button", { name: "Connect GitHub" }).click();
-  const dialog = page.getByRole("dialog", { name: "Connect GitHub" });
-  await dialog.getByRole("radio", { name: /GitHub App sign-in/ }).check();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: /Personal GitHub App/ }).click();
   const app = dialog.getByRole("combobox", { name: "GitHub App", exact: true });
   await app.click();
   await page.getByRole("option", { name: "first", exact: true }).click();
@@ -1690,6 +1690,7 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
   });
   await findAccess.click();
   await expect(installation).toBeVisible();
+  await dialog.getByRole("button", { name: "Change account" }).click();
   await dialog.getByRole("button", { name: "Sign in to GitHub" }).click();
   await expect(account).toHaveValue("@paged-account");
   await expect(installation).toBeHidden();
@@ -1737,7 +1738,12 @@ test("finds newly authorized GitHub accounts on later pages and discards a chang
   await expect(
     dialog.getByRole("checkbox", { name: "fixture/repo-1" }),
   ).toHaveCount(0);
-  await dialog.getByRole("radio", { name: /acts as a GitHub bot/ }).check();
+  await dialog
+    .getByRole("textbox", { name: "Search repositories" })
+    .fill("no-match");
+  await expect(dialog.getByText("No repositories found")).toBeVisible();
+  await dialog.getByRole("button", { name: "Change account" }).click();
+  await dialog.getByRole("radio", { name: /GitHub App installation/ }).click();
   const appId = dialog.getByRole("textbox", { name: "GitHub App ID" });
   const privateKey = dialog.getByRole("textbox", { name: "App private key" });
   await appId.fill("10");

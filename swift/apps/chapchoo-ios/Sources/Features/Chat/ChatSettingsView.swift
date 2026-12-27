@@ -278,7 +278,8 @@ struct ChatSettingsView: View {
       if let applied = settings.appliedSupply {
         LabeledContent(
           "Applied",
-          value: applied.existingCodexPath.isEmpty ? "Managed Codex" : applied.existingCodexPath)
+          value: applied.existingCodexPath.isEmpty
+            ? String(localized: "Managed Codex") : applied.existingCodexPath)
       }
       Toggle("Use Managed Codex", isOn: $editor.managed)
       if !editor.managed {

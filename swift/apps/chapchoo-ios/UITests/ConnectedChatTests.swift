@@ -687,8 +687,13 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(jump.exists)
     capture("Following replies", in: app)
 
+    transcript.swipeUp()
+    let down = app.buttons["Scroll down"]
+    XCTAssertFalse(down.exists)
     transcript.swipeDown()
-    XCTAssertTrue(app.buttons["Scroll down"].waitForExistence(timeout: 5))
+    XCTAssertTrue(down.waitForExistence(timeout: 5))
+    XCTAssertEqual(down.frame.midX, transcript.frame.midX, accuracy: 1)
+    capture("Reading earlier replies", in: app)
     availability.replies.withLock { $0.append("Arrived while reading") }
     availability.changed()
     guard jump.waitForExistence(timeout: 10) else {

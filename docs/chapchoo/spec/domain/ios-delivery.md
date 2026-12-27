@@ -60,7 +60,9 @@ navigation and available actions beside it. Temporary connectivity and read
 failures update only this indicator. The transcript and composer keep their
 positions. Agent actions offer reconnection and delivery checks.
 
-Chat follows the bottom when sending a message and as replies arrive.
+Chat fades messages behind the measured header and composer. The centered
+return button stays hidden during bottom overscroll. Chat follows the bottom
+when sending a message and as replies arrive.
 While the reader browses earlier messages, new receipts and new live questions
 offer a jump to the latest content. Scrolling back to the bottom or using that
 action resumes following. Full History tracks its own reading position and
@@ -70,8 +72,9 @@ At compact widths, the leading navigation button opens a full-height drawer
 from Home and Chat. At regular widths, a system split view places Home and
 Agents in its sidebar. Folding or unfolding iPhone Duo changes the navigation
 layout while preserving the current destination. Home and the current
-workspace's Agents are peer destinations. The drawer header shows the active
-server and account. Its Connections page groups saved accounts by server and
+workspace's Agents are peer destinations in the same detail column. The drawer
+header shows the active server and account. Its anchored popover groups saved
+accounts by server and
 selects the exact verified endpoint and account pair. Switching connection
 returns to Home and displays the new account's Agents in the drawer at compact
 widths or the system sidebar at regular widths. Add Server, per-server Add

@@ -3,6 +3,7 @@
 import { GitHubTools } from "@chapchoo/chat/GitHubTools";
 import { githubClient } from "@chapchoo/web-core/github-tools";
 import { Stack } from "@mantine/core";
+import { useLocale } from "next-intl";
 import { useMemo } from "react";
 import { trpc } from "@/shared/rpc/client";
 import { McpServersPage } from "./McpServersPage";
@@ -14,6 +15,7 @@ export function AgentToolsPage({
   agentId: string;
   teamId: string;
 }) {
+  const locale = useLocale();
   const { client: rpc } = trpc.useUtils();
   const github = useMemo(
     () =>
@@ -29,7 +31,12 @@ export function AgentToolsPage({
   );
   return (
     <Stack gap="xl">
-      <GitHubTools agentId={agentId} teamId={teamId} client={github} />
+      <GitHubTools
+        locale={locale}
+        agentId={agentId}
+        teamId={teamId}
+        client={github}
+      />
       <McpServersPage agentId={agentId} />
     </Stack>
   );

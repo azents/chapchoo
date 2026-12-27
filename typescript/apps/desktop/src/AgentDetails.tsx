@@ -209,6 +209,7 @@ export function AgentDetails({
         />
         <SystemPrompt {...prompt} />
         <GitHubTools
+          locale={locale}
           key={agent.id}
           agentId={agent.id}
           teamId={scope?.workspaceId}

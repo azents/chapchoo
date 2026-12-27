@@ -145,7 +145,11 @@ struct AgentDetailsView: View {
             GitHubToolsView(active: active, agent: agent)
           } label: {
             HStack {
-              Text("GitHub")
+              VStack(alignment: .leading) {
+                Text("GitHub").fontWeight(.semibold)
+                Text("Search code, manage issues and review pull requests")
+                  .font(.caption).foregroundStyle(ChapchooTheme.muted)
+              }
               Spacer()
               Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
             }

@@ -125,9 +125,18 @@ final class GitHubToolsModel {
     }
   }
 
+  var tokenLogin: String? {
+    guard let tokenID else { return nil }
+    if let token = tokens.first(where: { $0.id == tokenID }) { return token.login }
+    if case .token(let binding, _) = connection, binding.grant.id == tokenID {
+      return binding.grant.login
+    }
+    return nil
+  }
+
   var canSave: Bool {
     switch mode {
-    case .token: tokenID != nil
+    case .token: tokenLogin?.isEmpty == false && token.isEmpty
     case .user, .bot:
       canDiscover && installation != nil && !repositoryIDs.isEmpty && !permissions.isEmpty
     }

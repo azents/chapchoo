@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaQuery } from "@mantine/hooks";
+import { githubCopy } from "../githubCopy";
 import { GitHubWire as Wire } from "@chapchoo/web-core/github-tools";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
@@ -25,6 +27,7 @@ type Device = {
   client: GitHubClient;
 };
 type SettingsProps = {
+  locale: string;
   agentId: string;
   teamId?: string;
   client: GitHubClient;
@@ -82,6 +85,7 @@ async function findAuthorizedAccount(
 }
 
 export function useGitHubTools({
+  locale,
   agentId,
   teamId,
   client,
@@ -90,7 +94,13 @@ export function useGitHubTools({
   const [selection, setSelection] = useState<Selection>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const t = githubCopy(locale);
+  const mobile = useMediaQuery("(max-width: 48em)", false);
+  const [step, setStep] = useState<
+    "closed" | "account" | "repos" | "permissions" | "review"
+  >("closed");
+  const editing = step !== "closed";
+  const [query, setQuery] = useState("");
   const [disconnecting, setDisconnecting] = useState(false);
   const [mode, setMode] = useState<Mode>("pat");
   const [computer, setComputer] = useState(false);
@@ -368,7 +378,8 @@ export function useGitHubTools({
   function close() {
     grantListGeneration.current += 1;
     clearDevice();
-    setEditing(false);
+    setStep("closed");
+    setQuery("");
     setRegisteringApp(false);
     setPat("");
     setClientSecret("");
@@ -463,7 +474,7 @@ export function useGitHubTools({
     );
     setPatId(selection.kind === "pat" ? selection.value.grant?.id : undefined);
     setError(undefined);
-    setEditing(true);
+    setStep("account");
     void client("list_pats", {}).then(setPats, () =>
       setError("Could not load saved access tokens."),
     );
@@ -509,6 +520,14 @@ export function useGitHubTools({
             : result,
         );
       } else {
+        if (page === 1) {
+          setStep("repos");
+          setQuery("");
+          setInstallationId(undefined);
+          setRepositories(undefined);
+          setSelectedRepos([]);
+          setPermissions([]);
+        }
         setInstallations((current) =>
           page > 1 && current
             ? {
@@ -578,6 +597,11 @@ export function useGitHubTools({
     }, "Could not save Computer authentication. Refresh the connection and try again.");
   }
 
+  const patLogin =
+    pats?.items.find((item) => item.id === patId)?.login ??
+    (selection?.kind === "pat" && selection.value.grant?.id === patId
+      ? selection.value.grant?.login
+      : undefined);
   function save() {
     if (!selection || signInPending) return;
     const priorRevision = selection.revision;
@@ -585,7 +609,7 @@ export function useGitHubTools({
     run(async () => {
       let saved: Selection;
       if (mode === "pat") {
-        if (!patId || pat.trim()) return;
+        if (!patId || !patLogin || pat.trim()) return;
         const grantId = patId;
         saved = await confirmChange(requestId, () =>
           client("change_pat", {
@@ -646,6 +670,7 @@ export function useGitHubTools({
         ),
       );
       setDisconnecting(false);
+      close();
     }, "Could not disconnect GitHub. Try again.");
   }
 
@@ -695,6 +720,7 @@ export function useGitHubTools({
 
   function chooseInstallation(value: string | null) {
     if (busy || signInPending) return;
+    setQuery("");
     setInstallationId(value ?? undefined);
     setRepositories(undefined);
     setSelectedRepos([]);
@@ -724,10 +750,6 @@ export function useGitHubTools({
       : selection?.kind === "app"
         ? selection.value.login
         : undefined;
-  const identify =
-    selection?.kind === "app" && selection.value.bot
-      ? "The agent acts as a GitHub bot"
-      : "The agent acts as you";
   const deviceURL =
     visibleDevice?.session.pending?.verificationUri ===
     "https://github.com/login/device"
@@ -737,7 +759,19 @@ export function useGitHubTools({
   return {
     state: {
       actor,
-      identify,
+      t,
+      mobile,
+      step,
+      query,
+      draftActor: mode === "pat" ? patLogin : installations?.actorLogin,
+      chosen:
+        repositories?.repositories
+          .filter((r) => selectedRepos.includes(String(r.id)))
+          .map((r) => r.fullName) ?? [],
+      visibleRepos:
+        repositories?.repositories.filter((r) =>
+          r.fullName.toLowerCase().includes(query.trim().toLowerCase()),
+        ) ?? [],
       selection,
       awaitingComputerProfile,
       error,
@@ -777,6 +811,8 @@ export function useGitHubTools({
     },
     actions: {
       edit,
+      setStep,
+      setQuery,
       close,
       disconnect,
       setDisconnecting,
