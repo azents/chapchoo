@@ -46,11 +46,9 @@ struct TranscriptScroll {
   }
 
   mutating func receivedLatest() {
-    if following {
-      follow()
-    } else {
-      unseen = true
-    }
+    // Size changes already anchor the viewport. Reissuing an edge scroll during
+    // layout can target the previous height of a lazy, multiline transcript.
+    if !following { unseen = true }
   }
 }
 
@@ -61,7 +59,7 @@ extension View {
     self
       .defaultScrollAnchor(.bottom, for: .initialOffset)
       .defaultScrollAnchor(scroll.wrappedValue.following ? .bottom : nil, for: .sizeChanges)
-      .scrollPosition(scroll.position, anchor: .top)
+      .scrollPosition(scroll.position, anchor: scroll.wrappedValue.following ? .bottom : .top)
       .onScrollPhaseChange { previous, current, context in
         if current == .interacting || current == .decelerating {
           let geometry = context.geometry

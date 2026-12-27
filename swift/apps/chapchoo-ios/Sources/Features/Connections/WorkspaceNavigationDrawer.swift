@@ -95,7 +95,7 @@ struct WorkspaceNavigationDrawer: View {
           }
           .lineLimit(2)
           .frame(maxWidth: .infinity, alignment: .leading)
-          Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+          Image(systemName: "chevron.down").font(.callout.weight(.medium))
             .foregroundStyle(ChapchooTheme.quiet)
             .accessibilityHidden(true)
         }
@@ -188,20 +188,12 @@ struct WorkspaceNavigationDrawer: View {
             Button {
               if selected { page = .navigation } else { connectionAction(.select(server, entry)) }
             } label: {
-              HStack(spacing: ChapchooMetrics.smallSpacing) {
-                Label(entry.email, systemImage: "person")
-                  .font(.subheadline.weight(selected ? .semibold : .regular))
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                if selected {
-                  Image(systemName: "checkmark")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(ChapchooTheme.quiet)
-                    .accessibilityHidden(true)
-                }
-              }
-              .drawerRow(selected: selected)
+              Label(entry.email, systemImage: "person")
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .drawerRow(selected: selected)
             }
             .accessibilityLabel("\(entry.email), \(server.name)")
             .accessibilityHint(server.displayAddress)

@@ -16,6 +16,61 @@ struct AgentColors {
   }
 }
 
+extension AgentColors {
+  func floatingSurface<S: InsettableShape>(in shape: S, issue: Bool = false) -> some View {
+    ChapchooFloatingSurface(palette: self, shape: shape, issue: issue)
+  }
+}
+
+private struct ChapchooFloatingSurface<S: InsettableShape>: View {
+  let palette: AgentColors
+  let shape: S
+  let issue: Bool
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  var body: some View {
+    ZStack {
+      if reduceTransparency || issue {
+        shape.fill(issue ? ChapchooTheme.overlay : palette.surface)
+      } else {
+        FloatingBackdrop().clipShape(shape)
+        shape.fill(palette.surface.opacity(0.34))
+      }
+      if issue { shape.fill(ChapchooTheme.danger.opacity(0.10)) }
+      shape.strokeBorder(palette.border)
+        .shadow(color: palette.ink.opacity(0.04), radius: 8, y: 2)
+      shape.inset(by: 1).stroke(ChapchooTheme.surface.opacity(0.65), lineWidth: 1)
+        .mask(alignment: .top) { Rectangle().frame(height: 2) }
+    }
+    .allowsHitTesting(false)
+  }
+}
+
+// UIKit exposes material intensity rather than the web backdrop's CSS blur radius.
+// Interpolate the effect itself so the underlying text blurs without dimming the label.
+private struct FloatingBackdrop: UIViewRepresentable {
+  final class BackdropView: UIVisualEffectView {
+    private var animator: UIViewPropertyAnimator?
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      animator?.stopAnimation(true)
+      animator = nil
+      effect = nil
+      guard window != nil else { return }
+      let blur = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak self] in
+        self?.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+      }
+      blur.pausesOnCompletion = true
+      blur.fractionComplete = 0.22
+      animator = blur
+    }
+  }
+
+  func makeUIView(context: Context) -> BackdropView { BackdropView(effect: nil) }
+  func updateUIView(_ uiView: BackdropView, context: Context) {}
+}
+
 struct ChapchooActionStyle: ButtonStyle {
   enum Emphasis: Equatable {
     case primary

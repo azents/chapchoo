@@ -222,7 +222,7 @@ struct AgentChatView: View {
         } label: {
           Image(systemName: "line.3.horizontal")
             .frame(width: 44, height: 44)
-            .chapchooCard(fill: palette.surface.opacity(0.34), border: palette.border, radius: 22)
+            .background { palette.floatingSurface(in: Circle()) }
         }
         .buttonStyle(.plain)
         .foregroundStyle(palette.ink)
@@ -230,7 +230,7 @@ struct AgentChatView: View {
         Spacer()
         agentActions
           .frame(width: 44, height: 44)
-          .chapchooCard(fill: palette.surface.opacity(0.34), border: palette.border, radius: 22)
+          .background { palette.floatingSurface(in: Circle()) }
       }
     }
     .padding(.horizontal, 16)
@@ -383,7 +383,6 @@ struct AgentChatView: View {
           .foregroundStyle(palette.ink)
           .padding(.horizontal, 14)
           .frame(minHeight: 44)
-          .background(.ultraThinMaterial, in: Capsule())
           .background { palette.floatingSurface(in: Capsule()) }
           .contentShape(Capsule())
         }
@@ -531,7 +530,7 @@ struct AgentChatView: View {
             Button {
               let conversationID = model.current?.capture.conversationID
               model.send(waitForCallEnd: { await voice.waitForEnd(conversationID: conversationID) })
-              if model.unconfirmed != nil { scroll.follow() }
+              if model.unconfirmed != nil && !scroll.following { scroll.follow() }
             } label: {
               Image(systemName: "arrow.up").frame(width: 20)
             }

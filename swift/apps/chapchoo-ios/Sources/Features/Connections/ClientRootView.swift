@@ -402,12 +402,12 @@ private struct ServerListView: View {
                     .lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if server.destination == selected { Image(systemName: "checkmark") }
               }
               .frame(minHeight: 44)
               .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(server.destination == selected ? .isSelected : [])
             Button("Manage", systemImage: "ellipsis") { editing = server }
               .labelStyle(.iconOnly)
               .buttonStyle(ChapchooActionStyle(emphasis: .quiet))

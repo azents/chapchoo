@@ -10,6 +10,7 @@ private final class ActivityAvailability: Sendable {
   let voiceReady = Mutex(false)
   let attempts = Mutex(0)
   let unavailable = Mutex(false)
+  let submittedID = Mutex<String?>(nil)
   let replies = Mutex<[String]>([])
   let systemPrompt = Mutex("")
   let observers = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
@@ -265,6 +266,7 @@ private struct ConnectedChatFixture: RegistrableRPCService {
     Self.unary(&router, Chat.SubmitInput.descriptor, Chapchoo_Conversations_OwnerInputPiece.self) {
       input in
       var receipt = Chapchoo_Conversations_InputAcceptance()
+      availability.submittedID.withLock { $0 = input.requestID }
       receipt.id = "fixture-queued"
       receipt.requestID = input.requestID
       receipt.conversationID = input.conversationID
@@ -311,6 +313,10 @@ private struct ConnectedChatFixture: RegistrableRPCService {
           message.receiptOrder = Int64(offset + 1)
           message.id = "fixture-message-\(message.receiptOrder)"
           message.role = .agent
+          if text == "Hi", let request = availability.submittedID.withLock({ $0 }) {
+            message.role = .user
+            message.sourceInputRequestID = request
+          }
           message.totalBytes = Int64(text.utf8.count)
           return message
         }
@@ -693,7 +699,7 @@ final class ConnectedChatTests: XCTestCase {
     transcript.swipeDown()
     XCTAssertTrue(down.waitForExistence(timeout: 5))
     XCTAssertEqual(down.frame.midX, transcript.frame.midX, accuracy: 1)
-    capture("Reading earlier replies", in: app)
+    capture("Return to latest", in: app)
     availability.replies.withLock { $0.append("Arrived while reading") }
     availability.changed()
     guard jump.waitForExistence(timeout: 10) else {
@@ -708,7 +714,8 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
     XCTAssertEqual(unseen.frame.minX, leading, accuracy: 1)
 
-    let reply = (1...85).map { "Line \($0)" }.joined(separator: "\n")
+    let reply = (1...85).map { "Line \($0) with text behind the floating controls" }.joined(
+      separator: "\n")
     availability.replies.withLock { $0.append(reply) }
     availability.changed()
     let longReply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Line 1"))
@@ -728,6 +735,23 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertEqual(longReply.frame.minX, leading, accuracy: 1)
     XCTAssertEqual(sender.frame.maxX, 2 * transcript.frame.midX - leading, accuracy: 1)
     capture("Queued message after a long reply", in: app)
+    let submission = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in availability.submittedID.withLock { $0 != nil } },
+      object: nil)
+    guard XCTWaiter.wait(for: [submission], timeout: 10) == .completed else {
+      XCTFail("The server never received the queued input.")
+      return
+    }
+    availability.replies.withLock { $0.append(contentsOf: ["Hi", "Confirmed reply"]) }
+    availability.changed()
+    let confirmed = transcript.staticTexts["Confirmed reply"]
+    XCTAssertTrue(confirmed.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertEqual(transcript.staticTexts.matching(identifier: "Hi").count, 1)
+    XCTAssertTrue(sender.exists)
+    XCTAssertGreaterThan(transcript.staticTexts["Hi"].frame.midX, transcript.frame.midX)
+    XCTAssertLessThanOrEqual(confirmed.frame.maxY, transcript.frame.maxY + 1)
+    XCTAssertFalse(down.exists)
+    capture("Confirmed reply with keyboard", in: app)
   }
 
   @MainActor

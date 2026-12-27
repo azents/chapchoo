@@ -101,28 +101,6 @@ struct ChatPresenceView: View {
     if case .issue = presentation { return true }
     return false
   }
-
-}
-
-extension AgentColors {
-  func floatingSurface<S: InsettableShape>(in shape: S, issue: Bool = false) -> some View {
-    shape
-      .fill(issue ? ChapchooTheme.overlay : self.surface.opacity(0.34))
-      .overlay {
-        if issue { shape.fill(ChapchooTheme.danger.opacity(0.10)) }
-      }
-      .overlay {
-        shape.strokeBorder(
-          LinearGradient(
-            colors: [ChapchooTheme.surface.opacity(0.65), .clear],
-            startPoint: .top, endPoint: .bottom
-          )
-        )
-      }
-      .overlay { shape.strokeBorder(border) }
-      .shadow(color: ink.opacity(0.04), radius: 8, y: 2)
-      .allowsHitTesting(false)
-  }
 }
 
 private struct ActivitySymbol: View {

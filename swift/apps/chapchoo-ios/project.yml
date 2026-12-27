@@ -39,6 +39,8 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
+        # Reassess if encryption dependencies change or distribution expands to France.
+        ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
     sources:
       - Sources
