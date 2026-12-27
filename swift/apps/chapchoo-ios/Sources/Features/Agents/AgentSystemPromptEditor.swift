@@ -107,6 +107,7 @@ struct AgentSystemPromptEditor: View {
               .scrollContentBackground(.hidden)
               .padding(ChapchooMetrics.smallSpacing)
               .chapchooCard(fill: ChapchooTheme.surface)
+              .background(KeyboardInputRegion())
               .accessibilityLabel("Instructions")
               .accessibilityIdentifier("system-prompt-instructions")
               .disabled(model.saving)

@@ -92,7 +92,7 @@ struct ChatPresenceView: View {
       }
     }
     .fixedSize(horizontal: true, vertical: false)
-    .background { palette.floatingSurface(in: shape, issue: isIssue) }
+    .background { palette.floatingSurface(in: shape) }
     .modifier(ActivityPulse(active: presentation.isWorking, tint: palette.ink, shape: shape))
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: presentation)
   }

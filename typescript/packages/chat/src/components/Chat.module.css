@@ -214,18 +214,6 @@
 .statusLine span {
   max-width: 20rem;
 }
-.bubble[data-error] {
-  --chapchoo-press-background: color-mix(
-    in srgb,
-    var(--chapchoo-color-danger) 18%,
-    var(--chapchoo-color-overlay)
-  );
-  background-color: color-mix(
-    in srgb,
-    var(--chapchoo-color-danger) 10%,
-    var(--chapchoo-color-overlay)
-  );
-}
 .statusLine[data-error] svg,
 .statusLine[data-error] span {
   color: var(--chapchoo-color-danger);

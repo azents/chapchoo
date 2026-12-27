@@ -288,3 +288,25 @@ test("custom-scrollbar reading remains detached throughout a new arrival", async
     .poll(() => log.evaluate((node) => node.scrollTop))
     .toBeCloseTo(before, 0);
 });
+
+test("a status issue retains the same floating material as the portrait", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    "/iframe.html?id=chat-conversation--authentication-required&viewMode=story",
+  );
+  const status = page.locator("[data-activity-indicator][data-error]");
+  await expect(status).toBeVisible();
+  const portrait = page
+    .locator("[data-activity-indicator]")
+    .locator("..")
+    .getByRole("button")
+    .first();
+  const material = await portrait.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { tint: style.backgroundColor, blur: style.backdropFilter };
+  });
+  await expect(status).toHaveCSS("background-color", material.tint);
+  await expect(status).toHaveCSS("backdrop-filter", material.blur);
+});

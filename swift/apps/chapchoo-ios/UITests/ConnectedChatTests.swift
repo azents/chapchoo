@@ -614,6 +614,10 @@ final class ConnectedChatTests: XCTestCase {
     instructions.tap()
     let savedPrompt = "Use short answers."
     instructions.typeText(savedPrompt)
+    app.staticTexts["Instructions"].tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(instructions.value as? String, savedPrompt)
+    instructions.tap()
     app.buttons["Save"].tap()
     XCTAssertTrue(prompt.wait(for: \.isHittable, toEqual: true, timeout: 10))
     XCTAssertEqual(availability.systemPrompt.withLock { $0 }, savedPrompt)
@@ -769,7 +773,12 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertGreaterThan(transcript.staticTexts["Hi"].frame.midX, transcript.frame.midX)
     XCTAssertLessThanOrEqual(confirmed.frame.maxY, transcript.frame.maxY + 1)
     XCTAssertFalse(down.exists)
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
     capture("Confirmed reply with keyboard", in: app)
+    confirmed.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(confirmed.isHittable)
+    XCTAssertFalse(down.exists)
   }
 
   @MainActor

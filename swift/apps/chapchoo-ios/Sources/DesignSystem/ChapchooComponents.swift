@@ -17,26 +17,28 @@ struct AgentColors {
 }
 
 extension AgentColors {
-  func floatingSurface<S: InsettableShape>(in shape: S, issue: Bool = false) -> some View {
-    ChapchooFloatingSurface(palette: self, shape: shape, issue: issue)
+  func floatingSurface<S: InsettableShape>(in shape: S) -> some View {
+    ChapchooFloatingSurface(palette: self, shape: shape)
   }
 }
 
 private struct ChapchooFloatingSurface<S: InsettableShape>: View {
   let palette: AgentColors
   let shape: S
-  let issue: Bool
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
     ZStack {
-      if reduceTransparency || issue {
-        shape.fill(issue ? ChapchooTheme.overlay : palette.surface)
+      if reduceTransparency {
+        shape.fill(palette.surface)
       } else {
-        FloatingBackdrop().clipShape(shape)
+        if #available(iOS 26, *) {
+          Color.clear.glassEffect(.clear, in: shape)
+        } else {
+          FloatingBackdrop().clipShape(shape)
+        }
         shape.fill(palette.surface.opacity(0.34))
       }
-      if issue { shape.fill(ChapchooTheme.danger.opacity(0.10)) }
       shape.strokeBorder(palette.border)
         .shadow(color: palette.ink.opacity(0.04), radius: 8, y: 2)
       shape.inset(by: 1).stroke(ChapchooTheme.surface.opacity(0.65), lineWidth: 1)
@@ -165,7 +167,9 @@ extension View {
       .frame(minHeight: ChapchooMetrics.touchTarget)
       .chapchooCard(
         fill: ChapchooTheme.surfaceWarm, border: ChapchooTheme.borderStrong,
-        radius: ChapchooMetrics.controlRadius)
+        radius: ChapchooMetrics.controlRadius
+      )
+      .background(KeyboardInputRegion())
   }
 
   func chapchooSheet() -> some View {

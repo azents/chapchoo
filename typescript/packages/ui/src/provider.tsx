@@ -9,6 +9,7 @@
  */
 import { MantineProvider } from "@mantine/core";
 import { ModalsProvider } from "@mantine/modals";
+import { useTouchKeyboardDismissal } from "./useTouchKeyboardDismissal";
 import { theme, themeCssVariables } from "./theme";
 import type { MantineColorSchemeManager } from "@mantine/core";
 import type { ReactNode } from "react";
@@ -29,6 +30,7 @@ export function AppMantineProvider({
   forceColorScheme,
   colorSchemeManager,
 }: AppMantineProviderProps): ReactNode {
+  useTouchKeyboardDismissal();
   return (
     <MantineProvider
       theme={theme}

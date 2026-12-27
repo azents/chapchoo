@@ -26,6 +26,12 @@ final class ServerEntryTests: XCTestCase {
     XCTAssertFalse(submit.isEnabled)
     field.tap()
     field.typeText("123456")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    instructions.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(submit.isEnabled)
+    field.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     submit.tap()
     let retry = app.buttons["Try Again"]
     XCTAssertTrue(retry.waitForExistence(timeout: 5))
@@ -67,6 +73,11 @@ final class ServerEntryTests: XCTestCase {
     XCTAssertEqual(address.value as? String, serverURL)
     XCTAssertTrue(app.staticTexts["http-warning"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Verify Server"].isEnabled)
+    address.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
+    app.staticTexts["Add Server"].tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(address.value as? String, serverURL)
 
     let attachment = XCTAttachment(screenshot: app.screenshot())
     attachment.name = "Chapchoo server entry"
