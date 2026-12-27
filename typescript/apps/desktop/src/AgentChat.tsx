@@ -344,14 +344,14 @@ export function DesktopChat({
     retained.messages,
     scope ? deny : undefined,
   );
+  const [taskReport, setTaskReport] = useState<string>();
   useEffect(() => {
-    const report = retained.taskReportId;
-    if (!report || messages.read !== "ready") return;
+    if (opened || !taskReport || messages.read !== "ready") return;
     const target = document.getElementById(
-      `message-${encodeURIComponent(report)}`,
+      `message-${encodeURIComponent(taskReport)}`,
     );
     if (target) {
-      delete retained.taskReportId;
+      setTaskReport(undefined);
       target.scrollIntoView({ block: "center" });
     } else if (
       messages.region.older !== undefined &&
@@ -359,7 +359,7 @@ export function DesktopChat({
     ) {
       messages.older();
     }
-  }, [messages, retained]);
+  }, [messages, opened, taskReport]);
   const recent = useConversationReader(
     readRegion,
     initial,
@@ -1085,7 +1085,7 @@ export function DesktopChat({
               controls.onHistory();
               return;
             }
-            if (context?.reportId) retained.taskReportId = context.reportId;
+            setTaskReport(context?.reportId);
             navigateTask({ page: "preview" });
             setOpened(false);
           },

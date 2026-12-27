@@ -1,5 +1,7 @@
 import { ChatFiles } from "@chapchoo/chat/components/ChatFiles";
-import { useMemo, useState } from "react";
+import { useSearchParams } from "@storybook/nextjs-vite/navigation.mock";
+import { ReadonlyURLSearchParams } from "next/navigation";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { DisplayProvider } from "@/shared/preferences/DisplayProvider";
 import { RpcProvider } from "@/shared/rpc/provider";
 import { useChatContainer } from "../containers/useChatContainer";
@@ -88,6 +90,26 @@ export const Stopped: Story = { args: { state: "stopped" } };
 export const Starting: Story = { args: { state: "starting" } };
 export const Restoring: Story = { args: { state: "restoring" } };
 export const Attachments: Story = { args: { attachments: true } };
+function watchStoryNavigation(listener: () => void): () => void {
+  window.addEventListener("popstate", listener);
+  return () => window.removeEventListener("popstate", listener);
+}
+
+function useStorySearchParams(): ReadonlyURLSearchParams {
+  const search = useSyncExternalStore(
+    watchStoryNavigation,
+    () => window.location.search,
+  );
+  return new ReadonlyURLSearchParams(search);
+}
+
+export const TaskReport: Story = {
+  args: { attachments: true },
+  beforeEach: () => {
+    useSearchParams.mockImplementation(useStorySearchParams);
+  },
+};
+
 export const FirstAttachments: Story = { args: { attachments: "first" } };
 export const AttachmentPresentation: Story = {
   args: { attachments: "presentation" },

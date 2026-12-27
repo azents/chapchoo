@@ -207,8 +207,12 @@ export function useChatContainer(props: ChatInput): ChatProps {
     product.access === "authorized",
     props.initialReadErrors?.messages,
   );
+  const [reportRequests, requestReportFocus] = useState(0);
   const lastFocusedReport = useRef("");
   useEffect(() => {
+    if (opened) {
+      return;
+    }
     const hash = window.location.hash;
     if (lastFocusedReport.current === hash) {
       return;
@@ -226,7 +230,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     ) {
       messageReader.older();
     }
-  }, [messageReader]);
+  }, [messageReader, opened, reportRequests]);
   const { submissions, enqueue, reject } = useChatSubmissions(
     region,
     messageReader.region,
@@ -963,6 +967,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
         }
         lastFocusedReport.current = "";
         taskSheet.navigate({ page: "preview" }, true, context?.reportId);
+        if (context?.reportId) {
+          requestReportFocus((count) => count + 1);
+        }
         setOpened(false);
       },
     },

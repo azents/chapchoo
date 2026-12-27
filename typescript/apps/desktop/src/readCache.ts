@@ -16,7 +16,6 @@ export interface RetainedChat {
   position: ChatReadingPosition | undefined;
   draft: string;
   draftFiles: File[];
-  taskReportId?: string;
   submissions: ChatSubmission[];
 }
 
