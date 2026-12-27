@@ -4,6 +4,7 @@ use chapchoo_persistence::{AgentTaskCommand, AgentTaskContent, AgentTaskMutation
 fn content(title: &str) -> AgentTaskContent {
     AgentTaskContent {
         title: title.into(),
+        summary: None,
         instruction: "Keep the remaining packing list current.".into(),
         working_document: Some("- [ ] Passport".into()),
         handover: Some("The owner has packed the charger.".into()),
@@ -74,6 +75,8 @@ async fn exercise(store: &Store, fixture: &Fixture) -> Result<(), TestError> {
         .await?;
     let page = store.agent_tasks(&owner, agent, None, 1, now).await?;
     assert_eq!(page.tasks.len(), 1);
+    assert_eq!(page.open_count, Some(2));
+    assert_eq!(page.completed_count, Some(0));
     let cursor = page.next_cursor.as_deref().ok_or("Expected another page")?;
     let next = store
         .agent_tasks(&owner, agent, Some(cursor), 1, now)
@@ -223,6 +226,7 @@ async fn exercise_occurrences(store: &Store, fixture: &Fixture) -> Result<(), Te
         )
         .await?;
     let definition = AgentTaskScheduleDefinition {
+        title: None,
         first_at_ms: now - 1_000,
         before_task_due_ms: None,
         time_zone: "Asia/Seoul".into(),
@@ -398,6 +402,7 @@ async fn exercise_occurrences(store: &Store, fixture: &Fixture) -> Result<(), Te
         )
         .await?;
     let relative = AgentTaskScheduleDefinition {
+        title: None,
         first_at_ms: now + 50_000,
         before_task_due_ms: Some(10_000),
         time_zone: "Asia/Seoul".into(),
@@ -686,6 +691,7 @@ async fn exercise_execution(
     );
 
     let definition = AgentTaskScheduleDefinition {
+        title: None,
         first_at_ms: f.now - 1_000,
         before_task_due_ms: None,
         time_zone: "UTC".into(),
@@ -733,7 +739,12 @@ async fn exercise_execution(
         outcome: TaskResultOutcome::Succeeded,
         evidence: "The tracking page shows delivery.".into(),
         checked: true,
-        edit: None,
+        edit: Some(chapchoo_persistence::TaskResultEdit {
+            expected_revision: grant.runs[0].task_revision,
+            summary: Some("Delivered to the front desk.".into()),
+            working_document: None,
+            handover: None,
+        }),
         report: TaskResultReport::Prompt {
             message: "The shipment was delivered.".into(),
         },
@@ -818,6 +829,14 @@ async fn exercise_execution(
         return Err("Expected replay".into());
     };
     assert_eq!(receipts[0].message_id.as_deref(), Some(message));
+    let saved = store
+        .agent_task(&owner, &f.agent.id, owner_scope.task_id, now()?)
+        .await?;
+    assert_eq!(
+        saved.summary.summary.as_deref(),
+        Some("Delivered to the front desk.")
+    );
+    assert_eq!(saved.summary.revision, grant.runs[0].task_revision + 1);
     let conflicting = TaskResultInput {
         evidence: "Different evidence".into(),
         ..result
@@ -839,7 +858,7 @@ async fn exercise_execution(
             &owner_scope,
             "second-shipment",
             TaskExecutionAction::RunOnce {
-                revision: task.revision,
+                revision: saved.summary.revision,
             },
             f.now,
         )
@@ -889,7 +908,7 @@ async fn exercise_execution(
             &owner_scope,
             "expired-shipment",
             TaskExecutionAction::RunOnce {
-                revision: task.revision,
+                revision: saved.summary.revision,
             },
             f.now,
         )
@@ -921,7 +940,7 @@ async fn exercise_execution(
             &owner_scope,
             "follow-up-shipment",
             TaskExecutionAction::RunOnce {
-                revision: task.revision,
+                revision: saved.summary.revision,
             },
             f.now,
         )
@@ -1018,6 +1037,7 @@ async fn exercise_execution(
     )));
     let scheduled = f.now - 60_000;
     let recurring = AgentTaskScheduleDefinition {
+        title: Some("Verify the delivery address".into()),
         first_at_ms: scheduled,
         before_task_due_ms: None,
         time_zone: "UTC".into(),
@@ -1042,7 +1062,7 @@ async fn exercise_execution(
         task_id: &task.task_id,
         schedule_id: &series,
         request_id: "move-delivery",
-        task_revision: task.revision,
+        task_revision: saved.summary.revision,
         original_at_ms: scheduled,
         moved_at_ms: f.now + 30_000,
     };
@@ -1059,11 +1079,24 @@ async fn exercise_execution(
     let upcoming = store
         .agent_task_activity(&owner, &owner_scope, None, 10, f.now)
         .await?;
-    assert!(
+    assert!(upcoming.schedules.iter().any(|tracked| tracked.id == series
+        && tracked.next_at == Some(moved.moved_at_ms)
+        && tracked.definition.title.as_deref() == Some("Verify the delivery address")));
+    let owned_tasks = store
+        .agent_tasks(&owner, &f.agent.id, None, 100, f.now)
+        .await?;
+    let owner_row = owned_tasks
+        .tasks
+        .iter()
+        .find(|row| row.id == task.task_id)
+        .ok_or("Expected the task in the owner list")?;
+    assert_eq!(
+        owner_row.next_at_ms,
         upcoming
             .schedules
             .iter()
-            .any(|tracked| tracked.id == series && tracked.next_at == Some(moved.moved_at_ms))
+            .filter_map(|schedule| schedule.next_at)
+            .min()
     );
     assert!(
         store
@@ -1186,6 +1219,12 @@ fn sqlite_agent_task_storage() -> Result<(), TestError> {
         connection
             .revert_last_migration(SQLITE_MIGRATIONS)?
             .to_string(),
+        "00000000000062"
+    );
+    assert_eq!(
+        connection
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
         "00000000000061"
     );
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
@@ -1193,6 +1232,12 @@ fn sqlite_agent_task_storage() -> Result<(), TestError> {
     runtime.block_on(exercise_execution(&store, &fixture, |sql| {
         connection.batch_execute(sql).map_err(Into::into)
     }))?;
+    assert_eq!(
+        connection
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
+        "00000000000062"
+    );
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
     Ok(())
 }
@@ -1230,6 +1275,12 @@ fn postgres_agent_task_storage() -> Result<(), TestError> {
             connection
                 .revert_last_migration(POSTGRES_MIGRATIONS)?
                 .to_string(),
+            "00000000000062"
+        );
+        assert_eq!(
+            connection
+                .revert_last_migration(POSTGRES_MIGRATIONS)?
+                .to_string(),
             "00000000000061"
         );
         assert!(
@@ -1241,6 +1292,12 @@ fn postgres_agent_task_storage() -> Result<(), TestError> {
         runtime.block_on(exercise_execution(&store, &fixture, |sql| {
             tokio::task::block_in_place(|| connection.batch_execute(sql).map_err(Into::into))
         }))?;
+        assert_eq!(
+            connection
+                .revert_last_migration(POSTGRES_MIGRATIONS)?
+                .to_string(),
+            "00000000000062"
+        );
         assert!(
             connection
                 .revert_last_migration(POSTGRES_MIGRATIONS)

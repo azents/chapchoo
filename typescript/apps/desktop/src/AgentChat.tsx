@@ -34,7 +34,12 @@ import {
 import { Alert, Button } from "@mantine/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { desktopError } from "./desktop";
-import { connectionErrorKind } from "./clientConnections";
+import { agentTaskClient } from "@chapchoo/chat/agentTaskClient";
+import { type TaskRoute } from "@chapchoo/chat/AgentTasks";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { invokeClient } from "./clientProtocol";
+import { connectionError, connectionErrorKind } from "./clientConnections";
 import type { RetainedChat } from "./readCache";
 import { remoteChat } from "./clientChat";
 import { remoteFiles } from "./clientFiles";
@@ -226,6 +231,30 @@ export function DesktopChat({
     renderedAt: Date.now(),
   }));
   const [opened, setOpened] = useState(false);
+  const tasks = useMemo(
+    () =>
+      agentTaskClient(async (operation, payload) => {
+        const args = { operation, payload: Array.from(payload) };
+        const data = scope
+          ? await invokeClient<number[]>(scope, "desktop_task_call", args)
+          : await invoke<number[]>("desktop_local_task_call", args);
+        return Uint8Array.from(data);
+      }),
+    [scope],
+  );
+  const [taskRoute, navigateTask] = useState<TaskRoute>({ page: "preview" });
+  const [taskUpdates, setTaskUpdates] = useState(0);
+  useEffect(() => {
+    if (!opened || scope) return;
+    let current = true;
+    const listener = listen("local-agent-change", () => {
+      if (current) setTaskUpdates((value) => value + 1);
+    });
+    return (): void => {
+      current = false;
+      void listener.then((stop) => stop()).catch(() => undefined);
+    };
+  }, [scope, opened]);
   const [computerDetails, setComputerDetails] = useState(false);
   const remote = useRemoteComputer(scope);
   const computer = remote.computer;
@@ -315,14 +344,14 @@ export function DesktopChat({
     retained.messages,
     scope ? deny : undefined,
   );
+  const [taskReport, setTaskReport] = useState<string>();
   useEffect(() => {
-    const report = retained.taskReportId;
-    if (!report || messages.read !== "ready") return;
+    if (opened || !taskReport || messages.read !== "ready") return;
     const target = document.getElementById(
-      `message-${encodeURIComponent(report)}`,
+      `message-${encodeURIComponent(taskReport)}`,
     );
     if (target) {
-      delete retained.taskReportId;
+      setTaskReport(undefined);
       target.scrollIntoView({ block: "center" });
     } else if (
       messages.region.older !== undefined &&
@@ -330,7 +359,7 @@ export function DesktopChat({
     ) {
       messages.older();
     }
-  }, [messages, retained]);
+  }, [messages, opened, taskReport]);
   const recent = useConversationReader(
     readRegion,
     initial,
@@ -342,11 +371,6 @@ export function DesktopChat({
     false,
     false,
   );
-  useEffect(() => {
-    if (!retained.taskHistory) return;
-    delete retained.taskHistory;
-    setHistory({ initial: recent.region, key: null });
-  }, [recent.region, retained]);
   const region = reader.region;
   const { submissions, enqueue, reject } = useChatSubmissions(
     region,
@@ -1041,6 +1065,31 @@ export function DesktopChat({
               }
             : undefined
         }
+        taskSheet={{
+          client: tasks,
+          route: taskRoute,
+          navigate: navigateTask,
+          update: taskUpdates,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          formatError: scope ? connectionError : desktopError,
+          rejected: (error) =>
+            [
+              "conflict",
+              "invalid_input",
+              "not_found",
+              "access_denied",
+            ].includes(connectionErrorKind(error)),
+          openChat: (context) => {
+            if (context?.history) {
+              navigateTask({ page: "preview" });
+              controls.onHistory();
+              return;
+            }
+            setTaskReport(context?.reportId);
+            navigateTask({ page: "preview" });
+            setOpened(false);
+          },
+        }}
         settingsPages={settingsPages}
         activityControls={
           computer ? (
@@ -1260,6 +1309,7 @@ export function DesktopChat({
         onClose={() => {
           if (!modelSelection.busy) {
             modelSelection.leave();
+            navigateTask({ page: "preview" });
             settingsPages.onPageChange(null);
             setOpened(false);
           }

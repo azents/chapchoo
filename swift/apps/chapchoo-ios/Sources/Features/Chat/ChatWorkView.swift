@@ -157,7 +157,6 @@ struct ChatWorkView: View {
   let openTaskChat: (AgentTaskChatReference) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var editor: Editor?
-  @State private var returningToChat = false
   @State private var preview: WorkHistoryModel
   @State private var computerAction: Chapchoo_Computers_Action?
   @State private var changingComputer = false
@@ -196,6 +195,10 @@ struct ChatWorkView: View {
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("work-agent-details")
+          AgentTasksView(active: active, agent: snapshot.record.agent, preview: true) { reference in
+            openTaskChat(reference)
+            dismiss()
+          }
           if !active.isMac {
             ComputerOverview(computer: snapshot.record.computer, busy: changingComputer) {
               computerAction = $0
@@ -281,22 +284,12 @@ struct ChatWorkView: View {
           }
         }
       }
-      .sheet(
-        item: $editor,
-        onDismiss: {
-          if returningToChat { dismiss() }
-        }
-      ) { selection in
+      .sheet(item: $editor) { selection in
         Group {
           switch selection {
           case .details:
             AgentDetailsView(
-              active: active, initial: snapshot,
-              openTaskChat: { reference in
-                returningToChat = true
-                openTaskChat(reference)
-              }, didEdit: didEdit
-            )
+              active: active, initial: snapshot, didEdit: didEdit)
           case .settings(let page):
             ChatSettingsView(active: active, snapshot: snapshot, page: page)
           }

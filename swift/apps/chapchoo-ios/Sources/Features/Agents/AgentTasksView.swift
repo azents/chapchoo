@@ -5,7 +5,6 @@ import SwiftUI
 
 enum AgentTaskChatReference {
   case conversation
-  case discuss(id: String, title: String)
   case report(id: String)
   case history
 }
@@ -47,20 +46,33 @@ private final class AgentTasksModel {
 
   private func readPage(append: Bool) async {
     var existing: Chapchoo_Computers_AgentTaskPage?
-    if append, case .ready(let current) = state, current.hasNextCursor {
-      existing = current
-    }
+    if case .ready(let current) = state { existing = current }
     appendError = nil
     do {
       var request = Chapchoo_Computers_AgentTaskPageRequest()
       request.agentID = agent.id
       request.limit = 30
-      if let existing { request.before = existing.nextCursor }
+      if append, let existing, existing.hasNextCursor { request.before = existing.nextCursor }
       var next = try await active.listTasks(request)
       try Task.checkCancellation()
-      if let existing {
-        next.tasks = existing.tasks + next.tasks
+      if append, let existing {
         next.attention = existing.attention
+        let updated = Set(next.tasks.map(\.taskID))
+        next.tasks = existing.tasks.filter { !updated.contains($0.taskID) } + next.tasks
+      }
+      if !append, let existing {
+        while next.tasks.count < existing.tasks.count, next.hasNextCursor {
+          request.before = next.nextCursor
+          let more = try await active.listTasks(request)
+          try Task.checkCancellation()
+          let known = Set(next.tasks.map(\.taskID))
+          next.tasks += more.tasks.filter { !known.contains($0.taskID) }
+          if more.hasNextCursor, more.nextCursor != next.nextCursor {
+            next.nextCursor = more.nextCursor
+          } else {
+            next.clearNextCursor()
+          }
+        }
       }
       state = .ready(next)
     } catch is CancellationError {
@@ -75,7 +87,8 @@ private final class AgentTasksModel {
   }
 
   func observe() async {
-    for await _ in active.changes.updates(.agent(agent.id)) {
+    if case .loading = state { await load() }
+    for await _ in active.changes.updates(.agent(agent.id), initial: false) {
       await load()
     }
   }
@@ -83,63 +96,157 @@ private final class AgentTasksModel {
 
 struct AgentTasksView: View {
   let openChat: (AgentTaskChatReference) -> Void
+  let preview: Bool
   @State private var model: AgentTasksModel
+  @State private var completed = false
   @Environment(\.scenePhase) private var scene
 
   init(
-    active: ActiveClient, agent: ClientAgent, openChat: @escaping (AgentTaskChatReference) -> Void
+    active: ActiveClient, agent: ClientAgent, preview: Bool = false,
+    openChat: @escaping (AgentTaskChatReference) -> Void
   ) {
     self.openChat = openChat
+    self.preview = preview
     _model = State(initialValue: AgentTasksModel(active: active, agent: agent))
   }
 
   var body: some View {
-    ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
-      VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
-        switch model.state {
-        case .loading:
-          ProgressView().frame(maxWidth: .infinity)
-        case .failed(let message):
-          ChapchooNotice(message: message)
-          Button("Try Again") { Task { await model.load() } }
-        case .ready(let page):
-          if page.attention == .approval {
-            Button("Review approval in chat") { openChat(.conversation) }
-          } else if page.attention == .connection {
-            Button("Open chat to reconnect") { openChat(.conversation) }
-          }
-          if page.tasks.isEmpty { Text("No tasks yet").foregroundStyle(.secondary) }
-          ForEach(page.tasks, id: \.taskID) { task in
-            NavigationLink {
-              AgentTaskDetailView(
-                active: model.active, agent: model.agent, taskID: task.taskID, openChat: openChat)
-            } label: {
-              LabeledContent {
-                VStack(alignment: .trailing) {
-                  Text(taskState(task.state))
-                  if task.hasDueAtMs { Text(taskDate(task.dueAtMs)).font(.caption) }
-                  if task.hasResumeAtMs { Text(taskDate(task.resumeAtMs)).font(.caption) }
-                }
-              } label: {
-                Text(task.title)
-              }
-              .frame(minHeight: ChapchooMetrics.touchTarget)
-              .padding(.horizontal, ChapchooTheme.contentPadding)
-              .chapchooCard()
-            }
-            .buttonStyle(.plain)
-          }
-          if let error = model.appendError { ChapchooNotice(message: error) }
-          if page.hasNextCursor {
-            Button("Show More") { Task { await model.load(append: true) } }
-              .disabled(model.appending)
-          }
-        }
+    Group {
+      if preview {
+        content
+      } else {
+        ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) { content }
+          .navigationTitle("Task List")
+          .navigationBarTitleDisplayMode(.inline)
       }
     }
-    .navigationTitle("Tasks")
-    .task(id: scene) { if scene == .active { await model.load() } }
+    .onChange(of: scene) { _, phase in
+      if phase == .active { Task { await model.load() } }
+    }
     .task { await model.observe() }
+  }
+
+  private var content: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      switch model.state {
+      case .loading: ProgressView().frame(maxWidth: .infinity)
+      case .failed(let message):
+        ChapchooNotice(message: message)
+        Button("Try Again") { Task { await model.load() } }
+      case .ready(let page):
+        rows(page)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func rows(_ page: Chapchoo_Computers_AgentTaskPage) -> some View {
+    let current = page.tasks.filter { $0.state != .completed }
+    let past = page.tasks.filter { $0.state == .completed }
+    let count = page.hasOpenCount ? Int(page.openCount) : current.count
+    let pastCount = page.hasCompletedCount ? Int(page.completedCount) : past.count
+    let palette = AgentColors(model.agent.palette)
+    if preview {
+      if page.tasks.isEmpty {
+        Button {
+          openChat(.conversation)
+        } label: {
+          heading(0, action: "Go to Chat")
+        }.buttonStyle(.plain)
+      } else {
+        NavigationLink {
+          AgentTasksView(active: model.active, agent: model.agent, openChat: openChat)
+        } label: {
+          heading(count, action: "View All")
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("agent-tasks")
+      }
+      Divider()
+    }
+    if page.tasks.isEmpty {
+      Text("No tasks yet").font(.subheadline).foregroundStyle(ChapchooTheme.quiet).padding(.top, 12)
+    }
+    if !preview {
+      if page.attention == .approval {
+        Button("Review approval in chat") { openChat(.conversation) }
+      } else if page.attention == .connection {
+        Button("Open chat to reconnect") { openChat(.conversation) }
+      }
+    }
+    ForEach(current.prefix(preview ? 2 : current.count), id: \.taskID) { task in row(task) }
+    if !preview {
+      if pastCount > 0 {
+        Button {
+          completed.toggle()
+        } label: {
+          Label(
+            LocalizedStringKey("Completed tasks (\(pastCount))"),
+            systemImage: completed ? "chevron.down" : "chevron.forward"
+          )
+          .font(.subheadline).foregroundStyle(ChapchooTheme.quiet)
+          .frame(minHeight: ChapchooMetrics.touchTarget)
+        }.buttonStyle(.plain)
+        if completed {
+          ForEach(past, id: \.taskID) { task in row(task) }
+        }
+      }
+      if let error = model.appendError { ChapchooNotice(message: error) }
+      if page.hasNextCursor {
+        Button("Show More") { Task { await model.load(append: true) } }
+          .foregroundStyle(palette.ink).disabled(model.appending)
+      }
+    }
+  }
+
+  private func heading(_ count: Int, action: LocalizedStringKey) -> some View {
+    HStack(spacing: 6) {
+      Text("Task List").font(.subheadline.weight(.semibold)).foregroundStyle(ChapchooTheme.ink)
+      if count > 0 { Text("\(count) tasks").font(.subheadline) }
+      Spacer()
+      Text(action).font(.footnote)
+      Image(systemName: "chevron.forward").font(.caption)
+    }.foregroundStyle(AgentColors(model.agent.palette).ink)
+      .frame(minHeight: ChapchooMetrics.touchTarget).contentShape(.rect)
+  }
+
+  @ViewBuilder
+  private func row(_ task: Chapchoo_Computers_AgentTaskSummary) -> some View {
+    NavigationLink {
+      AgentTaskDetailView(
+        active: model.active, agent: model.agent, taskID: task.taskID, openChat: openChat)
+    } label: {
+      HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(task.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+          if task.hasSummary {
+            Text(task.summary).font(.footnote).foregroundStyle(ChapchooTheme.quiet).lineLimit(1)
+          }
+        }
+        Spacer(minLength: 0)
+        Group {
+          if task.running {
+            Text("Running")
+          } else if task.state == .paused {
+            Label("Paused", systemImage: "pause.fill")
+          } else if task.state == .completed {
+            if task.hasCompletedAtMs {
+              Text(taskDate(task.completedAtMs))
+            } else {
+              Text("Completed")
+            }
+          } else if task.hasNextAtMs {
+            Text(taskDate(task.nextAtMs))
+          } else if task.hasDueAtMs {
+            Text(taskDate(task.dueAtMs))
+          } else if task.hasLastCheckedAtMs {
+            Text("Last checked · \(taskDate(task.lastCheckedAtMs))")
+          }
+        }.font(.caption).multilineTextAlignment(.trailing).foregroundStyle(ChapchooTheme.quiet)
+        Image(systemName: "chevron.forward").font(.caption).foregroundStyle(ChapchooTheme.quiet)
+      }.frame(minHeight: preview ? 46 : 52).padding(.vertical, 9).contentShape(.rect)
+    }.buttonStyle(.plain)
+    Divider()
   }
 }
 
@@ -167,7 +274,8 @@ private final class AgentTaskDetailModel {
   private(set) var state = State.loading
   private(set) var busy = false
   private(set) var error: String?
-  var document: TaskDocument?
+  private(set) var document: TaskDocument?
+  private(set) var handover: TaskDocument?
   private var loading = false
   private var refreshPending = false
   private var executionRequests: [String: String] = [:]
@@ -221,12 +329,18 @@ private final class AgentTaskDetailModel {
       let snapshot = try await Snapshot(detail: detail, activity: activity)
       try Task.checkCancellation()
       guard snapshot.detail.hasSummary else { throw ClientFailure.invalidResponse }
-      if document?.revision != snapshot.detail.summary.revision { document = nil }
+      let revision = snapshot.detail.summary.revision
+      if handover?.revision != revision { handover = nil }
+      if document?.revision != revision { document = nil }
+      if snapshot.detail.hasWorkingDocument_p && document == nil {
+        document = try await read(.workingDocument, revision: revision)
+      }
       state = .ready(snapshot)
     } catch is CancellationError {
       return
     } catch {
       document = nil
+      handover = nil
       state = .failed(ClientModel.message(error))
     }
   }
@@ -294,30 +408,36 @@ private final class AgentTaskDetailModel {
     }
   }
 
-  func read(_ field: Chapchoo_Computers_AgentTaskDocumentField, revision: Int64) async {
+  func loadHandover(revision: Int64) async {
     _ = await perform {
-      var bytes = Data()
-      var total: Int?
-      repeat {
-        var request = Chapchoo_Computers_AgentTaskDocumentRequest()
-        request.task = task
-        request.field = field
-        request.expectedRevision = revision
-        request.offset = UInt32(bytes.count)
-        let chunk = try await active.readTaskDocument(request)
-        let length = Int(chunk.totalBytes)
-        guard length <= 65_536, total == nil || total == length,
-          bytes.count + chunk.bytes.count <= length, !chunk.bytes.isEmpty || bytes.count == length
-        else { throw ClientFailure.invalidResponse }
-        total = length
-        bytes.append(chunk.bytes)
-      } while bytes.count != total
-      try Task.checkCancellation()
-      guard let text = String(data: bytes, encoding: .utf8) else {
-        throw ClientFailure.invalidResponse
-      }
-      document = TaskDocument(field: field, text: text, revision: revision)
+      handover = try await read(.handover, revision: revision)
     }
+  }
+
+  private func read(_ field: Chapchoo_Computers_AgentTaskDocumentField, revision: Int64)
+    async throws -> TaskDocument
+  {
+    var bytes = Data()
+    var total: Int?
+    repeat {
+      var request = Chapchoo_Computers_AgentTaskDocumentRequest()
+      request.task = task
+      request.field = field
+      request.expectedRevision = revision
+      request.offset = UInt32(bytes.count)
+      let chunk = try await active.readTaskDocument(request)
+      let length = Int(chunk.totalBytes)
+      guard length <= 65_536, total == nil || total == length,
+        bytes.count + chunk.bytes.count <= length, !chunk.bytes.isEmpty || bytes.count == length
+      else { throw ClientFailure.invalidResponse }
+      total = length
+      bytes.append(chunk.bytes)
+    } while bytes.count != total
+    try Task.checkCancellation()
+    guard let text = String(data: bytes, encoding: .utf8) else {
+      throw ClientFailure.invalidResponse
+    }
+    return TaskDocument(field: field, text: text, revision: revision)
   }
 
   private func perform(_ effect: () async throws -> Void) async -> Bool {
@@ -361,7 +481,7 @@ private struct AgentTaskDetailView: View {
   }
 
   var body: some View {
-    @Bindable var model = model
+
     ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
       VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
         switch model.state {
@@ -376,36 +496,89 @@ private struct AgentTaskDetailView: View {
         if let error = model.error { ChapchooNotice(message: error) }
       }
     }
-    .navigationTitle("Task")
+    .navigationTitle("Task Details")
     .navigationBarTitleDisplayMode(.inline)
     .task(id: scene) { if scene == .active { await model.load() } }
     .task { await model.observe() }
-    .sheet(item: $model.document) { document in
-      NavigationStack {
-        ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
-          Text(taskMarkdown(document.text))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .navigationTitle(document.field == .handover ? "Handover" : "Working Document")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("Done") { model.document = nil } }
-      }
-      .chapchooSheet()
-    }
   }
+
+  @State private var expanded = false
 
   private func details(_ snapshot: AgentTaskDetailModel.Snapshot) -> some View {
     let task = snapshot.detail.summary
     let activity = snapshot.activity
     return VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
-      summary(snapshot.detail, activity: activity)
-      controls(task, activity: activity)
-      documents(snapshot.detail)
+      HStack(spacing: 12) {
+        Text(task.title).font(.title3.weight(.semibold))
+        Spacer()
+        Menu {
+          controls(task, activity: activity)
+          Button("Delete Task", systemImage: "trash", role: .destructive) {
+            confirmation = Confirmation(edit: .delete, revision: task.revision)
+          }
+        } label: {
+          Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(.rect)
+        }.accessibilityLabel("More Actions")
+      }
+      if task.hasSummary { Text(task.summary).font(.subheadline).textSelection(.enabled) }
+      if task.state == .paused || task.state == .completed {
+        HStack {
+          Text(taskState(task.state)).font(.subheadline)
+          Spacer()
+          if task.state == .paused {
+            Button("Resume") { Task { _ = await model.change(.resume, revision: task.revision) } }
+          } else {
+            Button("Reopen") { Task { _ = await model.change(.reopen, revision: task.revision) } }
+          }
+        }.padding(12).chapchooCard()
+      }
+      if task.hasDueAtMs { labeledTime("Due", task.dueAtMs) }
+      if task.hasResumeAtMs { labeledTime("Resumes", task.resumeAtMs) }
+      if activity.hasLastCheckedAtMs { labeledTime("Last checked", activity.lastCheckedAtMs) }
+      if activity.hasReview, activity.review.outcome == .failed {
+        Text("The latest review couldn’t run.").font(.footnote).foregroundStyle(.secondary)
+      }
+      ForEach(
+        activity.executions.filter { $0.state == .queued || $0.state == .running }, id: \.runID
+      ) { run in
+        HStack {
+          ProgressView()
+          Text(runState(run.state))
+          Spacer()
+          Button("Stop Run") {
+            Task { await model.execute(revision: task.revision, stop: run.runID) }
+          }
+        }.font(.subheadline).padding(12).chapchooCard()
+      }
+      if let document = model.document {
+        TaskMarkdownView(source: document.text)
+      }
       schedules(activity.schedules)
       runs(task, activity: activity)
-      Button("Delete Task", role: .destructive) {
-        confirmation = Confirmation(edit: .delete, revision: task.revision)
+      if snapshot.detail.hasHandover_p {
+        Button {
+          expanded.toggle()
+        } label: {
+          Label(
+            expanded ? String(localized: "Hide handover") : String(localized: "View handover"),
+            systemImage: expanded ? "chevron.down" : "chevron.forward"
+          )
+          .font(.subheadline).foregroundStyle(ChapchooTheme.quiet)
+          .frame(minHeight: ChapchooMetrics.touchTarget)
+        }.buttonStyle(.plain)
+        if expanded {
+          Group {
+            if let handover = model.handover {
+              TaskMarkdownView(source: handover.text)
+            } else if model.error != nil {
+              Button("Try Again") { Task { await model.loadHandover(revision: task.revision) } }
+            } else {
+              ProgressView()
+            }
+          }.task(id: task.revision) {
+            if model.handover == nil { await model.loadHandover(revision: task.revision) }
+          }
+        }
       }
     }
     .confirmationDialog(
@@ -420,27 +593,9 @@ private struct AgentTaskDetailView: View {
   }
 
   @ViewBuilder
-  private func summary(
-    _ detail: Chapchoo_Computers_AgentTaskDetail, activity: Chapchoo_Computers_AgentTaskActivity
-  ) -> some View {
-    let task = detail.summary
-    Text(task.title).font(.title2.weight(.semibold))
-    Text(taskState(task.state)).font(.caption).foregroundStyle(.secondary)
-    Text(detail.instruction).textSelection(.enabled)
-    if task.hasDueAtMs { labeledTime("Due", task.dueAtMs) }
-    if task.hasResumeAtMs { labeledTime("Resumes", task.resumeAtMs) }
-    if activity.hasLastCheckedAtMs { labeledTime("Last checked", activity.lastCheckedAtMs) }
-    if activity.hasReview, activity.review.outcome == .failed {
-      Text("The latest review couldn’t run.").font(.footnote).foregroundStyle(.secondary)
-    }
-  }
-
-  @ViewBuilder
   private func controls(
     _ task: Chapchoo_Computers_AgentTaskSummary, activity: Chapchoo_Computers_AgentTaskActivity
   ) -> some View {
-    Button("Discuss in Chat") { openChat(.discuss(id: task.taskID, title: task.title)) }
-      .buttonStyle(ChapchooActionStyle(palette: AgentColors(model.agent.palette)))
     if activity.canRunOnce {
       Button("Run Once") { Task { await model.execute(revision: task.revision) } }
     }
@@ -458,30 +613,45 @@ private struct AgentTaskDetailView: View {
   }
 
   @ViewBuilder
-  private func documents(_ detail: Chapchoo_Computers_AgentTaskDetail) -> some View {
-    if detail.hasWorkingDocument_p {
-      Button("Working Document") {
-        Task { await model.read(.workingDocument, revision: detail.summary.revision) }
-      }
-    }
-    if detail.hasHandover_p {
-      Button("Handover") { Task { await model.read(.handover, revision: detail.summary.revision) } }
-    }
-  }
-
-  @ViewBuilder
   private func schedules(_ schedules: [Chapchoo_Computers_AgentTaskSchedule]) -> some View {
     if !schedules.isEmpty {
       Text("Schedule").font(.headline)
       ForEach(schedules, id: \.scheduleID) { schedule in
-        if schedule.hasNextAtMs {
-          labeledTime("Next", schedule.nextAtMs, zone: schedule.timeZone)
-        }
-        if schedule.hasPendingAtMs {
-          labeledTime("Pending", schedule.pendingAtMs, zone: schedule.timeZone)
+        HStack(alignment: .top, spacing: 10) {
+          Image(systemName: "calendar").foregroundStyle(ChapchooTheme.quiet)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(
+              schedule.hasTitle
+                ? schedule.title
+                : (schedule.fixedReminder
+                  ? String(localized: "Reminder") : String(localized: "Scheduled run"))
+            ).font(.subheadline.weight(.medium))
+            Text(recurrence(schedule)).font(.footnote).foregroundStyle(ChapchooTheme.quiet)
+          }
+          Spacer()
+          VStack(alignment: .trailing, spacing: 3) {
+            if schedule.hasPendingAtMs {
+              Text("Pending · \(taskDate(schedule.pendingAtMs,zone:schedule.timeZone))")
+            }
+            if schedule.hasNextAtMs { Text(taskDate(schedule.nextAtMs, zone: schedule.timeZone)) }
+            Text(schedule.timeZone).font(.caption).foregroundStyle(ChapchooTheme.quiet)
+          }.font(.footnote)
         }
         if schedule.calendarNeedsResolution { Text("Choose a valid schedule time in chat.") }
       }
+    }
+  }
+
+  private func recurrence(_ schedule: Chapchoo_Computers_AgentTaskSchedule) -> LocalizedStringKey {
+    switch schedule.recurrence {
+    case .once: "Once"
+    case .daily: "Daily"
+    case .weekly: "Weekly"
+    case .weekdays: "Weekdays"
+    case .monthly: "Monthly"
+    case .lastDayOfMonth: "Last day of the month"
+    case .elapsedSeconds: "Every \(Int(schedule.elapsedSeconds)) seconds"
+    default: "Schedule"
     }
   }
 
@@ -490,7 +660,7 @@ private struct AgentTaskDetailView: View {
     _ task: Chapchoo_Computers_AgentTaskSummary, activity: Chapchoo_Computers_AgentTaskActivity
   ) -> some View {
     HStack {
-      Text("Recent Activity").font(.headline)
+      Text("Activity").font(.headline)
       Spacer()
       if activity.hasConversationID {
         Button("Full History") {
@@ -510,18 +680,21 @@ private struct AgentTaskDetailView: View {
     hasConversation: Bool
   ) -> some View {
     VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
-      labeledTime(runState(run.state), run.dueAtMs)
-      if run.hasEvidence { Text(run.evidence).font(.footnote) }
-      if run.state == .queued || run.state == .running {
-        Button("Stop Run") {
-          Task { await model.execute(revision: task.revision, stop: run.runID) }
-        }
-      }
+      labeledTime(runState(run.state), run.hasFinishedAtMs ? run.finishedAtMs : run.admittedAtMs)
       if run.hasReportMessageID, hasConversation {
-        Button("Open Report") {
+        Button {
           openChat(.report(id: run.reportMessageID))
+        } label: {
+          HStack {
+            Text(run.hasEvidence ? run.evidence : String(localized: "Open Report"))
+            Spacer()
+            Image(systemName: "chevron.forward")
+          }.font(.subheadline).frame(minHeight: ChapchooMetrics.touchTarget)
         }
+      } else if run.hasEvidence {
+        Text(run.evidence).font(.subheadline)
       }
+      Divider()
     }
   }
 
@@ -593,14 +766,5 @@ private func runState(_ state: Chapchoo_Computers_AgentTaskExecutionState) -> Lo
   case .cancelled: "Stopped"
   case .skipped: "Skipped"
   default: "Run"
-  }
-}
-
-private func taskMarkdown(_ text: String) -> AttributedString {
-  do {
-    return try AttributedString(
-      markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-  } catch {
-    return AttributedString(text)
   }
 }

@@ -968,6 +968,7 @@ test("inspects one Agent’s work and returns to its existing draft", async ({
   const summary: Tasks.AgentTaskSummary = {
     taskId: "passport-task",
     title: "Passport check",
+    summary: "Check the passport before leaving.",
     revision: 2n,
     state: Tasks.AgentTaskState.AGENT_TASK_STATE_ACTIVE,
     changedAtMs: 1n,
@@ -1054,32 +1055,31 @@ test("inspects one Agent’s work and returns to its existing draft", async ({
     .click();
   await page.getByRole("textbox", { name: "Message" }).fill("Keep my draft.");
   await page.getByRole("button", { name: "Activity: Atlas" }).click();
-  await page.getByRole("link", { name: "Atlas Agent details" }).click();
-  await page.getByRole("button", { name: "Tasks", exact: true }).click();
+  await expect(page.getByText("Passport check")).toBeVisible();
+  await page.getByRole("button", { name: /View all/ }).click();
   await expect(
     page.getByRole("button", { name: "Review approval in chat", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: /Passport check/ }).click();
   await expect(
-    page.getByText("Check the passport before leaving."),
+    page
+      .getByText("Check the passport before leaving.")
+      .filter({ visible: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Working document" }).click();
-  const document = page.getByRole("dialog", { name: "Working document" });
-  await expect(document.getByText("Passport", { exact: true })).toBeVisible();
-  await document.getByRole("button", { name: "Close" }).click();
-  const runOnce = page.getByRole("button", { name: "Run once" });
+  await expect(page.getByText("Passport", { exact: true })).toBeVisible();
+  const actions = page.getByRole("button", { name: "More actions" });
+  const runOnce = page.getByRole("menuitem", { name: "Run once" });
+  await actions.click();
   await runOnce.click();
   await expect(page.getByRole("alert")).toContainText(
     "temporarily unavailable",
   );
+  await actions.click();
   await runOnce.click();
-  await expect(page.getByText(/Queued/)).toBeVisible();
-  await page.getByRole("button", { name: "Discuss in chat" }).click();
-  await expect(page.getByRole("textbox", { name: "Message" })).toContainText(
+  await expect(page.getByText(/Queued/).first()).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveText(
     "Keep my draft.",
-  );
-  await expect(page.getByRole("textbox", { name: "Message" })).toContainText(
-    "Passport check",
   );
   expect(attempts).toHaveLength(2);
   expect(executions.size).toBe(1);

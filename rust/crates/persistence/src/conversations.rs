@@ -27,6 +27,7 @@ mod supply;
 mod system_prompts;
 mod task_activity;
 mod task_dispatch;
+mod task_presentation;
 mod task_recovery;
 mod task_results;
 mod task_reviews;

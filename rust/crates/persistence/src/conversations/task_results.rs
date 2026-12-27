@@ -72,6 +72,8 @@ impl TaskDocumentWrite {
 #[serde(deny_unknown_fields)]
 pub struct TaskResultEdit {
     pub expected_revision: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     pub working_document: Option<TaskDocumentWrite>,
     pub handover: Option<TaskDocumentWrite>,
 }
@@ -142,7 +144,13 @@ impl TaskResultInput {
         };
         let edit_valid = self.edit.as_ref().is_none_or(|edit| {
             edit.expected_revision > 0
-                && (edit.working_document.is_some() || edit.handover.is_some())
+                && (edit.working_document.is_some()
+                    || edit.handover.is_some()
+                    || edit.summary.is_some())
+                && edit
+                    .summary
+                    .as_deref()
+                    .is_none_or(super::tasks::valid_display_line)
                 && edit
                     .working_document
                     .as_ref()
@@ -295,14 +303,15 @@ impl Store {
                         if report.is_none() && required {
                             receipt.disposition = TaskResultDisposition::ReportRequired;
                         } else {
-                            let preserved = result.edit.as_ref().is_some_and(|edit| {
+                            let mut preserved = result.edit.as_ref().is_some_and(|edit| {
                                 edit.expected_revision != assignment.revision || edit.expected_revision < assignment.assigned_revision
                             });
                             if let Some(edit) = result.edit.as_ref().filter(|_| !preserved) {
-                                diesel::sql_query(dialect.query(
+                                let changed = diesel::sql_query(dialect.query(
                                     "UPDATE agent_tasks SET
                                         working_document=CASE WHEN ? THEN ? ELSE working_document END,
                                         handover=CASE WHEN ? THEN ? ELSE handover END,
+                                        summary=COALESCE(?,summary),
                                         revision=revision+1,changed_at=CASE WHEN changed_at>? THEN changed_at ELSE ? END
                                      WHERE id=? AND revision=?"
                                 ))
@@ -310,9 +319,11 @@ impl Store {
                                 .bind::<Nullable<Text>,_>(edit.working_document.as_ref().and_then(TaskDocumentWrite::replacement))
                                 .bind::<Bool,_>(edit.handover.is_some())
                                 .bind::<Nullable<Text>,_>(edit.handover.as_ref().and_then(TaskDocumentWrite::replacement))
+                                .bind::<Nullable<Text>,_>(edit.summary.as_deref())
                                 .bind::<BigInt,_>(now).bind::<BigInt,_>(now)
                                 .bind::<IdentitySql,_>(assignment.task_id).bind::<BigInt,_>(edit.expected_revision)
                                 .execute(connection).await?;
+                                preserved = changed == 0;
                             }
                             if result.checked && matches!(result.outcome, TaskResultOutcome::Succeeded) {
                                 diesel::sql_query(dialect.query(

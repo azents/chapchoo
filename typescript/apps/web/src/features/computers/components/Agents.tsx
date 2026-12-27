@@ -14,7 +14,6 @@ import { pressSurfaceClassName } from "@chapchoo/ui/PressFeedback";
 import { computerOperation } from "@chapchoo/web-core/computer-messages";
 import {
   agentChatPath,
-  agentPath,
   agentsPath,
   newAgentPath,
 } from "@chapchoo/web-core/workspace";
@@ -28,8 +27,6 @@ import {
   Text,
   Title,
 } from "@mantine/core";
-import { useLocale } from "next-intl";
-import Link from "next/link";
 import { AgentProfile } from "./AgentProfile";
 import { ComputerControls } from "./ComputerControls";
 import type { AgentsProps } from "../types";
@@ -37,7 +34,6 @@ import type { ReactElement } from "react";
 
 export function Agents(props: AgentsProps): ReactElement {
   const { copy: c, data } = props;
-  const locale = useLocale();
   const listHref = agentsPath(props.basePath, data.teamHandle);
   if (props.access !== "authorized") {
     return (
@@ -244,14 +240,6 @@ export function Agents(props: AgentsProps): ReactElement {
         ) : (
           <>
             <AgentProfile {...props} agent={data.agent} />
-            <Button
-              variant="default"
-              component={Link}
-              href={`${agentPath(props.basePath, data.teamHandle, data.agent.handle)}/tasks`}
-              style={{ alignSelf: "start" }}
-            >
-              {locale.startsWith("ko") ? "작업" : "Tasks"}
-            </Button>
             {props.systemPromptControl}
             {props.authenticationControl}
             {props.integrationControl}

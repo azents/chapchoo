@@ -118,33 +118,33 @@ const TASK_QUERY: &str = "
     WHERE t.id=? AND t.agent_id=?";
 
 #[derive(diesel::QueryableByName)]
-struct Schedule {
+pub(super) struct Schedule {
     #[diesel(sql_type=IdentitySql)]
-    id: EntityId,
+    pub(super) id: EntityId,
     #[diesel(sql_type=Text)]
-    definition: String,
+    pub(super) definition: String,
     #[diesel(sql_type=Nullable<BigInt>)]
-    next_at: Option<i64>,
+    pub(super) next_at: Option<i64>,
     #[diesel(sql_type=Nullable<BigInt>)]
-    pending_at: Option<i64>,
+    pub(super) pending_at: Option<i64>,
     #[diesel(sql_type=Nullable<Text>)]
-    calendar_problem: Option<String>,
+    pub(super) calendar_problem: Option<String>,
 }
 
 #[derive(diesel::QueryableByName)]
-struct Move {
+pub(super) struct Move {
     #[diesel(sql_type=IdentitySql)]
-    schedule_id: EntityId,
+    pub(super) schedule_id: EntityId,
     #[diesel(sql_type=BigInt)]
-    original_at: i64,
+    pub(super) original_at: i64,
     #[diesel(sql_type=BigInt)]
-    moved_at: i64,
+    pub(super) moved_at: i64,
     #[diesel(sql_type=Bool)]
-    consumed: bool,
+    pub(super) consumed: bool,
 }
 
 impl Schedule {
-    fn presentation(self, moves: &[Move]) -> Result<TaskScheduleSummary, StoreError> {
+    pub(super) fn presentation(self, moves: &[Move]) -> Result<TaskScheduleSummary, StoreError> {
         let definition: AgentTaskScheduleDefinition =
             serde_json::from_str(&self.definition).map_err(|_| StoreError::Integrity)?;
         let time = definition
@@ -285,9 +285,9 @@ impl Store {
             )).bind::<IdentitySql,_>(task).load::<Move>(connection).await? {
                 moves.entry(moved.schedule_id).or_default().push(moved);
             }
-            let schedules = diesel::sql_query(dialect.query(
+            let mut schedules = diesel::sql_query(dialect.query(
                 "SELECT id,definition,next_at,pending_at,calendar_problem FROM agent_task_schedules
-                 WHERE task_id=? ORDER BY (next_at IS NULL),next_at,id LIMIT 50",
+                 WHERE task_id=? ORDER BY id",
             ))
             .bind::<IdentitySql, _>(task)
             .load::<Schedule>(connection)
@@ -298,6 +298,7 @@ impl Store {
                 schedule.presentation(overrides)
             })
             .collect::<Result<Vec<_>, _>>()?;
+            schedules.sort_by_key(|schedule| (schedule.next_at.is_none(), schedule.next_at));
             let history = diesel::sql_query(dialect.query(
                 "SELECT r.*,(r.connection_wait_started_at IS NULL AND EXISTS(SELECT 1 FROM agent_task_dispatch_runs x
                    JOIN agent_task_dispatches d ON d.id=x.dispatch_id AND d.accepted_work IS NOT NULL AND d.ended_at IS NULL

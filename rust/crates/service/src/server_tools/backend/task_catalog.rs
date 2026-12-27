@@ -34,6 +34,7 @@ pub(super) fn definitions() -> [Value; 6] {
                     "properties": {
                         "title": {"type": "string"},
                         "instruction": {"type": "string"},
+                        "summary": {"type": "string", "description": "One short line of current progress for the owner. Omit when unchanged."},
                         "working_document": {"type": ["string", "null"]},
                         "handover": {"type": ["string", "null"]},
                         "change_summary": {"type": ["string", "null"]},
@@ -74,6 +75,7 @@ pub(super) fn definitions() -> [Value; 6] {
                     "type": "object",
                     "properties": {
                         "first_at_ms": {"type": "integer"},
+                        "title": {"type": "string", "description": "Short purpose of this schedule."},
                         "before_task_due_ms": {"type": "integer", "minimum": 1,
                             "description": "Optional lead time relative to the task deadline. For a one-time Agent action only. Set first_at_ms to the task deadline minus this lead. Updating the task deadline moves the outstanding checkpoint."},
                         "time_zone": {"type": "string"},
@@ -126,6 +128,7 @@ pub(super) fn definitions() -> [Value; 6] {
                                 "type": "object",
                                 "properties": {
                                     "expected_revision": {"type":"integer", "minimum":1},
+                                    "summary": {"type": "string", "description": "Updated current progress in one line. Omit when unchanged."},
                                     "working_document": document_change(),
                                     "handover": document_change()
                                 },

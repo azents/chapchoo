@@ -49,6 +49,8 @@ async fn list(
         tasks: page.tasks.into_iter().map(summary).collect(),
         next_cursor: page.next_cursor,
         attention: attention.into(),
+        open_count: page.open_count,
+        completed_count: page.completed_count,
     }))
 }
 
@@ -170,6 +172,11 @@ fn summary(value: AgentTaskSummary) -> wire::AgentTaskSummary {
         resume_at_ms: resume_at,
         due_at_ms: value.due_at_ms,
         changed_at_ms: value.changed_at_ms,
+        summary: value.summary,
+        completed_at_ms: value.completed_at_ms,
+        last_checked_at_ms: value.last_checked_at_ms,
+        next_at_ms: value.next_at_ms,
+        running: value.running,
     }
 }
 
@@ -267,6 +274,7 @@ fn schedule(value: chapchoo_service::TaskScheduleSummary) -> wire::AgentTaskSche
     };
     wire::AgentTaskSchedule {
         schedule_id: value.id,
+        title: value.definition.title,
         time_zone: value.definition.time_zone,
         recurrence: recurrence as i32,
         elapsed_seconds: seconds,

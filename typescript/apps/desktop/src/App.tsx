@@ -793,28 +793,7 @@ function AppView({
                   operations={agentOperations}
                   scope={selectedScope}
                   formatError={active ? connectionError : desktopError}
-                  onOpenChat={(context) => {
-                    if (context && retained) {
-                      if (context.reportId) {
-                        retained.taskReportId = context.reportId;
-                      } else if (context.history) {
-                        retained.taskHistory = true;
-                      } else {
-                        const label = navigator.language.startsWith("ko")
-                          ? "관련 작업"
-                          : "Related task";
-                        const reference = `${label} · ${context.title} (${context.taskId})`;
-                        retained.draft = retained.draft
-                          ? `${retained.draft}
-
-${reference}`
-                          : `${reference}
-
-`;
-                      }
-                    }
-                    select({ kind: "agent", id: selected.id });
-                  }}
+                  onOpenChat={() => select({ kind: "agent", id: selected.id })}
                   onSaved={saveProfile}
                 />
               ) : selected && retained ? (

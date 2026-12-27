@@ -1,33 +1,10 @@
 import { agentTaskClient } from "@chapchoo/chat/agentTaskClient";
-import { useAuth } from "@chapchoo/web-core/auth-context";
-import { useDisplay } from "@chapchoo/web-core/display-context";
-import { agentChatPath, agentPath } from "@chapchoo/web-core/workspace";
-import { useLocale } from "next-intl";
-import { useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useMemo } from "react";
 import { trpc } from "@/shared/rpc/client";
-import { requestError } from "@/shared/rpc/request-error";
-import { retainTaskContext } from "../chat/containers/conversationTaskContext";
-import type { InitialAgentTasks } from "../server/loadAgentTasks";
-import type { TaskChatFocus } from "@chapchoo/chat/AgentTasks";
+import type { TaskRoute } from "@chapchoo/chat/AgentTasks";
 
-interface AgentTasksInput {
-  initial: InitialAgentTasks;
-  basePath: string;
-  teamHandle: string;
-  selected?: string;
-}
-
-export function useAgentTasksContainer({
-  initial,
-  basePath,
-  teamHandle,
-  selected,
-}: AgentTasksInput) {
-  const locale = useLocale();
-  const { value: display } = useDisplay();
-  const { state } = useAuth();
-  const router = useRouter();
+export function useAgentTasksContainer() {
   const { client: rpc } = trpc.useUtils();
   const client = useMemo(
     () =>
@@ -41,34 +18,30 @@ export function useAgentTasksContainer({
       ),
     [rpc],
   );
-  const profile = agentPath(basePath, teamHandle, initial.agent.handle);
-  const chat = agentChatPath(basePath, teamHandle, initial.agent.handle);
-  const href = `${profile}/tasks`;
-  return {
-    authorized:
-      state.type === "AUTHENTICATED" && state.user.id === initial.ownerId,
-    initial,
-    client,
-    selected,
-    profile,
-    locale,
-    timeZone: display.timeZone,
-    rejected: (error: unknown) => requestError(error) === "rejected",
-    select: (taskId?: string) => {
-      router.push(taskId ? `${href}?task=${encodeURIComponent(taskId)}` : href);
-    },
-    openAgentChat: () => router.push(chat),
-    openChat: (context: TaskChatFocus) => {
-      if (!context.reportId && !context.history) {
-        retainTaskContext(initial.draftScope, context);
-      }
-      router.push(
-        context.reportId
-          ? `${chat}#message-${encodeURIComponent(context.reportId)}`
-          : context.history
-            ? `${chat}?taskHistory=1`
-            : chat,
-      );
-    },
-  };
+
+  const params = useSearchParams();
+  const id = params.get("task");
+  const from = params.get("tasks") === "list" ? "list" : "preview";
+  const route: TaskRoute = id ? { page: "detail", id, from } : { page: from };
+  function navigate(next: TaskRoute, replace = false, report?: string): void {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("task");
+    url.searchParams.delete("tasks");
+    if (
+      next.page === "list" ||
+      (next.page === "detail" && next.from === "list")
+    ) {
+      url.searchParams.set("tasks", "list");
+    }
+    if (next.page === "detail") {
+      url.searchParams.set("task", next.id);
+    }
+    url.hash = report ? "message-" + encodeURIComponent(report) : "";
+    if (replace) {
+      window.history.replaceState(null, "", url);
+    } else {
+      window.history.pushState(null, "", url);
+    }
+  }
+  return { client, route, navigate };
 }

@@ -6,7 +6,7 @@ use chapchoo_crypto::payload_fingerprint;
 use diesel::{QueryableByName, sql_types::Bool};
 use serde::Serialize;
 
-const MAX_PAGE_SIZE: i64 = 100;
+pub(super) const MAX_PAGE_SIZE: i64 = 100;
 const MAX_TITLE_BYTES: usize = 512;
 const MAX_INSTRUCTION_BYTES: usize = 16 * 1024;
 const MAX_DOCUMENT_BYTES: usize = 64 * 1024;
@@ -81,6 +81,8 @@ pub enum AgentTaskState {
 pub struct AgentTaskContent {
     pub title: String,
     pub instruction: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     pub working_document: Option<String>,
     pub handover: Option<String>,
     pub change_summary: Option<String>,
@@ -93,10 +95,18 @@ fn valid_text(value: &str, limit: usize, required: bool) -> bool {
     value.len() <= limit && !value.contains('\0') && (!required || !value.trim().is_empty())
 }
 
+pub(super) fn valid_display_line(value: &str) -> bool {
+    valid_text(value, MAX_TITLE_BYTES, true) && !value.chars().any(char::is_control)
+}
+
 impl AgentTaskContent {
     fn validate(&self) -> Result<(), StoreError> {
         if !valid_text(&self.title, MAX_TITLE_BYTES, true)
             || !valid_text(&self.instruction, MAX_INSTRUCTION_BYTES, true)
+            || self
+                .summary
+                .as_deref()
+                .is_some_and(|value| !valid_display_line(value))
             || [self.due_at_ms, self.observation_until_ms]
                 .into_iter()
                 .flatten()
@@ -128,6 +138,16 @@ pub struct AgentTaskSummary {
     pub due_at_ms: Option<i64>,
     pub created_at_ms: i64,
     pub changed_at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_at_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_checked_at_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_at_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub running: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -140,6 +160,10 @@ pub struct AgentTask {
 pub struct AgentTaskPage {
     pub tasks: Vec<AgentTaskSummary>,
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_count: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -170,9 +194,9 @@ pub struct AgentTaskReceipt {
 }
 
 #[derive(diesel::QueryableByName)]
-struct SummaryRow {
+pub(super) struct SummaryRow {
     #[diesel(sql_type=IdentitySql)]
-    id: EntityId,
+    pub(super) id: EntityId,
     #[diesel(sql_type=Text)]
     title: String,
     #[diesel(sql_type=BigInt)]
@@ -187,6 +211,12 @@ struct SummaryRow {
     created_at: i64,
     #[diesel(sql_type=BigInt)]
     changed_at: i64,
+    #[diesel(sql_type=Nullable<Text>)]
+    summary: Option<String>,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    completed_at: Option<i64>,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    last_checked_at: Option<i64>,
 }
 
 impl SummaryRow {
@@ -201,7 +231,7 @@ impl SummaryRow {
         }
     }
 
-    fn into_summary(self) -> Result<AgentTaskSummary, StoreError> {
+    pub(super) fn into_summary(self) -> Result<AgentTaskSummary, StoreError> {
         let state = self.state()?;
         Ok(AgentTaskSummary {
             id: self.id.to_dto(EntityKind::AgentTask),
@@ -211,6 +241,11 @@ impl SummaryRow {
             due_at_ms: self.due_at,
             created_at_ms: self.created_at,
             changed_at_ms: self.changed_at,
+            summary: self.summary,
+            completed_at_ms: self.completed_at,
+            last_checked_at_ms: self.last_checked_at,
+            next_at_ms: None,
+            running: None,
         })
     }
 }
@@ -239,6 +274,7 @@ impl TaskRow {
         let content = AgentTaskContent {
             title: summary.title.clone(),
             instruction: self.instruction,
+            summary: summary.summary.clone(),
             working_document: self.working_document,
             handover: self.handover,
             change_summary: self.change_summary,
@@ -299,7 +335,7 @@ fn transition(
     }
 }
 
-const SUMMARY_COLUMNS: &str = "id,title,revision,state,resume_at,due_at,created_at,changed_at";
+pub(super) const SUMMARY_COLUMNS: &str = "id,title,revision,state,resume_at,due_at,created_at,changed_at,summary,completed_at,last_checked_at";
 
 impl Store {
     pub async fn agent_tasks<'a>(
@@ -310,16 +346,8 @@ impl Store {
         limit: i64,
         now: i64,
     ) -> Result<AgentTaskPage, StoreError> {
-        self.agent_tasks_as(
-            AgentTaskAuthority::Owner {
-                actor: actor.into(),
-                now,
-            },
-            agent_id,
-            before,
-            limit,
-        )
-        .await
+        self.owner_agent_task_page(actor.into(), agent_id, before, limit, now)
+            .await
     }
 
     pub async fn agent_tasks_as(
@@ -355,7 +383,12 @@ impl Store {
                 .map(SummaryRow::into_summary)
                 .collect::<Result<Vec<_>, _>>()?;
             let next_cursor = tasks.last().filter(|_| has_next).map(|row| row.id.clone());
-            Ok(AgentTaskPage { tasks, next_cursor })
+            Ok(AgentTaskPage {
+                tasks,
+                next_cursor,
+                open_count: None,
+                completed_count: None,
+            })
         })
     }
 
@@ -478,8 +511,8 @@ impl Store {
                     let id = EntityId::generate(changed_at)?;
                     diesel::sql_query(dialect.query(
                         "INSERT INTO agent_tasks
-                          (id,agent_id,revision,state,title,instruction,working_document,handover,change_summary,due_at,observation_until,review_enabled,created_at,changed_at)
-                         VALUES (?,?,1,'ACTIVE',?,?,?,?,?,?,?,?,?,?)"
+                          (id,agent_id,revision,state,title,instruction,working_document,handover,change_summary,due_at,observation_until,review_enabled,created_at,changed_at,summary)
+                         VALUES (?,?,1,'ACTIVE',?,?,?,?,?,?,?,?,?,?,?)"
                     ))
                     .bind::<IdentitySql, _>(id)
                     .bind::<IdentitySql, _>(agent)
@@ -493,6 +526,7 @@ impl Store {
                     .bind::<Bool, _>(content.review_enabled)
                     .bind::<BigInt, _>(changed_at)
                     .bind::<BigInt, _>(changed_at)
+                    .bind::<Nullable<Text>, _>(content.summary.as_deref())
                     .execute(connection)
                     .await?;
                     (id, 1, false)
@@ -528,7 +562,7 @@ impl Store {
                                 );
                             }
                             diesel::sql_query(dialect.query(
-                                "UPDATE agent_tasks SET title=?,instruction=?,working_document=?,handover=?,change_summary=?,due_at=?,observation_until=?,review_enabled=?,revision=?,changed_at=? WHERE id=?"
+                                "UPDATE agent_tasks SET title=?,instruction=?,working_document=?,handover=?,change_summary=?,due_at=?,observation_until=?,review_enabled=?,revision=?,changed_at=?,summary=COALESCE(?,summary) WHERE id=?"
                             ))
                             .bind::<Text, _>(&content.title)
                             .bind::<Text, _>(&content.instruction)
@@ -540,6 +574,7 @@ impl Store {
                     .bind::<Bool, _>(content.review_enabled)
                             .bind::<BigInt, _>(revision)
                             .bind::<BigInt, _>(changed_at)
+                            .bind::<Nullable<Text>, _>(content.summary.as_deref())
                             .bind::<IdentitySql, _>(id)
                             .execute(connection)
                             .await?;
@@ -563,13 +598,14 @@ impl Store {
                             let (state, resume_at) = transition(current.state()?, mutation, changed_at)?;
                             let cutoff = matches!(mutation, AgentTaskMutation::Resume | AgentTaskMutation::Reopen).then_some(changed_at.saturating_sub(1));
                             diesel::sql_query(dialect.query(
-                                "UPDATE agent_tasks SET state=?,resume_at=?,revision=?,changed_at=?,schedule_cutoff=COALESCE(?,schedule_cutoff) WHERE id=?"
+                                "UPDATE agent_tasks SET state=?,resume_at=?,revision=?,changed_at=?,schedule_cutoff=COALESCE(?,schedule_cutoff),completed_at=? WHERE id=?"
                             ))
                             .bind::<Text, _>(state)
                             .bind::<Nullable<BigInt>, _>(resume_at)
                             .bind::<BigInt, _>(revision)
                             .bind::<BigInt, _>(changed_at)
                             .bind::<Nullable<BigInt>, _>(cutoff)
+                            .bind::<Nullable<BigInt>, _>((state == "COMPLETED").then_some(changed_at))
                             .bind::<IdentitySql, _>(id)
                             .execute(connection)
                             .await?;

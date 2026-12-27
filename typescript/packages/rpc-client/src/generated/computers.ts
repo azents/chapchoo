@@ -230,6 +230,8 @@ export interface AgentTaskPage {
   tasks: AgentTaskSummary[];
   nextCursor?: string | undefined;
   attention: AgentTaskAttention;
+  openCount?: number | undefined;
+  completedCount?: number | undefined;
 }
 
 export interface AgentTaskSummary {
@@ -240,6 +242,11 @@ export interface AgentTaskSummary {
   resumeAtMs?: bigint | undefined;
   dueAtMs?: bigint | undefined;
   changedAtMs: bigint;
+  summary?: string | undefined;
+  completedAtMs?: bigint | undefined;
+  lastCheckedAtMs?: bigint | undefined;
+  nextAtMs?: bigint | undefined;
+  running?: boolean | undefined;
 }
 
 export interface AgentTaskRequest {
@@ -301,6 +308,7 @@ export interface AgentTaskSchedule {
   pendingAtMs?: bigint | undefined;
   calendarNeedsResolution: boolean;
   fixedReminder: boolean;
+  title?: string | undefined;
 }
 
 export interface AgentTaskExecution {
@@ -1074,7 +1082,7 @@ export const AgentTaskPageRequest: MessageFns<AgentTaskPageRequest> = {
 };
 
 function createBaseAgentTaskPage(): AgentTaskPage {
-  return { tasks: [], nextCursor: undefined, attention: 0 };
+  return { tasks: [], nextCursor: undefined, attention: 0, openCount: undefined, completedCount: undefined };
 }
 
 export const AgentTaskPage: MessageFns<AgentTaskPage> = {
@@ -1087,6 +1095,12 @@ export const AgentTaskPage: MessageFns<AgentTaskPage> = {
     }
     if (message.attention !== 0) {
       writer.uint32(24).int32(message.attention);
+    }
+    if (message.openCount !== undefined) {
+      writer.uint32(32).uint32(message.openCount);
+    }
+    if (message.completedCount !== undefined) {
+      writer.uint32(40).uint32(message.completedCount);
     }
     return writer;
   },
@@ -1128,6 +1142,22 @@ export const AgentTaskPage: MessageFns<AgentTaskPage> = {
             message.attention = reader.int32() as any;
             continue;
           }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.openCount = reader.uint32();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.completedCount = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1148,12 +1178,27 @@ export const AgentTaskPage: MessageFns<AgentTaskPage> = {
     message.tasks = object.tasks?.map((e) => AgentTaskSummary.fromPartial(e)) || [];
     message.nextCursor = object.nextCursor ?? undefined;
     message.attention = object.attention ?? 0;
+    message.openCount = object.openCount ?? undefined;
+    message.completedCount = object.completedCount ?? undefined;
     return message;
   },
 };
 
 function createBaseAgentTaskSummary(): AgentTaskSummary {
-  return { taskId: "", title: "", revision: 0n, state: 0, resumeAtMs: undefined, dueAtMs: undefined, changedAtMs: 0n };
+  return {
+    taskId: "",
+    title: "",
+    revision: 0n,
+    state: 0,
+    resumeAtMs: undefined,
+    dueAtMs: undefined,
+    changedAtMs: 0n,
+    summary: undefined,
+    completedAtMs: undefined,
+    lastCheckedAtMs: undefined,
+    nextAtMs: undefined,
+    running: undefined,
+  };
 }
 
 export const AgentTaskSummary: MessageFns<AgentTaskSummary> = {
@@ -1190,6 +1235,30 @@ export const AgentTaskSummary: MessageFns<AgentTaskSummary> = {
         throw new globalThis.Error("value provided for field message.changedAtMs of type int64 too large");
       }
       writer.uint32(56).int64(message.changedAtMs);
+    }
+    if (message.summary !== undefined) {
+      writer.uint32(66).string(message.summary);
+    }
+    if (message.completedAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.completedAtMs) !== message.completedAtMs) {
+        throw new globalThis.Error("value provided for field message.completedAtMs of type int64 too large");
+      }
+      writer.uint32(72).int64(message.completedAtMs);
+    }
+    if (message.lastCheckedAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.lastCheckedAtMs) !== message.lastCheckedAtMs) {
+        throw new globalThis.Error("value provided for field message.lastCheckedAtMs of type int64 too large");
+      }
+      writer.uint32(80).int64(message.lastCheckedAtMs);
+    }
+    if (message.nextAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.nextAtMs) !== message.nextAtMs) {
+        throw new globalThis.Error("value provided for field message.nextAtMs of type int64 too large");
+      }
+      writer.uint32(88).int64(message.nextAtMs);
+    }
+    if (message.running !== undefined) {
+      writer.uint32(96).bool(message.running);
     }
     return writer;
   },
@@ -1263,6 +1332,46 @@ export const AgentTaskSummary: MessageFns<AgentTaskSummary> = {
             message.changedAtMs = reader.int64() as bigint;
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.summary = reader.string();
+            continue;
+          }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.completedAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 10: {
+            if (tag !== 80) {
+              break;
+            }
+
+            message.lastCheckedAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 11: {
+            if (tag !== 88) {
+              break;
+            }
+
+            message.nextAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 12: {
+            if (tag !== 96) {
+              break;
+            }
+
+            message.running = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1291,6 +1400,17 @@ export const AgentTaskSummary: MessageFns<AgentTaskSummary> = {
     message.changedAtMs = (object.changedAtMs !== undefined && object.changedAtMs !== null)
       ? BigInt(object.changedAtMs)
       : 0n;
+    message.summary = object.summary ?? undefined;
+    message.completedAtMs = (object.completedAtMs !== undefined && object.completedAtMs !== null)
+      ? BigInt(object.completedAtMs)
+      : undefined;
+    message.lastCheckedAtMs = (object.lastCheckedAtMs !== undefined && object.lastCheckedAtMs !== null)
+      ? BigInt(object.lastCheckedAtMs)
+      : undefined;
+    message.nextAtMs = (object.nextAtMs !== undefined && object.nextAtMs !== null)
+      ? BigInt(object.nextAtMs)
+      : undefined;
+    message.running = object.running ?? undefined;
     return message;
   },
 };
@@ -2008,6 +2128,7 @@ function createBaseAgentTaskSchedule(): AgentTaskSchedule {
     pendingAtMs: undefined,
     calendarNeedsResolution: false,
     fixedReminder: false,
+    title: undefined,
   };
 }
 
@@ -2042,6 +2163,9 @@ export const AgentTaskSchedule: MessageFns<AgentTaskSchedule> = {
     }
     if (message.fixedReminder !== false) {
       writer.uint32(64).bool(message.fixedReminder);
+    }
+    if (message.title !== undefined) {
+      writer.uint32(74).string(message.title);
     }
     return writer;
   },
@@ -2123,6 +2247,14 @@ export const AgentTaskSchedule: MessageFns<AgentTaskSchedule> = {
             message.fixedReminder = reader.bool();
             continue;
           }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.title = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2152,6 +2284,7 @@ export const AgentTaskSchedule: MessageFns<AgentTaskSchedule> = {
       : undefined;
     message.calendarNeedsResolution = object.calendarNeedsResolution ?? false;
     message.fixedReminder = object.fixedReminder ?? false;
+    message.title = object.title ?? undefined;
     return message;
   },
 };

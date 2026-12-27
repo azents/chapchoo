@@ -1,3 +1,4 @@
+import * as tasks from "@chapchoo/rpc-client/wire/computers";
 import { expect, test } from "@playwright/test";
 import superjson from "superjson";
 import { installChatChanges, notifyChatChange } from "./chatChangeFixture";
@@ -12,6 +13,27 @@ import {
 import type { Route } from "@playwright/test";
 
 test.use({ timezoneId: containerUser.display.timeZone });
+
+const chatRpc = /\/api\/trpc\/(?!computers\.tasks\.command(?:\?|$))/;
+const taskRpc = "**/api/trpc/computers.tasks.command";
+
+test.beforeEach(async ({ page }) => {
+  await page.route(taskRpc, async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      json: { operation: "list" },
+    });
+    await taskResponse(
+      route,
+      tasks.AgentTaskPage.encode({ tasks: [], attention: 0 }).finish(),
+    );
+  });
+});
+
+async function taskResponse(route: Route, value: Uint8Array): Promise<void> {
+  await route.fulfill({
+    json: { result: { data: superjson.serialize(Array.from(value)) } },
+  });
+}
 
 for (const first of [false, true]) {
   test(`Chat selects files, uploads once in order, and recovers the ${first ? "first" : "existing"} conversation Send`, async ({
@@ -89,7 +111,7 @@ for (const first of [false, true]) {
         body: method === "HEAD" ? "" : "fixture bytes",
       });
     });
-    await page.route("**/api/trpc/**", async (route) => {
+    await page.route(chatRpc, async (route) => {
       const method = new URL(route.request().url()).pathname.split("/").at(-1);
       let value: unknown;
       switch (method) {
@@ -309,7 +331,7 @@ test("a lost first upload receipt keeps the file after the first Chat header arr
     established = true;
     await route.abort();
   });
-  await page.route("**/api/trpc/**", async (route) => {
+  await page.route(chatRpc, async (route) => {
     const method = new URL(route.request().url()).pathname.split("/").at(-1);
     const current = established
       ? attachmentContainerInput
@@ -383,7 +405,7 @@ test("an unusable upload receipt requires explicit reselection without losing te
       json: { uploadId: `upload-${uploads}`, conversationId: "conversation" },
     });
   });
-  await page.route("**/api/trpc/**", async (route) => {
+  await page.route(chatRpc, async (route) => {
     const method = new URL(route.request().url()).pathname.split("/").at(-1);
     if (method === "conversations.send") {
       submitted.push(route.request().postDataJSON());
@@ -473,7 +495,7 @@ for (const mode of ["unavailable", "omitted", "lost"] as const) {
       uploads++;
       await route.abort();
     });
-    await page.route("**/api/trpc/**", async (route) => {
+    await page.route(chatRpc, async (route) => {
       const method = new URL(route.request().url()).pathname.split("/").at(-1);
       let value: unknown;
       switch (method) {
@@ -603,7 +625,7 @@ test("permissions can be saved independently of model discovery", async ({
   page,
 }) => {
   let savedMode: number | null = null;
-  await page.route("**/api/trpc/**", async (route) => {
+  await page.route(chatRpc, async (route) => {
     const method = new URL(route.request().url()).pathname.split("/").at(-1);
     let value: unknown;
     switch (method) {
@@ -691,7 +713,7 @@ for (const width of [390, 1280]) {
     let saved = current;
     let saves = 0;
     const unexpected: string[] = [];
-    await page.route("**/api/trpc/**", async (route) => {
+    await page.route(chatRpc, async (route) => {
       const method = new URL(route.request().url()).pathname.split("/").at(-1);
       let value: unknown;
       switch (method) {
@@ -850,7 +872,7 @@ for (const state of ["stopped", "starting", "restoring"] as const) {
     const initial = deferredContainerInput(state);
     const sends: unknown[] = [];
     const unexpected: string[] = [];
-    await page.route("**/api/trpc/**", async (route) => {
+    await page.route(chatRpc, async (route) => {
       const method = new URL(route.request().url()).pathname.split("/").at(-1);
       let value: unknown;
       switch (method) {
@@ -916,7 +938,7 @@ for (const width of [390, 1280]) {
     let recovered = false;
     let reads = 0;
     const unexpected: string[] = [];
-    await page.route("**/api/trpc/**", async (route) => {
+    await page.route(chatRpc, async (route) => {
       const method = new URL(route.request().url()).pathname.split("/").at(-1);
       let value: unknown;
       switch (method) {
@@ -1019,7 +1041,7 @@ for (const outcome of [
     const release = Promise.withResolvers<void>();
     const unexpected: string[] = [];
     let confirmed = false;
-    await page.route("**/api/trpc/**", async (route) => {
+    await page.route(chatRpc, async (route) => {
       const method = new URL(route.request().url()).pathname.split("/").at(-1);
       if (method === "conversations.send") {
         sends.push(route.request().postDataJSON());
@@ -1207,7 +1229,7 @@ test("Delete removes the queue item and invalidates only the earlier in-flight r
       body: JSON.stringify({ result: { data: superjson.serialize(value) } }),
     });
   }
-  await page.route("**/api/trpc/**", async (route) => {
+  await page.route(chatRpc, async (route) => {
     const method = new URL(route.request().url()).pathname.split("/").at(-1);
     switch (method) {
       case "auth.identity":
@@ -1260,4 +1282,117 @@ test("Delete removes the queue item and invalidates only the earlier in-flight r
     page.getByRole("textbox", { name: "Message", exact: true }),
   ).toBeEnabled();
   expect(unexpected).toEqual([]);
+});
+
+test("opens a task report while the transcript is idle", async ({ page }) => {
+  await installChatChanges(page);
+  // Storybook does not install the App Router's native History integration.
+  await page.addInitScript(() => {
+    const push = window.history.pushState.bind(window.history);
+    const replace = window.history.replaceState.bind(window.history);
+    window.history.pushState = (...args) => {
+      push(...args);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    };
+    window.history.replaceState = (...args) => {
+      replace(...args);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    };
+  });
+  const summary = tasks.AgentTaskSummary.fromPartial({
+    taskId: "cover-task",
+    title: "Revise cover",
+    revision: 1n,
+    state: tasks.AgentTaskState.AGENT_TASK_STATE_ACTIVE,
+  });
+  await page.route(taskRpc, async (route) => {
+    const payload = route.request().postDataJSON() as {
+      json: { operation: string };
+    };
+    switch (payload.json.operation) {
+      case "list":
+        return taskResponse(
+          route,
+          tasks.AgentTaskPage.encode({
+            tasks: [summary],
+            attention: 0,
+          }).finish(),
+        );
+      case "get":
+        return taskResponse(
+          route,
+          tasks.AgentTaskDetail.encode(
+            tasks.AgentTaskDetail.fromPartial({ summary }),
+          ).finish(),
+        );
+      case "activity":
+        return taskResponse(
+          route,
+          tasks.AgentTaskActivity.encode(
+            tasks.AgentTaskActivity.fromPartial({
+              conversationId: "conversation",
+              executions: [
+                {
+                  runId: "cover-run",
+                  evidence: "Open the revised cover",
+                  state:
+                    tasks.AgentTaskExecutionState
+                      .AGENT_TASK_EXECUTION_STATE_SUCCEEDED,
+                  reportMessageId: "shared-message",
+                  admittedAtMs: 1n,
+                  finishedAtMs: 2n,
+                },
+              ],
+            }),
+          ).finish(),
+        );
+      default:
+        throw new Error("Unexpected task operation " + payload.json.operation);
+    }
+  });
+  await page.route(chatRpc, async (route) => {
+    if (attachmentContainerInput.initial.type !== "detail") {
+      throw new Error("Missing Agent");
+    }
+    const method = new URL(route.request().url()).pathname.split("/").at(-1);
+    const reads: Record<string, unknown> = {
+      "auth.identity": containerUser,
+      "computers.get": attachmentContainerInput.initial.agent,
+      "conversations.region": attachmentContainerInput.initialConversation,
+      "conversations.activity": attachmentContainerInput.initialConversation,
+      "conversations.messages": attachmentContainerInput.initialMessages,
+      "conversations.model": {},
+    };
+    if (!method || !(method in reads)) {
+      throw new Error("Unexpected request " + method);
+    }
+    await route.fulfill({
+      json: { result: { data: superjson.serialize(reads[method]) } },
+    });
+  });
+  await page.goto(
+    "/iframe.html?id=chat-container-transport--task-report&viewMode=story",
+  );
+  await expect(page.locator("#message-shared-message")).toBeVisible();
+  await page.evaluate(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- The probe forwards the original receiver with call.
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      if (this.id === "message-shared-message") {
+        document.body.dataset.openedReport = this.id;
+      }
+      original.call(this, options);
+    };
+  });
+  const editor = page.getByRole("textbox", { name: "Message", exact: true });
+  await editor.fill("Keep typing");
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  await page.getByRole("button", { name: "Revise cover" }).click();
+  await page.getByRole("button", { name: "Open the revised cover" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-opened-report",
+    "message-shared-message",
+  );
+  await expect(editor).toHaveText("Keep typing");
 });

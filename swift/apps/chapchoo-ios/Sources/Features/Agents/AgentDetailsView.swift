@@ -88,7 +88,6 @@ private final class AgentDetailsModel {
 struct AgentDetailsView: View {
   let active: ActiveClient
   let didEdit: () -> Void
-  let openTaskChat: (AgentTaskChatReference) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var details: AgentDetailsModel
   @State private var lifecycle: Chapchoo_Computers_Action?
@@ -97,12 +96,10 @@ struct AgentDetailsView: View {
 
   init(
     active: ActiveClient, initial: ChatSnapshot,
-    openTaskChat: @escaping (AgentTaskChatReference) -> Void,
     didEdit: @escaping () -> Void
   ) {
     self.active = active
     self.didEdit = didEdit
-    self.openTaskChat = openTaskChat
     _details = State(initialValue: AgentDetailsModel(active: active, record: initial.record))
   }
 
@@ -144,23 +141,6 @@ struct AgentDetailsView: View {
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("agent-system-prompt")
-          NavigationLink {
-            AgentTasksView(active: active, agent: agent) { reference in
-              openTaskChat(reference)
-              dismiss()
-            }
-          } label: {
-            HStack {
-              Text("Tasks")
-              Spacer()
-              Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
-            }
-            .frame(minHeight: ChapchooMetrics.touchTarget)
-            .padding(.horizontal, ChapchooTheme.contentPadding)
-            .chapchooCard()
-          }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("agent-tasks")
           NavigationLink {
             GitHubToolsView(active: active, agent: agent)
           } label: {
