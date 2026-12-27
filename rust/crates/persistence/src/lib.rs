@@ -122,6 +122,10 @@ pub use conversations::{
     VerifiedPendingBytes,
 };
 pub use conversations::{
+    AgentTask, AgentTaskCommand, AgentTaskContent, AgentTaskMutation, AgentTaskPage,
+    AgentTaskReceipt, AgentTaskState, AgentTaskSummary,
+};
+pub use conversations::{
     ConversationModelChoice, ConversationModelObservation, ConversationModelProjection,
     ConversationModelSave, ConversationModelSaveReceipt, ConversationModelStart,
     ConversationModelStartAdmission, ConversationModelStartOutcome, ConversationModelTarget,

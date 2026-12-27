@@ -29,6 +29,7 @@ pub(crate) enum EntityKind {
     User,
     Team,
     Agent,
+    AgentTask,
     AgentIntegration,
     GitHubGrant,
     GitHubApp,
@@ -60,6 +61,7 @@ impl EntityKind {
             Self::User => "U",
             Self::Team => "T",
             Self::Agent => "A",
+            Self::AgentTask => "AT",
             Self::AgentIntegration => "AI",
             Self::GitHubGrant => "GG",
             Self::GitHubApp => "GA",
@@ -181,10 +183,11 @@ mod tests {
         id: EntityId,
     }
 
-    const KINDS: [EntityKind; 22] = [
+    const KINDS: [EntityKind; 23] = [
         EntityKind::User,
         EntityKind::Team,
         EntityKind::Agent,
+        EntityKind::AgentTask,
         EntityKind::Computer,
         EntityKind::Provider,
         EntityKind::AuthSession,
