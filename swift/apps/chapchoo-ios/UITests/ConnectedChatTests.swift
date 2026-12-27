@@ -181,6 +181,17 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       default: throw RPCError(code: .notFound, message: "Unknown Agent")
       }
     }
+    Self.unary(&router, Agents.GetGitHubPat.descriptor, Chapchoo_Computers_AgentRequest.self) { _ in
+      Chapchoo_Computers_AgentGitHubPatSelection()
+    }
+    Self.unary(&router, Agents.GetGitHubApp.descriptor, Chapchoo_Computers_AgentRequest.self) { _ in
+      Chapchoo_Computers_AgentGitHubAppSelection()
+    }
+    Self.unary(
+      &router, Agents.ListGitHubPatGrants.descriptor, Chapchoo_Computers_GitHubPatPageRequest.self
+    ) { _ in
+      Chapchoo_Computers_GitHubPatGrants()
+    }
     Self.unary(
       &router, Agents.GetSystemPrompt.descriptor, Chapchoo_Computers_AgentRequest.self
     ) { input in
@@ -589,6 +600,13 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["Agent Details"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Edit Profile"].isHittable)
     Self.capture("Agent Details", in: app)
+    app.buttons["agent-github-tools"].tap()
+    let token = app.secureTextFields["github-token"]
+    XCTAssertTrue(token.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertEqual(token.label, "Personal access token")
+    Self.capture("GitHub token entry", in: app)
+    app.buttons["github-close"].tap()
+    XCTAssertTrue(app.navigationBars["Agent Details"].waitForExistence(timeout: 10))
     let prompt = app.buttons["agent-system-prompt"]
     prompt.tap()
     let instructions = app.textViews["system-prompt-instructions"]

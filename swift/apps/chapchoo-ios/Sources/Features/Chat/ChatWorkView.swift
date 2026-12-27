@@ -333,7 +333,7 @@ struct ChatWorkView: View {
         .font(.caption.weight(.semibold))
         .foregroundStyle(ChapchooTheme.quiet)
     }
-    .padding(.horizontal, ChapchooMetrics.mediumSpacing)
+    .padding(.horizontal, ChapchooTheme.contentPadding)
     .frame(minHeight: ChapchooMetrics.touchTarget)
     .contentShape(.rect)
   }

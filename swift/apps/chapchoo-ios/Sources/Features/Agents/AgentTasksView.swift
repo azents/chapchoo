@@ -530,7 +530,7 @@ private struct AgentTaskDetailView: View {
           } else {
             Button("Reopen") { Task { _ = await model.change(.reopen, revision: task.revision) } }
           }
-        }.padding(12).chapchooCard()
+        }.padding(ChapchooTheme.contentPadding).chapchooCard()
       }
       if task.hasDueAtMs { labeledTime("Due", task.dueAtMs) }
       if task.hasResumeAtMs { labeledTime("Resumes", task.resumeAtMs) }
@@ -548,7 +548,7 @@ private struct AgentTaskDetailView: View {
           Button("Stop Run") {
             Task { await model.execute(revision: task.revision, stop: run.runID) }
           }
-        }.font(.subheadline).padding(12).chapchooCard()
+        }.font(.subheadline).padding(ChapchooTheme.contentPadding).chapchooCard()
       }
       if let document = model.document {
         TaskMarkdownView(source: document.text)
