@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./agentTaskClient": "./src/agentTaskClient.ts",
+    "./AgentTasks": "./src/AgentTasks.tsx",
     "./GitHubTools": "./src/GitHubTools.tsx",
     "./changes": "./src/changes.tsx",
     "./ChatPresence": "./src/ChatPresence.tsx",
@@ -69,6 +71,7 @@
     "format:check": "prettier --check 'src/**/*.{ts,tsx}' '*.mjs' 'package.json'"
   },
   "dependencies": {
+    "@chapchoo/rpc-client": "workspace:*",
     "@chapchoo/ui": "workspace:*",
     "@chapchoo/web-core": "workspace:*",
     "react-markdown": "^10.1.0",

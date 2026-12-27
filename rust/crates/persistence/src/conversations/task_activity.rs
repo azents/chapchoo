@@ -147,7 +147,9 @@ impl Schedule {
     fn presentation(self, moves: &[Move]) -> Result<TaskScheduleSummary, StoreError> {
         let definition: AgentTaskScheduleDefinition =
             serde_json::from_str(&self.definition).map_err(|_| StoreError::Integrity)?;
-        let time = definition.time().map_err(|_| StoreError::Integrity)?;
+        let time = definition
+            .time_at(definition.first_at_ms)
+            .map_err(|_| StoreError::Integrity)?;
         let mut next = self.next_at;
         let mut ambiguous = self.calendar_problem.is_some();
         while let Some(at) = next {

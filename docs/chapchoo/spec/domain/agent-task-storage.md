@@ -68,7 +68,62 @@ publications retain that authorization across a process restart. Recheck privacy
 Chat receipt without creating a user input or settling a reply plan.
 Recover an identical successful publication from its receipt. A late
 occurrence or an Agent action can be admitted without direct publication.
-Native execution and proactive selection remain outside this boundary.
+One occurrence of a recurring schedule can move independently. The Store
+tracks its original and moved instants under the same schedule, suppresses
+the original, and consumes the moved instant once without shifting later
+recurrences. A one-time preparation step can use a fixed lead before its task's
+deadline. Updating the deadline moves the outstanding check in the same
+transaction. A check already admitted keeps its original execution identity.
+
+## Execution, reviews and recovery
+
+Migration 61 records independent schedule, manual, review and event causes,
+native dispatches and their exact run membership. Replayed cause keys return
+the same obligation. A single bounded assignment can include several runs of
+one or more tasks. Accepted native insertion pins the current conversation,
+launch, authentication, and each task revision. A user reply has its own
+[Conversation Work](conversation-storage.md#conversation-work).
+
+The Connector can request a bounded review for active tasks enabled for review.
+Regular opportunities follow a six-hour cadence. An earlier revisit can be
+requested independently of that cadence. The review receives only scoped task
+instructions, timing, current handover and a summary of relevant changes.
+For a supported API key, the Connector uses the applied model connection
+directly. Otherwise, eligible Codex authentication can run an isolated
+review turn. An unavailable or invalid review creates no selected runs.
+The regular clock still supplies subsequent opportunities.
+
+The Connector verifies managed task guidance before supplying it to native work.
+It checks the expected version and contents, repairs missing or changed managed
+files, and preserves other skills. Task results require the current assignment
+and name exact run IDs. The Store settles included runs independently, with
+their evidence and applicable document and handover changes. Ordinary replies
+cannot settle assigned runs.
+
+Only unresolved runs qualify for up to three follow-up turns. Actual connection
+wait is accumulated per run and limited to 72 hours. Active native work and
+approval waits do not consume that budget. A timed-out run retains its outcome
+without closing unrelated runs. A verified delayed report can be linked from
+task activity to its immutable Chat receipt. Routine reports wait for a natural
+conversation boundary; fixed reminders use their independent publication path.
+
+## Owner surfaces
+
+The individual Agent details page on Web, macOS and iOS links to Tasks. Hosted
+and paired Mac routes apply the same private owner checks. The web route
+server-renders an admitted list or selected detail. A client can page through
+task summaries and recent runs and read the Markdown document and handover at
+a specific revision.
+
+The view shows the task's lifecycle, applicable schedule times, review facts and
+recent outcomes. Owner controls follow the available lifecycle and run state.
+A detail can return to the existing conversation with an editable task reference,
+open a confirmed report, or open Full History. These actions preserve the
+composer draft. The Agent task list can direct the owner to Chat when one of its runs is
+waiting for a usable Computer connection, or when the current conversation
+has an open action approval. The list does not attribute approval to a run.
+Approvals, ordinary questions and connection recovery use the existing Chat
+surfaces.
 
 ## Connections
 
@@ -82,3 +137,6 @@ Native execution and proactive selection remain outside this boundary.
 
 - [Store operations](../../../../rust/crates/persistence/src/conversations/tasks.rs)
 - [SQLite and PostgreSQL tests](../../../../rust/crates/persistence/tests/conversations/tasks.rs)
+- [Dispatch storage](../../../../rust/crates/persistence/migrations/postgres/00000000000061_agent_task_dispatch/up.sql)
+- [Connector review](../../../../rust/apps/chapchoo/src/connector/capture_sync/task_review.rs)
+- [Owner task RPC](../../../../rust/crates/rpc/src/computers/tasks.rs)

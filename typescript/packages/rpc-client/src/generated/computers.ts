@@ -26,6 +26,13 @@ export const protobufPackage = "chapchoo.computers";
 
 export const protobufFileName = "computers.proto";
 
+export enum AgentTaskAttention {
+  AGENT_TASK_ATTENTION_UNSPECIFIED = 0,
+  AGENT_TASK_ATTENTION_APPROVAL = 1,
+  AGENT_TASK_ATTENTION_CONNECTION = 2,
+  UNRECOGNIZED = -1,
+}
+
 export enum AgentTaskState {
   AGENT_TASK_STATE_UNSPECIFIED = 0,
   AGENT_TASK_STATE_ACTIVE = 1,
@@ -222,6 +229,7 @@ export interface AgentTaskPageRequest {
 export interface AgentTaskPage {
   tasks: AgentTaskSummary[];
   nextCursor?: string | undefined;
+  attention: AgentTaskAttention;
 }
 
 export interface AgentTaskSummary {
@@ -1066,7 +1074,7 @@ export const AgentTaskPageRequest: MessageFns<AgentTaskPageRequest> = {
 };
 
 function createBaseAgentTaskPage(): AgentTaskPage {
-  return { tasks: [], nextCursor: undefined };
+  return { tasks: [], nextCursor: undefined, attention: 0 };
 }
 
 export const AgentTaskPage: MessageFns<AgentTaskPage> = {
@@ -1076,6 +1084,9 @@ export const AgentTaskPage: MessageFns<AgentTaskPage> = {
     }
     if (message.nextCursor !== undefined) {
       writer.uint32(18).string(message.nextCursor);
+    }
+    if (message.attention !== 0) {
+      writer.uint32(24).int32(message.attention);
     }
     return writer;
   },
@@ -1109,6 +1120,14 @@ export const AgentTaskPage: MessageFns<AgentTaskPage> = {
             message.nextCursor = reader.string();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.attention = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1128,6 +1147,7 @@ export const AgentTaskPage: MessageFns<AgentTaskPage> = {
     const message = createBaseAgentTaskPage();
     message.tasks = object.tasks?.map((e) => AgentTaskSummary.fromPartial(e)) || [];
     message.nextCursor = object.nextCursor ?? undefined;
+    message.attention = object.attention ?? 0;
     return message;
   },
 };
@@ -12527,6 +12547,66 @@ export const ProviderInventoryClient = makeGenericClientConstructor(
 
 export type LocalAgentsService = typeof LocalAgentsService;
 export const LocalAgentsService = {
+  listTasks: {
+    path: "/chapchoo.computers.LocalAgents/ListTasks" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentTaskPageRequest): Buffer => Buffer.from(AgentTaskPageRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentTaskPageRequest => AgentTaskPageRequest.decode(value),
+    responseSerialize: (value: AgentTaskPage): Buffer => Buffer.from(AgentTaskPage.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentTaskPage => AgentTaskPage.decode(value),
+  },
+  getTask: {
+    path: "/chapchoo.computers.LocalAgents/GetTask" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentTaskRequest): Buffer => Buffer.from(AgentTaskRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentTaskRequest => AgentTaskRequest.decode(value),
+    responseSerialize: (value: AgentTaskDetail): Buffer => Buffer.from(AgentTaskDetail.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentTaskDetail => AgentTaskDetail.decode(value),
+  },
+  readTaskDocument: {
+    path: "/chapchoo.computers.LocalAgents/ReadTaskDocument" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentTaskDocumentRequest): Buffer =>
+      Buffer.from(AgentTaskDocumentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentTaskDocumentRequest => AgentTaskDocumentRequest.decode(value),
+    responseSerialize: (value: AgentTaskDocumentChunk): Buffer =>
+      Buffer.from(AgentTaskDocumentChunk.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentTaskDocumentChunk => AgentTaskDocumentChunk.decode(value),
+  },
+  taskActivity: {
+    path: "/chapchoo.computers.LocalAgents/TaskActivity" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentTaskActivityRequest): Buffer =>
+      Buffer.from(AgentTaskActivityRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentTaskActivityRequest => AgentTaskActivityRequest.decode(value),
+    responseSerialize: (value: AgentTaskActivity): Buffer => Buffer.from(AgentTaskActivity.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentTaskActivity => AgentTaskActivity.decode(value),
+  },
+  controlTaskExecution: {
+    path: "/chapchoo.computers.LocalAgents/ControlTaskExecution" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentTaskExecutionCommand): Buffer =>
+      Buffer.from(AgentTaskExecutionCommand.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentTaskExecutionCommand => AgentTaskExecutionCommand.decode(value),
+    responseSerialize: (value: AgentTaskExecutionReceipt): Buffer =>
+      Buffer.from(AgentTaskExecutionReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentTaskExecutionReceipt => AgentTaskExecutionReceipt.decode(value),
+  },
+  changeTask: {
+    path: "/chapchoo.computers.LocalAgents/ChangeTask" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentTaskChange): Buffer => Buffer.from(AgentTaskChange.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentTaskChange => AgentTaskChange.decode(value),
+    responseSerialize: (value: AgentTaskChangeReceipt): Buffer =>
+      Buffer.from(AgentTaskChangeReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): AgentTaskChangeReceipt => AgentTaskChangeReceipt.decode(value),
+  },
   inputState: {
     path: "/chapchoo.computers.LocalAgents/InputState" as const,
     requestStream: false as const,
@@ -12809,6 +12889,12 @@ export const LocalAgentsService = {
 } as const;
 
 export interface LocalAgentsServer extends UntypedServiceImplementation {
+  listTasks: handleUnaryCall<AgentTaskPageRequest, AgentTaskPage>;
+  getTask: handleUnaryCall<AgentTaskRequest, AgentTaskDetail>;
+  readTaskDocument: handleUnaryCall<AgentTaskDocumentRequest, AgentTaskDocumentChunk>;
+  taskActivity: handleUnaryCall<AgentTaskActivityRequest, AgentTaskActivity>;
+  controlTaskExecution: handleUnaryCall<AgentTaskExecutionCommand, AgentTaskExecutionReceipt>;
+  changeTask: handleUnaryCall<AgentTaskChange, AgentTaskChangeReceipt>;
   inputState: handleUnaryCall<LocalInputRequest, LocalInputState>;
   resumeInput: handleUnaryCall<LocalInputRequest, Empty>;
   list: handleUnaryCall<AgentListRequest, AgentList>;
@@ -12841,6 +12927,96 @@ export interface LocalAgentsServer extends UntypedServiceImplementation {
 }
 
 export interface LocalAgentsClient extends Client {
+  listTasks(
+    request: AgentTaskPageRequest,
+    callback: (error: ServiceError | null, response: AgentTaskPage) => void,
+  ): ClientUnaryCall;
+  listTasks(
+    request: AgentTaskPageRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentTaskPage) => void,
+  ): ClientUnaryCall;
+  listTasks(
+    request: AgentTaskPageRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentTaskPage) => void,
+  ): ClientUnaryCall;
+  getTask(
+    request: AgentTaskRequest,
+    callback: (error: ServiceError | null, response: AgentTaskDetail) => void,
+  ): ClientUnaryCall;
+  getTask(
+    request: AgentTaskRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentTaskDetail) => void,
+  ): ClientUnaryCall;
+  getTask(
+    request: AgentTaskRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentTaskDetail) => void,
+  ): ClientUnaryCall;
+  readTaskDocument(
+    request: AgentTaskDocumentRequest,
+    callback: (error: ServiceError | null, response: AgentTaskDocumentChunk) => void,
+  ): ClientUnaryCall;
+  readTaskDocument(
+    request: AgentTaskDocumentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentTaskDocumentChunk) => void,
+  ): ClientUnaryCall;
+  readTaskDocument(
+    request: AgentTaskDocumentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentTaskDocumentChunk) => void,
+  ): ClientUnaryCall;
+  taskActivity(
+    request: AgentTaskActivityRequest,
+    callback: (error: ServiceError | null, response: AgentTaskActivity) => void,
+  ): ClientUnaryCall;
+  taskActivity(
+    request: AgentTaskActivityRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentTaskActivity) => void,
+  ): ClientUnaryCall;
+  taskActivity(
+    request: AgentTaskActivityRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentTaskActivity) => void,
+  ): ClientUnaryCall;
+  controlTaskExecution(
+    request: AgentTaskExecutionCommand,
+    callback: (error: ServiceError | null, response: AgentTaskExecutionReceipt) => void,
+  ): ClientUnaryCall;
+  controlTaskExecution(
+    request: AgentTaskExecutionCommand,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentTaskExecutionReceipt) => void,
+  ): ClientUnaryCall;
+  controlTaskExecution(
+    request: AgentTaskExecutionCommand,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentTaskExecutionReceipt) => void,
+  ): ClientUnaryCall;
+  changeTask(
+    request: AgentTaskChange,
+    callback: (error: ServiceError | null, response: AgentTaskChangeReceipt) => void,
+  ): ClientUnaryCall;
+  changeTask(
+    request: AgentTaskChange,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: AgentTaskChangeReceipt) => void,
+  ): ClientUnaryCall;
+  changeTask(
+    request: AgentTaskChange,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: AgentTaskChangeReceipt) => void,
+  ): ClientUnaryCall;
   inputState(
     request: LocalInputRequest,
     callback: (error: ServiceError | null, response: LocalInputState) => void,

@@ -151,3 +151,15 @@ pub(super) async fn desktop_local_github_call(
     host.check().map_err(|_| Error::MacUnavailable)?;
     crate::client::github::local_call(&host.computers, &host.owner, operation, payload).await
 }
+
+#[tauri::command]
+pub(super) async fn desktop_local_task_call(
+    state: State<'_, DesktopState>,
+    operation: crate::client::tasks::TaskOperation,
+    payload: Vec<u8>,
+) -> Result<Vec<u8>, crate::client::connections::Error> {
+    use crate::client::connections::Error;
+    let host = state.host().await.map_err(|_| Error::MacUnavailable)?;
+    host.check().map_err(|_| Error::MacUnavailable)?;
+    crate::client::tasks::local_call(&host.computers, &host.owner, operation, payload).await
+}

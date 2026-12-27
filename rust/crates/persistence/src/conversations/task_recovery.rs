@@ -45,6 +45,39 @@ const ROUTABLE: &str = "
     WHERE b.computer_id=g.computer_id AND (b.local_agent_id IS NULL OR b.local_agent_id=t.agent_id)";
 
 impl Store {
+    pub async fn agent_tasks_waiting_for_connection<'a>(
+        &self,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
+        agent_id: &str,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let actor = actor.into();
+        operation!(self, |connection, dialect| {
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
+            if owner.desired_state == "DELETING" {
+                return Err(StoreError::NotFound);
+            }
+            let current = crate::directory::database_now!(connection, dialect);
+            let query = format!(
+                "SELECT EXISTS(SELECT 1 FROM agent_task_runs r
+                 JOIN agent_tasks t ON t.id=r.task_id JOIN agents g ON g.id=t.agent_id
+                 WHERE g.id=? AND t.state='ACTIVE' AND r.finished_at IS NULL
+                   AND r.connection_wait_started_at IS NOT NULL AND NOT EXISTS({ROUTABLE})) AS present"
+            );
+            Ok(diesel::sql_query(dialect.query(&query))
+                .bind::<IdentitySql, _>(agent)
+                .bind::<BigInt, _>(current)
+                .bind::<BigInt, _>(current)
+                .bind::<BigInt, _>(current)
+                .get_result::<Present>(connection)
+                .await?
+                .present)
+        })
+    }
+
     pub async fn maintain_agent_task_connections(&self) -> Result<(), StoreError> {
         let rows = operation!(self, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
@@ -78,7 +111,7 @@ impl Store {
     }
 
     async fn maintain_agent_task_wait(&self, run: WaitingRun) -> Result<(), StoreError> {
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after changes, |connection, dialect| {
             let owner = async {
                 let connection = &mut *connection;
                 Ok::<_, StoreError>(owned_agent_user!(
@@ -135,6 +168,9 @@ impl Store {
                 return Ok(());
             }
             if wait.since.is_none() && wait.blocked_on_connection {
+                changes.push(chapchoo_changes::Change::Agent(
+                    run.agent_id.to_dto(EntityKind::Agent)
+                ));
                 diesel::sql_query(
                     dialect.query(
                         "UPDATE agent_task_runs SET connection_wait_started_at=? WHERE id=?",
@@ -150,6 +186,9 @@ impl Store {
                     .map_or(0, |since| now.saturating_sub(since).max(0)),
             );
             if elapsed >= MAX_WAIT_MS {
+                changes.push(chapchoo_changes::Change::Agent(
+                    run.agent_id.to_dto(EntityKind::Agent)
+                ));
                 diesel::sql_query(dialect.query(
                     "UPDATE agent_task_runs SET finished_at=CASE WHEN admitted_at>? THEN admitted_at ELSE ? END,
                        connection_wait_ms=?,connection_wait_started_at=NULL,result='FAILED',

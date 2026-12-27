@@ -1,3 +1,5 @@
+import { AgentTasks } from "@chapchoo/chat/AgentTasks";
+import { agentTaskClient } from "@chapchoo/chat/agentTaskClient";
 import { GitHubTools } from "@chapchoo/chat/GitHubTools";
 import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
 import { SystemPrompt } from "@chapchoo/chat/components/SystemPrompt";
@@ -34,19 +36,21 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { githubClient } from "@chapchoo/web-core/github-tools";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { invokeClient } from "./clientProtocol";
 import { connectionErrorKind } from "./clientConnections";
 import { useRemoteComputer } from "./useRemoteComputer";
 import type { ClientScope } from "./clientProtocol";
 import type { Agent, AgentOperations, Profile, ProfileDraft } from "./desktop";
 import type { ReactElement } from "react";
+import type { TaskChatFocus } from "@chapchoo/chat/AgentTasks";
 
 interface AgentDetailsProps {
   agent: Agent;
   operations: AgentOperations;
   scope?: ClientScope;
   formatError: (failure: unknown) => string;
-  onOpenChat: () => void;
+  onOpenChat: (context?: TaskChatFocus) => void;
   onSaved: (agent: Agent) => void;
 }
 
@@ -69,6 +73,31 @@ export function AgentDetails({
       }),
     [scope],
   );
+  const tasks = useMemo(
+    () =>
+      agentTaskClient(async (operation, payload) => {
+        const args = { operation, payload: Array.from(payload) };
+        const data = scope
+          ? await invokeClient<number[]>(scope, "desktop_task_call", args)
+          : await invoke<number[]>("desktop_local_task_call", args);
+        return Uint8Array.from(data);
+      }),
+    [scope],
+  );
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [taskUpdates, setTaskUpdates] = useState(0);
+  useEffect(() => {
+    if (!tasksOpen || scope) return;
+    let current = true;
+    const listener = listen("local-agent-change", () => {
+      if (current) setTaskUpdates((value) => value + 1);
+    });
+    return (): void => {
+      current = false;
+      void listener.then((stop) => stop()).catch(() => undefined);
+    };
+  }, [scope, tasksOpen]);
+  const [task, setTask] = useState<string>();
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
   const editBase = useRef(agent);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -192,7 +221,7 @@ export function AgentDetails({
       <Stack className={classes.content} gap="xl" mx="auto" w="100%">
         <Button
           variant="subtle"
-          onClick={onOpenChat}
+          onClick={() => onOpenChat()}
           leftSection={<NavigationIcon name="back" size="sm" />}
           style={{ alignSelf: "start" }}
         >
@@ -207,6 +236,49 @@ export function AgentDetails({
           editLabel="Edit profile"
           onEdit={edit}
         />
+        <Button
+          variant="default"
+          style={{ alignSelf: "start" }}
+          onClick={() => setTasksOpen(true)}
+        >
+          {locale.startsWith("ko") ? "작업" : "Tasks"}
+        </Button>
+        <Modal
+          opened={tasksOpen}
+          title={agent.name}
+          closeButtonProps={{
+            "aria-label": locale.startsWith("ko") ? "닫기" : "Close",
+          }}
+          onClose={() => {
+            setTasksOpen(false);
+            setTask(undefined);
+          }}
+          size="xl"
+          centered
+        >
+          {tasksOpen && (
+            <AgentTasks
+              agentId={agent.id}
+              locale={locale}
+              timeZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
+              client={tasks}
+              selected={task}
+              update={taskUpdates}
+              select={setTask}
+              formatError={formatError}
+              rejected={(error) =>
+                [
+                  "conflict",
+                  "invalid_input",
+                  "not_found",
+                  "access_denied",
+                ].includes(connectionErrorKind(error))
+              }
+              openChat={onOpenChat}
+              openAgentChat={() => onOpenChat()}
+            />
+          )}
+        </Modal>
         <SystemPrompt {...prompt} />
         <GitHubTools
           key={agent.id}

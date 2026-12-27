@@ -132,6 +132,7 @@ pub use chapchoo_persistence::{TaskReview, TaskReviewDecision};
 pub use computers::{
     ComputerPolicy, ComputersService, GitHubAppDeviceState, GitHubAppDeviceView,
     GitHubConnectionError, GitHubDeviceStart, GitHubResolvedUser, PreparedComponentConnection,
+    TaskOwnerAttention,
 };
 pub use conversation::TASK_GUIDANCE;
 pub use conversation::{

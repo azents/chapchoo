@@ -15,6 +15,9 @@ struct AgentChatView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var scroll: TranscriptScroll
   @State private var details = false
+  @State private var taskChatReference: AgentTaskChatReference?
+  @State private var taskReport: String?
+  @State private var taskHistory = false
   @State private var settings = false
   @State private var activity = false
   @State private var importing = false
@@ -37,6 +40,34 @@ struct AgentChatView: View {
     let chat = ChatModel(active: active, agent: agent, session: session)
     _model = State(initialValue: chat)
     _scroll = State(initialValue: TranscriptScroll(selected: chat.initialAnchor))
+  }
+
+  private func locateTaskReport() {
+    guard let taskReport else { return }
+    if model.visibleMessages.contains(where: { $0.id == taskReport }) {
+      scroll.position.scrollTo(id: taskReport, anchor: .top)
+      self.taskReport = nil
+    } else if model.hasOlder, !model.loadingOlder {
+      model.readOlder()
+    }
+  }
+
+  private func openTaskChatAfterDismissal() {
+    guard let reference = taskChatReference else { return }
+    taskChatReference = nil
+    switch reference {
+    case .conversation:
+      break
+    case .history:
+      taskHistory = true
+    case .report(let id):
+      scroll.beginReading()
+      taskReport = id
+      locateTaskReport()
+    case .discuss(let id, let title):
+      let context = String(localized: "Related task · \(title) (\(id))")
+      model.draft += model.draft.isEmpty ? context + "\n\n" : "\n\n" + context
+    }
   }
 
   var body: some View {
@@ -74,6 +105,7 @@ struct AgentChatView: View {
     .onChange(of: scenePhase) {
       if scenePhase != .active { model.stopForeground() }
     }
+    .onChange(of: model.visibleMessages.count) { locateTaskReport() }
     .onChange(of: model.lostAccess) { if model.lostAccess { leaveChat() } }
     .onChange(of: model.current?.capture.nativeSessionID) { voice.end() }
     .onChange(of: model.current?.capture.conversationID) { voice.end() }
@@ -92,10 +124,13 @@ struct AgentChatView: View {
       voice.end()
       model.stopForeground()
     }
-    .sheet(isPresented: $details) {
+    .sheet(isPresented: $details, onDismiss: openTaskChatAfterDismissal) {
       Group {
         if let snapshot = model.current {
-          AgentDetailsView(active: active, initial: snapshot) {
+          AgentDetailsView(
+            active: active, initial: snapshot,
+            openTaskChat: { taskChatReference = $0 }
+          ) {
             didRefreshAgent()
             Task { await model.refreshStatus() }
           }
@@ -103,18 +138,25 @@ struct AgentChatView: View {
       }
       .chapchooSheet()
     }
+    .sheet(isPresented: $taskHistory) {
+      if let snapshot = model.current {
+        ChatFullHistoryView(active: active, snapshot: snapshot)
+          .chapchooSheet()
+      }
+    }
     .sheet(isPresented: $settings) {
       Group {
         if let snapshot = model.current { ChatSettingsView(active: active, snapshot: snapshot) }
       }
       .chapchooSheet()
     }
-    .sheet(isPresented: $activity) {
+    .sheet(isPresented: $activity, onDismiss: openTaskChatAfterDismissal) {
       Group {
         if let snapshot = model.current {
           ChatWorkView(
             active: active, snapshot: snapshot,
-            stop: model.canStop ? { model.stop() } : nil
+            stop: model.canStop ? { model.stop() } : nil,
+            openTaskChat: { taskChatReference = $0 }
           ) {
             didRefreshAgent()
             Task { await model.refreshStatus() }

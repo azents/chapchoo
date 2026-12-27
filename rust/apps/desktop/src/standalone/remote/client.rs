@@ -96,6 +96,66 @@ impl Client {
 
 #[tonic::async_trait]
 impl LocalAgents for Client {
+    async fn list_tasks(
+        &self,
+        request: Request<wire::AgentTaskPageRequest>,
+    ) -> Result<Response<wire::AgentTaskPage>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .list_tasks(request)
+            .await
+    }
+
+    async fn get_task(
+        &self,
+        request: Request<wire::AgentTaskRequest>,
+    ) -> Result<Response<wire::AgentTaskDetail>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .get_task(request)
+            .await
+    }
+
+    async fn read_task_document(
+        &self,
+        request: Request<wire::AgentTaskDocumentRequest>,
+    ) -> Result<Response<wire::AgentTaskDocumentChunk>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .read_task_document(request)
+            .await
+    }
+
+    async fn task_activity(
+        &self,
+        request: Request<wire::AgentTaskActivityRequest>,
+    ) -> Result<Response<wire::AgentTaskActivity>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .task_activity(request)
+            .await
+    }
+
+    async fn control_task_execution(
+        &self,
+        request: Request<wire::AgentTaskExecutionCommand>,
+    ) -> Result<Response<wire::AgentTaskExecutionReceipt>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .control_task_execution(request)
+            .await
+    }
+
+    async fn change_task(
+        &self,
+        request: Request<wire::AgentTaskChange>,
+    ) -> Result<Response<wire::AgentTaskChangeReceipt>, Status> {
+        self.0.check().map_err(error)?;
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .change_task(request)
+            .await
+    }
+
     async fn input_state(
         &self,
         request: Request<wire::LocalInputRequest>,

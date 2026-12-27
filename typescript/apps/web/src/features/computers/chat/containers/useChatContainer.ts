@@ -28,6 +28,7 @@ import {
 } from "@chapchoo/web-core/conversation-form";
 import { useDisplay } from "@chapchoo/web-core/display-context";
 import { useLocale } from "next-intl";
+import { useRouter } from "next/navigation";
 import {
   createElement,
   useCallback,
@@ -46,6 +47,10 @@ import { useAgentsContainer } from "../../containers/useAgentsContainer";
 import { chatStatus, chatThinking } from "../chatStatus";
 import { useModelSelection } from "../components/ModelSelection";
 import { ConversationHistoryPage } from "../ConversationHistoryPage";
+import {
+  useConversationFileDraft,
+  useConversationTaskDraft,
+} from "./conversationTaskContext";
 import { uploadDraftAttachment } from "./uploadDraftAttachment";
 import { useChatCall } from "./useChatCall";
 import { useChatFocus } from "./useChatFocus";
@@ -91,8 +96,14 @@ export function useChatContainer(props: ChatInput): ChatProps {
     computerAttachmentPower(computer, product.stale) === "running" &&
     computer.phase === "completed";
   const locale = useLocale();
+  const router = useRouter();
   const copy = chatCopy(locale);
-  const [input, setInput] = useState("");
+  const draftScope = JSON.stringify([
+    product.data.identity,
+    product.data.teamId,
+    agent.id,
+  ]);
+  const [input, setInput] = useConversationTaskDraft(draftScope, locale);
   const [opened, setOpened] = useState(false);
   const [settingsPage, setSettingsPage] = useState<ChatSettingsPage | null>(
     null,
@@ -125,16 +136,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     error?: RequestError;
   } | null>(null);
   const inputBusy = useRef(false);
-  const [fileDraft, setFileDraft] = useState<{
-    key: string;
-    conversationId?: string;
-    files: File[];
-    uploadIds: (string | null)[];
-  }>({
-    key: "",
-    files: [],
-    uploadIds: [],
-  });
+  const [fileDraft, setFileDraft] = useConversationFileDraft(draftScope);
   const [uploadProgress, setUploadProgress] = useState<{
     completed: number;
     total: number;
@@ -201,6 +203,42 @@ export function useChatContainer(props: ChatInput): ChatProps {
     product.access === "authorized",
     props.initialReadErrors?.messages,
   );
+  const lastFocusedReport = useRef("");
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (lastFocusedReport.current === hash) {
+      return;
+    }
+    if (!hash.startsWith("#message-") || messageReader.read !== "ready") {
+      return;
+    }
+    const target = document.getElementById(hash.slice(1));
+    if (target) {
+      lastFocusedReport.current = hash;
+      target.scrollIntoView({ block: "center" });
+    } else if (
+      messageReader.region.older !== void 0 &&
+      messageReader.olderRead === "ready"
+    ) {
+      messageReader.older();
+    }
+  }, [messageReader]);
+  const taskHistoryOpened = useRef(false);
+  useEffect(() => {
+    if (
+      taskHistoryOpened.current ||
+      !new URLSearchParams(window.location.search).has("taskHistory")
+    ) {
+      return;
+    }
+    taskHistoryOpened.current = true;
+    setHistory({
+      initial: reader.region,
+      key: null,
+      olderOnOpen: false,
+      initialFetch: true,
+    });
+  }, [reader.region]);
   const { submissions, enqueue, reject } = useChatSubmissions(
     region,
     messageReader.region,
@@ -238,7 +276,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     );
     setInputError(void 0);
     setUnsettled(null);
-  }, [unsettled]);
+  }, [setFileDraft, setInput, unsettled]);
   useEffect(() => {
     if (!unsettled || !acceptanceConversation) {
       return;
@@ -902,6 +940,23 @@ export function useChatContainer(props: ChatInput): ChatProps {
       conversation.stop !== "idle" && conversation.stop !== "rejected",
   });
   return {
+    onOpenAgentDetails: (event) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const href = event.currentTarget.getAttribute("href");
+      if (href) {
+        event.preventDefault();
+        router.push(href);
+      }
+    },
     product,
     agent,
     voice,

@@ -6,7 +6,7 @@ use chapchoo_persistence::{
 };
 
 /// Current guidance for the authenticated execution's managed task skill.
-pub const TASK_GUIDANCE: (u32, &str) = (1, include_str!("agent-task-skill.md"));
+pub const TASK_GUIDANCE: (u32, &str) = (2, include_str!("agent-task-skill.md"));
 
 impl ConversationService {
     pub async fn reject_unsealed_preparation(

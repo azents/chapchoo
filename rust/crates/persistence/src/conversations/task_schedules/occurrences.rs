@@ -139,7 +139,10 @@ impl Store {
             }
             let definition: AgentTaskScheduleDefinition =
                 serde_json::from_str(&current.definition).map_err(|_| StoreError::Integrity)?;
-            let time=definition.time().map_err(|_| StoreError::Integrity)?;
+            if definition.before_task_due_ms.is_some() {
+                return Err(StoreError::InvalidTransition);
+            }
+            let time=definition.time_at(definition.first_at_ms).map_err(|_| StoreError::Integrity)?;
             let occurrence=|at| {
                 time.occurrence_window(at,at).map(|window|window.latest_due_at_ms==Some(at))
                     .map_err(|_|StoreError::InvalidInput)

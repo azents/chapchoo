@@ -154,19 +154,23 @@ struct ChatWorkView: View {
   let snapshot: ChatSnapshot
   let didEdit: () -> Void
   let stop: (() -> Void)?
+  let openTaskChat: (AgentTaskChatReference) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var editor: Editor?
+  @State private var returningToChat = false
   @State private var preview: WorkHistoryModel
   @State private var computerAction: Chapchoo_Computers_Action?
   @State private var changingComputer = false
   @State private var computerError: String?
 
   init(
-    active: ActiveClient, snapshot: ChatSnapshot, stop: (() -> Void)?, didEdit: @escaping () -> Void
+    active: ActiveClient, snapshot: ChatSnapshot, stop: (() -> Void)?,
+    openTaskChat: @escaping (AgentTaskChatReference) -> Void, didEdit: @escaping () -> Void
   ) {
     self.active = active
     self.snapshot = snapshot
     self.stop = stop
+    self.openTaskChat = openTaskChat
     self.didEdit = didEdit
     _preview = State(
       initialValue: WorkHistoryModel(active: active, snapshot: snapshot))
@@ -277,11 +281,22 @@ struct ChatWorkView: View {
           }
         }
       }
-      .sheet(item: $editor) { selection in
+      .sheet(
+        item: $editor,
+        onDismiss: {
+          if returningToChat { dismiss() }
+        }
+      ) { selection in
         Group {
           switch selection {
           case .details:
-            AgentDetailsView(active: active, initial: snapshot, didEdit: didEdit)
+            AgentDetailsView(
+              active: active, initial: snapshot,
+              openTaskChat: { reference in
+                returningToChat = true
+                openTaskChat(reference)
+              }, didEdit: didEdit
+            )
           case .settings(let page):
             ChatSettingsView(active: active, snapshot: snapshot, page: page)
           }
@@ -575,6 +590,23 @@ private struct WorkRecordDetails: View {
     case .toolInput: "Tool Input"
     case .toolOutput: "Tool Output"
     default: "Content"
+    }
+  }
+}
+
+struct ChatFullHistoryView: View {
+  @Environment(\.dismiss) private var dismiss
+  @State private var history: WorkHistoryModel
+
+  init(active: ActiveClient, snapshot: ChatSnapshot) {
+    _history = State(initialValue: WorkHistoryModel(active: active, snapshot: snapshot))
+  }
+
+  var body: some View {
+    NavigationStack {
+      WorkHistoryView(history: history)
+        .toolbar { Button("Done") { dismiss() } }
+        .task { await history.observe() }
     }
   }
 }

@@ -411,10 +411,9 @@ function useAppContainer(): AppViewProps {
     };
   }, [attempt, local]);
 
-  const chatId = selection.kind === "agent" ? selectedId : undefined;
   const retained = useMemo(
-    () => (chatId ? cache.chat(contextKey, chatId) : undefined),
-    [cache, chatId, contextKey],
+    () => (selectedId ? cache.chat(contextKey, selectedId) : undefined),
+    [cache, selectedId, contextKey],
   );
   const onDenied = useCallback((): void => {
     if (scopeGeneration !== cache.generation(contextKey) || !selectedId) return;
@@ -794,7 +793,28 @@ function AppView({
                   operations={agentOperations}
                   scope={selectedScope}
                   formatError={active ? connectionError : desktopError}
-                  onOpenChat={() => select({ kind: "agent", id: selected.id })}
+                  onOpenChat={(context) => {
+                    if (context && retained) {
+                      if (context.reportId) {
+                        retained.taskReportId = context.reportId;
+                      } else if (context.history) {
+                        retained.taskHistory = true;
+                      } else {
+                        const label = navigator.language.startsWith("ko")
+                          ? "관련 작업"
+                          : "Related task";
+                        const reference = `${label} · ${context.title} (${context.taskId})`;
+                        retained.draft = retained.draft
+                          ? `${retained.draft}
+
+${reference}`
+                          : `${reference}
+
+`;
+                      }
+                    }
+                    select({ kind: "agent", id: selected.id });
+                  }}
                   onSaved={saveProfile}
                 />
               ) : selected && retained ? (

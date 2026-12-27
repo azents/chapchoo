@@ -245,6 +245,7 @@ impl ConversationService {
                             schedules.push(json!({
                                 "schedule_id": row.id(), "time_zone": definition.time_zone,
                                 "first_at_ms": definition.first_at_ms, "recurrence": definition.recurrence,
+                                "before_task_due_ms": definition.before_task_due_ms,
                                 "next_at_ms": row.next_at, "pending_at_ms": row.pending_at,
                                 "moved_original_at_ms": row.original_at, "moved_at_ms": row.moved_at,
                                 "purpose": purpose,

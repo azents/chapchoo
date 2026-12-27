@@ -265,7 +265,12 @@ export function DesktopChat({
     },
     [onDenied, scope],
   );
-  const [selected, setSelected] = useState<File[]>(activeDraft?.files ?? []);
+  const [selected, setSelected] = useState<File[]>(
+    activeDraft?.files ?? retained.draftFiles,
+  );
+  useEffect(() => {
+    retained.draftFiles = selected;
+  }, [retained, selected]);
   const unsettled =
     pending?.state === "sending" || pending?.state === "unknown";
   const [error, setError] = useState<RequestError>();
@@ -310,6 +315,22 @@ export function DesktopChat({
     retained.messages,
     scope ? deny : undefined,
   );
+  useEffect(() => {
+    const report = retained.taskReportId;
+    if (!report || messages.read !== "ready") return;
+    const target = document.getElementById(
+      `message-${encodeURIComponent(report)}`,
+    );
+    if (target) {
+      delete retained.taskReportId;
+      target.scrollIntoView({ block: "center" });
+    } else if (
+      messages.region.older !== undefined &&
+      messages.olderRead === "ready"
+    ) {
+      messages.older();
+    }
+  }, [messages, retained]);
   const recent = useConversationReader(
     readRegion,
     initial,
@@ -321,6 +342,11 @@ export function DesktopChat({
     false,
     false,
   );
+  useEffect(() => {
+    if (!retained.taskHistory) return;
+    delete retained.taskHistory;
+    setHistory({ initial: recent.region, key: null });
+  }, [recent.region, retained]);
   const region = reader.region;
   const { submissions, enqueue, reject } = useChatSubmissions(
     region,

@@ -37,5 +37,6 @@ export interface ChatProps extends Omit<
   desktopNavCollapsed: boolean;
   onToggleDesktopNav: () => void;
   onOpenNav: () => void;
+  onOpenAgentDetails?: SharedChatProps["detailLink"]["onClick"];
   onCloseNav: () => void;
 }

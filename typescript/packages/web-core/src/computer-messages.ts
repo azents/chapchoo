@@ -82,7 +82,8 @@ const english = {
   confirm: "Confirm",
   stopWarning:
     "This interrupts running processes. Files in the saved environment remain; live process state is not preserved.",
-  deleteWarning: "This deletes the Agent, its Computer and all saved data.",
+  deleteWarning:
+    "This deletes the Agent, its Computer and saved data, and cancels its tasks and reminders.",
   forceWarning:
     "Remove this Agent now? Its Computer and data may remain. The background cleanup request is retained, but completion is not confirmed.",
   delayed:
@@ -199,7 +200,8 @@ const korean: ComputerCopy = {
   confirm: "확인",
   stopWarning:
     "실행 중인 프로세스가 중단됩니다. 저장 환경의 파일은 유지되지만, 실행 중인 프로세스 상태는 보존되지 않습니다.",
-  deleteWarning: "에이전트와 컴퓨터, 저장된 데이터가 모두 삭제됩니다.",
+  deleteWarning:
+    "에이전트와 컴퓨터, 저장된 데이터가 삭제되며 작업과 알림이 취소됩니다.",
   forceWarning:
     "지금 에이전트를 강제로 제거할까요? 컴퓨터와 데이터가 남을 수 있습니다. 백그라운드 정리 요청은 유지되지만, 정리가 끝났는지는 확인되지 않았습니다.",
   delayed:
@@ -315,7 +317,8 @@ const japanese: ComputerCopy = {
   confirm: "確認",
   stopWarning:
     "実行中のプロセスを中断します。保存環境のファイルは残りますが、プロセスの実行状態は保持されません。",
-  deleteWarning: "エージェントとコンピューター、保存データをすべて削除します。",
+  deleteWarning:
+    "エージェント、コンピューター、保存データを削除し、タスクとリマインダーを取り消します。",
   forceWarning:
     "今すぐエージェントを強制削除しますか？コンピューターやデータが残る場合があります。バックグラウンドでのクリーンアップ要求は維持されますが、完了は確認できていません。",
   delayed:
@@ -433,7 +436,7 @@ const french: ComputerCopy = {
   stopWarning:
     "Les processus en cours seront interrompus. Les fichiers de l’environnement persistant seront conservés, mais pas l’état des processus en cours.",
   deleteWarning:
-    "L’Agent, son ordinateur et toutes les données enregistrées seront supprimés.",
+    "L’Agent, son ordinateur et ses données seront supprimés. Ses tâches et rappels seront annulés.",
   forceWarning:
     "Retirer cet Agent maintenant ? Son ordinateur et ses données peuvent subsister. La demande de nettoyage en arrière-plan est maintenue, mais son achèvement n’est pas confirmé.",
   delayed:

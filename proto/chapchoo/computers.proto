@@ -55,6 +55,12 @@ message AgentTaskPageRequest {
 message AgentTaskPage {
   repeated AgentTaskSummary tasks = 1;
   optional string next_cursor = 2;
+  AgentTaskAttention attention = 3;
+}
+enum AgentTaskAttention {
+  AGENT_TASK_ATTENTION_UNSPECIFIED = 0;
+  AGENT_TASK_ATTENTION_APPROVAL = 1;
+  AGENT_TASK_ATTENTION_CONNECTION = 2;
 }
 enum AgentTaskState {
   AGENT_TASK_STATE_UNSPECIFIED = 0;
@@ -666,6 +672,12 @@ message LocalInputRequest {
 message LocalInputState { bool needs_execution = 1; }
 
 service LocalAgents {
+  rpc ListTasks(AgentTaskPageRequest) returns (AgentTaskPage);
+  rpc GetTask(AgentTaskRequest) returns (AgentTaskDetail);
+  rpc ReadTaskDocument(AgentTaskDocumentRequest) returns (AgentTaskDocumentChunk);
+  rpc TaskActivity(AgentTaskActivityRequest) returns (AgentTaskActivity);
+  rpc ControlTaskExecution(AgentTaskExecutionCommand) returns (AgentTaskExecutionReceipt);
+  rpc ChangeTask(AgentTaskChange) returns (AgentTaskChangeReceipt);
   rpc InputState(LocalInputRequest) returns (LocalInputState);
   rpc ResumeInput(LocalInputRequest) returns (google.protobuf.Empty);
   rpc List(AgentListRequest) returns (AgentList);

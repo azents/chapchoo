@@ -46,6 +46,8 @@ impl fmt::Debug for AgentTaskSchedulePurpose {
 #[serde(deny_unknown_fields)]
 pub struct AgentTaskScheduleDefinition {
     pub first_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_task_due_ms: Option<i64>,
     pub time_zone: String,
     pub recurrence: TaskRecurrence,
     pub resolution: LocalTimeResolution,
@@ -60,9 +62,12 @@ impl fmt::Debug for AgentTaskScheduleDefinition {
 }
 
 impl AgentTaskScheduleDefinition {
-    pub(super) fn time(&self) -> Result<TaskScheduleTime, chapchoo_domain::InvalidTaskSchedule> {
+    pub(super) fn time_at(
+        &self,
+        first_at_ms: i64,
+    ) -> Result<TaskScheduleTime, chapchoo_domain::InvalidTaskSchedule> {
         TaskScheduleTime::new(
-            self.first_at_ms,
+            first_at_ms,
             &self.time_zone,
             self.recurrence,
             self.resolution,
@@ -78,8 +83,26 @@ impl AgentTaskScheduleDefinition {
         if text.len() > MAX_ACTION_BYTES || text.trim().is_empty() || text.contains('\0') {
             return Err(StoreError::InvalidInput);
         }
-        self.time().map_err(|_| StoreError::InvalidInput)?;
+        if let Some(lead) = self.before_task_due_ms
+            && (lead <= 0
+                || self.recurrence != TaskRecurrence::Once
+                || self.end_at_ms.is_some()
+                || !matches!(self.purpose, AgentTaskSchedulePurpose::AgentAction { .. }))
+        {
+            return Err(StoreError::InvalidInput);
+        }
+        self.time_at(self.first_at_ms)
+            .map_err(|_| StoreError::InvalidInput)?;
         Ok(())
+    }
+
+    pub(super) fn first_at(&self, task_due: Option<i64>) -> Result<i64, StoreError> {
+        match self.before_task_due_ms {
+            Some(lead) => task_due
+                .and_then(|due| due.checked_sub(lead))
+                .ok_or(StoreError::InvalidInput),
+            None => Ok(self.first_at_ms),
+        }
     }
 }
 
@@ -109,6 +132,8 @@ pub(super) struct IdRow {
 struct ScheduleTaskRevision {
     #[diesel(sql_type=BigInt)]
     revision: i64,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    due_at: Option<i64>,
 }
 
 #[derive(diesel::QueryableByName)]
@@ -145,7 +170,47 @@ struct ScheduleRow {
     busy: bool,
     #[diesel(sql_type=Nullable<BigInt>)]
     schedule_cutoff: Option<i64>,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    task_due_at: Option<i64>,
 }
+
+#[derive(diesel::QueryableByName)]
+pub(super) struct OutstandingSchedule {
+    #[diesel(sql_type=IdentitySql)]
+    pub(super) id: EntityId,
+    #[diesel(sql_type=Text)]
+    pub(super) definition: String,
+}
+
+macro_rules! retime_relative_checkpoints {
+    ($connection:expr, $dialect:expr, $task:expr, $task_due:expr) => {{
+        use $crate::conversations::task_schedules::{AgentTaskScheduleDefinition, OutstandingSchedule};
+        let schedules = diesel::sql_query($dialect.query(
+            "SELECT id,definition FROM agent_task_schedules
+             WHERE task_id=? AND (next_at IS NOT NULL OR pending_at IS NOT NULL)",
+        ))
+        .bind::<IdentitySql, _>($task)
+        .load::<OutstandingSchedule>($connection)
+        .await?;
+        for schedule in schedules {
+            let definition: AgentTaskScheduleDefinition =
+                serde_json::from_str(&schedule.definition).map_err(|_| StoreError::Integrity)?;
+            if definition.before_task_due_ms.is_none() {
+                continue;
+            }
+            let checkpoint = definition.first_at($task_due)?;
+            definition.time_at(checkpoint).map_err(|_| StoreError::InvalidInput)?;
+            diesel::sql_query($dialect.query(
+                "UPDATE agent_task_schedules SET next_at=?,pending_at=NULL,calendar_problem=NULL WHERE id=?",
+            ))
+            .bind::<BigInt, _>(checkpoint)
+            .bind::<IdentitySql, _>(schedule.id)
+            .execute($connection)
+            .await?;
+        }
+    }};
+}
+pub(super) use retime_relative_checkpoints;
 
 impl Store {
     /// Store one owner-approved schedule. Trades a request identity for a stable schedule ID.
@@ -189,7 +254,7 @@ impl Store {
         operation!(self, notify Agent(agent_id), |connection, dialect| {
             admit_agent_task!(self, connection, dialect, authority, agent);
             let current = diesel::sql_query(dialect.query(
-                "SELECT revision FROM agent_tasks WHERE id=? AND agent_id=? AND state IN ('ACTIVE','PAUSED')"
+                "SELECT revision,due_at FROM agent_tasks WHERE id=? AND agent_id=? AND state IN ('ACTIVE','PAUSED')"
             ))
             .bind::<IdentitySql, _>(task)
             .bind::<IdentitySql, _>(agent)
@@ -198,7 +263,8 @@ impl Store {
             .optional()?
             .ok_or(StoreError::NotFound)?;
             if let Some(row) = diesel::sql_query(dialect.query(
-                "SELECT id,task_id,definition,next_at,pending_at,FALSE AS busy,CAST(NULL AS BIGINT) AS schedule_cutoff
+                "SELECT id,task_id,definition,next_at,pending_at,FALSE AS busy,
+                    CAST(NULL AS BIGINT) AS schedule_cutoff,CAST(NULL AS BIGINT) AS task_due_at
                  FROM agent_task_schedules WHERE task_id=? AND request_id=?"
             ))
             .bind::<IdentitySql, _>(task)
@@ -213,6 +279,9 @@ impl Store {
             }
             if expected_revision.is_some_and(|expected| current.revision != expected) {
                 return Err(StoreError::Conflict);
+            }
+            if definition.first_at(current.due_at)? != definition.first_at_ms {
+                return Err(StoreError::InvalidInput);
             }
             let accepted_at = crate::directory::database_now!(connection, dialect);
             let id = EntityId::generate(accepted_at)?;
@@ -371,7 +440,7 @@ impl Store {
         continuously_observed_since_ms: i64,
     ) -> Result<Option<AgentTaskRunAdmission>, StoreError> {
         let schedule = EntityId::from_dto(EntityKind::AgentTaskSchedule, schedule_id)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after changes, |connection, dialect| {
             let Some(target) = diesel::sql_query(dialect.query(
                 "SELECT a.id AS agent_id,a.owner_user_id FROM agent_task_schedules s
                  JOIN agent_tasks t ON t.id=s.task_id JOIN agents a ON a.id=t.agent_id WHERE s.id=?"
@@ -401,7 +470,7 @@ impl Store {
                 return Ok(None);
             }
             let Some(row) = diesel::sql_query(dialect.query(
-                "SELECT s.id,s.task_id,s.definition,s.next_at,s.pending_at,t.schedule_cutoff,
+                "SELECT s.id,s.task_id,s.definition,s.next_at,s.pending_at,t.schedule_cutoff,t.due_at AS task_due_at,
                      EXISTS(SELECT 1 FROM agent_task_runs r WHERE r.schedule_id=s.id AND r.finished_at IS NULL) AS busy
                  FROM agent_task_schedules s JOIN agent_tasks t ON t.id=s.task_id
                  WHERE s.id=? AND t.agent_id=? AND t.state='ACTIVE'"
@@ -422,7 +491,8 @@ impl Store {
                 .pending_at
                 .filter(|due| row.schedule_cutoff.is_none_or(|cutoff| *due > cutoff));
             if let Some(cursor) = row.next_at.filter(|&at| at <= now) {
-                let time = definition.time().map_err(|_| StoreError::Integrity)?;
+                let first_at = definition.first_at(row.task_due_at).map_err(|_| StoreError::Integrity)?;
+                let time = definition.time_at(first_at).map_err(|_| StoreError::Integrity)?;
                 let cursor = cursor.max(
                     row.schedule_cutoff
                         .map_or(cursor, |cutoff| cutoff.saturating_add(1)),
@@ -472,7 +542,7 @@ impl Store {
             .get_result::<Effective>(connection)
             .await?
             .due_at;
-            diesel::sql_query(dialect.query(
+            let consumed_moves = diesel::sql_query(dialect.query(
                 "UPDATE agent_task_occurrence_moves SET consumed=TRUE
                  WHERE schedule_id=? AND is_current=TRUE AND consumed=FALSE AND moved_at<=?",
             ))
@@ -482,8 +552,8 @@ impl Store {
             .await?;
             due_at = due_at.max(moved);
             let pending_at = if row.busy { due_at } else { None };
-            if next_at != row.next_at || pending_at != row.pending_at || calendar_problem.is_some()
-            {
+            let changed = next_at != row.next_at || pending_at != row.pending_at || calendar_problem.is_some();
+            if changed {
                 diesel::sql_query(
                     dialect
                         .query("UPDATE agent_task_schedules SET next_at=?,pending_at=?,calendar_problem=COALESCE(?,calendar_problem) WHERE id=?"),
@@ -494,6 +564,11 @@ impl Store {
                 .bind::<IdentitySql, _>(schedule)
                 .execute(connection)
                 .await?;
+            }
+            if changed || consumed_moves != 0 || (!row.busy && due_at.is_some()) {
+                changes.push(chapchoo_changes::Change::Agent(
+                    target.agent_id.to_dto(EntityKind::Agent)
+                ));
             }
             if row.busy {
                 return Ok(None);

@@ -82,6 +82,18 @@ if the call published a message; it does not echo the message body.
 There is no recall promise after dispatch. Ordinary commentary/final model output
 stays in captured records and does not invoke this operation.
 
+## Ongoing Agent responsibilities
+
+The sealed Chapchoo tool catalogue can expose `list_tasks`, `read_task`,
+`save_task`, `change_task`, `schedule_task` and `submit_task_results` under
+the current native owner. Reads and edits stay within the Agent's private
+scope. Saves and schedule changes carry exact request identities. The result
+tool acts on explicitly assigned run IDs under their native grant and can
+publish a task report without settling the user's independent reply Work.
+
+See [task storage and execution](agent-task-storage.md#execution-reviews-and-recovery)
+for assignment, review, evidence and recovery.
+
 ## User receipt publication order
 
 Before native input dispatch, Connector installs a bounded memory-only ticket
