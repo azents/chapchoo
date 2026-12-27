@@ -109,21 +109,30 @@ conversation boundary; fixed reminders use their independent publication path.
 
 ## Owner surfaces
 
-The individual Agent details page on Web, macOS and iOS links to Tasks. Hosted
-and paired Mac routes apply the same private owner checks. The web route
-server-renders an admitted list or selected detail. A client can page through
-task summaries and recent runs and read the Markdown document and handover at
-a specific revision.
+On Web, macOS and iOS, the activity indicator in the Agent's Chat opens the
+Activity sheet. The task preview follows the Agent identity. View all opens the
+ordered owner list within the sheet. Back returns to the originating view.
+Hosted and paired Mac routes apply the same private owner checks.
 
-The view shows the task's lifecycle, applicable schedule times, review facts and
-recent outcomes. Owner controls follow the available lifecycle and run state.
-A detail can return to the existing conversation with an editable task reference,
-open a confirmed report, or open Full History. These actions preserve the
-composer draft. The Agent task list can direct the owner to Chat when one of its runs is
-waiting for a usable Computer connection, or when the current conversation
-has an open action approval. The list does not attribute approval to a run.
-Approvals, ordinary questions and connection recovery use the existing Chat
-surfaces.
+The owner list orders running tasks, then active tasks by the next scheduled
+occurrence, other active tasks by meaningful change, and paused tasks. Completed
+tasks form a separate collapsed group. The owner projection includes counts
+and computes timing from the same calendar state used by details. Review
+decisions do not change the last actual check. Completion time is saved on the
+task state transition. Older records without a recorded completion time show
+their Completed state.
+
+The Agent can store a one-line summary on the task and change it with a
+revision-checked result edit. The schedule definition can carry its own
+Agent-authored title. These fields are independent of the private review summary
+and the reminder or execution instruction. The client reads the working document
+and handover at a specific revision and renders them as read-only Markdown.
+
+Detail links can open a confirmed report or Full History while preserving the
+composer draft. The owner requests task changes in ordinary Chat. Owner controls
+follow the lifecycle and execution state. Approvals, ordinary questions and
+connection recovery retain their existing Chat surfaces.
+
 
 ## Connections
 

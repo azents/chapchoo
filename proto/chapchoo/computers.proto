@@ -56,6 +56,8 @@ message AgentTaskPage {
   repeated AgentTaskSummary tasks = 1;
   optional string next_cursor = 2;
   AgentTaskAttention attention = 3;
+  optional uint32 open_count = 4;
+  optional uint32 completed_count = 5;
 }
 enum AgentTaskAttention {
   AGENT_TASK_ATTENTION_UNSPECIFIED = 0;
@@ -76,6 +78,11 @@ message AgentTaskSummary {
   optional int64 resume_at_ms = 5;
   optional int64 due_at_ms = 6;
   int64 changed_at_ms = 7;
+  optional string summary = 8;
+  optional int64 completed_at_ms = 9;
+  optional int64 last_checked_at_ms = 10;
+  optional int64 next_at_ms = 11;
+  optional bool running = 12;
 }
 message AgentTaskRequest {
   string agent_id = 1;
@@ -137,6 +144,7 @@ message AgentTaskSchedule {
   optional int64 pending_at_ms = 6;
   bool calendar_needs_resolution = 7;
   bool fixed_reminder = 8;
+  optional string title = 9;
 }
 enum AgentTaskRecurrence {
   AGENT_TASK_RECURRENCE_UNSPECIFIED = 0;

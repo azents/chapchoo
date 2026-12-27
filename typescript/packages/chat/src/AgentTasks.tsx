@@ -1,15 +1,27 @@
 "use client";
 
-import { Alert, Button, Group, Modal, Stack, Text, Title } from "@mantine/core";
+import {
+  ActionIcon,
+  Alert,
+  Button,
+  Group,
+  Menu,
+  Modal,
+  Stack,
+  Text,
+} from "@mantine/core";
 import { useDocumentVisibility } from "@mantine/hooks";
 import {
   AgentTaskAttention,
   AgentTaskDocumentField,
   AgentTaskExecutionState,
   AgentTaskReviewOutcome,
+  AgentTaskRecurrence as Recurrence,
   AgentTaskState,
 } from "@chapchoo/rpc-client/wire/computers";
 import { useEffect, useRef, useState } from "react";
+import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
+import classes from "./AgentTasks.module.css";
 import { LoadingFeedback } from "@chapchoo/ui/Feedback";
 import { affects, useChanges } from "./changes";
 import { readTaskDocument } from "./agentTaskClient";
@@ -18,13 +30,15 @@ import type {
   AgentTaskActivity,
   AgentTaskChange,
   AgentTaskPage,
+  AgentTaskSummary,
+  AgentTaskSchedule,
 } from "@chapchoo/rpc-client/wire/computers";
 import type { ReactElement } from "react";
 import type { AgentTaskClient, AgentTaskSnapshot } from "./agentTaskClient";
 
 type TaskData =
   | { kind: "list"; page: AgentTaskPage }
-  | { kind: "detail"; snapshot: AgentTaskSnapshot };
+  | { kind: "detail"; snapshot: AgentTaskSnapshot; working?: string };
 
 export type TaskChatFocus = {
   taskId: string;
@@ -34,13 +48,28 @@ export type TaskChatFocus = {
 };
 type Edit = "pause" | "resume" | "complete" | "reopen" | "delete";
 
+export type TaskRoute =
+  | { page: "preview" | "list" }
+  | { page: "detail"; id: string; from: "preview" | "list" };
+export interface TaskSheet {
+  route: TaskRoute;
+  navigate: (route: TaskRoute) => void;
+  client: AgentTaskClient;
+  timeZone: string;
+  update?: number;
+  formatError?: (error: unknown) => string;
+  rejected?: (error: unknown) => boolean;
+  openChat: (context?: TaskChatFocus) => void;
+}
+
 interface AgentTasksProps {
   agentId: string;
   client: AgentTaskClient;
   locale: string;
   timeZone: string;
   selected?: string;
-  initial?: TaskData;
+  preview: boolean;
+  showAll: () => void;
   update?: number;
   select: (taskId?: string) => void;
   openChat: (context: TaskChatFocus) => void;
@@ -50,7 +79,22 @@ interface AgentTasksProps {
 }
 
 const en = {
-  tasks: "Tasks",
+  tasks: "Task list",
+  detail: "Task details",
+  viewAll: "View all",
+  chat: "Go to chat",
+  hide: "Hide handover",
+  actions: "More actions",
+  once: "Once",
+  daily: "Daily",
+  weekly: "Weekly",
+  weekdays: "Weekdays",
+  monthly: "Monthly",
+  lastDay: "Last day of the month",
+  interval: "Every {n} seconds",
+  reminder: "Reminder",
+  scheduled: "Scheduled run",
+  past: "Completed tasks ({n})",
   empty: "No tasks yet",
   loading: "Loading tasks…",
   retry: "Try again",
@@ -66,12 +110,10 @@ const en = {
   next: "Next",
   pending: "Pending",
   schedule: "Schedule",
-  activity: "Recent activity",
-  document: "Working document",
-  handover: "Handover",
+  activity: "Activity",
+  handover: "View handover",
   checked: "Last checked",
   reviewError: "The latest review couldn’t run.",
-  openChat: "Discuss in chat",
   fullHistory: "Full history",
   report: "Open report",
   noRuns: "No runs yet",
@@ -102,8 +144,23 @@ const en = {
 };
 
 const ko: typeof en = {
-  tasks: "작업",
-  empty: "아직 작업이 없습니다",
+  tasks: "작업 목록",
+  detail: "작업 상세",
+  viewAll: "전체 보기",
+  chat: "대화로 이동",
+  hide: "인수인계 접기",
+  actions: "더 보기",
+  once: "한 번",
+  daily: "매일",
+  weekly: "매주",
+  weekdays: "평일마다",
+  monthly: "매월",
+  lastDay: "매월 마지막 날",
+  interval: "{n}초마다",
+  reminder: "알림",
+  scheduled: "예약 실행",
+  past: "완료한 작업 {n}개",
+  empty: "아직 작업이 없어요.",
   loading: "작업을 불러오는 중…",
   retry: "다시 시도",
   loadError: "작업을 불러오지 못했습니다.",
@@ -111,19 +168,17 @@ const ko: typeof en = {
   more: "더 보기",
   back: "이 에이전트의 작업",
   active: "진행 중",
-  paused: "일시 정지",
+  paused: "일시정지",
   completed: "완료",
   due: "기한",
   resumes: "재개 예정",
   next: "다음",
   pending: "대기 중",
   schedule: "일정",
-  activity: "최근 실행",
-  document: "작업 문서",
-  handover: "인수인계",
+  activity: "활동 기록",
+  handover: "인수인계 보기",
   checked: "마지막 확인",
   reviewError: "최근 작업 검토를 실행하지 못했습니다.",
-  openChat: "채팅에서 이야기하기",
   fullHistory: "전체 기록",
   report: "보고 열기",
   noRuns: "아직 실행 기록이 없습니다",
@@ -137,8 +192,8 @@ const ko: typeof en = {
   changed: "작업이 변경됐습니다. 현재 내용을 확인한 뒤 다시 시도해 주세요.",
   approval: "채팅에서 승인 확인",
   reconnect: "채팅에서 다시 연결",
-  run: "한 번 실행",
-  stop: "실행 중지",
+  run: "지금 실행",
+  stop: "이번 실행 중지",
   queued: "실행 대기",
   running: "실행 중",
   succeeded: "성공",
@@ -158,7 +213,34 @@ type LoadState =
   | { kind: "error"; message: string }
   | { kind: "ready"; data: TaskData };
 
-export function AgentTasks(props: AgentTasksProps): ReactElement {
+export function taskCopy(locale: string): typeof en {
+  return locale.startsWith("ko") ? ko : en;
+}
+
+export function AgentTasks({
+  sheet,
+  agentId,
+  locale,
+}: {
+  sheet: TaskSheet;
+  agentId: string;
+  locale: string;
+}): ReactElement {
+  const { route, navigate, openChat, ...rest } = sheet;
+  const selected = route.page === "detail" ? route.id : undefined;
+  const from = route.page === "detail" ? route.from : route.page;
+  const props: AgentTasksProps = {
+    ...rest,
+    agentId,
+    locale,
+    selected,
+    preview: route.page === "preview",
+    showAll: () => navigate({ page: "list" }),
+    select: (id) =>
+      navigate(id ? { page: "detail", id, from } : { page: from }),
+    openChat,
+    openAgentChat: () => openChat(),
+  };
   return (
     <TaskScreen
       key={JSON.stringify([props.agentId, props.selected])}
@@ -170,7 +252,8 @@ export function AgentTasks(props: AgentTasksProps): ReactElement {
 function useTaskScreen({
   agentId,
   selected,
-  initial,
+  preview,
+  showAll,
   locale,
   timeZone,
   client,
@@ -181,10 +264,10 @@ function useTaskScreen({
   formatError,
   rejected,
 }: AgentTasksProps) {
-  const copy = locale.startsWith("ko") ? ko : en;
-  const [load, setLoad] = useState<LoadState>(
-    initial ? { kind: "ready", data: initial } : { kind: "loading" },
-  );
+  const copy = taskCopy(locale);
+  const [past, togglePast] = useState(false);
+  const [expanded, expand] = useState(false);
+  const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<{
@@ -212,8 +295,11 @@ function useTaskScreen({
   const time = (value: bigint, zone = timeZone): string => {
     try {
       return new Intl.DateTimeFormat(locale, {
-        dateStyle: "medium",
-        timeStyle: "short",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+
         timeZone: zone,
       }).format(Number(value));
     } catch (error) {
@@ -229,14 +315,23 @@ function useTaskScreen({
       if (!selected)
         return {
           kind: "list",
-          page: await client.list({ agentId, limit: 30 }),
+          page: await client.list({ agentId, limit: preview ? 2 : 30 }),
         };
       const task = { agentId, taskId: selected };
       const [detail, activity] = await Promise.all([
         client.get(task),
         client.activity({ task, limit: 5 }),
       ]);
-      return { kind: "detail", snapshot: { detail, activity } };
+      const working =
+        detail.hasWorkingDocument && detail.summary
+          ? await readTaskDocument(
+              client,
+              task,
+              detail.summary.revision,
+              AgentTaskDocumentField.AGENT_TASK_DOCUMENT_FIELD_WORKING_DOCUMENT,
+            )
+          : undefined;
+      return { kind: "detail", snapshot: { detail, activity }, working };
     };
     void read().then(
       (data) => {
@@ -259,6 +354,7 @@ function useTaskScreen({
     copy.loadError,
     formatError,
     refresh,
+    preview,
     selected,
     update,
     visibility,
@@ -366,7 +462,14 @@ function useTaskScreen({
             page: {
               ...next,
               attention: current.data.page.attention,
-              tasks: [...current.data.page.tasks, ...next.tasks],
+              tasks: Array.from(
+                new Map(
+                  [...current.data.page.tasks, ...next.tasks].map((item) => [
+                    item.taskId,
+                    item,
+                  ]),
+                ).values(),
+              ),
             },
           },
         };
@@ -396,7 +499,7 @@ function useTaskScreen({
         return {
           kind: "ready",
           data: {
-            kind: "detail",
+            ...current.data,
             snapshot: {
               detail: snapshot.detail,
               activity: {
@@ -427,7 +530,13 @@ function useTaskScreen({
     openChat,
     openAgentChat,
     setConfirm,
-    dismissDocument: () => setDocument(undefined),
+    preview,
+    showAll,
+    past,
+    togglePast,
+    expanded,
+    expand,
+    locale,
     reload,
     appendTasks,
     appendActivity,
@@ -449,12 +558,17 @@ function TaskPresentation({
   confirm,
   document,
   time,
-  selected,
   select,
   openChat,
   openAgentChat,
   setConfirm,
-  dismissDocument,
+  preview,
+  showAll,
+  past,
+  togglePast,
+  expanded,
+  expand,
+  locale,
   reload,
   appendTasks,
   appendActivity,
@@ -467,11 +581,6 @@ function TaskPresentation({
   if (load.kind === "error")
     return (
       <Stack align="start">
-        {selected && (
-          <Button variant="subtle" onClick={() => select()}>
-            {copy.back}
-          </Button>
-        )}
         <Alert role="alert">{load.message}</Alert>
         <Button variant="default" onClick={reload}>
           {copy.retry}
@@ -480,67 +589,117 @@ function TaskPresentation({
     );
 
   const data = load.data;
-  const states = {
-    [AgentTaskState.AGENT_TASK_STATE_UNSPECIFIED]: "",
-    [AgentTaskState.UNRECOGNIZED]: "",
-    [AgentTaskState.AGENT_TASK_STATE_ACTIVE]: copy.active,
-    [AgentTaskState.AGENT_TASK_STATE_PAUSED]: copy.paused,
-    [AgentTaskState.AGENT_TASK_STATE_COMPLETED]: copy.completed,
-  };
   if (data.kind === "list") {
     const { page } = data;
+    const current = page.tasks.filter((t) => t.state !== completed);
+    const archived = page.tasks.filter((t) => t.state === completed);
+    const openCount = page.openCount ?? current.length;
+    const completedCount = page.completedCount ?? archived.length;
     const attention =
       page.attention === AgentTaskAttention.AGENT_TASK_ATTENTION_APPROVAL
         ? copy.approval
         : page.attention === AgentTaskAttention.AGENT_TASK_ATTENTION_CONNECTION
           ? copy.reconnect
           : null;
+    const row = (task: AgentTaskSummary): ReactElement => {
+      const tag = task.running
+        ? copy.running
+        : task.state === pausedState
+          ? copy.paused
+          : task.state === completed
+            ? task.completedAtMs === undefined
+              ? copy.completed
+              : time(task.completedAtMs)
+            : task.nextAtMs !== undefined
+              ? time(task.nextAtMs)
+              : task.dueAtMs !== undefined
+                ? time(task.dueAtMs)
+                : task.lastCheckedAtMs !== undefined
+                  ? copy.checked + " · " + time(task.lastCheckedAtMs)
+                  : null;
+      return (
+        <button
+          type="button"
+          key={task.taskId}
+          className={classes.row}
+          data-task-id={task.taskId}
+          onClick={() => select(task.taskId)}
+        >
+          <span className={classes.body}>
+            <strong>{task.title}</strong>
+            {task.summary && <small>{task.summary}</small>}
+          </span>
+          {tag && (
+            <span className={classes.tag}>
+              {task.state === pausedState && <Icon name="pause" size={13} />}
+              {tag}
+            </span>
+          )}
+          <NavigationIcon name="forward" size="sm" />
+        </button>
+      );
+    };
     return (
-      <Stack gap="lg">
-        <Title order={2}>{copy.tasks}</Title>
-        {attention && (
-          <Button
-            variant="light"
-            onClick={openAgentChat}
-            style={{ alignSelf: "start" }}
+      <section
+        className={classes.tasks}
+        data-preview={preview}
+        aria-label={copy.tasks}
+      >
+        {preview && (
+          <button
+            type="button"
+            className={classes.link}
+            onClick={page.tasks.length ? showAll : openAgentChat}
           >
+            <strong>
+              {copy.tasks}
+              {openCount > 0 && (
+                <span>
+                  {openCount}
+                  {locale.startsWith("ko") ? "개" : ""}
+                </span>
+              )}
+            </strong>
+            <span>
+              {page.tasks.length ? copy.viewAll : copy.chat}
+              <NavigationIcon name="forward" size="sm" />
+            </span>
+          </button>
+        )}
+        {!preview && attention && (
+          <Button variant="light" onClick={openAgentChat}>
             {attention}
           </Button>
         )}
-        {page.tasks.length ? (
-          <Stack gap="xs">
-            {page.tasks.map((task) => (
-              <Button
-                key={task.taskId}
-                variant="default"
-                onClick={() => select(task.taskId)}
-                styles={{ inner: { justifyContent: "space-between" } }}
-                rightSection={
-                  <Text size="xs" c="dimmed">
-                    {states[task.state]}
-                    {task.dueAtMs !== undefined && ` · ${time(task.dueAtMs)}`}
-                    {task.resumeAtMs !== undefined &&
-                      ` · ${time(task.resumeAtMs)}`}
-                  </Text>
-                }
-              >
-                {task.title}
-              </Button>
-            ))}
-          </Stack>
-        ) : (
-          <Text c="dimmed">{copy.empty}</Text>
+        {!page.tasks.length && (
+          <Text size="sm" mt="sm" c="dimmed">
+            {copy.empty}
+          </Text>
+        )}
+        {(preview ? current.slice(0, 2) : current).map(row)}
+        {!preview && completedCount > 0 && (
+          <>
+            <button
+              type="button"
+              className={classes.fold}
+              aria-expanded={past}
+              onClick={() => togglePast(!past)}
+            >
+              <NavigationIcon name={past ? "down" : "forward"} size="sm" />
+              {copy.past.replace("{n}", String(completedCount))}
+            </button>
+            {past && archived.map(row)}
+          </>
         )}
         {notice && <Alert role="alert">{notice}</Alert>}
-        {page.nextCursor && (
+        {!preview && page.nextCursor && (
           <Button variant="subtle" loading={busy} onClick={appendTasks}>
             {copy.more}
           </Button>
         )}
-      </Stack>
+      </section>
     );
   }
-
   const { detail, activity } = data.snapshot;
   const summary = detail.summary;
   if (!summary) return <Alert role="alert">{copy.loadError}</Alert>;
@@ -562,160 +721,146 @@ function TaskPresentation({
     [AgentTaskExecutionState.AGENT_TASK_EXECUTION_STATE_SKIPPED]: copy.skipped,
   };
 
-  const focus = (reportId?: string): void =>
+  const focus = (reportId: string | undefined): void =>
     openChat({ taskId: summary.taskId, title: summary.title, reportId });
 
+  const revision = summary.revision;
+  const handover = expanded && document?.revision === revision;
   return (
-    <Stack gap="lg">
-      <Button
-        variant="subtle"
-        style={{ alignSelf: "start" }}
-        onClick={() => select()}
-      >
-        {copy.back}
-      </Button>
-      <Stack gap="xs">
-        <Title order={2}>{summary.title}</Title>
-        <Text size="sm" c="dimmed">
-          {states[summary.state]}
-        </Text>
-        <Text style={{ whiteSpace: "pre-wrap" }}>{detail.instruction}</Text>
-        {summary.dueAtMs !== undefined && (
-          <Text size="sm">
-            {copy.due} · {time(summary.dueAtMs)}
-          </Text>
-        )}
-        {summary.resumeAtMs !== undefined && (
-          <Text size="sm">
-            {copy.resumes} · {time(summary.resumeAtMs)}
-          </Text>
-        )}
-        {activity.lastCheckedAtMs !== undefined && (
-          <Text size="sm" c="dimmed">
-            {copy.checked} · {time(activity.lastCheckedAtMs)}
-          </Text>
-        )}
-        {activity.review?.outcome ===
-          AgentTaskReviewOutcome.AGENT_TASK_REVIEW_OUTCOME_FAILED && (
-          <Text size="sm" c="dimmed">
-            {copy.reviewError}
-          </Text>
-        )}
-      </Stack>
-      <Group>
-        <Button onClick={() => focus()}>{copy.openChat}</Button>
-        {activity.canRunOnce && (
-          <Button
-            variant="default"
-            disabled={busy}
-            onClick={() => execute(summary)}
-          >
-            {copy.run}
-          </Button>
-        )}
-        {ready && (
-          <Button
-            variant="default"
-            disabled={busy}
-            onClick={() => change("pause", summary)}
-          >
-            {copy.pause}
-          </Button>
-        )}
-        {paused && (
-          <Button
-            variant="default"
-            disabled={busy}
-            onClick={() => change("resume", summary)}
-          >
-            {copy.resume}
-          </Button>
-        )}
-        {(ready || paused) && (
-          <Button
-            variant="subtle"
-            disabled={busy}
-            onClick={() =>
-              setConfirm({ edit: "complete", revision: summary.revision })
-            }
-          >
-            {copy.complete}
-          </Button>
-        )}
-        {summary.state === AgentTaskState.AGENT_TASK_STATE_COMPLETED && (
-          <Button
-            variant="default"
-            disabled={busy}
-            onClick={() => change("reopen", summary)}
-          >
-            {copy.reopen}
-          </Button>
-        )}
-      </Group>
-      <Group>
-        {detail.hasWorkingDocument && (
-          <Button
-            variant="subtle"
-            disabled={busy}
-            onClick={() =>
-              showDocument(
-                summary,
-                AgentTaskDocumentField.AGENT_TASK_DOCUMENT_FIELD_WORKING_DOCUMENT,
-                copy.document,
-              )
-            }
-          >
-            {copy.document}
-          </Button>
-        )}
-        {detail.hasHandover && (
-          <Button
-            variant="subtle"
-            disabled={busy}
-            onClick={() =>
-              showDocument(
-                summary,
-                AgentTaskDocumentField.AGENT_TASK_DOCUMENT_FIELD_HANDOVER,
-                copy.handover,
-              )
-            }
-          >
-            {copy.handover}
-          </Button>
-        )}
-      </Group>
-      {activity.schedules.length > 0 && (
-        <Stack gap="xs">
-          <Title order={3}>{copy.schedule}</Title>
-          {activity.schedules.map((schedule) => (
-            <Stack key={schedule.scheduleId} gap={0}>
-              {schedule.nextAtMs !== undefined && (
-                <Text size="sm">
-                  {copy.next} · {time(schedule.nextAtMs, schedule.timeZone)} ·{" "}
-                  {schedule.timeZone}
-                </Text>
-              )}
-              {schedule.pendingAtMs !== undefined && (
-                <Text size="sm">
-                  {copy.pending} ·{" "}
-                  {time(schedule.pendingAtMs, schedule.timeZone)} ·{" "}
-                  {schedule.timeZone}
-                </Text>
-              )}
-              {schedule.calendarNeedsResolution && (
-                <Text size="sm">{copy.calendar}</Text>
-              )}
-            </Stack>
-          ))}
-        </Stack>
-      )}
-      <Stack gap="xs">
-        <Group justify="space-between">
-          <Title order={3}>{copy.activity}</Title>
-          {activity.conversationId && (
-            <Button
+    <section className={classes.view}>
+      <div className={classes.title}>
+        <h2>{summary.title}</h2>
+        <Menu position="bottom-end" withinPortal={false}>
+          <Menu.Target>
+            <ActionIcon
               variant="subtle"
-              size="compact-sm"
+              disabled={busy}
+              aria-label={copy.actions}
+            >
+              <Icon name="more" size={21} />
+            </ActionIcon>
+          </Menu.Target>
+          <Menu.Dropdown>
+            {activity.canRunOnce && (
+              <Menu.Item onClick={() => execute(summary)}>{copy.run}</Menu.Item>
+            )}
+            {ready && (
+              <Menu.Item onClick={() => change("pause", summary)}>
+                {copy.pause}
+              </Menu.Item>
+            )}
+            {paused && (
+              <Menu.Item onClick={() => change("resume", summary)}>
+                {copy.resume}
+              </Menu.Item>
+            )}
+            {(ready || paused) && (
+              <Menu.Item
+                onClick={() => setConfirm({ edit: "complete", revision })}
+              >
+                {copy.complete}
+              </Menu.Item>
+            )}
+            {summary.state === completed && (
+              <Menu.Item onClick={() => change("reopen", summary)}>
+                {copy.reopen}
+              </Menu.Item>
+            )}
+            <Menu.Item
+              color="red"
+              onClick={() => setConfirm({ edit: "delete", revision })}
+            >
+              {copy.delete}
+            </Menu.Item>
+          </Menu.Dropdown>
+        </Menu>
+      </div>
+      {summary.summary && (
+        <p className={classes.description}>{summary.summary}</p>
+      )}
+      {(paused || summary.state === completed) && (
+        <div className={classes.prompt}>
+          <strong>{paused ? copy.paused : copy.completed}</strong>
+          <Button
+            variant="default"
+            disabled={busy}
+            onClick={() => change(paused ? "resume" : "reopen", summary)}
+          >
+            {paused ? copy.resume : copy.reopen}
+          </Button>
+        </div>
+      )}
+      {summary.dueAtMs !== undefined && (
+        <small>
+          {copy.due} · {time(summary.dueAtMs)}
+        </small>
+      )}
+      {summary.resumeAtMs !== undefined && (
+        <small>
+          {copy.resumes} · {time(summary.resumeAtMs)}
+        </small>
+      )}
+      {activity.lastCheckedAtMs !== undefined && (
+        <small>
+          {copy.checked} · {time(activity.lastCheckedAtMs)}
+        </small>
+      )}
+      {activity.review?.outcome ===
+        AgentTaskReviewOutcome.AGENT_TASK_REVIEW_OUTCOME_FAILED && (
+        <Alert>{copy.reviewError}</Alert>
+      )}
+      {activity.executions.filter(canStop).map((run) => (
+        <div key={run.runId} className={classes.prompt}>
+          <strong>{runStates[run.state]}</strong>
+          <Button
+            variant="default"
+            disabled={busy}
+            onClick={() => execute(summary, run.runId)}
+          >
+            {copy.stop}
+          </Button>
+        </div>
+      ))}
+      {notice && !confirm && <Alert role="alert">{notice}</Alert>}
+      {data.working && (
+        <div className={classes.block}>
+          <ConversationMarkdown text={data.working} />
+        </div>
+      )}
+      {activity.schedules.length > 0 && (
+        <div className={classes.block}>
+          <h3>{copy.schedule}</h3>
+          {activity.schedules.map((s) => (
+            <div className={classes.schedule} key={s.scheduleId}>
+              <Icon name="cal" />
+              <div>
+                <strong>
+                  {s.title ??
+                    (s.fixedReminder ? copy.reminder : copy.scheduled)}
+                </strong>
+                <small>{recurrence(s, copy)}</small>
+                {s.calendarNeedsResolution && <small>{copy.calendar}</small>}
+              </div>
+              <div className={classes.date}>
+                {s.pendingAtMs !== undefined && (
+                  <div>
+                    {copy.pending} · {time(s.pendingAtMs, s.timeZone)}
+                  </div>
+                )}
+                {s.nextAtMs !== undefined && time(s.nextAtMs, s.timeZone)}
+                <small>{s.timeZone}</small>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className={classes.block}>
+        <div className={classes.line}>
+          <h3>{copy.activity}</h3>
+          {activity.conversationId && (
+            <button
+              type="button"
+              className={classes.plain}
               onClick={() =>
                 openChat({
                   taskId: summary.taskId,
@@ -725,65 +870,59 @@ function TaskPresentation({
               }
             >
               {copy.fullHistory}
-            </Button>
+            </button>
           )}
-        </Group>
-        {!activity.executions.length && (
-          <Text size="sm" c="dimmed">
-            {copy.noRuns}
-          </Text>
-        )}
+        </div>
+        {!activity.executions.length && <small>{copy.noRuns}</small>}
         {activity.executions.map((run) => (
-          <Stack key={run.runId} gap={0}>
-            <Group justify="space-between">
-              <Text size="sm">
-                {time(run.dueAtMs)} · {runStates[run.state]}
-              </Text>
-              {canStop(run) && (
-                <Button
-                  variant="subtle"
-                  size="compact-sm"
-                  disabled={busy}
-                  onClick={() => execute(summary, run.runId)}
-                >
-                  {copy.stop}
-                </Button>
-              )}
-              {run.reportMessageId && activity.conversationId && (
-                <Button
-                  variant="subtle"
-                  size="compact-sm"
-                  onClick={() => focus(run.reportMessageId)}
-                >
-                  {copy.report}
-                </Button>
-              )}
-            </Group>
-            {run.evidence && (
-              <Text size="sm" c="dimmed">
-                {run.evidence}
-              </Text>
+          <div key={run.runId} className={classes.activity}>
+            <small>
+              {time(run.finishedAtMs ?? run.admittedAtMs)}
+              {" · " + runStates[run.state]}
+            </small>
+            {run.reportMessageId && activity.conversationId ? (
+              <button
+                type="button"
+                className={classes.report}
+                onClick={() => focus(run.reportMessageId)}
+              >
+                {run.evidence || copy.report}
+                <NavigationIcon name="forward" size="sm" />
+              </button>
+            ) : (
+              run.evidence && <span>{run.evidence}</span>
             )}
-          </Stack>
+          </div>
         ))}
         {activity.nextCursor && (
           <Button variant="subtle" loading={busy} onClick={appendActivity}>
             {copy.more}
           </Button>
         )}
-      </Stack>
-      {notice && !confirm && <Alert role="alert">{notice}</Alert>}
-      <Button
-        color="red"
-        variant="subtle"
-        style={{ alignSelf: "start" }}
-        disabled={busy}
-        onClick={() =>
-          setConfirm({ edit: "delete", revision: summary.revision })
-        }
-      >
-        {copy.delete}
-      </Button>
+      </div>
+      {detail.hasHandover && (
+        <>
+          <button
+            type="button"
+            className={classes.fold}
+            aria-expanded={handover}
+            disabled={busy}
+            onClick={() => {
+              expand(!handover);
+              if (document?.revision !== revision)
+                showDocument(
+                  summary,
+                  AgentTaskDocumentField.AGENT_TASK_DOCUMENT_FIELD_HANDOVER,
+                  copy.handover,
+                );
+            }}
+          >
+            <NavigationIcon name={handover ? "down" : "forward"} size="sm" />
+            {handover ? copy.hide : copy.handover}
+          </button>
+          {handover && <ConversationMarkdown text={document.text} />}
+        </>
+      )}
       <Modal
         opened={confirm !== undefined}
         title={confirm ? copy[confirm.edit] : undefined}
@@ -825,17 +964,70 @@ function TaskPresentation({
           </Stack>
         )}
       </Modal>
-      <Modal
-        opened={document?.revision === summary.revision}
-        title={document?.label}
-        closeButtonProps={{ "aria-label": copy.close }}
-        onClose={dismissDocument}
-        size="lg"
-      >
-        {document?.text !== undefined && (
-          <ConversationMarkdown text={document.text} />
-        )}
-      </Modal>
-    </Stack>
+    </section>
   );
+}
+
+const completed = AgentTaskState.AGENT_TASK_STATE_COMPLETED;
+const pausedState = AgentTaskState.AGENT_TASK_STATE_PAUSED;
+const paths = {
+  pause: "M8 5v14M16 5v14",
+  chat: "M21 11.5a9 9 0 0 1-13 8L3 21l1.4-5A9 9 0 1 1 21 11.5z",
+  cal: "M4 5h16v16H4z M8 3v4M16 3v4M4 10h16 M8 14h2M14 14h2M8 17h2",
+};
+function Icon({
+  name,
+  size = 18,
+}: {
+  name: keyof typeof paths | "more";
+  size?: number;
+}): ReactElement {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {name === "more" ? (
+        [5, 12, 19].map((cx) => (
+          <circle
+            key={cx}
+            cx={cx}
+            cy="12"
+            r="1.35"
+            stroke="none"
+            fill="currentColor"
+          />
+        ))
+      ) : (
+        <path d={paths[name]} />
+      )}
+    </svg>
+  );
+}
+function recurrence(s: AgentTaskSchedule, c: typeof en): string {
+  switch (s.recurrence) {
+    case Recurrence.AGENT_TASK_RECURRENCE_ONCE:
+      return c.once;
+    case Recurrence.AGENT_TASK_RECURRENCE_DAILY:
+      return c.daily;
+    case Recurrence.AGENT_TASK_RECURRENCE_WEEKDAYS:
+      return c.weekdays;
+    case Recurrence.AGENT_TASK_RECURRENCE_WEEKLY:
+      return c.weekly;
+    case Recurrence.AGENT_TASK_RECURRENCE_MONTHLY:
+      return c.monthly;
+    case Recurrence.AGENT_TASK_RECURRENCE_LAST_DAY_OF_MONTH:
+      return c.lastDay;
+    case Recurrence.AGENT_TASK_RECURRENCE_ELAPSED_SECONDS:
+      return c.interval.replace("{n}", String(s.elapsedSeconds));
+    default:
+      return c.schedule;
+  }
 }

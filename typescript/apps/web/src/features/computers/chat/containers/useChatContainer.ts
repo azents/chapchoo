@@ -44,6 +44,7 @@ import {
   requestReason,
 } from "@/shared/rpc/request-error";
 import { useAgentsContainer } from "../../containers/useAgentsContainer";
+import { useAgentTasksContainer } from "../../containers/useAgentTasksContainer";
 import { chatStatus, chatThinking } from "../chatStatus";
 import { useModelSelection } from "../components/ModelSelection";
 import { ConversationHistoryPage } from "../ConversationHistoryPage";
@@ -103,8 +104,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
     product.data.teamId,
     agent.id,
   ]);
-  const [input, setInput] = useConversationTaskDraft(draftScope, locale);
-  const [opened, setOpened] = useState(false);
+  const [input, setInput] = useConversationTaskDraft(draftScope);
+  const taskSheet = useAgentTasksContainer();
+  const [activityOpen, setOpened] = useState(false);
   const [settingsPage, setSettingsPage] = useState<ChatSettingsPage | null>(
     null,
   );
@@ -114,6 +116,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
     olderOnOpen: boolean;
     initialFetch: boolean;
   } | null>(null);
+  const opened =
+    !history && (activityOpen || taskSheet.route.page !== "preview");
   const chatNavigation = useChatNavigation();
   const [inputError, setInputError] = useState<{
     agentId: string;
@@ -223,22 +227,6 @@ export function useChatContainer(props: ChatInput): ChatProps {
       messageReader.older();
     }
   }, [messageReader]);
-  const taskHistoryOpened = useRef(false);
-  useEffect(() => {
-    if (
-      taskHistoryOpened.current ||
-      !new URLSearchParams(window.location.search).has("taskHistory")
-    ) {
-      return;
-    }
-    taskHistoryOpened.current = true;
-    setHistory({
-      initial: reader.region,
-      key: null,
-      olderOnOpen: false,
-      initialFetch: true,
-    });
-  }, [reader.region]);
   const { submissions, enqueue, reject } = useChatSubmissions(
     region,
     messageReader.region,
@@ -964,6 +952,20 @@ export function useChatContainer(props: ChatInput): ChatProps {
     navigation,
     accountControls,
     modelSelection,
+    taskSheet: {
+      ...taskSheet,
+      timeZone: display.value.timeZone,
+      rejected: (error) => requestError(error) === "rejected",
+      openChat: (context) => {
+        if (context?.history) {
+          conversation.onHistory();
+          return;
+        }
+        lastFocusedReport.current = "";
+        taskSheet.navigate({ page: "preview" }, true, context?.reportId);
+        setOpened(false);
+      },
+    },
     settingsPages: {
       page: settingsPage,
       onPageChange: setSettingsPage,
@@ -1115,6 +1117,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
       if (!modelSelection.busy) {
         modelSelection.leave();
         setSettingsPage(null);
+        if (taskSheet.route.page !== "preview") {
+          taskSheet.navigate({ page: "preview" }, true);
+        }
         setOpened(false);
       }
     },

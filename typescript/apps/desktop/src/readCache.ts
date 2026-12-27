@@ -17,7 +17,6 @@ export interface RetainedChat {
   draft: string;
   draftFiles: File[];
   taskReportId?: string;
-  taskHistory?: boolean;
   submissions: ChatSubmission[];
 }
 

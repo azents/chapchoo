@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export interface ConversationTaskContext {
-  taskId: string;
-  title: string;
-}
-
-const taskContexts = new Map<string, ConversationTaskContext>();
 const drafts = new Map<string, string>();
 
 interface FileDraft {
@@ -50,16 +44,8 @@ export function useConversationFileDraft(
   return [fileDrafts.get(scope) ?? emptyFiles, update];
 }
 
-export function retainTaskContext(
-  key: string,
-  context: ConversationTaskContext,
-): void {
-  storeDraft(taskContexts, key, context);
-}
-
 export function useConversationTaskDraft(
   key: string,
-  locale: string,
 ): [string, (change: string | ((previous: string) => string)) => void] {
   const [draft, setDraft] = useState("");
   const current = useRef("");
@@ -75,23 +61,7 @@ export function useConversationTaskDraft(
   );
   useEffect(() => {
     const retained = drafts.get(key) ?? "";
-    const context = taskContexts.get(key);
-    taskContexts.delete(key);
-    if (!context) {
-      update(retained);
-      return;
-    }
-    const label = locale.startsWith("ko") ? "관련 작업" : "Related task";
-    const reference = `${label} · ${context.title} (${context.taskId})`;
-    update(
-      retained
-        ? `${retained}
-
-${reference}`
-        : `${reference}
-
-`,
-    );
-  }, [key, locale, update]);
+    update(retained);
+  }, [key, update]);
   return [draft, update];
 }

@@ -47,6 +47,8 @@ impl fmt::Debug for AgentTaskSchedulePurpose {
 pub struct AgentTaskScheduleDefinition {
     pub first_at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_task_due_ms: Option<i64>,
     pub time_zone: String,
     pub recurrence: TaskRecurrence,
@@ -80,7 +82,14 @@ impl AgentTaskScheduleDefinition {
             AgentTaskSchedulePurpose::FixedReminder { message } => message,
             AgentTaskSchedulePurpose::AgentAction { instruction, .. } => instruction,
         };
-        if text.len() > MAX_ACTION_BYTES || text.trim().is_empty() || text.contains('\0') {
+        if text.len() > MAX_ACTION_BYTES
+            || text.trim().is_empty()
+            || text.contains('\0')
+            || self
+                .title
+                .as_deref()
+                .is_some_and(|title| !super::tasks::valid_display_line(title))
+        {
             return Err(StoreError::InvalidInput);
         }
         if let Some(lead) = self.before_task_due_ms

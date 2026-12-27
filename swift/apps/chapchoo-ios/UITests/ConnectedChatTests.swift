@@ -450,6 +450,7 @@ final class ConnectedChatTests: XCTestCase {
   @MainActor
   func testAuthorizedChatRestoresAfterRelaunchAndDisablesOfflineSend() async throws {
     let app = XCUIApplication()
+    app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     let availability = ActivityAvailability()
     var closed = false
     func closeJourney() {

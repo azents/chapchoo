@@ -1,0 +1,267 @@
+.tasks,
+.view {
+  --line: 0.0625rem solid var(--chapchoo-color-border);
+  --muted: var(--chapchoo-color-secondary);
+  --link: var(--chapchoo-color-accentText);
+  font-size: 0.875rem;
+  color: var(--chapchoo-color-ink);
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.tasks[data-preview="true"] {
+  margin-bottom: var(--mantine-spacing-lg);
+}
+.tasks[data-preview="false"] {
+  margin-top: -0.75rem;
+}
+.tasks strong,
+.view strong {
+  font-weight: 600;
+}
+.row,
+.link,
+.fold,
+.report,
+.plain {
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  text-align: left;
+}
+.tasks button:focus-visible,
+.view button:focus-visible {
+  outline: 0.125rem solid var(--link);
+  outline-offset: 0.0625rem;
+}
+.view h2,
+.view h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+.row,
+.title,
+.line,
+.schedule,
+.activity,
+.prompt,
+.bottom,
+.report,
+.fold,
+.link,
+.link strong,
+.link > span,
+.tag {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+.row,
+.link {
+  width: 100%;
+  min-height: 4.125rem;
+  padding: 0.6875rem 0;
+  border-bottom: var(--line);
+}
+.link {
+  justify-content: space-between;
+  padding: 0 0 0.5625rem;
+  min-height: 2.125rem;
+}
+.link strong {
+  font-size: 0.9375rem;
+  gap: 0.4375rem;
+}
+.link strong span {
+  font-weight: 500;
+  font-size: 0.875rem;
+  color: var(--link);
+}
+.link > span {
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+  color: var(--link);
+}
+.tasks[data-preview="true"] .row {
+  min-height: 3.75rem;
+  padding: 0.5625rem 0;
+}
+.row > svg,
+.report svg,
+.schedule svg,
+.prompt button {
+  flex: none;
+}
+.row > svg {
+  color: var(--muted);
+}
+.row:hover .body strong,
+.link:hover > span,
+.fold:hover,
+.report:hover,
+.plain:hover {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.1875rem;
+}
+.body,
+.title h2,
+.prompt strong,
+.report,
+.schedule > div:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.body strong {
+  font-size: 0.9375rem;
+}
+.body small,
+.view small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  margin-top: 0.125rem;
+}
+.body strong,
+.body small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tag {
+  gap: 0.3125rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  max-width: 34%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.fold,
+.plain {
+  color: var(--muted);
+  min-height: 2.5rem;
+  gap: 0.375rem;
+  margin-top: 0.25rem;
+}
+.title h2 {
+  font-size: 1.3125rem;
+}
+.description {
+  margin: 0.75rem 0 1rem;
+  line-height: 1.55;
+  font-size: 0.9375rem;
+  white-space: pre-wrap;
+}
+.prompt {
+  padding: 0.75rem 0.875rem;
+  background: var(--chapchoo-color-accentSoft);
+  border-radius: 0.875rem;
+  gap: 0.625rem;
+  margin-top: 0.5rem;
+}
+.block {
+  margin-top: 1.3125rem;
+}
+.line {
+  justify-content: space-between;
+  min-height: 1.875rem;
+}
+.plain {
+  min-height: 1.875rem;
+  margin: 0;
+  color: var(--link);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.schedule {
+  margin-top: 0.5rem;
+  gap: 0.625rem;
+}
+.schedule > svg {
+  align-self: flex-start;
+  color: var(--muted);
+  margin-top: 0.125rem;
+}
+.date {
+  text-align: right;
+  font-weight: 550;
+  max-width: 46%;
+}
+.schedule small {
+  font-weight: 400;
+}
+.activity {
+  padding: 0.5625rem 0;
+  border-bottom: var(--line);
+  gap: 1.125rem;
+  white-space: pre-wrap;
+}
+.activity small {
+  width: 8.5rem;
+  flex: none;
+  margin: 0;
+}
+.report {
+  justify-content: space-between;
+  gap: 0.375rem;
+  color: var(--link);
+  overflow-wrap: anywhere;
+}
+.bottom {
+  margin-top: 0.75rem;
+  justify-content: flex-end;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@media (max-width: 48em) {
+  .row {
+    gap: 0.5rem;
+    min-height: 4.375rem;
+  }
+  .link {
+    min-height: 2.625rem;
+  }
+  .tag {
+    font-size: 0.75rem;
+  }
+  .fold {
+    min-height: 2.75rem;
+  }
+  .title h2 {
+    font-size: 1.1875rem;
+  }
+  .prompt {
+    padding: 0.75rem;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .block {
+    margin-top: 1rem;
+  }
+  .activity {
+    display: block;
+  }
+  .activity small {
+    width: auto;
+    margin-bottom: 0.1875rem;
+    font-size: 0.75rem;
+  }
+  .report {
+    width: 100%;
+  }
+  .schedule {
+    gap: 0.5rem;
+  }
+  .bottom button {
+    width: 100%;
+    min-height: 2.75rem;
+  }
+  .bottom {
+    margin-top: 0.375rem;
+  }
+}

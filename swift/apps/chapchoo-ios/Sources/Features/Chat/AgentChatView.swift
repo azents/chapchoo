@@ -64,9 +64,6 @@ struct AgentChatView: View {
       scroll.beginReading()
       taskReport = id
       locateTaskReport()
-    case .discuss(let id, let title):
-      let context = String(localized: "Related task · \(title) (\(id))")
-      model.draft += model.draft.isEmpty ? context + "\n\n" : "\n\n" + context
     }
   }
 
@@ -124,12 +121,11 @@ struct AgentChatView: View {
       voice.end()
       model.stopForeground()
     }
-    .sheet(isPresented: $details, onDismiss: openTaskChatAfterDismissal) {
+    .sheet(isPresented: $details) {
       Group {
         if let snapshot = model.current {
           AgentDetailsView(
-            active: active, initial: snapshot,
-            openTaskChat: { taskChatReference = $0 }
+            active: active, initial: snapshot
           ) {
             didRefreshAgent()
             Task { await model.refreshStatus() }

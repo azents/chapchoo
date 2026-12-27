@@ -20,6 +20,7 @@ import {
   Text,
 } from "@mantine/core";
 import { useLayoutEffect, useRef } from "react";
+import { AgentTasks, taskCopy } from "../AgentTasks";
 import { ChatPresence } from "../ChatPresence";
 import { OlderRecordsContainer } from "../containers/OlderRecordsContainer";
 import { useActivityIndicatorSize } from "../containers/useActivityIndicatorSize";
@@ -267,7 +268,38 @@ export function Chat(props: ChatProps): ReactElement {
   const pickerAction = useRef<HTMLButtonElement>(null);
   const settingsPages = props.settingsPages;
   const settingsPage = settingsPages.page;
+  const sheet = props.taskSheet;
+  const taskPage = sheet?.route.page;
+  const taskDetail = taskPage === "detail";
+  const showTaskList =
+    taskPage === "list" ||
+    (sheet?.route.page === "detail" && sheet.route.from === "list");
   const detail = settingsPage ? settingsPages[settingsPage] : null;
+  const taskTitle = taskDetail
+    ? taskCopy(props.locale).detail
+    : showTaskList
+      ? taskCopy(props.locale).tasks
+      : undefined;
+  const showOverview = !detail && !taskTitle;
+  const taskReturnFocus = useRef<HTMLElement | null>(null);
+  function selectTaskRoute(
+    route: Parameters<NonNullable<ChatProps["taskSheet"]>["navigate"]>[0],
+  ): void {
+    if (
+      route.page !== "preview" &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      taskReturnFocus.current = document.activeElement;
+    }
+    sheet?.navigate(route);
+  }
+  const goBack = (): void => {
+    if (settingsPage) settingsPages.onPageChange(null);
+    else if (sheet)
+      sheet.navigate({
+        page: sheet.route.page === "detail" ? sheet.route.from : "preview",
+      });
+  };
   const detailBack = useRef<HTMLButtonElement>(null);
   const supplyLink = useRef<HTMLButtonElement>(null);
   const promptLink = useRef<HTMLButtonElement>(null);
@@ -286,7 +318,16 @@ export function Chat(props: ChatProps): ReactElement {
     if (!props.opened) {
       return;
     }
-    if (settingsPage) {
+    const taskOrigin = taskReturnFocus.current;
+    if (
+      !settingsPage &&
+      taskPage !== "detail" &&
+      taskOrigin?.isConnected &&
+      taskOrigin.getClientRects().length > 0
+    ) {
+      taskOrigin.focus({ preventScroll: true });
+      taskReturnFocus.current = null;
+    } else if (settingsPage || (taskPage && taskPage !== "preview")) {
       detailBack.current?.focus({ preventScroll: true });
     } else if (returnTo.current) {
       const { page, scroll } = returnTo.current;
@@ -297,7 +338,7 @@ export function Chat(props: ChatProps): ReactElement {
       row?.focus({ preventScroll: true });
       returnTo.current = null;
     }
-  }, [props.opened, settingsPage]);
+  }, [props.opened, settingsPage, taskPage]);
   const wasPickerOpen = useRef<"model" | "permission" | null>(null);
   const pickerKind = picker?.editKind;
   useLayoutEffect(() => {
@@ -706,7 +747,7 @@ export function Chat(props: ChatProps): ReactElement {
           inactive={nestedOpen}
           onClose={props.onClose}
           title={
-            detail ? (
+            detail || taskTitle ? (
               <Group component="span" gap="sm" wrap="nowrap">
                 <ActionIcon
                   ref={detailBack}
@@ -714,11 +755,11 @@ export function Chat(props: ChatProps): ReactElement {
                   variant="subtle"
                   size="2.75rem"
                   aria-label={settingsPages.backLabel}
-                  onClick={() => settingsPages.onPageChange(null)}
+                  onClick={goBack}
                 >
                   <ChatIcon name="chevronLeft" />
                 </ActionIcon>
-                <span>{detail.title}</span>
+                <span>{detail?.title ?? taskTitle}</span>
               </Group>
             ) : (
               c.activity
@@ -726,248 +767,284 @@ export function Chat(props: ChatProps): ReactElement {
           }
           closeLabel={c.close}
         >
-          {detail ? (
+          {detail && (
             <SheetViewport key={settingsPage} className={classes.panelBody}>
               <div className={classes.activityScroll}>{detail.content}</div>
             </SheetViewport>
-          ) : (
+          )}
+          {sheet && props.opened && showTaskList && (
             <SheetViewport
-              key="activity"
-              ref={activityViewport}
               className={classes.panelBody}
+              style={taskDetail ? { display: "none" } : undefined}
             >
-              <div
-                className={classes.activityScroll}
-                role="region"
-                aria-label={c.activity}
-              >
-                <a
-                  className={`${classes.detailIdentity} ${pressSurfaceClassName}`}
-                  {...props.detailLink}
-                >
-                  <CharacterArtwork
-                    basePath={basePath}
-                    assetKey={agent.profileImage.assetKey}
-                    className={classes.detailPortrait}
-                  />
-                  <span className={classes.detailIdentityText}>
-                    <strong>{agent.name}</strong>
-                    <span>{c.detail}</span>
-                  </span>
-                  <ChatIcon name="chevron" />
-                </a>
-                {props.activityNotice}
-                {props.onSetAside ? (
-                  <Stack gap="xs" align="start">
-                    <Text size="sm">{c.deliveryUnconfirmed}</Text>
-                    <Button
-                      variant="subtle"
-                      size="xs"
-                      onClick={() => {
-                        props.onSetAside?.();
-                        props.onClose();
-                      }}
-                    >
-                      {c.setAside}
-                    </Button>
-                  </Stack>
-                ) : null}
-                {refreshIssue ? (
-                  <Group justify="space-between">
-                    <Text size="sm">{refreshIssue}</Text>
-                    <Button
-                      variant="subtle"
-                      size="xs"
-                      onClick={() => {
-                        if (messagesFailed) props.messages.onRead();
-                        if (activityFailed) props.conversation.onRead();
-                      }}
-                    >
-                      {c.retry}
-                    </Button>
-                  </Group>
-                ) : null}
-                {props.activityError ? (
-                  <section
-                    className={classes.activityError}
-                    aria-labelledby="chat-activity-error-title"
-                  >
-                    <ChatIcon name="error" />
-                    <div>
-                      <h2 id="chat-activity-error-title">
-                        {props.activityError.title}
-                      </h2>
-                      <p>{props.activityError.description}</p>
-                    </div>
-                  </section>
-                ) : null}
-                {props.activityControls}
-                <ActivitySettings
-                  label={c.settings}
-                  model={
-                    selection ? (
-                      <ModelSelectionEntry
-                        controls={selection}
-                        buttonRef={modelButton}
-                      />
-                    ) : null
-                  }
-                  permission={
-                    selection &&
-                    (selection.permissionChoices.length > 0 ||
-                      selection.readFailed) ? (
-                      <ModelSelectionEntry
-                        controls={selection}
-                        kind="permission"
-                        buttonRef={permissionButton}
-                      />
-                    ) : null
-                  }
-                  supply={
-                    <Button
-                      ref={supplyLink}
-                      variant="default"
-                      fullWidth
-                      onClick={() => enterSettings("supply")}
-                    >
-                      {settingsPages.supply.title}
-                    </Button>
-                  }
-                  prompt={
-                    <Button
-                      ref={promptLink}
-                      variant="default"
-                      fullWidth
-                      onClick={() => enterSettings("prompt")}
-                    >
-                      {settingsPages.prompt.title}
-                    </Button>
-                  }
+              <div className={classes.activityScroll}>
+                <AgentTasks
+                  sheet={{
+                    ...sheet,
+                    route: { page: "list" },
+                    navigate: selectTaskRoute,
+                  }}
+                  agentId={agent.id}
+                  locale={props.locale}
                 />
-                <div className={classes.summary}>
-                  <span>
-                    {agent.name} · {c.codex}
-                  </span>
-                  <h2>{c.execution}</h2>
-                  {!props.activityError && props.status ? (
-                    <p>{props.status}</p>
-                  ) : null}
-                  {props.activity === "authenticationRequired" ? (
-                    <Button
-                      component="a"
-                      {...props.detailLink}
-                      variant="default"
-                    >
-                      {c.authenticationSettings}
-                    </Button>
-                  ) : null}
-                  {props.conversation.stopError ? (
-                    <Text size="sm" c="red" role="alert">
-                      {requestErrorLabel(c, props.conversation.stopError)}
-                    </Text>
-                  ) : props.conversation.stop !== "idle" ? (
-                    <p
-                      role={
-                        props.conversation.stop === "rejected"
-                          ? "alert"
-                          : "status"
-                      }
-                    >
-                      {props.conversation.stop === "rejected"
-                        ? c.stopRejected
-                        : c[props.conversation.stop]}
-                    </p>
-                  ) : null}
-                  {props.conversation.region.header.workId ? (
-                    <Button
-                      variant="default"
-                      onClick={props.onStop}
-                      disabled={
-                        !props.stoppable ||
-                        props.stopDisabled ||
-                        props.conversation.stop !== "idle"
-                      }
-                      leftSection={<ChatIcon name="stop" />}
-                    >
-                      {c.stop}
-                    </Button>
-                  ) : null}
-                </div>
-                {currentPlan ? (
-                  <div className={classes.taskHeading}>
-                    <h3>{c.plan}</h3>
-                  </div>
-                ) : null}
-                {currentPlan?.plan?.type === "items" ? (
-                  <ol className={classes.tasks}>
-                    {currentPlan.plan.items.map((item, index) => (
-                      <li key={index}>
-                        <span>
-                          {item.content} · {nativeStatus(c, item.status)}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                ) : currentPlan?.plan?.type === "text" ? (
-                  <ConversationContent
-                    parts={[{ type: "text", text: currentPlan.plan.text }]}
-                  />
-                ) : currentPlan ? (
-                  <ConversationContent parts={currentPlan.content} />
-                ) : null}
-                <section className={classes.tools}>
-                  <Button
-                    variant="subtle"
-                    fullWidth
-                    rightSection={<ChatIcon name="chevron" />}
-                    onClick={() => props.conversation.onHistory()}
-                    classNames={{ inner: classes.historyLinkInner }}
-                  >
-                    {c.history}
-                  </Button>
-                  <div
-                    className={
-                      records.length > 5 || props.recentRecords.older
-                        ? classes.recentFade
-                        : void 0
-                    }
-                  >
-                    {props.recentRead === "error" ? (
-                      <Group role="alert" gap="xs" justify="space-between">
-                        <Text size="sm" c="dimmed">
-                          {c.recordsError}
-                        </Text>
-                        <Button
-                          variant="subtle"
-                          size="xs"
-                          onClick={props.onReadRecent}
-                        >
-                          {c.retry}
-                        </Button>
-                      </Group>
-                    ) : props.recentRead === "loading" ? (
-                      <Text role="status" size="sm" c="dimmed">
-                        {c.loading}
-                      </Text>
-                    ) : null}
-                    {records.slice(-5).map((record) => (
-                      <div key={record.key}>
-                        <RecentConversationRecord
-                          record={record}
-                          copy={c}
-                          onOpen={() => props.conversation.onHistory(record)}
-                        />
-                        {record.toolOutput &&
-                        record.description === "GitHub comment" ? (
-                          <GitHubResultDetails json={record.toolOutput.json} />
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                </section>
               </div>
             </SheetViewport>
           )}
+          {sheet && props.opened && taskDetail && (
+            <SheetViewport key="task-detail" className={classes.panelBody}>
+              <div className={classes.activityScroll}>
+                <AgentTasks
+                  sheet={sheet}
+                  agentId={agent.id}
+                  locale={props.locale}
+                />
+              </div>
+            </SheetViewport>
+          )}
+          <SheetViewport
+            style={showOverview ? undefined : { display: "none" }}
+            key="activity"
+            ref={activityViewport}
+            className={classes.panelBody}
+          >
+            <div
+              className={classes.activityScroll}
+              role="region"
+              aria-label={c.activity}
+            >
+              <a
+                className={`${classes.detailIdentity} ${pressSurfaceClassName}`}
+                {...props.detailLink}
+              >
+                <CharacterArtwork
+                  basePath={basePath}
+                  assetKey={agent.profileImage.assetKey}
+                  className={classes.detailPortrait}
+                />
+                <span className={classes.detailIdentityText}>
+                  <strong>{agent.name}</strong>
+                  <span>{c.detail}</span>
+                </span>
+                <ChatIcon name="chevron" />
+              </a>
+              {sheet && props.opened && (
+                <AgentTasks
+                  sheet={{
+                    ...sheet,
+                    route: { page: "preview" },
+                    navigate: selectTaskRoute,
+                  }}
+                  agentId={agent.id}
+                  locale={props.locale}
+                />
+              )}
+              {props.activityNotice}
+              {props.onSetAside ? (
+                <Stack gap="xs" align="start">
+                  <Text size="sm">{c.deliveryUnconfirmed}</Text>
+                  <Button
+                    variant="subtle"
+                    size="xs"
+                    onClick={() => {
+                      props.onSetAside?.();
+                      props.onClose();
+                    }}
+                  >
+                    {c.setAside}
+                  </Button>
+                </Stack>
+              ) : null}
+              {refreshIssue ? (
+                <Group justify="space-between">
+                  <Text size="sm">{refreshIssue}</Text>
+                  <Button
+                    variant="subtle"
+                    size="xs"
+                    onClick={() => {
+                      if (messagesFailed) props.messages.onRead();
+                      if (activityFailed) props.conversation.onRead();
+                    }}
+                  >
+                    {c.retry}
+                  </Button>
+                </Group>
+              ) : null}
+              {props.activityError ? (
+                <section
+                  className={classes.activityError}
+                  aria-labelledby="chat-activity-error-title"
+                >
+                  <ChatIcon name="error" />
+                  <div>
+                    <h2 id="chat-activity-error-title">
+                      {props.activityError.title}
+                    </h2>
+                    <p>{props.activityError.description}</p>
+                  </div>
+                </section>
+              ) : null}
+              {props.activityControls}
+              <ActivitySettings
+                label={c.settings}
+                model={
+                  selection ? (
+                    <ModelSelectionEntry
+                      controls={selection}
+                      buttonRef={modelButton}
+                    />
+                  ) : null
+                }
+                permission={
+                  selection &&
+                  (selection.permissionChoices.length > 0 ||
+                    selection.readFailed) ? (
+                    <ModelSelectionEntry
+                      controls={selection}
+                      kind="permission"
+                      buttonRef={permissionButton}
+                    />
+                  ) : null
+                }
+                supply={
+                  <Button
+                    ref={supplyLink}
+                    variant="default"
+                    fullWidth
+                    onClick={() => enterSettings("supply")}
+                  >
+                    {settingsPages.supply.title}
+                  </Button>
+                }
+                prompt={
+                  <Button
+                    ref={promptLink}
+                    variant="default"
+                    fullWidth
+                    onClick={() => enterSettings("prompt")}
+                  >
+                    {settingsPages.prompt.title}
+                  </Button>
+                }
+              />
+              <div className={classes.summary}>
+                <span>
+                  {agent.name} · {c.codex}
+                </span>
+                <h2>{c.execution}</h2>
+                {!props.activityError && props.status ? (
+                  <p>{props.status}</p>
+                ) : null}
+                {props.activity === "authenticationRequired" ? (
+                  <Button component="a" {...props.detailLink} variant="default">
+                    {c.authenticationSettings}
+                  </Button>
+                ) : null}
+                {props.conversation.stopError ? (
+                  <Text size="sm" c="red" role="alert">
+                    {requestErrorLabel(c, props.conversation.stopError)}
+                  </Text>
+                ) : props.conversation.stop !== "idle" ? (
+                  <p
+                    role={
+                      props.conversation.stop === "rejected"
+                        ? "alert"
+                        : "status"
+                    }
+                  >
+                    {props.conversation.stop === "rejected"
+                      ? c.stopRejected
+                      : c[props.conversation.stop]}
+                  </p>
+                ) : null}
+                {props.conversation.region.header.workId ? (
+                  <Button
+                    variant="default"
+                    onClick={props.onStop}
+                    disabled={
+                      !props.stoppable ||
+                      props.stopDisabled ||
+                      props.conversation.stop !== "idle"
+                    }
+                    leftSection={<ChatIcon name="stop" />}
+                  >
+                    {c.stop}
+                  </Button>
+                ) : null}
+              </div>
+              {currentPlan ? (
+                <div className={classes.taskHeading}>
+                  <h3>{c.plan}</h3>
+                </div>
+              ) : null}
+              {currentPlan?.plan?.type === "items" ? (
+                <ol className={classes.tasks}>
+                  {currentPlan.plan.items.map((item, index) => (
+                    <li key={index}>
+                      <span>
+                        {item.content} · {nativeStatus(c, item.status)}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : currentPlan?.plan?.type === "text" ? (
+                <ConversationContent
+                  parts={[{ type: "text", text: currentPlan.plan.text }]}
+                />
+              ) : currentPlan ? (
+                <ConversationContent parts={currentPlan.content} />
+              ) : null}
+              <section className={classes.tools}>
+                <Button
+                  variant="subtle"
+                  fullWidth
+                  rightSection={<ChatIcon name="chevron" />}
+                  onClick={() => props.conversation.onHistory()}
+                  classNames={{ inner: classes.historyLinkInner }}
+                >
+                  {c.history}
+                </Button>
+                <div
+                  className={
+                    records.length > 5 || props.recentRecords.older
+                      ? classes.recentFade
+                      : void 0
+                  }
+                >
+                  {props.recentRead === "error" ? (
+                    <Group role="alert" gap="xs" justify="space-between">
+                      <Text size="sm" c="dimmed">
+                        {c.recordsError}
+                      </Text>
+                      <Button
+                        variant="subtle"
+                        size="xs"
+                        onClick={props.onReadRecent}
+                      >
+                        {c.retry}
+                      </Button>
+                    </Group>
+                  ) : props.recentRead === "loading" ? (
+                    <Text role="status" size="sm" c="dimmed">
+                      {c.loading}
+                    </Text>
+                  ) : null}
+                  {records.slice(-5).map((record) => (
+                    <div key={record.key}>
+                      <RecentConversationRecord
+                        record={record}
+                        copy={c}
+                        onOpen={() => props.conversation.onHistory(record)}
+                      />
+                      {record.toolOutput &&
+                      record.description === "GitHub comment" ? (
+                        <GitHubResultDetails json={record.toolOutput.json} />
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          </SheetViewport>
         </ActivitySheet>
         {picker && props.opened ? (
           <SelectionPopup

@@ -26,6 +26,7 @@ import { Chat } from "./Chat";
 import { conversationReviewRecords } from "./conversationReviewFixture";
 import { conversationReviewRecords as presentationRecords } from "./recordPresentationFixture";
 import { SupplySheetPreview } from "./SupplySheetPreview";
+import { emptyTaskFixture, taskFixture } from "./taskFixture";
 import type { AgentsProps, InitialAgents } from "../../types";
 import type {
   ChatProps,
@@ -33,6 +34,7 @@ import type {
   ConversationControls,
 } from "../types";
 import type { ModelSelectionControls } from "./ModelSelection";
+import type { TaskRoute } from "@chapchoo/chat/AgentTasks";
 import type { ChatCopy } from "@chapchoo/chat/copy";
 import type { AgentView } from "@chapchoo/web-core/computer";
 import type { ConversationMessage } from "@chapchoo/web-core/conversation-message-types";
@@ -97,6 +99,7 @@ type FixtureProps = {
   locale: string;
   name: string;
   initialActivityOpened?: boolean;
+  tasks?: "preview" | "empty" | "list" | "detail";
   initialRecentError?: boolean;
   initialModelReadFailed?: boolean;
   underfilled?: boolean;
@@ -156,6 +159,7 @@ function Fixture({
   locale,
   name,
   initialActivityOpened = false,
+  tasks,
   initialRecentError = false,
   initialModelReadFailed = false,
   underfilled = false,
@@ -354,6 +358,11 @@ function Fixture({
   );
   const [older, setOlder] = useState(mode === "pagination");
   const [pageStart, setPageStart] = useState(underfilled ? 40 : 11);
+  const [taskRoute, navigateTask] = useState<TaskRoute>(
+    tasks === "detail"
+      ? { page: "detail", id: "trip", from: "list" }
+      : { page: tasks === "list" ? "list" : "preview" },
+  );
   const [opened, setOpened] = useState(initialActivityOpened);
   const [picker, setPicker] = useState<"model" | "permission">();
   const models = [
@@ -651,6 +660,17 @@ function Fixture({
   return (
     <>
       <Chat
+        taskSheet={
+          tasks
+            ? {
+                client: tasks === "empty" ? emptyTaskFixture : taskFixture,
+                route: taskRoute,
+                navigate: navigateTask,
+                timeZone: "Asia/Seoul",
+                openChat: () => setOpened(false),
+              }
+            : void 0
+        }
         voice={composerVoice}
         settingsPages={{
           page: settingsPage,
@@ -1163,6 +1183,27 @@ export const ActivitySupply08NavigationLight: Story = {
   ...ActivitySupply07Navigation,
   name: "Settings 08 · In-sheet navigation (light)",
   globals: { locale: "ko-KR", colorScheme: "light" },
+};
+export const ActivityTasks: Story = {
+  args: {
+    ...ActivitySupply08NavigationLight.args,
+    locale: "ko-KR",
+    name: "두부",
+    tasks: "preview",
+  },
+  globals: ActivitySupply08NavigationLight.globals,
+};
+export const ActivityTaskList: Story = {
+  ...ActivityTasks,
+  args: { ...ActivityTasks.args, tasks: "list" },
+};
+export const ActivityTaskDetail: Story = {
+  ...ActivityTasks,
+  args: { ...ActivityTasks.args, tasks: "detail" },
+};
+export const ActivityTasksEmpty: Story = {
+  ...ActivityTasks,
+  args: { ...ActivityTasks.args, tasks: "empty" },
 };
 export const ActivityModelReadFailed: Story = {
   ...ActivitySupply08NavigationLight,
