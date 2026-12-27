@@ -114,7 +114,7 @@ struct AgentDetailsView: View {
         Section {
           AgentProfilePreview(
             mascot: agent.mascot, name: agent.name, handle: agent.handle, palette: palette,
-            size: ChapchooTheme.mascotSide
+            size: ChapchooTheme.mascotSide, reservesEditSpace: true
           )
           .overlay(alignment: .topTrailing) {
             Button("Edit Profile", systemImage: "pencil") {
@@ -154,6 +154,7 @@ struct AgentDetailsView: View {
             showingGitHub = true
           } label: {
             HStack(spacing: ChapchooMetrics.mediumSpacing) {
+              Image(.gitHubMark).accessibilityHidden(true)
               VStack(alignment: .leading, spacing: 4) {
                 Text("GitHub").fontWeight(.semibold)
                 Group {

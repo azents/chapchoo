@@ -163,7 +163,9 @@ extension View {
       .padding(.horizontal, ChapchooMetrics.mediumSpacing)
       .padding(.vertical, ChapchooMetrics.smallSpacing)
       .frame(minHeight: ChapchooMetrics.touchTarget)
-      .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
+      .chapchooCard(
+        fill: ChapchooTheme.surfaceWarm, border: ChapchooTheme.borderStrong,
+        radius: ChapchooMetrics.controlRadius)
   }
 
   func chapchooSheet() -> some View {

@@ -160,34 +160,13 @@ struct GitHubToolsView: View {
         switch model.mode {
         case .token:
           tokenFields
-          Button("Review connection") { step = .review }
-            .buttonStyle(ChapchooActionStyle(emphasis: .primary))
-            .disabled(!model.canSave)
         case .user: userFields
         case .bot: botFields
         }
-        if model.mode != .token {
-          Button("Find Available GitHub Access") {
-            Task {
-              await model.discoverInstallations()
-              if model.error == nil {
-                query = ""
-                step = .repositories
-              }
-            }
-          }.buttonStyle(ChapchooActionStyle(emphasis: .primary))
-            .disabled(!model.canDiscover || model.device != nil)
-        }
       case .repositories:
         repositoryFields
-        Button("Token permissions") { step = .permissions }
-          .buttonStyle(ChapchooActionStyle(emphasis: .primary))
-          .disabled(model.repositoryIDs.isEmpty)
       case .permissions:
         scopeSummary
-        Button("Review connection") { step = .review }
-          .buttonStyle(ChapchooActionStyle(emphasis: .primary))
-          .disabled(!model.canSave)
       case .review:
         if model.mode == .token {
           Text("Existing token permissions").font(.headline)
@@ -200,26 +179,33 @@ struct GitHubToolsView: View {
         Text("Git, GitHub CLI, and other programs run by this agent can use the credential.")
           .font(.footnote)
           .foregroundStyle(ChapchooTheme.muted)
-        Button("Save Connection") {
-          Task {
-            if await model.save() {
-              showingPrivateKey = false
-              step = .summary
-            }
-          }
-        }
-        .buttonStyle(ChapchooActionStyle(emphasis: .primary))
-        .disabled(!model.canSave || model.busy || model.device != nil)
       }
-      if step != .account {
-        Button("Back") {
-          switch step {
-          case .permissions: step = .repositories
-          case .review: step = model.mode == .token ? .account : .permissions
-          default: step = .account
-          }
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          previousAction.fixedSize()
+          Spacer()
+          nextAction.fixedSize()
+        }
+        VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
+          previousAction
+          nextAction
         }
       }
+    }
+    .disabled(model.busy)
+  }
+
+  @ViewBuilder private var previousAction: some View {
+    if step != .account {
+      Button("Back") {
+        switch step {
+        case .permissions: step = .repositories
+        case .review: step = model.mode == .token ? .account : .permissions
+        default: step = .account
+        }
+      }
+      .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+    } else {
       Button("Cancel", role: .cancel) {
         showingPrivateKey = false
         registeringApp = false
@@ -230,9 +216,43 @@ struct GitHubToolsView: View {
         if model.connection?.isConnected != true { dismiss() }
       }
       .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
-      .disabled(model.busy)
     }
-    .disabled(model.busy)
+  }
+
+  @ViewBuilder private var nextAction: some View {
+    switch step {
+    case .summary: EmptyView()
+    case .account where model.mode != .token:
+      Button("Find Available GitHub Access") {
+        Task {
+          await model.discoverInstallations()
+          if model.error == nil {
+            query = ""
+            step = .repositories
+          }
+        }
+      }.buttonStyle(ChapchooActionStyle(emphasis: .primary))
+        .disabled(!model.canDiscover || model.device != nil)
+    case .repositories:
+      Button("Token permissions") { step = .permissions }
+        .buttonStyle(ChapchooActionStyle(emphasis: .primary))
+        .disabled(model.repositoryIDs.isEmpty)
+    case .account, .permissions:
+      Button("Review connection") { step = .review }
+        .buttonStyle(ChapchooActionStyle(emphasis: .primary))
+        .disabled(!model.canSave)
+    case .review:
+      Button("Save Connection") {
+        Task {
+          if await model.save() {
+            showingPrivateKey = false
+            step = .summary
+          }
+        }
+      }
+      .buttonStyle(ChapchooActionStyle(emphasis: .primary))
+      .disabled(!model.canSave || model.busy || model.device != nil)
+    }
   }
 
   private var tokenFields: some View {

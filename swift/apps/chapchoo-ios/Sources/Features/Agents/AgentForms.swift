@@ -23,6 +23,7 @@ struct AgentProfilePreview: View {
   let handle: String
   let palette: AgentColors
   var size: CGFloat = 136
+  var reservesEditSpace = false
 
   var body: some View {
     HStack(spacing: 16) {
@@ -35,6 +36,9 @@ struct AgentProfilePreview: View {
       }
       Spacer(minLength: 0)
     }
+    .padding(
+      .trailing, reservesEditSpace ? ChapchooMetrics.touchTarget + ChapchooMetrics.smallSpacing : 0
+    )
     .foregroundStyle(palette.ink)
     .padding(16)
     .chapchooCard(fill: palette.surface, border: palette.border, radius: 28)
