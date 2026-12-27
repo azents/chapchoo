@@ -64,53 +64,63 @@ struct WorkspaceNavigationDrawer: View {
     ClientDrawerFrame(close: close) {
       VStack(spacing: 0) {
         header
-        switch page {
-        case .connections:
-          connections
-          addServer
-        case .navigation, nil:
-          destinations
-        }
+        destinations
       }
       .foregroundStyle(ChapchooTheme.ink)
       .task { closeFocused = true }
     }
   }
 
+  private var connectionPicker: Binding<Bool> {
+    Binding(
+      get: { page == .connections },
+      set: { presented in
+        if page != nil { page = presented ? .connections : .navigation }
+      })
+  }
+
   private var header: some View {
     HStack(spacing: ChapchooMetrics.smallSpacing) {
-      if page == .connections {
-        DrawerIconButton(title: "Back to Navigation", symbol: "chevron.backward") {
-          page = .navigation
-        }
-        Text("Connections").font(.headline)
-          .accessibilityAddTraits(.isHeader)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      } else {
-        Button {
-          page = .connections
-        } label: {
-          HStack(spacing: ChapchooMetrics.smallSpacing) {
-            Image(systemName: scope.destination.mac != nil ? "desktopcomputer" : "server.rack")
-              .frame(width: 28)
-              .foregroundStyle(ChapchooTheme.quiet)
-              .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-              Text(currentServerName).font(.headline)
-              Text(account.email).font(.caption).foregroundStyle(ChapchooTheme.quiet)
-            }
-            .lineLimit(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.down").font(.caption.weight(.semibold))
-              .foregroundStyle(ChapchooTheme.quiet)
-              .accessibilityHidden(true)
+      Button {
+        page = .connections
+      } label: {
+        HStack(spacing: ChapchooMetrics.smallSpacing) {
+          Image(systemName: scope.destination.mac != nil ? "desktopcomputer" : "server.rack")
+            .frame(width: 28)
+            .foregroundStyle(ChapchooTheme.quiet)
+            .accessibilityHidden(true)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(currentServerName).font(.headline)
+            Text(account.email).font(.caption).foregroundStyle(ChapchooTheme.quiet)
           }
-          .frame(minHeight: ChapchooMetrics.touchTarget)
-          .contentShape(.rect)
+          .lineLimit(2)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          Image(systemName: "chevron.down").font(.callout.weight(.medium))
+            .foregroundStyle(ChapchooTheme.quiet)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Switch Connection")
-        .accessibilityValue("\(currentServerName), \(account.email)")
+        .frame(minHeight: ChapchooMetrics.touchTarget)
+        .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Switch Connection")
+      .accessibilityValue("\(currentServerName), \(account.email)")
+      .popover(isPresented: connectionPicker, arrowEdge: .top) {
+        VStack(spacing: 0) {
+          connections
+          addServer
+        }
+        .frame(
+          width: 300,
+          height: min(
+            460,
+            CGFloat(
+              servers.reduce(0) {
+                $0 + $1.accounts.count + ($1.isMac ? 0 : 1)
+              }) * 56 + CGFloat(servers.count) * 88 + 88)
+        )
+        .foregroundStyle(ChapchooTheme.ink)
+        .presentationCompactAdaptation(.popover)
       }
       DrawerIconButton(title: "Close Navigation", symbol: "xmark", action: close)
         .keyboardShortcut(.cancelAction)
@@ -178,20 +188,12 @@ struct WorkspaceNavigationDrawer: View {
             Button {
               if selected { page = .navigation } else { connectionAction(.select(server, entry)) }
             } label: {
-              HStack(spacing: ChapchooMetrics.smallSpacing) {
-                Label(entry.email, systemImage: "person")
-                  .font(.subheadline.weight(selected ? .semibold : .regular))
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                if selected {
-                  Image(systemName: "checkmark")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(ChapchooTheme.quiet)
-                    .accessibilityHidden(true)
-                }
-              }
-              .drawerRow(selected: selected)
+              Label(entry.email, systemImage: "person")
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .drawerRow(selected: selected)
             }
             .accessibilityLabel("\(entry.email), \(server.name)")
             .accessibilityHint(server.displayAddress)

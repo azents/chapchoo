@@ -1,8 +1,12 @@
 import SwiftUI
 
 struct GitHubToolsView: View {
+  @Environment(\.dismiss) private var dismiss
   @State private var model: GitHubToolsModel
-  @State private var editing = false
+  private enum Step { case summary, account, repositories, permissions, review }
+  @State private var step: Step = .summary
+  @State private var query = ""
+  private var editing: Bool { step != .summary }
   @State private var disconnecting = false
   @State private var registeringApp = false
   @State private var showingPrivateKey = false
@@ -13,17 +17,17 @@ struct GitHubToolsView: View {
   }
 
   var body: some View {
-    ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
+    ChapchooSheetBody {
       VStack(alignment: .leading, spacing: ChapchooTheme.contentPadding) {
         if let error = model.error { ChapchooNotice(message: error) }
         if let connection = model.connection {
-          connectionSummary(connection)
           if editing {
             editor
           } else {
+            connectionSummary(connection)
             Button(connection.isConnected ? "Edit Connection" : "Connect GitHub") {
               model.startEditing()
-              editing = true
+              step = .account
               Task { await model.loadCatalog() }
             }
             .buttonStyle(ChapchooActionStyle(emphasis: .primary))
@@ -44,7 +48,20 @@ struct GitHubToolsView: View {
     }
     .navigationTitle("GitHub")
     .navigationBarTitleDisplayMode(.inline)
-    .task { await model.load() }
+    .toolbar {
+      Button("Close", systemImage: "xmark") { dismiss() }
+        .accessibilityIdentifier("github-close")
+        .disabled(model.busy)
+    }
+    .interactiveDismissDisabled(model.busy)
+    .task {
+      await model.load()
+      if case .disconnected = model.connection {
+        model.startEditing()
+        step = .account
+        await model.loadCatalog()
+      }
+    }
     .task(id: model.awaitingComputerProfile && !editing) {
       if !editing { await model.observeComputerProfile() }
     }
@@ -111,49 +128,136 @@ struct GitHubToolsView: View {
 
   private var editor: some View {
     @Bindable var form = model
-    return VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
-      Picker("How this agent acts on GitHub", selection: $form.mode) {
-        Text("As me with a personal access token").tag(GitHubToolsModel.Mode.token)
-        Text("As me with GitHub sign-in").tag(GitHubToolsModel.Mode.user)
-        Text("As a GitHub bot").tag(GitHubToolsModel.Mode.bot)
+    return VStack(alignment: .leading, spacing: ChapchooTheme.contentPadding) {
+      if step != .account {
+        HStack {
+          VStack(alignment: .leading) {
+            if model.mode == .token {
+              if let login = model.tokenLogin {
+                Text("@\(login)").fontWeight(.semibold)
+              }
+            } else {
+              Text("@\(model.actor)").fontWeight(.semibold)
+            }
+            Text(method).font(.caption).foregroundStyle(ChapchooTheme.muted)
+          }
+          Spacer()
+          Button("Change account") { step = .account }
+        }
+        Divider()
       }
-      .onChange(of: model.mode) {
-        model.retireDevice()
+      switch step {
+      case .summary: EmptyView()
+      case .account:
+        Text("How should this agent act on GitHub?").font(.headline)
+        methodChoice(.token, "Personal access token")
+        methodChoice(.user, "Personal GitHub App · OAuth")
+        if model.allowsTeamRegistration {
+          methodChoice(.user, "Team GitHub App · OAuth", team: true)
+        }
+        methodChoice(.bot, "GitHub App installation")
+        Divider()
+        switch model.mode {
+        case .token:
+          tokenFields
+        case .user: userFields
+        case .bot: botFields
+        }
+      case .repositories:
+        repositoryFields
+      case .permissions:
+        scopeSummary
+      case .review:
+        if model.mode == .token {
+          Text("Existing token permissions").font(.headline)
+          Text("The agent uses the permissions and repositories granted by the token.")
+        } else {
+          scopeSummary
+        }
+        Divider()
+        Toggle("Use GitHub authentication on this Computer", isOn: $form.computerAuthentication)
+        Text("Git, GitHub CLI, and other programs run by this agent can use the credential.")
+          .font(.footnote)
+          .foregroundStyle(ChapchooTheme.muted)
+      }
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          previousAction.fixedSize()
+          Spacer()
+          nextAction.fixedSize()
+        }
+        VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
+          previousAction
+          nextAction
+        }
+      }
+    }
+    .disabled(model.busy)
+  }
+
+  @ViewBuilder private var previousAction: some View {
+    if step != .account {
+      Button("Back") {
+        switch step {
+        case .permissions: step = .repositories
+        case .review: step = model.mode == .token ? .account : .permissions
+        default: step = .account
+        }
+      }
+      .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+    } else {
+      Button("Cancel", role: .cancel) {
+        showingPrivateKey = false
+        registeringApp = false
         model.clearScope()
-        Task { await model.loadCatalog() }
+        model.clearSecrets()
+        step = .summary
+        model.retireDevice()
+        if model.connection?.isConnected != true { dismiss() }
       }
-      switch model.mode {
-      case .token: tokenFields
-      case .user: userFields
-      case .bot: botFields
-      }
-      if model.mode != .token { repositoryFields }
-      Toggle("Use GitHub authentication on this Computer", isOn: $form.computerAuthentication)
-      Text("Git, GitHub CLI, and other programs run by this agent can use the credential.")
-        .font(.footnote)
-        .foregroundStyle(ChapchooTheme.muted)
+      .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+    }
+  }
+
+  @ViewBuilder private var nextAction: some View {
+    switch step {
+    case .summary: EmptyView()
+    case .account where model.mode != .token:
+      Button("Find Available GitHub Access") {
+        Task {
+          await model.discoverInstallations()
+          if model.error == nil {
+            query = ""
+            step = .repositories
+          }
+        }
+      }.buttonStyle(ChapchooActionStyle(emphasis: .primary))
+        .disabled(!model.canDiscover || model.device != nil)
+    case .repositories:
+      Button("Token permissions") { step = .permissions }
+        .buttonStyle(ChapchooActionStyle(emphasis: .primary))
+        .disabled(model.repositoryIDs.isEmpty)
+    case .account, .permissions:
+      Button("Review connection") { step = .review }
+        .buttonStyle(ChapchooActionStyle(emphasis: .primary))
+        .disabled(!model.canSave)
+    case .review:
       Button("Save Connection") {
         Task {
-          if await model.save() { editing = false }
+          if await model.save() {
+            showingPrivateKey = false
+            step = .summary
+          }
         }
       }
       .buttonStyle(ChapchooActionStyle(emphasis: .primary))
       .disabled(!model.canSave || model.busy || model.device != nil)
-      Button("Cancel", role: .cancel) {
-        model.clearSecrets()
-        editing = false
-        model.retireDevice()
-      }
-      .disabled(model.busy)
     }
-    .disabled(model.busy)
-    .padding(ChapchooTheme.contentPadding)
-    .chapchooCard(fill: ChapchooTheme.surface)
   }
 
   private var tokenFields: some View {
     @Bindable var form = model
-    return VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+    return VStack(alignment: .leading, spacing: ChapchooTheme.contentPadding) {
       if !model.tokens.isEmpty {
         Picker("Saved access token", selection: $form.tokenID) {
           Text("Enter a new token").tag(nil as String?)
@@ -163,11 +267,14 @@ struct GitHubToolsView: View {
         }
       }
       if model.tokenID == nil {
-        SecureField("Personal access token", text: $form.token)
+        SecureField("Enter a new token", text: $form.token)
+          .accessibilityIdentifier("github-token")
           .textContentType(.password)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
+          .githubField("Personal access token")
         Button("Verify Access Token") { Task { await model.addToken() } }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           .disabled(model.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
       Text("The agent uses the permissions and repositories granted by the token.")
@@ -178,23 +285,12 @@ struct GitHubToolsView: View {
 
   private var userFields: some View {
     @Bindable var form = model
-    return VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+    return VStack(alignment: .leading, spacing: ChapchooTheme.contentPadding) {
       Text(
         "Permissions reflect the app’s limits. GitHub checks your own repository access when you save."
       )
       .font(.footnote)
       .foregroundStyle(ChapchooTheme.muted)
-      if model.allowsTeamRegistration {
-        Toggle("Use a Team GitHub App", isOn: $form.useTeamRegistration)
-          .onChange(of: model.useTeamRegistration) {
-            model.retireDevice()
-            model.registrationID = nil
-            Task {
-              await model.changeRegistration()
-              await model.loadCatalog()
-            }
-          }
-      }
       Picker("GitHub App", selection: $form.registrationID) {
         Text("Select an app").tag(nil as String?)
         ForEach(model.registrations, id: \.id) { app in
@@ -207,10 +303,13 @@ struct GitHubToolsView: View {
       }
       DisclosureGroup("Register a GitHub App", isExpanded: $registeringApp) {
         TextField("App name", text: $form.appName)
+          .githubField("App name")
         TextField("Client ID", text: $form.clientID)
           .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .githubField("Client ID")
         SecureField("Client secret", text: $form.clientSecret)
           .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .githubField("Client secret")
         Button("Register App") { Task { await model.registerApp() } }
           .disabled(model.appName.isEmpty || model.clientID.isEmpty || model.clientSecret.isEmpty)
       }
@@ -254,15 +353,17 @@ struct GitHubToolsView: View {
 
   private var botFields: some View {
     @Bindable var form = model
-    return VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+    return VStack(alignment: .leading, spacing: ChapchooTheme.contentPadding) {
       TextField("GitHub App ID", text: $form.botAppID)
         .keyboardType(.numberPad)
         .onChange(of: model.botAppID) { model.clearScope() }
+        .githubField("GitHub App ID")
       if showingPrivateKey {
         TextField("App private key", text: $form.botPrivateKey, axis: .vertical)
           .lineLimit(3...8)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
+          .githubField("App private key")
       } else if !model.botPrivateKey.isEmpty {
         Text("App private key entered").font(.footnote)
       }
@@ -274,12 +375,51 @@ struct GitHubToolsView: View {
     .onChange(of: model.botPrivateKey) { model.clearScope() }
   }
 
+  private var method: LocalizedStringKey {
+    switch model.mode {
+    case .token: "Personal access token"
+    case .bot: "GitHub App installation"
+    case .user:
+      model.useTeamRegistration ? "Team GitHub App · OAuth" : "Personal GitHub App · OAuth"
+    }
+  }
+
+  private func methodChoice(
+    _ mode: GitHubToolsModel.Mode, _ title: LocalizedStringKey, team: Bool = false
+  ) -> some View {
+    let selected = model.mode == mode && (mode != .user || model.useTeamRegistration == team)
+    return Button {
+      guard !selected else { return }
+      model.retireDevice()
+      model.clearSecrets()
+      model.clearScope()
+      model.mode = mode
+      model.useTeamRegistration = team
+      model.registrationID = nil
+      model.grantID = nil
+      showingPrivateKey = false
+      registeringApp = false
+      Task { await model.loadCatalog() }
+    } label: {
+      HStack {
+        Image(systemName: mode == .bot ? "square.grid.2x2" : "person")
+        VStack(alignment: .leading, spacing: 4) {
+          Text(title).font(.subheadline.weight(.semibold))
+          Text(mode == .bot ? "The agent acts as a GitHub bot" : "The agent acts as you")
+            .font(.caption).foregroundStyle(ChapchooTheme.muted)
+        }
+        Spacer()
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+      }.padding(ChapchooTheme.contentPadding).chapchooCard(
+        fill: selected ? ChapchooTheme.selected : ChapchooTheme.surface,
+        border: selected ? ChapchooTheme.accent : ChapchooTheme.border)
+    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
   private var repositoryFields: some View {
     @Bindable var form = model
-    return VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
-      Button("Find Available GitHub Access") { Task { await model.discoverInstallations() } }
-        .disabled(!model.canDiscover || model.device != nil)
-      if !model.actor.isEmpty { LabeledContent("GitHub account", value: "@\(model.actor)") }
+    return VStack(alignment: .leading, spacing: ChapchooTheme.contentPadding) {
+      if model.installations.isEmpty { Text("No repositories found") }
       if !model.installations.isEmpty {
         Picker("GitHub installation", selection: $form.installationID) {
           Text("Select an installation").tag(nil as UInt64?)
@@ -287,12 +427,22 @@ struct GitHubToolsView: View {
             Text(installation.account).tag(Optional(installation.id))
           }
         }
-        .onChange(of: model.installationID) { Task { await model.loadRepositories() } }
+        .onChange(of: model.installationID) {
+          query = ""
+          Task { await model.loadRepositories() }
+        }
         .disabled(model.device != nil)
       }
       if model.installation != nil && !model.repositories.isEmpty {
-        DisclosureGroup("Repositories") {
-          ForEach(model.repositories, id: \.id) { repository in
+        LabeledContent("Selected", value: String(model.repositoryIDs.count))
+        TextField("Search repositories", text: $query).chapchooField()
+          .autocorrectionDisabled().textInputAutocapitalization(.never)
+        let matches = model.repositories.filter {
+          query.isEmpty || $0.fullName.localizedCaseInsensitiveContains(query)
+        }
+        if matches.isEmpty { Text("No repositories found") }
+        VStack {
+          ForEach(matches, id: \.id) { repository in
             Toggle(
               repository.fullName,
               isOn: Binding(
@@ -306,18 +456,58 @@ struct GitHubToolsView: View {
                 }))
           }
         }
-        if let installation = model.installation {
-          DisclosureGroup("Permissions") {
-            ForEach(installation.permissions, id: \.permission) { grant in
+      } else if model.installation != nil && !model.busy {
+        Text("No repositories found")
+        Button("Retry") { Task { await model.loadRepositories() } }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var scopeSummary: some View {
+    HStack {
+      LabeledContent("Repositories", value: String(model.repositoryIDs.count))
+      Button("Change repositories") { step = .repositories }
+    }
+    Text(
+      model.repositories.filter { model.repositoryIDs.contains($0.id) }.map(\.fullName).joined(
+        separator: " · ")
+    )
+    .font(.footnote).foregroundStyle(ChapchooTheme.muted)
+    Divider()
+    HStack {
+      Text("Token permissions").font(.headline)
+      Spacer()
+      if step == .review { Button("Change permissions") { step = .permissions } }
+    }
+    if let installation = model.installation {
+      ForEach(installation.permissions, id: \.permission) { grant in
+        if step == .permissions {
+          VStack(alignment: .leading) {
+            HStack {
+              if let name = grant.permission.displayName { Text(name) }
+              Spacer()
               permissionPicker(grant)
             }
+            if let hint = grant.permission.hint(
+              write: model.permissions[grant.permission] == .write)
+            {
+              Text(hint).font(.caption).foregroundStyle(ChapchooTheme.muted)
+            }
           }
-          if model.permissions.values.contains(.write) {
-            Text("GitHub write permissions may include deleting items or merging pull requests.")
-              .font(.footnote)
-              .foregroundStyle(ChapchooTheme.muted)
+        } else if let name = grant.permission.displayName,
+          let value = model.permissions[grant.permission]
+        {
+          LabeledContent {
+            Text(value == .write ? "Read and write" : "Read")
+          } label: {
+            Text(name)
           }
         }
+      }
+      if model.permissions.values.contains(.write) {
+        Text("GitHub write permissions may include deleting items or merging pull requests.")
+          .font(.footnote).foregroundStyle(ChapchooTheme.muted)
       }
     }
   }
@@ -338,13 +528,22 @@ struct GitHubToolsView: View {
         }
       } label: {
         Text(name)
-      }
+      }.pickerStyle(.menu).labelsHidden().accessibilityLabel(Text(name))
+    }
+  }
+}
+
+extension View {
+  fileprivate func githubField(_ label: LocalizedStringKey) -> some View {
+    VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+      Text(label).font(.subheadline.weight(.medium)).accessibilityHidden(true)
+      self.chapchooField().accessibilityLabel(Text(label))
     }
   }
 }
 
 extension GitHubToolsModel.Connection {
-  fileprivate var isConnected: Bool {
+  var isConnected: Bool {
     switch self {
     case .disconnected: false
     case .token, .app: true
@@ -353,6 +552,19 @@ extension GitHubToolsModel.Connection {
 }
 
 extension Chapchoo_Computers_GitHubPermission {
+  fileprivate func hint(write: Bool) -> LocalizedStringKey? {
+    switch self {
+    case .contents:
+      write ? "Delete files, merge PRs and publish releases" : "Code, commits and releases"
+    case .issues: write ? "Edit and close issues, add comments" : "Issues and comments"
+    case .pullRequests: write ? "Open PRs and submit reviews" : "Pull requests and reviews"
+    case .actions: write ? "Run and rerun workflows" : "Workflow runs and logs"
+    case .discussions:
+      write ? "Create and edit discussions and comments" : "Discussions and comments"
+    case .unspecified, .UNRECOGNIZED: nil
+    }
+  }
+
   fileprivate var displayName: LocalizedStringKey? {
     switch self {
     case .contents: "Contents"

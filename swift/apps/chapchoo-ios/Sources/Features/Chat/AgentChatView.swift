@@ -14,6 +14,8 @@ struct AgentChatView: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var scroll: TranscriptScroll
+  @State private var headerHeight: CGFloat = 0
+  @State private var composerHeight: CGFloat = 0
   @State private var details = false
   @State private var taskChatReference: AgentTaskChatReference?
   @State private var taskReport: String?
@@ -69,7 +71,15 @@ struct AgentChatView: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      if isCompact { compactHeader } else { presence.padding(.top, 8) }
+      Group {
+        if isCompact { compactHeader } else { presence.padding(.top, 8) }
+      }
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.height
+      } action: {
+        headerHeight = $0
+      }
+      .zIndex(1)
       Group {
         if showsEmptyConversation { emptyConversation } else { transcript }
       }
@@ -84,6 +94,11 @@ struct AgentChatView: View {
         }
       }
       composer
+        .onGeometryChange(for: CGFloat.self) {
+          $0.size.height
+        } action: {
+          composerHeight = $0
+        }
     }
     .chapchooCanvas()
     .navigationBarTitleDisplayMode(.inline)
@@ -207,7 +222,7 @@ struct AgentChatView: View {
         } label: {
           Image(systemName: "line.3.horizontal")
             .frame(width: 44, height: 44)
-            .chapchooCard(fill: palette.surface.opacity(0.34), border: palette.border, radius: 22)
+            .background { palette.floatingSurface(in: Circle()) }
         }
         .buttonStyle(.plain)
         .foregroundStyle(palette.ink)
@@ -215,7 +230,7 @@ struct AgentChatView: View {
         Spacer()
         agentActions
           .frame(width: 44, height: 44)
-          .chapchooCard(fill: palette.surface.opacity(0.34), border: palette.border, radius: 22)
+          .background { palette.floatingSurface(in: Circle()) }
       }
     }
     .padding(.horizontal, 16)
@@ -319,9 +334,10 @@ struct AgentChatView: View {
       .scrollTargetLayout()
       .padding(.vertical, ChapchooTheme.contentPadding)
     }
+    .scrollClipDisabled()
     .accessibilityIdentifier("chat-transcript")
     .defaultScrollAnchor(.bottom, for: .alignment)
-    .transcriptScroll($scroll, latest: model.visibleMessages.last?.id, tolerance: 16)
+    .transcriptScroll($scroll, latest: model.visibleMessages.last?.id, tolerance: 1)
     .onChange(of: scroll.readingAnchor) { model.visibleAnchorChanged(scroll.readingAnchor) }
     .onChange(of: model.scrollingTo) {
       if !scroll.following, let id = model.scrollingTo {
@@ -331,13 +347,48 @@ struct AgentChatView: View {
     .onChange(of: Set(model.questions.map(\.id))) { previous, current in
       if !current.isSubset(of: previous) { scroll.receivedLatest() }
     }
-    .overlay(alignment: .bottomTrailing) {
+    // Extend only the drawing area. Scroll anchors and controls stay inside the readable area.
+    .padding(.top, headerHeight)
+    .padding(.bottom, composerHeight)
+    .mask {
+      GeometryReader { geometry in
+        let height = max(1, geometry.size.height)
+        let bottom = max(0, height - composerHeight)
+        LinearGradient(
+          stops: [
+            .init(color: .clear, location: headerHeight * 0.35 / height),
+            .init(
+              color: .black,
+              location: min(headerHeight + ChapchooTheme.contentPadding, bottom) / height),
+            .init(color: .black, location: bottom / height),
+            .init(
+              color: .clear,
+              location: max(bottom, height - ChapchooMetrics.extraLargeSpacing) / height),
+          ], startPoint: .top, endPoint: .bottom)
+      }
+    }
+    .padding(.top, -headerHeight)
+    .padding(.bottom, -composerHeight)
+    .overlay(alignment: .bottom) {
       if !scroll.following && voice.issue == nil {
-        Button(scroll.unseen ? "View new messages" : "Scroll down", systemImage: "arrow.down") {
+        Button {
           withAnimation(reduceMotion ? nil : .easeInOut) { scroll.follow() }
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: "arrow.down").font(.body).accessibilityHidden(true)
+            Text(scroll.unseen ? "View new messages" : "Scroll down")
+              .font(.footnote)
+              .contentTransition(.opacity)
+          }
+          .foregroundStyle(palette.ink)
+          .padding(.horizontal, 14)
+          .frame(minHeight: 44)
+          .background { palette.floatingSurface(in: Capsule()) }
+          .contentShape(Capsule())
         }
-        .buttonStyle(ChapchooActionStyle(emphasis: .secondary, palette: palette))
-        .padding(12)
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: scroll.unseen)
+        .padding(.bottom, 12)
       }
     }
   }
@@ -479,7 +530,7 @@ struct AgentChatView: View {
             Button {
               let conversationID = model.current?.capture.conversationID
               model.send(waitForCallEnd: { await voice.waitForEnd(conversationID: conversationID) })
-              if model.unconfirmed != nil { scroll.follow() }
+              if model.unconfirmed != nil && !scroll.following { scroll.follow() }
             } label: {
               Image(systemName: "arrow.up").frame(width: 20)
             }

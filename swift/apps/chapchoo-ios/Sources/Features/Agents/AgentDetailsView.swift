@@ -92,6 +92,8 @@ struct AgentDetailsView: View {
   @State private var details: AgentDetailsModel
   @State private var lifecycle: Chapchoo_Computers_Action?
   @State private var editing = false
+  @State private var showingGitHub = false
+  @State private var github: GitHubToolsModel
   @State private var editingPrompt = false
 
   init(
@@ -100,17 +102,19 @@ struct AgentDetailsView: View {
   ) {
     self.active = active
     self.didEdit = didEdit
+    _github = State(initialValue: GitHubToolsModel(active: active, agent: initial.record.agent))
     _details = State(initialValue: AgentDetailsModel(active: active, record: initial.record))
   }
 
   var body: some View {
     NavigationStack {
-      ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
-        VStack(alignment: .leading, spacing: 20) {
-          let agent = details.observed.agent
-          let palette = AgentColors(agent.palette)
+      ChapchooSheetForm {
+        let agent = details.observed.agent
+        let palette = AgentColors(agent.palette)
+        Section {
           AgentProfilePreview(
-            mascot: agent.mascot, name: agent.name, handle: agent.handle, palette: palette
+            mascot: agent.mascot, name: agent.name, handle: agent.handle, palette: palette,
+            size: ChapchooTheme.mascotSide, reservesEditSpace: true
           )
           .overlay(alignment: .topTrailing) {
             Button("Edit Profile", systemImage: "pencil") {
@@ -121,59 +125,73 @@ struct AgentDetailsView: View {
             }
             .labelStyle(.iconOnly)
             .buttonStyle(ChapchooActionStyle(emphasis: .secondary, palette: palette))
-            .padding(ChapchooMetrics.smallSpacing)
+            .padding(ChapchooTheme.contentPadding)
           }
-          if let connection = details.observed.modelConnectionName {
-            LabeledContent("Model connection", value: connection)
-              .padding(12).chapchooCard()
-          }
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+        }
+        Section {
           Button {
             editingPrompt = true
           } label: {
             HStack {
               Text("System prompt")
               Spacer()
-              Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+              Image(systemName: "chevron.forward")
+                .font(.caption.weight(.semibold)).foregroundStyle(ChapchooTheme.quiet)
             }
-            .frame(minHeight: ChapchooMetrics.touchTarget)
-            .padding(.horizontal, ChapchooTheme.contentPadding)
-            .chapchooCard()
+            .contentShape(.rect)
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("agent-system-prompt")
-          NavigationLink {
-            GitHubToolsView(active: active, agent: agent)
+          if let connection = details.observed.modelConnectionName {
+            LabeledContent("Model connection", value: connection)
+          }
+        }
+        .listRowBackground(ChapchooTheme.surfaceWarm)
+        Section("Tools") {
+          Button {
+            showingGitHub = true
           } label: {
-            HStack {
-              Text("GitHub")
-              Spacer()
-              Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+            HStack(spacing: ChapchooMetrics.mediumSpacing) {
+              Image(.gitHubMark).accessibilityHidden(true)
+              VStack(alignment: .leading, spacing: 4) {
+                Text("GitHub").fontWeight(.semibold)
+                Group {
+                  switch github.connection {
+                  case .token(let binding, _): Text("@\(binding.grant.login)")
+                  case .app(let binding, _): Text("@\(binding.login)")
+                  default: Text("Search code, manage issues and review pull requests")
+                  }
+                }
+                .font(.subheadline).foregroundStyle(ChapchooTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+              }
+              Spacer(minLength: 0)
+              Text(github.connection?.isConnected == true ? "Edit Connection" : "Connect")
+                .font(.subheadline.weight(.medium)).foregroundStyle(ChapchooTheme.accentText)
             }
-            .frame(minHeight: ChapchooMetrics.touchTarget)
-            .padding(.horizontal, ChapchooTheme.contentPadding)
-            .chapchooCard()
+            .contentShape(.rect)
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("agent-github-tools")
-          if let error = details.error { ChapchooNotice(message: error) }
-          VStack(alignment: .leading, spacing: 12) {
-            Text("Computer").font(.title3.weight(.semibold))
-            ComputerOverview(
-              computer: details.observed.computer, busy: details.busy,
-              onAction: { lifecycle = $0 }
-            )
-            if details.observed.computer.preparationRetryAvailable {
-              Button("Retry Preparation") {
-                Task { if await details.changeComputer(nil) { didEdit() } }
-              }
-              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
-              .disabled(details.busy)
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(ChapchooTheme.contentPadding)
-          .chapchooCard(fill: ChapchooTheme.surface)
         }
+        .listRowBackground(ChapchooTheme.surfaceWarm)
+        if let error = details.error { ChapchooNotice(message: error) }
+        Section("Computer") {
+          ComputerOverview(
+            computer: details.observed.computer, busy: details.busy,
+            onAction: { lifecycle = $0 }
+          )
+          if details.observed.computer.preparationRetryAvailable {
+            Button("Retry Preparation") {
+              Task { if await details.changeComputer(nil) { didEdit() } }
+            }
+            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+            .disabled(details.busy)
+          }
+        }
+        .listRowBackground(ChapchooTheme.surfaceWarm)
       }
       .navigationTitle("Agent Details")
       .navigationBarTitleDisplayMode(.inline)
@@ -192,6 +210,12 @@ struct AgentDetailsView: View {
             Task { if await details.changeComputer(action) { didEdit() } }
           }
         }
+      }
+      .task(id: showingGitHub) { if !showingGitHub { await github.load() } }
+      .sheet(isPresented: $showingGitHub) {
+        NavigationStack {
+          GitHubToolsView(active: active, agent: details.observed.agent)
+        }.chapchooSheet()
       }
       .sheet(isPresented: $editing) {
         NavigationStack {

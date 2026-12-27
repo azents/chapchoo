@@ -27,6 +27,15 @@ struct TranscriptScroll {
     following = false
   }
 
+  mutating func updateReadingGesture(atBottom: Bool) {
+    if atBottom {
+      following = true
+      unseen = false
+    } else {
+      beginReading()
+    }
+  }
+
   // A fast swipe can reach deceleration without a separate interaction callback.
   mutating func finishReadingGesture(atBottom: Bool) {
     if atBottom {
@@ -37,11 +46,9 @@ struct TranscriptScroll {
   }
 
   mutating func receivedLatest() {
-    if following {
-      follow()
-    } else {
-      unseen = true
-    }
+    // Size changes already anchor the viewport. Reissuing an edge scroll during
+    // layout can target the previous height of a lazy, multiline transcript.
+    if !following { unseen = true }
   }
 }
 
@@ -52,10 +59,12 @@ extension View {
     self
       .defaultScrollAnchor(.bottom, for: .initialOffset)
       .defaultScrollAnchor(scroll.wrappedValue.following ? .bottom : nil, for: .sizeChanges)
-      .scrollPosition(scroll.position, anchor: .top)
+      .scrollPosition(scroll.position, anchor: scroll.wrappedValue.following ? .bottom : .top)
       .onScrollPhaseChange { previous, current, context in
         if current == .interacting || current == .decelerating {
-          scroll.wrappedValue.beginReading()
+          let geometry = context.geometry
+          scroll.wrappedValue.updateReadingGesture(
+            atBottom: geometry.visibleRect.maxY + tolerance >= geometry.contentSize.height)
         } else if current == .idle, previous == .interacting || previous == .decelerating {
           let geometry = context.geometry
           scroll.wrappedValue.finishReadingGesture(
@@ -65,8 +74,8 @@ extension View {
       .onScrollGeometryChange(for: Bool.self) { geometry in
         geometry.visibleRect.maxY + tolerance >= geometry.contentSize.height
       } action: { _, atBottom in
-        guard !atBottom, scroll.wrappedValue.position.isPositionedByUser else { return }
-        scroll.wrappedValue.beginReading()
+        guard scroll.wrappedValue.position.isPositionedByUser else { return }
+        scroll.wrappedValue.updateReadingGesture(atBottom: atBottom)
       }
       .onChange(of: latest) { previous, current in
         if current != nil, previous != nil || scroll.wrappedValue.following {

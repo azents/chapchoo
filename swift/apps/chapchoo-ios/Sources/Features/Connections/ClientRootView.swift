@@ -402,12 +402,12 @@ private struct ServerListView: View {
                     .lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if server.destination == selected { Image(systemName: "checkmark") }
               }
               .frame(minHeight: 44)
               .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(server.destination == selected ? .isSelected : [])
             Button("Manage", systemImage: "ellipsis") { editing = server }
               .labelStyle(.iconOnly)
               .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
@@ -519,7 +519,6 @@ private struct ClientWorkspaceView: View {
   @State private var agentList: WorkspaceAgentRead
   @State private var selected: ClientAgent?
   @State private var restoring: String?
-  @State private var compactColumn = NavigationSplitViewColumn.sidebar
   @State private var servers = false
   @State private var creating = false
 
@@ -535,7 +534,6 @@ private struct ClientWorkspaceView: View {
     _creating = State(initialValue: model.creations[active] != nil)
     let saved = model.registry.selection?.conversationAgentID
     _restoring = State(initialValue: saved)
-    if saved != nil { _compactColumn = State(initialValue: .detail) }
   }
 
   var body: some View {
@@ -561,11 +559,6 @@ private struct ClientWorkspaceView: View {
           },
           reloadAgents: { Task { await load() } }
         )
-      }
-    }
-    .onChange(of: sizeClass) {
-      if sizeClass == .compact {
-        compactColumn = selected != nil || restoring != nil ? .detail : .sidebar
       }
     }
     .sheet(isPresented: $servers) {
@@ -600,38 +593,38 @@ private struct ClientWorkspaceView: View {
   }
 
   private var workspace: some View {
-    NavigationSplitView(preferredCompactColumn: $compactColumn) {
-      if sizeClass == .regular {
-        regularNavigation
-      } else {
-        home
-      }
+    // Keep one detail subtree mounted across width changes and peer selections.
+    NavigationSplitView(preferredCompactColumn: .constant(.detail)) {
+      regularNavigation
     } detail: {
-      if let selected {
-        AgentChatView(
-          active: active, agent: selected, session: model,
-          didRefreshAgent: { Task { await load() } }, leaveChat: closeChat,
-          openNavigation: { drawer = .navigation }
-        )
-        .id(selected.id)
-      } else if let restoring {
-        if case .failed(let message) = agentList.restoration {
-          ContentUnavailableView {
-            Label("Conversation unavailable", systemImage: "exclamationmark.circle")
-          } description: {
-            Text(message)
-          } actions: {
-            Button("Try Again") { Task { await restore(restoring) } }
-            Button("Agents", action: closeChat)
-          }
-        } else {
-          ChapchooLoading("Opening conversation…")
+      workspaceContent
+        .navigationBarBackButtonHidden(sizeClass == .compact)
+    }
+  }
+
+  @ViewBuilder private var workspaceContent: some View {
+    if let selected {
+      AgentChatView(
+        active: active, agent: selected, session: model,
+        didRefreshAgent: { Task { await load() } }, leaveChat: closeChat,
+        openNavigation: { drawer = .navigation }
+      )
+      .id(selected.id)
+    } else if let restoring {
+      if case .failed(let message) = agentList.restoration {
+        ContentUnavailableView {
+          Label("Conversation unavailable", systemImage: "exclamationmark.circle")
+        } description: {
+          Text(message)
+        } actions: {
+          Button("Try Again") { Task { await restore(restoring) } }
+          Button("Agents", action: closeChat)
         }
-      } else if sizeClass == .regular {
-        home
       } else {
-        ContentUnavailableView("Select an Agent", systemImage: "person.crop.circle")
+        ChapchooLoading("Opening conversation…")
       }
+    } else {
+      home
     }
   }
 
@@ -837,7 +830,6 @@ private struct ClientWorkspaceView: View {
       selected = agent
       if selectedID != nil {
         restoring = nil
-        compactColumn = .detail
       }
     }
   }
@@ -861,13 +853,11 @@ private struct ClientWorkspaceView: View {
   private func openAgent(_ agent: ClientAgent) {
     restoring = nil
     selected = agent
-    compactColumn = .detail
   }
 
   private func closeChat() {
     restoring = nil
     selected = nil
-    compactColumn = .sidebar
     model.rememberChat(nil, in: active)
   }
 }
