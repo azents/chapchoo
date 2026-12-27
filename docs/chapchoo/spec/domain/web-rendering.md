@@ -42,6 +42,11 @@ suppresses movement. This momentary feedback does not change selection,
 keyboard focus, native click or scroll behavior. Content links and native inputs
 do not receive a global tap-highlight reset.
 
+On touch devices, tapping surrounding text or blank space releases an editor
+that retained focus. Native controls, labels, selection options and
+[Chat Send](conversation-web.md#user-facing-execution-diagnosis) manage their
+own focus. Scrolling does not trigger tap dismissal.
+
 Chat renders and hydrates the server's exact accepted-message region plus real
 activity controls. Its independent
 [active readers](conversation-web.md#initial-rendering-and-active-reads) continue

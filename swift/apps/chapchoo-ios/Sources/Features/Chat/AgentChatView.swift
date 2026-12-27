@@ -83,6 +83,7 @@ struct AgentChatView: View {
       Group {
         if showsEmptyConversation { emptyConversation } else { transcript }
       }
+      .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
       .overlay(alignment: .bottom) {
         if let issue = voice.issue {
           VoiceFeedback(
@@ -334,6 +335,7 @@ struct AgentChatView: View {
       .scrollTargetLayout()
       .padding(.vertical, ChapchooTheme.contentPadding)
     }
+    .scrollDismissesKeyboard(.interactively)
     .scrollClipDisabled()
     .accessibilityIdentifier("chat-transcript")
     .defaultScrollAnchor(.bottom, for: .alignment)
@@ -546,6 +548,7 @@ struct AgentChatView: View {
         border: composerFocused ? palette.ink : ChapchooTheme.border,
         radius: ChapchooMetrics.controlRadius
       )
+      .background(KeyboardInputRegion())
     }
   }
 

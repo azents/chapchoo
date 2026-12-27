@@ -13,6 +13,14 @@ the last Agent Chat after the current workspace can read that Agent. A denied
 or missing Agent returns the user to the list. Session credentials are
 device-local Keychain entries scoped to the verified endpoint and account.
 
+A tap on surrounding copy or empty space dismisses the keyboard in forms,
+sheets and Chat. The current field and its padding remain interactive. Tapping
+another field switches editors. Chat supports interactive keyboard dismissal
+by dragging the transcript, while Send keeps the composer focused.
+The floating navigation, portrait, status and return controls share the
+[profile tint](../../../../DESIGN.md#floating-surfaces) across states.
+Errors retain the danger glyph and label. Reduce Transparency uses a solid fill.
+
 ## Paired Mac
 
 Add Server offers **Pair a Mac**. The [pairing sheet](../../../../swift/apps/chapchoo-ios/Sources/Features/Connections/PairMacView.swift)
