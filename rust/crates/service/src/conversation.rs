@@ -236,7 +236,7 @@ impl ConversationService {
         conversation: &str,
         target: &chapchoo_persistence::ConversationDeliveryTarget,
         request: &chapchoo_persistence::LiveConversationRequest,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<crate::ConversationRequestObservation, ServiceError> {
         Ok(self
             .store
             .observe_conversation_request(source, conversation, target, request)
@@ -270,7 +270,7 @@ impl ConversationService {
         conversation: &str,
         operation: &str,
         ending: &chapchoo_persistence::ConversationNormalEnding,
-    ) -> Result<Option<Vec<u8>>, ServiceError> {
+    ) -> Result<Option<crate::ConversationContinuationContext>, ServiceError> {
         Ok(self
             .store
             .begin_conversation_continuation(source, conversation, operation, ending)

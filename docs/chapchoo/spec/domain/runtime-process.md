@@ -41,6 +41,11 @@ forwarding plus started effects alongside the other cleanup owners. A cancelled
 drain waiter retains owned tasks; timeout does not turn possible publication
 into known nonexecution. Cleanup failures remain combined with the backend cause.
 
+Control owns bounded [task scheduling and fixed reminder publication](agent-task-storage.md#schedule-admission-and-fixed-reminders).
+It uses database due time, pauses claims when admission closes and joins the
+worker during shutdown. A discontinuity in database observations requires
+review for older admitted work before publication.
+
 Unary gRPC health for an empty service, either common service or any domain
 service actually registered on the listener rereads read-only database
 readiness with bounded probe capacity. `chapchoo.liveness` reports process

@@ -182,7 +182,7 @@ impl Delivery {
             && !stop.is_cancelled()
         {
             let submitted = async {
-                let text = continuation_text(context.projection)?;
+                let text = continuation_text(context.projection, context.approval_guidance)?;
                 let models = self
                     .models
                     .dispatch(channel.clone(), origin.clone(), key, route)?;
@@ -232,13 +232,21 @@ impl Delivery {
     }
 }
 
-fn continuation_text(projection: Vec<u8>) -> Result<ConversationText, AppError> {
+fn continuation_text(
+    projection: Vec<u8>,
+    approval_guidance: bool,
+) -> Result<ConversationText, AppError> {
     if projection.len() > 8 * 1024 {
         return Err("Continuation context is beyond the supported budget".into());
     }
     let projection = String::from_utf8(projection)?;
+    let guidance = if approval_guidance {
+        "An action approval expired after three minutes without an answer. No permission was granted. If the action is still necessary, request fresh approval or continue with an allowed alternative. Prioritize any new user input.\n"
+    } else {
+        ""
+    };
     let body = format!(
-        "Continue active goals using the current authoritative goal context. \
+        "{guidance}Continue active goals using the current authoritative goal context. \
         Leave goals waiting for user input on hold. \
         For Conversation Work, use the listed tasks and states; checking off \
         the tasks does not itself settle the work.\n{projection}"

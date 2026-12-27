@@ -68,7 +68,7 @@ macro_rules! capture_fixture {
                 let mut state = self.state.lock().map_err(|_| Status::internal("fixture lock"))?;
                 check_operation(&req.into_inner())?;
                 state.begins += 1;
-                let context = (state.begins == 1).then(|| captured::GoalContext { projection: b"[]".to_vec() });
+                let context = (state.begins == 1).then(|| captured::GoalContext { projection: b"[]".to_vec(), approval_guidance: false });
                 if state.begins == 1 && matches!(self.loss, Loss::Begin) {
                     return Err(Status::unavailable("begin reply unavailable after consuming the grant"));
                 }
@@ -114,7 +114,7 @@ capture_fixture!(
     reserve_model_start: ModelStartRequest -> captured::ModelStartAdmission,
     settle_model_start: ModelStartReport -> (),
     read_goal_context: GoalContextRequest -> captured::GoalContext,
-    report_request: LiveRequestReport -> (),
+    report_request: LiveRequestReport -> captured::LiveRequestObservation,
     check_stop: StopCheck -> (),
     check_call_lease: ConnectorCallLeaseCheck -> captured::ConnectorCallLeaseGrant,
     report_stop: StopReport -> (),

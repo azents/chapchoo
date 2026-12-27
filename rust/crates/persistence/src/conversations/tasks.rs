@@ -415,16 +415,37 @@ impl Store {
                         }
                         _ => {
                             let (state, resume_at) = transition(current.state()?, mutation, changed_at)?;
+                            let cutoff = matches!(mutation, AgentTaskMutation::Resume | AgentTaskMutation::Reopen).then_some(changed_at.saturating_sub(1));
                             diesel::sql_query(dialect.query(
-                                "UPDATE agent_tasks SET state=?,resume_at=?,revision=?,changed_at=? WHERE id=?"
+                                "UPDATE agent_tasks SET state=?,resume_at=?,revision=?,changed_at=?,schedule_cutoff=COALESCE(?,schedule_cutoff) WHERE id=?"
                             ))
                             .bind::<Text, _>(state)
                             .bind::<Nullable<BigInt>, _>(resume_at)
                             .bind::<BigInt, _>(revision)
                             .bind::<BigInt, _>(changed_at)
+                            .bind::<Nullable<BigInt>, _>(cutoff)
                             .bind::<IdentitySql, _>(id)
                             .execute(connection)
                             .await?;
+                            if matches!(mutation, AgentTaskMutation::Complete) {
+                                diesel::sql_query(dialect.query(
+                                    "UPDATE agent_task_runs SET
+                                       finished_at=CASE WHEN admitted_at>? THEN admitted_at ELSE ? END,
+                                       result='CANCELLED',result_evidence='The owner completed the task.'
+                                     WHERE task_id=? AND finished_at IS NULL"
+                                ))
+                                .bind::<BigInt, _>(changed_at)
+                                .bind::<BigInt, _>(changed_at)
+                                .bind::<IdentitySql, _>(id)
+                                .execute(connection)
+                                .await?;
+                                diesel::sql_query(dialect.query(
+                                    "UPDATE agent_task_schedules SET next_at=NULL,pending_at=NULL WHERE task_id=?"
+                                ))
+                                .bind::<IdentitySql, _>(id)
+                                .execute(connection)
+                                .await?;
+                            }
                         }
                     }
                     (id, revision, deleted)

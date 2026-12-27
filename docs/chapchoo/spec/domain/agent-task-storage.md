@@ -8,8 +8,9 @@ The Store can retain a responsibility under a private Agent. Each record
 holds an instruction, optional Markdown working document, the current
 handover and relevant change summary, and separate due and observation
 times. It records active, paused or completed lifecycle state. A paused
-record may retain a requested resumption time. These Store operations
-have no client RPC, timed admission or native action consumer.
+record may retain a requested resumption time. The owner RPC exposes
+paged task metadata, detail, revision-pinned document chunks and explicit
+lifecycle actions.
 
 ## Access and state
 
@@ -42,9 +43,37 @@ recover its old outcome without recreating a task. A new change to a
 deleted task returns not found. Neither path deletes existing conversation
 records. Downgrade rejects discarding retained tasks or command receipts.
 
+## Schedule admission and fixed reminders
+
+Migration 60 adds the private task's schedules and scheduled runs. A
+schedule admission keeps an immutable schedule identity and a cursor.
+The Store compares each due instant against authoritative database time.
+Calendar rules use the agreed local time zone. Periods without that local
+day are skipped for a monthly day-of-month rule. An unclear transition
+requires an explicit resolution. The existing scope locks and paired
+database constraints permit a single open run per schedule.
+
+While a run remains open, retain the latest eligible occurrence as the
+schedule's pending instant. Advancing its cursor, replacing its pending
+instant and admitting a run occur in one transaction. Another schedule on
+the same task is independent. Explicit resume excludes instants during
+the pause. The agreed automatic resume instant is eligible. Explicit
+completion clears future and pending instants and settles queued runs. The
+historical schedule and run remain until task deletion.
+
+Control scans while admitted. For a still-current fixed reminder within
+its observed running interval, retain the authorization to publish with
+its admission. Publish and settle in the same Store operation. Pending
+publications retain that authorization across a process restart. Recheck privacy, task state and current due time. Persist one
+Chat receipt without creating a user input or settling a reply plan.
+Recover an identical successful publication from its receipt. A late
+occurrence or an Agent action can be admitted without direct publication.
+Native execution and proactive selection remain outside this boundary.
+
 ## Connections
 
 - [Agent ownership](agent-ownership.md) explains private authority and removal.
+- [Control runtime](runtime-process.md) owns admission and shutdown.
 - [Conversation Work](conversation-storage.md#conversation-work) owns the
   independent reply plan and its lifetime.
 - [Transactions](account-transactions.md) owns database admission.

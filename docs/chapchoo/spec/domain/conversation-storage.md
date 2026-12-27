@@ -539,6 +539,25 @@ receipts remain. It does not replay work.
 
 ## Live requests and original answers
 
+Action permissions receive a single 180-second deadline when Control
+first admits the native request for display. The deadline is independent
+of client watches and report retry. Typed forms retain their own lifecycle.
+Answer admission checks database time after the authority locks. A
+previous timely accepted answer keeps its receipt and forwarding rights.
+The same request's replay cannot reset the clock. A late answer receives
+a failed transition even if the native responder is still open.
+
+On a current Connector report after the deadline, persist expiry if no
+answer was admitted, remove the request from live action reads and return
+expiry to the exact native responder. The Connector selects an offered single-use decline when available and
+otherwise cancels the request. Expiry grants no authority. At the qualified normal ending, prior expiry
+on the same native turn can supply one guidance continuation through the
+existing single-use slot while its work is still open. The slot releases
+queued user input after handoff. A stopped or settled turn cannot admit it.
+The guidance instructs fresh approval if needed or a permitted alternative.
+No Agent task execution identifier participates in permission admission.
+
+
 Captured request history does not make a question answerable. The current native
 owner explicitly publishes a responder token, kind and captured occurrence under
 its exact execution/source/session. That occurrence must already be ingested.

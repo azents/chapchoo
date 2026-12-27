@@ -741,6 +741,15 @@ impl LiveThread {
         response: InteractiveResponse,
         exact: Option<&chapchoo_domain::SourcePosition>,
     ) -> Result<(), Error> {
+        self.respond_with_expiry(response, exact, false)
+    }
+
+    pub(in crate::runtime) fn respond_with_expiry(
+        &self,
+        response: InteractiveResponse,
+        exact: Option<&chapchoo_domain::SourcePosition>,
+        expiry: bool,
+    ) -> Result<(), Error> {
         let id = match &response {
             InteractiveResponse::Permission { id, .. } | InteractiveResponse::Form { id, .. } => {
                 id.clone()
@@ -748,7 +757,7 @@ impl LiveThread {
         };
         let ingress = &self.connection.ingress;
         let root = ingress.root.get().ok_or(Error::NotAdmitted)?;
-        ingress.observations.with_interactive_work(|turn| {
+        let publish = |turn: Option<&str>| {
             let mut requests = ingress.requests.lock().map_err(|_| Error::Protocol)?;
             let request = requests.get_mut(&id).ok_or(Error::NotAdmitted)?;
             if !request.current(turn) || exact.is_some_and(|position| *position != request.position)
@@ -789,6 +798,11 @@ impl LiveThread {
                 _ => return Err(Error::NotAdmitted),
             }
             Ok(())
-        })
+        };
+        if expiry {
+            ingress.observations.with_expiry_cancellation(publish)
+        } else {
+            ingress.observations.with_interactive_work(publish)
+        }
     }
 }

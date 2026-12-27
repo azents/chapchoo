@@ -345,7 +345,7 @@ impl ConnectorCapture for ConversationCaptureServices {
     async fn report_request(
         &self,
         request: Request<wire::LiveRequestReport>,
-    ) -> Result<Response<()>, Status> {
+    ) -> Result<Response<wire::LiveRequestObservation>, Status> {
         observations::request(self, request).await
     }
     async fn pull_input(

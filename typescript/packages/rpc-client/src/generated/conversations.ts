@@ -729,6 +729,7 @@ export interface LiveRequest {
   occurrence: SourcePosition | undefined;
   kind: RequestKind;
   answerRequestId?: string | undefined;
+  approvalDeadlineAtMs?: bigint | undefined;
 }
 
 export interface LiveRequestList {
@@ -1089,6 +1090,7 @@ export interface GoalContextRequest {
 export interface GoalContext {
   /** Complete current projection; success with an empty set is the UTF-8 value `[]`. */
   projection: Buffer;
+  approvalGuidance: boolean;
 }
 
 export interface InitialNativeContext {
@@ -1224,6 +1226,11 @@ export interface LiveRequestReport {
   kind: RequestKind;
   responderToken: string;
   open: boolean;
+}
+
+export interface LiveRequestObservation {
+  approvalDeadlineAtMs?: bigint | undefined;
+  approvalExpired: boolean;
 }
 
 export interface WorkTarget {
@@ -8047,7 +8054,13 @@ export const OwnerLiveRequests: MessageFns<OwnerLiveRequests> = {
 };
 
 function createBaseLiveRequest(): LiveRequest {
-  return { responderToken: "", occurrence: undefined, kind: 0, answerRequestId: undefined };
+  return {
+    responderToken: "",
+    occurrence: undefined,
+    kind: 0,
+    answerRequestId: undefined,
+    approvalDeadlineAtMs: undefined,
+  };
 }
 
 export const LiveRequest: MessageFns<LiveRequest> = {
@@ -8063,6 +8076,12 @@ export const LiveRequest: MessageFns<LiveRequest> = {
     }
     if (message.answerRequestId !== undefined) {
       writer.uint32(34).string(message.answerRequestId);
+    }
+    if (message.approvalDeadlineAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.approvalDeadlineAtMs) !== message.approvalDeadlineAtMs) {
+        throw new globalThis.Error("value provided for field message.approvalDeadlineAtMs of type int64 too large");
+      }
+      writer.uint32(40).int64(message.approvalDeadlineAtMs);
     }
     return writer;
   },
@@ -8112,6 +8131,14 @@ export const LiveRequest: MessageFns<LiveRequest> = {
             message.answerRequestId = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.approvalDeadlineAtMs = reader.int64() as bigint;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8135,6 +8162,9 @@ export const LiveRequest: MessageFns<LiveRequest> = {
       : undefined;
     message.kind = object.kind ?? 0;
     message.answerRequestId = object.answerRequestId ?? undefined;
+    message.approvalDeadlineAtMs = (object.approvalDeadlineAtMs !== undefined && object.approvalDeadlineAtMs !== null)
+      ? BigInt(object.approvalDeadlineAtMs)
+      : undefined;
     return message;
   },
 };
@@ -12606,13 +12636,16 @@ export const GoalContextRequest: MessageFns<GoalContextRequest> = {
 };
 
 function createBaseGoalContext(): GoalContext {
-  return { projection: Buffer.alloc(0) };
+  return { projection: Buffer.alloc(0), approvalGuidance: false };
 }
 
 export const GoalContext: MessageFns<GoalContext> = {
   encode(message: GoalContext, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.projection.length !== 0) {
       writer.uint32(10).bytes(message.projection);
+    }
+    if (message.approvalGuidance !== false) {
+      writer.uint32(16).bool(message.approvalGuidance);
     }
     return writer;
   },
@@ -12638,6 +12671,14 @@ export const GoalContext: MessageFns<GoalContext> = {
             message.projection = Buffer.from(reader.bytes());
             continue;
           }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.approvalGuidance = reader.bool();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -12656,6 +12697,7 @@ export const GoalContext: MessageFns<GoalContext> = {
   fromPartial<I extends Exact<DeepPartial<GoalContext>, I>>(object: I): GoalContext {
     const message = createBaseGoalContext();
     message.projection = object.projection ?? Buffer.alloc(0);
+    message.approvalGuidance = object.approvalGuidance ?? false;
     return message;
   },
 };
@@ -14302,6 +14344,78 @@ export const LiveRequestReport: MessageFns<LiveRequestReport> = {
     message.kind = object.kind ?? 0;
     message.responderToken = object.responderToken ?? "";
     message.open = object.open ?? false;
+    return message;
+  },
+};
+
+function createBaseLiveRequestObservation(): LiveRequestObservation {
+  return { approvalDeadlineAtMs: undefined, approvalExpired: false };
+}
+
+export const LiveRequestObservation: MessageFns<LiveRequestObservation> = {
+  encode(message: LiveRequestObservation, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.approvalDeadlineAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.approvalDeadlineAtMs) !== message.approvalDeadlineAtMs) {
+        throw new globalThis.Error("value provided for field message.approvalDeadlineAtMs of type int64 too large");
+      }
+      writer.uint32(8).int64(message.approvalDeadlineAtMs);
+    }
+    if (message.approvalExpired !== false) {
+      writer.uint32(16).bool(message.approvalExpired);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LiveRequestObservation {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseLiveRequestObservation();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.approvalDeadlineAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.approvalExpired = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<LiveRequestObservation>, I>>(base?: I): LiveRequestObservation {
+    return LiveRequestObservation.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LiveRequestObservation>, I>>(object: I): LiveRequestObservation {
+    const message = createBaseLiveRequestObservation();
+    message.approvalDeadlineAtMs = (object.approvalDeadlineAtMs !== undefined && object.approvalDeadlineAtMs !== null)
+      ? BigInt(object.approvalDeadlineAtMs)
+      : undefined;
+    message.approvalExpired = object.approvalExpired ?? false;
     return message;
   },
 };
@@ -17348,8 +17462,9 @@ export const ConnectorCaptureService = {
     responseStream: false as const,
     requestSerialize: (value: LiveRequestReport): Buffer => Buffer.from(LiveRequestReport.encode(value).finish()),
     requestDeserialize: (value: Buffer): LiveRequestReport => LiveRequestReport.decode(value),
-    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
-    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+    responseSerialize: (value: LiveRequestObservation): Buffer =>
+      Buffer.from(LiveRequestObservation.encode(value).finish()),
+    responseDeserialize: (value: Buffer): LiveRequestObservation => LiveRequestObservation.decode(value),
   },
   checkStop: {
     path: "/chapchoo.conversations.ConnectorCapture/CheckStop" as const,
@@ -17481,7 +17596,7 @@ export interface ConnectorCaptureServer extends UntypedServiceImplementation {
   beginContinuation: handleUnaryCall<ContinuationHandoff, ContinuationGrant>;
   closeContinuation: handleUnaryCall<ContinuationHandoff, Empty>;
   readGoalContext: handleUnaryCall<GoalContextRequest, GoalContext>;
-  reportRequest: handleUnaryCall<LiveRequestReport, Empty>;
+  reportRequest: handleUnaryCall<LiveRequestReport, LiveRequestObservation>;
   checkStop: handleUnaryCall<StopCheck, Empty>;
   checkCallLease: handleUnaryCall<ConnectorCallLeaseCheck, ConnectorCallLeaseGrant>;
   reportStop: handleUnaryCall<StopReport, Empty>;
@@ -17781,18 +17896,18 @@ export interface ConnectorCaptureClient extends Client {
   ): ClientUnaryCall;
   reportRequest(
     request: LiveRequestReport,
-    callback: (error: ServiceError | null, response: Empty) => void,
+    callback: (error: ServiceError | null, response: LiveRequestObservation) => void,
   ): ClientUnaryCall;
   reportRequest(
     request: LiveRequestReport,
     metadata: Metadata,
-    callback: (error: ServiceError | null, response: Empty) => void,
+    callback: (error: ServiceError | null, response: LiveRequestObservation) => void,
   ): ClientUnaryCall;
   reportRequest(
     request: LiveRequestReport,
     metadata: Metadata,
     options: Partial<CallOptions>,
-    callback: (error: ServiceError | null, response: Empty) => void,
+    callback: (error: ServiceError | null, response: LiveRequestObservation) => void,
   ): ClientUnaryCall;
   checkStop(request: StopCheck, callback: (error: ServiceError | null, response: Empty) => void): ClientUnaryCall;
   checkStop(

@@ -31,6 +31,7 @@ mod project_instructions;
 mod provider_request;
 mod role;
 mod sandbox_permissions;
+mod task_schedule;
 
 pub use agent_profile::{AgentPalette, InvalidAgentPalette};
 pub use computer::{
@@ -58,6 +59,10 @@ pub use attachment_input::{
 };
 pub use attachment_limits::{AttachmentLimitExceeded, AttachmentLimits};
 pub use conversation_work::{SendAction, WorkTask, WorkTaskStatus};
+pub use task_schedule::{
+    InvalidTaskSchedule, LocalTimeResolution, TaskOccurrenceWindow, TaskRecurrence,
+    TaskScheduleTime,
+};
 
 /// Display-safe classification of a live native observation, not a tool ID.
 #[derive(Debug, Clone, PartialEq, Eq)]

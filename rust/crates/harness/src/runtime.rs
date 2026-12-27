@@ -195,6 +195,26 @@ pub enum InteractiveResponse {
         response: schema::CreateElicitationResponse,
     },
 }
+impl InteractiveResponse {
+    pub fn expire_permission(id: String, request: &schema::RequestPermissionRequest) -> Self {
+        let option = request.options.iter().find(|option| {
+            matches!(option.kind, schema::PermissionOptionKind::RejectOnce)
+                && option.option_id.0.as_ref() != "cancel"
+        });
+        let outcome = match option {
+            Some(option) => schema::RequestPermissionOutcome::Selected(
+                schema::SelectedPermissionOutcome::new(option.option_id.clone()),
+            ),
+            None => schema::RequestPermissionOutcome::Cancelled(
+                schema::CancelledPermissionOutcome::new(),
+            ),
+        };
+        Self::Permission {
+            id,
+            response: schema::RequestPermissionResponse::new(outcome),
+        }
+    }
+}
 impl fmt::Debug for InteractiveResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("InteractiveResponse([REDACTED])")
@@ -285,7 +305,11 @@ enum Command {
         result: oneshot::Sender<Result<NativeInputObservation, Error>>,
     },
     Requests(oneshot::Sender<Vec<InteractiveRequest>>),
-    Respond(InteractiveResponse, oneshot::Sender<Result<(), Error>>),
+    Respond(
+        InteractiveResponse,
+        Option<chapchoo_domain::SourcePosition>,
+        oneshot::Sender<Result<(), Error>>,
+    ),
 }
 /// Narrow read authority for the current retained copy; it cannot start native work.
 #[derive(Clone)]
@@ -667,8 +691,18 @@ impl NativeOwner {
                     Command::Answer(operation, _permit, result) => {
                         let _ = result.send(state.answer(operation).await);
                     }
-                    Command::Respond(response, result) => {
-                        let _ = result.send(state.respond(response).await);
+                    Command::Respond(response, exact, result) => {
+                        let cancels_expired_turn = exact.is_some()
+                            && matches!(
+                                &response,
+                                InteractiveResponse::Permission { response, .. }
+                                if matches!(response.outcome, schema::RequestPermissionOutcome::Cancelled(_))
+                            );
+                        let _ = result.send(
+                            state
+                                .respond_to(response, exact.as_ref(), cancels_expired_turn)
+                                .await,
+                        );
                     }
                 }
             }
@@ -907,9 +941,23 @@ impl NativeHandle {
         rx.await.map_err(|_| Error::Process)
     }
     pub async fn respond(&self, response: InteractiveResponse) -> Result<(), Error> {
+        self.send_response(response, None).await
+    }
+    pub async fn respond_to_expired_permission(
+        &self,
+        occurrence: chapchoo_domain::SourcePosition,
+        response: InteractiveResponse,
+    ) -> Result<(), Error> {
+        self.send_response(response, Some(occurrence)).await
+    }
+    async fn send_response(
+        &self,
+        response: InteractiveResponse,
+        occurrence: Option<chapchoo_domain::SourcePosition>,
+    ) -> Result<(), Error> {
         let (result, rx) = oneshot::channel();
         self.sender
-            .try_send(Command::Respond(response, result))
+            .try_send(Command::Respond(response, occurrence, result))
             .map_err(|_| Error::NotAdmitted)?;
         rx.await.map_err(|_| Error::Process)?
     }
@@ -1680,13 +1728,11 @@ impl State {
         provision.bind_verified_target(target);
         Ok(id)
     }
-    async fn respond(&self, response: InteractiveResponse) -> Result<(), Error> {
-        self.respond_to(response, None).await
-    }
     async fn respond_to(
         &self,
         response: InteractiveResponse,
         exact: Option<&chapchoo_domain::SourcePosition>,
+        expiry: bool,
     ) -> Result<(), Error> {
         if self.blocked {
             return Err(Error::NotAdmitted);
@@ -1696,7 +1742,9 @@ impl State {
         if live.protocol.is_finished() || session.is_closed() {
             return Err(Error::NotAdmitted);
         }
-        session.answer(&live.requests, response, exact).await
+        session
+            .answer(&live.requests, response, exact, expiry)
+            .await
     }
     async fn retire(&mut self) -> Result<Retirement, Error> {
         let project_publication = match self.project_write.as_mut() {
@@ -1944,6 +1992,34 @@ async fn retire_scope() -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expiry_uses_the_offered_decline_without_cancelling_the_turn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use schema::PermissionOptionKind::{AllowOnce, RejectOnce};
+        let request = schema::RequestPermissionRequest::new(
+            "native",
+            "Allow work?",
+            vec![
+                schema::PermissionOption::new("cancel", "Cancel", RejectOnce),
+                schema::PermissionOption::new("accept", "Allow once", AllowOnce),
+                schema::PermissionOption::new("decline", "Decline and continue", RejectOnce),
+            ],
+        );
+        let response = InteractiveResponse::expire_permission("responder".into(), &request);
+        match response {
+            InteractiveResponse::Permission { response, .. } => assert!(matches!(
+                response.outcome,
+                schema::RequestPermissionOutcome::Selected(choice)
+                    if choice.option_id.0.as_ref() == "decline"
+            )),
+            InteractiveResponse::Form { .. } => {
+                return Err("Expected a native permission response".into());
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn deferred_refresh_keeps_work_only_on_its_exact_current_route()
     -> Result<(), Box<dyn std::error::Error>> {

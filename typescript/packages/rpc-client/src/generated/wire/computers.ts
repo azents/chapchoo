@@ -14,6 +14,21 @@ export const protobufPackage = "chapchoo.computers";
 
 export const protobufFileName = "computers.proto";
 
+export enum AgentTaskState {
+  AGENT_TASK_STATE_UNSPECIFIED = 0,
+  AGENT_TASK_STATE_ACTIVE = 1,
+  AGENT_TASK_STATE_PAUSED = 2,
+  AGENT_TASK_STATE_COMPLETED = 3,
+  UNRECOGNIZED = -1,
+}
+
+export enum AgentTaskDocumentField {
+  AGENT_TASK_DOCUMENT_FIELD_UNSPECIFIED = 0,
+  AGENT_TASK_DOCUMENT_FIELD_WORKING_DOCUMENT = 1,
+  AGENT_TASK_DOCUMENT_FIELD_HANDOVER = 2,
+  UNRECOGNIZED = -1,
+}
+
 export enum GitHubDeviceFailure {
   GIT_HUB_DEVICE_FAILURE_UNSPECIFIED = 0,
   GIT_HUB_DEVICE_FAILURE_EXPIRED = 1,
@@ -144,6 +159,73 @@ export enum ProviderKind {
   PROVIDER_KIND_KUBERNETES = 1,
   PROVIDER_KIND_DOCKER = 2,
   UNRECOGNIZED = -1,
+}
+
+export interface AgentTaskPageRequest {
+  agentId: string;
+  before?: string | undefined;
+  limit: number;
+}
+
+export interface AgentTaskPage {
+  tasks: AgentTaskSummary[];
+  nextCursor?: string | undefined;
+}
+
+export interface AgentTaskSummary {
+  taskId: string;
+  title: string;
+  revision: bigint;
+  state: AgentTaskState;
+  resumeAtMs?: bigint | undefined;
+  dueAtMs?: bigint | undefined;
+  changedAtMs: bigint;
+}
+
+export interface AgentTaskRequest {
+  agentId: string;
+  taskId: string;
+}
+
+export interface AgentTaskDetail {
+  summary: AgentTaskSummary | undefined;
+  instruction: string;
+  hasWorkingDocument: boolean;
+  hasHandover: boolean;
+  observationUntilMs?: bigint | undefined;
+}
+
+export interface AgentTaskDocumentRequest {
+  task: AgentTaskRequest | undefined;
+  expectedRevision: bigint;
+  field: AgentTaskDocumentField;
+  offset: number;
+}
+
+export interface AgentTaskDocumentChunk {
+  totalBytes: number;
+  bytes: Uint8Array;
+}
+
+export interface PauseAgentTask {
+  resumeAtMs?: bigint | undefined;
+}
+
+export interface AgentTaskChange {
+  task: AgentTaskRequest | undefined;
+  requestId: string;
+  expectedRevision: bigint;
+  pause?: PauseAgentTask | undefined;
+  resume?: Empty | undefined;
+  complete?: Empty | undefined;
+  reopen?: Empty | undefined;
+  confirmDelete?: Empty | undefined;
+}
+
+export interface AgentTaskChangeReceipt {
+  taskId: string;
+  revision: bigint;
+  deleted: boolean;
 }
 
 export interface Page {
@@ -797,6 +879,950 @@ export interface LocalInputRequest {
 export interface LocalInputState {
   needsExecution: boolean;
 }
+
+function createBaseAgentTaskPageRequest(): AgentTaskPageRequest {
+  return { agentId: "", before: undefined, limit: 0 };
+}
+
+export const AgentTaskPageRequest: MessageFns<AgentTaskPageRequest> = {
+  encode(message: AgentTaskPageRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.before !== undefined) {
+      writer.uint32(18).string(message.before);
+    }
+    if (message.limit !== 0) {
+      writer.uint32(24).uint32(message.limit);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskPageRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskPageRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.before = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.limit = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskPageRequest>, I>>(base?: I): AgentTaskPageRequest {
+    return AgentTaskPageRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskPageRequest>, I>>(object: I): AgentTaskPageRequest {
+    const message = createBaseAgentTaskPageRequest();
+    message.agentId = object.agentId ?? "";
+    message.before = object.before ?? undefined;
+    message.limit = object.limit ?? 0;
+    return message;
+  },
+};
+
+function createBaseAgentTaskPage(): AgentTaskPage {
+  return { tasks: [], nextCursor: undefined };
+}
+
+export const AgentTaskPage: MessageFns<AgentTaskPage> = {
+  encode(message: AgentTaskPage, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.tasks) {
+      AgentTaskSummary.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.nextCursor !== undefined) {
+      writer.uint32(18).string(message.nextCursor);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskPage {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskPage();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.tasks.push(AgentTaskSummary.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.nextCursor = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskPage>, I>>(base?: I): AgentTaskPage {
+    return AgentTaskPage.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskPage>, I>>(object: I): AgentTaskPage {
+    const message = createBaseAgentTaskPage();
+    message.tasks = object.tasks?.map((e) => AgentTaskSummary.fromPartial(e)) || [];
+    message.nextCursor = object.nextCursor ?? undefined;
+    return message;
+  },
+};
+
+function createBaseAgentTaskSummary(): AgentTaskSummary {
+  return { taskId: "", title: "", revision: 0n, state: 0, resumeAtMs: undefined, dueAtMs: undefined, changedAtMs: 0n };
+}
+
+export const AgentTaskSummary: MessageFns<AgentTaskSummary> = {
+  encode(message: AgentTaskSummary, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.taskId !== "") {
+      writer.uint32(10).string(message.taskId);
+    }
+    if (message.title !== "") {
+      writer.uint32(18).string(message.title);
+    }
+    if (message.revision !== 0n) {
+      if (BigInt.asIntN(64, message.revision) !== message.revision) {
+        throw new globalThis.Error("value provided for field message.revision of type int64 too large");
+      }
+      writer.uint32(24).int64(message.revision);
+    }
+    if (message.state !== 0) {
+      writer.uint32(32).int32(message.state);
+    }
+    if (message.resumeAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.resumeAtMs) !== message.resumeAtMs) {
+        throw new globalThis.Error("value provided for field message.resumeAtMs of type int64 too large");
+      }
+      writer.uint32(40).int64(message.resumeAtMs);
+    }
+    if (message.dueAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.dueAtMs) !== message.dueAtMs) {
+        throw new globalThis.Error("value provided for field message.dueAtMs of type int64 too large");
+      }
+      writer.uint32(48).int64(message.dueAtMs);
+    }
+    if (message.changedAtMs !== 0n) {
+      if (BigInt.asIntN(64, message.changedAtMs) !== message.changedAtMs) {
+        throw new globalThis.Error("value provided for field message.changedAtMs of type int64 too large");
+      }
+      writer.uint32(56).int64(message.changedAtMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskSummary {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskSummary();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.title = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.revision = reader.int64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.state = reader.int32() as any;
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.resumeAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.dueAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.changedAtMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskSummary>, I>>(base?: I): AgentTaskSummary {
+    return AgentTaskSummary.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskSummary>, I>>(object: I): AgentTaskSummary {
+    const message = createBaseAgentTaskSummary();
+    message.taskId = object.taskId ?? "";
+    message.title = object.title ?? "";
+    message.revision = (object.revision !== undefined && object.revision !== null) ? BigInt(object.revision) : 0n;
+    message.state = object.state ?? 0;
+    message.resumeAtMs = (object.resumeAtMs !== undefined && object.resumeAtMs !== null)
+      ? BigInt(object.resumeAtMs)
+      : undefined;
+    message.dueAtMs = (object.dueAtMs !== undefined && object.dueAtMs !== null) ? BigInt(object.dueAtMs) : undefined;
+    message.changedAtMs = (object.changedAtMs !== undefined && object.changedAtMs !== null)
+      ? BigInt(object.changedAtMs)
+      : 0n;
+    return message;
+  },
+};
+
+function createBaseAgentTaskRequest(): AgentTaskRequest {
+  return { agentId: "", taskId: "" };
+}
+
+export const AgentTaskRequest: MessageFns<AgentTaskRequest> = {
+  encode(message: AgentTaskRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.taskId !== "") {
+      writer.uint32(18).string(message.taskId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskRequest>, I>>(base?: I): AgentTaskRequest {
+    return AgentTaskRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskRequest>, I>>(object: I): AgentTaskRequest {
+    const message = createBaseAgentTaskRequest();
+    message.agentId = object.agentId ?? "";
+    message.taskId = object.taskId ?? "";
+    return message;
+  },
+};
+
+function createBaseAgentTaskDetail(): AgentTaskDetail {
+  return {
+    summary: undefined,
+    instruction: "",
+    hasWorkingDocument: false,
+    hasHandover: false,
+    observationUntilMs: undefined,
+  };
+}
+
+export const AgentTaskDetail: MessageFns<AgentTaskDetail> = {
+  encode(message: AgentTaskDetail, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.summary !== undefined) {
+      AgentTaskSummary.encode(message.summary, writer.uint32(10).fork()).join();
+    }
+    if (message.instruction !== "") {
+      writer.uint32(18).string(message.instruction);
+    }
+    if (message.hasWorkingDocument !== false) {
+      writer.uint32(24).bool(message.hasWorkingDocument);
+    }
+    if (message.hasHandover !== false) {
+      writer.uint32(32).bool(message.hasHandover);
+    }
+    if (message.observationUntilMs !== undefined) {
+      if (BigInt.asIntN(64, message.observationUntilMs) !== message.observationUntilMs) {
+        throw new globalThis.Error("value provided for field message.observationUntilMs of type int64 too large");
+      }
+      writer.uint32(40).int64(message.observationUntilMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskDetail {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskDetail();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.summary = AgentTaskSummary.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.instruction = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.hasWorkingDocument = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.hasHandover = reader.bool();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.observationUntilMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskDetail>, I>>(base?: I): AgentTaskDetail {
+    return AgentTaskDetail.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskDetail>, I>>(object: I): AgentTaskDetail {
+    const message = createBaseAgentTaskDetail();
+    message.summary = (object.summary !== undefined && object.summary !== null)
+      ? AgentTaskSummary.fromPartial(object.summary)
+      : undefined;
+    message.instruction = object.instruction ?? "";
+    message.hasWorkingDocument = object.hasWorkingDocument ?? false;
+    message.hasHandover = object.hasHandover ?? false;
+    message.observationUntilMs = (object.observationUntilMs !== undefined && object.observationUntilMs !== null)
+      ? BigInt(object.observationUntilMs)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseAgentTaskDocumentRequest(): AgentTaskDocumentRequest {
+  return { task: undefined, expectedRevision: 0n, field: 0, offset: 0 };
+}
+
+export const AgentTaskDocumentRequest: MessageFns<AgentTaskDocumentRequest> = {
+  encode(message: AgentTaskDocumentRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.task !== undefined) {
+      AgentTaskRequest.encode(message.task, writer.uint32(10).fork()).join();
+    }
+    if (message.expectedRevision !== 0n) {
+      if (BigInt.asIntN(64, message.expectedRevision) !== message.expectedRevision) {
+        throw new globalThis.Error("value provided for field message.expectedRevision of type int64 too large");
+      }
+      writer.uint32(16).int64(message.expectedRevision);
+    }
+    if (message.field !== 0) {
+      writer.uint32(24).int32(message.field);
+    }
+    if (message.offset !== 0) {
+      writer.uint32(32).uint32(message.offset);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskDocumentRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskDocumentRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.task = AgentTaskRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.expectedRevision = reader.int64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.field = reader.int32() as any;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.offset = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskDocumentRequest>, I>>(base?: I): AgentTaskDocumentRequest {
+    return AgentTaskDocumentRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskDocumentRequest>, I>>(object: I): AgentTaskDocumentRequest {
+    const message = createBaseAgentTaskDocumentRequest();
+    message.task = (object.task !== undefined && object.task !== null)
+      ? AgentTaskRequest.fromPartial(object.task)
+      : undefined;
+    message.expectedRevision = (object.expectedRevision !== undefined && object.expectedRevision !== null)
+      ? BigInt(object.expectedRevision)
+      : 0n;
+    message.field = object.field ?? 0;
+    message.offset = object.offset ?? 0;
+    return message;
+  },
+};
+
+function createBaseAgentTaskDocumentChunk(): AgentTaskDocumentChunk {
+  return { totalBytes: 0, bytes: new Uint8Array(0) };
+}
+
+export const AgentTaskDocumentChunk: MessageFns<AgentTaskDocumentChunk> = {
+  encode(message: AgentTaskDocumentChunk, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.totalBytes !== 0) {
+      writer.uint32(8).uint32(message.totalBytes);
+    }
+    if (message.bytes.length !== 0) {
+      writer.uint32(18).bytes(message.bytes);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskDocumentChunk {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskDocumentChunk();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.totalBytes = reader.uint32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.bytes = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskDocumentChunk>, I>>(base?: I): AgentTaskDocumentChunk {
+    return AgentTaskDocumentChunk.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskDocumentChunk>, I>>(object: I): AgentTaskDocumentChunk {
+    const message = createBaseAgentTaskDocumentChunk();
+    message.totalBytes = object.totalBytes ?? 0;
+    message.bytes = object.bytes ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBasePauseAgentTask(): PauseAgentTask {
+  return { resumeAtMs: undefined };
+}
+
+export const PauseAgentTask: MessageFns<PauseAgentTask> = {
+  encode(message: PauseAgentTask, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.resumeAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.resumeAtMs) !== message.resumeAtMs) {
+        throw new globalThis.Error("value provided for field message.resumeAtMs of type int64 too large");
+      }
+      writer.uint32(8).int64(message.resumeAtMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PauseAgentTask {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePauseAgentTask();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.resumeAtMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PauseAgentTask>, I>>(base?: I): PauseAgentTask {
+    return PauseAgentTask.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PauseAgentTask>, I>>(object: I): PauseAgentTask {
+    const message = createBasePauseAgentTask();
+    message.resumeAtMs = (object.resumeAtMs !== undefined && object.resumeAtMs !== null)
+      ? BigInt(object.resumeAtMs)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseAgentTaskChange(): AgentTaskChange {
+  return {
+    task: undefined,
+    requestId: "",
+    expectedRevision: 0n,
+    pause: undefined,
+    resume: undefined,
+    complete: undefined,
+    reopen: undefined,
+    confirmDelete: undefined,
+  };
+}
+
+export const AgentTaskChange: MessageFns<AgentTaskChange> = {
+  encode(message: AgentTaskChange, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.task !== undefined) {
+      AgentTaskRequest.encode(message.task, writer.uint32(10).fork()).join();
+    }
+    if (message.requestId !== "") {
+      writer.uint32(18).string(message.requestId);
+    }
+    if (message.expectedRevision !== 0n) {
+      if (BigInt.asIntN(64, message.expectedRevision) !== message.expectedRevision) {
+        throw new globalThis.Error("value provided for field message.expectedRevision of type int64 too large");
+      }
+      writer.uint32(24).int64(message.expectedRevision);
+    }
+    if (message.pause !== undefined) {
+      PauseAgentTask.encode(message.pause, writer.uint32(34).fork()).join();
+    }
+    if (message.resume !== undefined) {
+      Empty.encode(message.resume, writer.uint32(42).fork()).join();
+    }
+    if (message.complete !== undefined) {
+      Empty.encode(message.complete, writer.uint32(50).fork()).join();
+    }
+    if (message.reopen !== undefined) {
+      Empty.encode(message.reopen, writer.uint32(58).fork()).join();
+    }
+    if (message.confirmDelete !== undefined) {
+      Empty.encode(message.confirmDelete, writer.uint32(66).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskChange {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskChange();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.task = AgentTaskRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.expectedRevision = reader.int64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.pause = PauseAgentTask.decode(reader, reader.uint32());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.resume = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.complete = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.reopen = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.confirmDelete = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskChange>, I>>(base?: I): AgentTaskChange {
+    return AgentTaskChange.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskChange>, I>>(object: I): AgentTaskChange {
+    const message = createBaseAgentTaskChange();
+    message.task = (object.task !== undefined && object.task !== null)
+      ? AgentTaskRequest.fromPartial(object.task)
+      : undefined;
+    message.requestId = object.requestId ?? "";
+    message.expectedRevision = (object.expectedRevision !== undefined && object.expectedRevision !== null)
+      ? BigInt(object.expectedRevision)
+      : 0n;
+    message.pause = (object.pause !== undefined && object.pause !== null)
+      ? PauseAgentTask.fromPartial(object.pause)
+      : undefined;
+    message.resume = (object.resume !== undefined && object.resume !== null)
+      ? Empty.fromPartial(object.resume)
+      : undefined;
+    message.complete = (object.complete !== undefined && object.complete !== null)
+      ? Empty.fromPartial(object.complete)
+      : undefined;
+    message.reopen = (object.reopen !== undefined && object.reopen !== null)
+      ? Empty.fromPartial(object.reopen)
+      : undefined;
+    message.confirmDelete = (object.confirmDelete !== undefined && object.confirmDelete !== null)
+      ? Empty.fromPartial(object.confirmDelete)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseAgentTaskChangeReceipt(): AgentTaskChangeReceipt {
+  return { taskId: "", revision: 0n, deleted: false };
+}
+
+export const AgentTaskChangeReceipt: MessageFns<AgentTaskChangeReceipt> = {
+  encode(message: AgentTaskChangeReceipt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.taskId !== "") {
+      writer.uint32(10).string(message.taskId);
+    }
+    if (message.revision !== 0n) {
+      if (BigInt.asIntN(64, message.revision) !== message.revision) {
+        throw new globalThis.Error("value provided for field message.revision of type int64 too large");
+      }
+      writer.uint32(16).int64(message.revision);
+    }
+    if (message.deleted !== false) {
+      writer.uint32(24).bool(message.deleted);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AgentTaskChangeReceipt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAgentTaskChangeReceipt();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.revision = reader.int64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.deleted = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AgentTaskChangeReceipt>, I>>(base?: I): AgentTaskChangeReceipt {
+    return AgentTaskChangeReceipt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AgentTaskChangeReceipt>, I>>(object: I): AgentTaskChangeReceipt {
+    const message = createBaseAgentTaskChangeReceipt();
+    message.taskId = object.taskId ?? "";
+    message.revision = (object.revision !== undefined && object.revision !== null) ? BigInt(object.revision) : 0n;
+    message.deleted = object.deleted ?? false;
+    return message;
+  },
+};
 
 function createBasePage(): Page {
   return { after: undefined, limit: 0 };

@@ -88,7 +88,10 @@ pub(super) async fn begin(
         )
         .await
         .map_err(status)?
-        .map(|projection| wire::GoalContext { projection });
+        .map(|context| wire::GoalContext {
+            projection: context.projection,
+            approval_guidance: context.approval_guidance,
+        });
     Ok(Response::new(wire::ContinuationGrant { context }))
 }
 
@@ -143,5 +146,8 @@ pub(super) async fn restore_context(
         )
         .await
         .map_err(status)?;
-    Ok(Response::new(wire::GoalContext { projection }))
+    Ok(Response::new(wire::GoalContext {
+        projection,
+        approval_guidance: false,
+    }))
 }
