@@ -85,7 +85,7 @@ fn verify_terminal(
     target: &ConversationDeliveryTarget,
     work_id: &str,
     expired_approval: bool,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     #[derive(serde::Deserialize)]
     #[serde(tag = "method")]
     enum Event {
@@ -126,26 +126,28 @@ fn verify_terminal(
         <serde::de::IgnoredAny as serde::Deserialize>::deserialize(d).map(|_| true)
     }
     let actual: Event = serde_json::from_slice(raw).map_err(|_| StoreError::InvalidTransition)?;
-    let matches = match actual {
-        Event::Acp { params } => {
+    let (matches, normal) = match actual {
+        Event::Acp { params } => (
             params.session_id == target.native_session.as_str()
                 && params.update.session_update == "state_update"
                 && params.update.state == "idle"
-                && params.update.stop_reason == "end_turn"
-        }
+                && params.update.stop_reason == "end_turn",
+            true,
+        ),
         Event::Codex {
             params,
             reply_id_present,
-        } => {
+        } => (
             !reply_id_present
                 && params.thread_id == target.native_session.as_str()
                 && params.turn.id == work_id
                 && (params.turn.status == "completed"
-                    || (expired_approval && params.turn.status == "interrupted"))
-        }
+                    || (expired_approval && params.turn.status == "interrupted")),
+            params.turn.status == "completed",
+        ),
     };
     if matches {
-        Ok(())
+        Ok(normal)
     } else {
         Err(StoreError::InvalidTransition)
     }
@@ -242,7 +244,7 @@ impl Store {
             .bind::<Text, _>(snapshot).bind::<Text, _>(native)
             .bind::<Text, _>(&ending.work_id).bind::<BigInt, _>(ordinal)
             .get_result::<ApprovalGuidanceRow>(connection).await?.enabled;
-            verify_terminal(&captured.raw_event, &ending.target, &ending.work_id, expired)?;
+            let normal = verify_terminal(&captured.raw_event, &ending.target, &ending.work_id, expired)?;
             let now = crate::directory::database_now!(connection, dialect);
             let inserted = diesel::sql_query(dialect.query(
                 "INSERT INTO conversation_ending_decisions(conversation_id,execution_id,launch_operation_id,source_snapshot,native_session_id,ordinal,occurrence_id,work_id) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
@@ -255,6 +257,7 @@ impl Store {
             if inserted != 1 {
                 return Err(StoreError::Conflict);
             }
+            super::task_dispatch::settle_task_ending!(connection, dialect, id, launch, &ending.work_id, now, normal);
             // A retained draft Work can exceed the full projection budget.
             // Record the decision without charging or rewriting that data.
             if super::goals::current_projection!(connection, dialect, id).is_none() {

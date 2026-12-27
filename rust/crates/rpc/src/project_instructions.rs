@@ -32,5 +32,16 @@ pub(crate) fn evidence(
             native_session_id: target.native_session.as_str().into(),
         }),
         applied_at: value.applied_at,
+        task_guidance: None,
+    }
+}
+
+pub(crate) fn task_guidance() -> wire::TaskGuidanceMaterial {
+    use sha2::{Digest, Sha256};
+    let (revision, content) = chapchoo_service::TASK_GUIDANCE;
+    wire::TaskGuidanceMaterial {
+        revision,
+        content: content.to_owned(),
+        sha256: Sha256::digest(content.as_bytes()).to_vec(),
     }
 }

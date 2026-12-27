@@ -1,7 +1,8 @@
 //! Durable schedule cursors and independently admitted occurrences.
 
 use super::{
-    authority::{owned_agent_user, product_owned_agent},
+    authority::owned_agent_user,
+    tasks::{AgentTaskAuthority, admit_agent_task},
     *,
 };
 use crate::OwnerAdmission;
@@ -9,7 +10,11 @@ use chapchoo_domain::{LocalTimeResolution, TaskRecurrence, TaskScheduleTime};
 use diesel::sql_types::Bool;
 use serde::{Deserialize, Serialize};
 
+mod occurrences;
+pub use occurrences::{OccurrenceMove, TaskScheduleTiming};
+
 const MAX_DUE_SCAN: i64 = 100;
+const DIRECT_REMINDER_GRACE_MS: i64 = 30_000;
 const MAX_ACTION_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +60,7 @@ impl fmt::Debug for AgentTaskScheduleDefinition {
 }
 
 impl AgentTaskScheduleDefinition {
-    fn time(&self) -> Result<TaskScheduleTime, chapchoo_domain::InvalidTaskSchedule> {
+    pub(super) fn time(&self) -> Result<TaskScheduleTime, chapchoo_domain::InvalidTaskSchedule> {
         TaskScheduleTime::new(
             self.first_at_ms,
             &self.time_zone,
@@ -95,9 +100,15 @@ impl fmt::Debug for AgentTaskRunAdmission {
 }
 
 #[derive(diesel::QueryableByName)]
-struct IdRow {
+pub(super) struct IdRow {
     #[diesel(sql_type=IdentitySql)]
-    id: EntityId,
+    pub(super) id: EntityId,
+}
+
+#[derive(diesel::QueryableByName)]
+struct ScheduleTaskRevision {
+    #[diesel(sql_type=BigInt)]
+    revision: i64,
 }
 
 #[derive(diesel::QueryableByName)]
@@ -147,23 +158,42 @@ impl Store {
         definition: &AgentTaskScheduleDefinition,
         now: i64,
     ) -> Result<String, StoreError> {
+        self.create_agent_task_schedule_as(
+            AgentTaskAuthority::Owner {
+                actor: actor.into(),
+                now,
+            },
+            agent_id,
+            task_id,
+            operation_id,
+            definition,
+            None,
+        )
+        .await
+    }
+
+    pub async fn create_agent_task_schedule_as(
+        &self,
+        authority: AgentTaskAuthority<'_>,
+        agent_id: &str,
+        task_id: &str,
+        operation_id: &str,
+        definition: &AgentTaskScheduleDefinition,
+        expected_revision: Option<i64>,
+    ) -> Result<String, StoreError> {
         request_id(operation_id)?;
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let task = EntityId::from_dto(EntityKind::AgentTask, task_id)?;
-        let actor = actor.into();
         definition.validate()?;
         let encoded = serde_json::to_string(definition).map_err(|_| StoreError::InvalidInput)?;
         operation!(self, notify Agent(agent_id), |connection, dialect| {
-            let owner = product_owned_agent!(self, connection, dialect, actor, agent, now);
-            if owner.desired_state == "DELETING" {
-                return Err(StoreError::NotFound);
-            }
-            diesel::sql_query(dialect.query(
-                "SELECT id FROM agent_tasks WHERE id=? AND agent_id=? AND state IN ('ACTIVE','PAUSED')"
+            admit_agent_task!(self, connection, dialect, authority, agent);
+            let current = diesel::sql_query(dialect.query(
+                "SELECT revision FROM agent_tasks WHERE id=? AND agent_id=? AND state IN ('ACTIVE','PAUSED')"
             ))
             .bind::<IdentitySql, _>(task)
             .bind::<IdentitySql, _>(agent)
-            .get_result::<IdRow>(connection)
+            .get_result::<ScheduleTaskRevision>(connection)
             .await
             .optional()?
             .ok_or(StoreError::NotFound)?;
@@ -181,16 +211,20 @@ impl Store {
                 }
                 return Ok(row.id.to_dto(EntityKind::AgentTaskSchedule));
             }
+            if expected_revision.is_some_and(|expected| current.revision != expected) {
+                return Err(StoreError::Conflict);
+            }
             let accepted_at = crate::directory::database_now!(connection, dialect);
             let id = EntityId::generate(accepted_at)?;
             diesel::sql_query(dialect.query(
-                "INSERT INTO agent_task_schedules (id,task_id,request_id,definition,next_at) VALUES (?,?,?,?,?)"
+                "INSERT INTO agent_task_schedules (id,task_id,request_id,definition,next_at,agent_action) VALUES (?,?,?,?,?,?)"
             ))
             .bind::<IdentitySql, _>(id)
             .bind::<IdentitySql, _>(task)
             .bind::<Text, _>(operation_id)
             .bind::<Text, _>(&encoded)
             .bind::<BigInt, _>(definition.first_at_ms)
+            .bind::<Bool, _>(matches!(definition.purpose, AgentTaskSchedulePurpose::AgentAction { .. }))
             .execute(connection)
             .await?;
             Ok(id.to_dto(EntityKind::AgentTaskSchedule))
@@ -211,20 +245,17 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         operation!(self, |connection, dialect| {
-            let now = crate::directory::database_now!(connection, dialect);
             let rows = diesel::sql_query(dialect.query(
                 "SELECT r.id FROM agent_task_runs r JOIN agent_tasks t ON t.id=r.task_id
                  JOIN agents a ON a.id=t.agent_id JOIN computers c ON c.id=a.computer_id
                  JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id
                  WHERE r.server_publishable=TRUE AND r.finished_at IS NULL
                    AND t.state IN ('ACTIVE','PAUSED') AND c.desired_state<>'DELETING'
-                   AND (t.due_at IS NULL OR t.due_at>=?)
                    AND NOT EXISTS (
                      SELECT 1 FROM mac_agent_workspaces w WHERE w.agent_id=a.id AND w.state<>'READY'
                    )
                  ORDER BY r.due_at,r.id LIMIT ?",
             ))
-            .bind::<BigInt, _>(now)
             .bind::<BigInt, _>(limit)
             .load::<IdRow>(connection)
             .await?;
@@ -314,11 +345,14 @@ impl Store {
                    AND NOT EXISTS (
                      SELECT 1 FROM mac_agent_workspaces w WHERE w.agent_id=a.id AND w.state<>'READY'
                    )
-                   AND (s.next_at<=? OR (s.pending_at IS NOT NULL AND NOT EXISTS (
+                   AND (s.next_at<=? OR EXISTS(SELECT 1 FROM agent_task_occurrence_moves m
+                         WHERE m.schedule_id=s.id AND m.is_current=TRUE AND m.consumed=FALSE AND m.moved_at<=?)
+                     OR (s.pending_at IS NOT NULL AND NOT EXISTS (
                        SELECT 1 FROM agent_task_runs r WHERE r.schedule_id=s.id AND r.finished_at IS NULL
                    )))
                  ORDER BY COALESCE(s.pending_at,s.next_at),s.id LIMIT ?"
             ))
+            .bind::<BigInt, _>(now)
             .bind::<BigInt, _>(now)
             .bind::<BigInt, _>(limit)
             .load::<IdRow>(connection)
@@ -405,8 +439,48 @@ impl Store {
                 if window.unresolved_local_time {
                     calendar_problem = Some("LOCAL_TIME_REQUIRES_RESOLUTION");
                 }
-                due_at = due_at.max(window.latest_due_at_ms);
+                let mut regular = window.latest_due_at_ms;
+                while let Some(intended) = regular {
+                    let moved = diesel::sql_query(dialect.query(
+                        "SELECT EXISTS(SELECT 1 FROM agent_task_occurrence_moves WHERE schedule_id=? AND original_at=? AND is_current=TRUE) AS present"
+                    )).bind::<IdentitySql,_>(schedule).bind::<BigInt,_>(intended)
+                      .get_result::<super::task_recovery::Present>(connection).await?.present;
+                    if !moved {
+                        break;
+                    }
+                    regular = time
+                        .occurrence_window(cursor, intended.saturating_sub(1))
+                        .map_err(|_| StoreError::Integrity)?
+                        .latest_due_at_ms;
+                }
+                due_at = due_at.max(regular);
             }
+            #[derive(diesel::QueryableByName)]
+            struct Effective {
+                #[diesel(sql_type=Nullable<BigInt>)]
+                due_at: Option<i64>,
+            }
+            let moved = diesel::sql_query(dialect.query(
+                "SELECT max(moved_at) AS due_at FROM agent_task_occurrence_moves
+                 WHERE schedule_id=? AND is_current=TRUE AND consumed=FALSE AND moved_at<=?
+                   AND (? IS NULL OR moved_at>?)",
+            ))
+            .bind::<IdentitySql, _>(schedule)
+            .bind::<BigInt, _>(now)
+            .bind::<Nullable<BigInt>, _>(row.schedule_cutoff)
+            .bind::<Nullable<BigInt>, _>(row.schedule_cutoff)
+            .get_result::<Effective>(connection)
+            .await?
+            .due_at;
+            diesel::sql_query(dialect.query(
+                "UPDATE agent_task_occurrence_moves SET consumed=TRUE
+                 WHERE schedule_id=? AND is_current=TRUE AND consumed=FALSE AND moved_at<=?",
+            ))
+            .bind::<IdentitySql, _>(schedule)
+            .bind::<BigInt, _>(now)
+            .execute(connection)
+            .await?;
+            due_at = due_at.max(moved);
             let pending_at = if row.busy { due_at } else { None };
             if next_at != row.next_at || pending_at != row.pending_at || calendar_problem.is_some()
             {
@@ -460,8 +534,10 @@ impl Store {
 
 #[derive(diesel::QueryableByName)]
 struct ReminderRun {
-    #[diesel(sql_type=Text)]
-    schedule_definition: String,
+    #[diesel(sql_type=BigInt)]
+    due_at: i64,
+    #[diesel(sql_type=Nullable<Text>)]
+    schedule_definition: Option<String>,
     #[diesel(sql_type=Nullable<BigInt>)]
     finished_at: Option<i64>,
     #[diesel(sql_type=Nullable<IdentitySql>)]
@@ -473,6 +549,42 @@ struct ReminderRun {
     #[diesel(sql_type=Bool)]
     server_publishable: bool,
 }
+
+// Caller holds the current Agent authority for this private conversation.
+macro_rules! task_conversation {
+    ($connection:expr,$dialect:expr,$agent:expr,$now:expr) => {{
+        use super::task_schedules::IdRow;
+            let current_conversation = diesel::sql_query($dialect.query(
+                "SELECT conversation_id AS id FROM agent_conversations WHERE agent_id=?"
+            ))
+            .bind::<IdentitySql, _>($agent)
+            .get_result::<IdRow>($connection)
+            .await
+            .optional()?;
+            if let Some(row) = current_conversation {
+                row.id
+            } else {
+                let conversation = EntityId::generate($now)?;
+                diesel::sql_query($dialect.query(
+                    "INSERT INTO conversations (id,agent_id,source_state,created_at) VALUES (?,?,'NOT_STARTED',?)"
+                ))
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<IdentitySql, _>($agent)
+                .bind::<BigInt, _>($now)
+                .execute($connection)
+                .await?;
+                diesel::sql_query($dialect.query(
+                    "INSERT INTO agent_conversations (agent_id,conversation_id) VALUES (?,?)"
+                ))
+                .bind::<IdentitySql, _>($agent)
+                .bind::<IdentitySql, _>(conversation)
+                .execute($connection)
+                .await?;
+                conversation
+            }
+    }};
+}
+pub(super) use task_conversation;
 
 impl Store {
     /// Settle a fixed reminder and its Chat receipt in one completed operation.
@@ -505,7 +617,7 @@ impl Store {
                 return Ok(None);
             }
             let Some(current) = diesel::sql_query(dialect.query(
-                "SELECT r.schedule_definition,r.finished_at,r.chat_message_id,t.due_at AS current_due_at,t.state AS task_state,r.server_publishable FROM agent_task_runs r
+                "SELECT r.due_at,r.schedule_definition,r.finished_at,r.chat_message_id,t.due_at AS current_due_at,t.state AS task_state,r.server_publishable FROM agent_task_runs r
                  JOIN agent_tasks t ON t.id=r.task_id WHERE r.id=? AND t.agent_id=?"
             ))
             .bind::<IdentitySql, _>(run)
@@ -521,44 +633,26 @@ impl Store {
             if !current.server_publishable {
                 return Err(StoreError::InvalidTransition);
             }
-            let definition: AgentTaskScheduleDefinition = serde_json::from_str(&current.schedule_definition)
-                .map_err(|_| StoreError::Integrity)?;
+            let definition: AgentTaskScheduleDefinition =
+                serde_json::from_str(current.schedule_definition.as_deref().ok_or(StoreError::Integrity)?)
+                    .map_err(|_| StoreError::Integrity)?;
             let AgentTaskSchedulePurpose::FixedReminder { message } = definition.purpose else {
                 return Err(StoreError::InvalidTransition);
             };
             let message = ConversationText::parse(message).map_err(|_| StoreError::Integrity)?;
             let now = crate::directory::database_now!(connection, dialect);
-            if current.task_state == "COMPLETED" || current.current_due_at.is_some_and(|deadline| now > deadline) {
+            if current.task_state == "COMPLETED" {
                 return Ok(None);
             }
-            let current_conversation = diesel::sql_query(dialect.query(
-                "SELECT conversation_id AS id FROM agent_conversations WHERE agent_id=?"
-            ))
-            .bind::<IdentitySql, _>(target.agent_id)
-            .get_result::<IdRow>(connection)
-            .await
-            .optional()?;
-            let conversation = if let Some(row) = current_conversation {
-                row.id
-            } else {
-                let conversation = EntityId::generate(now)?;
+            if now.saturating_sub(current.due_at) > DIRECT_REMINDER_GRACE_MS
+                || current.current_due_at.is_some_and(|deadline| current.due_at > deadline)
+            {
                 diesel::sql_query(dialect.query(
-                    "INSERT INTO conversations (id,agent_id,source_state,created_at) VALUES (?,?,'NOT_STARTED',?)"
-                ))
-                .bind::<IdentitySql, _>(conversation)
-                .bind::<IdentitySql, _>(target.agent_id)
-                .bind::<BigInt, _>(now)
-                .execute(connection)
-                .await?;
-                diesel::sql_query(dialect.query(
-                    "INSERT INTO agent_conversations (agent_id,conversation_id) VALUES (?,?)"
-                ))
-                .bind::<IdentitySql, _>(target.agent_id)
-                .bind::<IdentitySql, _>(conversation)
-                .execute(connection)
-                .await?;
-                conversation
-            };
+                    "UPDATE agent_task_runs SET server_publishable=FALSE WHERE id=? AND finished_at IS NULL"
+                )).bind::<IdentitySql,_>(run).execute(connection).await?;
+                return Ok(None);
+            }
+            let conversation = task_conversation!(connection,dialect,target.agent_id,now);
             let receipt = super::messages::append_message!(
                 connection,
                 dialect,

@@ -56,6 +56,7 @@ impl<'a> Prepared<'a> {
                             tools: if builtin {
                                 ["send", "hang_up"]
                                     .into_iter()
+                                    .chain(chapchoo_domain::AGENT_TASK_MANAGEMENT_TOOLS)
                                     .map(|name| {
                                         (
                                             name,

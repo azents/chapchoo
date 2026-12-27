@@ -285,9 +285,19 @@ impl Operations {
                                 "Project instruction document does not match its originals".into(),
                             );
                         }
+                        let task_guidance = evidence.task_guidance.and_then(|material| {
+                            let hash = material.sha256.try_into().ok()?;
+                            chapchoo_harness::TaskGuidance::new(
+                                material.revision,
+                                material.content,
+                                hash,
+                            )
+                            .ok()
+                        });
                         let (tools, github_profile) =
                             super::server_tools::Provider::new(route, scope.clone(), ordering)
                                 .with_agent_files(agent_files)
+                                .with_task_guidance(task_guidance)
                                 .with_expected_catalog(&evidence.tool_catalog)?
                                 .with_setup_route(setup_route.clone(), connection_id.clone())
                                 .select_external(

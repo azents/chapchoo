@@ -1,7 +1,11 @@
 use super::*;
-use crate::{ConversationMessageScope, ConversationService, DomainReason};
+use crate::{
+    ConversationMessageScope, ConversationService, DomainReason, conversation::tasks::TaskTool,
+};
 use chapchoo_domain::SendAction;
 use serde_json::json;
+
+mod task_catalog;
 
 pub struct ConversationToolBackend {
     conversation: Arc<ConversationService>,
@@ -12,7 +16,7 @@ impl ConversationToolBackend {
         Self { conversation }
     }
     pub fn catalog_definition() -> Result<Vec<u8>, ServiceError> {
-        serde_json::to_vec(&json!({"tools":[{
+        let send = json!({
             "name":"send",
             "description":concat!(
                 "Reply in Chat or update Conversation Work. User input opens reply work without a visible plan. ",
@@ -39,7 +43,10 @@ impl ConversationToolBackend {
                 "required":["action"],"additionalProperties":false
             },
             "outputSchema":{"type":"object","properties":{"message_id":{"type":"string"}},"additionalProperties":false}
-        }]})).map_err(ServiceError::infrastructure)
+        });
+        let mut tools = vec![send];
+        tools.extend(task_catalog::definitions());
+        serde_json::to_vec(&json!({"tools": tools})).map_err(ServiceError::infrastructure)
     }
 }
 pub(super) fn action(name: &str, arguments: &[u8]) -> Result<SendAction, ServerToolValidation> {
@@ -91,7 +98,10 @@ impl ServerToolBackend for ConversationToolBackend {
         if name == "hang_up" {
             return validate_hangup(arguments);
         }
-        action(name, arguments).map(|_| ())
+        match name {
+            "send" => action(name, arguments).map(|_| ()),
+            _ => TaskTool::decode(name, arguments).map(|_| ()),
+        }
     }
     fn bind_voice<'a>(
         &'a self,
@@ -154,19 +164,24 @@ impl ServerToolBackend for ConversationToolBackend {
         _cancellation: ToolCancellation,
     ) -> ServerToolFuture<'a, Vec<u8>> {
         Box::pin(async move {
+            let scope = ConversationMessageScope {
+                agent_id: &request.scope.agent_id,
+                conversation_id: &request.scope.conversation_id,
+            };
+            if request.name != "send" {
+                let tool = TaskTool::decode(&request.name, &request.arguments)
+                    .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?;
+                return self
+                    .conversation
+                    .execute_task_tool(&request.scope.source(), &scope, tool)
+                    .await;
+            }
             let action = action(&request.name, &request.arguments)
                 .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?;
             // No recall promise: once dispatch wins, finish the database write.
             let receipt = self
                 .conversation
-                .send_work(
-                    &request.scope.source(),
-                    &ConversationMessageScope {
-                        agent_id: &request.scope.agent_id,
-                        conversation_id: &request.scope.conversation_id,
-                    },
-                    &action,
-                )
+                .send_work(&request.scope.source(), &scope, &action)
                 .await?;
             send_result(receipt)
         })

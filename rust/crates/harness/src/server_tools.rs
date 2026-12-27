@@ -114,6 +114,9 @@ pub trait NativeToolsProvider: Send + Sync {
     fn external_preparation(&self) -> Option<&NativeExternalPreparation> {
         None
     }
+    fn task_guidance(&self) -> Option<&crate::TaskGuidance> {
+        None
+    }
     /// Only the actor's actual launch invokes this, after scope/auth binding.
     fn provide<'a>(
         &'a self,

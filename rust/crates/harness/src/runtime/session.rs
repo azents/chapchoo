@@ -51,19 +51,36 @@ impl Session {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn enqueue_prompt(
         &self,
         text: &ConversationText,
         model: Option<&str>,
         tuning: &chapchoo_domain::ConversationModelTuning,
     ) -> Result<impl Future<Output = Result<String, Error>> + use<>, Error> {
+        self.enqueue_input(text, model, tuning, None)
+    }
+
+    pub(super) fn enqueue_input(
+        &self,
+        text: &ConversationText,
+        model: Option<&str>,
+        tuning: &chapchoo_domain::ConversationModelTuning,
+        task: Option<task_guidance::TaskInput<'_>>,
+    ) -> Result<impl Future<Output = Result<String, Error>> + use<>, Error> {
         let (acp, direct) = match self {
-            Self::Acp(session) => (Some(session.send_prompt(text.as_str())), None),
-            Self::AppServer(thread) => (None, Some(thread.enqueue_prompt(text, model, tuning)?)),
+            Self::Acp(session) if task.is_none() => {
+                (Some(session.send_prompt(text.as_str())), None)
+            }
+            Self::Acp(_) => return Err(Error::NotAdmitted),
+            Self::AppServer(thread) => (
+                None,
+                Some(thread.enqueue_typed_prompt(text, model, tuning, task)?),
+            ),
         };
         Ok(async move {
             if let Some(pending) = direct {
-                return pending.await;
+                return Ok(pending.await?.item);
             }
             let receipt = acp
                 .ok_or(Error::Protocol)?

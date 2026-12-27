@@ -31,6 +31,34 @@ impl ComputersService {
             .await?)
     }
 
+    pub async fn agent_task_activity(
+        &self,
+        actor: &SecretDigest,
+        scope: &crate::TaskOwnerScope<'_>,
+        before: Option<&str>,
+        limit: i64,
+        clock: AcceptanceTime,
+    ) -> Result<crate::TaskActivity, ServiceError> {
+        Ok(self
+            .store
+            .agent_task_activity(actor, scope, before, limit, clock.now()?)
+            .await?)
+    }
+
+    pub async fn control_task_execution(
+        &self,
+        actor: &SecretDigest,
+        scope: &crate::TaskOwnerScope<'_>,
+        request_id: &str,
+        action: crate::TaskExecutionAction<'_>,
+        clock: AcceptanceTime,
+    ) -> Result<String, ServiceError> {
+        Ok(self
+            .store
+            .control_agent_task_execution(actor, scope, request_id, action, clock.now()?)
+            .await?)
+    }
+
     pub async fn change_agent_task(
         &self,
         actor: &SecretDigest,

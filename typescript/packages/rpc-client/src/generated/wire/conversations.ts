@@ -328,6 +328,13 @@ export interface ProjectInstructionEvidence {
   toolCatalog: Uint8Array;
   appliedTarget: NativeTarget | undefined;
   appliedAt?: bigint | undefined;
+  taskGuidance: TaskGuidanceMaterial | undefined;
+}
+
+export interface TaskGuidanceMaterial {
+  revision: number;
+  content: string;
+  sha256: Uint8Array;
 }
 
 export interface ProjectInstructionsRequest {
@@ -1063,6 +1070,88 @@ export interface ContinuationHandoff {
 export interface ContinuationGrant {
   /** Absent after the first grant. Recovery never repeats forwarding authority. */
   context: GoalContext | undefined;
+}
+
+export interface OptionalTaskReview {
+  review: TaskReview | undefined;
+}
+
+export interface TaskReview {
+  reviewId: string;
+  nowMs: bigint;
+  tasks: TaskReviewCandidate[];
+}
+
+export interface TaskReviewCandidate {
+  taskId: string;
+  revision: bigint;
+  dueAtMs?: bigint | undefined;
+  observationUntilMs?: bigint | undefined;
+  instruction: string;
+  handover?: string | undefined;
+  recentChanges?: string | undefined;
+}
+
+export interface TaskReviewReport {
+  request: TaskDispatchRequest | undefined;
+  reviewId: string;
+  decisions?: TaskReviewDecisions | undefined;
+  failed?: Empty | undefined;
+}
+
+export interface TaskReviewDecisions {
+  items: TaskReviewDecision[];
+}
+
+export interface TaskReviewDecision {
+  taskId: string;
+  select: boolean;
+  reason: string;
+  revisitAtMs?: bigint | undefined;
+}
+
+export interface TaskDispatchRequest {
+  source: CaptureSource | undefined;
+  target: ModelTarget | undefined;
+}
+
+export interface OptionalTaskDispatch {
+  dispatch: TaskDispatch | undefined;
+}
+
+export interface TaskDispatch {
+  operationId: string;
+  expectedWork?: string | undefined;
+  runs: TaskRunAssignment[];
+}
+
+export interface TaskRunAssignment {
+  runId: string;
+  taskId: string;
+  taskRevision: bigint;
+  dueAtMs: bigint;
+  attempt: number;
+  delayedReminder?: string | undefined;
+  action?: ScheduledTaskAction | undefined;
+  reviewSelection?: Empty | undefined;
+  manual?: Empty | undefined;
+  stopped?: Empty | undefined;
+}
+
+export interface ScheduledTaskAction {
+  instruction: string;
+  reportEveryOccurrence: boolean;
+}
+
+export interface TaskDispatchCheck {
+  request: TaskDispatchRequest | undefined;
+  operationId: string;
+}
+
+export interface TaskDispatchDecline {
+  request: TaskDispatchRequest | undefined;
+  operationId: string;
+  skillUnavailable: boolean;
 }
 
 export interface GoalContextRequest {
@@ -3234,6 +3323,7 @@ function createBaseProjectInstructionEvidence(): ProjectInstructionEvidence {
     toolCatalog: new Uint8Array(0),
     appliedTarget: undefined,
     appliedAt: undefined,
+    taskGuidance: undefined,
   };
 }
 
@@ -3274,6 +3364,9 @@ export const ProjectInstructionEvidence: MessageFns<ProjectInstructionEvidence> 
         throw new globalThis.Error("value provided for field message.appliedAt of type int64 too large");
       }
       writer.uint32(80).int64(message.appliedAt);
+    }
+    if (message.taskGuidance !== undefined) {
+      TaskGuidanceMaterial.encode(message.taskGuidance, writer.uint32(90).fork()).join();
     }
     return writer;
   },
@@ -3371,6 +3464,14 @@ export const ProjectInstructionEvidence: MessageFns<ProjectInstructionEvidence> 
             message.appliedAt = reader.int64() as bigint;
             continue;
           }
+          case 11: {
+            if (tag !== 90) {
+              break;
+            }
+
+            message.taskGuidance = TaskGuidanceMaterial.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -3402,6 +3503,88 @@ export const ProjectInstructionEvidence: MessageFns<ProjectInstructionEvidence> 
     message.appliedAt = (object.appliedAt !== undefined && object.appliedAt !== null)
       ? BigInt(object.appliedAt)
       : undefined;
+    message.taskGuidance = (object.taskGuidance !== undefined && object.taskGuidance !== null)
+      ? TaskGuidanceMaterial.fromPartial(object.taskGuidance)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseTaskGuidanceMaterial(): TaskGuidanceMaterial {
+  return { revision: 0, content: "", sha256: new Uint8Array(0) };
+}
+
+export const TaskGuidanceMaterial: MessageFns<TaskGuidanceMaterial> = {
+  encode(message: TaskGuidanceMaterial, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.revision !== 0) {
+      writer.uint32(8).uint32(message.revision);
+    }
+    if (message.content !== "") {
+      writer.uint32(18).string(message.content);
+    }
+    if (message.sha256.length !== 0) {
+      writer.uint32(26).bytes(message.sha256);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskGuidanceMaterial {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskGuidanceMaterial();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.revision = reader.uint32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.content = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.sha256 = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskGuidanceMaterial>, I>>(base?: I): TaskGuidanceMaterial {
+    return TaskGuidanceMaterial.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskGuidanceMaterial>, I>>(object: I): TaskGuidanceMaterial {
+    const message = createBaseTaskGuidanceMaterial();
+    message.revision = object.revision ?? 0;
+    message.content = object.content ?? "";
+    message.sha256 = object.sha256 ?? new Uint8Array(0);
     return message;
   },
 };
@@ -12532,6 +12715,1153 @@ export const ContinuationGrant: MessageFns<ContinuationGrant> = {
     message.context = (object.context !== undefined && object.context !== null)
       ? GoalContext.fromPartial(object.context)
       : undefined;
+    return message;
+  },
+};
+
+function createBaseOptionalTaskReview(): OptionalTaskReview {
+  return { review: undefined };
+}
+
+export const OptionalTaskReview: MessageFns<OptionalTaskReview> = {
+  encode(message: OptionalTaskReview, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.review !== undefined) {
+      TaskReview.encode(message.review, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OptionalTaskReview {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOptionalTaskReview();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.review = TaskReview.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OptionalTaskReview>, I>>(base?: I): OptionalTaskReview {
+    return OptionalTaskReview.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OptionalTaskReview>, I>>(object: I): OptionalTaskReview {
+    const message = createBaseOptionalTaskReview();
+    message.review = (object.review !== undefined && object.review !== null)
+      ? TaskReview.fromPartial(object.review)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseTaskReview(): TaskReview {
+  return { reviewId: "", nowMs: 0n, tasks: [] };
+}
+
+export const TaskReview: MessageFns<TaskReview> = {
+  encode(message: TaskReview, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.reviewId !== "") {
+      writer.uint32(10).string(message.reviewId);
+    }
+    if (message.nowMs !== 0n) {
+      if (BigInt.asIntN(64, message.nowMs) !== message.nowMs) {
+        throw new globalThis.Error("value provided for field message.nowMs of type int64 too large");
+      }
+      writer.uint32(16).int64(message.nowMs);
+    }
+    for (const v of message.tasks) {
+      TaskReviewCandidate.encode(v!, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskReview {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskReview();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.reviewId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.nowMs = reader.int64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.tasks.push(TaskReviewCandidate.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskReview>, I>>(base?: I): TaskReview {
+    return TaskReview.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskReview>, I>>(object: I): TaskReview {
+    const message = createBaseTaskReview();
+    message.reviewId = object.reviewId ?? "";
+    message.nowMs = (object.nowMs !== undefined && object.nowMs !== null) ? BigInt(object.nowMs) : 0n;
+    message.tasks = object.tasks?.map((e) => TaskReviewCandidate.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseTaskReviewCandidate(): TaskReviewCandidate {
+  return {
+    taskId: "",
+    revision: 0n,
+    dueAtMs: undefined,
+    observationUntilMs: undefined,
+    instruction: "",
+    handover: undefined,
+    recentChanges: undefined,
+  };
+}
+
+export const TaskReviewCandidate: MessageFns<TaskReviewCandidate> = {
+  encode(message: TaskReviewCandidate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.taskId !== "") {
+      writer.uint32(10).string(message.taskId);
+    }
+    if (message.revision !== 0n) {
+      if (BigInt.asIntN(64, message.revision) !== message.revision) {
+        throw new globalThis.Error("value provided for field message.revision of type int64 too large");
+      }
+      writer.uint32(16).int64(message.revision);
+    }
+    if (message.dueAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.dueAtMs) !== message.dueAtMs) {
+        throw new globalThis.Error("value provided for field message.dueAtMs of type int64 too large");
+      }
+      writer.uint32(24).int64(message.dueAtMs);
+    }
+    if (message.observationUntilMs !== undefined) {
+      if (BigInt.asIntN(64, message.observationUntilMs) !== message.observationUntilMs) {
+        throw new globalThis.Error("value provided for field message.observationUntilMs of type int64 too large");
+      }
+      writer.uint32(32).int64(message.observationUntilMs);
+    }
+    if (message.instruction !== "") {
+      writer.uint32(42).string(message.instruction);
+    }
+    if (message.handover !== undefined) {
+      writer.uint32(50).string(message.handover);
+    }
+    if (message.recentChanges !== undefined) {
+      writer.uint32(58).string(message.recentChanges);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskReviewCandidate {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskReviewCandidate();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.revision = reader.int64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.dueAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.observationUntilMs = reader.int64() as bigint;
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.instruction = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.handover = reader.string();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.recentChanges = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskReviewCandidate>, I>>(base?: I): TaskReviewCandidate {
+    return TaskReviewCandidate.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskReviewCandidate>, I>>(object: I): TaskReviewCandidate {
+    const message = createBaseTaskReviewCandidate();
+    message.taskId = object.taskId ?? "";
+    message.revision = (object.revision !== undefined && object.revision !== null) ? BigInt(object.revision) : 0n;
+    message.dueAtMs = (object.dueAtMs !== undefined && object.dueAtMs !== null) ? BigInt(object.dueAtMs) : undefined;
+    message.observationUntilMs = (object.observationUntilMs !== undefined && object.observationUntilMs !== null)
+      ? BigInt(object.observationUntilMs)
+      : undefined;
+    message.instruction = object.instruction ?? "";
+    message.handover = object.handover ?? undefined;
+    message.recentChanges = object.recentChanges ?? undefined;
+    return message;
+  },
+};
+
+function createBaseTaskReviewReport(): TaskReviewReport {
+  return { request: undefined, reviewId: "", decisions: undefined, failed: undefined };
+}
+
+export const TaskReviewReport: MessageFns<TaskReviewReport> = {
+  encode(message: TaskReviewReport, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.request !== undefined) {
+      TaskDispatchRequest.encode(message.request, writer.uint32(10).fork()).join();
+    }
+    if (message.reviewId !== "") {
+      writer.uint32(18).string(message.reviewId);
+    }
+    if (message.decisions !== undefined) {
+      TaskReviewDecisions.encode(message.decisions, writer.uint32(26).fork()).join();
+    }
+    if (message.failed !== undefined) {
+      Empty.encode(message.failed, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskReviewReport {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskReviewReport();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.request = TaskDispatchRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.reviewId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.decisions = TaskReviewDecisions.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.failed = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskReviewReport>, I>>(base?: I): TaskReviewReport {
+    return TaskReviewReport.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskReviewReport>, I>>(object: I): TaskReviewReport {
+    const message = createBaseTaskReviewReport();
+    message.request = (object.request !== undefined && object.request !== null)
+      ? TaskDispatchRequest.fromPartial(object.request)
+      : undefined;
+    message.reviewId = object.reviewId ?? "";
+    message.decisions = (object.decisions !== undefined && object.decisions !== null)
+      ? TaskReviewDecisions.fromPartial(object.decisions)
+      : undefined;
+    message.failed = (object.failed !== undefined && object.failed !== null)
+      ? Empty.fromPartial(object.failed)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseTaskReviewDecisions(): TaskReviewDecisions {
+  return { items: [] };
+}
+
+export const TaskReviewDecisions: MessageFns<TaskReviewDecisions> = {
+  encode(message: TaskReviewDecisions, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.items) {
+      TaskReviewDecision.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskReviewDecisions {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskReviewDecisions();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.items.push(TaskReviewDecision.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskReviewDecisions>, I>>(base?: I): TaskReviewDecisions {
+    return TaskReviewDecisions.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskReviewDecisions>, I>>(object: I): TaskReviewDecisions {
+    const message = createBaseTaskReviewDecisions();
+    message.items = object.items?.map((e) => TaskReviewDecision.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseTaskReviewDecision(): TaskReviewDecision {
+  return { taskId: "", select: false, reason: "", revisitAtMs: undefined };
+}
+
+export const TaskReviewDecision: MessageFns<TaskReviewDecision> = {
+  encode(message: TaskReviewDecision, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.taskId !== "") {
+      writer.uint32(10).string(message.taskId);
+    }
+    if (message.select !== false) {
+      writer.uint32(16).bool(message.select);
+    }
+    if (message.reason !== "") {
+      writer.uint32(26).string(message.reason);
+    }
+    if (message.revisitAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.revisitAtMs) !== message.revisitAtMs) {
+        throw new globalThis.Error("value provided for field message.revisitAtMs of type int64 too large");
+      }
+      writer.uint32(32).int64(message.revisitAtMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskReviewDecision {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskReviewDecision();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.select = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.reason = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.revisitAtMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskReviewDecision>, I>>(base?: I): TaskReviewDecision {
+    return TaskReviewDecision.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskReviewDecision>, I>>(object: I): TaskReviewDecision {
+    const message = createBaseTaskReviewDecision();
+    message.taskId = object.taskId ?? "";
+    message.select = object.select ?? false;
+    message.reason = object.reason ?? "";
+    message.revisitAtMs = (object.revisitAtMs !== undefined && object.revisitAtMs !== null)
+      ? BigInt(object.revisitAtMs)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseTaskDispatchRequest(): TaskDispatchRequest {
+  return { source: undefined, target: undefined };
+}
+
+export const TaskDispatchRequest: MessageFns<TaskDispatchRequest> = {
+  encode(message: TaskDispatchRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.source !== undefined) {
+      CaptureSource.encode(message.source, writer.uint32(10).fork()).join();
+    }
+    if (message.target !== undefined) {
+      ModelTarget.encode(message.target, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskDispatchRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskDispatchRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.source = CaptureSource.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.target = ModelTarget.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskDispatchRequest>, I>>(base?: I): TaskDispatchRequest {
+    return TaskDispatchRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskDispatchRequest>, I>>(object: I): TaskDispatchRequest {
+    const message = createBaseTaskDispatchRequest();
+    message.source = (object.source !== undefined && object.source !== null)
+      ? CaptureSource.fromPartial(object.source)
+      : undefined;
+    message.target = (object.target !== undefined && object.target !== null)
+      ? ModelTarget.fromPartial(object.target)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseOptionalTaskDispatch(): OptionalTaskDispatch {
+  return { dispatch: undefined };
+}
+
+export const OptionalTaskDispatch: MessageFns<OptionalTaskDispatch> = {
+  encode(message: OptionalTaskDispatch, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.dispatch !== undefined) {
+      TaskDispatch.encode(message.dispatch, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OptionalTaskDispatch {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOptionalTaskDispatch();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.dispatch = TaskDispatch.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OptionalTaskDispatch>, I>>(base?: I): OptionalTaskDispatch {
+    return OptionalTaskDispatch.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OptionalTaskDispatch>, I>>(object: I): OptionalTaskDispatch {
+    const message = createBaseOptionalTaskDispatch();
+    message.dispatch = (object.dispatch !== undefined && object.dispatch !== null)
+      ? TaskDispatch.fromPartial(object.dispatch)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseTaskDispatch(): TaskDispatch {
+  return { operationId: "", expectedWork: undefined, runs: [] };
+}
+
+export const TaskDispatch: MessageFns<TaskDispatch> = {
+  encode(message: TaskDispatch, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.operationId !== "") {
+      writer.uint32(10).string(message.operationId);
+    }
+    if (message.expectedWork !== undefined) {
+      writer.uint32(18).string(message.expectedWork);
+    }
+    for (const v of message.runs) {
+      TaskRunAssignment.encode(v!, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskDispatch {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskDispatch();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.operationId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.expectedWork = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.runs.push(TaskRunAssignment.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskDispatch>, I>>(base?: I): TaskDispatch {
+    return TaskDispatch.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskDispatch>, I>>(object: I): TaskDispatch {
+    const message = createBaseTaskDispatch();
+    message.operationId = object.operationId ?? "";
+    message.expectedWork = object.expectedWork ?? undefined;
+    message.runs = object.runs?.map((e) => TaskRunAssignment.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseTaskRunAssignment(): TaskRunAssignment {
+  return {
+    runId: "",
+    taskId: "",
+    taskRevision: 0n,
+    dueAtMs: 0n,
+    attempt: 0,
+    delayedReminder: undefined,
+    action: undefined,
+    reviewSelection: undefined,
+    manual: undefined,
+    stopped: undefined,
+  };
+}
+
+export const TaskRunAssignment: MessageFns<TaskRunAssignment> = {
+  encode(message: TaskRunAssignment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.runId !== "") {
+      writer.uint32(10).string(message.runId);
+    }
+    if (message.taskId !== "") {
+      writer.uint32(18).string(message.taskId);
+    }
+    if (message.taskRevision !== 0n) {
+      if (BigInt.asIntN(64, message.taskRevision) !== message.taskRevision) {
+        throw new globalThis.Error("value provided for field message.taskRevision of type int64 too large");
+      }
+      writer.uint32(24).int64(message.taskRevision);
+    }
+    if (message.dueAtMs !== 0n) {
+      if (BigInt.asIntN(64, message.dueAtMs) !== message.dueAtMs) {
+        throw new globalThis.Error("value provided for field message.dueAtMs of type int64 too large");
+      }
+      writer.uint32(32).int64(message.dueAtMs);
+    }
+    if (message.attempt !== 0) {
+      writer.uint32(40).uint32(message.attempt);
+    }
+    if (message.delayedReminder !== undefined) {
+      writer.uint32(50).string(message.delayedReminder);
+    }
+    if (message.action !== undefined) {
+      ScheduledTaskAction.encode(message.action, writer.uint32(58).fork()).join();
+    }
+    if (message.reviewSelection !== undefined) {
+      Empty.encode(message.reviewSelection, writer.uint32(66).fork()).join();
+    }
+    if (message.manual !== undefined) {
+      Empty.encode(message.manual, writer.uint32(74).fork()).join();
+    }
+    if (message.stopped !== undefined) {
+      Empty.encode(message.stopped, writer.uint32(82).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskRunAssignment {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskRunAssignment();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.runId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.taskRevision = reader.int64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.dueAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.attempt = reader.uint32();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.delayedReminder = reader.string();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.action = ScheduledTaskAction.decode(reader, reader.uint32());
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.reviewSelection = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.manual = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.stopped = Empty.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskRunAssignment>, I>>(base?: I): TaskRunAssignment {
+    return TaskRunAssignment.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskRunAssignment>, I>>(object: I): TaskRunAssignment {
+    const message = createBaseTaskRunAssignment();
+    message.runId = object.runId ?? "";
+    message.taskId = object.taskId ?? "";
+    message.taskRevision = (object.taskRevision !== undefined && object.taskRevision !== null)
+      ? BigInt(object.taskRevision)
+      : 0n;
+    message.dueAtMs = (object.dueAtMs !== undefined && object.dueAtMs !== null) ? BigInt(object.dueAtMs) : 0n;
+    message.attempt = object.attempt ?? 0;
+    message.delayedReminder = object.delayedReminder ?? undefined;
+    message.action = (object.action !== undefined && object.action !== null)
+      ? ScheduledTaskAction.fromPartial(object.action)
+      : undefined;
+    message.reviewSelection = (object.reviewSelection !== undefined && object.reviewSelection !== null)
+      ? Empty.fromPartial(object.reviewSelection)
+      : undefined;
+    message.manual = (object.manual !== undefined && object.manual !== null)
+      ? Empty.fromPartial(object.manual)
+      : undefined;
+    message.stopped = (object.stopped !== undefined && object.stopped !== null)
+      ? Empty.fromPartial(object.stopped)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseScheduledTaskAction(): ScheduledTaskAction {
+  return { instruction: "", reportEveryOccurrence: false };
+}
+
+export const ScheduledTaskAction: MessageFns<ScheduledTaskAction> = {
+  encode(message: ScheduledTaskAction, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.instruction !== "") {
+      writer.uint32(10).string(message.instruction);
+    }
+    if (message.reportEveryOccurrence !== false) {
+      writer.uint32(16).bool(message.reportEveryOccurrence);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScheduledTaskAction {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseScheduledTaskAction();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.instruction = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.reportEveryOccurrence = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ScheduledTaskAction>, I>>(base?: I): ScheduledTaskAction {
+    return ScheduledTaskAction.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScheduledTaskAction>, I>>(object: I): ScheduledTaskAction {
+    const message = createBaseScheduledTaskAction();
+    message.instruction = object.instruction ?? "";
+    message.reportEveryOccurrence = object.reportEveryOccurrence ?? false;
+    return message;
+  },
+};
+
+function createBaseTaskDispatchCheck(): TaskDispatchCheck {
+  return { request: undefined, operationId: "" };
+}
+
+export const TaskDispatchCheck: MessageFns<TaskDispatchCheck> = {
+  encode(message: TaskDispatchCheck, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.request !== undefined) {
+      TaskDispatchRequest.encode(message.request, writer.uint32(10).fork()).join();
+    }
+    if (message.operationId !== "") {
+      writer.uint32(18).string(message.operationId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskDispatchCheck {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskDispatchCheck();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.request = TaskDispatchRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.operationId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskDispatchCheck>, I>>(base?: I): TaskDispatchCheck {
+    return TaskDispatchCheck.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskDispatchCheck>, I>>(object: I): TaskDispatchCheck {
+    const message = createBaseTaskDispatchCheck();
+    message.request = (object.request !== undefined && object.request !== null)
+      ? TaskDispatchRequest.fromPartial(object.request)
+      : undefined;
+    message.operationId = object.operationId ?? "";
+    return message;
+  },
+};
+
+function createBaseTaskDispatchDecline(): TaskDispatchDecline {
+  return { request: undefined, operationId: "", skillUnavailable: false };
+}
+
+export const TaskDispatchDecline: MessageFns<TaskDispatchDecline> = {
+  encode(message: TaskDispatchDecline, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.request !== undefined) {
+      TaskDispatchRequest.encode(message.request, writer.uint32(10).fork()).join();
+    }
+    if (message.operationId !== "") {
+      writer.uint32(18).string(message.operationId);
+    }
+    if (message.skillUnavailable !== false) {
+      writer.uint32(24).bool(message.skillUnavailable);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskDispatchDecline {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskDispatchDecline();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.request = TaskDispatchRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.operationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.skillUnavailable = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskDispatchDecline>, I>>(base?: I): TaskDispatchDecline {
+    return TaskDispatchDecline.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskDispatchDecline>, I>>(object: I): TaskDispatchDecline {
+    const message = createBaseTaskDispatchDecline();
+    message.request = (object.request !== undefined && object.request !== null)
+      ? TaskDispatchRequest.fromPartial(object.request)
+      : undefined;
+    message.operationId = object.operationId ?? "";
+    message.skillUnavailable = object.skillUnavailable ?? false;
     return message;
   },
 };

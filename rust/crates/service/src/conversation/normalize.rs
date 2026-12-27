@@ -132,6 +132,16 @@ pub fn normalize_captured_event(
         method @ ("turn/started" | "turn/completed") if envelope.id.is_none() => {
             records.push(app_server::turn(method, envelope.params.get(), native)?);
         }
+        "thread/status/changed" if envelope.id.is_none() => {
+            let status: serde_json::Value = serde_json::from_str(envelope.params.get())
+                .map_err(|_| NativeNormalizationError::InvalidEvent)?;
+            if status["threadId"] != native.as_str() {
+                return Err(NativeNormalizationError::WrongSession);
+            }
+            if status["status"]["type"] != "idle" {
+                return Err(NativeNormalizationError::InvalidEvent);
+            }
+        }
         "mcpServer/elicitation/request" if envelope.id.is_some() => {
             records.push(app_server::permission(
                 envelope.params.get(),

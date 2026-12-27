@@ -13,6 +13,8 @@ mod messages;
 mod records;
 mod stop_owner;
 mod system_prompts;
+pub use system_prompts::TASK_GUIDANCE;
+pub(crate) mod tasks;
 mod voice;
 pub use stop_owner::{
     AcceptedConversationStop, ConversationStopFuture, ConversationStopProcessor,

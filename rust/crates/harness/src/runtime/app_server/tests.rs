@@ -260,7 +260,7 @@ async fn exact_resume_and_standard_are_sent_on_the_same_direct_connection() -> T
                 // Even the exact same numeric ID is a different request.
                 Ok(Some(json!({"id": frame["id"], "result": {"seen": true}})))
             } else {
-                observed.observe(&frame)?;
+                observed.observe(&frame, |_| Ok(()))?;
                 Ok(None)
             }
         });
@@ -376,16 +376,16 @@ async fn unobserved_insertion_keeps_lane_reserved_after_waiter_cancellation() ->
         "params": {"threadId": "existing", "turnId": "later",
             "item": {"type": "userMessage", "id": "item", "clientId": marker}}
     });
-    assert!(insertions.observe(&event).is_err());
+    assert!(insertions.observe(&event, |_| Ok(())).is_err());
     assert!(matches!(
         insertions.publish(None, |_| Ok(())),
         Err(Error::DeliveryUncertain)
     ));
     event["params"]["turnId"] = json!("expected");
-    insertions.observe(&event)?;
+    insertions.observe(&event, |_| Ok(()))?;
     let (next_marker, mut receipt) = insertions.publish(None, |marker| Ok(marker.to_owned()))?;
     assert_ne!(next_marker, marker);
-    insertions.observe(&event)?;
+    insertions.observe(&event, |_| Ok(()))?;
     assert!(matches!(
         receipt.try_recv(),
         Err(tokio::sync::oneshot::error::TryRecvError::Empty)
@@ -404,7 +404,7 @@ async fn steering_and_stop_send_only_the_exact_native_turn() -> TestResult {
     let insertions = Arc::new(events::Insertions::new(id.clone()));
     let observed = insertions.clone();
     let (link, driver) = wire::connect(read, write, done.clone(), move |frame| {
-        observed.observe(&frame)?;
+        observed.observe(&frame, |_| Ok(()))?;
         Ok(None)
     });
     let driver = tokio::spawn(driver);
@@ -413,9 +413,19 @@ async fn steering_and_stop_send_only_the_exact_native_turn() -> TestResult {
         id,
         model: None,
         full_access: false,
+        identified_idle: false,
     };
     assert!(matches!(thread.interrupt(""), Err(Error::NotAdmitted)));
     let server = async {
+        let rejected: Value =
+            serde_json::from_str(&input.next().await.ok_or("Missing task steer")??)?;
+        assert_eq!(rejected["method"], "turn/steer");
+        assert_eq!(rejected["params"]["expectedTurnId"], "previous-turn");
+        send(
+            &mut output,
+            json!({"id": rejected["id"], "error": {"code": -32600, "message": "Turn is no longer active"}}),
+        ).await?;
+
         let request: Value = serde_json::from_str(&input.next().await.ok_or("Missing steer")??)?;
         assert_eq!(request["method"], "turn/steer");
         let marker = request["params"]["clientUserMessageId"]
@@ -449,6 +459,18 @@ async fn steering_and_stop_send_only_the_exact_native_turn() -> TestResult {
         send(&mut output, json!({"id": request["id"], "result": {}})).await
     };
     let exercise = async {
+        let assignment = ConversationText::parse("Task fixture".into())?;
+        let marked = super::super::task_guidance::TaskInput {
+            operation: "task-assignment-fixture",
+            skill: std::path::Path::new("/fixture/SKILL.md"),
+        };
+        assert!(matches!(
+            thread
+                .steer_with_task(&insertions, "previous-turn", &assignment, Some(marked))?
+                .await,
+            Err(Error::NotAdmitted)
+        ));
+
         let text = ConversationText::parse("follow up".into())?;
         let inserted = thread.steer(&insertions, "exact", &text)?.await?;
         assert_eq!(inserted.item, "inserted");
@@ -614,7 +636,13 @@ async fn start_and_resume_replace_optional_supply_but_keep_required_send() -> Te
             assert_eq!(server["default_tools_approval_mode"], "prompt");
             assert_eq!(
                 server["tools"],
-                json!({"send": {"approval_mode": "approve"}, "hang_up": {"approval_mode": "approve"}})
+                Value::Object(
+                    ["send", "hang_up"]
+                        .into_iter()
+                        .chain(chapchoo_domain::AGENT_TASK_MANAGEMENT_TOOLS)
+                        .map(|tool| (tool.to_owned(), json!({"approval_mode": "approve"})))
+                        .collect()
+                )
             );
             assert_eq!(server["omit_tools_from"], json!(["code_mode", "deferred"]));
             assert!(

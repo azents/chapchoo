@@ -2,6 +2,7 @@
 
 pub mod completion;
 pub mod connector;
+pub mod task_scheduling;
 
 #[cfg(test)]
 #[path = "../test_support.rs"]

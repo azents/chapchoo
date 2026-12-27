@@ -49,7 +49,7 @@ impl ServerToolBackend for Backend {
         })
     }
     fn catalog(&self) -> Result<Vec<u8>, ServiceError> {
-        Ok(br#"{"tools":[{"name":"send","description":"Fixture publication","inputSchema":{"type":"object","properties":{"action":{"type":"string","const":"finish"},"message":{"type":"string"}},"required":["action","message"],"additionalProperties":false}}]}"#.to_vec())
+        chapchoo_service::ConversationToolBackend::catalog_definition()
     }
     fn validate(&self, name: &str, _: &[u8]) -> Result<(), ServerToolValidation> {
         if name == "send" {
@@ -260,8 +260,9 @@ async fn official_sdk_http_round_trip_keeps_native_scope_across_server_key_refre
             ProtocolVersion::V_2025_06_18
         );
         let tools = client.list_all_tools().await?;
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].name, "send");
+        assert!(tools.iter().map(|tool| tool.name.as_ref()).eq(
+            std::iter::once("send").chain(chapchoo_domain::AGENT_TASK_MANAGEMENT_TOOLS),
+        ));
         relay.lock().await.verify().await?;
         let invalid = client
             .call_tool(CallToolRequestParams::new("x".repeat(129)))

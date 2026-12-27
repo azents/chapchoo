@@ -8,6 +8,7 @@ mod native_hooks;
 mod observations;
 mod setup;
 mod stops;
+mod task_dispatch;
 mod voice_context;
 use crate::{
     ConnectorAttachmentServices,
@@ -164,6 +165,41 @@ fn state(value: ConversationSummary) -> wire::CaptureState {
 }
 #[tonic::async_trait]
 impl ConnectorCapture for ConversationCaptureServices {
+    async fn begin_task_review(
+        &self,
+        request: Request<wire::TaskDispatchRequest>,
+    ) -> Result<Response<wire::OptionalTaskReview>, Status> {
+        task_dispatch::begin_review(self, request).await
+    }
+
+    async fn settle_task_review(
+        &self,
+        request: Request<wire::TaskReviewReport>,
+    ) -> Result<Response<()>, Status> {
+        task_dispatch::settle_review(self, request).await
+    }
+
+    async fn begin_task_dispatch(
+        &self,
+        request: Request<wire::TaskDispatchRequest>,
+    ) -> Result<Response<wire::OptionalTaskDispatch>, Status> {
+        task_dispatch::begin(self, request).await
+    }
+
+    async fn check_task_dispatch(
+        &self,
+        request: Request<wire::TaskDispatchCheck>,
+    ) -> Result<Response<()>, Status> {
+        task_dispatch::check(self, request).await
+    }
+
+    async fn decline_task_dispatch(
+        &self,
+        request: Request<wire::TaskDispatchDecline>,
+    ) -> Result<Response<()>, Status> {
+        task_dispatch::decline(self, request).await
+    }
+
     async fn read_project_instructions(
         &self,
         request: Request<wire::ProjectInstructionsRequest>,
@@ -185,9 +221,9 @@ impl ConnectorCapture for ConversationCaptureServices {
             )
             .await
             .map_err(status)?;
-        Ok(Response::new(crate::project_instructions::evidence(
-            evidence,
-        )))
+        let mut evidence = crate::project_instructions::evidence(evidence);
+        evidence.task_guidance = Some(crate::project_instructions::task_guidance());
+        Ok(Response::new(evidence))
     }
     async fn get_authentication_binding(
         &self,

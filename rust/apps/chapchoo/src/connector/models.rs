@@ -216,6 +216,36 @@ impl Reports {
 }
 
 impl NativeModelAuthority for Authority {
+    fn check_task<'a>(
+        &'a self,
+        start: &'a NativeModelStart,
+    ) -> chapchoo_harness::NativeAuthenticationFuture<'a, ()> {
+        Box::pin(async move {
+            let mut client = client(self.channel.clone());
+            client
+                .check_task_dispatch(
+                    request(
+                        wire::TaskDispatchCheck {
+                            request: Some(wire::TaskDispatchRequest {
+                                source: Some(self.origin.clone()),
+                                target: Some(target(
+                                    &start.conversation_id,
+                                    &start.launch_operation_id,
+                                    &start.target,
+                                )),
+                            }),
+                            operation_id: start.operation_id.clone(),
+                        },
+                        &self.key,
+                    )
+                    .map_err(|_| Error::NotAdmitted)?,
+                )
+                .await
+                .map_err(|_| Error::NotAdmitted)?;
+            Ok(())
+        })
+    }
+
     fn reserve<'a>(
         &'a self,
         start: &'a NativeModelStart,

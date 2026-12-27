@@ -34,7 +34,13 @@ impl Store {
                   EXISTS(SELECT 1 FROM conversation_continuation_inputs q
                     JOIN conversation_ending_decisions e USING(conversation_id,execution_id,source_snapshot,occurrence_id)
                     WHERE q.id=? AND q.conversation_id=? AND q.execution_id=? AND q.source_snapshot=?
-                      AND e.native_session_id=? AND e.launch_operation_id=? AND q.delivery_state='POSSIBLE')) AS present",
+                      AND e.native_session_id=? AND e.launch_operation_id=? AND q.delivery_state='POSSIBLE') OR
+                  EXISTS(SELECT 1 FROM agent_task_dispatches d
+                    JOIN agent_task_dispatch_runs x ON x.dispatch_id=d.id AND x.current=TRUE
+                    JOIN agent_task_runs r ON r.id=x.run_id AND r.finished_at IS NULL
+                    WHERE d.id=? AND d.conversation_id=? AND d.execution_id=? AND d.source_snapshot=?
+                      AND d.native_session_id=? AND d.launch_operation_id=? AND d.connection_id=?
+                      AND d.expected_work IS NULL AND d.accepted_work IS NULL AND d.ended_at IS NULL)) AS present",
             ))
             .bind::<IdentitySql, _>(operation)
             .bind::<IdentitySql, _>(conversation)
@@ -47,6 +53,13 @@ impl Store {
             .bind::<Text, _>(draft.target.snapshot.as_str())
             .bind::<Text, _>(draft.target.native_session.as_str())
             .bind::<IdentitySql, _>(launch)
+            .bind::<IdentitySql, _>(operation)
+            .bind::<IdentitySql, _>(conversation)
+            .bind::<IdentitySql, _>(route._execution_id)
+            .bind::<Text, _>(draft.target.snapshot.as_str())
+            .bind::<Text, _>(draft.target.native_session.as_str())
+            .bind::<IdentitySql, _>(launch)
+            .bind::<IdentitySql, _>(connection_id)
             .get_result::<Present>(connection)
             .await?
             .present;

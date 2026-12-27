@@ -1,6 +1,7 @@
 //! Versioned operations for the official Codex App Server.
 pub(super) mod events;
 mod forms;
+pub(in crate::runtime) mod judge;
 mod live;
 pub(super) mod progress;
 pub(super) use live::{Connection, LiveThread};
@@ -27,6 +28,7 @@ struct Thread<'a> {
     id: NativeConversationId,
     model: Option<String>,
     full_access: bool,
+    identified_idle: bool,
 }
 
 async fn call(
@@ -149,6 +151,7 @@ struct TurnOptions<'a> {
     effort: Option<&'a str>,
     tier: Option<&'a str>,
     permissions: Option<permissions::Preset>,
+    task: Option<super::task_guidance::TaskInput<'a>>,
 }
 
 const MAX_NATIVE_KEY_BYTES: usize = 256;
@@ -156,13 +159,21 @@ const TURN_START: &str = "turn/start";
 const TURN_STEER: &str = "turn/steer";
 
 #[derive(Serialize)]
-struct TextPart<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    text: &'a str,
+#[serde(tag = "type", rename_all = "snake_case")]
+enum InputPart<'a> {
+    Text { text: &'a str },
+    Skill { name: &'static str, path: &'a Path },
 }
-fn text_part(text: &str) -> [TextPart<'_>; 1] {
-    [TextPart { kind: "text", text }]
+
+fn input_parts<'a>(text: &'a str, skill: Option<&'a Path>) -> Vec<InputPart<'a>> {
+    let mut parts = vec![InputPart::Text { text }];
+    if let Some(path) = skill {
+        parts.push(InputPart::Skill {
+            name: super::task_guidance::NAME,
+            path,
+        });
+    }
+    parts
 }
 
 #[derive(Serialize)]
@@ -170,7 +181,7 @@ fn text_part(text: &str) -> [TextPart<'_>; 1] {
 struct Start<'a> {
     thread_id: &'a str,
     client_user_message_id: &'a str,
-    input: [TextPart<'a>; 1],
+    input: Vec<InputPart<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -186,7 +197,7 @@ struct Steer<'a> {
     thread_id: &'a str,
     expected_turn_id: &'a str,
     client_user_message_id: &'a str,
-    input: [TextPart<'a>; 1],
+    input: Vec<InputPart<'a>>,
 }
 
 /// Conservative preflight for both turn shapes. The writer still checks the
@@ -204,7 +215,7 @@ pub fn check_codex_attachment_prompt_budget(
             params: Start {
                 thread_id: thread_id.as_str(),
                 client_user_message_id: &marker,
-                input: text_part(prompt),
+                input: input_parts(prompt, None),
                 model: Some(&max_key),
                 effort: Some(&max_key),
                 service_tier_for_turn: Some(service_tier(ConversationSpeed::Ultrafast)),
@@ -219,7 +230,7 @@ pub fn check_codex_attachment_prompt_budget(
             thread_id: thread_id.as_str(),
             expected_turn_id: &max_key,
             client_user_message_id: &marker,
-            input: text_part(prompt),
+            input: input_parts(prompt, None),
         },
     })
 }
@@ -370,6 +381,7 @@ impl<'a> Thread<'a> {
             id: NativeConversationId::parse(id.to_owned()).map_err(|_| Error::Protocol)?,
             model: response["model"].as_str().map(str::to_owned),
             full_access: response["sandbox"]["type"] == "dangerFullAccess",
+            identified_idle: response["thread"]["status"]["type"] == "idle",
         })
     }
 
@@ -396,9 +408,14 @@ impl<'a> Thread<'a> {
         input: &ConversationText,
         options: TurnOptions<'_>,
     ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
+        let task = options
+            .task
+            .map(|task| (insertions.clone(), task.operation.to_owned()));
         let (reply, receipt) =
-            insertions.publish(None, |marker| self.enqueue_start(marker, input, options))?;
-        Ok(attributed_insertion(reply, receipt, "/turn/id"))
+            insertions.publish_marked(None, options.task.map(|task| task.operation), |marker| {
+                self.enqueue_start(marker, input, options)
+            })?;
+        Ok(attributed_insertion(reply, receipt, "/turn/id", task))
     }
 
     fn steer(
@@ -407,21 +424,36 @@ impl<'a> Thread<'a> {
         expected_turn: &str,
         input: &ConversationText,
     ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
+        self.steer_with_task(insertions, expected_turn, input, None)
+    }
+
+    fn steer_with_task(
+        &self,
+        insertions: &events::Insertions,
+        expected_turn: &str,
+        input: &ConversationText,
+        task: Option<super::task_guidance::TaskInput<'_>>,
+    ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
         if !valid_key(expected_turn) {
             return Err(Error::NotAdmitted);
         }
-        let (reply, receipt) = insertions.publish(Some(expected_turn), |marker| {
-            self.link.enqueue(
-                TURN_STEER,
-                Steer {
-                    thread_id: self.id.as_str(),
-                    expected_turn_id: expected_turn,
-                    client_user_message_id: marker,
-                    input: text_part(input.as_str()),
-                },
-            )
-        })?;
-        Ok(attributed_insertion(reply, receipt, "/turnId"))
+        let (reply, receipt) = insertions.publish_marked(
+            Some(expected_turn),
+            task.map(|task| task.operation),
+            |marker| {
+                self.link.enqueue(
+                    TURN_STEER,
+                    Steer {
+                        thread_id: self.id.as_str(),
+                        expected_turn_id: expected_turn,
+                        client_user_message_id: marker,
+                        input: input_parts(input.as_str(), task.map(|task| task.skill)),
+                    },
+                )
+            },
+        )?;
+        let task = task.map(|task| (insertions.clone(), task.operation.to_owned()));
+        Ok(attributed_insertion(reply, receipt, "/turnId", task))
     }
 
     fn interrupt(&self, exact_turn: &str) -> Result<Reply, Error> {
@@ -445,7 +477,7 @@ impl<'a> Thread<'a> {
             Start {
                 thread_id: self.id.as_str(),
                 client_user_message_id: client_message_id,
-                input: text_part(input.as_str()),
+                input: input_parts(input.as_str(), options.task.map(|task| task.skill)),
                 model: options.model,
                 effort: options.effort,
                 service_tier_for_turn: options.tier,
@@ -459,13 +491,22 @@ async fn attributed_insertion(
     reply: Reply,
     receipt: tokio::sync::oneshot::Receiver<events::Inserted>,
     turn_pointer: &'static str,
+    task: Option<(events::Insertions, String)>,
 ) -> Result<events::Inserted, Error> {
     // The notification may arrive on either side of the RPC reply. The reply
     // alone doesn't prove insertion or a new turn.
-    let response = reply
-        .receive()
-        .await
-        .map_err(|_| Error::DeliveryUncertain)?;
+    let response = match reply.receive().await {
+        Ok(response) => response,
+        Err(wire::CallFailure::Rejected(-32600 | -32602)) => {
+            if let Some((insertions, marker)) = task
+                && insertions.clear_rejected_task(&marker)?
+            {
+                return Err(Error::NotAdmitted);
+            }
+            return Err(Error::DeliveryUncertain);
+        }
+        Err(_) => return Err(Error::DeliveryUncertain),
+    };
     let turn = response
         .pointer(turn_pointer)
         .and_then(Value::as_str)

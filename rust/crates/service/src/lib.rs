@@ -108,6 +108,13 @@ pub use chapchoo_persistence::{
     AgentTaskState, AgentTaskSummary, LocalOwner, OwnerAdmission,
 };
 pub use chapchoo_persistence::{
+    AgentTaskSchedulePurpose, TaskActivity, TaskExecutionAction, TaskExecutionCause,
+    TaskExecutionState, TaskOwnerScope, TaskReviewOutcome, TaskReviewSummary, TaskScheduleSummary,
+};
+pub use chapchoo_persistence::{
+    AssignedTaskPurpose, AssignedTaskRun, TaskDispatch, TaskDispatchScope, TaskReportPolicy,
+};
+pub use chapchoo_persistence::{
     AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, ChatOriginalScope,
     ChatPreviewScope, ChatUploadScope, OwnedChatOriginal, PickedUpOriginal,
     QueuedAttachmentPreparation, StagedAttachment, VerifiedAttachmentPickup,
@@ -121,10 +128,12 @@ pub use chapchoo_persistence::{
 pub use chapchoo_persistence::{
     SessionDaysEdit, SessionDaysView, SessionPolicyEdits, SessionPolicyView,
 };
+pub use chapchoo_persistence::{TaskReview, TaskReviewDecision};
 pub use computers::{
     ComputerPolicy, ComputersService, GitHubAppDeviceState, GitHubAppDeviceView,
     GitHubConnectionError, GitHubDeviceStart, GitHubResolvedUser, PreparedComponentConnection,
 };
+pub use conversation::TASK_GUIDANCE;
 pub use conversation::{
     AcceptedConversationAnswer, AcceptedConversationInput, AcceptedConversationStop,
     CallLeaseAction, ConversationAnswerAcceptance, ConversationAnswerDraft,

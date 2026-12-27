@@ -1,13 +1,21 @@
 //! Bounded Control polling. Durable effects and arbitration belong to the Store.
 
-use super::*;
 use chapchoo_persistence::Store;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio_util::sync::CancellationToken;
 
 const POLL: Duration = Duration::from_secs(1);
 const DISCONTINUITY_MS: i64 = 30_000;
 const BATCH: i64 = 32;
 
-pub(super) async fn run(store: Store, admission: Arc<AtomicBool>, stop: CancellationToken) {
+/// Run the task clock while this Control composition root accepts work.
+pub async fn run(store: Store, admission: Arc<AtomicBool>, stop: CancellationToken) {
     let mut interval = tokio::time::interval(POLL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut observation_window = None;
@@ -50,6 +58,8 @@ pub(super) async fn run(store: Store, admission: Arc<AtomicBool>, stop: Cancella
                     tracing::warn!("Could not publish an admitted Agent task reminder");
                 }
             }
+            store.maintain_agent_task_connections().await?;
+            store.publish_due_agent_task_reports().await?;
             Ok::<_, chapchoo_persistence::StoreError>(Some((since, now)))
         }
         .await;

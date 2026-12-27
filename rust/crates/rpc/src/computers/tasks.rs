@@ -157,3 +157,148 @@ fn summary(value: AgentTaskSummary) -> wire::AgentTaskSummary {
         changed_at_ms: value.changed_at_ms,
     }
 }
+
+pub(super) async fn activity(
+    service: &ComputersService,
+    request: Request<wire::AgentTaskActivityRequest>,
+) -> Result<Response<wire::AgentTaskActivity>, Status> {
+    use chapchoo_service::{
+        TaskExecutionCause as Cause, TaskExecutionState as State, TaskOwnerScope, TaskReviewOutcome,
+    };
+    let actor = input::actor(&request)?;
+    let value = request.into_inner();
+    let limit = match value.limit {
+        0 => 5,
+        limit @ 1..=5 => limit,
+        _ => {
+            return Err(Status::invalid_argument(
+                "Task activity page limit is too large",
+            ));
+        }
+    };
+    let scope = value
+        .task
+        .ok_or_else(|| Status::invalid_argument("Task is required"))?;
+    let page = service
+        .agent_task_activity(
+            &actor,
+            &TaskOwnerScope {
+                agent_id: &scope.agent_id,
+                task_id: &scope.task_id,
+            },
+            value.before.as_deref(),
+            i64::from(limit),
+            AcceptanceTime::System,
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::AgentTaskActivity {
+        schedules: page.schedules.into_iter().map(schedule).collect(),
+        executions: page
+            .executions
+            .into_iter()
+            .map(|run| {
+                let state = match run.state {
+                    State::Queued => wire::AgentTaskExecutionState::Queued,
+                    State::Running => wire::AgentTaskExecutionState::Running,
+                    State::Succeeded => wire::AgentTaskExecutionState::Succeeded,
+                    State::Failed => wire::AgentTaskExecutionState::Failed,
+                    State::Cancelled => wire::AgentTaskExecutionState::Cancelled,
+                    State::Skipped => wire::AgentTaskExecutionState::Skipped,
+                };
+                let cause = match run.cause {
+                    Cause::Schedule => wire::AgentTaskExecutionCause::Schedule,
+                    Cause::Manual => wire::AgentTaskExecutionCause::Manual,
+                    Cause::Review => wire::AgentTaskExecutionCause::Review,
+                    Cause::Event => wire::AgentTaskExecutionCause::Event,
+                };
+                wire::AgentTaskExecution {
+                    run_id: run.id,
+                    state: state as i32,
+                    cause: cause as i32,
+                    due_at_ms: run.due_at,
+                    admitted_at_ms: run.admitted_at,
+                    finished_at_ms: run.finished_at,
+                    evidence: run.evidence,
+                    report_message_id: run.report_message_id,
+                }
+            })
+            .collect(),
+        next_cursor: page.next_cursor,
+        can_run_once: page.can_run_once,
+        conversation_id: page.conversation_id,
+        last_checked_at_ms: page.last_checked_at,
+        review: page.review.map(|review| wire::AgentTaskReviewSummary {
+            reviewed_at_ms: review.at,
+            outcome: (match review.outcome {
+                TaskReviewOutcome::Selected => wire::AgentTaskReviewOutcome::Selected,
+                TaskReviewOutcome::Wait => wire::AgentTaskReviewOutcome::Wait,
+                TaskReviewOutcome::Failed => wire::AgentTaskReviewOutcome::Failed,
+            }) as i32,
+        }),
+    }))
+}
+
+fn schedule(value: chapchoo_service::TaskScheduleSummary) -> wire::AgentTaskSchedule {
+    use chapchoo_domain::TaskRecurrence;
+    use wire::AgentTaskRecurrence as Recurrence;
+    let (recurrence, seconds) = match value.definition.recurrence {
+        TaskRecurrence::Once => (Recurrence::Once, None),
+        TaskRecurrence::ElapsedSeconds(seconds) => (Recurrence::ElapsedSeconds, Some(seconds)),
+        TaskRecurrence::Daily => (Recurrence::Daily, None),
+        TaskRecurrence::Weekdays => (Recurrence::Weekdays, None),
+        TaskRecurrence::Weekly => (Recurrence::Weekly, None),
+        TaskRecurrence::Monthly => (Recurrence::Monthly, None),
+        TaskRecurrence::LastDayOfMonth => (Recurrence::LastDayOfMonth, None),
+    };
+    wire::AgentTaskSchedule {
+        schedule_id: value.id,
+        time_zone: value.definition.time_zone,
+        recurrence: recurrence as i32,
+        elapsed_seconds: seconds,
+        next_at_ms: value.next_at,
+        pending_at_ms: value.pending_at,
+        calendar_needs_resolution: value.calendar_needs_resolution,
+        fixed_reminder: matches!(
+            value.definition.purpose,
+            chapchoo_service::AgentTaskSchedulePurpose::FixedReminder { .. }
+        ),
+    }
+}
+
+pub(super) async fn execution(
+    service: &ComputersService,
+    request: Request<wire::AgentTaskExecutionCommand>,
+) -> Result<Response<wire::AgentTaskExecutionReceipt>, Status> {
+    use chapchoo_service::{TaskExecutionAction, TaskOwnerScope};
+    use wire::agent_task_execution_command::Action;
+    let actor = input::actor(&request)?;
+    let value = request.into_inner();
+    let scope = value
+        .task
+        .ok_or_else(|| Status::invalid_argument("Task is required"))?;
+    let action = value
+        .action
+        .as_ref()
+        .ok_or_else(|| Status::invalid_argument("Execution action is required"))?;
+    let action = match action {
+        Action::RunOnceRevision(revision) => TaskExecutionAction::RunOnce {
+            revision: *revision,
+        },
+        Action::StopRunId(run_id) => TaskExecutionAction::Stop { run_id },
+    };
+    let run_id = service
+        .control_task_execution(
+            &actor,
+            &TaskOwnerScope {
+                agent_id: &scope.agent_id,
+                task_id: &scope.task_id,
+            },
+            &value.request_id,
+            action,
+            AcceptanceTime::System,
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::AgentTaskExecutionReceipt { run_id }))
+}

@@ -8,6 +8,19 @@ use jiff::{
     tz::TimeZone,
 };
 
+/// Prefix of insertion receipts reserved for internal Agent task dispatches.
+pub const AGENT_TASK_INSERTION_PREFIX: &str = "task-assignment-";
+
+/// Management tools supplied by the sealed Chapchoo conversation capability.
+pub const AGENT_TASK_MANAGEMENT_TOOLS: [&str; 6] = [
+    "list_tasks",
+    "read_task",
+    "save_task",
+    "change_task",
+    "schedule_task",
+    "submit_task_results",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskRecurrence {

@@ -20,7 +20,6 @@ server = [
     "dep:chapchoo-kubernetes",
     "dep:chapchoo-mail",
     "dep:chapchoo-openai-auth",
-    "dep:chapchoo-persistence",
     "dep:clap",
     "dep:jiff",
     "dep:k8s-openapi",
@@ -35,7 +34,7 @@ server = [
 chapchoo-changes.workspace = true
 chapchoo-crypto.workspace = true
 chapchoo-domain.workspace = true
-chapchoo-persistence = { workspace = true, optional = true }
+chapchoo-persistence.workspace = true
 chapchoo-service.workspace = true
 chapchoo-rpc.workspace = true
 chapchoo-mail = { workspace = true, optional = true }

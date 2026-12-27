@@ -37,9 +37,13 @@ pub use runtime::{
     NativeModelStartOutcome, NativeNormalEnding, NativeObservation, NativeOwner,
     NativePromptAcceptance, NativeReportedOperation, NativeSetupFailure, NativeSetupIntent,
     NativeSetupObservation, NativeSetupOperation, NativeSetupRecovery, NativeSetupRequest,
-    NativeStopObservation, NativeTextTarget, NativeWorkTarget, Retirement, ScopeEvidence,
+    NativeStopObservation, NativeTaskOperation, NativeTextTarget, NativeWorkTarget, Retirement,
+    ScopeEvidence,
 };
-pub use runtime::{MAX_NATIVE_INPUT_FRAME_BYTES, check_codex_attachment_prompt_budget};
+pub use runtime::{JudgeDecision, TaskJudge};
+pub use runtime::{
+    MAX_NATIVE_INPUT_FRAME_BYTES, TaskGuidance, check_codex_attachment_prompt_budget,
+};
 pub use runtime::{
     NativeGitHubAccess, NativeGitHubAccount, NativeGitHubProgram, NativeGitHubRequest,
     run_native_git_hub_helper,
@@ -78,6 +82,10 @@ pub enum Error {
     ProtocolRejected { stage: ProtocolStage, code: i32 },
     #[error("This native adapter does not support realtime calls")]
     UnsupportedVoiceAdapter,
+    #[error("Isolated task review could not complete using the applied authentication")]
+    TaskJudgeUnavailable,
+    #[error("The managed task skill is unavailable for this execution")]
+    TaskGuidanceUnavailable,
     #[error("Native operation was not admitted")]
     NotAdmitted,
     #[error("Native authentication material is invalid or unavailable")]

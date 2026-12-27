@@ -394,6 +394,31 @@ impl Observations {
         Ok(())
     }
 
+    /// An actual start or resume response can establish idle with no new turn.
+    pub(super) fn record_initial_app_server_idle(
+        &self,
+        capture: &crate::CaptureLog,
+        thread: &NativeConversationId,
+    ) -> Result<(), Error> {
+        let mut state = self.0.lock().map_err(|_| Error::Protocol)?;
+        if state.position.is_some() || state.work.is_some() {
+            return Ok(());
+        }
+        let raw = serde_json::json!({"method":"thread/status/changed","params":{
+            "threadId":thread.as_str(),"status":{"type":"idle"}
+        }});
+        let position = capture.append(&raw.to_string(), None)?;
+        Self::transition(
+            &mut state,
+            NativeForeground::Idle,
+            Some(position),
+            true,
+            false,
+        )?;
+        self.changed();
+        Ok(())
+    }
+
     /// Bind a captured native turn to the same publication fence used by Stop
     /// and continuation. History and RPC replies do not enter this lane.
     pub(super) fn record_app_server_turn(

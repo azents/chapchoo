@@ -40,6 +40,13 @@ pub trait NativeModelAuthority: Send + Sync {
         observed: NativeModelObservation,
         capable: bool,
     ) -> NativeModelFuture<'a>;
+    fn check_task<'a>(
+        &'a self,
+        start: &'a NativeModelStart,
+    ) -> crate::NativeAuthenticationFuture<'a, ()> {
+        let _ = start;
+        Box::pin(async { Err(Error::NotAdmitted) })
+    }
     /// Retain exact outcomes locally until Control accepts them. Never
     /// acquire a second grant or resend a native request from this receipt.
     fn retain(&self, start: &NativeModelStart, outcome: NativeModelStartOutcome);
@@ -112,6 +119,17 @@ pub(super) async fn prompt(
     operation_id: &str,
     text: &ConversationText,
     dispatch: Option<&NativeModelDispatch>,
+) -> Result<NativePromptAcceptance, Error> {
+    prompt_with_task(live, kind, operation_id, text, dispatch, None).await
+}
+
+pub(super) async fn prompt_with_task(
+    live: &Live,
+    kind: PromptKind<'_>,
+    operation_id: &str,
+    text: &ConversationText,
+    dispatch: Option<&NativeModelDispatch>,
+    task: Option<task_guidance::TaskInput<'_>>,
 ) -> Result<NativePromptAcceptance, Error> {
     let session = live.session.as_ref().ok_or(Error::NotAdmitted)?;
     let observations = &live.observations;
@@ -193,9 +211,9 @@ pub(super) async fn prompt(
         }
     }
     let mut publish = || {
-        observations.publish_model_prompt(&kind, reserved, || {
+        observations.publish_model_prompt(&kind, reserved || task.is_some(), || {
             let pending =
-                session.enqueue_prompt(text, model_for_turn.as_deref(), &tuning_for_turn)?;
+                session.enqueue_input(text, model_for_turn.as_deref(), &tuning_for_turn, task)?;
             if let Some(before) = &mut before {
                 before.unsent = false;
             }
@@ -213,7 +231,15 @@ pub(super) async fn prompt(
             error
         }
     })?;
-    let native_message_id = pending.await?;
+    let native_message_id = match pending.await {
+        Err(Error::NotAdmitted) if task.is_some() && reserved => {
+            if let Some(before) = &mut before {
+                before.unsent = true;
+            }
+            return Err(Error::NotAdmitted);
+        }
+        outcome => outcome?,
+    };
     // Settle the ordering fence on exact insertion, not on which turn the
     // harness used or whether it performed inference.
     if reserved && let Some(dispatch) = dispatch {

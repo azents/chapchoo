@@ -25,6 +25,11 @@ mod startup;
 mod stops;
 mod supply;
 mod system_prompts;
+mod task_activity;
+mod task_dispatch;
+mod task_recovery;
+mod task_results;
+mod task_reviews;
 mod task_schedules;
 mod tasks;
 mod voice_calls;
@@ -32,12 +37,24 @@ mod waiting;
 mod work;
 pub use attachment_original::{ChatOriginalScope, OwnedChatOriginal};
 pub use system_prompts::{MAX_SYSTEM_PROMPT_BYTES, ProjectInstructionEvidence};
+pub use task_activity::{
+    TaskActivity, TaskExecutionAction, TaskExecutionCause, TaskExecutionState,
+    TaskExecutionSummary, TaskOwnerScope, TaskReviewOutcome, TaskReviewSummary,
+    TaskScheduleSummary,
+};
+pub use task_dispatch::{AssignedTaskPurpose, AssignedTaskRun, TaskDispatch, TaskDispatchScope};
+pub use task_results::{
+    TaskDocumentWrite, TaskResultBatch, TaskResultDisposition, TaskResultEdit, TaskResultInput,
+    TaskResultOutcome, TaskResultReceipt, TaskResultReport,
+};
+pub use task_reviews::{TaskReview, TaskReviewCandidate, TaskReviewDecision};
 pub use task_schedules::{
-    AgentTaskRunAdmission, AgentTaskScheduleDefinition, AgentTaskSchedulePurpose, TaskReportPolicy,
+    AgentTaskRunAdmission, AgentTaskScheduleDefinition, AgentTaskSchedulePurpose, OccurrenceMove,
+    TaskReportPolicy, TaskScheduleTiming,
 };
 pub use tasks::{
-    AgentTask, AgentTaskCommand, AgentTaskContent, AgentTaskMutation, AgentTaskPage,
-    AgentTaskReceipt, AgentTaskState, AgentTaskSummary,
+    AgentTask, AgentTaskAuthority, AgentTaskCommand, AgentTaskContent, AgentTaskMutation,
+    AgentTaskPage, AgentTaskReceipt, AgentTaskState, AgentTaskSummary,
 };
 pub use voice_calls::{
     RetainedCaption, VoiceCallAction, VoiceCallOutcome, VoiceCallScope, VoiceContextRequest,

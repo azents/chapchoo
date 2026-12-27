@@ -123,12 +123,14 @@ pub use conversations::{
     VerifiedPendingBytes,
 };
 pub use conversations::{
-    AgentTask, AgentTaskCommand, AgentTaskContent, AgentTaskMutation, AgentTaskPage,
-    AgentTaskReceipt, AgentTaskState, AgentTaskSummary,
+    AgentTask, AgentTaskAuthority, AgentTaskCommand, AgentTaskContent, AgentTaskMutation,
+    AgentTaskPage, AgentTaskReceipt, AgentTaskState, AgentTaskSummary,
 };
 pub use conversations::{
-    AgentTaskRunAdmission, AgentTaskScheduleDefinition, AgentTaskSchedulePurpose, TaskReportPolicy,
+    AgentTaskRunAdmission, AgentTaskScheduleDefinition, AgentTaskSchedulePurpose, OccurrenceMove,
+    TaskReportPolicy, TaskScheduleTiming,
 };
+pub use conversations::{AssignedTaskPurpose, AssignedTaskRun, TaskDispatch, TaskDispatchScope};
 pub use conversations::{
     ConversationModelChoice, ConversationModelObservation, ConversationModelProjection,
     ConversationModelSave, ConversationModelSaveReceipt, ConversationModelStart,
@@ -138,6 +140,16 @@ pub use conversations::{
     RetainedCaption, VoiceCallAction, VoiceCallOutcome, VoiceCallScope, VoiceContextRequest,
     VoiceExecutionGrant, VoiceHistoryReceipt, VoiceStartup,
 };
+pub use conversations::{
+    TaskActivity, TaskExecutionAction, TaskExecutionCause, TaskExecutionState,
+    TaskExecutionSummary, TaskOwnerScope, TaskReviewOutcome, TaskReviewSummary,
+    TaskScheduleSummary,
+};
+pub use conversations::{
+    TaskDocumentWrite, TaskResultBatch, TaskResultDisposition, TaskResultEdit, TaskResultInput,
+    TaskResultOutcome, TaskResultReceipt, TaskResultReport,
+};
+pub use conversations::{TaskReview, TaskReviewCandidate, TaskReviewDecision};
 pub use creation_results::AgentCreationResult;
 pub use delivery::{DeliveryComputer, DeliveryExecution, DeliverySnapshot};
 pub use directory::{

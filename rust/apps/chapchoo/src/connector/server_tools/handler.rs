@@ -53,7 +53,13 @@ impl Handler {
     }
 }
 pub(super) fn validate_catalog(catalog: &ListToolsResult) -> Result<(), AppError> {
-    if catalog.next_cursor.is_some() || catalog.tools.len() != 1 || catalog.tools[0].name != "send"
+    let expected = std::iter::once("send").chain(chapchoo_domain::AGENT_TASK_MANAGEMENT_TOOLS);
+    if catalog.next_cursor.is_some()
+        || !catalog
+            .tools
+            .iter()
+            .map(|tool| tool.name.as_ref())
+            .eq(expected)
     {
         return Err("The expected server tool catalog is unavailable".into());
     }
@@ -354,7 +360,10 @@ mod tests {
         )?;
         assert_eq!(native_catalog(catalog.clone(), false, false)?, catalog);
         let extended = native_catalog(catalog.clone(), true, true)?;
-        assert_eq!(extended.tools[1].name, "hang_up");
+        assert_eq!(
+            extended.tools.last().ok_or("Missing voice tool")?.name,
+            "hang_up"
+        );
         assert!(catalog.tools[0].input_schema["properties"]["files"].is_null());
         assert_eq!(
             extended.tools[0].input_schema["properties"]["files"]["type"],

@@ -19,6 +19,8 @@ service Agents {
   rpc ListTasks(AgentTaskPageRequest) returns (AgentTaskPage);
   rpc GetTask(AgentTaskRequest) returns (AgentTaskDetail);
   rpc ReadTaskDocument(AgentTaskDocumentRequest) returns (AgentTaskDocumentChunk);
+  rpc TaskActivity(AgentTaskActivityRequest) returns (AgentTaskActivity);
+  rpc ControlTaskExecution(AgentTaskExecutionCommand) returns (AgentTaskExecutionReceipt);
   rpc ChangeTask(AgentTaskChange) returns (AgentTaskChangeReceipt);
   rpc UpdateProfile(UpdateAgentProfileRequest) returns (Agent);
   rpc GetSystemPrompt(AgentRequest) returns (SystemPrompt);
@@ -96,6 +98,86 @@ message AgentTaskDocumentChunk {
   bytes bytes = 2;
 }
 message PauseAgentTask { optional int64 resume_at_ms = 1; }
+message AgentTaskActivityRequest {
+  AgentTaskRequest task = 1;
+  optional string before = 2;
+  uint32 limit = 3;
+}
+message AgentTaskActivity {
+  repeated AgentTaskSchedule schedules = 1;
+  repeated AgentTaskExecution executions = 2;
+  optional string next_cursor = 3;
+  bool can_run_once = 4;
+  optional string conversation_id = 5;
+  optional int64 last_checked_at_ms = 6;
+  AgentTaskReviewSummary review = 7;
+}
+message AgentTaskReviewSummary {
+  int64 reviewed_at_ms = 1;
+  AgentTaskReviewOutcome outcome = 2;
+}
+enum AgentTaskReviewOutcome {
+  AGENT_TASK_REVIEW_OUTCOME_UNSPECIFIED = 0;
+  AGENT_TASK_REVIEW_OUTCOME_SELECTED = 1;
+  AGENT_TASK_REVIEW_OUTCOME_WAIT = 2;
+  AGENT_TASK_REVIEW_OUTCOME_FAILED = 3;
+}
+message AgentTaskSchedule {
+  string schedule_id = 1;
+  string time_zone = 2;
+  AgentTaskRecurrence recurrence = 3;
+  optional uint32 elapsed_seconds = 4;
+  optional int64 next_at_ms = 5;
+  optional int64 pending_at_ms = 6;
+  bool calendar_needs_resolution = 7;
+  bool fixed_reminder = 8;
+}
+enum AgentTaskRecurrence {
+  AGENT_TASK_RECURRENCE_UNSPECIFIED = 0;
+  AGENT_TASK_RECURRENCE_ONCE = 1;
+  AGENT_TASK_RECURRENCE_ELAPSED_SECONDS = 2;
+  AGENT_TASK_RECURRENCE_DAILY = 3;
+  AGENT_TASK_RECURRENCE_WEEKDAYS = 4;
+  AGENT_TASK_RECURRENCE_WEEKLY = 5;
+  AGENT_TASK_RECURRENCE_MONTHLY = 6;
+  AGENT_TASK_RECURRENCE_LAST_DAY_OF_MONTH = 7;
+}
+enum AgentTaskExecutionState {
+  AGENT_TASK_EXECUTION_STATE_UNSPECIFIED = 0;
+  AGENT_TASK_EXECUTION_STATE_QUEUED = 1;
+  AGENT_TASK_EXECUTION_STATE_RUNNING = 2;
+  AGENT_TASK_EXECUTION_STATE_SUCCEEDED = 3;
+  AGENT_TASK_EXECUTION_STATE_FAILED = 4;
+  AGENT_TASK_EXECUTION_STATE_CANCELLED = 5;
+  AGENT_TASK_EXECUTION_STATE_SKIPPED = 6;
+}
+enum AgentTaskExecutionCause {
+  AGENT_TASK_EXECUTION_CAUSE_UNSPECIFIED = 0;
+  AGENT_TASK_EXECUTION_CAUSE_SCHEDULE = 1;
+  AGENT_TASK_EXECUTION_CAUSE_MANUAL = 2;
+  AGENT_TASK_EXECUTION_CAUSE_REVIEW = 3;
+  AGENT_TASK_EXECUTION_CAUSE_EVENT = 4;
+}
+message AgentTaskExecution {
+  string run_id = 1;
+  AgentTaskExecutionCause cause = 2;
+  AgentTaskExecutionState state = 3;
+  int64 due_at_ms = 4;
+  int64 admitted_at_ms = 5;
+  optional int64 finished_at_ms = 6;
+  optional string evidence = 7;
+  optional string report_message_id = 8;
+}
+message AgentTaskExecutionCommand {
+  AgentTaskRequest task = 1;
+  string request_id = 2;
+  oneof action {
+    int64 run_once_revision = 3;
+    string stop_run_id = 4;
+  }
+}
+message AgentTaskExecutionReceipt { string run_id = 1; }
+
 message AgentTaskChange {
   AgentTaskRequest task = 1;
   string request_id = 2;
