@@ -63,6 +63,8 @@ struct Binding {
     name: String,
     hosted: Option<Hosted>,
     relative: PathBuf,
+    // Moves transfer user files only. Keep private state on its original volume.
+    native_origin: Option<Tree>,
     secret: String,
     reservation: Option<Reservation>,
     runtime: Option<RuntimeOwner>,
@@ -290,6 +292,7 @@ impl Owner {
             name: profile.name.clone(),
             hosted: scope,
             relative,
+            native_origin: None,
             secret: random()?,
             reservation: None,
             runtime: None,
@@ -564,16 +567,15 @@ pub(crate) fn track_runtime(
 }
 
 pub(crate) fn local(data: &Path, agent: &str) -> Result<NativeStorage> {
-    Ok(resolve(data, data, agent, None, None)?.0)
+    Ok(resolve(data, agent, None, None)?.0)
 }
 pub(crate) fn resolve(
     data: &Path,
-    private_data: &Path,
     agent: &str,
     profile: Option<Profile>,
     scope: Option<Hosted>,
 ) -> Result<(NativeStorage, [u8; 32])> {
-    let placement = open_placement(data, private_data, agent, Open::Ordinary(profile), scope)?;
+    let placement = open_placement(data, agent, Open::Ordinary(profile), scope)?;
     Ok((placement.storage, placement.witness))
 }
 
@@ -604,7 +606,6 @@ pub(crate) enum Open {
 
 pub(crate) fn open_placement(
     data: &Path,
-    private_data: &Path,
     agent: &str,
     access: Open,
     scope: Option<Hosted>,
@@ -639,8 +640,18 @@ pub(crate) fn open_placement(
     let tree = owner.tree()?;
     let dir = tree.verified(&b.relative)?;
     let path = tree.path.join(&b.relative);
-    let storage = NativeStorage::placed(private_data, agent, path, dir, lease, !b.ready)
-        .map_err(|_| blocked())?;
+    let parent = b.relative.parent().ok_or_else(blocked)?;
+    let native_tree = b.native_origin.as_ref().unwrap_or(tree);
+    let saved = native_tree.path.join(parent);
+    let storage = NativeStorage::placed(
+        saved,
+        native_tree.verified(parent)?,
+        path,
+        dir,
+        lease,
+        !b.ready,
+    )
+    .map_err(|_| blocked())?;
     if !b.ready {
         owner.state.bindings[index].ready = true;
         owner.save()?;
@@ -858,13 +869,7 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let data = tmp.path().canonicalize()?;
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
-        let (storage, _) = resolve(
-            &data,
-            &data,
-            "agent",
-            Some(Profile::new("Daisy", "daisy")),
-            None,
-        )?;
+        let (storage, _) = resolve(&data, "agent", Some(Profile::new("Daisy", "daisy")), None)?;
         let path = storage.workspace();
         drop(track_runtime(&data, storage, "current", None)?);
         let owner = Owner::load(&data)?;
@@ -875,7 +880,7 @@ mod tests {
         };
         drop(owner);
         references.suspend(false)?;
-        let reopen = || open_placement(&data, &data, "agent", Open::Execution, None);
+        let reopen = || open_placement(&data, "agent", Open::Execution, None);
         assert!(reopen().is_err());
 
         // Simulate a Desktop crash with a surviving child, then PID reuse.
@@ -934,13 +939,7 @@ mod tests {
         fs::set_permissions(data, fs::Permissions::from_mode(0o700))?;
         let (storage, key) = at(
             "resolve initial workspace",
-            resolve(
-                data,
-                data,
-                "agent",
-                Some(Profile::new("Corgi", "corgi")),
-                None,
-            ),
+            resolve(data, "agent", Some(Profile::new("Corgi", "corgi")), None),
         )?;
         let storage = at(
             "track initial runtime",
@@ -965,7 +964,7 @@ mod tests {
         assert!(local(data, "agent").is_err());
         let resume = at(
             "open suspended workspace for execution",
-            open_placement(data, data, "agent", Open::Execution, None),
+            open_placement(data, "agent", Open::Execution, None),
         )?;
         drop(at(
             "resume suspended runtime",
@@ -990,10 +989,18 @@ mod tests {
         drop(owner);
         let (next, again) = at(
             "resolve moved workspace",
-            resolve(data, data, "agent", None, None),
+            resolve(data, "agent", None, None),
         )?;
         assert_eq!(key, again);
-        assert!(next.workspace().starts_with(target));
+        assert!(next.workspace().starts_with(&target));
+        assert!(!target.join("agents/corgi/.chapchoo-native").exists());
+        assert_eq!(
+            next.state(),
+            initial
+                .parent()
+                .ok_or_else(blocked)?
+                .join(".chapchoo-native/state")
+        );
         assert!(references.lookup(&token).is_err());
         let owner = at("load catalog after first move", Owner::load(data))?;
         let current = References {
@@ -1015,6 +1022,8 @@ mod tests {
             "first"
         );
         fs::write(next.workspace().join(".hidden"), "latest")?;
+        let state = next.state();
+        fs::write(state.join("existing"), "kept")?;
         drop(next);
         assert_eq!(fs::read_to_string(initial.join(".hidden"))?, "first");
         let mut owner = at("load catalog before return move", Owner::load(data))?;
@@ -1027,6 +1036,8 @@ mod tests {
             owner.transfer(data, &plan),
         )?;
         drop(owner);
+        assert_eq!(local(data, "agent")?.state(), state);
+        assert_eq!(fs::read_to_string(state.join("existing"))?, "kept");
         assert_eq!(
             fs::read_to_string(
                 at("open returned workspace", local(data, "agent"))?
@@ -1042,23 +1053,9 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let data = tmp.path().canonicalize()?;
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
-        let held = resolve(
-            &data,
-            &data,
-            "local",
-            Some(Profile::new("Corgi", "corgi")),
-            None,
-        )?
-        .0;
+        let held = resolve(&data, "local", Some(Profile::new("Corgi", "corgi")), None)?.0;
         let mut paths = std::collections::BTreeSet::from([held.workspace()]);
-        for (index, server, account) in [
-            (1, 1, "sameprefix1"),
-            (2, 1, "sameprefix2"),
-            (3, 2, "sameprefix1"),
-        ] {
-            let directory = data.join(format!("account-{index}"));
-            fs::create_dir(&directory)?;
-            fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+        for (server, account) in [(1, "sameprefix1"), (1, "sameprefix2"), (2, "sameprefix1")] {
             let scope = Hosted {
                 server: [server; 16],
                 account: account.into(),
@@ -1067,12 +1064,12 @@ mod tests {
             };
             let (storage, secret) = resolve(
                 &data,
-                &directory,
                 "shared",
                 Some(Profile::new("Corgi", "corgi")),
                 Some(scope),
             )?;
             assert!(storage.workspace().ends_with("agents/corgi/workspace"));
+            assert_eq!(storage.workspace().parent(), Some(storage.saved_root()));
             assert!(paths.insert(storage.workspace()));
             let first = reservation(&data, secret, 1, None, None)?;
             let committed = Some("execution".to_owned());
@@ -1100,13 +1097,7 @@ mod tests {
         let data = base.join("state");
         fs::create_dir(&data)?;
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
-        let (held, secret) = resolve(
-            &data,
-            &data,
-            "agent",
-            Some(Profile::new("Daisy", "daisy")),
-            None,
-        )?;
+        let (held, secret) = resolve(&data, "agent", Some(Profile::new("Daisy", "daisy")), None)?;
         let moved = base.join("renamed");
         fs::rename(default_root(&data)?, &moved)?;
         let mut owner = Owner::load(&data)?;
@@ -1118,7 +1109,7 @@ mod tests {
         assert!(owner.locate(&data, other).is_err());
         owner.locate(&data, moved.clone())?;
         drop(owner);
-        let (storage, again) = resolve(&data, &data, "agent", None, None)?;
+        let (storage, again) = resolve(&data, "agent", None, None)?;
         assert_eq!(secret, again);
         assert!(storage.workspace().starts_with(moved));
         Ok(())
@@ -1131,25 +1122,31 @@ mod tests {
         fs::set_permissions(data, fs::Permissions::from_mode(0o700))?;
         directory(data).map_err(|e| Error::other(format!("directory: {e}")))?;
         Owner::load(data).map_err(|e| Error::other(format!("owner: {e}")))?;
-        let first = resolve(data, data, "a", Some(Profile::new("Café", "coffee")), None)?.0;
+        let first = resolve(data, "a", Some(Profile::new("Café", "coffee")), None)?.0;
         let root = default_root(data)?;
         assert_eq!(first.workspace(), root.join("agents/coffee/workspace"));
+        assert_eq!(
+            first.state(),
+            root.join("agents/coffee/.chapchoo-native/state")
+        );
+        assert!(!data.join("agents").exists());
         assert!(!first.root().join("workspace").exists());
         assert_eq!(
-            resolve(
-                data,
-                data,
-                "a",
-                Some(Profile::new("Renamed", "coffee")),
-                None
-            )?
-            .0
-            .workspace(),
+            resolve(data, "a", Some(Profile::new("Renamed", "coffee")), None)?
+                .0
+                .workspace(),
             first.workspace()
         );
         fs::create_dir(root.join("agents/TEA"))?;
-        let other = resolve(data, data, "b", Some(Profile::new("Café", "tea")), None)?.0;
+        let other = resolve(data, "b", Some(Profile::new("Café", "tea")), None)?.0;
         assert_eq!(other.workspace(), root.join("agents/tea-2/workspace"));
+        assert_eq!(
+            other.state(),
+            root.join("agents/tea-2/.chapchoo-native/state")
+        );
+        fs::rename(other.root(), other.saved_root().join("offline"))?;
+        assert!(local(data, "b").is_err());
+        assert!(!other.root().exists());
         let gone = first.workspace().with_extension("saved");
         fs::rename(first.workspace(), &gone)?;
         symlink(&gone, first.workspace())?;

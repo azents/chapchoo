@@ -314,7 +314,7 @@ async fn prepare_workspace(
     let agent = intent.agent_id();
     let profile = crate::workspaces::Profile::new(&intent.name, &intent.handle);
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::workspaces::resolve(&root, &root, &agent, Some(profile), None)
+        crate::workspaces::resolve(&root, &agent, Some(profile), None)
     })
     .await;
     let ready = matches!(outcome, Ok(Ok(_)));

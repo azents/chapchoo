@@ -27,15 +27,23 @@ fn names(path: &Path) -> Result<Vec<std::ffi::OsString>> {
 }
 
 // A full walk is repeated after copying. All writes are relative to newly
-// created, held descriptors. Never merge, dereference links or skip entries.
+// created, held descriptors. Never merge, dereference links or skip user entries. Private runtime siblings are outside the workspace.
 fn walk(
     path: &Path,
     base: &File,
     out: Option<&File>,
     relative: &Path,
     inventory: &mut Inventory,
+    bindings: &[Binding],
 ) -> Result<()> {
     for name in names(&path.join(relative))? {
+        if name == ".chapchoo-native"
+            && bindings
+                .iter()
+                .any(|b| b.relative.parent() == Some(relative))
+        {
+            continue;
+        }
         let key = relative.join(&name);
         if key.to_str().is_none() || key.as_os_str().len() + path.as_os_str().len() > 975 {
             return Err(blocked());
@@ -72,7 +80,7 @@ fn walk(
         hasher.update(m.mtime().to_be_bytes());
         hasher.update(m.mtime_nsec().to_be_bytes());
         if m.is_dir() {
-            walk(path, &file, dest.as_ref(), &key, inventory)?;
+            walk(path, &file, dest.as_ref(), &key, inventory, bindings)?;
         } else {
             use std::io::{Read, Write};
             let mut buf = vec![0; 128 * 1024];
@@ -119,9 +127,16 @@ fn walk(
     }
     Ok(())
 }
-fn inventory(path: &Path) -> Result<Inventory> {
+fn inventory(path: &Path, bindings: &[Binding]) -> Result<Inventory> {
     let mut entries = BTreeMap::new();
-    walk(path, &directory(path)?, None, Path::new(""), &mut entries)?;
+    walk(
+        path,
+        &directory(path)?,
+        None,
+        Path::new(""),
+        &mut entries,
+        bindings,
+    )?;
     Ok(entries)
 }
 pub(super) fn physical(pin: &Pin) -> Result<Vec<u8>> {
@@ -225,7 +240,8 @@ impl Owner {
                 tree.verified(&binding.relative)
                     .map_err(|e| move_context(e, "verify source binding identity"))?;
             }
-            source = inventory(&tree.path).map_err(|e| move_context(e, "read source inventory"))?;
+            source = inventory(&tree.path, &self.state.bindings)
+                .map_err(|e| move_context(e, "read source inventory"))?;
         }
         let bytes = source.values().try_fold(0_u64, |n, e| {
             n.checked_add(e.bytes)
@@ -254,7 +270,7 @@ impl Owner {
                     if r.pin != pin {
                         return Err(move_blocked("retained root identity differs"));
                     }
-                    if inventory(&destination)
+                    if inventory(&destination, &self.state.bindings)
                         .map_err(|e| move_context(e, "read retained inventory"))?
                         != r.files
                     {
@@ -338,13 +354,14 @@ impl Owner {
                 Some(&output),
                 Path::new(""),
                 &mut copied,
+                &self.state.bindings,
             )?;
-            if copied != r.source || inventory(&tree.path)? != r.source {
+            if copied != r.source || inventory(&tree.path, &self.state.bindings)? != r.source {
                 return Err(move_blocked("source inventory changed during copy"));
             }
         }
         output.sync_all()?;
-        let files = inventory(&candidate)?;
+        let files = inventory(&candidate, &self.state.bindings)?;
         if files.len() != r.source.len()
             || files.iter().any(|(k, v)| {
                 r.source
@@ -372,7 +389,7 @@ impl Owner {
                 return Err(move_blocked("destination identity changed"));
             }
             if let Some(i) = r.previous {
-                if inventory(dest)? != self.state.retained[i].files {
+                if inventory(dest, &self.state.bindings)? != self.state.retained[i].files {
                     return Err(move_blocked("retained destination inventory changed"));
                 }
             } else if !names(dest)?.is_empty() {
@@ -382,7 +399,25 @@ impl Owner {
         } else {
             RenameFlags::NOREPLACE
         };
+        let mut returning = Vec::new();
+        for binding in &self.state.bindings {
+            if let Some(origin) = &binding.native_origin
+                && origin.path == *dest
+            {
+                let relative = binding.relative.parent().ok_or_else(blocked)?;
+                let from = origin.verified(relative)?;
+                let to = tree.verified(relative)?;
+                returning.push(Returning {
+                    relative: relative.to_owned(),
+                    original: Pin::read(&from)?,
+                    prepared: Pin::read(&to)?,
+                    native: Pin::read(&child(&from, NATIVE.as_ref())?)?,
+                    modified: from.metadata()?.modified()?,
+                });
+            }
+        }
         self.state.switching = Some(Switch {
+            returning,
             destination: dest.clone(),
             stage: candidate.clone(),
             volume: r.volume,
@@ -394,7 +429,7 @@ impl Owner {
         base.sync_all()?;
         tree.path = dest.clone();
         tree.verified(Path::new(""))?;
-        if inventory(dest)? != files {
+        if inventory(dest, &self.state.bindings)? != files {
             return Err(move_blocked(
                 "published destination differs from staged copy",
             ));
@@ -439,12 +474,39 @@ impl Owner {
             }
         }
         if let Some(i) = r.previous {
+            self.state
+                .switching
+                .as_ref()
+                .ok_or_else(blocked)?
+                .restore_native(false)?;
             self.state.retained[i].path = candidate.clone();
         }
         self.state.switching = None;
         if let Some(old) = self.state.tree.replace(tree) {
-            if inventory(&old.path)? != r.source {
+            if inventory(&old.path, &self.state.bindings)? != r.source {
                 return Err(move_blocked("retained source inventory changed"));
+            }
+            for binding in &mut self.state.bindings {
+                if binding
+                    .native_origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.path == *dest)
+                {
+                    binding.native_origin = None;
+                } else if binding.native_origin.is_none() {
+                    let parent = binding.relative.parent().ok_or_else(blocked)?;
+                    old.verified(parent)?;
+                    binding.native_origin = Some(Tree {
+                        path: old.path.clone(),
+                        volume: old.volume,
+                        pins: old
+                            .pins
+                            .iter()
+                            .filter(|(p, _)| parent.starts_with(p))
+                            .map(|(p, pin)| (p.clone(), pin.clone()))
+                            .collect(),
+                    });
+                }
             }
             self.state.retained.push(Retained {
                 pin: Pin::read(&old.verified(Path::new(""))?)?,
@@ -467,10 +529,25 @@ impl Owner {
     }
 }
 
+const NATIVE: &str = ".chapchoo-native";
+
+// On a return move the exchanged root holds live state. Rename it back
+// within the same volume so absolute session paths remain valid.
+#[derive(Serialize, Deserialize)]
+struct Returning {
+    relative: PathBuf,
+    original: Pin,
+    prepared: Pin,
+    native: Pin,
+    modified: std::time::SystemTime,
+}
+
 // Written before the exclusive rename. The generation commit removes this
 // record atomically with installing all of the new original references.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Switch {
+    #[serde(default)]
+    returning: Vec<Returning>,
     destination: PathBuf,
     stage: PathBuf,
     volume: [u8; 16],
@@ -478,6 +555,35 @@ pub(super) struct Switch {
     prepared: Pin,
 }
 impl Switch {
+    fn restore_native(&self, rollback: bool) -> Result<()> {
+        for entry in &self.returning {
+            let original = directory(&self.stage.join(&entry.relative))?;
+            let prepared = directory(&self.destination.join(&entry.relative))?;
+            if Pin::read(&original)? != entry.original || Pin::read(&prepared)? != entry.prepared {
+                return Err(blocked());
+            }
+            let (from, to) = if rollback {
+                (&prepared, &original)
+            } else {
+                (&original, &prepared)
+            };
+            match child(from, NATIVE.as_ref()) {
+                Ok(native) if Pin::read(&native)? == entry.native => {
+                    renameat_with(from, NATIVE, to, NATIVE, RenameFlags::NOREPLACE)?;
+                }
+                Err(error) if rollback && error.kind() == io::ErrorKind::NotFound => {}
+                _ => return Err(blocked()),
+            }
+            if Pin::read(&child(to, NATIVE.as_ref())?)? != entry.native {
+                return Err(blocked());
+            }
+            original.set_modified(entry.modified)?;
+            original.sync_all()?;
+            prepared.sync_all()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn locate_destination(&mut self, path: &Path) -> Result<bool> {
         if path.file_name() != self.destination.file_name() {
             return Ok(false);
@@ -528,6 +634,7 @@ impl Owner {
         if probe(&change.destination)?.as_ref() == Some(&change.prepared)
             && probe(&change.stage)? == change.previous
         {
+            change.restore_native(true)?;
             let flags = if change.previous.is_some() {
                 RenameFlags::EXCHANGE
             } else {
@@ -566,6 +673,7 @@ mod recovery_tests {
         fs::create_dir(&stage)?;
         let mut owner = Owner::load(&data)?;
         owner.state.switching = Some(Switch {
+            returning: Vec::new(),
             destination: dest.clone(),
             stage: stage.clone(),
             volume: volume(&parent)?,

@@ -764,14 +764,7 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let data = tmp.path().canonicalize()?;
         fs::set_permissions(&data, fs::Permissions::from_mode(0o700))?;
-        let held = resolve(
-            &data,
-            &data,
-            "agent",
-            Some(Profile::new("Daisy", "daisy")),
-            None,
-        )?
-        .0;
+        let held = resolve(&data, "agent", Some(Profile::new("Daisy", "daisy")), None)?.0;
         let workspace = held.workspace();
         let _tracked = track_runtime(&data, held, "current", None)?;
         let mut owner = Owner::load(&data)?;

@@ -120,7 +120,14 @@ pins APFS objects. Reattaching checks the selected generation before using
 the private binding secret. Relocation verifies staged bytes, keeps the
 previous tree and switches the catalog as one unit. The `macos-token-v2`
 original identity carries opaque binding and file references. Physical file
-locations stay on the Mac. Runtime state stays outside the workspace tree. Incomplete preparations can
+locations stay on the Mac. Each Agent starts with a private
+`.chapchoo-native` sibling of `workspace` under its allocated handle.
+`CODEX_HOME` is its `state` directory. Both local and hosted launches require
+the catalog-authorized parent. Existing installations must move their private
+directories and session indexes before upgrading. Missing state on a ready
+binding blocks launch. Workspace transfers exclude these private siblings,
+keep them on their original volume and preserve their paths on a return move.
+Incomplete preparations can
 recover the original server intent. Explicit account disconnect withdraws
 only that account's participation. Normal Quit closes Connector admission,
 stops the app-owned Codex App Servers, and reports confirmed retirement to
