@@ -70,6 +70,7 @@ def main():
         "accentSoft",
         "borderStrong",
         "muted",
+        "success",
         "warning",
         "warningSoft",
         "danger",

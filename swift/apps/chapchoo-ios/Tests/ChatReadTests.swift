@@ -276,7 +276,15 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   receipt.conversationID = "chat"
   let failed = PendingChatInput(
     text: "Retain me", attachments: [], receipt: receipt, failed: true, delivery: nil)
+  #expect(!failed.mayHaveBeenDelivered)
+  let possible = PendingChatInput(
+    text: "Retain me", attachments: [], receipt: receipt, failed: true,
+    delivery: .possibleForwarding(.init()))
+  #expect(possible.mayHaveBeenDelivered)
+  state.reconcile(PendingPage(inputs: [possible]))
+  #expect(state.outgoing.first?.input?.mayHaveBeenDelivered == true)
   state.reconcile(PendingPage(inputs: [failed]))
+  #expect(state.outgoing.first?.input?.mayHaveBeenDelivered == false)
   state.reconcile(PendingPage())
   #expect(state.outgoing.first?.text == "Retain me")
   #expect(state.outgoing.first?.failed == true)

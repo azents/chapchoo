@@ -10,6 +10,23 @@ enum WorkspaceConnectionAction {
   case addServer
 }
 
+extension View {
+  /// Observe the screen edge without installing a hit target over scrollable content.
+  func drawerEdgeSwipe(enabled: Bool, open: @escaping () -> Void) -> some View {
+    simultaneousGesture(
+      DragGesture(minimumDistance: 16, coordinateSpace: .local)
+        .onEnded { value in
+          let delta = value.translation
+          guard enabled, value.startLocation.x >= 0,
+            value.startLocation.x <= ChapchooMetrics.extraLargeSpacing,
+            delta.width >= ChapchooMetrics.touchTarget,
+            delta.width > abs(delta.height) * 1.5
+          else { return }
+          open()
+        }, isEnabled: enabled)
+  }
+}
+
 struct ClientDrawerFrame<Content: View>: View {
   let close: () -> Void
   @ViewBuilder let content: Content
@@ -53,11 +70,77 @@ struct WorkspaceNavigationDrawer: View {
   let connectionAction: (WorkspaceConnectionAction) -> Void
   let manageServers: () -> Void
   let reloadAgents: () -> Void
+  var body: some View {
+    ConnectionDrawer(
+      page: $page, destination: scope.destination, account: account, servers: servers,
+      connectionAction: connectionAction, manageServers: manageServers
+    ) {
+      destinations
+    }
+  }
+
+  private var destinations: some View {
+    List {
+      Button {
+        page = nil
+        showHome()
+      } label: {
+        Label {
+          Text("Home").fontWeight(currentAgentID == nil ? .semibold : .regular)
+        } icon: {
+          Image(systemName: "house")
+            .frame(width: 28)
+        }
+        .drawerRow(selected: currentAgentID == nil)
+      }
+      .accessibilityAddTraits(currentAgentID == nil ? .isSelected : [])
+      .drawerListRow()
+
+      switch state {
+      case .loading:
+        ChapchooLoading("Loading Agents…").drawerListRow()
+      case .failed(let message):
+        ChapchooRetryNotice(message: message, retry: reloadAgents).drawerListRow()
+      case .loaded(let agents):
+        ForEach(agents) { agent in
+          let selected = agent.id == currentAgentID
+          Button {
+            page = nil
+            if !selected { openAgent(agent) }
+          } label: {
+            Label {
+              Text(agent.name).fontWeight(selected ? .semibold : .regular)
+            } icon: {
+              AgentMascot(assetKey: agent.mascot, size: 28)
+            }
+            .drawerRow(selected: selected)
+          }
+          .accessibilityAddTraits(selected ? .isSelected : [])
+          .drawerListRow()
+        }
+        if agents.isEmpty {
+          Text("No Agents").foregroundStyle(ChapchooTheme.quiet).drawerListRow()
+        }
+      }
+    }
+    .drawerList()
+  }
+
+}
+
+struct ConnectionDrawer<Destinations: View>: View {
+  @Binding var page: WorkspaceDrawerPage?
+  let destination: VerifiedServer
+  let account: ConnectedAccount?
+  let servers: [SavedServer]
+  let connectionAction: (WorkspaceConnectionAction) -> Void
+  let manageServers: () -> Void
+  @ViewBuilder let destinations: Destinations
   @AccessibilityFocusState private var closeFocused: Bool
 
   private var currentServerName: String {
-    servers.first { $0.destination == scope.destination }?.name
-      ?? scope.destination.address.host() ?? scope.destination.address.absoluteString
+    servers.first { $0.destination == destination }?.name
+      ?? destination.address.host() ?? destination.address.absoluteString
   }
 
   var body: some View {
@@ -85,13 +168,15 @@ struct WorkspaceNavigationDrawer: View {
         page = .connections
       } label: {
         HStack(spacing: ChapchooMetrics.smallSpacing) {
-          Image(systemName: scope.destination.mac != nil ? "desktopcomputer" : "server.rack")
+          Image(systemName: destination.mac != nil ? "desktopcomputer" : "server.rack")
             .frame(width: 28)
             .foregroundStyle(ChapchooTheme.quiet)
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 3) {
             Text(currentServerName).font(.headline)
-            Text(account.email).font(.caption).foregroundStyle(ChapchooTheme.quiet)
+            if let account {
+              Text(account.email).font(.caption).foregroundStyle(ChapchooTheme.quiet)
+            }
           }
           .lineLimit(2)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,7 +189,9 @@ struct WorkspaceNavigationDrawer: View {
       }
       .buttonStyle(.plain)
       .accessibilityLabel("Switch Connection")
-      .accessibilityValue("\(currentServerName), \(account.email)")
+      .accessibilityValue(
+        [currentServerName, account?.email].compactMap { $0 }.joined(separator: ", ")
+      )
       .popover(isPresented: connectionPicker, arrowEdge: .top) {
         VStack(spacing: 0) {
           connections
@@ -130,63 +217,15 @@ struct WorkspaceNavigationDrawer: View {
     .padding(.vertical, ChapchooMetrics.smallSpacing)
   }
 
-  private var destinations: some View {
-    List {
-      Button {
-        close()
-        showHome()
-      } label: {
-        Label {
-          Text("Home").fontWeight(currentAgentID == nil ? .semibold : .regular)
-        } icon: {
-          Image(systemName: "house")
-            .frame(width: 28)
-        }
-        .drawerRow(selected: currentAgentID == nil)
-      }
-      .accessibilityAddTraits(currentAgentID == nil ? .isSelected : [])
-      .drawerListRow()
-
-      switch state {
-      case .loading:
-        ChapchooLoading("Loading Agents…").drawerListRow()
-      case .failed(let message):
-        ChapchooNotice(message: message).drawerListRow()
-        Button("Try Again", action: reloadAgents).drawerListRow()
-      case .loaded(let agents):
-        ForEach(agents) { agent in
-          let selected = agent.id == currentAgentID
-          Button {
-            close()
-            if !selected { openAgent(agent) }
-          } label: {
-            Label {
-              Text(agent.name).fontWeight(selected ? .semibold : .regular)
-            } icon: {
-              AgentMascot(assetKey: agent.mascot, size: 28)
-            }
-            .drawerRow(selected: selected)
-          }
-          .accessibilityAddTraits(selected ? .isSelected : [])
-          .drawerListRow()
-        }
-        if agents.isEmpty {
-          Text("No Agents").foregroundStyle(ChapchooTheme.quiet).drawerListRow()
-        }
-      }
-    }
-    .drawerList()
-  }
-
   private var connections: some View {
     List {
       ForEach(servers) { server in
         Section {
           ForEach(server.accounts) { entry in
             let selected =
-              SessionScope(destination: server.destination, accountID: entry.id) == scope
+              server.destination == destination && entry.id == account?.id
             Button {
-              if selected { page = .navigation } else { connectionAction(.select(server, entry)) }
+              connectionAction(.select(server, entry))
             } label: {
               Label(entry.email, systemImage: "person")
                 .font(.subheadline.weight(selected ? .semibold : .regular))

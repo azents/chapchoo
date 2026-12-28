@@ -178,7 +178,7 @@ struct ChatWorkView: View {
   var body: some View {
     NavigationStack {
       ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
-        VStack(alignment: .leading, spacing: 18) {
+        ChapchooStack(gap: .section) {
           Button {
             editor = .details
           } label: {
@@ -222,7 +222,7 @@ struct ChatWorkView: View {
           }
           .chapchooCard(fill: ChapchooTheme.surfaceWarm, radius: ChapchooMetrics.controlRadius)
 
-          VStack(alignment: .leading, spacing: 12) {
+          ChapchooStack(gap: .group) {
             Text("\(snapshot.record.agent.name) · Codex")
               .font(.caption).foregroundStyle(AgentColors(snapshot.record.agent.palette).ink)
             Text("Agent Work").font(.title2.weight(.semibold))
@@ -348,9 +348,7 @@ private struct WorkReadStatus: View {
     case .loading:
       ChapchooLoading("Loading conversation records…")
     case .failed(let message):
-      ChapchooNotice(message: message)
-      Button("Try Again") { Task { await history.retry() } }
-        .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
+      ChapchooRetryNotice(message: message) { Task { await history.retry() } }
     case .ready:
       if history.records.isEmpty {
         Text("No work recorded").foregroundStyle(ChapchooTheme.quiet)
@@ -515,8 +513,7 @@ private struct WorkRecordDetails: View {
       case .loading:
         ChapchooLoading("Loading record…")
       case .failed(let message):
-        ChapchooNotice(message: message)
-        Button("Try Again") { Task { await history.read(entry) } }
+        ChapchooRetryNotice(message: message) { Task { await history.read(entry) } }
       case .ready(let fields):
         let summary = WorkRecordPresentation(entry, fields: fields)
         if let text = summary.publication {

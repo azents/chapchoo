@@ -131,8 +131,7 @@ struct AgentTasksView: View {
       switch model.state {
       case .loading: ProgressView().frame(maxWidth: .infinity)
       case .failed(let message):
-        ChapchooNotice(message: message)
-        Button("Try Again") { Task { await model.load() } }
+        ChapchooRetryNotice(message: message) { Task { await model.load() } }
       case .ready(let page):
         rows(page)
       }
@@ -483,12 +482,11 @@ private struct AgentTaskDetailView: View {
   var body: some View {
 
     ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
-      VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
+      ChapchooStack(gap: .group) {
         switch model.state {
         case .loading: ProgressView().frame(maxWidth: .infinity)
         case .failed(let message):
-          ChapchooNotice(message: message)
-          Button("Try Again") { Task { await model.load() } }
+          ChapchooRetryNotice(message: message) { Task { await model.load() } }
         case .ready(let snapshot):
           details(snapshot)
             .disabled(model.busy)
@@ -507,7 +505,7 @@ private struct AgentTaskDetailView: View {
   private func details(_ snapshot: AgentTaskDetailModel.Snapshot) -> some View {
     let task = snapshot.detail.summary
     let activity = snapshot.activity
-    return VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
+    return ChapchooStack(gap: .group) {
       HStack(spacing: 12) {
         Text(task.title).font(.title3.weight(.semibold))
         Spacer()
@@ -571,7 +569,10 @@ private struct AgentTaskDetailView: View {
             if let handover = model.handover {
               MarkdownContent(source: handover.text).frame(maxWidth: .infinity, alignment: .leading)
             } else if model.error != nil {
-              Button("Try Again") { Task { await model.loadHandover(revision: task.revision) } }
+              Button("Try Again", systemImage: "arrow.clockwise") {
+                Task { await model.loadHandover(revision: task.revision) }
+              }
+              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
             } else {
               ProgressView()
             }

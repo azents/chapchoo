@@ -136,6 +136,40 @@ struct ChapchooLoading: View {
   }
 }
 
+struct ChapchooStack<Content: View>: View {
+  enum Gap {
+    case related, group, section
+
+    var spacing: CGFloat {
+      switch self {
+      case .related: ChapchooMetrics.smallSpacing
+      case .group: ChapchooMetrics.mediumSpacing
+      case .section: ChapchooTheme.sheetInset
+      }
+    }
+  }
+
+  let gap: Gap
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: gap.spacing) { content }
+  }
+}
+
+struct ChapchooRetryNotice: View {
+  let message: String
+  let retry: () -> Void
+
+  var body: some View {
+    ChapchooStack(gap: .related) {
+      ChapchooNotice(message: message)
+      Button("Try Again", systemImage: "arrow.clockwise", action: retry)
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+    }
+  }
+}
+
 struct ChapchooNotice: View {
   let message: String
   var warning = false

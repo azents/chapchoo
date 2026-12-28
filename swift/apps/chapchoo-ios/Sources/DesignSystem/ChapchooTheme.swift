@@ -16,6 +16,7 @@ enum ChapchooTheme {
   static let accentSoft = Color(.chapchooAccentSoft)
   static let borderStrong = Color(.chapchooBorderStrong)
   static let muted = Color(.chapchooMuted)
+  static let success = Color(.chapchooSuccess)
   static let warning = Color(.chapchooWarning)
   static let warningSoft = Color(.chapchooWarningSoft)
   static let danger = Color(.chapchooDanger)

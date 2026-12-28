@@ -16,6 +16,7 @@ struct AgentChatView: View {
   @State private var scroll: TranscriptScroll
   @State private var displayedHead: TranscriptHead?
   @State private var headerHeight: CGFloat = 0
+  @State private var viewportHeight: CGFloat = 0
   @State private var composerHeight: CGFloat = 0
   @State private var details = false
   @State private var taskChatReference: AgentTaskChatReference?
@@ -71,7 +72,27 @@ struct AgentChatView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
+    Group {
+      if showsEmptyConversation {
+        emptyConversation
+          .padding(.top, headerHeight)
+          .padding(.bottom, composerHeight)
+      } else {
+        transcript
+      }
+    }
+    .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+    .overlay(alignment: .bottom) {
+      if let issue = voice.issue {
+        VoiceFeedback(
+          issue: issue, canStart: canStartVoice, retry: startVoice, dismiss: voice.dismissIssue
+        )
+        .frame(maxWidth: ChapchooMetrics.readingMeasure)
+        .padding(.horizontal, ChapchooTheme.contentPadding)
+        .padding(.bottom, composerHeight + ChapchooMetrics.mediumSpacing)
+      }
+    }
+    .overlay(alignment: .top) {
       Group {
         if isCompact { compactHeader } else { presence.padding(.top, 8) }
       }
@@ -80,27 +101,19 @@ struct AgentChatView: View {
       } action: {
         headerHeight = $0
       }
-      .zIndex(1)
-      Group {
-        if showsEmptyConversation { emptyConversation } else { transcript }
-      }
-      .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
-      .overlay(alignment: .bottom) {
-        if let issue = voice.issue {
-          VoiceFeedback(
-            issue: issue, canStart: canStartVoice, retry: startVoice, dismiss: voice.dismissIssue
-          )
-          .frame(maxWidth: ChapchooMetrics.readingMeasure)
-          .padding(.horizontal, ChapchooTheme.contentPadding)
-          .padding(.bottom, ChapchooMetrics.mediumSpacing)
-        }
-      }
+    }
+    .overlay(alignment: .bottom) {
       composer
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
         } action: {
           composerHeight = $0
         }
+    }
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.height
+    } action: {
+      viewportHeight = $0
     }
     .chapchooCanvas()
     .navigationBarTitleDisplayMode(.inline)
@@ -229,8 +242,9 @@ struct AgentChatView: View {
           openNavigation()
         } label: {
           Image(systemName: "line.3.horizontal")
-            .frame(width: 44, height: 44)
+            .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
             .background { palette.floatingSurface(in: Circle()) }
+            .contentShape(.circle)
         }
         .buttonStyle(.plain)
         .foregroundStyle(palette.ink)
@@ -359,10 +373,16 @@ struct AgentChatView: View {
         }
       }
       .scrollTargetLayout()
-      .padding(.vertical, ChapchooTheme.contentPadding)
+      .padding(.top, ChapchooTheme.contentPadding)
+      .padding(.bottom, composerHeight + ChapchooTheme.contentPadding)
     }
+    // Lazy rows must stay inside the scroll viewport until they leave the
+    // fade. Keep the top anchor clear of the header and include the composer
+    // in content height so bottom tracking uses the same edge as the reader.
+    .contentMargins(.top, headerHeight, for: .scrollContent)
+    .contentMargins(.top, headerHeight, for: .scrollIndicators)
+    .contentMargins(.bottom, composerHeight, for: .scrollIndicators)
     .scrollDismissesKeyboard(.interactively)
-    .scrollClipDisabled()
     .accessibilityIdentifier("chat-transcript")
     .defaultScrollAnchor(.bottom, for: .alignment)
     .transcriptScroll($scroll, latest: model.visibleMessages.last?.id, tolerance: 1)
@@ -375,9 +395,6 @@ struct AgentChatView: View {
     .onChange(of: Set(model.questions.map(\.id))) { previous, current in
       if !current.isSubset(of: previous) { scroll.receivedLatest() }
     }
-    // Extend only the drawing area. Scroll anchors and controls stay inside the readable area.
-    .padding(.top, headerHeight)
-    .padding(.bottom, composerHeight)
     .mask {
       GeometryReader { geometry in
         let height = max(1, geometry.size.height)
@@ -395,8 +412,6 @@ struct AgentChatView: View {
           ], startPoint: .top, endPoint: .bottom)
       }
     }
-    .padding(.top, -headerHeight)
-    .padding(.bottom, -composerHeight)
     .overlay(alignment: .bottom) {
       if !scroll.following && voice.issue == nil {
         Button {
@@ -416,13 +431,17 @@ struct AgentChatView: View {
         }
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: scroll.unseen)
-        .padding(.bottom, 12)
+        .padding(.bottom, composerHeight + 12)
       }
     }
   }
 
   private var composer: some View {
-    Group {
+    VStack(spacing: 0) {
+      ChatWorkSummary(
+        conversation: model.current?.conversation, palette: palette,
+        maxHeight: min(336, viewportHeight * 0.42))
+
       switch voice.phase {
       case .idle, .failed: textComposer
       case .connecting, .listening, .muted: voiceComposer
