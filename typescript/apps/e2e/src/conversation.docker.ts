@@ -301,30 +301,48 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(
       log.getByRole("status").filter({ hasText: "Thinking" }),
     ).toHaveCount(0);
-    stage = "save-and-queue-during-existing-work";
+    stage = "save-prompt-during-existing-work";
     const settingsPage = await context.newPage();
     await settingsPage.goto(
       `${assembly.generalUrl}${fixture.chatPath.replace(/\/chat$/, "")}`,
     );
     await savePrompt(settingsPage, "PROJECT_BETA");
     const activeFixture = fixture;
-    await expect
-      .poll(async () =>
-        Boolean((await activeFixture.current()).startup?.possibleForwarding),
-      )
-      .toBe(true);
+    const expectAppliedPrompt = async (content: string): Promise<void> => {
+      await expect
+        .poll(
+          async () => {
+            const current = await activeFixture.current();
+            if (current.startup?.failed !== void 0) {
+              throw new Error(
+                "Native fixture configuration preparation failed",
+              );
+            }
+            const evidence = (await activeFixture.systemPrompt()).prompt;
+            return (
+              evidence !== undefined &&
+              evidence.appliedAt !== void 0 &&
+              evidence.sources.some((source) => source.text === content)
+            );
+          },
+          { timeout: 90_000 },
+        )
+        .toBe(true);
+    };
+    // An owner edit preserves the ready target while the question is open.
+    // Queued input uses that target too, so submit the BETA-specific request
+    // only after idle reconciliation has applied BETA.
+    expect((await activeFixture.current()).startup?.sessionReady).toEqual(
+      prestartTarget,
+    );
     await expect(message).toBeEnabled();
-    const refreshInput = "Continue after refreshing project instructions";
-    await message.fill(refreshInput);
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect.poll(() => activeFixture.pendingInputs()).toBe(1);
     await expect(
       page.getByRole("heading", {
         name: "Review the native fixture choices",
         exact: true,
       }),
     ).toBeVisible();
-    stage = "finish-existing-work-and-refresh";
+    stage = "answer-existing-question";
     await page.getByRole("radio", { name: "Stable", exact: true }).check();
     await page
       .getByRole("textbox", { name: "Confirmation note", exact: true })
@@ -333,24 +351,28 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await page
       .getByRole("button", { name: "Send answers", exact: true })
       .click();
-    stage = "await-refreshed-input-pickup";
-    await expect
-      .poll(
-        async () => {
-          const current = await activeFixture.current();
-          if (current.startup?.failed !== void 0) {
-            throw new Error("Native fixture configuration preparation failed");
-          }
-          return activeFixture.pendingInputs();
-        },
-        { timeout: 180_000 },
-      )
-      .toBe(0);
+    stage = "await-work-handoff";
+    await expect(
+      log.getByText("Continue with the saved project instructions?", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    const handoff = await activeFixture.current();
+    expect(handoff.work?.id).toBe(workId);
+    expect(handoff.work?.waitingForInput).toBe(true);
+    stage = "apply-saved-prompt-when-idle";
+    await expectAppliedPrompt("PROJECT_BETA");
+    stage = "send-after-prompt-refresh";
+    const refreshInput = "Continue after refreshing project instructions";
+    await message.fill(refreshInput);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     stage = "await-refreshed-publication";
     await expect(
       log.getByText("Refreshed project fixture publication.", { exact: true }),
     ).toBeVisible({ timeout: 180_000 });
     await expect(log.getByText(refreshInput, { exact: true })).toHaveCount(1);
+    expect(sendRequests).toBe(2);
+    await expect.poll(() => activeFixture.pendingInputs()).toBe(0);
     const refreshed = await fixture.current();
     expect(refreshed.conversation?.nativeSessionId).toBe(
       prestartTarget?.nativeSessionId,
@@ -366,7 +388,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(
       log.getByText("Which fixture channel should I use?", { exact: true }),
     ).toBeVisible({ timeout: 180_000 });
-    await expect(log.locator("[data-message-id]")).toHaveCount(5);
+    await expect(log.locator("[data-message-id]")).toHaveCount(6);
     const continuationMarker = "[System-generated input]";
     await expect(log.getByText(continuationMarker)).toHaveCount(0);
     await expect(
@@ -385,7 +407,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(
       log.getByText("Fixture work finished on stable.", { exact: true }),
     ).toBeVisible({ timeout: 180_000 });
-    await expect(log.locator("[data-message-id]")).toHaveCount(7);
+    await expect(log.locator("[data-message-id]")).toHaveCount(8);
     await expect(summary).toHaveCount(0);
     await expect(
       log.getByText(/First assistant output|Second assistant utterance/),
@@ -418,19 +440,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     });
     await expect(ownerSource.locator("pre")).toHaveText("PROJECT_BETA");
     await savePrompt(settingsPage, "PROJECT_GAMMA");
-    await expect
-      .poll(
-        async () => {
-          const evidence = (await activeFixture.systemPrompt()).prompt;
-          return (
-            evidence !== undefined &&
-            evidence.appliedAt !== void 0 &&
-            evidence.sources.some((source) => source.text === "PROJECT_GAMMA")
-          );
-        },
-        { timeout: 90_000 },
-      )
-      .toBe(true);
+    await expectAppliedPrompt("PROJECT_GAMMA");
     await backToActivity.click();
     await promptEntry.click();
     await expect(ownerSource.locator("pre")).toHaveText("PROJECT_GAMMA", {
@@ -462,7 +472,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     ).toContainText("Check revised conversation fixture");
     await expect(
       history.locator('[data-record-origin="publication"]'),
-    ).toHaveCount(4);
+    ).toHaveCount(5);
     const publication = history
       .locator('[data-record-origin="publication"]')
       .first();
@@ -585,14 +595,14 @@ test("owner follows Conversation Work and inspects native typed-answer records",
         (element) => element.textContent,
       );
     }, html);
-    expect(rendered).toHaveLength(7);
+    expect(rendered).toHaveLength(8);
     expect(
       rendered.some((text) =>
         text?.includes("Intentional fixture publication."),
       ),
     ).toBe(true);
     expect(rendered.some((text) => text?.includes(inputText))).toBe(true);
-    await expect(log.locator("[data-message-id]")).toHaveCount(7);
+    await expect(log.locator("[data-message-id]")).toHaveCount(8);
     await expect(
       log.getByText(/First assistant output|Second assistant utterance/),
     ).toHaveCount(0);
@@ -607,7 +617,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     });
     await expect(summary).toHaveCount(0);
     expect((await fixture.current()).work).toBeUndefined();
-    await expect(log.locator("[data-message-id]")).toHaveCount(8);
+    await expect(log.locator("[data-message-id]")).toHaveCount(9);
     const computing = page.getByRole("button", {
       name: / · Using computer · Activity$/,
     });
@@ -618,7 +628,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     });
     await expect(summary).toHaveCount(0);
     await expect(computing).toHaveCount(0);
-    await expect(log.locator("[data-message-id]")).toHaveCount(9);
+    await expect(log.locator("[data-message-id]")).toHaveCount(10);
     await expect(log.getByText(continuationMarker)).toHaveCount(1);
     const evidence = test.info();
     evidence.annotations.push({
@@ -657,7 +667,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
         exact: true,
       }),
     ).toBeEnabled();
-    await expect(log.locator("[data-message-id]")).toHaveCount(13);
+    await expect(log.locator("[data-message-id]")).toHaveCount(14);
     expect((await fixture.current()).work).toBeUndefined();
     await page.close();
     const reopened = await context.newPage();

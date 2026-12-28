@@ -566,11 +566,6 @@ impl Store {
                 #[diesel(sql_type=Nullable<BigInt>)]
                 applied_at: Option<i64>,
             }
-            #[derive(diesel::QueryableByName)]
-            struct SavedProject {
-                #[diesel(sql_type=Text)]
-                content: String,
-            }
             let current = system_prompts::selected_preparation!(connection, dialect, id)
                 .ok_or(StoreError::InvalidTransition)?;
             if current.execution_id != Some(route._execution_id)
@@ -601,14 +596,6 @@ impl Store {
                 .bind::<IdentitySql,_>(selected_operation).bind::<IdentitySql,_>(agent)
                 .bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(route._execution_id)
                 .get_result::<AppliedProject>(connection).await.optional()?.ok_or(StoreError::InvalidTransition)?;
-            let saved = diesel::sql_query(
-                dialect.query("SELECT content FROM agent_system_prompts WHERE agent_id=?"),
-            )
-            .bind::<IdentitySql, _>(agent)
-            .get_result::<SavedProject>(connection)
-            .await
-            .optional()?
-            .map_or_else(String::new, |saved| saved.content);
             let originals: chapchoo_domain::ProjectInstructions =
                 serde_json::from_str(&selected.sources_json).map_err(|_| StoreError::Integrity)?;
             originals.validate().map_err(|_| StoreError::Integrity)?;
@@ -617,8 +604,7 @@ impl Store {
             {
                 return Err(StoreError::Integrity);
             }
-            if selected.owner_content != saved
-                || selected.applied_at.is_none()
+            if selected.applied_at.is_none()
                 || selected.applied_snapshot.as_deref() != Some(draft.target.snapshot.as_str())
                 || selected.applied_native_session.as_deref()
                     != Some(draft.target.native_session.as_str())

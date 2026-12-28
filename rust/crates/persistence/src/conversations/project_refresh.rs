@@ -1,6 +1,6 @@
 //! Configuration changes reuse startup ownership and retain the original native source.
 use super::*;
-use chapchoo_domain::ProjectInstructions;
+use chapchoo_domain::{ExecutionConfiguration, Initialization, ProjectInstructions};
 use diesel::sql_types::Bool;
 
 #[derive(diesel::QueryableByName)]
@@ -9,8 +9,6 @@ struct RefreshOwner {
     computer_id: EntityId,
     #[diesel(sql_type=Text)]
     current_request_id: String,
-    #[diesel(sql_type=Text)]
-    desired_state: String,
 }
 #[derive(diesel::QueryableByName)]
 struct RefreshHead {
@@ -110,7 +108,7 @@ impl Store {
                 .await
                 .optional()?
                 .ok_or(StoreError::NotFound)?;
-            let owner = diesel::sql_query(dialect.query("SELECT a.computer_id,c.current_request_id,c.desired_state FROM agents a JOIN computers c ON c.id=a.computer_id JOIN conversations v ON v.agent_id=a.id JOIN agent_conversations ac ON ac.agent_id=a.id AND ac.conversation_id=v.id JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id WHERE a.id=? AND v.id=?"))
+            let owner = diesel::sql_query(dialect.query("SELECT a.computer_id,c.current_request_id FROM agents a JOIN computers c ON c.id=a.computer_id JOIN conversations v ON v.agent_id=a.id JOIN agent_conversations ac ON ac.agent_id=a.id AND ac.conversation_id=v.id JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id WHERE a.id=? AND v.id=?"))
                 .bind::<IdentitySql,_>(agent).bind::<IdentitySql,_>(conversation)
                 .get_result::<RefreshOwner>(connection).await.optional()?.ok_or(StoreError::NotFound)?;
             let (route, _) =
@@ -118,9 +116,9 @@ impl Store {
             if !authority::input_ready!(connection, dialect, route.computer_id, Some(agent)) {
                 return Ok(None);
             }
-            let owner = diesel::sql_query(dialect.query("SELECT a.computer_id,c.current_request_id,c.desired_state FROM agents a JOIN computers c ON c.id=a.computer_id WHERE a.id=?"))
+            let owner = diesel::sql_query(dialect.query("SELECT a.computer_id,c.current_request_id FROM agents a JOIN computers c ON c.id=a.computer_id WHERE a.id=?"))
                 .bind::<IdentitySql,_>(agent).get_result::<RefreshOwner>(connection).await?;
-            if owner.desired_state != "RUNNING" {
+            if owner.computer_id != route.computer_id {
                 return Ok(None);
             }
             crate::computers::require_available!(connection, dialect, owner.computer_id);
@@ -201,17 +199,49 @@ impl Store {
                     .validate()
                     .map_err(|_| StoreError::Integrity)?;
             }
-            if previous_instructions.as_ref() == Some(instructions)
-                && previous
-                    .as_ref()
-                    .and_then(|previous| previous.tool_catalog.as_deref())
-                    == Some(tool_catalog)
-                && external_input.is_none_or(|input| {
-                    current_preparation.external_input_id == Some(input)
-                        && current_preparation.ready_connection_id == Some(connection_id)
-                })
+            let needs_external = external_input.is_some_and(|input| {
+                current_preparation.external_input_id != Some(input)
+                    || current_preparation.ready_connection_id != Some(connection_id)
+            });
+            if !needs_external
+                && let (Some(applied), Some(tools)) = (
+                    previous_instructions.as_ref(),
+                    previous
+                        .as_ref()
+                        .and_then(|entry| entry.tool_catalog.as_deref()),
+                )
             {
-                return Ok(None);
+                let configuration = ExecutionConfiguration {
+                    instructions: applied,
+                    tools,
+                };
+                match configuration.initialization_for(&ExecutionConfiguration {
+                    instructions,
+                    tools: tool_catalog,
+                }) {
+                    Initialization::Current => return Ok(None),
+                    Initialization::WhenIdle
+                        if current_preparation.preparation_state == "READY" =>
+                    {
+                        // Let a queued message use its live session. Reserving a
+                        // replacement would invalidate its applied evidence.
+                        let busy = diesel::sql_query(dialect.query(
+                            "SELECT CAST(count(*) AS BIGINT) AS n FROM conversations c WHERE c.id=? AND (
+                              EXISTS(SELECT 1 FROM conversation_inputs i WHERE i.conversation_id=c.id AND i.queue_state='PENDING')
+                              OR EXISTS(SELECT 1 FROM conversation_native_state n WHERE n.conversation_id=c.id
+                                AND n.execution_id=? AND n.source_snapshot=? AND n.native_session_id=? AND n.foreground<>'IDLE'))"
+                        ))
+                        .bind::<IdentitySql,_>(conversation)
+                        .bind::<IdentitySql,_>(route._execution_id)
+                        .bind::<Text,_>(snapshot)
+                        .bind::<Text,_>(native)
+                        .get_result::<PossibleInputCount>(connection).await?;
+                        if busy.n > 0 {
+                            return Ok(None);
+                        }
+                    }
+                    Initialization::WhenIdle | Initialization::BeforeInput => {}
+                }
             }
             if !matches!(
                 current_preparation.preparation_state.as_str(),

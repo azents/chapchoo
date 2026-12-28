@@ -46,8 +46,9 @@ revision or a foreign key to a consumable input row.
 Component instruction reads require the exact current operation, Connector route,
 execution and sealed source. The exact Ready report adds its actual native target
 and application time to that operation's evidence. Final input forwarding checks
-the current operation's applied evidence, exact execution/source and current saved
-owner bytes before committing possible forwarding. Pending, failed or null current
+the current operation's applied evidence, exact execution, source and native
+session before committing possible forwarding. A saved owner edit leaves the
+current applied operation usable until replacement preparation starts. Pending, failed or null current
 selection cannot borrow an older Ready bundle. Existing delivery facts recover
 before this gate and never grant another effect. A rejected transaction can
 reobserve preparation before its first grant; possible delivery cannot retry.
@@ -104,13 +105,20 @@ and original bytes rather than reconstructing them from the current setting.
 
 ## Common refresh and continuing input
 
-The product reconciler checks current prompt content and tool declarations without
-waiting for another message. An unchanged configuration reuses the current native
-owner. A changed selection uses the same preparation lifecycle for either source.
-Server input acceptance stays available while native readiness waits. The existing
-consumer retains accepted input within its finite observation budget and forwards
-it once only after the selected configuration is Ready. No user Apply/restart,
-old-prompt permission or automatic replay is added.
+Initial startup selects the latest saved configuration. Saving while stopped
+does not start a Computer. The same reconciler checks live executions without
+requiring another message. Cloud eligibility uses the current running target
+and excludes a retiring execution. Each local Agent uses its own live execution
+and Connector route even when the shared Mac has a stopped power intent.
+
+The execution initialization plan combines changes into one preparation.
+Session instructions and the tool catalogue must match before new input.
+An owner prompt edit alone can wait for idle. Queued messages and active
+foreground work keep their current ready session. When free, the reconciler
+selects the latest owner content, including a clear, and refreshes the same
+context. Identical values reuse the existing session. Per-input external tool
+supply still requires its own exact selection when applicable.
+
 The runtime-owned connection-startup reconciler alone admits and dispatches
 startup/project refresh through its reconciliation authority, recovery and drain.
 The input processor observes current startup and selected evidence rather than
@@ -142,7 +150,7 @@ provision precede exact same-context Resume. Initial native title persistence
 also makes the unused context restorable. Incomplete cleanup, failed restore or
 unknown work reports preparation failure while preserving original context,
 source and entered input; it does not force interruption to make refresh succeed.
-A later input does not silently use superseded owner instructions.
+Once replacement starts, later inputs require its own applied evidence.
 
 ## Connections
 
@@ -155,6 +163,7 @@ A later input does not silently use superseded owner instructions.
 
 ## References
 
+- [Execution initialization](../../../../rust/crates/domain/src/initialization.rs)
 - [`system_prompts.rs`](../../../../rust/crates/persistence/src/conversations/system_prompts.rs)
 - [`project_refresh.rs`](../../../../rust/crates/persistence/src/conversations/project_refresh.rs)
 - [`setup.rs`](../../../../rust/crates/harness/src/runtime/setup.rs)

@@ -128,6 +128,8 @@ let authenticated = false;
 let directClient = false;
 let usesReplacementKey = false;
 let active = false;
+const refreshScenario =
+  "Exercise the deterministic native conversation with a selected model";
 let primaryUsed = false;
 let primaryStarted = false;
 const helperThreads = new Set();
@@ -137,6 +139,7 @@ async function publishFixture(which, publication) {
   if (
     ![
       "first",
+      "handoff",
       "refresh",
       "question",
       "result",
@@ -201,6 +204,27 @@ function verifyWorkInstructions(workspace) {
     );
   return instructions;
 }
+async function publishWork(which, args) {
+  const publication = {
+    type: "mcpToolCall",
+    id: `publication-${which}`,
+    server: "chapchoo",
+    tool: "send",
+    arguments: args,
+    status: "inProgress",
+    result: null,
+    error: null,
+    durationMs: null,
+  };
+  item("item/started", publication);
+  const result = await publishFixture(which, publication);
+  item("item/completed", {
+    ...publication,
+    result,
+    status: "completed",
+    durationMs: 0,
+  });
+}
 async function workTurn(id, params, which, args = null) {
   if (!authenticated || active || params.threadId !== threadId)
     throw new Error("Fixture work turn was not admitted");
@@ -243,25 +267,7 @@ async function workTurn(id, params, which, args = null) {
     notify("thread/status/changed", { threadId, status: { type: "idle" } });
     return;
   }
-  const publication = {
-    type: "mcpToolCall",
-    id: `publication-${which}`,
-    server: "chapchoo",
-    tool: "send",
-    arguments: args,
-    status: "inProgress",
-    result: null,
-    error: null,
-    durationMs: null,
-  };
-  item("item/started", publication);
-  const result = await publishFixture(which, publication);
-  item("item/completed", {
-    ...publication,
-    result,
-    status: "completed",
-    durationMs: 0,
-  });
+  await publishWork(which, args);
   active = false;
   notify("turn/completed", { threadId, turn: turn("completed") });
   notify("thread/status/changed", { threadId, status: { type: "idle" } });
@@ -781,8 +787,7 @@ async function request(id, method, params) {
         break;
       }
       if (
-        prompt ===
-          "Exercise the deterministic native conversation with a selected model" &&
+        prompt === refreshScenario &&
         (params.model !== alternateModel ||
           params.effort !== "high" ||
           params.serviceTierForTurn !== "priority" ||
@@ -957,8 +962,7 @@ async function request(id, method, params) {
         params.input[0]?.type !== "text" ||
         (params.input[0]?.text !==
           "Exercise the deterministic native conversation" &&
-          prompt !==
-            "Exercise the deterministic native conversation with a selected model" &&
+          prompt !== refreshScenario &&
           !(
             threadId === "fixture-fresh-thread" &&
             prompt === "Send the first message to the new conversation"
@@ -1030,7 +1034,8 @@ async function request(id, method, params) {
       });
       await awaitWorkRelease();
       write({
-        id: "fixture-form",
+        id:
+          prompt === refreshScenario ? "fixture-refresh-form" : "fixture-form",
         method: "mcpServer/elicitation/request",
         params: {
           threadId,
@@ -1080,7 +1085,10 @@ lines.on("line", async (line) => {
     const value = JSON.parse(line);
     if (!value || typeof value !== "object" || Array.isArray(value))
       throw new Error("Invalid fixture message");
-    if (value.id === "fixture-form" && typeof value.method !== "string") {
+    if (
+      (value.id === "fixture-form" || value.id === "fixture-refresh-form") &&
+      typeof value.method !== "string"
+    ) {
       const answer = value.result;
       if (
         answer?.action !== "accept" ||
@@ -1090,6 +1098,14 @@ lines.on("line", async (line) => {
         throw new Error(
           "Native fixture did not receive the exact typed answer",
         );
+      if (value.id === "fixture-refresh-form") {
+        // The native form resolves within the turn. Mark Work as waiting before
+        // ending it so an automatic continuation cannot race the owner's reply.
+        await publishWork("handoff", {
+          action: "request_input",
+          message: "Continue with the saved project instructions?",
+        });
+      }
       finish(true);
     } else if (
       typeof value.method === "string" &&

@@ -41,6 +41,12 @@ impl ConversationService {
             text: self.store.system_prompt(actor, agent, now).await?,
         }])
     }
+    /// Forwarding checks only session-wide instructions. Owner edits are
+    /// selected by preparation and never require a saved-setting read here.
+    pub fn required_session_instructions() -> Result<ProjectInstructions, ServiceError> {
+        selected(Vec::new())
+    }
+
     pub async fn project_instructions_for_startup(
         &self,
         route: &ResolvedRoute,
