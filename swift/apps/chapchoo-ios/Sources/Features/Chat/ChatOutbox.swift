@@ -47,6 +47,8 @@ struct OutgoingMessage: Identifiable, Sendable {
   let attachments: [String]
   var conversationID: String?
   var phase: Phase
+  var fileDetails: [AttachmentInfo] = []
+  var attachmentIssue: UploadIssue?
 
   enum Recovery: Equatable {
     case edit
@@ -81,7 +83,8 @@ extension ChatReadState {
     outgoing.append(
       OutgoingMessage(
         id: input.requestID, text: input.text,
-        attachments: uploads.map(\.name), conversationID: input.conversationID, phase: .submitting))
+        attachments: uploads.map(\.info.name), conversationID: input.conversationID,
+        phase: .submitting, fileDetails: uploads.map(\.info)))
     draft = ""
     uploads = []
   }

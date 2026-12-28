@@ -235,7 +235,11 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
 @Test func outgoingBodySurvivesAcceptanceAndReorderedReadsUntilRecorded() {
   var state = ChatReadState()
   state.draft = "Hello"
-  state.uploads = [ChatUpload(id: "upload", name: "photo.png", conversationID: "chat")]
+  state.uploads = [
+    ChatUpload(
+      info: AttachmentInfo(name: "photo.png"),
+      phase: .ready(ChatUploadReceipt(id: "upload", conversationID: "chat")))
+  ]
   let input = PreparedInput(
     requestID: "send", conversationID: "chat", text: state.draft, uploads: ["upload"])
   state.enqueue(input)

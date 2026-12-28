@@ -327,6 +327,14 @@ private struct ConnectedChatFixture: RegistrableRPCService {
           message.receiptOrder = Int64(offset + 1)
           message.id = "fixture-message-\(message.receiptOrder)"
           message.role = .agent
+          if text == Self.body {
+            message.attachments = ["note.pdf", "image.png", "data.csv"].map { name in
+              var file = Chapchoo_Conversations_MessageAttachment()
+              file.id = name
+              file.displayName = name
+              return file
+            }
+          }
           if text == "Hi", let request = availability.submittedID.withLock({ $0 }) {
             message.role = .user
             message.sourceInputRequestID = request
@@ -697,9 +705,25 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     XCTAssertEqual(voice.frame, voiceFrame)
     exercisePhotoPicker(app)
+    exerciseAttachmentList(app)
     exerciseWork(app, availability: availability, voice: voice)
     exerciseTranscript(app, availability: availability)
     return true
+  }
+
+  @MainActor
+  private static func exerciseAttachmentList(_ app: XCUIApplication) {
+    let more = app.buttons["+1 more"]
+    XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    more.tap()
+    let title = app.navigationBars["Attachments"]
+    XCTAssertTrue(title.waitForExistence(timeout: 10))
+    let third = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "data.csv"))
+      .firstMatch
+    XCTAssertTrue(third.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    capture("Attachment list", in: app)
+    title.buttons["Close"].tap()
+    XCTAssertTrue(title.waitForNonExistence(timeout: 10))
   }
 
   @MainActor

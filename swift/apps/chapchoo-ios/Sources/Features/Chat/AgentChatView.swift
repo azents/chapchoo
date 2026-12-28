@@ -25,7 +25,7 @@ struct AgentChatView: View {
   @State private var settings = false
   @State private var activity = false
   @State private var attachmentPicker: AttachmentPicker?
-  @State private var photo: PhotosPickerItem?
+  @State private var photos: [PhotosPickerItem] = []
   @State private var question: LiveChatQuestion?
   @State private var fileError: String?
   @FocusState private var composerFocused: Bool
@@ -209,17 +209,28 @@ struct AgentChatView: View {
       .chapchooSheet()
     }
     .sheet(item: $model.original) { file in ChatOriginalView(original: file) }
-    .fileImporter(isPresented: presents(.file), allowedContentTypes: [.item]) { result in
+    .fileImporter(
+      isPresented: presents(.file), allowedContentTypes: [.item], allowsMultipleSelection: true
+    ) { result in
       do {
-        let url = try result.get()
+        let urls = try result.get()
         fileError = nil
-        model.upload(url, name: url.lastPathComponent)
+        model.upload(urls.map(AttachmentSelection.file))
       } catch {
         fileError = ClientModel.message(error)
       }
     }
-    .photosPicker(isPresented: presents(.photo), selection: $photo, matching: .images)
-    .task(id: photo) { await uploadPhoto() }
+    .photosPicker(
+      isPresented: presents(.photo), selection: $photos,
+      maxSelectionCount: max(1, ChatUpload.selectionLimit - model.uploads.count),
+      selectionBehavior: .ordered, matching: .images
+    )
+    .onChange(of: photos) { _, selection in
+      guard !selection.isEmpty else { return }
+      photos = []
+      fileError = nil
+      model.upload(selection.map(AttachmentSelection.photo))
+    }
   }
 
   private enum AttachmentPicker {
@@ -540,21 +551,9 @@ struct AgentChatView: View {
       if let error = model.operationError ?? fileError {
         Text(error).font(.footnote).foregroundStyle(.secondary)
       }
-      if let percent = model.uploadProgress {
-        ProgressView("Uploading attachment…", value: Double(percent), total: 100)
-      }
+      DraftAttachments(model: model)
       if model.draftMatchesUnconfirmed {
         Text("Edit the draft to send a new message.").font(.footnote).foregroundStyle(.secondary)
-      }
-      ForEach(model.uploads) { item in
-        HStack {
-          Label(item.name, systemImage: "paperclip").lineLimit(1)
-          Spacer()
-          Button("Remove Attachment", systemImage: "xmark.circle") { model.removeUpload(item) }
-            .labelStyle(.iconOnly)
-            .disabled(model.working)
-        }
-        .font(.footnote)
       }
       VStack(alignment: .leading, spacing: 4) {
         TextField(
@@ -577,7 +576,7 @@ struct AgentChatView: View {
           .labelStyle(.iconOnly)
           .frame(minWidth: ChapchooMetrics.touchTarget, minHeight: ChapchooMetrics.touchTarget)
           .tint(palette.ink)
-          .disabled(!model.canUpload || model.working)
+          .disabled(!model.canUpload || model.working || model.unconfirmed != nil)
           Spacer()
           Text("Codex").font(.caption).foregroundStyle(ChapchooTheme.muted)
           if canStartVoice {
@@ -611,20 +610,6 @@ struct AgentChatView: View {
     }
   }
 
-  private func uploadPhoto() async {
-    guard let photo else { return }
-    do {
-      guard let bytes = try await photo.loadTransferable(type: Data.self),
-        bytes.count <= 25 * 1024 * 1024
-      else { throw ClientFailure.invalidResponse }
-      try Task.checkCancellation()
-      let ext = photo.supportedContentTypes.first?.preferredFilenameExtension ?? "image"
-      model.uploadPhoto(bytes, extension: ext)
-      fileError = nil
-    } catch {
-      if !Task.isCancelled { fileError = ClientModel.message(error) }
-    }
-  }
 }
 
 extension View {
@@ -656,8 +641,8 @@ private struct MessageRow: View {
         MessageBody(
           text: message.body, fromUser: message.fromUser, literal: message.voiceCaption == true)
       }
-      ForEach(message.attachments) { attachment in
-        AttachmentTile(attachment: attachment, preview: preview) { open(attachment) }
+      if !message.attachments.isEmpty {
+        ReceivedAttachments(files: message.attachments, preview: preview, open: open)
       }
     }
     .frame(maxWidth: .infinity, alignment: message.fromUser ? .trailing : .leading)
@@ -690,34 +675,6 @@ private struct MessageBody: View {
 
 }
 
-private struct AttachmentTile: View {
-  let attachment: ChatAttachment
-  let preview: (ChatAttachment) async -> Data?
-  let open: () -> Void
-  @State private var thumbnail: UIImage?
-
-  var body: some View {
-    Button(action: open) {
-      VStack(alignment: .leading, spacing: 8) {
-        if let thumbnail {
-          Image(uiImage: thumbnail)
-            .resizable()
-            .scaledToFit()
-            .frame(maxWidth: 200, maxHeight: 120)
-            .clipShape(.rect(cornerRadius: 8))
-        }
-        Label(attachment.name, systemImage: attachment.hasPreview ? "photo" : "doc")
-      }
-    }
-    .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
-    .task(id: attachment.id) {
-      if attachment.hasPreview, let bytes = await preview(attachment), !Task.isCancelled {
-        thumbnail = UIImage(data: bytes)
-      }
-    }
-  }
-}
-
 private struct OutgoingRow: View {
   let item: OutgoingMessage
   let model: ChatModel
@@ -727,12 +684,20 @@ private struct OutgoingRow: View {
       Text("You").padding(.bottom, 5).font(.caption).foregroundStyle(.secondary)
       VStack(alignment: .trailing, spacing: 7) {
         if !item.text.isEmpty { MessageBody(text: item.text, fromUser: true) }
-        ForEach(item.attachments.indices, id: \.self) { index in
-          Label(item.attachments[index], systemImage: "paperclip")
+        if !item.attachments.isEmpty {
+          let files =
+            item.fileDetails.isEmpty
+            ? item.attachments.map { AttachmentInfo(name: $0) } : item.fileDetails
+          AttachmentCards(files: files, title: "Attachments") { file, _ in
+            AttachmentCard(info: file) { EmptyView() }
+          }
+        }
+        if let issue = item.attachmentIssue {
+          Text(issue.message).font(.footnote).foregroundStyle(ChapchooTheme.danger)
         }
       }
       .opacity(0.6)
-      .accessibilityElement(children: .combine)
+      .accessibilityElement(children: .contain)
       .accessibilityValue(item.failed ? Text("Delivery failed") : Text("Queued"))
       MessageRecovery(item: item, model: model)
     }

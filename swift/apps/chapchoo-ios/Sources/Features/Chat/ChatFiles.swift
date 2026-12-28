@@ -5,9 +5,8 @@ import QuickLook
 import SwiftUI
 import UIKit
 
-struct ChatUpload: Identifiable, Sendable {
+struct ChatUploadReceipt: Sendable {
   let id: String
-  let name: String
   let conversationID: String
 }
 
@@ -32,16 +31,10 @@ extension ActiveClient {
   }
 
   func uploadChatFile(
-    _ url: URL, name: String, snapshot: ChatSnapshot, conversationID: String?,
+    _ url: URL, name: String, size: Int, snapshot: ChatSnapshot, conversationID: String?,
     progress: @escaping @Sendable (Int) async -> Void
-  ) async throws -> ChatUpload {
+  ) async throws -> ChatUploadReceipt {
     guard snapshot.canUpload else { throw ClientFailure.unavailable }
-    let scoped = url.startAccessingSecurityScopedResource()
-    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    let attributes = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-    guard attributes.isRegularFile == true, let size = attributes.fileSize, size >= 0,
-      size <= 25 * 1024 * 1024
-    else { throw ClientFailure.invalidResponse }
     return try await connection.call(credential) { rpc, headers in
       let api = Chapchoo_Conversations_ChatAttachmentUpload.Client(wrapping: rpc)
       let response: Chapchoo_Conversations_ChatUploadReceipt = try await api.upload(
@@ -78,7 +71,7 @@ extension ActiveClient {
       guard !response.uploadID.isEmpty, !response.conversationID.isEmpty,
         conversationID == nil || conversationID == response.conversationID
       else { throw ClientFailure.invalidResponse }
-      return ChatUpload(id: response.uploadID, name: name, conversationID: response.conversationID)
+      return ChatUploadReceipt(id: response.uploadID, conversationID: response.conversationID)
     }
   }
 

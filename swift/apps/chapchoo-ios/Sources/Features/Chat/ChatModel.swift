@@ -32,7 +32,19 @@ final class ChatModel {
       retain()
     }
   }
-  private(set) var uploadProgress: Int?
+  private var batchSize = 0
+  private var selectionIssue: UploadIssue?
+
+  var uploadProgress: UploadProgress? {
+    guard batchSize > 0, uploads.count >= batchSize else { return nil }
+    return UploadProgress(uploads.suffix(batchSize))
+  }
+
+  var attachmentIssue: UploadIssue? {
+    if !canUpload && (!uploads.isEmpty || selectionIssue == .unavailable) { return .unavailable }
+    if selectionIssue == .unavailable { return uploads.uploadIssue }
+    return selectionIssue ?? uploads.uploadIssue
+  }
   private var transcriptInterrupted = false
   private(set) var headlineError: String?
   private(set) var operationError: String?
@@ -41,7 +53,7 @@ final class ChatModel {
   var unconfirmed: PreparedInput? { state.unconfirmed }
   var setAside: [PreparedInput] { state.setAside }
   var draftMatchesUnconfirmed: Bool {
-    state.setAside.contains { $0.text == draft && $0.uploads == uploads.map(\.id) }
+    state.setAside.contains { $0.text == draft && $0.uploads == uploads.readyIDs }
   }
   private(set) var scrollingTo: String?
   var original: ChatOriginal?
@@ -99,6 +111,7 @@ final class ChatModel {
   }
   var canSubmitDraft: Bool {
     canSend && !working && unconfirmed == nil && !draftMatchesUnconfirmed
+      && (uploads.isEmpty || (canUpload && uploads.readyIDs != nil))
       && PreparedInput.acceptsText(draft)
   }
   var canUpload: Bool { !lostAccess && connected && current?.canUpload == true }
@@ -304,8 +317,13 @@ final class ChatModel {
       let live = snapshot.conversation.observedNative
       questions.removeAll { !isCurrentQuestion($0, snapshot: snapshot) }
       let conversation = snapshot.capture.conversationID
-      if !conversation.isEmpty {
-        uploads.removeAll { $0.conversationID != conversation }
+      if !conversation.isEmpty,
+        uploads.contains(where: { file in
+          guard let receipt = file.receipt else { return false }
+          return receipt.conversationID != conversation
+        })
+      {
+        uploads.invalidateReceipts()
       }
       await refreshActivityDetails(snapshot, needsAnswer: live.foreground == .requiresAction)
     } catch is CancellationError {
@@ -393,28 +411,24 @@ final class ChatModel {
   }
 
   func send(waitForCallEnd: @escaping @MainActor () async -> Bool = { true }) {
-    guard let current, canSubmitDraft else { return }
+    guard let current, canSubmitDraft, let ids = uploads.readyIDs else { return }
     let captureID = current.capture.conversationID
-    let conversationID = uploads.first?.conversationID ?? (captureID.isEmpty ? nil : captureID)
-    guard uploads.allSatisfy({ $0.conversationID == conversationID }),
+    let conversationID =
+      uploads.first?.receipt?.conversationID ?? (captureID.isEmpty ? nil : captureID)
+    guard uploads.allSatisfy({ $0.receipt?.conversationID == conversationID }),
       captureID.isEmpty || captureID == conversationID
     else { return }
     let submission = PreparedInput(
       requestID: UUID().uuidString, conversationID: conversationID,
-      text: draft, uploads: uploads.map(\.id))
+      text: draft, uploads: ids)
+    selectionIssue = nil
     let files = uploads
     state.enqueue(submission)
     retain()
     perform {
       do {
         guard await waitForCallEnd() else {
-          if let index = self.state.outgoing.firstIndex(where: { $0.id == submission.requestID }),
-            case .submitting = self.state.outgoing[index].phase
-          {
-            self.state.outgoing[index].phase = .rejected(files)
-            self.state.unconfirmed = nil
-          }
-          self.retain()
+          self.reject(submission, files: files)
           return
         }
         try Task.checkCancellation()
@@ -429,21 +443,28 @@ final class ChatModel {
         await self.refreshMessages()
         await self.refreshStatus()
       } catch {
-        if !Task.isCancelled, let status = error as? RPCError,
-          [.invalidArgument, .permissionDenied, .failedPrecondition].contains(status.code)
-        {
-          if let index = self.state.outgoing.firstIndex(where: { $0.id == submission.requestID }),
-            case .submitting = self.state.outgoing[index].phase
-          {
-            self.state.outgoing[index].phase = .rejected(files)
-            self.state.unconfirmed = nil
-          }
-          self.retain()
+        let issue = files.isEmpty ? nil : UploadIssue.reason(error)
+        let rejected =
+          (error as? RPCError).map {
+            [.invalidArgument, .permissionDenied, .failedPrecondition].contains($0.code)
+          } ?? false
+        if !Task.isCancelled, rejected || issue != nil {
+          self.reject(submission, files: files, issue: issue)
           return
         }
         throw error
       }
     }
+  }
+
+  private func reject(_ submission: PreparedInput, files: [ChatUpload], issue: UploadIssue? = nil) {
+    guard let index = state.outgoing.firstIndex(where: { $0.id == submission.requestID }),
+      case .submitting = state.outgoing[index].phase
+    else { return }
+    state.outgoing[index].phase = .rejected(files)
+    state.outgoing[index].attachmentIssue = issue
+    state.unconfirmed = nil
+    retain()
   }
 
   func confirmDelivery(_ input: PreparedInput) {
@@ -509,52 +530,100 @@ final class ChatModel {
     }
   }
 
-  func upload(_ url: URL, name: String) {
-    guard let current, canUpload else { return }
+  func upload(_ selections: [AttachmentSelection]) {
+    guard !selections.isEmpty, !working, unconfirmed == nil else { return }
+    guard let current, canUpload else {
+      selectionIssue = .unavailable
+      return
+    }
+    guard uploads.count + selections.count <= ChatUpload.selectionLimit else {
+      selectionIssue = .count
+      return
+    }
+    selectionIssue = nil
+    let batch = selections.map { ChatUpload(info: AttachmentInfo(name: $0.name)) }
+    uploads.append(contentsOf: batch)
+    batchSize = batch.count
     perform {
-      let item = try await self.transferUpload(url, name: name, snapshot: current)
-      try Task.checkCancellation()
-      self.uploads.append(item)
+      defer {
+        if !Task.isCancelled {
+          self.finishUploads()
+        }
+      }
+      for (selection, item) in zip(selections, batch) {
+        try Task.checkCancellation()
+        guard self.canUpload, let next = self.uploads.first(where: { $0.id == item.id }),
+          case .waiting = next.phase
+        else { break }
+        do {
+          let receipt = try await selection.withFile { url in
+            let info = try await AttachmentInfo.read(url, name: item.info.name)
+            return try await self.transferUpload(url, info: info, id: item.id, snapshot: current)
+          }
+          try Task.checkCancellation()
+          guard self.session.isCurrent(self.active),
+            let index = self.uploads.firstIndex(where: { $0.id == item.id }),
+            case .uploading = self.uploads[index].phase
+          else { break }
+          let target = self.current?.capture.conversationID ?? ""
+          guard target.isEmpty || receipt.conversationID == target else {
+            throw UploadIssue.reselect
+          }
+          self.uploads[index].phase = .ready(receipt)
+        } catch ClientFailure.sessionExpired {
+          throw ClientFailure.sessionExpired
+        } catch {
+          try Task.checkCancellation()
+          if let index = self.uploads.firstIndex(where: { $0.id == item.id }) {
+            self.uploads[index].phase = .failed(UploadIssue.reason(error) ?? .failed)
+          }
+        }
+      }
     }
   }
 
-  func uploadPhoto(_ data: Data, extension ext: String) {
-    guard let current, canUpload else { return }
-    perform {
-      let path = URL.temporaryDirectory.appending(path: UUID().uuidString + "." + ext)
-      try data.write(to: path, options: [.atomic, .completeFileProtection])
-      defer { try? FileManager.default.removeItem(at: path) }
-      let item = try await self.transferUpload(path, name: "Photo." + ext, snapshot: current)
-      try Task.checkCancellation()
-      self.uploads.append(item)
-    }
-  }
-
-  private func transferUpload(_ url: URL, name: String, snapshot: ChatSnapshot) async throws
-    -> ChatUpload
+  private func transferUpload(_ url: URL, info: AttachmentInfo, id: UUID, snapshot: ChatSnapshot)
+    async throws -> ChatUploadReceipt
   {
-    uploadProgress = 0
-    defer { if !Task.isCancelled { uploadProgress = nil } }
-    let captureID = snapshot.capture.conversationID
-    let conversationID = uploads.first?.conversationID ?? (captureID.isEmpty ? nil : captureID)
-    let uploaded = try await active.uploadChatFile(
-      url, name: name, snapshot: snapshot, conversationID: conversationID
-    ) { percent in
-      await self.updateUploadProgress(percent)
-    }
     try Task.checkCancellation()
-    let currentID = current?.capture.conversationID ?? ""
-    guard !lostAccess, session.isCurrent(active),
-      currentID.isEmpty || uploaded.conversationID == currentID
-    else { throw ClientFailure.unavailable }
-    return uploaded
+    guard let size = info.size, canUpload, session.isCurrent(active),
+      let index = uploads.firstIndex(where: { $0.id == id }),
+      case .waiting = uploads[index].phase
+    else { throw UploadIssue.unavailable }
+    uploads[index].info = info
+    uploads[index].phase = .uploading(0)
+    let captureID = snapshot.capture.conversationID
+    let conversationID =
+      uploads.compactMap { $0.receipt?.conversationID }.first
+      ?? (captureID.isEmpty ? nil : captureID)
+    let target = current?.capture.conversationID ?? ""
+    guard target.isEmpty || target == conversationID else { throw UploadIssue.reselect }
+    return try await active.uploadChatFile(
+      url, name: info.name, size: size, snapshot: snapshot, conversationID: conversationID
+    ) { percent in
+      await self.updateUploadProgress(percent, id: id)
+    }
   }
 
-  private func updateUploadProgress(_ percent: Int) {
-    if !Task.isCancelled, session.isCurrent(active) { uploadProgress = percent }
+  private func updateUploadProgress(_ percent: Int, id: UUID) {
+    guard !Task.isCancelled, let index = uploads.firstIndex(where: { $0.id == id }),
+      case .uploading = uploads[index].phase
+    else { return }
+    state.uploads[index].phase = .uploading(percent)
   }
 
-  func removeUpload(_ upload: ChatUpload) { uploads.removeAll { $0.id == upload.id } }
+  private func finishUploads() {
+    guard batchSize > 0 else { return }
+    batchSize = 0
+    for index in state.uploads.indices { state.uploads[index].interrupt() }
+    retain()
+  }
+
+  func removeUpload(_ upload: ChatUpload) {
+    guard !working, unconfirmed == nil else { return }
+    uploads.removeAll { $0.id == upload.id }
+    selectionIssue = nil
+  }
 
   func openOriginal(_ attachment: ChatAttachment, message: ChatMessage) {
     guard let conversationID = state.conversationID else { return }
@@ -605,7 +674,7 @@ final class ChatModel {
 
   func stopForeground() {
     statusAvailable = false
-    uploadProgress = nil
+    finishUploads()
     original?.remove()
     original = nil
     action?.cancel()
@@ -647,6 +716,10 @@ final class ChatModel {
     state.outgoing.removeAll { $0.id == item.id }
     state.draft = item.text
     state.uploads = files
+    selectionIssue = item.attachmentIssue
+    if item.attachmentIssue == .reselect {
+      state.uploads.invalidateReceipts()
+    }
     operationError = nil
     retain()
   }
