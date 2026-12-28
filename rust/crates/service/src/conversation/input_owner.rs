@@ -40,6 +40,8 @@ impl From<chapchoo_persistence::ConversationInputReference> for ConversationInpu
     }
 }
 pub struct AcceptedConversationInput {
+    pub deadline: tokio::time::Instant,
+    pub(super) _payload: tokio::sync::OwnedSemaphorePermit,
     pub agent_id: String,
     pub receipt: ConversationInputReceipt,
     pub claim_id: String,
@@ -92,6 +94,7 @@ pub struct ConversationInputService {
     attachment_retry: Option<AttachmentRetryVerifier>,
     live_blob: Option<Arc<BlobOverrides>>,
     work: Arc<InputWork>,
+    admissions: Arc<InputWork>,
     consumer: Arc<super::input_consumer::Consumer>,
     dispatcher: Arc<super::input_dispatcher::Dispatcher>,
     drain: Arc<InputDrain>,
@@ -119,6 +122,7 @@ impl ConversationInputService {
         capacity: usize,
         policy: crate::ComputerPolicy,
     ) -> Result<Self, ServiceError> {
+        let admissions = Arc::new(InputWork::new(capacity)?);
         let work = Arc::new(InputWork::new(capacity)?);
         let consumer = Arc::new(super::input_consumer::Consumer::new(store.clone(), policy)?);
         let dispatcher = Arc::new(super::input_dispatcher::Dispatcher::new(
@@ -132,6 +136,7 @@ impl ConversationInputService {
             attachment_retry: None,
             live_blob: None,
             work,
+            admissions,
             consumer,
             dispatcher,
             drain: Arc::default(),
@@ -224,9 +229,10 @@ impl ConversationInputService {
         let store = self.store.clone();
         let attachment_retry = self.attachment_retry.clone();
         let live_blob = self.live_blob.clone();
-        self.work
-            .run(bytes, move |owner, sender| async move {
-                let admission = owner.admission();
+        let delivery = self.work.clone();
+        self.admissions
+            .run(bytes, move |_, sender| async move {
+                let admission = delivery.admission();
                 let result: Result<ConversationInputAdmission, ServiceError> = async {
                     Ok(match &draft {
                         Submission::New(actor, value) => {
@@ -384,6 +390,7 @@ impl ConversationInputService {
     }
     pub fn close(&self) {
         self.dispatcher.close();
+        self.admissions.close();
         self.work.close();
     }
     pub async fn finish(&self) -> Result<(), ServiceError> {
@@ -391,7 +398,12 @@ impl ConversationInputService {
         self.drain
             .finish(
                 self.dispatcher.finish(),
-                self.work.finish(),
+                async {
+                    super::input_consumer::combine(
+                        self.admissions.finish().await,
+                        self.work.finish().await,
+                    )
+                },
                 self.consumer.finish(),
             )
             .await

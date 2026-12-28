@@ -18,7 +18,6 @@ use tokio::{
 struct Completed {
     failure: Option<ServiceError>,
     _slot: OwnedSemaphorePermit,
-    _bytes: OwnedSemaphorePermit,
 }
 #[derive(Default)]
 struct Book {
@@ -168,6 +167,24 @@ impl InputWork {
         F: FnOnce(Arc<Self>, oneshot::Sender<Result<T, ServiceError>>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<(), ServiceError>> + Send + 'static,
     {
+        self.run_with_payload(payload_bytes, move |owner, sender, permit| async move {
+            let _permit = permit;
+            operation(owner, sender).await
+        })
+        .await
+    }
+    pub(super) async fn run_with_payload<T, F, Fut>(
+        self: &Arc<Self>,
+        payload_bytes: usize,
+        operation: F,
+    ) -> Result<T, ServiceError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<Self>, oneshot::Sender<Result<T, ServiceError>>, OwnedSemaphorePermit) -> Fut
+            + Send
+            + 'static,
+        Fut: Future<Output = Result<(), ServiceError>> + Send + 'static,
+    {
         if payload_bytes == 0 || payload_bytes > 16 * 1024 * 1024 {
             return Err(ServiceError::domain(DomainReason::InvalidInput));
         }
@@ -200,16 +217,15 @@ impl InputWork {
                 .map_err(|_| ServiceError::domain(DomainReason::CapacityExhausted))?;
             let owner = self.clone();
             tasks.spawn(async move {
-                let failure = operation(owner, sender)
+                let failure = operation(owner, sender, bytes)
                     .await
                     .err()
                     .filter(|error| error.report().is_some());
                 // The caller may already have received acceptance or disappeared.
-                // Work and its memory budget live through actual processing/reap.
+                // Only the task slot survives a handoff to receipt observation.
                 Completed {
                     failure,
                     _slot: slot,
-                    _bytes: bytes,
                 }
             });
         }

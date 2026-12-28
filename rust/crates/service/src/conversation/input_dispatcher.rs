@@ -153,7 +153,7 @@ async fn deliver(
     let store = store.clone();
     let processor = processor.clone();
     let consumer = consumer.clone();
-    work.run(16 * 1024 * 1024, move |owner, sender| async move {
+    work.run_with_payload(16 * 1024 * 1024, move |owner, sender, payload| async move {
         let claim = store
             .claim_conversation_input(&candidate, consumer.policy())
             .await;
@@ -176,7 +176,10 @@ async fn deliver(
                 claim.receipt.conversation_id.clone(),
                 claim.receipt.id.clone(),
                 claim.claim_id.clone(),
+                claim.deadline.into(),
                 processor.process(AcceptedConversationInput {
+                    deadline: claim.deadline.into(),
+                    _payload: payload,
                     agent_id: claim.agent_id,
                     receipt: claim.receipt,
                     claim_id: claim.claim_id,

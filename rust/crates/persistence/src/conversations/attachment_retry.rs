@@ -1,7 +1,7 @@
 //! Private retry eligibility and exact retirement of expired pending bytes.
 use super::{attachment_pickup::pending_manifest, *};
 use crate::directory::database_now;
-use diesel::{QueryableByName, sql_types::Bool};
+use diesel::QueryableByName;
 
 const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -40,13 +40,7 @@ impl AttachmentRetryPlan {
 #[derive(diesel::QueryableByName)]
 struct Failure {
     #[diesel(sql_type=BigInt)]
-    confirmed_at: i64,
-}
-
-#[derive(diesel::QueryableByName)]
-struct Grant {
-    #[diesel(sql_type=Bool)]
-    sealed: bool,
+    retained_since: i64,
 }
 
 #[derive(diesel::QueryableByName)]
@@ -151,59 +145,59 @@ macro_rules! lock_owner {
 
 macro_rules! lock_retry {
     ($store:expr, $connection:ident, $dialect:ident, $actor:expr, $draft:expr, $ids:expr, $owner:ident, $row:ident) => {{
-            let connection = &mut *$connection;
-            let dialect = $dialect;
-            let actor = $actor;
-            let draft = $draft;
-            let RetryIds { agent, conversation, original } = $ids;
-            if $owner.desired_state == "DELETING" {
-                return Err(StoreError::InvalidTransition);
-            }
-            input_reads::matches(
-                &$row,
-                &ConversationInputScope {
-                    agent_id: &draft.agent_id,
-                    conversation_id: &draft.conversation_id,
-                    target: &draft.target,
-                },
-                agent,
-            )?;
-            const FAILED: &str = "SELECT attachment_non_delivery_at AS confirmed_at
+        let connection = &mut *$connection;
+        let dialect = $dialect;
+        let actor = $actor;
+        let draft = $draft;
+        let RetryIds {
+            agent,
+            conversation,
+            original,
+        } = $ids;
+        if $owner.desired_state == "DELETING" {
+            return Err(StoreError::InvalidTransition);
+        }
+        input_reads::matches(
+            &$row,
+            &ConversationInputScope {
+                agent_id: &draft.agent_id,
+                conversation_id: &draft.conversation_id,
+                target: &draft.target,
+            },
+            agent,
+        )?;
+        // Only an explicit owner retry may replace a failed pickup.
+        // Preserve the original evidence until the replacement commits.
+        const FAILED: &str =
+            "SELECT COALESCE(attachment_non_delivery_at,accepted_at) AS retained_since
                 FROM conversation_inputs WHERE conversation_id=? AND id=? AND request_id=?
-                AND queue_state='ERROR' AND attachment_non_delivery_at IS NOT NULL";
-            let sql = match dialect {
-                Dialect::Postgres => format!("{FAILED} FOR UPDATE"),
-                Dialect::Sqlite => FAILED.to_owned(),
-            };
-            let failure = diesel::sql_query(dialect.query(&sql))
-                .bind::<IdentitySql, _>(conversation)
-                .bind::<IdentitySql, _>(original)
-                .bind::<Text, _>(&draft.original_request_id)
-                .get_result::<Failure>(connection)
-                .await
-                .optional()?
-                .ok_or(StoreError::InvalidTransition)?;
-            let now = database_now!(connection, dialect);
-            let _ = crate::models::admit_owner!($store, connection, dialect, actor, now);
-            let expires_at = failure.confirmed_at.saturating_add(RETENTION_MS);
-            if now < failure.confirmed_at || now >= expires_at {
-                return Err(StoreError::InvalidTransition);
-            }
-            // Look up the grant under a fresh snapshot after taking the lock.
-            let grant = diesel::sql_query(dialect.query(
-                "SELECT EXISTS(SELECT 1 FROM conversation_input_delivery WHERE operation_id=?) AS sealed",
-            ))
+                AND queue_state='ERROR' AND (attachment_non_delivery_at IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM conversation_input_delivery d
+                    WHERE d.operation_id=conversation_inputs.id AND d.delivery_state='POSSIBLE'
+                ))";
+        let sql = match dialect {
+            Dialect::Postgres => format!("{FAILED} FOR UPDATE"),
+            Dialect::Sqlite => FAILED.to_owned(),
+        };
+        let failure = diesel::sql_query(dialect.query(&sql))
+            .bind::<IdentitySql, _>(conversation)
             .bind::<IdentitySql, _>(original)
-            .get_result::<Grant>(connection)
-            .await?;
-            if grant.sealed {
-                return Err(StoreError::InvalidTransition);
-            }
-            let members = pending_manifest!(connection, dialect, conversation, original);
-            if members.is_empty() {
-                return Err(StoreError::InvalidTransition);
-            }
-            (now, expires_at, members)
+            .bind::<Text, _>(&draft.original_request_id)
+            .get_result::<Failure>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::InvalidTransition)?;
+        let now = database_now!(connection, dialect);
+        let _ = crate::models::admit_owner!($store, connection, dialect, actor, now);
+        let expires_at = failure.retained_since.saturating_add(RETENTION_MS);
+        if now < failure.retained_since || now >= expires_at {
+            return Err(StoreError::InvalidTransition);
+        }
+        let members = pending_manifest!(connection, dialect, conversation, original);
+        if members.is_empty() {
+            return Err(StoreError::InvalidTransition);
+        }
+        (now, expires_at, members)
     }};
 }
 

@@ -10,7 +10,7 @@ mod continuation;
 mod delivery;
 mod external_mcp;
 mod goals;
-mod input_queue;
+pub(crate) mod input_queue;
 mod input_reads;
 mod inputs;
 mod messages;

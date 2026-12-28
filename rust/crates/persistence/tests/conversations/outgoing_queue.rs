@@ -5,7 +5,11 @@ use chapchoo_persistence::{
     ConversationMessageWindow, ConversationOperationForwarding, RetryConversationInput,
 };
 
-async fn exercise_queue(store: &Store, f: &Fixture) -> Result<(), TestError> {
+async fn exercise_queue(
+    store: &Store,
+    f: &Fixture,
+    fixture_db: &mut dyn SimpleConnection,
+) -> Result<(), TestError> {
     let actor = f.owner.digest();
     let key = f.connector.digest();
     let first = store
@@ -265,6 +269,19 @@ async fn exercise_queue(store: &Store, f: &Fixture) -> Result<(), TestError> {
                 .await?,
         )
         .await?;
+    // A lost receipt outlives the claim. Backdate this durable input in the
+    // fixture instead of making the test sleep through the delivery budget.
+    tokio::task::block_in_place(|| {
+        fixture_db.batch_execute(
+        "UPDATE conversation_inputs SET accepted_at=accepted_at-300001 WHERE queue_state='PENDING'"
+    )
+    })?;
+    store.sweep_expirations(0).await?;
+    assert!(
+        store
+            .conversation_input_failed_for_owner(conversation, &replacement.id)
+            .await?
+    );
     let outcome = ConversationInputOutcome::Inserted {
         native_message_id: "queue-actual-message".into(),
     };
@@ -298,7 +315,7 @@ async fn exercise_queue(store: &Store, f: &Fixture) -> Result<(), TestError> {
     );
     assert_eq!(
         received.messages[0].receipt.original_accepted_at,
-        Some(replacement.accepted_at)
+        Some(replacement.accepted_at - 300_001)
     );
     let last = store
         .accept_conversation_input(
@@ -330,11 +347,35 @@ async fn exercise_queue(store: &Store, f: &Fixture) -> Result<(), TestError> {
         )
         .await?;
     store
-        .complete_conversation_input_forwarding(
-            &f.source(&key),
-            &operation,
-            &ConversationInputOutcome::Failed,
-        )
+        .fail_conversation_input(conversation, &last.id)
+        .await?;
+    let manual = RetryConversationInput {
+        agent_id: f.agent.id.clone(),
+        conversation_id: conversation.clone(),
+        target: target.clone(),
+        original_input_id: last.id.clone(),
+        original_request_id: last.request_id.clone(),
+        request_id: "retry-after-missing-receipt".into(),
+    };
+    let retried = store
+        .retry_failed_conversation_input(&actor, &manual, f.now)
+        .await?
+        .into_receipt();
+    assert_ne!(retried.id, last.id);
+    assert_eq!(retried.text, last.text);
+    assert_eq!(
+        store
+            .retry_failed_conversation_input(&actor, &manual, f.now)
+            .await?
+            .into_receipt()
+            .id,
+        retried.id
+    );
+    store
+        .fail_conversation_input(conversation, &retried.id)
+        .await?;
+    store
+        .delete_failed_conversation_input(&actor, &scope, &retried.request_id, f.now)
         .await?;
     store
         .delete_failed_conversation_input(&actor, &scope, &last.request_id, f.now)
@@ -378,6 +419,48 @@ async fn exercise_queue(store: &Store, f: &Fixture) -> Result<(), TestError> {
             .messages
             .len(),
         1
+    );
+    let waiting = store
+        .accept_conversation_input(
+            &actor,
+            &AcceptConversationInput {
+                agent_id: f.agent.id.clone(),
+                conversation_id: Some(conversation.clone()),
+                target: target.clone(),
+                request_id: "waiting-past-deadline".into(),
+                text: ConversationText::parse("Keep my original".into())?,
+            },
+            f.now,
+        )
+        .await?;
+    tokio::task::block_in_place(|| {
+        fixture_db.batch_execute(
+        "UPDATE conversation_inputs SET accepted_at=accepted_at-300001 WHERE request_id='waiting-past-deadline'"
+    )
+    })?;
+    let overdue = chapchoo_persistence::ConversationInputCandidate {
+        id: waiting.id.clone(),
+        agent_id: f.agent.id.clone(),
+        conversation_id: conversation.clone(),
+    };
+    assert!(
+        store
+            .claim_conversation_input(&overdue, DirectoryPolicy::default())
+            .await?
+            .is_none()
+    );
+    store.sweep_expirations(0).await?;
+    assert!(
+        store
+            .conversation_input_failed_for_owner(conversation, &waiting.id)
+            .await?
+    );
+    assert!(
+        store
+            .conversation_inputs(&actor, &scope, None, 25, f.now)
+            .await?
+            .iter()
+            .any(|row| row.reference.id == waiting.id)
     );
     exercise_consumer(store, f, conversation, &target).await
 }
@@ -456,6 +539,18 @@ async fn exercise_consumer(
         .await?
         .ok_or("Expected recovered claim")?;
     assert_ne!(successor.claim_id, first_claim.claim_id);
+    assert_eq!(
+        store
+            .release_conversation_input_claim(conversation, &first.id, &first_claim.claim_id, true)
+            .await?,
+        State::Absent
+    );
+    assert_eq!(
+        store
+            .conversation_input_queue_state(conversation, &first.id)
+            .await?,
+        State::Pending
+    );
     assert_eq!(successor.receipt.text, first.text);
     store
         .release_conversation_input_claim(conversation, &first.id, &first_claim.claim_id, true)
@@ -589,7 +684,7 @@ fn sqlite_outgoing_queue_lifecycle() -> Result<(), TestError> {
     let runtime = tokio::runtime::Runtime::new()?;
     let store = runtime.block_on(Store::connect_sqlite(path, cipher))?;
     let f = runtime.block_on(fixture(&store))?;
-    runtime.block_on(exercise_queue(&store, &f))
+    runtime.block_on(exercise_queue(&store, &f, &mut connection))
 }
 
 #[test]
@@ -620,7 +715,7 @@ fn postgres_outgoing_queue_lifecycle() -> Result<(), TestError> {
         let runtime = tokio::runtime::Runtime::new()?;
         let store = runtime.block_on(Store::connect_postgres(url, cipher))?;
         let f = runtime.block_on(fixture(&store))?;
-        runtime.block_on(exercise_queue(&store, &f))
+        runtime.block_on(exercise_queue(&store, &f, &mut connection))
     })();
     control.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))?;
     result

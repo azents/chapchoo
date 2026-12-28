@@ -154,16 +154,16 @@ impl ConversationControlProcessor {
         if !self.admission.load(Ordering::Acquire) {
             return Ok(());
         }
-        let deadline = Instant::now() + Duration::from_secs(300);
+        let deadline = input.deadline;
         let authority = input.authority();
         let mut agent = self.conversation.queued_agent(&authority).await?;
         let Some(route) = self.resolve_agent_route(&agent).await? else {
             return Ok(());
         };
         let draft = ConversationInputPreparation {
-            agent_id: &input.agent_id,
-            conversation_id: &input.receipt.conversation_id,
-            operation_id: &input.receipt.id,
+            agent_id: &authority.agent_id,
+            conversation_id: &authority.conversation_id,
+            operation_id: &authority.input_id,
         };
         let admission = self
             .conversation
@@ -388,9 +388,9 @@ impl ConversationControlProcessor {
                             return Ok(());
                         };
                         let operation = ConversationOperationForwarding {
-                            agent_id: &input.agent_id,
-                            conversation_id: &input.receipt.conversation_id,
-                            operation_id: &input.receipt.id,
+                            agent_id: &authority.agent_id,
+                            conversation_id: &authority.conversation_id,
+                            operation_id: &authority.input_id,
                             target: &target,
                         };
                         let request_id = &agent.computer.current_request_id;
@@ -432,6 +432,7 @@ impl ConversationControlProcessor {
                                         )
                                         .await?;
                                     if let Some(prepared) = prepared {
+                                        drop(input);
                                         self.forward_verified_attachments(
                                             &authority, connector, &computer, &operation,
                                             &prepared, deadline,
@@ -488,6 +489,7 @@ impl ConversationControlProcessor {
                 control::connector_command::Operation::Input(command),
             )
             .await?;
+        drop(input);
         if agent.computer.kind == ComputerKind::Local
             && !self.delivery.has_private_local_connectors()
             && definitely_not_admitted(&dispatched)
@@ -503,6 +505,7 @@ impl ConversationControlProcessor {
         // Connector terminal errors are explicitly reported even when no
         // physical outcome can be asserted.
         while self.admission.load(Ordering::Acquire)
+            && Instant::now() < deadline
             && self
                 .conversation
                 .queued_input_pending(&authority, &grant.execution_id)
@@ -766,7 +769,7 @@ impl ConversationControlProcessor {
                         .reject_unforwarded_mac_input(authority, &computer.execution_id)
                         .await;
                 }
-                let receipt_deadline = Instant::now() + Duration::from_secs(300);
+                let receipt_deadline = deadline;
                 observe_attachment_attempt(
                     sent,
                     &self.admission,
@@ -865,7 +868,7 @@ impl ConversationControlProcessor {
                     &agent.id,
                     route,
                     command,
-                    Instant::now() + Duration::from_secs(10),
+                    input.deadline.min(Instant::now() + Duration::from_secs(10)),
                 )
                 .await
                 .map_err(ServiceError::infrastructure)?;
@@ -881,6 +884,7 @@ impl ConversationControlProcessor {
             agent,
             execution,
             operation,
+            input.deadline.min(Instant::now() + Duration::from_secs(10)),
         )
         .await
     }
@@ -898,6 +902,7 @@ impl ConversationControlProcessor {
             agent,
             execution,
             operation,
+            Instant::now() + Duration::from_secs(10),
         )
         .await
     }
@@ -907,6 +912,7 @@ impl ConversationControlProcessor {
         agent: &AgentSummary,
         execution: &str,
         operation: control::connector_command::Operation,
+        deadline: Instant,
     ) -> Result<control::ConnectorInvocationResult, ServiceError> {
         let computer = &agent.computer;
         let command = connector_command(
@@ -927,7 +933,7 @@ impl ConversationControlProcessor {
                     }),
                     command: Some(command),
                 },
-                Instant::now() + Duration::from_secs(10),
+                deadline,
             )
             .await
             .map_err(ServiceError::infrastructure)

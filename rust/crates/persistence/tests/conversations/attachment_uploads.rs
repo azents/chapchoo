@@ -1329,22 +1329,16 @@ async fn exercise(
             .conversation_input_failed_for_owner(operation.conversation_id, operation.operation_id)
             .await?
     );
-    assert!(matches!(
-        store
-            .plan_attachment_retry(
-                &actor,
-                &chapchoo_persistence::RetryConversationInput {
-                    agent_id: operation.agent_id.into(),
-                    conversation_id: operation.conversation_id.into(),
-                    target: ConversationTarget::Snapshot(target.snapshot.clone()),
-                    original_input_id: accepted.id.clone(),
-                    original_request_id: send.request_id.clone(),
-                    request_id: "retry-unverified-pickup".into(),
-                },
-            )
-            .await,
-        Err(StoreError::InvalidTransition)
-    ));
+    let manual_retry = chapchoo_persistence::RetryConversationInput {
+        agent_id: operation.agent_id.into(),
+        conversation_id: operation.conversation_id.into(),
+        target: ConversationTarget::Snapshot(target.snapshot.clone()),
+        original_input_id: accepted.id.clone(),
+        original_request_id: send.request_id.clone(),
+        request_id: "retry-unverified-pickup".into(),
+    };
+    let possible_plan = store.plan_attachment_retry(&actor, &manual_retry).await?;
+    assert!(!possible_plan.members().is_empty());
     assert!(
         store
             .claim_conversation_input(&next, DirectoryPolicy::default())
@@ -1362,6 +1356,13 @@ async fn exercise(
             chapchoo_persistence::ConversationInputReportAcknowledgement::Recorded
         );
     }
+    assert!(
+        store
+            .plan_attachment_retry(&actor, &manual_retry)
+            .await
+            .is_err(),
+        "A late success must close the retry before replacement"
+    );
     fixture_sql(
         "CREATE TEMP TABLE fixture_assert_pickup_preview (verified INTEGER NOT NULL CHECK(verified=1));
          INSERT INTO fixture_assert_pickup_preview SELECT CASE WHEN count(*)=1 THEN 1 ELSE 0 END

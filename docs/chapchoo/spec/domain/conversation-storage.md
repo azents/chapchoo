@@ -132,6 +132,23 @@ submitting session and the exact eligible Agent execution. Admission and explici
 Retry verify the current private Agent, ready workspace and DB-authorized
 Connector route. Receipt recovery checks the prior request before new admission.
 
+The original acceptance timestamp sets a five-minute delivery deadline.
+Waiting for readiness, obtaining a claim, preparing the session, staging
+attachments, authorizing forwarding and waiting for the Connector result
+share this budget. Restart, a replacement claim or reconnection preserves
+the timestamp. The database clock fences Start and forwarding. The periodic
+sweep also expires unclaimed inputs. It closes any unsealed input preparation
+without a forwarding grant in the same transaction. Sealed instructions keep
+their original evidence. Admission has a separate capacity budget and receipt
+observers release the submitted body and its payload reservation.
+
+An expired outgoing item stays available for explicit recovery. Possible
+forwarding adds a warning. The owner may explicitly send again with a fresh
+request ID, including with a complete revalidated attachment set. This can
+duplicate an earlier native effect. An exact late success consumes the same
+retained item. Removing or replacing it first prevents its recreation. This
+deadline does not limit generated answers or change approval timeouts.
+
 A bounded dispatcher rediscovers eligible work after restart. Cloud claims
 require the current session, private ownership and a desired-running Computer.
 Standalone claims require the same installation, owned ready workspace and
@@ -191,8 +208,8 @@ a successor's lease. Existing receipt reads never renew or dispatch. A safe
 readiness return or expired claim before any input-owned possible-native fact
 returns to waiting. A committed setup/forwarding possibility, genuine processor
 failure or uncertain native result retains Error and cannot be automatically
-replayed. A terminal setup failure or exhaustion of the active processor's
-setup observation budget fails the claimed input rather than returning it to
+replayed. A terminal setup failure or exhaustion of the original
+delivery budget fails the claimed input rather than returning it to
 readiness waiting. Startup-owned setup observations are not input-owned attempt
 facts and do not imply that the failed input reached Codex.
 Panic/process loss stops co-owned renewal; a bounded independent reaper applies
@@ -246,7 +263,7 @@ Successful pickup creates the ordinary user receipt. If Control cannot verify
 an attachment pickup within its observation budget, it fails that exact queued
 input and releases its claim. It retains the accepted text, complete attachment
 set, and possible delivery evidence. A later exact authoritative receipt may
-resolve that evidence; expiry alone does not authorize a resend, a text-only
+resolve that evidence. Expiry alone does not authorize an automatic resend, a text-only
 substitution, or deletion as confirmed undelivered. Later independent input can
 proceed. Failed-item deletion and native-source replacement leave existing Chat
 receipts unchanged.
@@ -401,9 +418,9 @@ waiting/session/wake/claim metadata would be lost.
 The concrete internal Control processor uses current owner/Computer authority and
 PeerDelivery, obtains setup admission once, then sends only the sealed small setup
 intent. It observes actual setup results and finite source readiness before
-obtaining the separate exact text-delivery grant. The process-owned preparation
-observation budget is five minutes; expiry preserves durable uncertainty and does
-not cancel or replay native work. This is not a browser response deadline or a
+obtaining the separate exact text-delivery grant. Preparation uses the remainder of the
+original five-minute delivery budget. Expiry preserves durable uncertainty and
+leaves native work running without replay. This is not a browser response deadline or a
 model-completion wait. Server admission withdrawal ends observation without
 inventing non-delivery. The backend composes this processor with the shared local
 PeerDelivery when it owns Control, or ordinary remote delivery otherwise. Client
