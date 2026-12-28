@@ -4,16 +4,7 @@ import {
   draftField,
   initialQuestionDraft,
 } from "@chapchoo/web-core/conversation-form";
-import {
-  ActionIcon,
-  Button,
-  Group,
-  Image,
-  rem,
-  Stack,
-  Text,
-  Tooltip,
-} from "@mantine/core";
+import { Button, Group, Image, Stack, Text } from "@mantine/core";
 import { ChatPresence } from "../ChatPresence";
 import { nativeStatus, permissionScope, requestErrorLabel } from "../copy";
 import { recordPublication } from "../recordPresentation";
@@ -24,7 +15,7 @@ import {
   ContentDisclosure,
   ConversationRecordDisclosure,
 } from "./ConversationRecord";
-import { OutgoingIcon } from "./OutgoingIcon";
+import { MessageRecovery } from "./MessageRecovery";
 import { RecordDiff } from "./RecordDiff";
 import { ToolRecordDetails } from "./ToolRecordDetails";
 import type { ChatCopy } from "../copy";
@@ -604,55 +595,19 @@ function InputResult({
   return (
     <Stack gap="xs">
       {failed && controls.onRetryInput && controls.onDeleteInput ? (
-        <Group justify="flex-end" gap="sm" mt={rem(4)} wrap="nowrap">
-          <Group gap={rem(6)} c="red" role="alert" wrap="nowrap">
-            <OutgoingIcon kind="error" />
-            <Text size="sm" fw={600}>
-              {copy.failed}
-            </Text>
-          </Group>
-          <Group gap={0} wrap="nowrap">
-            <Tooltip
-              label={copy.retryMessage}
-              withArrow
-              events={{ hover: true, focus: true, touch: false }}
-            >
-              <ActionIcon
-                size={rem(28)}
-                style={{ minWidth: rem(28), minHeight: rem(28) }}
-                variant="subtle"
-                color="gray"
-                aria-label={copy.retryMessage}
-                disabled={
-                  !writable ||
-                  controls.inputRetryDisabled ||
-                  actionBusy ||
-                  !input.text
-                }
-                onClick={() => controls.onRetryInput?.(input)}
-              >
-                <OutgoingIcon kind="retry" />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip
-              label={copy.deleteMessage}
-              withArrow
-              events={{ hover: true, focus: true, touch: false }}
-            >
-              <ActionIcon
-                size={rem(28)}
-                style={{ minWidth: rem(28), minHeight: rem(28) }}
-                variant="subtle"
-                color="gray"
-                aria-label={copy.deleteMessage}
-                disabled={!controls.inputDeletable || actionBusy}
-                onClick={() => controls.onDeleteInput?.(input)}
-              >
-                <OutgoingIcon kind="delete" />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
-        </Group>
+        <MessageRecovery
+          copy={copy}
+          excerpt={input.text ?? ""}
+          retryDisabled={
+            !writable ||
+            !!controls.inputRetryDisabled ||
+            actionBusy ||
+            !input.text
+          }
+          deleteDisabled={!controls.inputDeletable || actionBusy}
+          onRetry={() => controls.onRetryInput?.(input)}
+          onDelete={() => controls.onDeleteInput?.(input)}
+        />
       ) : null}
       {sourceFailed ? (
         <Text size="xs" c="red">

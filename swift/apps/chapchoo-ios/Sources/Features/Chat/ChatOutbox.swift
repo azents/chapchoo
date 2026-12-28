@@ -48,6 +48,22 @@ struct OutgoingMessage: Identifiable, Sendable {
   var conversationID: String?
   var phase: Phase
 
+  enum Recovery: Equatable {
+    case edit
+    case choose
+    case resume
+  }
+
+  var recovery: Recovery? {
+    switch phase {
+    case .submitting, .accepted: return nil
+    case .rejected: return .edit
+    case .retained(let input):
+      if input.failed { return .choose }
+      return input.needsResume ? .resume : nil
+    }
+  }
+
   var failed: Bool {
     if case .rejected = phase { return true }
     return input?.failed == true

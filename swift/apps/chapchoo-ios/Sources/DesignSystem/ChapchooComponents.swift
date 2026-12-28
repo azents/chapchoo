@@ -78,6 +78,7 @@ struct ChapchooActionStyle: ButtonStyle {
     case primary
     case secondary
     case quiet
+    case destructive
   }
 
   var emphasis: Emphasis = .primary
@@ -106,6 +107,7 @@ struct ChapchooActionStyle: ButtonStyle {
     switch emphasis {
     case .primary: ChapchooTheme.onAccent
     case .secondary: ChapchooTheme.ink
+    case .destructive: ChapchooTheme.danger
     case .quiet: palette?.ink ?? ChapchooTheme.accentText
     }
   }
@@ -114,6 +116,7 @@ struct ChapchooActionStyle: ButtonStyle {
     switch emphasis {
     case .primary: isEnabled ? palette?.swatch ?? ChapchooTheme.accent : ChapchooTheme.selected
     case .secondary: ChapchooTheme.surface
+    case .destructive: ChapchooTheme.dangerSoft
     case .quiet: .clear
     }
   }
@@ -200,5 +203,22 @@ struct ChapchooSheetForm<Content: View>: View {
       .contentMargins(.horizontal, ChapchooTheme.sheetInset, for: .scrollContent)
       .listSectionSpacing(ChapchooTheme.sheetInset)
       .chapchooCanvas()
+  }
+}
+
+struct ChapchooMessageActionStyle: ButtonStyle {
+  var failure = false
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.footnote.weight(.medium))
+      .foregroundStyle(failure ? ChapchooTheme.danger : ChapchooTheme.accentText)
+      .padding(.horizontal, 11)
+      .frame(minWidth: ChapchooMetrics.touchTarget, minHeight: 28)
+      .background(failure ? ChapchooTheme.dangerSoft : ChapchooTheme.accentSoft, in: Capsule())
+      .frame(minHeight: ChapchooMetrics.touchTarget)
+      .contentShape(.rect)
+      .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.72 : 1)
   }
 }

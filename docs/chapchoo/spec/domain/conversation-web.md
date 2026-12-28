@@ -550,11 +550,12 @@ Single line breaks within paragraphs render as visible line breaks in these
 user bubbles, including pending or failed outgoing messages and accepted receipts.
 Both waiting and failed outgoing bubbles have opacity 0.6; completed messages
 retain normal contrast. Waiting has no lifecycle caption. Failure feedback is
-below and outside the bubble, with its own ordinary contrast. Retry and Delete
-are icon-only 28-by-28 CSS-pixel controls, including on mobile, with 18-pixel
-icons, zero inter-button gap, localized accessible names and hover/focus
-tooltips. This is scoped to these controls, not a global touch-target change.
-The refresh icon retains its standard arrowhead geometry.
+below and outside the bubble, with its own ordinary contrast.
+A single localized delivery failure button groups Send again and Remove.
+The compact pill has a 44 CSS-pixel hit height. Narrow and touch screens
+open a bottom sheet with a two-line message preview and full-width actions.
+Larger pointer-only screens show an anchored menu. Opening or dismissing the
+choices has no delivery effect. Each action retains its own availability rules.
 Paragraph default margins do not add empty space inside the user bubble.
 
 ## Text, requests and retained operation facts

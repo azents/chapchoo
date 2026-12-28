@@ -1,0 +1,29 @@
+.target {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  border-radius: var(--mantine-radius-xl);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 1.75rem;
+  padding-inline: 0.6875rem;
+  border-radius: var(--mantine-radius-xl);
+  background: var(--chapchoo-color-dangerSoft);
+  color: var(--chapchoo-color-danger);
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 600;
+}
+
+.pill svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.actions {
+  padding: var(--mantine-spacing-lg);
+  padding-bottom: calc(var(--mantine-spacing-lg) + env(safe-area-inset-bottom));
+}

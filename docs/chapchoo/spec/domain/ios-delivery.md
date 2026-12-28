@@ -76,6 +76,12 @@ offer a jump to the latest content. Scrolling back to the bottom or using that
 action resumes following. Full History tracks its own reading position and
 offers New events while the reader inspects earlier records.
 
+[Message recovery](../../../../swift/apps/chapchoo-ios/Sources/Features/Chat/MessageRecovery.swift)
+keeps queued and failed bubbles dimmed. A retained failure has one compact
+Delivery failed button with a 44 pt touch target. Its sheet previews the message
+and offers Send Again and Remove. Dismissal leaves the message intact.
+Edit for a rejected draft and Resume for a paused input remain direct actions.
+
 At compact widths, the leading navigation button opens a full-height drawer
 from Home and Chat. At regular widths, a system split view places Home and
 Agents in its sidebar. Folding or unfolding iPhone Duo changes the navigation

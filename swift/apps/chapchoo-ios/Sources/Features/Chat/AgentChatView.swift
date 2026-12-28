@@ -667,8 +667,8 @@ private struct OutgoingRow: View {
   let model: ChatModel
 
   var body: some View {
-    VStack(alignment: .trailing, spacing: 7) {
-      Text("You").font(.caption).foregroundStyle(.secondary)
+    VStack(alignment: .trailing, spacing: 1) {
+      Text("You").padding(.bottom, 5).font(.caption).foregroundStyle(.secondary)
       VStack(alignment: .trailing, spacing: 7) {
         if !item.text.isEmpty { MessageBody(text: item.text, fromUser: true) }
         ForEach(item.attachments.indices, id: \.self) { index in
@@ -678,27 +678,7 @@ private struct OutgoingRow: View {
       .opacity(0.6)
       .accessibilityElement(children: .combine)
       .accessibilityValue(item.failed ? Text("Delivery failed") : Text("Queued"))
-      HStack {
-        switch item.phase {
-        case .submitting, .accepted:
-          EmptyView()
-        case .rejected:
-          Label("Delivery failed", systemImage: "exclamationmark.circle")
-          Button("Edit") { model.editRejected(item) }
-            .disabled(!model.draft.isEmpty || !model.uploads.isEmpty || model.working)
-        case .retained(let input):
-          if input.failed {
-            Label("Delivery failed", systemImage: "exclamationmark.circle")
-            Button("Retry") { model.retryPending(input) }.disabled(!model.canSend)
-            Button("Remove", role: .destructive) { model.deletePending(input) }
-          } else if input.needsResume {
-            Button("Resume") { model.resumePending(input) }
-          }
-        }
-      }
-      .font(.footnote)
-      .disabled(
-        model.working || (item.input != nil && (!model.connected || model.activityReadFailed)))
+      MessageRecovery(item: item, model: model)
     }
     .frame(maxWidth: .infinity, alignment: .trailing)
   }
