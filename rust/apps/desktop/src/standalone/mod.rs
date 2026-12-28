@@ -3,6 +3,7 @@ mod commands;
 pub(crate) mod execution;
 mod installation;
 mod invoke;
+mod recovery;
 mod remote;
 mod voice;
 
@@ -97,39 +98,9 @@ fn now() -> DesktopResult<i64> {
 pub(crate) struct DesktopState {
     path: PathBuf,
     installation: tokio::sync::OnceCell<Installation>,
-    host: Mutex<Option<Arc<Host>>>,
+    runtime: Arc<Mutex<recovery::Runtime>>,
+    changed: Arc<tokio::sync::Notify>,
     closing: CancellationToken,
-}
-
-impl DesktopState {
-    pub(crate) async fn host(&self) -> DesktopResult<Arc<Host>> {
-        let mut host = self.host.lock().await;
-        if self.closing.is_cancelled() {
-            return Err(DesktopError::Unavailable);
-        }
-        if let Some(open) = host.as_ref()
-            && open.check().is_ok()
-        {
-            return Ok(open.clone());
-        }
-        if let Some(expired) = host.take() {
-            tracing::info!("Recovering the local desktop runtime");
-            expired.shutdown().await;
-        }
-        let open = tokio::select! {
-            biased;
-            () = self.closing.cancelled() => return Err(DesktopError::Unavailable),
-            result = async {
-                let installation = self
-                    .installation
-                    .get_or_try_init(|| Installation::open(self.path.clone()))
-                    .await?;
-                Host::open_installation(installation.clone()).await
-            } => Arc::new(result?),
-        };
-        *host = Some(open.clone());
-        Ok(open)
-    }
 }
 
 pub(crate) async fn mac_native_owner(
@@ -177,10 +148,15 @@ pub(super) fn run() -> tauri::Result<()> {
             app.manage(DesktopState {
                 path,
                 installation: tokio::sync::OnceCell::new(),
-                host: Mutex::new(None),
+                runtime: Arc::default(),
+                changed: Arc::default(),
                 closing: CancellationToken::new(),
             });
             app.manage(remote::Remote::default());
+            let supervisor = app.handle().clone();
+            let _supervisor = tauri::async_runtime::spawn(async move {
+                supervisor.state::<DesktopState>().supervise().await;
+            });
             remote::restore(app.handle().clone());
             crate::client::mac_host::MacHost::start(app.handle().clone());
             Ok(())
@@ -298,7 +274,13 @@ pub(super) fn run() -> tauri::Result<()> {
                     let mac = app.state::<crate::client::mac_host::MacHost>();
                     let local = async {
                         remote::shutdown(&app).await;
-                        let host = app.state::<DesktopState>().host.lock().await.take();
+                        let host = app
+                            .state::<DesktopState>()
+                            .runtime
+                            .lock()
+                            .await
+                            .current
+                            .take();
                         if let Some(host) = host {
                             host.shutdown().await;
                         }

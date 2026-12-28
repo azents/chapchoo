@@ -1,3 +1,5 @@
+mod heartbeat;
+
 use super::{
     DesktopError, DesktopResult,
     chat::files::{self, LocalChatFiles},
@@ -247,34 +249,52 @@ impl Host {
         let monitor_streams = streams.clone();
         workers.push(tokio::spawn(async move {
             let interval = Duration::from_millis(u64::from(monitored.policy().heartbeat_ms));
-            let mut heartbeat =
-                tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
-            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
+            let mut due = tokio::time::Instant::now() + interval;
+            let mut sample = heartbeat::Observation::default();
+            let reason = loop {
                 tokio::select! {
-                    () = monitor_stop.cancelled() => break,
-                    _ = heartbeat.tick() => {
-                        match monitored.renew_control(&control_id).await {
-                            Ok(renewed) => expires_at = renewed.expires_at,
-                            Err(error) if error.reason() == DomainReason::Internal
-                                && now().is_ok_and(|time| time < expires_at) => {
-                                tracing::warn!("Retrying Desktop Control renewal within its validity window");
-                            }
-                            Err(_) => {
-                                tracing::warn!("Desktop Control registration could not be renewed");
-                                monitor_admission.store(false, Ordering::Release);
-                                break;
-                            }
-                        }
-                        if monitor_streams.ensure_healthy().is_err() {
-                            tracing::warn!("Desktop Connector streams are no longer healthy");
-                            monitor_admission.store(false, Ordering::Release);
-                            break;
-                        }
+                    biased;
+                    () = monitor_stop.cancelled() => return,
+                    () = tokio::time::sleep_until(due) => {}
+                }
+                let started = tokio::time::Instant::now();
+                sample.late = sample.late.max(started.saturating_duration_since(due));
+                let result = monitored.renew_control(&control_id).await;
+                sample.transaction = sample.transaction.max(started.elapsed());
+                match &result {
+                    Ok(renewed) => {
+                        expires_at = renewed.expires_at;
+                        due = started + interval;
+                    }
+                    Err(error) => {
+                        let remaining = now().map_or(0, |time| expires_at.saturating_sub(time));
+                        let Some(delay) = heartbeat::retry_delay(error.reason(), remaining) else {
+                            break if remaining <= 0 {
+                                "expired"
+                            } else {
+                                "registration_rejected"
+                            };
+                        };
+                        sample.retries = sample.retries.saturating_add(1);
+                        due = tokio::time::Instant::now() + delay;
                     }
                 }
-            }
+                if monitor_streams.ensure_healthy().is_err() {
+                    break "stream_unhealthy";
+                }
+                if result.is_ok() {
+                    sample = heartbeat::Observation::default();
+                }
+            };
+            monitor_admission.store(false, Ordering::Release);
             failure.cancel();
+            tracing::warn!(reason, "Desktop Control needs a new registration");
+            if tokio::task::spawn_blocking(move || sample.record(&cache, reason, expires_at))
+                .await
+                .is_err()
+            {
+                tracing::warn!("Desktop Control diagnostics worker failed");
+            }
         }));
         Ok(Self {
             unavailable,
@@ -492,6 +512,25 @@ impl Host {
             .release_local_execution(&self.owner, agent, expected, now()?)
             .await?;
         Ok(())
+    }
+
+    // Only populated slots represent open conversations. A placement retired
+    // by the user has no current execution, and stays closed.
+    pub(super) async fn open_agents(&self) -> Vec<String> {
+        let slots = self.executions.lock().await.clone();
+        let mut agents = Vec::new();
+        for (agent, slot) in slots {
+            if slot
+                .current
+                .lock()
+                .await
+                .as_ref()
+                .is_some_and(|e| !e.health.was_suspended())
+            {
+                agents.push(agent);
+            }
+        }
+        agents
     }
 
     pub async fn shutdown(&self) {
