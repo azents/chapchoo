@@ -1,6 +1,7 @@
 import Foundation
 import GRPCCore
 import Observation
+import UserNotifications
 
 struct ClientAgent: Identifiable, Hashable, Sendable {
   let id: String
@@ -112,6 +113,8 @@ final class ClientModel {
   private(set) var screen = Screen.launching
   private(set) var isWorking = false
   private(set) var notice: String?
+  private(set) var unreadTotals: [SessionScope: Int64] = [:]
+  private var badgeUpdate: Task<Void, Never>?
 
   let reads = ClientReadStore()
   let creations = PendingAgentCreations()
@@ -561,6 +564,7 @@ final class ClientModel {
     guard case .workspace(let current) = screen, current.scope == active.scope,
       current.changes === active.changes, current.connection === active.connection
     else { return }
+    updateUnreadTotal(0, scope: active.scope)
     screen = .signIn(
       SignIn(
         destination: active.scope.destination, connection: active.connection,
@@ -611,6 +615,69 @@ final class ClientModel {
     }
   }
 
+  func updateUnreadTotal(_ count: Int64, scope: SessionScope) {
+    unreadTotals[scope] = count > 0 ? count : nil
+    badgeUpdate?.cancel()
+    badgeUpdate = Task {
+      let center = UNUserNotificationCenter.current()
+      let settings = await center.notificationSettings()
+      guard !Task.isCancelled, settings.badgeSetting == .enabled else { return }
+      let total = unreadTotals.values.reduce(Int64.zero) { total, count in
+        let (sum, overflow) = total.addingReportingOverflow(count)
+        return overflow ? Int64.max : sum
+      }
+      try? await center.setBadgeCount(Int(clamping: total))
+    }
+  }
+
+  func reconcileInactiveUnread(excluding active: SessionScope) async {
+    repeat {
+      for server in registry.servers {
+        for account in server.accounts {
+          guard !Task.isCancelled else { return }
+          let scope = SessionScope(destination: server.destination, accountID: account.id)
+          if scope != active { await refreshInactiveUnread(scope, server: server) }
+        }
+      }
+      do { try await Task.sleep(for: .seconds(30)) } catch { return }
+    } while !Task.isCancelled
+  }
+
+  private func refreshInactiveUnread(_ scope: SessionScope, server: SavedServer) async {
+    guard let credential = try? keychain.load(scope) else { return }
+    let count: Int64
+    do {
+      let connection: VerifiedConnection
+      if server.isMac {
+        connection = try await openMac(scope, name: server.name).connection
+      } else {
+        connection = try await VerifiedConnection.open(
+          address: server.id.absoluteString, expected: scope.destination
+        ).connection
+      }
+      do {
+        var request = Chapchoo_Conversations_NotificationStateRequest()
+        request.limit = 1
+        count = try await connection.readNotificationState(request, credential: credential)
+          .unreadTotal
+        await connection.close()
+      } catch {
+        await connection.close()
+        throw error
+      }
+    } catch ClientFailure.sessionExpired, PairingFailure.removed {
+      count = 0
+    } catch let error as RPCError where error.code == .permissionDenied {
+      count = 0
+    } catch {
+      return
+    }
+    guard !Task.isCancelled, let current = try? keychain.load(scope),
+      current.token == credential.token, current.mac?.device == credential.mac?.device
+    else { return }
+    updateUnreadTotal(count, scope: scope)
+  }
+
   func replace(_ server: SavedServer) {
     run { [self] in
       let verified = try await VerifiedConnection.open(address: server.id.absoluteString)
@@ -626,6 +693,7 @@ final class ClientModel {
         try keychain.remove(scope)
         reads.clear(scope)
         creations.clear(scope)
+        updateUnreadTotal(0, scope: scope)
       }
       var next = registry
       next.update(
@@ -655,6 +723,7 @@ final class ClientModel {
       try keychain.remove(scope)
       reads.clear(scope)
       creations.clear(scope)
+      updateUnreadTotal(0, scope: scope)
       if server.isMac { return nil }
       return credential.map { RetiredSession(scope: scope, credential: $0) }
     }

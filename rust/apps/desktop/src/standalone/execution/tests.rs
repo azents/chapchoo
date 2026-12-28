@@ -202,7 +202,7 @@ async fn control_loss_reopens_only_active_connectors_without_a_client_request() 
     wait_route(&previous, &second.id).await?;
     let supervisor = {
         let state = state.clone();
-        tokio::spawn(async move { state.supervise().await })
+        tokio::spawn(async move { state.supervise(|_| {}).await })
     };
     previous
         .computers

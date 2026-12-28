@@ -67,6 +67,9 @@ test("current execution controls thinking across idle, attention, read failure a
       case "conversations.messages":
         value = containerInput.initialMessages;
         break;
+      case "conversations.notificationState":
+        value = { agents: [], unreadTotal: 0 };
+        break;
       case "conversations.model":
         value = {};
         break;

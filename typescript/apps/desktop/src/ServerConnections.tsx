@@ -1,4 +1,6 @@
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
+import { UnreadBadge } from "@chapchoo/chat/UnreadBadge";
+import { notificationCopy } from "@chapchoo/chat/notificationCopy";
 import {
   Alert,
   Button,
@@ -566,15 +568,25 @@ export function ServerRail({
   connections,
   active,
   statuses,
+  unreadTotals,
   onSelect,
   onAdd,
 }: {
   connections: ServerConnection[];
   active: AccountKey | null;
   statuses: ReadonlyMap<string, ConnectionStatus>;
+  unreadTotals: ReadonlyMap<string, bigint>;
   onSelect: (key: AccountKey | null) => void;
   onAdd: () => void;
 }): ReactElement {
+  const locale = navigator.language || "en";
+  const localUnread = unreadTotals.get("local") ?? 0n;
+  const badge = (count: bigint): ReactElement | null =>
+    count > 0n ? (
+      <span className={classes.railUnread}>
+        <UnreadBadge count={count} locale={locale} />
+      </span>
+    ) : null;
   return (
     <Tooltip.Group>
       <nav className={classes.rail} aria-label="Server accounts">
@@ -582,12 +594,18 @@ export function ServerRail({
           <UnstyledButton
             className={classes.railItem}
             aria-label="This Mac"
+            aria-description={
+              localUnread > 0n
+                ? notificationCopy(locale).count(localUnread)
+                : undefined
+            }
             aria-current={active === null}
             onClick={() => onSelect(null)}
           >
             <span className={classes.railIcon} aria-hidden="true">
               <NavigationIcon name="monitor" />
             </span>
+            {badge(localUnread)}
           </UnstyledButton>
         </Tooltip>
         {connections.length > 0 && <Divider className={classes.railDivider} />}
@@ -604,6 +622,7 @@ export function ServerRail({
               (Array.from(accountName ?? "")[0] ?? "");
             const expired =
               statuses.get(accountIdentity(key)) === "sign_in_required";
+            const unread = unreadTotals.get(accountIdentity(key)) ?? 0n;
             return (
               <Tooltip
                 key={accountIdentity(key)}
@@ -613,7 +632,13 @@ export function ServerRail({
                 <UnstyledButton
                   className={classes.railItem}
                   aria-label={label}
-                  aria-description={expired ? "Sign-in required" : undefined}
+                  aria-description={
+                    expired
+                      ? "Sign-in required"
+                      : unread > 0n
+                        ? notificationCopy(locale).count(unread)
+                        : undefined
+                  }
                   aria-current={Boolean(active && sameAccount(active, key))}
                   onClick={() => onSelect(key)}
                 >
@@ -624,6 +649,7 @@ export function ServerRail({
                   >
                     {initials.toUpperCase()}
                   </span>
+                  {badge(unread)}
                 </UnstyledButton>
               </Tooltip>
             );

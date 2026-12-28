@@ -1,5 +1,6 @@
 use super::{DesktopError, DesktopResult, DesktopState, Host, Installation};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use tauri::{AppHandle, Emitter};
 
 #[derive(Default)]
 pub(super) struct Runtime {
@@ -44,15 +45,20 @@ impl DesktopState {
         .map_err(|_| DesktopError::Unavailable)?
     }
 
-    pub(super) async fn supervise(&self) {
+    pub(super) async fn supervise(&self, observe: impl Fn(&Host)) {
         // Do not open an installation or prompt for Keychain access on our own.
         tokio::select! {
             () = self.closing.cancelled() => return,
             () = self.changed.notified() => {}
         }
         let mut delay = 1;
+        let mut observed = std::sync::Weak::<Host>::new();
         while !self.closing.is_cancelled() {
             if let Ok(host) = self.host().await {
+                if observed.as_ptr() != Arc::as_ptr(&host) {
+                    observed = Arc::downgrade(&host);
+                    observe(&host);
+                }
                 let agents = self.runtime.lock().await.reopen.clone();
                 for agent in agents {
                     if self.closing.is_cancelled() || host.check().is_err() {
@@ -93,5 +99,38 @@ impl DesktopState {
             }
             delay = (delay * 2).min(30);
         }
+    }
+
+    pub(super) fn observe_local_changes(&self, app: AppHandle, host: &Host) {
+        use chapchoo_changes::Change;
+        let store = host.store.clone();
+        let unavailable = host.unavailable.clone();
+        let closing = self.closing.clone();
+        std::mem::drop(tokio::spawn(async move {
+            while !closing.is_cancelled() && !unavailable.is_cancelled() {
+                let Ok(mut events) = store.changes().subscribe() else {
+                    return;
+                };
+                let _ = app.emit("local-agent-change", ());
+                let _ = app.emit("local-notification-change", ());
+                loop {
+                    let change = tokio::select! {
+                        () = closing.cancelled() => return,
+                        () = unavailable.cancelled() => return,
+                        change = events.next() => change,
+                    };
+                    let Ok(change) = change else { break };
+                    if matches!(change, Change::Agent(_) | Change::Reconcile) {
+                        let _ = app.emit("local-agent-change", ());
+                    }
+                    if matches!(
+                        change,
+                        Change::Agent(_) | Change::Conversation(_) | Change::Reconcile
+                    ) {
+                        let _ = app.emit("local-notification-change", ());
+                    }
+                }
+            }
+        }));
     }
 }

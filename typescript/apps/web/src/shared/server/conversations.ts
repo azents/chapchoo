@@ -50,7 +50,103 @@ const modelTarget = z
       .strict(),
   })
   .strict();
+const receiptPosition = z
+  .object({
+    receiptId: id,
+    order: conversationReadInteger.pipe(z.bigint().positive()),
+  })
+  .strict();
+
 export const conversationsRouter = router({
+  notificationState: procedure
+    .input(
+      z
+        .object({
+          teamId: id,
+          agentId: id.optional(),
+        })
+        .strict(),
+    )
+    .query(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated(async (token) => {
+          const read = ctx.backend.conversations.readNotificationState.bind(
+            ctx.backend.conversations,
+          );
+          const first = await call(
+            read,
+            { ...input, afterAgentId: void 0, limit: 100 },
+            token,
+          );
+          const agents = [...first.agents];
+          const cursors = new Set<string>();
+          let afterAgentId = first.nextAgentId;
+          while (afterAgentId) {
+            if (cursors.has(afterAgentId)) {
+              return invalidResponse();
+            }
+            cursors.add(afterAgentId);
+            const page = await call(
+              read,
+              { ...input, afterAgentId, limit: 100 },
+              token,
+            );
+            agents.push(...page.agents);
+            afterAgentId = page.nextAgentId;
+          }
+          return { agents, unreadTotal: first.unreadTotal };
+        }),
+      ),
+    ),
+  advanceReadPosition: procedure
+    .input(
+      z
+        .object({
+          scope: z.object({ agentId: id, conversationId: id }).strict(),
+          through: receiptPosition.optional(),
+          visible: z
+            .object({ first: receiptPosition, last: receiptPosition })
+            .strict()
+            .optional(),
+        })
+        .strict(),
+    )
+    .mutation(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.conversations.advanceReadPosition.bind(
+              ctx.backend.conversations,
+            ),
+            { ...input, through: input.through, visible: input.visible },
+            token,
+          ),
+        ),
+      ),
+    ),
+  setAgentMute: procedure
+    .input(
+      z
+        .object({
+          agentId: id,
+          muted: z.boolean(),
+        })
+        .strict(),
+    )
+    .mutation(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.conversations.setAgentMute.bind(
+              ctx.backend.conversations,
+            ),
+            input,
+            token,
+          ),
+        ),
+      ),
+    ),
+
   readCallCaptions: procedure
     .input(
       z

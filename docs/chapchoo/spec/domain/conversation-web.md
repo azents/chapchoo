@@ -437,6 +437,16 @@ and withdraws the action; an automatic backward clamp to a shrinking end does
 not count as reaching latest. The last displayed label remains unchanged through exit.
 Reduced motion returns immediately, and preference changes preserve detached reading.
 
+The private notification summary supplies the Chat opening anchor, the unread
+divider and Agent navigation counts. The divider stays at the visit's first
+unread receipt when the shared position advances. The transcript opens a
+bounded receipt window if the anchor is outside the loaded messages.
+Direct interaction in the foreground reports the readable receipt range.
+A deliberate jump acknowledges the latest receipt after it becomes visible.
+Automatic following and background refresh carry no reading evidence.
+The Agent action menu changes the owner's mute preference. An unsupported
+notification summary leaves the existing Chat and message controls usable.
+
 When the Agent is idle, the Activity Indicator shows its name without an idle
 status label. The centered chip fits its current visible content in both
 dimensions within the available width. It transitions to the new size when text

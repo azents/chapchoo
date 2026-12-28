@@ -1,0 +1,28 @@
+.badge {
+  margin-inline-start: auto;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-inline-size: 1.25rem;
+  block-size: 1.25rem;
+  box-sizing: border-box;
+  padding-inline: calc(var(--mantine-spacing-xs) / 2);
+  border-radius: 1rem;
+  white-space: nowrap;
+  font: 600 var(--mantine-font-size-xs) / 1 var(--mantine-font-family);
+  font-variant-numeric: tabular-nums;
+  color: var(--chapchoo-color-accentText);
+  background: var(--chapchoo-color-accentSoft);
+}
+.badge[data-muted] {
+  color: var(--chapchoo-color-secondary);
+  background: var(--chapchoo-color-selected);
+}
+.label {
+  position: absolute;
+  inline-size: 0.0625rem;
+  block-size: 0.0625rem;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

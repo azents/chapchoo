@@ -660,6 +660,8 @@ export function ConversationBody({
   agentName,
   agentProfile,
   attachmentAccess,
+  unreadMarker,
+  unreadLabel,
   initiallyExpandedKey = null,
   surface = "transcript",
 }: {
@@ -671,6 +673,8 @@ export function ConversationBody({
   agentName: string;
   agentProfile?: { basePath: string; assetKey: string };
   attachmentAccess?: AttachmentAccess;
+  unreadMarker?: string;
+  unreadLabel?: string;
   initiallyExpandedKey?: string | null;
   surface?: "transcript" | "history";
 }): ReactElement {
@@ -720,6 +724,11 @@ export function ConversationBody({
               }`}
               tabIndex={-1}
             >
+              {message.id === unreadMarker && unreadLabel ? (
+                <div className={classes.unreadBoundary} data-unread-boundary>
+                  {unreadLabel}
+                </div>
+              ) : null}
               {message.role === "user" ? (
                 <UserMessageBody copy={copy}>
                   {message.voiceCaption ? (

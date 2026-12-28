@@ -69,3 +69,19 @@
 .answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pending { border-inline-start: thin solid var(--mantine-color-default-border); padding-inline-start: var(--mantine-spacing-md); }
 .srOnly { position: absolute; width: 0.0625rem; height: 0.0625rem; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.unreadBoundary {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  margin-block-end: var(--mantine-spacing-lg);
+  color: var(--chapchoo-color-accentText);
+  font-size: var(--mantine-font-size-xs);
+}
+.unreadBoundary::before,
+.unreadBoundary::after {
+  content: "";
+  flex: 1;
+  border-block-start: 0.0625rem solid currentColor;
+  opacity: 0.4;
+}

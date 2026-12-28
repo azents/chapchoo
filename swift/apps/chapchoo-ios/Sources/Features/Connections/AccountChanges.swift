@@ -9,6 +9,7 @@ import Observation
 final class AccountChanges {
   enum Target {
     case navigation
+    case notifications
     case catalog
     case membership
     case agent(String)
@@ -23,6 +24,7 @@ final class AccountChanges {
         switch self {
         case .agent(let id): return change.agentIds.contains(id)
         case .navigation: return change.scope == .agent
+        case .notifications: return true
         case .membership, .catalog: return false
         }
       default: return false

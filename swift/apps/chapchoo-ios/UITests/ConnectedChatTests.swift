@@ -11,6 +11,8 @@ private final class ActivityAvailability: Sendable {
   let voiceReady = Mutex(false)
   let attempts = Mutex(0)
   let unavailable = Mutex(false)
+  let notificationsUnavailable = Mutex(true)
+  let notificationAttempts = Mutex(0)
   let submittedID = Mutex<String?>(nil)
   let replies = Mutex<[String]>([])
   let systemPrompt = Mutex("")
@@ -295,6 +297,25 @@ private struct ConnectedChatFixture: RegistrableRPCService {
         throw RPCError(code: .unavailable, message: "Fixture activity read unavailable")
       }
       return Chapchoo_Conversations_RetainedInputs()
+    }
+    Self.unary(
+      &router, Chat.ReadNotificationState.descriptor,
+      Chapchoo_Conversations_NotificationStateRequest.self
+    ) { request in
+      availability.notificationAttempts.withLock { $0 += 1 }
+      if availability.notificationsUnavailable.withLock({ $0 }) {
+        throw RPCError(code: .unavailable, message: "Fixture notification state unavailable")
+      }
+      let agents = request.hasAgentID ? [request.agentID] : ["fixture-agent", "fixture-corgi"]
+      var page = Chapchoo_Conversations_NotificationStatePage()
+      page.agents = agents.prefix(Int(request.limit)).map { id in
+        var state = Chapchoo_Conversations_AgentNotificationState()
+        state.agentID = id
+        state.conversationID = "fixture-conversation"
+        state.readThrough = Int64(1 + availability.replies.withLock { $0.count })
+        return state
+      }
+      return page
     }
     router.registerHandler(
       forMethod: Chat.ReadMessagePage.descriptor,
@@ -671,10 +692,13 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(app.buttons["Reconnect"].exists)
 
     // A successful retry must not require a second change on the healthy stream.
+    // Work status must recover even while the notification endpoint remains unavailable.
+    XCTAssertGreaterThan(availability.notificationAttempts.withLock { $0 }, 0)
     availability.unavailable.withLock { $0 = false }
     XCTAssertTrue(failure.waitForNonExistence(timeout: 10))
     XCTAssertTrue(body.exists)
     XCTAssertEqual(app.buttons["Send"].frame, sendFrame)
+    availability.notificationsUnavailable.withLock { $0 = false }
 
     app.terminate()
     availability.voiceReady.withLock { $0 = true }

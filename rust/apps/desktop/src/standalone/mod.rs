@@ -3,6 +3,7 @@ mod commands;
 pub(crate) mod execution;
 mod installation;
 mod invoke;
+mod notifications;
 mod recovery;
 mod remote;
 mod voice;
@@ -155,7 +156,10 @@ pub(super) fn run() -> tauri::Result<()> {
             app.manage(remote::Remote::default());
             let supervisor = app.handle().clone();
             let _supervisor = tauri::async_runtime::spawn(async move {
-                supervisor.state::<DesktopState>().supervise().await;
+                let state = supervisor.state::<DesktopState>();
+                state
+                    .supervise(|host| state.observe_local_changes(supervisor.clone(), host))
+                    .await;
             });
             remote::restore(app.handle().clone());
             crate::client::mac_host::MacHost::start(app.handle().clone());
@@ -194,6 +198,7 @@ pub(super) fn run() -> tauri::Result<()> {
             crate::client::changes::desktop_client_watch,
             crate::client::changes::desktop_client_unwatch,
             crate::client::operations::desktop_client_call,
+            crate::client::operations::desktop_client_unread_total,
             crate::client::github::desktop_github_call,
             invoke::desktop_local_github_call,
             crate::client::tasks::desktop_task_call,
@@ -222,6 +227,8 @@ pub(super) fn run() -> tauri::Result<()> {
             invoke::chat_prepare,
             invoke::chat_current,
             voice::desktop_local_voice,
+            notifications::desktop_local_notification_state,
+            notifications::desktop_notification_badge,
             invoke::chat_messages,
             invoke::chat_records,
             invoke::chat_latest_plan,

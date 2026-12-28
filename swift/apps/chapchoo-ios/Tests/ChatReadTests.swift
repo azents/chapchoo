@@ -380,3 +380,79 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   #expect(head.precedes(message(6, request: "another-device")))
   #expect(head.precedes(message(7)))
 }
+
+@MainActor
+private func readObservation(
+  _ range: ClosedRange<Int64>, jump: Bool = false
+) -> ChatModel.ReadObservation {
+  func receipt(_ order: Int64) -> ChatMessage {
+    ChatMessage(
+      id: "receipt-\(order)", order: order, fromUser: false, body: "",
+      attachments: [], inputRequestID: nil)
+  }
+  return ChatModel.ReadObservation(
+    conversation: "conversation", first: receipt(range.lowerBound),
+    last: receipt(range.upperBound), jump: jump)
+}
+
+@MainActor
+@Test func ordinaryReadingRespectsAnUnreadGapWhileAnExplicitJumpCanCrossIt() {
+  var state = AgentNotificationState()
+  state.firstUnread.receiptID = "receipt-1"
+  state.firstUnread.order = 1
+
+  #expect(readObservation(1...10).canAdvance(state))
+  #expect(!readObservation(11...20).canAdvance(state))
+  #expect(readObservation(11...20, jump: true).canAdvance(state))
+}
+
+@MainActor
+@Test func queuedAdjacentRangesAdvanceAfterThePreviousReadSettles() throws {
+  let evidence = try #require(readObservation(11...20).joining(readObservation(21...30)))
+  var state = AgentNotificationState()
+  state.firstUnread.receiptID = "receipt-1"
+  state.firstUnread.order = 1
+
+  #expect(evidence.first.order == 11)
+  #expect(evidence.last.order == 30)
+  #expect(!evidence.canAdvance(state))
+
+  state.readThrough = 10
+  #expect(evidence.canAdvance(state))
+  #expect(readObservation(11...20).joining(readObservation(22...30)) == nil)
+  #expect(readObservation(11...20).joining(readObservation(21...30, jump: true)) == nil)
+}
+
+@MainActor
+@Test func theSameViewportCanAdvanceAfterAnotherDeviceReadsTheGap() {
+  let observation = readObservation(11...20)
+  var state = AgentNotificationState()
+  state.firstUnread.receiptID = "receipt-1"
+  state.firstUnread.order = 1
+  let visibleOnly = ChatModel.ReadAcknowledgement(observation, state: state)
+
+  state.readThrough = 10
+  state.firstUnread.receiptID = "receipt-11"
+  state.firstUnread.order = 11
+  let advances = ChatModel.ReadAcknowledgement(observation, state: state)
+
+  #expect(!visibleOnly.advances)
+  #expect(advances.advances)
+  #expect(visibleOnly != advances)
+  #expect(advances == ChatModel.ReadAcknowledgement(observation, state: state))
+}
+
+@MainActor
+@Test func notificationRequestRetriesTransientFailuresBeforeReturningTheResult() async throws {
+  var attempts = 0
+  var waits: [Duration] = []
+  let request: @MainActor () async throws -> Int = {
+    attempts += 1
+    if attempts < 3 { throw ClientFailure.unavailable }
+    return 12
+  }
+  let unreadTotal = try await retryNotificationRequest(wait: { waits.append($0) }, request)
+  #expect(unreadTotal == 12)
+  #expect(attempts == 3)
+  #expect(waits == [.milliseconds(500), .milliseconds(1_500)])
+}
