@@ -1,0 +1,114 @@
+import Foundation
+import GRPCCore
+import Testing
+import UIKit
+
+@testable import Chapchoo
+
+@Test func uploadsKeepSelectionOrderAndBlockPartialSend() {
+  let info = AttachmentInfo(name: "Photo.png", size: 1024)
+  var files = [ChatUpload(info: info), ChatUpload(info: info), ChatUpload(info: info)]
+  #expect(Set(files.map(\.id)).count == 3)
+  #expect(files.readyIDs == nil)
+  files[0].phase = .ready(ChatUploadReceipt(id: "one", conversationID: "chat"))
+  files[1].phase = .failed(.tooLarge)
+  files[2].phase = .uploading(99)
+  let progress = UploadProgress(files[...])
+  #expect(progress.completed == 1)
+  #expect(progress.total == 3)
+  #expect(progress.fraction > 0.66 && progress.fraction < 0.67)
+  #expect(files.uploadIssue == .tooLarge)
+  #expect(files.readyIDs == nil)
+  files[2].phase = .ready(ChatUploadReceipt(id: "three", conversationID: "chat"))
+  #expect(files.readyIDs == nil)
+  files.remove(at: 1)
+  #expect(files.readyIDs == ["one", "three"])
+  #expect(UploadProgress(files[...]).fraction == 1)
+  #expect(files.uploadIssue == nil)
+  var state = ChatReadState()
+  state.uploads = files
+  state.enqueue(
+    PreparedInput(
+      requestID: "req", conversationID: "chat", text: "Hi", uploads: files.readyIDs ?? []))
+  #expect(state.outgoing.first?.fileDetails.map(\.size) == [1024, 1024])
+  #expect(state.uploads.isEmpty)
+}
+
+@Test func interruptedUploadsKeepCompletedFiles() {
+  let info = AttachmentInfo(name: "draft.pdf")
+  var files = [
+    ChatUpload(info: info, phase: .ready(ChatUploadReceipt(id: "a", conversationID: "chat"))),
+    ChatUpload(info: info, phase: .uploading(30)),
+    ChatUpload(info: info),
+  ]
+  for index in files.indices { files[index].interrupt() }
+  #expect(files[0].receipt?.id == "a")
+  #expect(files[1].issue == .failed)
+  #expect(files[2].issue == .failed)
+  #expect(files.readyIDs == nil)
+}
+
+@Test func fileLabelsUseDecimalSizesAndSafeExtensions() {
+  #expect(AttachmentInfo(name: "notes.pdf", size: 1000).details == "PDF · 1 KB")
+  #expect(AttachmentInfo(name: "report.PnG", size: 2_000_000).details == "PNG · 2 MB")
+  #expect(AttachmentInfo(name: "LICENSE", size: 0).details == "0 B")
+  #expect(AttachmentInfo(name: "a.no space").details.isEmpty)
+}
+
+@Test func attachmentLimitErrorsStayDistinct() {
+  let reasons: [(String, UploadIssue)] = [
+    ("FILE_BYTES", .tooLarge), ("MESSAGE_BYTES", .totalSize), ("COUNT", .count),
+    ("RESELECTION_REQUIRED", .reselect),
+  ]
+  for (suffix, expected) in reasons {
+    let error = RPCError(
+      code: .invalidArgument, message: "Rejected",
+      metadata: ["chapchoo-domain-reason": "DOMAIN_REASON_ATTACHMENT_\(suffix)"])
+    #expect(UploadIssue.reason(error) == expected)
+  }
+}
+
+@MainActor
+@Test func imageCardsReadSmallPreviewsFromExtensionlessPhotoFiles() async throws {
+  let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let data = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 160)).pngData { context in
+    UIColor.blue.setFill()
+    context.fill(CGRect(x: 0, y: 0, width: 240, height: 160))
+  }
+  try data.write(to: url)
+  let info = try await AttachmentInfo.read(url, name: "Photo.png")
+  #expect(info.size == data.count)
+  let thumbnail = try #require(info.thumbnail)
+  let image = try #require(UIImage(data: thumbnail))
+  #expect(image.size.width == 96)
+  #expect(image.size.height == 64)
+  try Data("plain text".utf8).write(to: url)
+  let document = try await AttachmentInfo.read(url, name: "report.txt")
+  #expect(document.thumbnail == nil)
+}
+
+@Test func expiredBatchKeepsTheCardsAndRequiresReselection() {
+  let info = AttachmentInfo(name: "photo.png", size: 200)
+  var files = [
+    ChatUpload(info: info, phase: .ready(ChatUploadReceipt(id: "a", conversationID: "chat"))),
+    ChatUpload(info: info, phase: .uploading(50)),
+    ChatUpload(info: info),
+  ]
+  files.invalidateReceipts()
+  #expect(files.count == 3)
+  #expect(files.allSatisfy { $0.issue == .reselect })
+  #expect(files.readyIDs == nil)
+}
+
+@Test func oversizedSelectionFailsBeforePreviewOrTransfer() async throws {
+  let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: url) }
+  try Data().write(to: url)
+  let handle = try FileHandle(forWritingTo: url)
+  try handle.truncate(atOffset: UInt64(ChatUpload.byteLimit + 1))
+  try handle.close()
+  await #expect(throws: UploadIssue.tooLarge) {
+    try await AttachmentInfo.read(url, name: "big.png")
+  }
+}
