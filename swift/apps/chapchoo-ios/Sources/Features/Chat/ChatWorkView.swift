@@ -520,7 +520,7 @@ private struct WorkRecordDetails: View {
       case .ready(let fields):
         let summary = WorkRecordPresentation(entry, fields: fields)
         if let text = summary.publication {
-          Text(text).textSelection(.enabled)
+          MarkdownContent(source: text)
           DisclosureGroup("Publication details") { fieldList(fields) }
         } else if let command = summary.command {
           Text(command).font(.caption.monospaced()).textSelection(.enabled)
@@ -556,17 +556,28 @@ private struct WorkRecordDetails: View {
   }
 
   private func fieldList(_ fields: [AgentWorkField]) -> some View {
-    ForEach(fields) { field in
+    let rawTool =
+      entry.metadata.kind == .tool
+      && fields.contains {
+        $0.kind == .kind && ["read", "execute", "search", "delete", "move"].contains($0.body)
+      }
+    return ForEach(fields) { field in
       VStack(alignment: .leading, spacing: 4) {
         if field.kind != .content {
           Text(fieldTitle(field.kind)).font(.caption).foregroundStyle(ChapchooTheme.quiet)
         }
-        Text(field.body)
-          .font(
-            field.kind == .toolInput || field.kind == .toolOutput
-              ? .caption.monospaced() : .footnote
-          )
-          .textSelection(.enabled)
+        if field.kind == .description_
+          || (field.kind == .content && !rawTool && entry.metadata.kind != .terminal)
+        {
+          MarkdownContent(source: field.body)
+        } else {
+          Text(field.body)
+            .font(
+              field.kind == .toolInput || field.kind == .toolOutput
+                ? .caption.monospaced() : .footnote
+            )
+            .textSelection(.enabled)
+        }
       }
     }
   }

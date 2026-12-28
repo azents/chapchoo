@@ -125,9 +125,7 @@ struct WorkRecordPresentation {
 
   private static func plainText(_ value: String) -> String {
     let opening = String(value.prefix(512))
-    let markdown = try? AttributedString(
-      markdown: opening, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-    let text = markdown.map { String($0.characters) } ?? opening
+    let text = MarkdownDocument(opening).plainText
     return String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(180))
   }
 

@@ -1,0 +1,96 @@
+import Foundation
+import Testing
+
+@testable import Chapchoo
+
+@Test func markdownSeparatesQuotedBlocksAndPreservesInlineFormatting() throws {
+  let document = MarkdownDocument(
+    """
+    ## Summary
+
+    > **First** `send`
+    > second
+    >
+    > > Inner
+
+    Outside
+
+    ---
+
+    ```swift
+    > code
+    ```
+    """)
+  let blocks = document.blocks
+  try #require(blocks.count == 5)
+  guard case .heading(2, _) = blocks[0], case .quote(let quoted) = blocks[1],
+    case .paragraph(let outside) = blocks[2], case .divider = blocks[3],
+    case .code(let code) = blocks[4], quoted.count == 2,
+    case .paragraph(let text) = quoted[0], case .quote = quoted[1]
+  else {
+    Issue.record("Markdown block boundaries changed")
+    return
+  }
+  #expect(String(text.characters) == "First send second")
+  #expect(text.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+  #expect(text.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+  #expect(String(outside.characters) == "Outside")
+  #expect(code == "> code")
+}
+
+@Test func markdownPreservesExplicitAndUserLineBreaks() {
+  let source = "one\ntwo  \nthree"
+  #expect(MarkdownDocument(source).plainText == "one two\nthree")
+  #expect(MarkdownDocument(source, preserveLineBreaks: true).plainText == "one\ntwo\nthree")
+}
+
+@Test func markdownRendersGitHubExtensions() throws {
+  let document = MarkdownDocument(
+    """
+    3. first
+       - [x] yes
+       - [ ] no
+
+    | A | B | C |
+    | - | :-: | -: |
+    | 1 | | 3 |
+
+    ~~old~~ www.example.org [^note]
+
+    [^note]: Details
+    """)
+  try #require(document.blocks.count == 4)
+  guard case .list(let list) = document.blocks[0],
+    let item = list.first, case .list(let tasks) = item.blocks.last,
+    case .table(let columns, let rows) = document.blocks[1],
+    case .paragraph(let text) = document.blocks[2],
+    case .list(let notes) = document.blocks[3]
+  else {
+    Issue.record("Expected a nested task list, table and footnotes")
+    return
+  }
+  #expect(item.marker == "3.")
+  #expect(tasks.map(\.marker) == ["☑", "☐"])
+  #expect(columns == [.leading, .center, .trailing])
+  #expect(rows.last?.map { String($0.characters) } == ["1", "", "3"])
+  #expect(text.runs.contains { $0.inlinePresentationIntent?.contains(.strikethrough) == true })
+  #expect(text.runs.contains { $0.link?.host == "www.example.org" })
+  #expect(String(text.characters).hasSuffix("[1]"))
+  #expect(notes.first?.marker == "[1]")
+}
+
+@Test func markdownDropsHTMLAndRemoteImagesAndRestrictsLinkSchemes() throws {
+  let document = MarkdownDocument(
+    """
+    <script>ignored()</script>
+
+    <b>hello</b> ![alt](https://example.org/pixel) [bad](javascript:run) [ok](https://example.org)
+    """)
+  #expect(document.plainText == "hello alt bad ok")
+  guard case .paragraph(let text) = document.blocks.first else {
+    Issue.record("Missing paragraph")
+    return
+  }
+  #expect(text.runs.compactMap { $0.link?.absoluteString } == ["https://example.org"])
+  #expect(text.runs.allSatisfy { $0.imageURL == nil })
+}

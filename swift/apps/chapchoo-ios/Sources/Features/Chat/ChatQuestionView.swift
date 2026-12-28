@@ -39,7 +39,7 @@ struct ChatQuestionView: View {
       if let comment = permission.githubComment, comment.targetURL != nil {
         GitHubCommentDetails(comment: comment)
       } else if let description = permission.description {
-        Text(description)
+        MarkdownContent(source: description)
       }
       if let command = permission.subject?.command {
         Text(command).font(.body.monospaced()).textSelection(.enabled)
@@ -73,7 +73,7 @@ struct ChatQuestionView: View {
   {
     switch part {
     case .text(let text):
-      Text(text).font(.body.monospaced()).textSelection(.enabled)
+      MarkdownContent(source: text)
     case .diff(let path, let old, let new):
       DisclosureGroup(path) {
         if let old { LabeledContent("Before") { Text(old).textSelection(.enabled) } }
@@ -97,7 +97,9 @@ struct ChatQuestionView: View {
     Section {
       Text(request.message).font(.headline)
       if let title = request.requestedSchema.title { Text(title).font(.subheadline) }
-      if let description = request.requestedSchema.description { Text(description) }
+      if let description = request.requestedSchema.description {
+        MarkdownContent(source: description)
+      }
     }
     ForEach(request.requestedSchema.properties.keys.sorted(), id: \.self) { name in
       if let field = request.requestedSchema.properties[name] {

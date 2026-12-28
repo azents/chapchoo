@@ -11,6 +11,9 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     GENERATE_INFOPLIST_FILE: YES
 packages:
+  SwiftCMark:
+    url: https://github.com/swiftlang/swift-cmark.git
+    exactVersion: 0.9.0
   WebRTC:
     url: https://github.com/stasel/WebRTC.git
     exactVersion: 146.0.0
@@ -46,6 +49,10 @@ targets:
       - Sources
       - Generated
     dependencies:
+      - package: SwiftCMark
+        product: cmark-gfm
+      - package: SwiftCMark
+        product: cmark-gfm-extensions
       - package: WebRTC
       - package: GRPCCore
         product: GRPCCore

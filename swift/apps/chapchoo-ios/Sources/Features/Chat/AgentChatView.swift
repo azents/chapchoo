@@ -638,26 +638,23 @@ private struct MessageBody: View {
   var literal = false
 
   var body: some View {
-    Text(renderedText)
-      .foregroundStyle(ChapchooTheme.ink)
-      .textSelection(.enabled)
-      .padding(fromUser ? 10 : 0)
-      .background {
-        if fromUser {
-          RoundedRectangle(cornerRadius: ChapchooMetrics.surfaceRadius).fill(ChapchooTheme.selected)
-        }
+    Group {
+      if literal {
+        Text(verbatim: text)
+      } else {
+        MarkdownContent(source: text, preserveLineBreaks: fromUser)
       }
-  }
-
-  private var renderedText: AttributedString {
-    if literal { return AttributedString(text) }
-    do {
-      return try AttributedString(
-        markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-    } catch {
-      return AttributedString(text)
+    }
+    .foregroundStyle(ChapchooTheme.ink)
+    .textSelection(.enabled)
+    .padding(fromUser ? 10 : 0)
+    .background {
+      if fromUser {
+        RoundedRectangle(cornerRadius: ChapchooMetrics.surfaceRadius).fill(ChapchooTheme.selected)
+      }
     }
   }
+
 }
 
 private struct AttachmentTile: View {
