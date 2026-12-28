@@ -353,8 +353,7 @@ private struct WorkReadStatus: View {
       if history.records.isEmpty {
         Text("No work recorded").foregroundStyle(ChapchooTheme.quiet)
       } else if showOlder && history.hasOlder {
-        Button("Load Earlier Records") { Task { await history.loadOlder() } }
-          .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
+        ChapchooHistoryButton(title: "Load Earlier Records") { Task { await history.loadOlder() } }
       }
     }
   }

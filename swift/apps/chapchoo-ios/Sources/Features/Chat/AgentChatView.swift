@@ -333,11 +333,10 @@ struct AgentChatView: View {
       // Keep scroll targets full width. The inset belongs inside each target.
       LazyVStack(spacing: ChapchooMetrics.largeSpacing) {
         if model.hasOlder {
-          Button("Load Earlier Messages") {
+          ChapchooHistoryButton(title: "Load Earlier Messages", loading: model.loadingOlder) {
             scroll.beginReading()
             model.readOlder()
           }
-          .disabled(model.loadingOlder)
           .chatColumn()
         }
         ForEach(model.visibleMessages) { message in

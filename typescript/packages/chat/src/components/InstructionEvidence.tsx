@@ -1,4 +1,5 @@
-import { Alert, Button, Stack, Text, Title } from "@mantine/core";
+import { RetryNotice } from "@chapchoo/ui/Feedback";
+import { Stack, Text, Title } from "@mantine/core";
 import classes from "./InstructionEvidence.module.css";
 import type { InstructionEvidenceCopy } from "../instructionEvidenceCopy";
 import type {
@@ -21,14 +22,11 @@ export function InstructionEvidenceNotice({
   onRetry?: () => void;
 }): ReactElement {
   return onRetry ? (
-    <Stack gap="md">
-      <Alert color="red" role="alert">
-        {copy.failed}
-      </Alert>
-      <Button variant="default" onClick={onRetry}>
-        {copy.retry}
-      </Button>
-    </Stack>
+    <RetryNotice
+      message={copy.failed}
+      retryLabel={copy.retry}
+      onRetry={onRetry}
+    />
   ) : (
     <Text role="status">{copy.loading}</Text>
   );

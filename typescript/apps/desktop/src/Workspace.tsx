@@ -234,11 +234,11 @@ function WorkspaceView({
           {listing &&
             ((listing.initialized && !listing.available) ||
               listing.interrupted) && (
-              <Button variant="subtle" onClick={locate}>
+              <Button variant="default" onClick={locate}>
                 Locate workspace folder…
               </Button>
             )}
-          <Button variant="subtle" onClick={retry}>
+          <Button variant="default" onClick={retry}>
             Retry
           </Button>
         </Alert>

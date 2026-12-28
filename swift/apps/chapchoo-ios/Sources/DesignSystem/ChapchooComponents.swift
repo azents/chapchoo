@@ -157,16 +157,81 @@ struct ChapchooStack<Content: View>: View {
   }
 }
 
+struct ChapchooActionPair<Leading: View, Trailing: View>: View {
+  @ViewBuilder let leading: Leading
+  @ViewBuilder let trailing: Trailing
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: ChapchooMetrics.mediumSpacing) {
+        leading.fixedSize()
+        Spacer(minLength: 0)
+        trailing.fixedSize()
+      }
+      VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+        leading
+        trailing.frame(maxWidth: .infinity, alignment: .trailing)
+      }
+    }
+    .frame(maxWidth: .infinity)
+  }
+}
+
+struct ChapchooHistoryButton: View {
+  let title: LocalizedStringKey
+  var loading = false
+  let action: () -> Void
+
+  var body: some View {
+    HStack(spacing: ChapchooMetrics.mediumSpacing) {
+      line
+      Button(action: action) {
+        HStack(spacing: ChapchooMetrics.smallSpacing) {
+          if loading {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: "arrow.up").accessibilityHidden(true)
+          }
+          Text(title)
+        }
+      }
+      .buttonStyle(ChapchooMessageActionStyle())
+      .layoutPriority(1)
+      .disabled(loading)
+      line
+    }
+  }
+
+  private var line: some View {
+    Rectangle().fill(ChapchooTheme.border).frame(height: 1).accessibilityHidden(true)
+  }
+}
+
 struct ChapchooRetryNotice: View {
   let message: String
+  var isError = true
   let retry: () -> Void
 
   var body: some View {
-    ChapchooStack(gap: .related) {
-      ChapchooNotice(message: message)
-      Button("Try Again", systemImage: "arrow.clockwise", action: retry)
-        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+    HStack(spacing: ChapchooMetrics.mediumSpacing) {
+      Image(systemName: isError ? "exclamationmark.circle" : "tray")
+        .foregroundStyle(isError ? ChapchooTheme.danger : ChapchooTheme.muted)
+        .accessibilityHidden(true)
+      Text(message)
+        .font(.subheadline)
+        .foregroundStyle(ChapchooTheme.ink)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button(action: retry) {
+        Label("Try Again", systemImage: "arrow.clockwise")
+          .labelStyle(.iconOnly)
+          .frame(minWidth: ChapchooMetrics.touchTarget - 2 * ChapchooMetrics.mediumSpacing)
+      }
+      .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
     }
+    .padding(.leading, ChapchooMetrics.mediumSpacing)
+    .padding([.trailing, .vertical], ChapchooMetrics.smallSpacing)
+    .chapchooCard()
   }
 }
 

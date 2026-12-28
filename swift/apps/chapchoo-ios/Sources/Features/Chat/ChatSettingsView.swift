@@ -186,7 +186,7 @@ struct ChatSettingsView: View {
   var body: some View {
     NavigationStack {
       ChapchooSheetForm {
-        if let error = editor.error { ChapchooNotice(message: error) }
+        if let error = editor.error, editor.settings != nil { ChapchooNotice(message: error) }
         if let settings = editor.settings {
           if page == .all || page == .model {
             modelSection(settings).listRowBackground(ChapchooTheme.surfaceWarm)
@@ -206,8 +206,8 @@ struct ChatSettingsView: View {
               }
             }
           }
-        } else if editor.error != nil {
-          Button("Try Again") { Task { await editor.load() } }
+        } else if let error = editor.error {
+          ChapchooRetryNotice(message: error) { Task { await editor.load() } }
         } else {
           ChapchooLoading("Loading execution settings…")
         }

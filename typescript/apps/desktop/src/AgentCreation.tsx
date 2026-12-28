@@ -784,7 +784,7 @@ function AgentCreationView({
                   </Text>
                 )}
                 {handleStatus === "unavailable" && (
-                  <Button variant="subtle" type="button" onClick={retryHandle}>
+                  <Button variant="default" type="button" onClick={retryHandle}>
                     Retry
                   </Button>
                 )}

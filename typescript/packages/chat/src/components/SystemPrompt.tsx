@@ -1,13 +1,12 @@
+import { RetryNotice } from "@chapchoo/ui/Feedback";
 import { InteractiveSurface } from "@chapchoo/ui/InteractiveSurface";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import {
-  Alert,
   Box,
   Button,
   Group,
   Modal,
   Paper,
-  Stack,
   Text,
   Textarea,
 } from "@mantine/core";
@@ -50,14 +49,11 @@ export function SystemPrompt(props: SystemPromptProps): ReactElement {
           <Text role="status">{c.loading}</Text>
         ) : null}
         {editor.type === "readError" ? (
-          <Stack gap="md">
-            <Alert color="red" role="alert">
-              {c.readFailed}
-            </Alert>
-            <Button variant="default" onClick={props.onRead}>
-              {c.retry}
-            </Button>
-          </Stack>
+          <RetryNotice
+            message={c.readFailed}
+            retryLabel={c.retry}
+            onRetry={props.onRead}
+          />
         ) : null}
         {content !== null ? (
           <Box

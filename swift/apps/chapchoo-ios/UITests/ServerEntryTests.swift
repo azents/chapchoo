@@ -74,7 +74,10 @@ final class ServerEntryTests: XCTestCase {
     }
     let serverURL = "http://127.0.0.1:50051"
     address.typeText(serverURL)
-    XCTAssertEqual(address.value as? String, serverURL)
+    // The first accessibility snapshot can still contain a prefix of the typed URL.
+    let typedAddress = app.textFields.matching(identifier: "server-address")
+      .matching(NSPredicate(format: "value == %@", serverURL)).firstMatch
+    XCTAssertTrue(typedAddress.waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["http-warning"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Verify Server"].isEnabled)
     address.tap()

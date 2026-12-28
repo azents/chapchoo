@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Alert,
   Box,
   Button,
   Divider,
@@ -12,6 +11,7 @@ import {
   UnstyledButton,
 } from "@mantine/core";
 import { NavigationIcon } from "./NavigationIcon";
+import { RetryNotice } from "./Feedback";
 import { DropdownButton } from "./DropdownButton";
 import { pressSurfaceClassName } from "./PressFeedback";
 import classes from "./WorkspaceSelector.module.css";
@@ -95,14 +95,11 @@ export function WorkspaceChoices(props: WorkspaceSelectorProps): ReactElement {
           <Loader size="sm" />
         </Box>
       ) : props.status === "error" ? (
-        <Alert color="yellow">
-          <Stack gap="sm">
-            <Text size="sm">{props.copy.unavailable}</Text>
-            <Button variant="subtle" onClick={props.onRetry}>
-              {props.copy.retry}
-            </Button>
-          </Stack>
-        </Alert>
+        <RetryNotice
+          message={props.copy.unavailable}
+          retryLabel={props.copy.retry}
+          onRetry={props.onRetry}
+        />
       ) : (
         <>
           <Text size="xs" c="dimmed" px="sm" mt="sm">

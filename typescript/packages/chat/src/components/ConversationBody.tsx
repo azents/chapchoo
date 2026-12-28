@@ -1,4 +1,5 @@
 "use client";
+import { RetryNotice } from "@chapchoo/ui/Feedback";
 import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import {
   draftField,
@@ -779,19 +780,12 @@ export function ConversationBody({
         : null}
       {surface === "history" &&
       (controls.read === "error" || controls.olderRead === "error") ? (
-        <Group
+        <RetryNotice
           key="activity-error"
-          role="alert"
-          gap="xs"
-          justify="space-between"
-        >
-          <Text size="sm" c="dimmed">
-            {copy.recordsError}
-          </Text>
-          <Button variant="subtle" size="xs" onClick={controls.onRead}>
-            {copy.retry}
-          </Button>
-        </Group>
+          message={copy.recordsError}
+          retryLabel={copy.retry}
+          onRetry={controls.onRead}
+        />
       ) : surface === "history" &&
         (controls.read === "loading" || controls.olderRead === "loading") ? (
         <Text key="activity-loading" role="status" ta="center">
