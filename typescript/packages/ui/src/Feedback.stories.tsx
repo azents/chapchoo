@@ -1,5 +1,5 @@
 import { Button, Text } from "@mantine/core";
-import { Feedback } from "./Feedback";
+import { Feedback, RetryNotice } from "./Feedback";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";
 
@@ -32,6 +32,26 @@ export const Error: Story = {
     },
   },
 };
+export const InlineRetry = {
+  render: (): ReactElement => (
+    <RetryNotice
+      message="Could not load tasks."
+      retryLabel="Try again"
+      onRetry={() => {}}
+    />
+  ),
+};
+export const EmptyRepositories = {
+  render: (): ReactElement => (
+    <RetryNotice
+      empty
+      message="No repositories found"
+      retryLabel="Refresh"
+      onRetry={() => {}}
+    />
+  ),
+};
+
 export const Empty: Story = {
   args: {
     state: {

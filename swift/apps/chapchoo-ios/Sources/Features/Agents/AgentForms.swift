@@ -364,7 +364,7 @@ struct CreateAgentView: View {
             }
           }
           stepHeading
-          if let error = flow.error { ChapchooNotice(message: error) }
+          if let error = flow.error, flow.catalog != nil { ChapchooNotice(message: error) }
           if let catalog = flow.catalog {
             switch flow.step {
             case .environment:
@@ -377,8 +377,8 @@ struct CreateAgentView: View {
             }
             Divider().padding(.top, 12)
             bottomActions
-          } else if flow.error != nil {
-            Button("Try Again") { Task { await flow.load() } }
+          } else if let error = flow.error {
+            ChapchooRetryNotice(message: error) { Task { await flow.load() } }
           } else {
             ChapchooLoading("Loading environments…")
           }
@@ -580,7 +580,7 @@ struct CreateAgentView: View {
   }
 
   @ViewBuilder private var bottomActions: some View {
-    HStack(spacing: 12) {
+    ChapchooActionPair {
       Button(flow.step == .environment ? "Cancel" : "Back") {
         switch flow.step {
         case .environment: dismiss()
@@ -588,8 +588,8 @@ struct CreateAgentView: View {
         case .profile: flow.step = .model
         }
       }
-      .buttonStyle(ChapchooActionStyle(emphasis: .quiet))
-      Spacer(minLength: 0)
+      .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+    } trailing: {
       switch flow.step {
       case .environment:
         Button("Continue", systemImage: "chevron.right") { flow.step = .model }
@@ -601,9 +601,13 @@ struct CreateAgentView: View {
         if flow.creating {
           ProgressView("Creating Agent…")
         } else if let creation = flow.pendingCreation {
-          VStack {
-            Button("Check Creation Result") { request(.recover(creation, retry: false)) }
+          ChapchooStack(gap: .related) {
+            Button("Check Creation Result", systemImage: "arrow.clockwise") {
+              request(.recover(creation, retry: false))
+            }
+            .buttonStyle(ChapchooActionStyle())
             Button("Retry This Creation") { request(.recover(creation, retry: true)) }
+              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           }
         } else {
           Button("Create Agent", systemImage: "chevron.right") { request(.create) }

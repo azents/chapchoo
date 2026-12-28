@@ -25,17 +25,20 @@ struct GitHubToolsView: View {
             editor
           } else {
             connectionSummary(connection)
-            Button(connection.isConnected ? "Edit Connection" : "Connect GitHub") {
-              model.startEditing()
-              step = .account
-              Task { await model.loadCatalog() }
+            ChapchooActionPair {
+              if connection.isConnected {
+                Button("Disconnect", role: .destructive) { disconnecting = true }
+                  .buttonStyle(ChapchooActionStyle(emphasis: .destructive))
+              }
+            } trailing: {
+              Button(connection.isConnected ? "Edit Connection" : "Connect GitHub") {
+                model.startEditing()
+                step = .account
+                Task { await model.loadCatalog() }
+              }
+              .buttonStyle(ChapchooActionStyle())
             }
-            .buttonStyle(ChapchooActionStyle(emphasis: .primary))
             .disabled(model.busy)
-            if connection.isConnected {
-              Button("Disconnect", role: .destructive) { disconnecting = true }
-                .disabled(model.busy)
-            }
           }
         } else if model.busy {
           ProgressView("Loading GitHub connection…")
@@ -143,6 +146,7 @@ struct GitHubToolsView: View {
           }
           Spacer()
           Button("Change account") { step = .account }
+            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
         }
         Divider()
       }
@@ -180,16 +184,11 @@ struct GitHubToolsView: View {
           .font(.footnote)
           .foregroundStyle(ChapchooTheme.muted)
       }
-      ViewThatFits(in: .horizontal) {
-        HStack {
-          previousAction.fixedSize()
-          Spacer()
-          nextAction.fixedSize()
-        }
-        VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
-          previousAction
-          nextAction
-        }
+      Divider()
+      ChapchooActionPair {
+        previousAction
+      } trailing: {
+        nextAction
       }
     }
     .disabled(model.busy)
@@ -302,17 +301,24 @@ struct GitHubToolsView: View {
         Task { await model.changeRegistration() }
       }
       DisclosureGroup("Register a GitHub App", isExpanded: $registeringApp) {
-        TextField("App name", text: $form.appName)
-          .githubField("App name")
-        TextField("Client ID", text: $form.clientID)
-          .textInputAutocapitalization(.never).autocorrectionDisabled()
-          .githubField("Client ID")
-        SecureField("Client secret", text: $form.clientSecret)
-          .textInputAutocapitalization(.never).autocorrectionDisabled()
-          .githubField("Client secret")
-        Button("Register App") { Task { await model.registerApp() } }
-          .disabled(model.appName.isEmpty || model.clientID.isEmpty || model.clientSecret.isEmpty)
+        ChapchooStack(gap: .group) {
+          TextField("App name", text: $form.appName)
+            .githubField("App name")
+          TextField("Client ID", text: $form.clientID)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .githubField("Client ID")
+          SecureField("Client secret", text: $form.clientSecret)
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .githubField("Client secret")
+          Button("Register App", systemImage: "plus") { Task { await model.registerApp() } }
+            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+            .disabled(model.appName.isEmpty || model.clientID.isEmpty || model.clientSecret.isEmpty)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.top, ChapchooMetrics.mediumSpacing)
       }
+      .padding(ChapchooTheme.contentPadding)
+      .chapchooCard()
       if model.registrationID != nil {
         Picker(
           "GitHub account",
@@ -332,8 +338,10 @@ struct GitHubToolsView: View {
         if model.device == nil {
           if model.selectedGrant?.signInRequired == true {
             Button("Sign In Again") { Task { await model.startDevice(renew: true) } }
+              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           }
           Button("Sign In with GitHub") { Task { await model.startDevice(renew: false) } }
+            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
         }
       }
       if let attempt = model.device {
@@ -342,11 +350,13 @@ struct GitHubToolsView: View {
         {
           LabeledContent("Device code", value: challenge.userCode)
             .textSelection(.enabled)
-          Button("Open GitHub") { openURL(url) }
+          Button("Open GitHub", systemImage: "arrow.up.right") { openURL(url) }.buttonStyle(
+            ChapchooActionStyle())
         } else {
           ProgressView("Waiting for GitHub…")
         }
         Button("Cancel Sign-in") { model.retireDevice() }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
       }
     }
   }
@@ -457,8 +467,9 @@ struct GitHubToolsView: View {
           }
         }
       } else if model.installation != nil && !model.busy {
-        Text("No repositories found")
-        Button("Retry") { Task { await model.loadRepositories() } }
+        ChapchooRetryNotice(message: String(localized: "No repositories found"), isError: false) {
+          Task { await model.loadRepositories() }
+        }
       }
     }
   }
@@ -468,6 +479,7 @@ struct GitHubToolsView: View {
     HStack {
       LabeledContent("Repositories", value: String(model.repositoryIDs.count))
       Button("Change repositories") { step = .repositories }
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
     }
     Text(
       model.repositories.filter { model.repositoryIDs.contains($0.id) }.map(\.fullName).joined(
@@ -478,7 +490,10 @@ struct GitHubToolsView: View {
     HStack {
       Text("Token permissions").font(.headline)
       Spacer()
-      if step == .review { Button("Change permissions") { step = .permissions } }
+      if step == .review {
+        Button("Change permissions") { step = .permissions }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+      }
     }
     if let installation = model.installation {
       ForEach(installation.permissions, id: \.permission) { grant in

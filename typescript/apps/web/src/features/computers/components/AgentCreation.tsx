@@ -12,7 +12,7 @@ import { ProfilePreview } from "@chapchoo/chat/components/ProfilePreview";
 import { profileStyle } from "@chapchoo/chat/profilePalette";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { ApplicationShell } from "@chapchoo/ui/ApplicationShell";
-import { LoadingFeedback } from "@chapchoo/ui/Feedback";
+import { LoadingFeedback, RetryNotice } from "@chapchoo/ui/Feedback";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { PageFailure } from "@chapchoo/ui/PageFailure";
 import { ProviderIcon } from "@chapchoo/ui/ProviderIcon";
@@ -202,18 +202,12 @@ export function AgentCreation(props: AgentCreationProps): ReactElement {
               ) : null}
               {props.providers.type === "error" ||
               (props.providers.type === "loaded" && props.providers.stale) ? (
-                <Alert color="yellow" role="alert">
-                  <Stack gap="sm">
-                    <Text>{c.unavailable}</Text>
-                    <Button
-                      variant="subtle"
-                      onClick={props.onRefresh}
-                      disabled={props.pending}
-                    >
-                      {c.retry}
-                    </Button>
-                  </Stack>
-                </Alert>
+                <RetryNotice
+                  message={c.unavailable}
+                  retryLabel={c.retry}
+                  onRetry={props.onRefresh}
+                  disabled={props.pending}
+                />
               ) : null}
             </Stack>
           ) : step === 1 ? (
@@ -323,7 +317,7 @@ export function AgentCreation(props: AgentCreationProps): ReactElement {
                 {props.handle.status === "unavailable" ? (
                   <Button
                     type="button"
-                    variant="subtle"
+                    variant="default"
                     onClick={props.onRefresh}
                     disabled={locked}
                   >
@@ -338,19 +332,12 @@ export function AgentCreation(props: AgentCreationProps): ReactElement {
                   onRandom={props.onRandomPalette}
                 />
                 {props.imagesUnavailable ? (
-                  <Alert color="yellow" role="alert">
-                    <Stack gap="sm">
-                      <Text>{c.unavailable}</Text>
-                      <Button
-                        type="button"
-                        variant="subtle"
-                        onClick={props.onRefresh}
-                        disabled={props.pending}
-                      >
-                        {c.retry}
-                      </Button>
-                    </Stack>
-                  </Alert>
+                  <RetryNotice
+                    message={c.unavailable}
+                    retryLabel={c.retry}
+                    onRetry={props.onRefresh}
+                    disabled={props.pending}
+                  />
                 ) : null}
               </Stack>
             </Box>
@@ -358,18 +345,12 @@ export function AgentCreation(props: AgentCreationProps): ReactElement {
           {step > 0 &&
           (props.providers.type === "error" ||
             (props.providers.type === "loaded" && props.providers.stale)) ? (
-            <Alert color="yellow" role="alert">
-              <Stack gap="sm">
-                <Text>{c.unavailable}</Text>
-                <Button
-                  variant="subtle"
-                  onClick={props.onRefresh}
-                  disabled={props.pending}
-                >
-                  {c.retry}
-                </Button>
-              </Stack>
-            </Alert>
+            <RetryNotice
+              message={c.unavailable}
+              retryLabel={c.retry}
+              onRetry={props.onRefresh}
+              disabled={props.pending}
+            />
           ) : null}
           {props.error ? (
             <Alert color="red" role="alert">

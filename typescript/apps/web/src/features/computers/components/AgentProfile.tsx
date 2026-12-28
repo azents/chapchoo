@@ -8,6 +8,7 @@ import {
   ProfilePreview,
 } from "@chapchoo/chat/components/ProfilePreview";
 import { profileStyle } from "@chapchoo/chat/profilePalette";
+import { RetryNotice } from "@chapchoo/ui/Feedback";
 import { modalGlassSlots } from "@chapchoo/ui/ModalGlass";
 import {
   Alert,
@@ -111,12 +112,12 @@ export function AgentProfile(props: AgentProfileProps): ReactElement {
             </Group>
           ) : null}
           {props.imagesUnavailable ? (
-            <Alert color="yellow" role="status">
-              {props.copy.unavailable}
-              <Button type="button" variant="subtle" onClick={props.onRefresh}>
-                {props.copy.retry}
-              </Button>
-            </Alert>
+            <RetryNotice
+              message={props.copy.unavailable}
+              retryLabel={props.copy.retry}
+              onRetry={props.onRefresh}
+              disabled={busy}
+            />
           ) : null}
           <TextInput
             label={p.name}

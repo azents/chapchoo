@@ -1,5 +1,4 @@
 import { rem } from "@mantine/core";
-import classes from "./NavigationIcon.module.css";
 import type { ReactElement } from "react";
 
 export interface NavigationIconProps {
@@ -38,7 +37,8 @@ export function NavigationIcon({
   const extent = rem(size === "sm" ? 16 : 20);
   return (
     <svg
-      className={[classes.icon, className].filter(Boolean).join(" ")}
+      className={className}
+      style={{ display: "block", flexShrink: 0 }}
       width={extent}
       height={extent}
       viewBox="0 0 24 24"

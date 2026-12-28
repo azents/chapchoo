@@ -55,8 +55,14 @@ struct ClientRootView: View {
               Text(message)
             } actions: {
               if let attempt {
-                Button("Try Again") { model.connect(attempt) }
-                if attempt.server.id.scheme == "http" { LocalNetworkSettingsLink() }
+                if attempt.server.id.scheme == "http" {
+                  LocalNetworkActions {
+                    Button("Try Again") { model.connect(attempt) }.buttonStyle(
+                      ChapchooActionStyle())
+                  }
+                } else {
+                  Button("Try Again") { model.connect(attempt) }.buttonStyle(ChapchooActionStyle())
+                }
               }
             }
             .chapchooCanvas()
@@ -269,23 +275,37 @@ private struct AddServerView: View {
         }
         if let notice = model.notice {
           ChapchooNotice(message: notice)
-          if usesHTTP { LocalNetworkSettingsLink() }
         }
-        HStack {
-          if !model.registry.servers.isEmpty {
-            Button("Cancel", action: cancel)
-              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+        if usesHTTP && model.notice != nil {
+          LocalNetworkActions { verifyButton }
+          cancelButton
+        } else {
+          ChapchooActionPair {
+            cancelButton
+          } trailing: {
+            verifyButton
           }
-          Spacer()
-          Button(action: verify) {
-            if model.isWorking { ProgressView() } else { Text("Verify Server") }
-          }
-          .buttonStyle(ChapchooActionStyle())
-          .disabled(
-            model.isWorking || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
       }
     }
+  }
+
+  @ViewBuilder private var cancelButton: some View {
+    if !model.registry.servers.isEmpty {
+      Button("Cancel", action: cancel)
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+    }
+  }
+
+  private var verifyButton: some View {
+    Button(action: verify) {
+      HStack(spacing: ChapchooMetrics.smallSpacing) {
+        if model.isWorking { ProgressView().controlSize(.small) }
+        Text("Verify Server")
+      }
+    }
+    .buttonStyle(ChapchooActionStyle())
+    .disabled(model.isWorking || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
 
   private var usesHTTP: Bool {
@@ -646,7 +666,8 @@ private struct ClientWorkspaceView: View {
         } description: {
           Text(message)
         } actions: {
-          Button("Try Again") { Task { await restore(restoring) } }
+          Button("Try Again") { Task { await restore(restoring) } }.buttonStyle(
+            ChapchooActionStyle())
           Button("Agents", action: closeChat)
         }
       } else {
@@ -669,8 +690,7 @@ private struct ClientWorkspaceView: View {
       case .loading:
         ChapchooLoading("Loading Agents…")
       case .failed(let message):
-        ChapchooNotice(message: message)
-        Button("Try Again") { Task { await load() } }
+        ChapchooRetryNotice(message: message) { Task { await load() } }
       case .loaded(let agents):
         ForEach(agents) { agent in
           let isSelected = (selected?.id ?? restoring) == agent.id
@@ -708,7 +728,7 @@ private struct ClientWorkspaceView: View {
         } description: {
           Text(failure)
         } actions: {
-          Button("Try Again") { Task { await load() } }
+          Button("Try Again") { Task { await load() } }.buttonStyle(ChapchooActionStyle())
         }
       case .loaded(let agents):
         ScrollView {
@@ -936,17 +956,24 @@ private struct AgentListCard: View {
   }
 }
 
-private struct LocalNetworkSettingsLink: View {
+private struct LocalNetworkActions<Action: View>: View {
+  @ViewBuilder let action: Action
   @Environment(\.openURL) private var openURL
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    ChapchooStack(gap: .group) {
       Text("If local network access is disabled, allow it for Chapchoo in Settings.")
         .font(.footnote)
-        .foregroundStyle(.secondary)
-      Button("Open Settings") {
-        if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+        .foregroundStyle(ChapchooTheme.muted)
+      ChapchooActionPair {
+        Button("Open Settings") {
+          if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+        }
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+      } trailing: {
+        action
       }
     }
   }
+
 }

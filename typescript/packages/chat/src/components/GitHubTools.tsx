@@ -1,4 +1,6 @@
 "use client";
+import { RetryNotice } from "@chapchoo/ui/Feedback";
+import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 
 import {
   Alert,
@@ -210,7 +212,7 @@ export function GitHubToolsView({
         </Text>
         <Button
           size="xs"
-          variant="subtle"
+          variant="default"
           disabled={busy}
           onClick={() => setStep("repos")}
         >
@@ -278,16 +280,20 @@ export function GitHubToolsView({
           {t("Saved. Applies before the next task when the Computer is ready.")}
         </Text>
       ) : null}
-      {error && !editing && (
-        <Alert color="red" role="alert">
-          {t(error)}{" "}
-          {!selection && (
-            <Button variant="subtle" size="xs" onClick={retryLoad}>
-              {t("Retry")}
-            </Button>
-          )}
-        </Alert>
-      )}
+      {error &&
+        !editing &&
+        (selection ? (
+          <Alert color="red" role="alert">
+            {t(error)}
+          </Alert>
+        ) : (
+          <RetryNotice
+            message={t(error)}
+            retryLabel={t("Retry")}
+            onRetry={retryLoad}
+            disabled={busy}
+          />
+        ))}
       <Modal
         opened={disconnecting}
         onClose={() => {
@@ -401,7 +407,7 @@ export function GitHubToolsView({
                     }
                   />
                   {pats?.nextAfter && (
-                    <Button variant="subtle" onClick={loadMoreTokens}>
+                    <Button variant="default" onClick={loadMoreTokens}>
                       {t("Load more accounts")}
                     </Button>
                   )}
@@ -445,54 +451,65 @@ export function GitHubToolsView({
                     onChange={chooseApp}
                   />
                   {apps?.nextAfter && (
-                    <Button variant="subtle" onClick={loadMoreApps}>
+                    <Button variant="default" onClick={loadMoreApps}>
                       {t("Load more apps")}
                     </Button>
                   )}
-                  <Button
-                    size="xs"
-                    variant="subtle"
-                    onClick={() => setRegisteringApp(!registeringApp)}
-                  >
-                    {t("Register a GitHub App")}
-                  </Button>
-                  {registeringApp && (
-                    <Stack gap="xs">
-                      <TextInput
-                        label={t("App name")}
-                        value={appName}
-                        onChange={(event) =>
-                          setAppName(event.currentTarget.value)
-                        }
-                      />
-                      <TextInput
-                        label={t("Client ID")}
-                        value={clientId}
-                        onChange={(event) =>
-                          setClientId(event.currentTarget.value)
-                        }
-                      />
-                      <PasswordInput
-                        label={t("Client secret")}
-                        autoComplete="off"
-                        value={clientSecret}
-                        onChange={(event) =>
-                          setClientSecret(event.currentTarget.value)
-                        }
-                      />
-                      <Button
-                        disabled={
-                          !appName.trim() ||
-                          !clientId.trim() ||
-                          !clientSecret ||
-                          busy
-                        }
-                        onClick={registerApp}
-                      >
-                        {t("Save app")}
-                      </Button>
-                    </Stack>
-                  )}
+                  <Paper withBorder p="md">
+                    <Button
+                      variant="default"
+                      aria-expanded={registeringApp}
+                      rightSection={
+                        <NavigationIcon
+                          name={registeringApp ? "down" : "forward"}
+                          size="sm"
+                        />
+                      }
+                      onClick={() => setRegisteringApp(!registeringApp)}
+                    >
+                      {t("Register a GitHub App")}
+                    </Button>
+                    {registeringApp && (
+                      <Stack gap="md" mt="md">
+                        <TextInput
+                          label={t("App name")}
+                          value={appName}
+                          onChange={(event) =>
+                            setAppName(event.currentTarget.value)
+                          }
+                        />
+                        <TextInput
+                          label={t("Client ID")}
+                          value={clientId}
+                          onChange={(event) =>
+                            setClientId(event.currentTarget.value)
+                          }
+                        />
+                        <PasswordInput
+                          label={t("Client secret")}
+                          autoComplete="off"
+                          value={clientSecret}
+                          onChange={(event) =>
+                            setClientSecret(event.currentTarget.value)
+                          }
+                        />
+                        <Group justify="flex-end">
+                          <Button
+                            variant="default"
+                            disabled={
+                              !appName.trim() ||
+                              !clientId.trim() ||
+                              !clientSecret ||
+                              busy
+                            }
+                            onClick={registerApp}
+                          >
+                            {t("Save app")}
+                          </Button>
+                        </Group>
+                      </Stack>
+                    )}
+                  </Paper>
                   <Select
                     label={t("GitHub account")}
                     value={grantId ?? null}
@@ -506,7 +523,7 @@ export function GitHubToolsView({
                   />
                   {grants?.nextAfter && (
                     <Button
-                      variant="subtle"
+                      variant="default"
                       onClick={loadMoreGrants}
                       disabled={busy}
                     >
@@ -623,7 +640,7 @@ export function GitHubToolsView({
                   )}
                 </Box>
                 <Button
-                  variant="subtle"
+                  variant="default"
                   size="xs"
                   disabled={busy}
                   onClick={() => setStep("account")}
@@ -649,7 +666,7 @@ export function GitHubToolsView({
                   {installations && installations.nextPage > 0 && (
                     <Button
                       size="xs"
-                      variant="subtle"
+                      variant="default"
                       onClick={() =>
                         loadChoices(undefined, installations.nextPage)
                       }
@@ -670,9 +687,19 @@ export function GitHubToolsView({
                         value={query}
                         onChange={(e) => setQuery(e.currentTarget.value)}
                       />
-                      {!visibleRepos.length && !repositories.nextPage && (
-                        <Text size="sm">{t("No repositories found")}</Text>
-                      )}
+                      {!visibleRepos.length &&
+                        !repositories.nextPage &&
+                        (installation && !repositories.repositories.length ? (
+                          <RetryNotice
+                            empty
+                            message={t("No repositories found")}
+                            retryLabel={t("Retry")}
+                            disabled={busy || signInPending}
+                            onRetry={() => loadChoices(installation.id, 1)}
+                          />
+                        ) : (
+                          <Text size="sm">{t("No repositories found")}</Text>
+                        ))}
                     </>
                   )}
                   {repositories && (
@@ -702,7 +729,7 @@ export function GitHubToolsView({
                     repositories.nextPage > 0 && (
                       <Button
                         size="xs"
-                        variant="subtle"
+                        variant="default"
                         onClick={() =>
                           loadChoices(installation.id, repositories.nextPage)
                         }
@@ -724,7 +751,7 @@ export function GitHubToolsView({
                       {step === "review" && (
                         <Button
                           disabled={busy}
-                          variant="subtle"
+                          variant="default"
                           size="xs"
                           onClick={() => setStep("permissions")}
                         >
@@ -816,9 +843,10 @@ export function GitHubToolsView({
               {t(error)}
             </Alert>
           )}
+          <Divider />
           <Group justify="space-between">
             <Button
-              variant="subtle"
+              variant="default"
               disabled={busy}
               onClick={() => {
                 if (step === "account") close();
@@ -877,7 +905,7 @@ export function GitHubToolsView({
           </Group>
           {actor && step === "account" && (
             <Button
-              variant="subtle"
+              variant="light"
               color="red"
               disabled={busy}
               onClick={() => setDisconnecting(true)}

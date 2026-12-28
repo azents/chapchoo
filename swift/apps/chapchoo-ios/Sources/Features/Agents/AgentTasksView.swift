@@ -144,7 +144,6 @@ struct AgentTasksView: View {
     let past = page.tasks.filter { $0.state == .completed }
     let count = page.hasOpenCount ? Int(page.openCount) : current.count
     let pastCount = page.hasCompletedCount ? Int(page.completedCount) : past.count
-    let palette = AgentColors(model.agent.palette)
     if preview {
       if page.tasks.isEmpty {
         Button {
@@ -168,9 +167,11 @@ struct AgentTasksView: View {
     }
     if !preview {
       if page.attention == .approval {
-        Button("Review approval in chat") { openChat(.conversation) }
+        Button("Review approval in chat", systemImage: "bubble.left") { openChat(.conversation) }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
       } else if page.attention == .connection {
-        Button("Open chat to reconnect") { openChat(.conversation) }
+        Button("Open chat to reconnect", systemImage: "bubble.left") { openChat(.conversation) }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
       }
     }
     ForEach(current.prefix(preview ? 2 : current.count), id: \.taskID) { task in row(task) }
@@ -190,10 +191,13 @@ struct AgentTasksView: View {
           ForEach(past, id: \.taskID) { task in row(task) }
         }
       }
-      if let error = model.appendError { ChapchooNotice(message: error) }
-      if page.hasNextCursor {
-        Button("Show More") { Task { await model.load(append: true) } }
-          .foregroundStyle(palette.ink).disabled(model.appending)
+      if let error = model.appendError {
+        ChapchooRetryNotice(message: error) { Task { await model.load(append: true) } }
+          .disabled(model.appending)
+      } else if page.hasNextCursor {
+        Button("Show More", systemImage: "chevron.down") { Task { await model.load(append: true) } }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary)).disabled(model.appending).frame(
+            maxWidth: .infinity)
       }
     }
   }
@@ -272,7 +276,11 @@ private final class AgentTaskDetailModel {
   let taskID: String
   private(set) var state = State.loading
   private(set) var busy = false
-  private(set) var error: String?
+  enum Failure {
+    case action(String)
+    case handover(String)
+  }
+  private(set) var failure: Failure?
   private(set) var document: TaskDocument?
   private(set) var handover: TaskDocument?
   private var loading = false
@@ -408,7 +416,7 @@ private final class AgentTaskDetailModel {
   }
 
   func loadHandover(revision: Int64) async {
-    _ = await perform {
+    _ = await perform(failure: Failure.handover) {
       handover = try await read(.handover, revision: revision)
     }
   }
@@ -439,10 +447,12 @@ private final class AgentTaskDetailModel {
     return TaskDocument(field: field, text: text, revision: revision)
   }
 
-  private func perform(_ effect: () async throws -> Void) async -> Bool {
+  private func perform(
+    failure describe: (String) -> Failure = Failure.action, _ effect: () async throws -> Void
+  ) async -> Bool {
     guard !busy, !loading else { return false }
     busy = true
-    error = nil
+    failure = nil
     let succeeded: Bool
     do {
       try await effect()
@@ -450,7 +460,7 @@ private final class AgentTaskDetailModel {
     } catch is CancellationError {
       succeeded = false
     } catch {
-      self.error = ClientModel.message(error)
+      failure = describe(ClientModel.message(error))
       succeeded = false
     }
     busy = false
@@ -491,7 +501,7 @@ private struct AgentTaskDetailView: View {
           details(snapshot)
             .disabled(model.busy)
         }
-        if let error = model.error { ChapchooNotice(message: error) }
+        if case .action(let error) = model.failure { ChapchooNotice(message: error) }
       }
     }
     .navigationTitle("Task Details")
@@ -525,8 +535,10 @@ private struct AgentTaskDetailView: View {
           Spacer()
           if task.state == .paused {
             Button("Resume") { Task { _ = await model.change(.resume, revision: task.revision) } }
+              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           } else {
             Button("Reopen") { Task { _ = await model.change(.reopen, revision: task.revision) } }
+              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           }
         }.padding(ChapchooTheme.contentPadding).chapchooCard()
       }
@@ -543,9 +555,9 @@ private struct AgentTaskDetailView: View {
           ProgressView()
           Text(runState(run.state))
           Spacer()
-          Button("Stop Run") {
+          Button("Stop Run", role: .destructive) {
             Task { await model.execute(revision: task.revision, stop: run.runID) }
-          }
+          }.buttonStyle(ChapchooActionStyle(emphasis: .destructive))
         }.font(.subheadline).padding(ChapchooTheme.contentPadding).chapchooCard()
       }
       if let document = model.document {
@@ -568,11 +580,10 @@ private struct AgentTaskDetailView: View {
           Group {
             if let handover = model.handover {
               MarkdownContent(source: handover.text).frame(maxWidth: .infinity, alignment: .leading)
-            } else if model.error != nil {
-              Button("Try Again", systemImage: "arrow.clockwise") {
+            } else if case .handover(let error) = model.failure {
+              ChapchooRetryNotice(message: error) {
                 Task { await model.loadHandover(revision: task.revision) }
               }
-              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
             } else {
               ProgressView()
             }
@@ -664,16 +675,18 @@ private struct AgentTaskDetailView: View {
       Text("Activity").font(.headline)
       Spacer()
       if activity.hasConversationID {
-        Button("Full History") {
-          openChat(.history)
-        }
+        Button("Full History", systemImage: "clock.arrow.circlepath") { openChat(.history) }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
       }
     }
     if activity.executions.isEmpty { Text("No runs yet").font(.footnote) }
     ForEach(activity.executions, id: \.runID) { run in
       runRow(run, task: task, hasConversation: activity.hasConversationID)
     }
-    if activity.hasNextCursor { Button("Show More") { Task { await model.append() } } }
+    if activity.hasNextCursor {
+      Button("Show More", systemImage: "chevron.down") { Task { await model.append() } }
+        .buttonStyle(ChapchooActionStyle(emphasis: .secondary)).frame(maxWidth: .infinity)
+    }
   }
 
   private func runRow(

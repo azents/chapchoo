@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { MantineProvider } from "@mantine/core";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Feedback } from "./Feedback";
+import { Feedback, RetryNotice } from "./Feedback";
 import type { ReactNode } from "react";
 
 function render(children: ReactNode): string {
@@ -32,6 +32,22 @@ await test("error feedback exposes the supplied retry action and alert", () => {
   assert.ok(html.includes('role="alert"'));
   assert.ok(html.includes("Fixture unavailable"));
   assert.ok(html.includes("Retry fixture"));
+});
+
+await test("inline retry keeps an accessible action and distinguishes an empty result from an error", () => {
+  for (const empty of [true, false]) {
+    const html = render(
+      <RetryNotice
+        empty={empty}
+        message="Repository list"
+        retryLabel="Reload repositories"
+        onRetry={() => {}}
+      />,
+    );
+    assert.ok(html.includes(empty ? 'role="status"' : 'role="alert"'));
+    assert.ok(html.includes('aria-label="Reload repositories"'));
+    assert.ok(html.includes('type="button"'));
+  }
 });
 
 await test("empty and loaded feedback use their distinct presentation states", () => {

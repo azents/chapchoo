@@ -1,4 +1,5 @@
 "use client";
+import { RetryNotice } from "@chapchoo/ui/Feedback";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { floatingSurfaceClassName } from "@chapchoo/ui/FloatingSurface";
@@ -855,19 +856,14 @@ export function Chat(props: ChatProps): ReactElement {
                 </Stack>
               ) : null}
               {refreshIssue ? (
-                <Group justify="space-between">
-                  <Text size="sm">{refreshIssue}</Text>
-                  <Button
-                    variant="subtle"
-                    size="xs"
-                    onClick={() => {
-                      if (messagesFailed) props.messages.onRead();
-                      if (activityFailed) props.conversation.onRead();
-                    }}
-                  >
-                    {c.retry}
-                  </Button>
-                </Group>
+                <RetryNotice
+                  message={refreshIssue}
+                  retryLabel={c.retry}
+                  onRetry={() => {
+                    if (messagesFailed) props.messages.onRead();
+                    if (activityFailed) props.conversation.onRead();
+                  }}
+                />
               ) : null}
               {props.activityError ? (
                 <section
@@ -1011,18 +1007,11 @@ export function Chat(props: ChatProps): ReactElement {
                   }
                 >
                   {props.recentRead === "error" ? (
-                    <Group role="alert" gap="xs" justify="space-between">
-                      <Text size="sm" c="dimmed">
-                        {c.recordsError}
-                      </Text>
-                      <Button
-                        variant="subtle"
-                        size="xs"
-                        onClick={props.onReadRecent}
-                      >
-                        {c.retry}
-                      </Button>
-                    </Group>
+                    <RetryNotice
+                      message={c.recordsError}
+                      retryLabel={c.retry}
+                      onRetry={props.onReadRecent}
+                    />
                   ) : props.recentRead === "loading" ? (
                     <Text role="status" size="sm" c="dimmed">
                       {c.loading}

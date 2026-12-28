@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  ActionIcon,
   Alert,
+  Paper,
   Button,
   Group,
   Loader,
@@ -9,6 +11,7 @@ import {
   Text,
   Title,
 } from "@mantine/core";
+import { NavigationIcon } from "./NavigationIcon";
 import type { ReactNode } from "react";
 
 export interface LoadingFeedbackProps {
@@ -53,6 +56,55 @@ export function LoadingFeedback({ message }: LoadingFeedbackProps): ReactNode {
         {message}
       </Text>
     </Group>
+  );
+}
+
+interface RetryNoticeProps {
+  message: string;
+  retryLabel: string;
+  onRetry: () => void;
+  disabled?: boolean;
+  empty?: boolean;
+}
+
+export function RetryNotice({
+  message,
+  retryLabel,
+  onRetry,
+  disabled,
+  empty,
+}: RetryNoticeProps): ReactNode {
+  return (
+    <Paper withBorder p="sm" w="100%" role={empty ? "status" : "alert"}>
+      <Group gap="sm" wrap="nowrap">
+        <Text
+          component="span"
+          c={empty ? "dimmed" : "red"}
+          display="flex"
+          aria-hidden="true"
+        >
+          <NavigationIcon name="info" />
+        </Text>
+        <Text
+          size="sm"
+          flex={1}
+          style={{ minWidth: 0, overflowWrap: "anywhere" }}
+        >
+          {message}
+        </Text>
+        <ActionIcon
+          type="button"
+          variant="default"
+          size="xl"
+          aria-label={retryLabel}
+          title={retryLabel}
+          disabled={disabled}
+          onClick={onRetry}
+        >
+          <NavigationIcon name="restart" />
+        </ActionIcon>
+      </Group>
+    </Paper>
   );
 }
 

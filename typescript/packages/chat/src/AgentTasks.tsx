@@ -22,7 +22,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import classes from "./AgentTasks.module.css";
-import { LoadingFeedback } from "@chapchoo/ui/Feedback";
+import { LoadingFeedback, RetryNotice } from "@chapchoo/ui/Feedback";
 import { affects, useChanges } from "./changes";
 import { readTaskDocument } from "./agentTaskClient";
 import { ConversationMarkdown } from "./components/ConversationMarkdown";
@@ -268,14 +268,16 @@ function useTaskScreen({
   const [past, togglePast] = useState(false);
   const [expanded, expand] = useState(false);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
-  const [notice, setNotice] = useState<string>();
+  const [notice, setNotice] = useState<{
+    message: string;
+    handoverRevision?: bigint;
+  }>();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<{
     edit: "complete" | "delete";
     revision: bigint;
   }>();
   const [document, setDocument] = useState<{
-    label: string;
     text: string;
     revision: bigint;
   }>();
@@ -360,14 +362,20 @@ function useTaskScreen({
     visibility,
   ]);
 
-  async function operation(effect: () => Promise<void>): Promise<void> {
+  async function operation(
+    effect: () => Promise<void>,
+    handoverRevision?: bigint,
+  ): Promise<void> {
     if (busy) return;
     setBusy(true);
     setNotice(undefined);
     try {
       await effect();
     } catch (error) {
-      setNotice(formatError?.(error) ?? copy.actionError);
+      setNotice({
+        message: formatError?.(error) ?? copy.actionError,
+        handoverRevision,
+      });
     } finally {
       setBusy(false);
     }
@@ -422,20 +430,18 @@ function useTaskScreen({
       }
     });
   };
-  const showDocument = (
+  const showHandover = (
     summary: NonNullable<AgentTaskSnapshot["detail"]["summary"]>,
-    field: AgentTaskDocumentField,
-    label: string,
   ): void => {
     void operation(async () => {
       const text = await readTaskDocument(
         client,
         { agentId, taskId: summary.taskId },
         summary.revision,
-        field,
+        AgentTaskDocumentField.AGENT_TASK_DOCUMENT_FIELD_HANDOVER,
       );
-      setDocument({ label, text, revision: summary.revision });
-    });
+      setDocument({ text, revision: summary.revision });
+    }, summary.revision);
   };
 
   function appendTasks(): void {
@@ -542,7 +548,7 @@ function useTaskScreen({
     appendActivity,
     change,
     execute,
-    showDocument,
+    showHandover,
   };
 }
 
@@ -574,18 +580,17 @@ function TaskPresentation({
   appendActivity,
   change,
   execute,
-  showDocument,
+  showHandover,
 }: ReturnType<typeof useTaskScreen>): ReactElement {
   if (load.kind === "loading")
     return <LoadingFeedback message={copy.loading} />;
   if (load.kind === "error")
     return (
-      <Stack align="start">
-        <Alert role="alert">{load.message}</Alert>
-        <Button variant="default" onClick={reload}>
-          {copy.retry}
-        </Button>
-      </Stack>
+      <RetryNotice
+        message={load.message}
+        retryLabel={copy.retry}
+        onRetry={reload}
+      />
     );
 
   const data = load.data;
@@ -691,9 +696,14 @@ function TaskPresentation({
             {past && archived.map(row)}
           </>
         )}
-        {notice && <Alert role="alert">{notice}</Alert>}
+        {notice && <Alert role="alert">{notice.message}</Alert>}
         {!preview && page.nextCursor && (
-          <Button variant="subtle" loading={busy} onClick={appendTasks}>
+          <Button
+            variant="default"
+            leftSection={<NavigationIcon name="down" size="sm" />}
+            loading={busy}
+            onClick={appendTasks}
+          >
             {copy.more}
           </Button>
         )}
@@ -813,7 +823,8 @@ function TaskPresentation({
         <div key={run.runId} className={classes.prompt}>
           <strong>{runStates[run.state]}</strong>
           <Button
-            variant="default"
+            variant="light"
+            color="red"
             disabled={busy}
             onClick={() => execute(summary, run.runId)}
           >
@@ -821,7 +832,9 @@ function TaskPresentation({
           </Button>
         </div>
       ))}
-      {notice && !confirm && <Alert role="alert">{notice}</Alert>}
+      {notice && notice.handoverRevision === undefined && !confirm && (
+        <Alert role="alert">{notice.message}</Alert>
+      )}
       {data.working && (
         <div className={classes.block}>
           <ConversationMarkdown text={data.working} />
@@ -858,9 +871,10 @@ function TaskPresentation({
         <div className={classes.line}>
           <h3>{copy.activity}</h3>
           {activity.conversationId && (
-            <button
+            <Button
               type="button"
-              className={classes.plain}
+              variant="default"
+              rightSection={<NavigationIcon name="forward" size="sm" />}
               onClick={() =>
                 openChat({
                   taskId: summary.taskId,
@@ -870,7 +884,7 @@ function TaskPresentation({
               }
             >
               {copy.fullHistory}
-            </button>
+            </Button>
           )}
         </div>
         {!activity.executions.length && <small>{copy.noRuns}</small>}
@@ -895,7 +909,12 @@ function TaskPresentation({
           </div>
         ))}
         {activity.nextCursor && (
-          <Button variant="subtle" loading={busy} onClick={appendActivity}>
+          <Button
+            variant="default"
+            leftSection={<NavigationIcon name="down" size="sm" />}
+            loading={busy}
+            onClick={appendActivity}
+          >
             {copy.more}
           </Button>
         )}
@@ -909,17 +928,20 @@ function TaskPresentation({
             disabled={busy}
             onClick={() => {
               expand(!handover);
-              if (document?.revision !== revision)
-                showDocument(
-                  summary,
-                  AgentTaskDocumentField.AGENT_TASK_DOCUMENT_FIELD_HANDOVER,
-                  copy.handover,
-                );
+              if (document?.revision !== revision) showHandover(summary);
             }}
           >
             <NavigationIcon name={handover ? "down" : "forward"} size="sm" />
             {handover ? copy.hide : copy.handover}
           </button>
+          {notice?.handoverRevision === revision && (
+            <RetryNotice
+              message={notice.message}
+              retryLabel={copy.retry}
+              disabled={busy}
+              onRetry={() => showHandover(summary)}
+            />
+          )}
           {handover && <ConversationMarkdown text={document.text} />}
         </>
       )}
@@ -943,7 +965,7 @@ function TaskPresentation({
             {summary.revision !== confirm.revision && (
               <Alert role="alert">{copy.changed}</Alert>
             )}
-            {notice && <Alert role="alert">{notice}</Alert>}
+            {notice && <Alert role="alert">{notice.message}</Alert>}
             <Group justify="flex-end">
               <Button
                 variant="default"
