@@ -184,6 +184,10 @@ Account, installation and workspace boundaries bind retained data. Session
 loss, access denial and explicit disconnection invalidate the affected scope.
 Connection failure does not delete the saved server connection.
 
+On Web and Mac, a failed input with possible forwarding keeps removal
+available. The recovery menu omits resend and advises checking conversation
+history until a verified outcome arrives.
+
 The [native iOS Client](ios-delivery.md) uses the same owner-scoped transcript
 reads and delivery receipts. Catch-up keeps the server's finite head separate
 from the last fully received receipt. The composer keeps an unconfirmed
@@ -191,10 +195,7 @@ submission available for result lookup while the user can set it aside and
 edit a new draft. The [iOS outbox](../../../../swift/apps/chapchoo-ios/Sources/Features/Chat/ChatOutbox.swift)
 keeps the body visible in a dimmed bubble from Send until a matching user
 message or failure arrives. VoiceOver announces queued status. Failed inputs
-offer removal and eligible retries through the server. When forwarding may
-already have occurred, the failure menu keeps removal available and omits
-resend. Web, Mac and iOS advise checking conversation history until a verified
-outcome arrives. A native original
+offer removal and eligible retries through the server. A native original
 viewer opens a temporary copy under the
 currently authorized Agent and conversation. Returns to the foreground
 refresh the selected Agent's live state and available controls.
