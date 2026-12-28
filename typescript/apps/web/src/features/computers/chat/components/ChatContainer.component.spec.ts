@@ -1273,7 +1273,8 @@ test("Delete removes the queue item and invalidates only the earlier in-flight r
     page.getByText("Retained failed queue item", { exact: true }),
   ).toBeVisible();
   await captured.promise;
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: "Delivery failed" }).click();
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
   await expect(page.locator("[data-input-operation]")).toHaveCount(0);
   released.resolve();
   await expect.poll(() => reads).toBeGreaterThanOrEqual(2);

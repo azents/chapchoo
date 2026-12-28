@@ -71,10 +71,20 @@ positions. Agent actions offer reconnection and delivery checks.
 Chat fades messages behind the measured header and composer. The centered
 return button stays hidden during bottom overscroll. Chat follows the bottom
 when sending a message and as replies arrive.
+While following latest, live messages slide up 10 pt over 320 ms with the
+[same curve as web](conversation-web.md#transcript-transitions). Restored
+messages, older pages and the receipt of a visible pending message enter
+without replaying the slide. Reduce Motion disables it.
 While the reader browses earlier messages, new receipts and new live questions
 offer a jump to the latest content. Scrolling back to the bottom or using that
 action resumes following. Full History tracks its own reading position and
 offers New events while the reader inspects earlier records.
+
+[Message recovery](../../../../swift/apps/chapchoo-ios/Sources/Features/Chat/MessageRecovery.swift)
+keeps queued and failed bubbles dimmed. A retained failure has one compact
+Delivery failed button with a 44 pt touch target. Its sheet previews the message
+and offers Send Again and Remove. Dismissal leaves the message intact.
+Edit for a rejected draft and Resume for a paused input remain direct actions.
 
 At compact widths, the leading navigation button opens a full-height drawer
 from Home and Chat. At regular widths, a system split view places Home and

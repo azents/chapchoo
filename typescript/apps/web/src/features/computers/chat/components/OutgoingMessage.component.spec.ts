@@ -10,12 +10,10 @@ test("queue pagination exposes retained failures beyond the latest 24 after relo
   await expect(page.locator("[data-input-operation]")).toHaveCount(30);
   const oldest = page.locator('[data-input-operation="queue-page-0"]');
   await expect(oldest).toContainText("Queued item 0");
-  await expect(
-    oldest.getByRole("button", { name: "재시도", exact: true }),
-  ).toBeEnabled();
-  await expect(
-    oldest.getByRole("button", { name: "삭제", exact: true }),
-  ).toBeEnabled();
+  await oldest.getByRole("button", { name: "전송 실패" }).click();
+  for (const name of ["다시 보내기", "제거"]) {
+    await expect(page.getByRole("menuitem", { name })).toBeEnabled();
+  }
 });
 
 for (const width of [390, 1280]) {
@@ -43,23 +41,35 @@ for (const width of [390, 1280]) {
       if (state === "queue-waiting") {
         await expect(row.getByRole("alert")).toHaveCount(0);
       } else {
-        const retry = row.getByRole("button", { name: "재시도", exact: true });
-        const remove = row.getByRole("button", { name: "삭제", exact: true });
+        const failure = row.getByRole("button", { name: "전송 실패" });
         await expect(row.getByRole("alert")).toBeVisible();
-        await expect(retry).toHaveText("");
-        await expect(remove).toHaveText("");
-        for (const button of [retry, remove]) {
-          await expect(button).toBeEnabled();
-          await expect(button).toHaveCSS("width", "28px");
-          await expect(button).toHaveCSS("height", "28px");
-          await button.focus();
-          await expect(button).toBeFocused();
+        await expect(row.getByRole("button")).toHaveCount(1);
+        await expect(failure).toHaveCSS("height", "44px");
+        await failure.click();
+        const mobile = width === 390;
+        const choices = page.getByRole(mobile ? "dialog" : "menu");
+        const role = mobile ? "button" : "menuitem";
+        const retry = choices.getByRole(role, { name: "다시 보내기" });
+        const remove = choices.getByRole(role, { name: "제거" });
+        await expect(retry).toBeEnabled();
+        await expect(remove).toBeEnabled();
+        if (mobile) {
+          await expect(choices).toBeInViewport();
+          expect((await choices.boundingBox())?.y).toBeGreaterThan(450);
+          await expect(remove).toHaveAttribute("data-destructive", "true");
+          for (const action of [retry, remove]) {
+            await expect(action).toHaveCSS("height", "44px");
+          }
+          await expect(choices).toContainText(
+            "두 저장소의 작업 현황을 정리해줘.",
+          );
+          await choices.getByRole("button", { name: "닫기" }).click();
+        } else {
+          await page.keyboard.press("Escape");
         }
-        await retry.focus();
-        await expect(
-          page.getByRole("tooltip").filter({ hasText: "재시도" }),
-        ).toBeVisible();
-        await retry.hover();
+        await expect(choices).toBeHidden();
+        await expect(failure).toBeVisible();
+        await failure.click();
         await retry.click();
         await expect(
           page.locator('[data-input-operation="queue-failed"]'),

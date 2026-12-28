@@ -280,6 +280,7 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   state.reconcile(PendingPage())
   #expect(state.outgoing.first?.text == "Retain me")
   #expect(state.outgoing.first?.failed == true)
+  #expect(state.outgoing.first?.recovery == .choose)
   state.reconcile(PendingPage(closed: ["operation"]))
   #expect(state.outgoing.isEmpty)
 }
@@ -332,4 +333,38 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   #expect(!scroll.following)
   scroll.updateReadingGesture(atBottom: true)
   #expect(scroll.following)
+}
+
+@Test func outgoingRecoveryOnlyOffersApplicableActions() {
+  var receipt = Chapchoo_Conversations_InputAcceptance()
+  receipt.requestID = "request"
+  var item = OutgoingMessage(
+    id: receipt.requestID, text: "Hello", attachments: [], phase: .submitting)
+  #expect(item.recovery == nil)
+  item.phase = .rejected([])
+  #expect(item.recovery == .edit)
+  item.phase = .accepted(receipt)
+  #expect(item.recovery == nil)
+  var input = PendingChatInput(
+    text: item.text, attachments: [], receipt: receipt, failed: false, delivery: nil)
+  item.phase = .retained(input)
+  #expect(item.recovery == nil)
+  input.needsResume = true
+  item.phase = .retained(input)
+  #expect(item.recovery == .resume)
+}
+
+@Test func onlyNewMessagesSlideIntoTheTranscript() {
+  let head = TranscriptHead(
+    conversationID: "conversation", order: 5, pending: ["send"], questions: [])
+  func message(_ order: Int64, request: String? = nil) -> ChatMessage {
+    ChatMessage(
+      id: "receipt", order: order, fromUser: request != nil, body: "Hello",
+      attachments: [], inputRequestID: request)
+  }
+  #expect(!head.precedes(message(2)))
+  #expect(!head.precedes(message(5)))
+  #expect(!head.precedes(message(6, request: "send")))
+  #expect(head.precedes(message(6, request: "another-device")))
+  #expect(head.precedes(message(7)))
 }

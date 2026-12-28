@@ -1163,7 +1163,9 @@ test("confirmed native startup failure is explained without claiming delivery or
       .getByText("Codex 실행 실패", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("log").getByRole("button", { name: "재시도", exact: true }),
+    page
+      .getByRole("log")
+      .getByRole("button", { name: "전송 실패", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("작업 상태를 확인할 수 없음", { exact: true }),
@@ -1241,7 +1243,10 @@ test("explicit retry replaces a failed queue row and Delete removes it without c
   const log = page.getByRole("log");
   const recorded = log.locator("[data-message-id]");
   await expect(recorded).toHaveCount(2);
-  await log.getByRole("button", { name: "재시도", exact: true }).click();
+  await log.getByRole("button", { name: "전송 실패" }).click();
+  await page
+    .getByRole("menuitem", { name: "다시 보내기", exact: true })
+    .click();
   await expect(
     log.locator('[data-input-operation="queue-failed"]'),
   ).toHaveCount(0);
@@ -1250,7 +1255,8 @@ test("explicit retry replaces a failed queue row and Delete removes it without c
   ).toHaveCount(1);
   await expect(recorded).toHaveCount(2);
   await page.goto(story);
-  await log.getByRole("button", { name: "삭제", exact: true }).click();
+  await log.getByRole("button", { name: "전송 실패" }).click();
+  await page.getByRole("menuitem", { name: "제거", exact: true }).click();
   await expect(log.locator("[data-input-operation]")).toHaveCount(0);
   await expect(recorded).toHaveCount(2);
 });
