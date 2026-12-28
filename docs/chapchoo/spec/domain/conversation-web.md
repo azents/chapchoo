@@ -184,9 +184,9 @@ Account, installation and workspace boundaries bind retained data. Session
 loss, access denial and explicit disconnection invalidate the affected scope.
 Connection failure does not delete the saved server connection.
 
-On Web and Mac, a failed input with possible forwarding keeps removal
-available. The recovery menu omits resend and advises checking conversation
-history until a verified outcome arrives.
+On Web and Mac, a failed input with possible forwarding shows a warning to
+check conversation history. The user can choose Send Again or Remove.
+The client never resends the message automatically.
 
 The [native iOS Client](ios-delivery.md) uses the same owner-scoped transcript
 reads and delivery receipts. Catch-up keeps the server's finite head separate

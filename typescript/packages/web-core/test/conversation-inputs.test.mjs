@@ -147,7 +147,7 @@ test("first native binding retains the original acceptance target without retarg
   assert.deepEqual(f.acceptance.target, { notStarted: {} });
   assert.deepEqual(f.reads[0].input.scope.target, { snapshotId: "snapshot" });
 });
-test("a lost delivery receipt blocks another send until a negative result", async () => {
+test("a lost delivery receipt exposes a warning on a failed input", async () => {
   for (const possible of [true, false]) {
     const f = fixture();
     f.api.inputResult = async () => ({

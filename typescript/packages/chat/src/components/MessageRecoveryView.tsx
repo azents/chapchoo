@@ -37,14 +37,12 @@ export function MessageRecoveryView({
   );
   const actions = [
     {
-      kind: "retry",
       label: copy.retryMessage,
       icon: <OutgoingIcon kind="send" />,
       disabled: retryDisabled,
       run: onRetry,
     },
     {
-      kind: "delete",
       label: copy.deleteMessage,
       icon: <OutgoingIcon kind="delete" />,
       disabled: deleteDisabled,
@@ -52,7 +50,7 @@ export function MessageRecoveryView({
       color: "red",
       variant: "light",
     },
-  ].filter((action) => !mayHaveBeenDelivered || action.kind === "delete");
+  ];
   return (
     <Group justify="flex-end" role="alert">
       {sheet ? (
