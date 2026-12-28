@@ -551,7 +551,7 @@ private struct AgentTaskDetailView: View {
         }.font(.subheadline).padding(ChapchooTheme.contentPadding).chapchooCard()
       }
       if let document = model.document {
-        TaskMarkdownView(source: document.text)
+        MarkdownContent(source: document.text).frame(maxWidth: .infinity, alignment: .leading)
       }
       schedules(activity.schedules)
       runs(task, activity: activity)
@@ -569,7 +569,7 @@ private struct AgentTaskDetailView: View {
         if expanded {
           Group {
             if let handover = model.handover {
-              TaskMarkdownView(source: handover.text)
+              MarkdownContent(source: handover.text).frame(maxWidth: .infinity, alignment: .leading)
             } else if model.error != nil {
               Button("Try Again") { Task { await model.loadHandover(revision: task.revision) } }
             } else {

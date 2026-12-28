@@ -706,12 +706,18 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(
       app.staticTexts["Earlier reply 20"].wait(for: \.isHittable, toEqual: true, timeout: 10))
 
-    availability.replies.withLock { $0.append("Arrived at the bottom") }
+    availability.replies.withLock {
+      $0.append("## Overview\n\n> Quoted reply\n\nArrived at the bottom")
+    }
     availability.changed()
     let latest = app.staticTexts["Arrived at the bottom"]
     XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 10))
     XCTAssertLessThanOrEqual(latest.frame.maxY, transcript.frame.maxY)
     XCTAssertEqual(latest.frame.minX, leading, accuracy: 1)
+    let quote = app.staticTexts["Quoted reply"]
+    XCTAssertTrue(quote.exists)
+    XCTAssertGreaterThan(quote.frame.minX, leading)
+    XCTAssertTrue(app.staticTexts["Overview"].exists)
     XCTAssertFalse(jump.exists)
     capture("Following replies", in: app)
 

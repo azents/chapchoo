@@ -80,6 +80,17 @@ offer a jump to the latest content. Scrolling back to the bottom or using that
 action resumes following. Full History tracks its own reading position and
 offers New events while the reader inspects earlier records.
 
+[Chat Markdown](../../../../swift/apps/chapchoo-ios/Sources/DesignSystem/MarkdownContent.swift)
+uses a [native GFM parser](../../../../swift/apps/chapchoo-ios/Sources/DesignSystem/MarkdownDocument.swift)
+for messages, retained prose, request descriptions and task documents.
+Quotes use a leading rule and inset. Tables scroll horizontally. Headings,
+nested lists, read-only task markers, code, emphasis, links, strikethrough and
+footnotes retain their structure. User bubbles preserve soft line breaks,
+including while pending. Agent prose follows Markdown line breaks.
+Raw HTML is skipped, images show alternative text without a network request
+and only HTTP, HTTPS and email links can open. Voice captions, commands,
+diffs and original tool input and output remain literal.
+
 [Message recovery](../../../../swift/apps/chapchoo-ios/Sources/Features/Chat/MessageRecovery.swift)
 keeps queued and failed bubbles dimmed. A retained failure has one compact
 Delivery failed button with a 44 pt touch target. Its sheet previews the message
