@@ -371,13 +371,7 @@ impl Host {
         let crate::workspaces::Placement {
             storage, recovery, ..
         } = tokio::task::spawn_blocking(move || {
-            crate::workspaces::open_placement(
-                &root,
-                &root,
-                &id,
-                crate::workspaces::Open::Execution,
-                None,
-            )
+            crate::workspaces::open_placement(&root, &id, crate::workspaces::Open::Execution, None)
         })
         .await
         .map_err(|_| DesktopError::Workspace)?

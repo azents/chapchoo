@@ -613,9 +613,8 @@ async fn workspace(
             .parent()
             .and_then(std::path::Path::parent)
             .ok_or(Error::Storage)?;
-        let placement =
-            crate::workspaces::open_placement(data, &directory, &agent, access, Some(scope))
-                .map_err(|_| Error::WorkspaceUnavailable)?;
+        let placement = crate::workspaces::open_placement(data, &agent, access, Some(scope))
+            .map_err(|_| Error::WorkspaceUnavailable)?;
         let attachments = crate::workspaces::attachments(data, &placement.storage)
             .map_err(|_| Error::WorkspaceUnavailable)?;
         Ok((placement, attachments))

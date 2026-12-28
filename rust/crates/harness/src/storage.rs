@@ -78,24 +78,19 @@ impl NativeStorage {
     /// The Mac catalog has authorized this descriptor. Keep a shared generation
     /// lease for the lifetime of every clone, including the native session.
     pub fn placed(
-        application: &Path,
-        agent: &str,
+        saved: PathBuf,
+        parent: fs::File,
         path: PathBuf,
         workspace: fs::File,
         lease: fs::File,
         prepare: bool,
     ) -> Result<Self, Error> {
-        if !local_agent_name(agent) {
-            return Err(Error::Storage);
-        }
         let open = if prepare {
             private_directory
         } else {
             existing_private_directory
         };
-        let app = saved_directory(application)?;
-        let agents = open(&app, "agents")?;
-        let saved_handle = Arc::new(open(&agents, agent)?);
+        let saved_handle = Arc::new(parent);
         let native = open(&saved_handle, ".chapchoo-native")?;
         for class in PrivateClass::ALL {
             if !matches!(class, PrivateClass::Workspace) {
@@ -103,11 +98,10 @@ impl NativeStorage {
             }
         }
         if prepare {
-            for dir in [&native, saved_handle.as_ref(), &agents, &app] {
+            for dir in [&native, saved_handle.as_ref()] {
                 dir.sync_all().map_err(|_| Error::Storage)?;
             }
         }
-        let saved = application.join("agents").join(agent);
         let storage = Self {
             root: saved.join(".chapchoo-native"),
             saved,
@@ -122,45 +116,26 @@ impl NativeStorage {
         Ok(storage)
     }
 
-    /// Prepare a default workspace under the native host's application data.
     #[cfg(test)]
-    pub fn open_local_agent(application_data: &Path, agent_id: &str) -> Result<Self, Error> {
-        if !local_agent_name(agent_id) {
+    pub(crate) fn test_placement(root: &Path, handle: &str, prepare: bool) -> Result<Self, Error> {
+        if handle.is_empty()
+            || !handle
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        {
             return Err(Error::Storage);
         }
-        let application = saved_directory(application_data)?;
-        let agents = private_directory(&application, "agents")?;
-        let agent = private_directory(&agents, agent_id)?;
-        let storage = Self::open_saved(application_data.join("agents").join(agent_id), agent)?;
-        agents.sync_all().map_err(|_| Error::Storage)?;
-        application.sync_all().map_err(|_| Error::Storage)?;
-        Ok(storage)
-    }
-
-    /// Open the exact prepared Agent storage without creating any directories.
-    #[cfg(test)]
-    pub fn reopen_local_agent(application_data: &Path, agent_id: &str) -> Result<Self, Error> {
-        if !local_agent_name(agent_id) {
-            return Err(Error::Storage);
-        }
-        let application = saved_directory(application_data)?;
-        let agents = existing_private_directory(&application, "agents")?;
-        let saved_handle = Arc::new(existing_private_directory(&agents, agent_id)?);
-        let native = existing_private_directory(&saved_handle, ".chapchoo-native")?;
-        for class in PrivateClass::ALL {
-            existing_private_directory(&native, class.name())?;
-        }
-        let workspace_handle = workspace_descriptor(&native)?;
-        let saved = application_data.join("agents").join(agent_id);
-        Ok(Self {
-            root: saved.join(".chapchoo-native"),
-            saved,
-            saved_handle,
-            #[cfg(target_os = "macos")]
-            record_process: None,
-            placement: None,
-            workspace_handle,
-        })
+        let open = if prepare {
+            private_directory
+        } else {
+            existing_private_directory
+        };
+        let lease = saved_directory(root)?;
+        let parent = open(&lease, handle)?;
+        let workspace = open(&parent, "workspace")?;
+        let saved = root.join(handle);
+        let path = saved.join("workspace");
+        Self::placed(saved, parent, path, workspace, lease, prepare)
     }
 
     /// Validate the supplied saved mount and prepare private product-owned classes.
@@ -248,13 +223,6 @@ impl NativeStorage {
 fn workspace_descriptor(native: &fs::File) -> Result<crate::AttachmentDirectory, Error> {
     let workspace = existing_private_directory(native, PrivateClass::Workspace.name())?;
     crate::AttachmentDirectory::from_authorized_directory(workspace).map_err(|_| Error::Storage)
-}
-
-fn local_agent_name(agent_id: &str) -> bool {
-    !agent_id.is_empty()
-        && agent_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn existing_private_directory(parent: &fs::File, name: &str) -> Result<fs::File, Error> {
@@ -345,16 +313,16 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         let data = root.path().canonicalize()?;
-        let first = NativeStorage::open_local_agent(&data, "A-first")?;
-        let second = NativeStorage::open_local_agent(&data, "A-second")?;
+        let first = NativeStorage::test_placement(&data, "A-first", true)?;
+        let second = NativeStorage::test_placement(&data, "A-second", true)?;
         let name = "notes.txt";
         fs::write(first.workspace().join(name), b"retained")?;
-        let reopened = NativeStorage::open_local_agent(&data, "A-first")?;
+        let reopened = NativeStorage::test_placement(&data, "A-first", true)?;
         assert_eq!(fs::read(reopened.workspace().join(name))?, b"retained");
         assert!(!second.workspace().join(name).exists());
-        std::os::unix::fs::symlink(first.saved_root(), data.join("agents/A-alias"))?;
-        assert!(NativeStorage::open_local_agent(&data, "A-alias").is_err());
-        assert!(NativeStorage::open_local_agent(&data, "../outside").is_err());
+        std::os::unix::fs::symlink(first.saved_root(), data.join("A-alias"))?;
+        assert!(NativeStorage::test_placement(&data, "A-alias", true).is_err());
+        assert!(NativeStorage::test_placement(&data, "../outside", true).is_err());
         Ok(())
     }
     #[test]
@@ -375,17 +343,17 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         let application = fs::canonicalize(root.path())?;
-        let storage = NativeStorage::open_local_agent(&application, "agent-first")?;
-        let sibling = NativeStorage::open_local_agent(&application, "agent-second")?;
+        let storage = NativeStorage::test_placement(&application, "agent-first", true)?;
+        let sibling = NativeStorage::test_placement(&application, "agent-second", true)?;
         fs::write(storage.workspace().join("retained.txt"), "first")?;
         fs::write(sibling.workspace().join("retained.txt"), "second")?;
-        let existing = NativeStorage::reopen_local_agent(&application, "agent-first")?;
+        let existing = NativeStorage::test_placement(&application, "agent-first", false)?;
         assert_eq!(
             fs::read_to_string(existing.workspace().join("retained.txt"))?,
             "first"
         );
         fs::rename(existing.workspace(), existing.root().join("offline"))?;
-        assert!(NativeStorage::reopen_local_agent(&application, "agent-first").is_err());
+        assert!(NativeStorage::test_placement(&application, "agent-first", false).is_err());
         assert!(existing.attachment_workspace().is_err());
         assert!(!existing.workspace().exists());
         fs::create_dir(existing.workspace())?;

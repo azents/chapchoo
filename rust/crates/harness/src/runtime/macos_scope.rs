@@ -251,7 +251,7 @@ mod tests {
     async fn retires_the_exact_root_and_leaves_its_background_process_running() -> TestResult {
         let root = tempfile::tempdir()?;
         let root = root.path().canonicalize()?;
-        let storage = NativeStorage::open_local_agent(&root, "first")?;
+        let storage = NativeStorage::test_placement(&root, "first", true)?;
         let marker = storage.home().join("background-pid");
         let mut scope = MacScope::new();
         let mut child = command(&storage, Path::new("/bin/sh"))?
