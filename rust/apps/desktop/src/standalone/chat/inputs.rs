@@ -254,6 +254,7 @@ pub(in crate::standalone) struct InputState {
     preparation: Option<SetupPreparation>,
     inserted_native_message_id: Option<String>,
     needs_execution: bool,
+    may_have_been_delivered: bool,
 }
 
 impl InputState {
@@ -307,6 +308,8 @@ pub(in crate::standalone) async fn chat_input_status(
         && !host.has_execution(&scope.agent_id).await;
     use ConversationInputDelivery::{Known, PossibleForwarding};
     use ConversationInputOutcome::{Failed, Inserted, Steered};
+    let may_have_been_delivered =
+        status.failed && matches!(status.delivery, Some(PossibleForwarding));
     let (observation, inserted_native_message_id) = match status.delivery {
         _ if status.failed || matches!(preparation, Some(SetupPreparation::Failed { .. })) => {
             ("failed", None)
@@ -328,6 +331,7 @@ pub(in crate::standalone) async fn chat_input_status(
         preparation,
         inserted_native_message_id,
         needs_execution,
+        may_have_been_delivered,
     }))
 }
 
