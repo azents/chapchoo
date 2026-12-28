@@ -222,6 +222,7 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       value.conversation.conversationID = "fixture-conversation"
       value.conversation.snapshotID = "fixture-snapshot"
       value.conversation.status = .ready
+      value.attachmentUploadAvailable = true
       if let work = availability.work.withLock({ $0 }) { value.work = work }
       if availability.voiceReady.withLock({ $0 }) {
         value.conversation.nativeSessionID = "fixture-native"
@@ -695,9 +696,25 @@ final class ConnectedChatTests: XCTestCase {
     close.tap()
     XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     XCTAssertEqual(voice.frame, voiceFrame)
+    exercisePhotoPicker(app)
     exerciseWork(app, availability: availability, voice: voice)
     exerciseTranscript(app, availability: availability)
     return true
+  }
+
+  @MainActor
+  private static func exercisePhotoPicker(_ app: XCUIApplication) {
+    let attach = app.buttons["Attach"]
+    XCTAssertTrue(attach.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    attach.tap()
+    app.buttons["Choose Photo"].tap()
+    let cancel = app.buttons["Cancel"]
+    guard cancel.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+      XCTFail("Choose Photo did not open the photo picker.")
+      return
+    }
+    cancel.tap()
+    XCTAssertTrue(attach.wait(for: \.isHittable, toEqual: true, timeout: 10))
   }
 
   @MainActor
