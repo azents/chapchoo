@@ -831,6 +831,111 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
             .await?
             .is_none()
     );
+    // A local Computer has no cloud power intent. Its own live Agent
+    // execution must still apply saved changes without an incoming message.
+    let Some(ConnectionStartupAdmission::Dispatch {
+        conversation_id,
+        operation_id,
+        ..
+    }) = store
+        .admit_connection_startup(&install.computer_id, &first_route)
+        .await?
+        .pop()
+    else {
+        return Err("Missing local startup".into());
+    };
+    let draft = ConversationInputPreparation {
+        agent_id: first_agent,
+        conversation_id: &conversation_id,
+        operation_id: &operation_id,
+    };
+    let original = store
+        .project_instructions_for_startup(&first_route, first_agent, &conversation_id)
+        .await?;
+    let tools = br#"{"tools":[]}"#;
+    store
+        .seal_startup_project_instructions(&first_route, &draft, &original, tools, now)
+        .await?;
+    let snapshot = SnapshotId::parse("local-prompt-source".into())?;
+    let native_session = NativeConversationId::parse("local-prompt-native".into())?;
+    store
+        .bind_conversation_source(
+            &source_a,
+            &SourceBinding {
+                conversation_id: conversation_id.clone(),
+                expected_previous: None,
+                snapshot: snapshot.clone(),
+                native_session: native_session.clone(),
+            },
+        )
+        .await?;
+    store
+        .complete_conversation_source(&source_a, &conversation_id, &snapshot, None)
+        .await?;
+    let ready = chapchoo_persistence::ConversationPreparationOutcome::SessionReady(
+        chapchoo_persistence::ConversationDeliveryTarget {
+            snapshot,
+            native_session,
+        },
+    );
+    store
+        .complete_conversation_input_preparation(&source_a, &draft, &ready)
+        .await?;
+    for text in ["first", "latest"] {
+        store
+            .save_system_prompt(&install.owner, first_agent, text, now)
+            .await?;
+    }
+    let latest = store
+        .project_instructions_for_startup(&first_route, first_agent, &conversation_id)
+        .await?;
+    assert_eq!(latest.sources[0].text, "latest");
+    let Some(ConnectionStartupAdmission::Dispatch {
+        operation_id: refresh,
+        execution_id,
+        ..
+    }) = store
+        .admit_project_refresh(
+            &first_route,
+            first_agent,
+            &conversation_id,
+            &latest,
+            tools,
+            now,
+        )
+        .await?
+    else {
+        return Err("Live local execution did not refresh".into());
+    };
+    assert_eq!(execution_id, first.execution_id);
+    assert!(
+        store
+            .connection_startup_may_dispatch(&install.computer_id, &first_route, &refresh)
+            .await?
+    );
+    store
+        .complete_conversation_input_preparation(
+            &source_a,
+            &ConversationInputPreparation {
+                operation_id: &refresh,
+                ..draft
+            },
+            &ready,
+        )
+        .await?;
+    assert!(
+        store
+            .admit_project_refresh(
+                &first_route,
+                first_agent,
+                &conversation_id,
+                &latest,
+                tools,
+                now
+            )
+            .await?
+            .is_none()
+    );
     let mixed = ConnectorSource {
         session_id: &first.id,
         control_id: &second_owner.control_id,

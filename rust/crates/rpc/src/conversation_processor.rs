@@ -1,6 +1,9 @@
 //! Actual server input processing over existing exact-call PeerDelivery.
 use crate::PeerDelivery;
-use chapchoo_domain::{ComputerKind, ConversationSource, ConversationTarget, HarnessSupply};
+use chapchoo_domain::{
+    ComputerKind, ConversationSource, ConversationTarget, ExecutionConfiguration, HarnessSupply,
+    Initialization,
+};
 use chapchoo_protocol::{control, conversations as wire};
 use chapchoo_service::{
     AcceptanceTime, AcceptedConversationInput, AgentSummary, AttachmentForwardingStage,
@@ -347,10 +350,7 @@ impl ConversationControlProcessor {
                         && current.source.snapshot() == Some(&target.snapshot)
                         && current.native_session_id.as_ref() == Some(&target.native_session)
                     {
-                        let selected = self
-                            .conversation
-                            .queued_project_instructions(&authority)
-                            .await?;
+                        let required = ConversationService::required_session_instructions()?;
                         let effective_operation =
                             startup_operation.as_deref().unwrap_or(&input.receipt.id);
                         let evidence = self
@@ -362,8 +362,16 @@ impl ConversationControlProcessor {
                         if evidence.as_ref().is_none_or(|evidence| {
                             evidence.operation_id != effective_operation
                                 || evidence.conversation_id != input.receipt.conversation_id
-                                || evidence.instructions != selected
-                                || evidence.tool_catalog != catalog
+                                || ExecutionConfiguration {
+                                    instructions: &evidence.instructions,
+                                    tools: &evidence.tool_catalog,
+                                }
+                                .initialization_for(
+                                    &ExecutionConfiguration {
+                                        instructions: &required,
+                                        tools: &catalog,
+                                    },
+                                ) == Initialization::BeforeInput
                         }) {
                             if let Some(latest) = self
                                 .conversation

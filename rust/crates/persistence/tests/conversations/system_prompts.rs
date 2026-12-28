@@ -209,35 +209,35 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
     store
         .save_system_prompt(&actor, &f.agent.id, "new desired", f.now)
         .await?;
+    let mut desired = selected.clone();
+    desired.sources[1].text = "new desired".into();
     assert!(
-        matches!(
-            store
-                .begin_conversation_input_forwarding(
-                    &actor,
-                    &route,
-                    &forwarding,
-                    f.now,
-                    &f.claim(store, forwarding.conversation_id, forwarding.operation_id)
-                        .await?
-                )
-                .await,
-            Err(StoreError::InvalidTransition)
-        ),
-        "An already applied older selection cannot authorize a new effect after save"
+        store
+            .admit_project_refresh(
+                &route,
+                &f.agent.id,
+                &accepted.conversation_id,
+                &desired,
+                catalog,
+                f.now
+            )
+            .await?
+            .is_none(),
+        "An owner edit must leave the ready session available to queued input"
     );
-    store
-        .save_system_prompt(&actor, &f.agent.id, original, f.now)
-        .await?;
-    store
-        .begin_conversation_input_forwarding(
-            &actor,
-            &route,
-            &forwarding,
-            f.now,
-            &f.claim(store, forwarding.conversation_id, forwarding.operation_id)
-                .await?,
-        )
-        .await?;
+    assert!(matches!(
+        store
+            .begin_conversation_input_forwarding(
+                &actor,
+                &route,
+                &forwarding,
+                f.now,
+                &f.claim(store, forwarding.conversation_id, forwarding.operation_id)
+                    .await?,
+            )
+            .await?,
+        chapchoo_persistence::ConversationForwardingAdmission::Granted(_)
+    ));
     store
         .save_system_prompt(&actor, &f.agent.id, "saved after effect grant", f.now)
         .await?;
@@ -443,55 +443,18 @@ async fn exercise_forwarding_save_race(
         store.system_prompt(&actor, &f.agent.id, f.now).await?,
         "racing save"
     );
-    match admission {
-        Ok(chapchoo_persistence::ConversationForwardingAdmission::Granted(_)) => {
-            assert!(matches!(
-                store
-                    .begin_conversation_input_forwarding(
-                        &actor,
-                        &route,
-                        &forwarding,
-                        f.now,
-                        &f.claim(store, forwarding.conversation_id, forwarding.operation_id)
-                            .await?
-                    )
-                    .await?,
-                chapchoo_persistence::ConversationForwardingAdmission::Existing(
-                    chapchoo_persistence::ConversationInputDelivery::PossibleForwarding
-                )
-            ));
-        }
-        Err(StoreError::InvalidTransition) => {
-            assert!(
-                store
-                    .conversation_input_delivery(
-                        &actor,
-                        &f.agent.id,
-                        conversation,
-                        &input.id,
-                        f.now,
-                    )
-                    .await?
-                    .is_none()
-            );
-            assert!(matches!(
-                store
-                    .begin_conversation_input_forwarding(
-                        &actor,
-                        &route,
-                        &forwarding,
-                        f.now,
-                        &f.claim(store, forwarding.conversation_id, forwarding.operation_id)
-                            .await?
-                    )
-                    .await,
-                Err(StoreError::InvalidTransition)
-            ));
-        }
-        other => {
-            return Err(format!("Unexpected save/forward serialization result: {other:?}").into());
-        }
-    }
+    assert!(matches!(
+        admission?,
+        chapchoo_persistence::ConversationForwardingAdmission::Granted(_)
+    ));
+    assert!(matches!(
+        store
+            .begin_conversation_input_forwarding(&actor, &route, &forwarding, f.now, &claim)
+            .await?,
+        chapchoo_persistence::ConversationForwardingAdmission::Existing(
+            chapchoo_persistence::ConversationInputDelivery::PossibleForwarding
+        )
+    ));
     assert!(
         store
             .conversation_input_reference(

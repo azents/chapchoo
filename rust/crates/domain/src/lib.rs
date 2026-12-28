@@ -24,6 +24,7 @@ mod email;
 mod form_text;
 mod github;
 mod handle;
+mod initialization;
 mod installation_setting;
 pub mod local_mcp;
 mod password;
@@ -84,6 +85,7 @@ pub use handle::{Handle, InvalidHandle};
 pub use installation_setting::{EffectiveSetting, SettingSource};
 /// Latest millisecond representable by the account timestamp contract.
 pub const MAX_ACCOUNT_TIMESTAMP_MS: i64 = 253_402_300_799_999;
+pub use initialization::{ExecutionConfiguration, Initialization};
 pub use password::{Password, PasswordPolicyError};
 pub use project_instructions::{
     InstructionSource, InstructionSourceKind, InvalidProjectInstructions,
