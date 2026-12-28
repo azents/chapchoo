@@ -383,6 +383,11 @@ without claiming complete AAA conformance. Hover styling is gated by the
 
 ### Drawers
 
+On compact iOS screens with a navigation drawer, support a rightward swipe
+from the left edge in addition to the toolbar button. The shared drawer host
+owns the gesture across Home and Chat. Leave vertical scrolling, gestures
+that begin inside the page, modal sheets and the regular sidebar unaffected.
+
 Drawer bodies begin with a top inset below the header: 16px in balanced desktop
 density and `xl` (24px) otherwise, including when a narrow title wraps.
 This is shared theme behavior; pages retain their own internal content spacing.

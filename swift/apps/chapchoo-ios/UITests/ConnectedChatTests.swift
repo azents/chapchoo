@@ -7,6 +7,7 @@ import Synchronization
 import XCTest
 
 private final class ActivityAvailability: Sendable {
+  let work = Mutex<Chapchoo_Conversations_ConversationWorkSummary?>(nil)
   let voiceReady = Mutex(false)
   let attempts = Mutex(0)
   let unavailable = Mutex(false)
@@ -221,6 +222,7 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       value.conversation.conversationID = "fixture-conversation"
       value.conversation.snapshotID = "fixture-snapshot"
       value.conversation.status = .ready
+      if let work = availability.work.withLock({ $0 }) { value.work = work }
       if availability.voiceReady.withLock({ $0 }) {
         value.conversation.nativeSessionID = "fixture-native"
       }
@@ -690,14 +692,59 @@ final class ConnectedChatTests: XCTestCase {
     close.tap()
     XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     XCTAssertEqual(voice.frame, voiceFrame)
+    exerciseWork(app, availability: availability, voice: voice)
     exerciseTranscript(app, availability: availability)
     return true
+  }
+
+  @MainActor
+  private static func exerciseWork(
+    _ app: XCUIApplication, availability: ActivityAvailability, voice: XCUIElement
+  ) {
+    let frame = voice.frame
+    let summary = app.buttons["current-work"]
+    XCTAssertFalse(summary.exists)
+    availability.work.withLock {
+      $0 = .with {
+        $0.id = "work"
+        $0.title = "Review files"
+        $0.tasks = [
+          .with {
+            $0.text = "Read files"
+            $0.status = .completed
+          },
+          .with {
+            $0.text = "Compare revisions"
+            $0.status = .inProgress
+          },
+        ]
+      }
+    }
+    availability.changed()
+    XCTAssertTrue(summary.waitForExistence(timeout: 10))
+    XCTAssertTrue(summary.label.contains("1/2"))
+    summary.tap()
+    let step = app.staticTexts["Compare revisions"]
+    XCTAssertTrue(step.waitForExistence(timeout: 5))
+    XCTAssertEqual(voice.frame, frame)
+    capture("Expanded work", in: app)
+    availability.work.withLock { $0?.tasks[1].status = .completed }
+    availability.changed()
+    XCTAssertTrue(
+      summary.wait(for: \.label, toEqual: "Current work, Review files, 2/2", timeout: 10))
+    XCTAssertTrue(step.exists)
+    availability.work.withLock { $0 = nil }
+    availability.changed()
+    XCTAssertTrue(summary.waitForNonExistence(timeout: 10))
+    XCTAssertEqual(voice.frame, frame)
   }
 
   @MainActor
   private static func exerciseTranscript(_ app: XCUIApplication, availability: ActivityAvailability)
   {
     let transcript = app.scrollViews["chat-transcript"]
+    let composer = app.descendants(matching: .any).matching(identifier: "message-composer")
+      .firstMatch
     let leading = app.staticTexts[ConnectedChatFixture.body].frame.minX
     XCTAssertGreaterThan(leading, transcript.frame.minX)
     let jump = app.buttons["View new messages"]
@@ -712,7 +759,9 @@ final class ConnectedChatTests: XCTestCase {
     availability.changed()
     let latest = app.staticTexts["Arrived at the bottom"]
     XCTAssertTrue(latest.wait(for: \.isHittable, toEqual: true, timeout: 10))
-    XCTAssertLessThanOrEqual(latest.frame.maxY, transcript.frame.maxY)
+    XCTAssertLessThan(transcript.frame.minY, app.buttons["Open Navigation"].frame.midY)
+    XCTAssertGreaterThan(transcript.frame.maxY, composer.frame.midY)
+    XCTAssertLessThanOrEqual(latest.frame.maxY, composer.frame.minY)
     XCTAssertEqual(latest.frame.minX, leading, accuracy: 1)
     let quote = app.staticTexts["Quoted reply"]
     XCTAssertTrue(quote.exists)
@@ -749,12 +798,10 @@ final class ConnectedChatTests: XCTestCase {
     let longReply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Line 1"))
       .firstMatch
     XCTAssertTrue(longReply.wait(for: \.isHittable, toEqual: true, timeout: 10))
-    XCTAssertLessThanOrEqual(longReply.frame.maxY, transcript.frame.maxY + 1)
+    XCTAssertLessThanOrEqual(longReply.frame.maxY, composer.frame.minY + 1)
     XCTAssertFalse(jump.exists)
     capture("End of a long reply", in: app)
 
-    let composer = app.descendants(matching: .any).matching(identifier: "message-composer")
-      .firstMatch
     composer.tap()
     composer.typeText("Hi")
     app.buttons["Send"].tap()
@@ -777,7 +824,7 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertEqual(transcript.staticTexts.matching(identifier: "Hi").count, 1)
     XCTAssertTrue(sender.exists)
     XCTAssertGreaterThan(transcript.staticTexts["Hi"].frame.midX, transcript.frame.midX)
-    XCTAssertLessThanOrEqual(confirmed.frame.maxY, transcript.frame.maxY + 1)
+    XCTAssertLessThanOrEqual(confirmed.frame.maxY, composer.frame.minY + 1)
     XCTAssertFalse(down.exists)
     XCTAssertTrue(app.keyboards.firstMatch.exists)
     capture("Confirmed reply with keyboard", in: app)
@@ -826,7 +873,9 @@ final class ConnectedChatTests: XCTestCase {
       XCTFail("The iPhone Chat did not expose the navigation drawer.")
       return
     }
-    open.tap()
+    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.45))
+    let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.45))
+    edge.press(forDuration: 0.05, thenDragTo: inside)
     XCTAssertTrue(home.waitForExistence(timeout: 10))
     XCTAssertTrue(corgi.exists)
     capture("Navigation drawer", in: app)
@@ -841,7 +890,8 @@ final class ConnectedChatTests: XCTestCase {
     home.tap()
     XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))
 
-    open.tap()
+    edge.press(forDuration: 0.05, thenDragTo: inside)
+    XCTAssertTrue(chooser.waitForExistence(timeout: 5))
     chooser.tap()
     XCTAssertTrue(addServer.waitForExistence(timeout: 10))
     let addAccount = app.buttons["Add Account to 127.0.0.1"]

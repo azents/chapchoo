@@ -101,7 +101,7 @@ final class ClientModel {
     case launching
     case addServer
     case serverList
-    case loading(String)
+    case loading(ConnectionAttempt)
     case signIn(SignIn)
     case workspace(ActiveClient)
     case unavailable(ConnectionAttempt?, String)
@@ -261,7 +261,7 @@ final class ClientModel {
 
   func connect(_ attempt: ConnectionAttempt) {
     let server = attempt.server
-    navigate(to: .loading(server.name))
+    navigate(to: .loading(attempt))
     run { [self] in
       do {
         if server.isMac {

@@ -30,6 +30,10 @@ struct MessageRecovery: View {
       }
     case .choose:
       if let input = item.input {
+        if input.mayHaveBeenDelivered {
+          Text("This message may have been delivered. Check the conversation history.")
+            .font(.footnote).foregroundStyle(ChapchooTheme.muted)
+        }
         Button {
           choosing = true
         } label: {
@@ -56,6 +60,10 @@ struct MessageRecovery: View {
           Text(item.text)
             .font(.subheadline).foregroundStyle(ChapchooTheme.muted)
             .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 4)
+          if input.mayHaveBeenDelivered {
+            Text("This message may have been delivered. Check the conversation history.").font(
+              .footnote)
+          }
           Button {
             choosing = false
             model.retryPending(input)

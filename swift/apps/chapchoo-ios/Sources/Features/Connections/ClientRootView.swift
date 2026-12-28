@@ -44,10 +44,10 @@ struct ClientRootView: View {
               .id(
                 SignInIdentity(
                   destination: target.destination, expectedAccountID: target.expectedAccount?.id))
-          case .loading(let name):
-            ChapchooLoading("Connecting to \(name)…")
-              .navigationTitle("Chapchoo")
-              .toolbar { Button("Servers", action: backToConnections) }
+          case .loading(let attempt):
+            ChapchooLoading("Connecting to \(attempt.server.name)…")
+              .chapchooCanvas()
+              .toolbar { connectionToolbar }
           case .unavailable(let attempt, let message):
             ContentUnavailableView {
               Label("Connection unavailable", systemImage: "wifi.exclamationmark")
@@ -58,8 +58,9 @@ struct ClientRootView: View {
                 Button("Try Again") { model.connect(attempt) }
                 if attempt.server.id.scheme == "http" { LocalNetworkSettingsLink() }
               }
-              Button("Servers", action: backToConnections)
             }
+            .chapchooCanvas()
+            .toolbar { connectionToolbar }
             .task(id: scenePhase) {
               if scenePhase == .active, let attempt { await model.retrySavedMac(attempt) }
             }
@@ -71,23 +72,36 @@ struct ClientRootView: View {
         }
       }
     }
-    .accessibilityHidden(connectionInProgress != nil)
-    .allowsHitTesting(connectionInProgress == nil)
+    .drawerEdgeSwipe(enabled: sizeClass == .compact && connectionAttempt != nil && drawer == nil) {
+      drawer = .navigation
+    }
+    .accessibilityHidden(showsConnectionDrawer)
+    .allowsHitTesting(!showsConnectionDrawer)
     .overlay {
-      if let connecting = connectionInProgress {
-        ClientDrawerFrame(close: closeConnectingDrawer) {
-          VStack(alignment: .leading, spacing: ChapchooTheme.contentSpacing) {
-            HStack {
-              Text("Connections").font(.headline)
-              Spacer()
-              DrawerIconButton(
-                title: "Close Navigation", symbol: "xmark", action: closeConnectingDrawer
-              )
-              .keyboardShortcut(.cancelAction)
-            }
-            ChapchooLoading("Connecting to \(connecting)…")
+      if showsConnectionDrawer, let attempt = connectionAttempt {
+        ConnectionDrawer(
+          page: Binding(
+            get: { drawer },
+            set: { page in
+              drawer = page
+              if page == nil { connectionReturn?.successPage = nil }
+            }), destination: attempt.server.destination,
+          account: attempt.account, servers: model.registry.servers,
+          connectionAction: switchWhileConnecting,
+          manageServers: {
+            drawer = nil
+            connectionReturn = nil
+            model.showServers()
           }
-          .padding(ChapchooTheme.contentPadding)
+        ) {
+          if case .unavailable(_, let message) = model.screen {
+            ChapchooRetryNotice(message: message) { model.connect(attempt) }
+              .padding(ChapchooTheme.sheetInset)
+          } else {
+            ChapchooLoading("Connecting to \(attempt.server.name)…")
+              .padding(ChapchooTheme.sheetInset)
+          }
+          Spacer()
         }
       }
     }
@@ -117,17 +131,45 @@ struct ClientRootView: View {
   }
 
   private var drawerAvailable: Bool {
+    activeScope != nil || connectionAttempt != nil
+  }
+
+  private var connectionAttempt: ClientModel.ConnectionAttempt? {
     switch model.screen {
-    case .workspace, .loading: true
-    case .launching, .addServer, .serverList, .signIn, .unavailable, .changed: false
+    case .loading(let attempt): attempt
+    case .unavailable(let attempt, _): attempt
+    default: nil
     }
   }
 
-  private var connectionInProgress: String? {
-    if sizeClass == .compact, drawer != nil, case .loading(let name) = model.screen {
-      return name
+  private var showsConnectionDrawer: Bool {
+    sizeClass == .compact && drawer != nil && connectionAttempt != nil
+  }
+
+  @ToolbarContentBuilder private var connectionToolbar: some ToolbarContent {
+    if sizeClass == .compact && connectionAttempt != nil {
+      ToolbarItem(placement: .topBarLeading) {
+        Button("Open Navigation", systemImage: "line.3.horizontal") { drawer = .navigation }
+          .labelStyle(.iconOnly)
+      }
+    } else {
+      ToolbarItem { Button("Servers", action: backToConnections) }
     }
-    return nil
+  }
+
+  private func switchWhileConnecting(_ action: WorkspaceConnectionAction) {
+    switch action {
+    case .select(let server, let account):
+      drawer = .navigation
+      connectionReturn = ConnectionReturn(scope: connectionReturn?.scope, successPage: .navigation)
+      model.select(server, account: account)
+    case .addAccount(let server):
+      drawer = nil
+      model.select(server, addAccount: true)
+    case .addServer:
+      drawer = nil
+      model.showAddServer()
+    }
   }
 
   private func changeConnection(_ action: WorkspaceConnectionAction, from active: ActiveClient) {
@@ -139,23 +181,7 @@ struct ClientRootView: View {
       return
     }
     connectionReturn = ConnectionReturn(scope: active.scope)
-    switch action {
-    case .select(let server, let account):
-      drawer = .navigation
-      connectionReturn?.successPage = .navigation
-      model.select(server, account: account)
-    case .addAccount(let server):
-      drawer = nil
-      model.select(server, addAccount: true)
-    case .addServer:
-      drawer = nil
-      model.showAddServer()
-    }
-  }
-
-  private func closeConnectingDrawer() {
-    drawer = nil
-    connectionReturn?.successPage = nil
+    switchWhileConnecting(action)
   }
 
   private func backToConnections() {
@@ -170,7 +196,7 @@ struct ClientRootView: View {
       return
     }
     connectionReturn = ConnectionReturn(scope: nil, successPage: .connections)
-    drawer = .connections
+    drawer = .navigation
     model.select(server, account: account)
   }
 }
@@ -543,6 +569,9 @@ private struct ClientWorkspaceView: View {
           .frame(width: ChapchooMetrics.touchTarget + 8)
       }
       workspace
+    }
+    .drawerEdgeSwipe(enabled: sizeClass == .compact && drawer == nil) {
+      drawer = .navigation
     }
     .accessibilityHidden(showsDrawer)
     .allowsHitTesting(!showsDrawer)

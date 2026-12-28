@@ -68,7 +68,8 @@ navigation and available actions beside it. Temporary connectivity and read
 failures update only this indicator. The transcript and composer keep their
 positions. Agent actions offer reconnection and delivery checks.
 
-Chat fades messages behind the measured header and composer. The centered
+Chat keeps the scroll viewport behind the measured header and composer.
+Rows remain mounted through both fades and the last line clears the composer. The centered
 return button stays hidden during bottom overscroll. Chat follows the bottom
 when sending a message and as replies arrive.
 While following latest, live messages slide up 10 pt over 320 ms with the
@@ -94,7 +95,8 @@ diffs and original tool input and output remain literal.
 [Message recovery](../../../../swift/apps/chapchoo-ios/Sources/Features/Chat/MessageRecovery.swift)
 keeps queued and failed bubbles dimmed. A retained failure has one compact
 Delivery failed button with a 44 pt touch target. Its sheet previews the message
-and offers Send Again and Remove. Dismissal leaves the message intact.
+and offers Send Again and Remove. A possible delivery adds a warning to
+check history before sending again. Dismissal leaves the message intact.
 Edit for a rejected draft and Resume for a paused input remain direct actions.
 
 At compact widths, the leading navigation button opens a full-height drawer
@@ -110,6 +112,14 @@ widths or the system sidebar at regular widths. Add Server, per-server Add
 Account and Manage Servers reuse the existing verification, sign-in and
 server-management screens. Canceling an addition returns to the previous
 connection when it can be restored.
+
+On compact iOS screens the left-edge swipe opens the same navigation drawer
+as the toolbar on Home, Chat and saved connection attempts. The connection
+picker remains available while connecting and after a connection failure.
+The activity sheet uses shared section spacing and grouped retry notices.
+The [current work summary](conversation-web.md#conversation-work-summary) above
+the composer follows the published conversation plan, including during voice
+calls. Expansion follows the work ID across updates.
 
 Current native work pulses the chip unless Reduce Motion is enabled. The
 [sheet containers](../../../../swift/apps/chapchoo-ios/Sources/DesignSystem/ChapchooComponents.swift)

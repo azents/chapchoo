@@ -394,6 +394,10 @@ struct PendingChatInput: Identifiable, Sendable {
   let failed: Bool
   var needsResume = false
   let delivery: Chapchoo_Conversations_InputDelivery.OneOf_Observation?
+  var mayHaveBeenDelivered: Bool {
+    if case .possibleForwarding = delivery { return failed }
+    return false
+  }
   var id: String { receipt.requestID }
 }
 
