@@ -19,6 +19,7 @@ export function MessageRecoveryView({
   copy,
   excerpt,
   retryDisabled,
+  mayHaveBeenDelivered,
   deleteDisabled,
   onRetry,
   onDelete,
@@ -76,6 +77,9 @@ export function MessageRecoveryView({
                   <Text size="sm" c="dimmed" lineClamp={2} dir="auto">
                     {excerpt}
                   </Text>
+                )}
+                {mayHaveBeenDelivered && (
+                  <Text size="sm">{copy.deliveryWarning}</Text>
                 )}
                 {actions.map((action) => (
                   <Button

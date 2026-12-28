@@ -7,6 +7,7 @@ interface MessageRecoveryInput {
   copy: ChatCopy;
   excerpt: string;
   retryDisabled: boolean;
+  mayHaveBeenDelivered?: boolean;
   deleteDisabled: boolean;
   onRetry: () => void;
   onDelete: () => void;

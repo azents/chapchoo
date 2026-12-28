@@ -345,6 +345,9 @@ function projectionReader(api: ConversationApi): ConversationProjectionReader {
         ? {
             receipt: status.acceptance,
             observation: inputObservation(status),
+            mayHaveBeenDelivered:
+              status.failed &&
+              status.delivery?.possibleForwarding !== undefined,
             preparation: inputPreparation(status),
             insertedNativeMessageId: status.delivery?.insertedNativeMessageId,
           }
