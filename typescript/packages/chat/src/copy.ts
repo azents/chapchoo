@@ -81,6 +81,7 @@ export interface ChatCopy {
   setAside: string;
   retry: string;
   deliveryFailed: string;
+  deliveryWarning: string;
   retryMessage: string;
   deleteMessage: string;
   deletingMessage: string;
@@ -241,6 +242,8 @@ const en: ChatCopy = {
     "Delivery is unconfirmed. You can write a new message while the original stays in Chat.",
   setAside: "Set aside",
   deliveryFailed: "Delivery failed",
+  deliveryWarning:
+    "This message may have been delivered. Check the conversation history.",
   retryMessage: "Send again",
   deleteMessage: "Remove",
   deletingMessage: "Deleting…",
@@ -410,6 +413,7 @@ const ko: ChatCopy = {
     "전달 여부를 확인하지 못했습니다. 기존 메시지를 채팅에 남겨 두고 새 메시지를 작성할 수 있습니다.",
   setAside: "보류하기",
   deliveryFailed: "전송 실패",
+  deliveryWarning: "이미 전달됐을 수 있어요. 대화 기록을 확인해 주세요.",
   retryMessage: "다시 보내기",
   deleteMessage: "제거",
   deletingMessage: "삭제 중…",
@@ -582,6 +586,8 @@ const ja: ChatCopy = {
     "配信を確認できません。元のメッセージをチャットに残したまま、新しいメッセージを書けます。",
   setAside: "保留する",
   deliveryFailed: "送信失敗",
+  deliveryWarning:
+    "すでに届いている可能性があります。会話履歴を確認してください。",
   retryMessage: "再送信",
   deleteMessage: "削除",
   deletingMessage: "削除中…",
@@ -755,6 +761,8 @@ const fr: ChatCopy = {
     "Envoi non confirmé. Vous pouvez écrire un nouveau message tout en gardant le précédent dans la discussion.",
   setAside: "Mettre de côté",
   deliveryFailed: "Échec de l’envoi",
+  deliveryWarning:
+    "Ce message a peut-être été envoyé. Consultez l’historique de la conversation.",
   retryMessage: "Renvoyer",
   deleteMessage: "Supprimer",
   deletingMessage: "Suppression…",

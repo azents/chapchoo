@@ -147,6 +147,20 @@ test("first native binding retains the original acceptance target without retarg
   assert.deepEqual(f.acceptance.target, { notStarted: {} });
   assert.deepEqual(f.reads[0].input.scope.target, { snapshotId: "snapshot" });
 });
+test("a lost delivery receipt blocks another send until a negative result", async () => {
+  for (const possible of [true, false]) {
+    const f = fixture();
+    f.api.inputResult = async () => ({
+      acceptance: f.acceptance,
+      failed: true,
+      delivery: possible ? { possibleForwarding: {} } : { failed: {} },
+    });
+    const result = await readConversationActivity(f.api, { agentId: "agent" });
+    assert.equal(result.inputs[0].text, f.text);
+    assert.equal(result.inputs[0].observation, "failed");
+    assert.equal(result.inputs[0].mayHaveBeenDelivered, possible);
+  }
+});
 test("waiting queue bodies come from the server just like failed bodies", async () => {
   const f = fixture();
   f.api.inputResult = async () => ({

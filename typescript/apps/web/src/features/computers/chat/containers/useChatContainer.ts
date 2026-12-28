@@ -869,7 +869,12 @@ export function useChatContainer(props: ChatInput): ChatProps {
     inputRetryDisabled: !canSend,
     onRetryInput: (value) => {
       const current = currentFailedInput(value);
-      if (current && !deletionBusy.current && canSend) {
+      if (
+        current &&
+        !current.mayHaveBeenDelivered &&
+        !deletionBusy.current &&
+        canSend
+      ) {
         void retryInput(current);
       }
     },

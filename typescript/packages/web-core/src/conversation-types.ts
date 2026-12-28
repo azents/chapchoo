@@ -269,6 +269,7 @@ export interface RetainedInputView {
   preparation?: InputPreparation;
   insertedNativeMessageId?: string;
   needsExecution?: boolean;
+  mayHaveBeenDelivered?: boolean;
 }
 export type InputPreparation =
   | { type: "preparing" | "ready" }

@@ -19,6 +19,7 @@ export function MessageRecoveryView({
   copy,
   excerpt,
   retryDisabled,
+  mayHaveBeenDelivered,
   deleteDisabled,
   onRetry,
   onDelete,
@@ -36,12 +37,14 @@ export function MessageRecoveryView({
   );
   const actions = [
     {
+      kind: "retry",
       label: copy.retryMessage,
       icon: <OutgoingIcon kind="send" />,
       disabled: retryDisabled,
       run: onRetry,
     },
     {
+      kind: "delete",
       label: copy.deleteMessage,
       icon: <OutgoingIcon kind="delete" />,
       disabled: deleteDisabled,
@@ -49,7 +52,7 @@ export function MessageRecoveryView({
       color: "red",
       variant: "light",
     },
-  ];
+  ].filter((action) => !mayHaveBeenDelivered || action.kind === "delete");
   return (
     <Group justify="flex-end" role="alert">
       {sheet ? (
@@ -76,6 +79,9 @@ export function MessageRecoveryView({
                   <Text size="sm" c="dimmed" lineClamp={2} dir="auto">
                     {excerpt}
                   </Text>
+                )}
+                {mayHaveBeenDelivered && (
+                  <Text size="sm">{copy.deliveryWarning}</Text>
                 )}
                 {actions.map((action) => (
                   <Button

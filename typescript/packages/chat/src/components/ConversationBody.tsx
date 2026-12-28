@@ -598,6 +598,7 @@ function InputResult({
         <MessageRecovery
           copy={copy}
           excerpt={input.text ?? ""}
+          mayHaveBeenDelivered={input.mayHaveBeenDelivered}
           retryDisabled={
             !writable ||
             !!controls.inputRetryDisabled ||
@@ -609,7 +610,11 @@ function InputResult({
           onDelete={() => controls.onDeleteInput?.(input)}
         />
       ) : null}
-      {sourceFailed ? (
+      {failed && input.mayHaveBeenDelivered ? (
+        <Text size="sm" role="status">
+          {copy.deliveryWarning}
+        </Text>
+      ) : sourceFailed ? (
         <Text size="xs" c="red">
           {copy.sourceUnavailableDetail}
         </Text>

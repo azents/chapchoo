@@ -28,6 +28,7 @@ export interface ProjectedInputStatus {
   preparation?: InputPreparation;
   insertedNativeMessageId?: string;
   needsExecution?: boolean;
+  mayHaveBeenDelivered?: boolean;
 }
 
 interface InputReference extends InputReceipt {
@@ -192,6 +193,7 @@ export async function readProjectedRegion(
         ...(item.attachments?.length ? { attachments: item.attachments } : {}),
         insertedNativeMessageId: status.insertedNativeMessageId,
         needsExecution: status.needsExecution,
+        mayHaveBeenDelivered: status.mayHaveBeenDelivered,
       },
     };
   }

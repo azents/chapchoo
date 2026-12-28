@@ -191,7 +191,10 @@ submission available for result lookup while the user can set it aside and
 edit a new draft. The [iOS outbox](../../../../swift/apps/chapchoo-ios/Sources/Features/Chat/ChatOutbox.swift)
 keeps the body visible in a dimmed bubble from Send until a matching user
 message or failure arrives. VoiceOver announces queued status. Failed inputs
-offer removal and eligible retries through the server. A native original
+offer removal and eligible retries through the server. When forwarding may
+already have occurred, the failure menu keeps removal available and omits
+resend. Web, Mac and iOS advise checking conversation history until a verified
+outcome arrives. A native original
 viewer opens a temporary copy under the
 currently authorized Agent and conversation. Returns to the foreground
 refresh the selected Agent's live state and available controls.

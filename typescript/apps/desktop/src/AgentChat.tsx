@@ -775,7 +775,7 @@ export function DesktopChat({
       !conversationId ||
       inputActionBusy.current ||
       !writable ||
-      (operation === "retry" && !canSend) ||
+      (operation === "retry" && (!canSend || current.mayHaveBeenDelivered)) ||
       reader.read !== "ready"
     )
       return;
