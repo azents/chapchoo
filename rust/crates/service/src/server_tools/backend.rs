@@ -19,13 +19,14 @@ impl ConversationToolBackend {
         let send = json!({
             "name":"send",
             "description":concat!(
-                "Reply in Chat or update Conversation Work. User input opens reply work without a visible plan. ",
-                "Use action \"continue\" with the complete ordered tasks array (an empty list clears tasks). ",
-                "Supply title when first publishing a plan; omit it on updates to retain the current title. Message is optional. ",
-                "Use \"request_input\" with message to ask and wait, or \"finish\" with message to reply and complete work without a plan. ",
-                "Supply only action for \"ignore\" to complete work silently. ",
-                "When ending work because it failed or was cancelled, complete it the same way: use finish to send a message or ignore to close silently. ",
-                "Ordinary model output is not sent."
+                "Use continue to keep the work open. Use message to report progress. ",
+                "Omit it only to update the plan silently. ",
+                "Check each task's status. Always include the full ordered tasks list with continue. ",
+                "An empty list clears the plan. Include title for the first plan. ",
+                "Omit it to keep the current title. ",
+                "Use request_input to ask and wait. Use finish to reply and complete the work. ",
+                "For ignore, supply only action. ",
+                "If work ends in failure or cancellation, use finish to send a message or ignore to close silently."
             ),
             "inputSchema":{
                 "type":"object",

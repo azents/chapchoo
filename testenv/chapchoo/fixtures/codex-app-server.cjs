@@ -192,7 +192,8 @@ const item = (method, value) =>
 function verifyWorkInstructions(workspace) {
   const instructions = readFileSync(join(workspace, "AGENTS.md"), "utf8");
   if (
-    !instructions.includes("Use send to publish a message") ||
+    !instructions.includes("Use send for every message to the user") ||
+    !instructions.includes("Use continue before multi-step work") ||
     !instructions.includes("request_input") ||
     instructions.includes("send_message")
   )

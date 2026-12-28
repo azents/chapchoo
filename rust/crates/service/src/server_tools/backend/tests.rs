@@ -91,14 +91,15 @@ fn send_validates_action_specific_fields_in_server_logic() {
 }
 
 #[test]
-fn send_catalog_guides_work_closure_on_failure_or_cancellation()
--> Result<(), Box<dyn std::error::Error>> {
+fn send_catalog_guides_progress_and_work_closure() -> Result<(), Box<dyn std::error::Error>> {
     let catalog: serde_json::Value =
         serde_json::from_slice(&ConversationToolBackend::catalog_definition()?)?;
     let description = catalog["tools"][0]["description"]
         .as_str()
         .ok_or("Missing send description")?;
-    assert!(description.contains("When ending work because it failed or was cancelled"));
+    assert!(description.contains("Use message to report progress"));
+    assert!(description.contains("Always include the full ordered tasks list with continue"));
+    assert!(description.contains("If work ends in failure or cancellation"));
     assert!(description.contains("use finish to send a message or ignore to close silently"));
     Ok(())
 }
