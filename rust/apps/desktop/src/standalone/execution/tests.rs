@@ -154,7 +154,8 @@ async fn recovers_an_unavailable_host_without_reopening_the_installation() -> Te
     let state = super::super::DesktopState {
         path: root.clone(),
         installation: tokio::sync::OnceCell::new_with(Some(installation(&root).await?)),
-        host: Mutex::new(None),
+        runtime: Arc::default(),
+        changed: Arc::default(),
         closing: CancellationToken::new(),
     };
     let previous = state.host().await?;
@@ -177,6 +178,48 @@ async fn recovers_an_unavailable_host_without_reopening_the_installation() -> Te
         vec![&saved.id]
     );
     next.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn control_loss_reopens_only_active_connectors_without_a_client_request() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("app-data");
+    let state = Arc::new(super::super::DesktopState {
+        path: root.clone(),
+        installation: tokio::sync::OnceCell::new_with(Some(installation(&root).await?)),
+        runtime: Arc::default(),
+        changed: Arc::default(),
+        closing: CancellationToken::new(),
+    });
+    let previous = state.host().await?;
+    let first = agent(&previous, "open-a").await?;
+    let second = agent(&previous, "open-b").await?;
+    let unopened = agent(&previous, "unopened").await?;
+    previous.ensure_execution(&first.id).await?;
+    previous.ensure_execution(&second.id).await?;
+    let old = wait_route(&previous, &first.id).await?;
+    wait_route(&previous, &second.id).await?;
+    let supervisor = {
+        let state = state.clone();
+        tokio::spawn(async move { state.supervise().await })
+    };
+    previous
+        .computers
+        .drain_control(&previous.control_id)
+        .await?;
+    tokio::time::timeout(Duration::from_secs(25), previous.unavailable.cancelled()).await?;
+    let route = wait_route(&previous, &first.id).await?;
+    assert_ne!(old.component.connection_id, route.component.connection_id);
+    wait_route(&previous, &second.id).await?;
+    let next = state.host().await?;
+    assert_ne!(previous.control_id, next.control_id);
+    assert!(!next.has_execution(&unopened.id).await);
+    assert_eq!(next.streams.active_streams(), 2);
+    state.closing.cancel();
+    supervisor.await?;
+    next.shutdown().await;
+    assert!(state.host().await.is_err());
     Ok(())
 }
 

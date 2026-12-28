@@ -114,9 +114,17 @@ without requiring network reachability. Opening an Agent starts its local
 Connector and prepares the Codex conversation before the first message. Codex
 reports the model and tuning choices during preparation. The app keeps each
 opened Agent's Connector across window close and Agent switching, and drains
-it on Quit. If the local Control registration or stream owner becomes unusable,
-the next local request drains that runtime and opens a replacement on the same
-locked installation. The replacement uses a fresh Control registration. Receipt
+it on Quit. The Mac retries transient [Control renewal](computer-directory.md)
+failures inside the remaining validity window. When the registration or stream
+owner becomes unusable, a [local supervisor](../../../../rust/apps/desktop/src/standalone/recovery.rs)
+and concurrent requests share one replacement on the locked installation.
+The old runtime drains before a fresh registration opens. The supervisor
+reopens previously occupied, unsuspended Agent slots through the normal
+conversation-open checks, even when no client makes another request. It retries
+failed opens with backoff and drops missing Agents. Quit ends this in-memory
+recovery. The last registration loss records timer delay, renewal duration
+and retry count in the local runtime cache without message or account data.
+Receipt
 and record reads are side-effect free. When a retained
 input needs a Connector after reopening, the Agent waits for **Resume
 conversation** or a new explicit Send before starting that Connector. The app delivers
