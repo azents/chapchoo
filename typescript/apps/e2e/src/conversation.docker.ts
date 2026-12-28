@@ -351,6 +351,15 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await page
       .getByRole("button", { name: "Send answers", exact: true })
       .click();
+    stage = "await-work-handoff";
+    await expect(
+      log.getByText("Continue with the saved project instructions?", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    const handoff = await activeFixture.current();
+    expect(handoff.work?.id).toBe(workId);
+    expect(handoff.work?.waitingForInput).toBe(true);
     stage = "apply-saved-prompt-when-idle";
     await expectAppliedPrompt("PROJECT_BETA");
     stage = "send-after-prompt-refresh";
@@ -379,7 +388,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(
       log.getByText("Which fixture channel should I use?", { exact: true }),
     ).toBeVisible({ timeout: 180_000 });
-    await expect(log.locator("[data-message-id]")).toHaveCount(5);
+    await expect(log.locator("[data-message-id]")).toHaveCount(6);
     const continuationMarker = "[System-generated input]";
     await expect(log.getByText(continuationMarker)).toHaveCount(0);
     await expect(
@@ -398,7 +407,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(
       log.getByText("Fixture work finished on stable.", { exact: true }),
     ).toBeVisible({ timeout: 180_000 });
-    await expect(log.locator("[data-message-id]")).toHaveCount(7);
+    await expect(log.locator("[data-message-id]")).toHaveCount(8);
     await expect(summary).toHaveCount(0);
     await expect(
       log.getByText(/First assistant output|Second assistant utterance/),
@@ -463,7 +472,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     ).toContainText("Check revised conversation fixture");
     await expect(
       history.locator('[data-record-origin="publication"]'),
-    ).toHaveCount(4);
+    ).toHaveCount(5);
     const publication = history
       .locator('[data-record-origin="publication"]')
       .first();
@@ -586,14 +595,14 @@ test("owner follows Conversation Work and inspects native typed-answer records",
         (element) => element.textContent,
       );
     }, html);
-    expect(rendered).toHaveLength(7);
+    expect(rendered).toHaveLength(8);
     expect(
       rendered.some((text) =>
         text?.includes("Intentional fixture publication."),
       ),
     ).toBe(true);
     expect(rendered.some((text) => text?.includes(inputText))).toBe(true);
-    await expect(log.locator("[data-message-id]")).toHaveCount(7);
+    await expect(log.locator("[data-message-id]")).toHaveCount(8);
     await expect(
       log.getByText(/First assistant output|Second assistant utterance/),
     ).toHaveCount(0);
@@ -608,7 +617,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     });
     await expect(summary).toHaveCount(0);
     expect((await fixture.current()).work).toBeUndefined();
-    await expect(log.locator("[data-message-id]")).toHaveCount(8);
+    await expect(log.locator("[data-message-id]")).toHaveCount(9);
     const computing = page.getByRole("button", {
       name: / · Using computer · Activity$/,
     });
@@ -619,7 +628,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     });
     await expect(summary).toHaveCount(0);
     await expect(computing).toHaveCount(0);
-    await expect(log.locator("[data-message-id]")).toHaveCount(9);
+    await expect(log.locator("[data-message-id]")).toHaveCount(10);
     await expect(log.getByText(continuationMarker)).toHaveCount(1);
     const evidence = test.info();
     evidence.annotations.push({
@@ -658,7 +667,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
         exact: true,
       }),
     ).toBeEnabled();
-    await expect(log.locator("[data-message-id]")).toHaveCount(13);
+    await expect(log.locator("[data-message-id]")).toHaveCount(14);
     expect((await fixture.current()).work).toBeUndefined();
     await page.close();
     const reopened = await context.newPage();

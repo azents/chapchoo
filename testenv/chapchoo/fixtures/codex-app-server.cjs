@@ -137,6 +137,7 @@ async function publishFixture(which, publication) {
   if (
     ![
       "first",
+      "handoff",
       "refresh",
       "question",
       "result",
@@ -201,6 +202,27 @@ function verifyWorkInstructions(workspace) {
     );
   return instructions;
 }
+async function publishWork(which, args) {
+  const publication = {
+    type: "mcpToolCall",
+    id: `publication-${which}`,
+    server: "chapchoo",
+    tool: "send",
+    arguments: args,
+    status: "inProgress",
+    result: null,
+    error: null,
+    durationMs: null,
+  };
+  item("item/started", publication);
+  const result = await publishFixture(which, publication);
+  item("item/completed", {
+    ...publication,
+    result,
+    status: "completed",
+    durationMs: 0,
+  });
+}
 async function workTurn(id, params, which, args = null) {
   if (!authenticated || active || params.threadId !== threadId)
     throw new Error("Fixture work turn was not admitted");
@@ -243,25 +265,7 @@ async function workTurn(id, params, which, args = null) {
     notify("thread/status/changed", { threadId, status: { type: "idle" } });
     return;
   }
-  const publication = {
-    type: "mcpToolCall",
-    id: `publication-${which}`,
-    server: "chapchoo",
-    tool: "send",
-    arguments: args,
-    status: "inProgress",
-    result: null,
-    error: null,
-    durationMs: null,
-  };
-  item("item/started", publication);
-  const result = await publishFixture(which, publication);
-  item("item/completed", {
-    ...publication,
-    result,
-    status: "completed",
-    durationMs: 0,
-  });
+  await publishWork(which, args);
   active = false;
   notify("turn/completed", { threadId, turn: turn("completed") });
   notify("thread/status/changed", { threadId, status: { type: "idle" } });
@@ -1090,6 +1094,12 @@ lines.on("line", async (line) => {
         throw new Error(
           "Native fixture did not receive the exact typed answer",
         );
+      // The native form resolves within the turn. Mark Work as waiting before
+      // ending it so an automatic continuation cannot race the owner's reply.
+      await publishWork("handoff", {
+        action: "request_input",
+        message: "Continue with the saved project instructions?",
+      });
       finish(true);
     } else if (
       typeof value.method === "string" &&
