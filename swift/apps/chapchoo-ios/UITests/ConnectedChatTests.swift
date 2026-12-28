@@ -537,7 +537,10 @@ final class ConnectedChatTests: XCTestCase {
     let serverURL = "http://127.0.0.1:\(port)"
     address.tap()
     address.typeText(serverURL)
-    XCTAssertEqual(address.value as? String, serverURL)
+    // The first accessibility snapshot can still contain a prefix of the typed URL.
+    let typedAddress = app.textFields.matching(identifier: "server-address")
+      .matching(NSPredicate(format: "value == %@", serverURL)).firstMatch
+    XCTAssertTrue(typedAddress.waitForExistence(timeout: 10))
     app.buttons["Verify Server"].tap()
     let email = app.textFields["Email"]
     guard email.wait(for: \.isHittable, toEqual: true, timeout: 20) else {
