@@ -4,7 +4,9 @@ final class ServerEntryTests: XCTestCase {
   @MainActor
   func testPairingURLWorksWithoutCameraAndKeepsSheetMargins() {
     let app = XCUIApplication()
-    app.launchArguments = ["-chapchoo.client.server-registry.v1", ""]
+    app.launchArguments = [
+      "-chapchoo.client.server-registry.v1", "", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+    ]
     app.launch()
     let pair = app.buttons["Pair a Mac"]
     XCTAssertTrue(pair.waitForExistence(timeout: 10))
@@ -43,7 +45,9 @@ final class ServerEntryTests: XCTestCase {
   @MainActor
   func testFreshLaunchShowsServerFieldAndHTTPWarning() {
     let app = XCUIApplication()
-    app.launchArguments = ["-chapchoo.client.server-registry.v1", ""]
+    app.launchArguments = [
+      "-chapchoo.client.server-registry.v1", "", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+    ]
     app.launch()
 
     let address = app.textFields["server-address"]

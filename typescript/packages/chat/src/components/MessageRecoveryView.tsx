@@ -10,32 +10,23 @@ import {
   Text,
   UnstyledButton,
 } from "@mantine/core";
-import { useDisclosure, useMediaQuery } from "@mantine/hooks";
 import classes from "./MessageRecovery.module.css";
 import { OutgoingIcon } from "./OutgoingIcon";
-import type { ChatCopy } from "../copy";
+import type { MessageRecoveryProps } from "../containers/useMessageRecovery";
 import type { ReactElement } from "react";
 
-export function MessageRecovery({
+export function MessageRecoveryView({
   copy,
   excerpt,
   retryDisabled,
   deleteDisabled,
   onRetry,
   onDelete,
-}: {
-  copy: ChatCopy;
-  excerpt: string;
-  retryDisabled: boolean;
-  deleteDisabled: boolean;
-  onRetry: () => void;
-  onDelete: () => void;
-}): ReactElement {
-  const touch = useMediaQuery(
-    "(max-width: 48em), (any-pointer: coarse)",
-    false,
-  );
-  const [opened, { open, close }] = useDisclosure();
+  sheet,
+  opened,
+  open,
+  close,
+}: MessageRecoveryProps): ReactElement {
   const label = (
     <span className={classes.pill}>
       <OutgoingIcon kind="failure" />
@@ -61,7 +52,7 @@ export function MessageRecovery({
   ];
   return (
     <Group justify="flex-end" role="alert">
-      {touch || opened ? (
+      {sheet ? (
         <>
           <UnstyledButton
             className={classes.target}

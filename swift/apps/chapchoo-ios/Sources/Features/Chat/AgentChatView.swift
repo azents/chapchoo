@@ -14,6 +14,7 @@ struct AgentChatView: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var scroll: TranscriptScroll
+  @State private var displayedHead: TranscriptHead?
   @State private var headerHeight: CGFloat = 0
   @State private var composerHeight: CGFloat = 0
   @State private var details = false
@@ -117,6 +118,12 @@ struct AgentChatView: View {
     }
     .onChange(of: scenePhase) {
       if scenePhase != .active { model.stopForeground() }
+    }
+    .onChange(of: transcriptHead, initial: true) { _, head in
+      let animate = previousHead != nil
+      withAnimation(animate ? .timingCurve(0.4, 0, 0.4, 1, duration: 0.32) : nil) {
+        displayedHead = head
+      }
     }
     .onChange(of: model.visibleMessages.count) { locateTaskReport() }
     .onChange(of: model.lostAccess) { if model.lostAccess { leaveChat() } }
@@ -291,8 +298,24 @@ struct AgentChatView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
+  private var transcriptHead: TranscriptHead? {
+    guard scenePhase == .active, model.state.loaded else { return nil }
+    return TranscriptHead(
+      conversationID: model.state.conversationID, order: model.visibleMessages.last?.order ?? 0,
+      pending: Set(model.pending.map(\.id)), questions: Set(model.questions.map(\.id)))
+  }
+
+  private var previousHead: TranscriptHead? {
+    guard !reduceMotion, scroll.following, scenePhase == .active, let displayedHead,
+      displayedHead.conversationID == nil
+        || displayedHead.conversationID == model.state.conversationID
+    else { return nil }
+    return displayedHead
+  }
+
   private var transcript: some View {
-    ScrollView {
+    let previous = previousHead
+    return ScrollView {
       // Keep scroll targets full width. The inset belongs inside each target.
       LazyVStack(spacing: ChapchooMetrics.largeSpacing) {
         if model.hasOlder {
@@ -314,6 +337,7 @@ struct AgentChatView: View {
             open: { attachment in model.openOriginal(attachment, message: message) }
           )
           .chatColumn()
+          .transcriptArrival(previous?.precedes(message) == true)
           .id(message.id)
         }
         if !model.state.loaded, model.headlineError == nil {
@@ -324,12 +348,14 @@ struct AgentChatView: View {
         ForEach(model.pending) { item in
           OutgoingRow(item: item, model: model)
             .chatColumn()
+            .transcriptArrival(previous?.pending.contains(item.id) == false && item.input == nil)
             .id(item.id)
         }
         ForEach(model.questions) { item in
           Button("Respond to Request", systemImage: "questionmark.bubble") { question = item }
             .disabled(!model.connected || model.activityReadFailed || model.working)
             .chatColumn(alignment: .leading)
+            .transcriptArrival(previous?.questions.contains(item.id) == false)
         }
       }
       .scrollTargetLayout()

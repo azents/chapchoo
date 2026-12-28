@@ -353,3 +353,18 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   item.phase = .retained(input)
   #expect(item.recovery == .resume)
 }
+
+@Test func onlyNewMessagesSlideIntoTheTranscript() {
+  let head = TranscriptHead(
+    conversationID: "conversation", order: 5, pending: ["send"], questions: [])
+  func message(_ order: Int64, request: String? = nil) -> ChatMessage {
+    ChatMessage(
+      id: "receipt", order: order, fromUser: request != nil, body: "Hello",
+      attachments: [], inputRequestID: request)
+  }
+  #expect(!head.precedes(message(2)))
+  #expect(!head.precedes(message(5)))
+  #expect(!head.precedes(message(6, request: "send")))
+  #expect(head.precedes(message(6, request: "another-device")))
+  #expect(head.precedes(message(7)))
+}

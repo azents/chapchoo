@@ -6,6 +6,7 @@ import {
 } from "@chapchoo/web-core/conversation-form";
 import { Button, Group, Image, Stack, Text } from "@mantine/core";
 import { ChatPresence } from "../ChatPresence";
+import { MessageRecovery } from "../MessageRecovery";
 import { nativeStatus, permissionScope, requestErrorLabel } from "../copy";
 import { recordPublication } from "../recordPresentation";
 import { ChatFiles } from "./ChatFiles";
@@ -15,7 +16,6 @@ import {
   ContentDisclosure,
   ConversationRecordDisclosure,
 } from "./ConversationRecord";
-import { MessageRecovery } from "./MessageRecovery";
 import { RecordDiff } from "./RecordDiff";
 import { ToolRecordDetails } from "./ToolRecordDetails";
 import type { ChatCopy } from "../copy";

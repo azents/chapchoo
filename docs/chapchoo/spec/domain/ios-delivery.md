@@ -71,6 +71,10 @@ positions. Agent actions offer reconnection and delivery checks.
 Chat fades messages behind the measured header and composer. The centered
 return button stays hidden during bottom overscroll. Chat follows the bottom
 when sending a message and as replies arrive.
+While following latest, live messages slide up 10 pt over 320 ms with the
+[same curve as web](conversation-web.md#transcript-transitions). Restored
+messages, older pages and the receipt of a visible pending message enter
+without replaying the slide. Reduce Motion disables it.
 While the reader browses earlier messages, new receipts and new live questions
 offer a jump to the latest content. Scrolling back to the bottom or using that
 action resumes following. Full History tracks its own reading position and
