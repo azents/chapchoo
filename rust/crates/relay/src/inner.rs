@@ -5,7 +5,7 @@ use crate::{
     host::carry,
     pairing::{Endpoint, Registry},
 };
-use chapchoo_protocol::relay::{Grant, pairing_server::PairingServer};
+use chapchoo_protocol::relay::{AuthenticatedPairing, Grant, pairing_server::PairingServer};
 use hyper::{server::conn::http2, service::service_fn};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use ring::{
@@ -113,11 +113,14 @@ impl Identity {
             )
             .prepare();
             let guard = endpoint.clone();
-            let service = service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
+            let service = service_fn(move |mut request: hyper::Request<hyper::body::Incoming>| {
                 let routes = if request.uri().path().starts_with("/chapchoo.relay.Pairing/") {
                     Ok(pairing.clone())
                 } else {
-                    guard.authorize().map(|()| client.clone())
+                    guard.authorized_registration().map(|id| {
+                        request.extensions_mut().insert(AuthenticatedPairing(id));
+                        client.clone()
+                    })
                 };
                 async move {
                     match routes {

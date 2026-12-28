@@ -339,6 +339,21 @@ under the private owner boundary. Retained speech receipts can anchor a position
 without contributing to unread counts. The operation validates either supplied
 visible range endpoint in that conversation. A visible range can be reported
 without advancing the position, including when an unread gap precedes it.
+
+Notification destinations are bound to an authenticated connection and a
+registration generation. Agent message publication and first open permission
+requests enqueue source references in the same transaction as their storage.
+An ordinary message becomes due after five seconds and expires sixty seconds
+after publication. Permission requests become due immediately and retain their
+original approval deadline. Evidence of timely attention withdraws only the
+covered message alerts. Mute, resolution, replacement and revocation retire
+eligible outstanding work.
+
+The due worker leases pending references and revalidates the target before
+handoff. An abandoned lease may be reclaimed before expiry. Recording handoff
+prevents replay of an ambiguous attempt. Provider enrollment material remains
+encrypted in the registration; delivery rows store source references and
+claim state.
 When the owner supplies an advancement the operation takes the maximum of the
 stored and proposed positions. Repeated or older updates leave it unchanged.
 The mute mutation stores the desired Boolean by inserting or removing its row.

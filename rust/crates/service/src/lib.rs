@@ -8,6 +8,12 @@ mod attachment_upload;
 mod authentication;
 mod computers;
 mod conversation;
+mod notifications;
+pub use chapchoo_persistence::{NotificationHandoff, NotificationResult};
+pub use notifications::{
+    DeliveryRegistration, NotificationAudience, NotificationEvent, Notifications, PushChoice,
+    PushEnrollment, PushProvider, PushTransport, VerifiedPushEnrollment,
+};
 mod error;
 mod external_mcp;
 pub mod github;

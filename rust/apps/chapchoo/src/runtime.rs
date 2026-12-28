@@ -495,6 +495,7 @@ async fn start_backends(
             Some(attachments) => attachments.input(input)?,
             None => input,
         });
+        let notifications = chapchoo_service::Notifications::new(store.clone());
         let stops = Arc::new(chapchoo_service::ConversationStopService::new(
             store,
             processor.clone(),
@@ -510,7 +511,39 @@ async fn start_backends(
             answers,
             admission.clone(),
         )
+        .with_notifications(notifications.clone())
         .with_voice_signaling(app.clone(), delivery.clone());
+        let notification_stop = stop.clone();
+        let push = notifications.clone();
+        let push_stop = stop.clone();
+        tasks.spawn(async move {
+            let mut dispatch = tokio::time::interval(Duration::from_millis(500));
+            dispatch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = push_stop.cancelled() => return Ok(()),
+                    _ = dispatch.tick() => {
+                        if push.dispatch_remote(|connection| connection.starts_with('S')).await.is_err() {
+                            tracing::warn!("Could not dispatch pending notifications");
+                        }
+                    }
+                }
+            }
+        });
+        tasks.spawn(async move {
+            let mut sweep = tokio::time::interval(Duration::from_secs(10));
+            sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = notification_stop.cancelled() => return Ok(()),
+                    _ = sweep.tick() => {
+                        if notifications.prune().await.is_err() {
+                            tracing::warn!("Could not prune expired notification deliveries");
+                        }
+                    }
+                }
+            }
+        });
         let services = match &attachments {
             Some(attachments) => {
                 attachments.conversations(services, admission.clone(), app.clone(), delivery)

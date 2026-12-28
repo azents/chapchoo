@@ -11,6 +11,18 @@
 pub mod relay {
     tonic::include_proto!("chapchoo.relay");
 
+    /// In-process metadata attached only after the inner session verifies the device.
+    #[derive(Clone, Copy)]
+    pub struct AuthenticatedPairing(pub [u8; 32]);
+
+    impl std::fmt::Debug for AuthenticatedPairing {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter
+                .debug_struct("AuthenticatedPairing")
+                .finish_non_exhaustive()
+        }
+    }
+
     macro_rules! redacted_debug {
         ($($message:ty),+ $(,)?) => {$(
             impl std::fmt::Debug for $message {
@@ -106,6 +118,16 @@ pub mod conversations {
         )+};
     }
     redacted_debug!(
+        NotificationClient,
+        NotificationPlatform,
+        NotificationTransport,
+        NotificationDeliveryChoice,
+        NotificationDeliveryChoices,
+        NotificationRegistration,
+        BindNotificationDestinationRequest,
+        NotificationReference,
+        notification_reference::Source,
+        LocalNotification,
         NativeTarget,
         ModelTarget,
         ModelChoice,

@@ -12,6 +12,11 @@ mod computer_executions;
 mod computers;
 mod connector_keys;
 mod conversations;
+pub use conversations::{
+    BindNotificationRegistration, NotificationClaim, NotificationConnection,
+    NotificationDestination, NotificationEvent, NotificationHandoff, NotificationRegistration,
+    NotificationResult, NotificationTransport,
+};
 mod creation_results;
 mod delivery;
 mod directory;

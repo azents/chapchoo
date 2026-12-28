@@ -295,6 +295,9 @@ impl Endpoint {
         ))
     }
     pub fn authorize(&self) -> Result<(), Status> {
+        self.authorized_registration().map(|_| ())
+    }
+    pub(super) fn authorized_registration(&self) -> Result<Id, Status> {
         let state = self.registry.lock()?;
         let Proof::Authorized(id) = *self.proof.lock().map_err(|_| unavailable())? else {
             return Err(denied());
@@ -309,7 +312,7 @@ impl Endpoint {
         {
             return Err(denied());
         }
-        Ok(())
+        Ok(id)
     }
 
     fn claim(&self, request: DeviceProof, nonce: Id) -> Result<Decision, Status> {
