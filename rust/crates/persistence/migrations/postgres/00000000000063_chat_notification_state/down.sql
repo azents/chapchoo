@@ -1,0 +1,3 @@
+DROP TABLE agent_notification_mutes;
+DROP INDEX incoming_messages_by_conversation;
+DROP TABLE conversation_read_positions;

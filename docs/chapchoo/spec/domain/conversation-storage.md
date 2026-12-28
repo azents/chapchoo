@@ -318,6 +318,32 @@ Migration 24 also removes obsolete bodyless input rows left by previously
 completed explicit deletions, including their dependent input facts. Existing
 ordinary Chat receipts and retained outgoing bodies are preserved.
 
+## Read position and notification preference
+
+Migration 63 records each conversation's receipt head as the current Agent
+owner's initial read baseline. New conversations default to zero until the
+owner advances the position. A `conversation_read_positions` row is keyed by
+conversation and owner; deletion of either removes the row. An
+`agent_notification_mutes` row is keyed by Agent and owner and declares mute
+while present. Its foreign keys remove it when either parent is deleted.
+
+The owner summary reads the current product conversation for each eligible
+Agent. It counts immutable incoming Agent message receipts after the position
+and selects the first unread receipt in the same database snapshot. Outgoing
+messages and retained speech segments do not contribute. Muted Agents keep
+their counts. The total covers the entire authorized filter, including entries
+outside the requested page.
+
+Advance requires receipt identity and order from the exact current conversation
+under the private owner boundary. Retained speech receipts can anchor a position
+without contributing to unread counts. The operation validates either supplied
+visible range endpoint in that conversation. A visible range can be reported
+without advancing the position, including when an unread gap precedes it.
+When the owner supplies an advancement the operation takes the maximum of the
+stored and proposed positions. Repeated or older updates leave it unchanged.
+The mute mutation stores the desired Boolean by inserting or removing its row.
+Committed changes use the scoped client invalidation mechanism.
+
 ## Internal input owner and setup facts
 
 The Store distinguishes newly accepted input from exact receipt recovery in its

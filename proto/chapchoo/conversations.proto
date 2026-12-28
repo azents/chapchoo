@@ -26,6 +26,9 @@ service Conversations {
   rpc DeleteInput(OwnerDeleteInput) returns (google.protobuf.Empty);
   rpc RetryInput(OwnerRetryInput) returns (InputAcceptance);
   rpc ReadMessagePage(OwnerMessagesRequest) returns (stream MessagePageFrame);
+  rpc ReadNotificationState(NotificationStateRequest) returns (NotificationStatePage);
+  rpc AdvanceReadPosition(AdvanceReadPositionRequest) returns (AgentNotificationState);
+  rpc SetAgentMute(SetAgentMuteRequest) returns (AgentNotificationState);
   rpc SubmitAnswer(OwnerAnswerPiece) returns (OwnerAnswerProgress);
   rpc AnswerResult(OwnerAnswerResultRequest) returns (OwnerAnswerStatus);
   rpc RequestAnswer(OwnerRequestAnswer) returns (OwnerAnswerStatus);
@@ -199,6 +202,37 @@ message MessagePageFrame {
   // The receipt region comes first, followed by all bodies in receipt order.
   oneof part { MessageRegion region = 1; FieldChunk body = 2; }
 }
+message NotificationStateRequest {
+  optional string team_id = 1;
+  optional string agent_id = 2;
+  optional string after_agent_id = 3;
+  uint32 limit = 4;
+}
+message ReceiptPosition { string receipt_id = 1; int64 order = 2; }
+message AgentNotificationState {
+  string agent_id = 1;
+  optional string conversation_id = 2;
+  int64 read_through = 3;
+  optional ReceiptPosition first_unread = 4;
+  int64 unread_count = 5;
+  bool muted = 6;
+}
+message NotificationStatePage {
+  repeated AgentNotificationState agents = 1;
+  optional string next_agent_id = 2;
+  int64 unread_total = 3;
+}
+message VisibleReceiptRange {
+  ReceiptPosition first = 1;
+  ReceiptPosition last = 2;
+}
+message AdvanceReadPositionRequest {
+  MessageScope scope = 1;
+  // Omit when the user interacted with a visible receipt beyond an unread gap.
+  ReceiptPosition through = 2;
+  VisibleReceiptRange visible = 3;
+}
+message SetAgentMuteRequest { string agent_id = 1; bool muted = 2; }
 message OwnerConversation {
   CaptureState conversation = 1; ObservedNative observed_native = 2;
   optional string saved_authentication_id = 3;

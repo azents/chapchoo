@@ -31,6 +31,7 @@ macro_rules! assert_ownership {
             $digest,
             ",1,20) FROM computers c JOIN agents a ON a.computer_id=c.id WHERE a.handle='chat-fixture'"
         ))?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000063");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000062");        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000061");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000060");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000059");
@@ -76,9 +77,10 @@ macro_rules! assert_ownership {
         connection.revert_migration(display.as_ref())?;
         assert_eq!(
             connection.run_pending_migrations($migrations)?.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            [display.name().version().to_string(), standalone.name().version().to_string(), boot_proof.name().version().to_string(), model_shape.name().version().to_string(), mac_host.name().version().to_string(), "00000000000051".to_owned(), "00000000000052".to_owned(), "00000000000053".to_owned(), "00000000000054".to_owned(), "00000000000055".to_owned(), "00000000000056".to_owned(), "00000000000057".to_owned(), "00000000000058".to_owned(), "00000000000059".to_owned(), "00000000000060".to_owned(), "00000000000061".to_owned(), "00000000000062".to_owned()],
+            [display.name().version().to_string(), standalone.name().version().to_string(), boot_proof.name().version().to_string(), model_shape.name().version().to_string(), mac_host.name().version().to_string(), "00000000000051".to_owned(), "00000000000052".to_owned(), "00000000000053".to_owned(), "00000000000054".to_owned(), "00000000000055".to_owned(), "00000000000056".to_owned(), "00000000000057".to_owned(), "00000000000058".to_owned(), "00000000000059".to_owned(), "00000000000060".to_owned(), "00000000000061".to_owned(), "00000000000062".to_owned(), "00000000000063".to_owned()],
             "An already-applied mount migration must not hide a pending start-delay migration"
         );
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000063");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000062");        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000061");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000060");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000059");
@@ -118,6 +120,7 @@ macro_rules! assert_ownership {
              VALUES ('SESSION_POLICY',1,7,'{\"validity\":90}','{\"validity\":123}')"
         )?;
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000063");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000062");        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000061");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000060");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000059");
@@ -188,6 +191,7 @@ macro_rules! assert_ownership {
         ).get_result::<Count>(connection)?;
         assert_eq!(text_rows.n, 1);
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000063");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000062");        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000061");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000060");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000059");
@@ -227,6 +231,7 @@ macro_rules! assert_ownership {
              SELECT ", $fresh, ",id,id,0,'duplicate-slot.txt' FROM agents WHERE handle='chat-fixture'"
         )).is_err());
         connection.run_pending_migrations($migrations)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000063");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000062");        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000061");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000060");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000059");

@@ -46,6 +46,53 @@ pub(super) async fn exercise(
     );
     assert_eq!(message.total_bytes, i64::try_from(expected_text.len())?);
     assert!(message.receipt_order > 0 && message.receipt_order <= region.through);
+    let state = c::NotificationStateRequest {
+        team_id: Some(context.agent.team_id.clone()),
+        agent_id: Some(scope.agent_id.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        client
+            .read_notification_state(authenticated(state.clone(), context.key)?)
+            .await
+            .err()
+            .ok_or("Component read notification state")?
+            .code(),
+        Code::Unauthenticated
+    );
+    let summary = client
+        .read_notification_state(authenticated(state, context.user_key)?)
+        .await?
+        .into_inner();
+    assert_eq!(summary.unread_total, 0);
+    assert_eq!(summary.agents.len(), 1);
+    let muted = client
+        .set_agent_mute(authenticated(
+            c::SetAgentMuteRequest {
+                agent_id: scope.agent_id.clone(),
+                muted: true,
+            },
+            context.user_key,
+        )?)
+        .await?
+        .into_inner();
+    assert!(muted.muted);
+    let advanced = client
+        .advance_read_position(authenticated(
+            c::AdvanceReadPositionRequest {
+                scope: Some(scope.clone()),
+                through: Some(c::ReceiptPosition {
+                    receipt_id: message.id.clone(),
+                    order: message.receipt_order,
+                }),
+                visible: None,
+            },
+            context.user_key,
+        )?)
+        .await?
+        .into_inner();
+    assert_eq!(advanced.read_through, message.receipt_order);
+    assert!(advanced.muted);
     for metadata in &region.messages {
         let mut body = Vec::new();
         while i64::try_from(body.len())? < metadata.total_bytes {

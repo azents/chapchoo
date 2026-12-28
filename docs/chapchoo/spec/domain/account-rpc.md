@@ -21,6 +21,15 @@ on a single listener. Admin business calls
 recheck current server-administrator authority in the repository operation.
 
 
+## Private Chat notification state
+
+The owner `Conversations` service exposes `ReadNotificationState`,
+`AdvanceReadPosition` and `SetAgentMute` on Hosted and the authorized Mac
+connection. The summary can select an Agent or a workspace and returns a
+stable Agent-order page with its complete scoped unread total. The
+[Store contract](conversation-storage.md#read-position-and-notification-preference)
+defines visibility, idempotence and the migration baseline.
+
 ## Client changes
 
 An authenticated Client opens `ClientChanges.Watch` for its account. The

@@ -2,6 +2,7 @@
 mod answers;
 mod input;
 mod messages;
+mod notification_state;
 mod records;
 mod transfer;
 mod voice;
@@ -449,6 +450,24 @@ impl Conversations for ConversationServices {
         request: Request<wire::OwnerMessagesRequest>,
     ) -> Result<Response<Self::ReadMessagePageStream>, Status> {
         messages::page(self, request).await
+    }
+    async fn read_notification_state(
+        &self,
+        request: Request<wire::NotificationStateRequest>,
+    ) -> Result<Response<wire::NotificationStatePage>, Status> {
+        notification_state::read(self, request).await
+    }
+    async fn advance_read_position(
+        &self,
+        request: Request<wire::AdvanceReadPositionRequest>,
+    ) -> Result<Response<wire::AgentNotificationState>, Status> {
+        notification_state::advance(self, request).await
+    }
+    async fn set_agent_mute(
+        &self,
+        request: Request<wire::SetAgentMuteRequest>,
+    ) -> Result<Response<wire::AgentNotificationState>, Status> {
+        notification_state::mute(self, request).await
     }
     async fn inputs(
         &self,

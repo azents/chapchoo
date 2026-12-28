@@ -104,6 +104,10 @@ pub use chapchoo_persistence::{
     McpAuthEdit, McpBearer, McpEndpoint, McpSettingsDraft,
 };
 pub use chapchoo_persistence::{
+    AgentNotificationState, NotificationStateFilter, NotificationStatePage, ReadPositionAdvance,
+    ReceiptPosition,
+};
+pub use chapchoo_persistence::{
     AgentTask, AgentTaskCommand, AgentTaskMutation, AgentTaskPage, AgentTaskReceipt,
     AgentTaskState, AgentTaskSummary, LocalOwner, OwnerAdmission,
 };
