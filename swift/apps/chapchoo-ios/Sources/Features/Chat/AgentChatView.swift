@@ -24,7 +24,7 @@ struct AgentChatView: View {
   @State private var taskHistory = false
   @State private var settings = false
   @State private var activity = false
-  @State private var importing = false
+  @State private var attachmentPicker: AttachmentPicker?
   @State private var photo: PhotosPickerItem?
   @State private var question: LiveChatQuestion?
   @State private var fileError: String?
@@ -209,7 +209,7 @@ struct AgentChatView: View {
       .chapchooSheet()
     }
     .sheet(item: $model.original) { file in ChatOriginalView(original: file) }
-    .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+    .fileImporter(isPresented: presents(.file), allowedContentTypes: [.item]) { result in
       do {
         let url = try result.get()
         fileError = nil
@@ -218,7 +218,24 @@ struct AgentChatView: View {
         fileError = ClientModel.message(error)
       }
     }
+    .photosPicker(isPresented: presents(.photo), selection: $photo, matching: .images)
     .task(id: photo) { await uploadPhoto() }
+  }
+
+  private enum AttachmentPicker {
+    case file, photo
+  }
+
+  private func presents(_ picker: AttachmentPicker) -> Binding<Bool> {
+    Binding(
+      get: { attachmentPicker == picker },
+      set: { presented in
+        if presented {
+          attachmentPicker = picker
+        } else if attachmentPicker == picker {
+          attachmentPicker = nil
+        }
+      })
   }
 
   private var isCompact: Bool { sizeClass == .compact }
@@ -555,10 +572,8 @@ struct AgentChatView: View {
         .accessibilityIdentifier("message-composer")
         HStack(spacing: 8) {
           Menu("Attach", systemImage: "paperclip") {
-            Button("Choose File", systemImage: "folder") { importing = true }
-            PhotosPicker(selection: $photo, matching: .images) {
-              Label("Choose Photo", systemImage: "photo")
-            }
+            Button("Choose File", systemImage: "folder") { attachmentPicker = .file }
+            Button("Choose Photo", systemImage: "photo") { attachmentPicker = .photo }
           }
           .labelStyle(.iconOnly)
           .frame(minWidth: ChapchooMetrics.touchTarget, minHeight: ChapchooMetrics.touchTarget)
