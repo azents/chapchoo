@@ -142,10 +142,10 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             let failure = diesel::sql_query(dialect.query(
-                "SELECT (queue_state='ERROR' AND (mac_execution_id IS NULL OR NOT EXISTS (
+                "SELECT (queue_state='ERROR' AND NOT EXISTS (
                     SELECT 1 FROM conversation_input_delivery d
-                    WHERE d.operation_id=conversation_inputs.id AND d.delivery_state IN ('POSSIBLE','INSERTED','STEERED')
-                ))) AS failed FROM conversation_inputs WHERE conversation_id=? AND id=? AND request_id=?",
+                    WHERE d.operation_id=conversation_inputs.id AND d.delivery_state IN ('INSERTED','STEERED')
+                )) AS failed FROM conversation_inputs WHERE conversation_id=? AND id=? AND request_id=?",
             ))
             .bind::<IdentitySql, _>(conversation)
             .bind::<IdentitySql, _>(original)
@@ -416,6 +416,8 @@ impl Store {
             failed: bool,
             #[diesel(sql_type=Nullable<BigInt>)]
             attachment_non_delivery_at: Option<i64>,
+            #[diesel(sql_type=BigInt)]
+            accepted_at: i64,
         }
         operation!(self, notify Conversation(scope.conversation_id), |connection, dialect| {
             let _ = super::authority::product_owned_agent!(
@@ -423,7 +425,7 @@ impl Store {
             );
             let row = conversation!(connection, dialect, conversation);
             matches(&row, scope, agent)?;
-            const INPUT: &str = "SELECT id,(queue_state='ERROR') AS failed,attachment_non_delivery_at FROM conversation_inputs WHERE conversation_id=? AND request_id=?";
+            const INPUT: &str = "SELECT id,(queue_state='ERROR') AS failed,accepted_at,attachment_non_delivery_at FROM conversation_inputs WHERE conversation_id=? AND request_id=?";
             let sql = match dialect {
                 Dialect::Postgres => format!("{INPUT} FOR UPDATE"),
                 Dialect::Sqlite => INPUT.to_owned(),
@@ -458,12 +460,12 @@ impl Store {
                 .bind::<IdentitySql,_>(input.id)
                 .get_result::<Grant>(connection)
                 .await?;
-                // An attempt error, expired claim, or missing acknowledgement
-                // cannot retire attached bytes while an effect is possible.
-                if grant.sealed
+                // Dismissing an expired pickup does not prove non-delivery.
+                let dismiss_expired = grant.sealed && input.accepted_at.saturating_add(super::input_queue::INPUT_LIFETIME_MS)<=now;
+                if !dismiss_expired && (grant.sealed
                     || !input
                         .attachment_non_delivery_at
-                        .is_some_and(|confirmed| confirmed <= now)
+                        .is_some_and(|confirmed| confirmed <= now))
                 {
                     return Err(StoreError::InvalidTransition);
                 }

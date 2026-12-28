@@ -50,8 +50,9 @@ impl Consumer {
         let failed = failure.clone();
         let task = handle.spawn(async move {
             let mut watermark = 0;
-            let mut cadence =
-                tokio::time::interval(Duration::from_millis(u64::from(policy.heartbeat_ms)));
+            let mut cadence = tokio::time::interval(Duration::from_millis(
+                u64::from(policy.heartbeat_ms).min(1000),
+            ));
             cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
@@ -92,9 +93,17 @@ impl Consumer {
         conversation: String,
         id: String,
         claim: String,
+        deadline: tokio::time::Instant,
         processing: impl Future<Output = Result<(), ServiceError>> + Send,
     ) -> Result<(), ServiceError> {
         let result = {
+            let processing = async move {
+                // Expiration is a persisted queue transition. Drop the observer
+                // without claiming that a native attempt failed to arrive.
+                tokio::time::timeout_at(deadline, processing)
+                    .await
+                    .unwrap_or(Ok(()))
+            };
             tokio::pin!(processing);
             let mut cadence =
                 tokio::time::interval(Duration::from_millis(u64::from(self.policy.heartbeat_ms)));

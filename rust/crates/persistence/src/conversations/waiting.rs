@@ -17,6 +17,7 @@ pub struct ConversationInputAuthority {
     pub claim_id: String,
 }
 pub struct ClaimedConversationInput {
+    pub deadline: std::time::Instant,
     pub agent_id: String,
     pub receipt: ConversationInputReceipt,
     pub claim_id: String,
@@ -117,6 +118,8 @@ pub(super) struct PendingBinding {
 }
 #[derive(diesel::QueryableByName)]
 struct WaitingRow {
+    #[diesel(sql_type=BigInt)]
+    accepted_at: i64,
     #[diesel(sql_type=Text)]
     queue_state: String,
     #[diesel(sql_type=Bool)]
@@ -361,9 +364,16 @@ impl Store {
             .bind::<IdentitySql, _>(owner.computer_id)
             .get_result::<Power>(connection)
             .await?;
-            let row=diesel::sql_query(dialect.query("SELECT queue_state,readiness_waiting,input_order,wake_predecessor,mac_execution_id FROM conversation_inputs WHERE id=?"))
+            let row=diesel::sql_query(dialect.query("SELECT accepted_at,queue_state,readiness_waiting,input_order,wake_predecessor,mac_execution_id FROM conversation_inputs WHERE id=?"))
                 .bind::<IdentitySql,_>(id).get_result::<WaitingRow>(connection).await.optional()?;
             let Some(row) = row else { return Ok(None) };
+            if row
+                .accepted_at
+                .saturating_add(super::input_queue::INPUT_LIFETIME_MS)
+                <= now
+            {
+                return Ok(None);
+            }
             let Some(predecessor) = row.wake_predecessor else {
                 return Ok(None);
             };
@@ -429,10 +439,10 @@ impl Store {
             };
             let sql = match dialect {
                 Dialect::Postgres => {
-                    "SELECT queue_state,readiness_waiting,input_order,wake_predecessor,mac_execution_id FROM conversation_inputs WHERE id=? AND conversation_id=? FOR UPDATE"
+                    "SELECT accepted_at,queue_state,readiness_waiting,input_order,wake_predecessor,mac_execution_id FROM conversation_inputs WHERE id=? AND conversation_id=? FOR UPDATE"
                 }
                 Dialect::Sqlite => {
-                    "SELECT queue_state,readiness_waiting,input_order,wake_predecessor,mac_execution_id FROM conversation_inputs WHERE id=? AND conversation_id=?"
+                    "SELECT accepted_at,queue_state,readiness_waiting,input_order,wake_predecessor,mac_execution_id FROM conversation_inputs WHERE id=? AND conversation_id=?"
                 }
             };
             let Some(row) = diesel::sql_query(dialect.query(sql))
@@ -482,9 +492,18 @@ impl Store {
             {
                 return Ok(None);
             }
+            let started = std::time::Instant::now();
+            let now = crate::directory::database_now!(connection, dialect);
+            let expires = row
+                .accepted_at
+                .saturating_add(super::input_queue::INPUT_LIFETIME_MS);
+            if expires <= now {
+                return Ok(None);
+            }
+            let deadline = started + std::time::Duration::from_millis(expires.abs_diff(now));
             let claim = EntityId::generate(now)?;
             diesel::sql_query(dialect.query("UPDATE conversation_inputs SET readiness_waiting=FALSE,consumer_claim_id=?,consumer_expires_at=? WHERE id=?"))
-                .bind::<IdentitySql,_>(claim).bind::<BigInt,_>(policy.expiry(now,true)?).bind::<IdentitySql,_>(id).execute(connection).await?;
+                .bind::<IdentitySql,_>(claim).bind::<BigInt,_>(policy.expiry(now,true)?.min(expires)).bind::<IdentitySql,_>(id).execute(connection).await?;
             let receipt =
                 diesel::sql_query(dialect.query("SELECT * FROM conversation_inputs WHERE id=?"))
                     .bind::<IdentitySql, _>(id)
@@ -492,6 +511,7 @@ impl Store {
                     .await?
                     .receipt()?;
             Ok(Some(ClaimedConversationInput {
+                deadline,
                 agent_id: candidate.agent_id.clone(),
                 receipt,
                 claim_id: claim.to_dto(EntityKind::ConversationOperation),
@@ -551,14 +571,28 @@ impl Store {
         let conversation = EntityId::from_dto(EntityKind::Conversation, conversation)?;
         let input = EntityId::from_dto(EntityKind::ConversationOperation, input)?;
         let claim = EntityId::from_dto(EntityKind::ConversationOperation, claim)?;
-        operation!(self, |connection, dialect| {
+        operation!(self, notify_after events, |connection, dialect| {
+            let sql=match dialect {
+                Dialect::Postgres=>"SELECT accepted_at,queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE id=? AND conversation_id=? FOR UPDATE",
+                Dialect::Sqlite=>"SELECT accepted_at,queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE id=? AND conversation_id=?"
+            };
+            let locked=diesel::sql_query(dialect.query(sql)).bind::<IdentitySql,_>(input).bind::<IdentitySql,_>(conversation)
+              .get_result::<super::input_queue::QueueRow>(connection).await.optional()?;
+            let now=crate::directory::database_now!(connection,dialect);
+            if !locked.is_some_and(|r|r.consumer_claim_id==Some(claim) && r.consumer_expires_at>now && r.deadline()>now) {
+                return Ok(super::input_queue::ConversationInputQueueState::Absent);
+            }
             let changed = diesel::sql_query(dialect.query("UPDATE conversation_inputs SET readiness_waiting=CASE WHEN ?=FALSE AND NOT EXISTS(SELECT 1 FROM conversation_input_preparation p WHERE p.operation_id=conversation_inputs.id) AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id) THEN TRUE ELSE FALSE END,queue_state=CASE WHEN ?=TRUE OR EXISTS(SELECT 1 FROM conversation_input_preparation p WHERE p.operation_id=conversation_inputs.id) OR EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id) THEN 'ERROR' ELSE 'PENDING' END,consumer_claim_id=NULL,consumer_expires_at=0 WHERE id=? AND conversation_id=? AND consumer_claim_id=? AND queue_state='PENDING'"))
                 .bind::<Bool,_>(failed).bind::<Bool,_>(failed).bind::<IdentitySql,_>(input).bind::<IdentitySql,_>(conversation).bind::<IdentitySql,_>(claim).execute(connection).await?;
             if changed == 0 {
                 return Ok(super::input_queue::ConversationInputQueueState::Absent);
             }
-            let row = diesel::sql_query(dialect.query("SELECT queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE id=?"))
+            let row = diesel::sql_query(dialect.query("SELECT accepted_at,queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE id=?"))
                 .bind::<IdentitySql,_>(input).get_result::<super::input_queue::QueueRow>(connection).await?;
+            if row.queue_state=="ERROR" {
+                super::input_queue::close_failed_input!(connection,dialect,input,now);
+                events.push(chapchoo_changes::Change::Conversation(conversation.to_dto(EntityKind::Conversation)));
+            }
             row.state()
         })
     }

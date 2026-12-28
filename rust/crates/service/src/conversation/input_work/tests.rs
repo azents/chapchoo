@@ -275,3 +275,31 @@ async fn cancelled_drain_retains_already_joined_failures_until_reentry() -> Resu
     assert!(dropped.iter().all(|dropped| dropped.load(Ordering::SeqCst)));
     Ok(())
 }
+
+#[tokio::test]
+async fn two_pending_receipts_leave_room_for_a_third_delivery() -> Result<(), ServiceError> {
+    let work = Arc::new(InputWork::new(3)?);
+    let (done, _) = tokio::sync::watch::channel(false);
+    for _ in 0..2 {
+        let mut finished = done.subscribe();
+        work.run_with_payload(16 * 1024 * 1024, move |_, sent, body| async move {
+            drop(body);
+            let _ = sent.send(Ok(()));
+            finished
+                .changed()
+                .await
+                .map_err(ServiceError::infrastructure)?;
+            Ok(())
+        })
+        .await?;
+    }
+    let third = work
+        .run(16 * 1024 * 1024, |_, sent| async move {
+            let _ = sent.send(Ok(()));
+            Ok(())
+        })
+        .await;
+    let _ = done.send(true);
+    work.finish().await?;
+    third
+}

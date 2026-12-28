@@ -54,7 +54,7 @@ macro_rules! external_input {
                  JOIN execution_authentication_applications aa ON aa.operation_id=d.launch_operation_id AND aa.is_current=TRUE
                  WHERE q.conversation_id=i.conversation_id AND q.execution_id=? AND q.source_snapshot=?
                    AND d.native_session_id=? AND q.delivery_state<>'CLOSED')
-             ORDER BY i.accepted_at,i.id LIMIT 1",
+             AND i.accepted_at>? ORDER BY i.input_order,i.id LIMIT 1",
         ))
         .bind::<IdentitySql,_>($conversation)
         .bind::<BigInt,_>($crate::directory::database_now!($cx,$dialect))
@@ -66,6 +66,7 @@ macro_rules! external_input {
         .bind::<IdentitySql,_>($execution)
         .bind::<Text,_>($snapshot)
         .bind::<Text,_>($native)
+        .bind::<BigInt,_>($crate::directory::database_now!($cx,$dialect).saturating_sub(super::input_queue::INPUT_LIFETIME_MS))
         .get_result::<$crate::conversations::project_refresh::ExternalInput>($cx)
         .await.optional()?.map(|input| input.id)
     }};

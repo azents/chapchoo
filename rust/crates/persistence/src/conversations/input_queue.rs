@@ -1,6 +1,28 @@
 //! Consumer liveness and error state belong only to the current outgoing row.
 use super::*;
 
+pub(crate) const INPUT_LIFETIME_MS: i64 = 300_000;
+
+// The caller holds the queue lock and has already fenced any new grant.
+// A sealed preparation stays recoverable from the original evidence.
+macro_rules! close_failed_input {
+    ($cx:expr,$dialect:expr,$id:expr,$now:expr) => {{
+        diesel::sql_query($dialect.query(
+            "UPDATE conversation_input_preparation SET preparation_state='FAILED',failure_kind='BEFORE_NATIVE_LAUNCH'
+             WHERE operation_id=? AND preparation_state='POSSIBLE'
+               AND NOT EXISTS(SELECT 1 FROM project_instruction_evidence WHERE operation_id=?)
+               AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery WHERE operation_id=?)"
+        )).bind::<IdentitySql,_>($id).bind::<IdentitySql,_>($id).bind::<IdentitySql,_>($id).execute($cx).await?;
+        diesel::sql_query($dialect.query(
+            "UPDATE conversation_inputs SET attachment_non_delivery_at=? WHERE id=? AND queue_state='ERROR'
+               AND attachment_non_delivery_at IS NULL
+               AND EXISTS(SELECT 1 FROM chat_attachments a WHERE a.input_id=conversation_inputs.id)
+               AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id)"
+        )).bind::<BigInt,_>($now).bind::<IdentitySql,_>($id).execute($cx).await?;
+    }}
+}
+pub(super) use close_failed_input;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConversationInputQueueState {
     Absent,
@@ -9,6 +31,8 @@ pub enum ConversationInputQueueState {
 }
 #[derive(diesel::QueryableByName)]
 pub(super) struct QueueRow {
+    #[diesel(sql_type=BigInt)]
+    pub(super) accepted_at: i64,
     #[diesel(sql_type=Text)]
     pub(super) queue_state: String,
     #[diesel(sql_type=BigInt)]
@@ -19,6 +43,9 @@ pub(super) struct QueueRow {
     pub(super) consumer_claim_id: Option<EntityId>,
 }
 impl QueueRow {
+    pub(super) fn deadline(&self) -> i64 {
+        self.accepted_at.saturating_add(INPUT_LIFETIME_MS)
+    }
     pub(super) fn state(&self) -> Result<ConversationInputQueueState, StoreError> {
         match self.queue_state.as_str() {
             "PENDING" => Ok(ConversationInputQueueState::Pending),
@@ -37,15 +64,15 @@ macro_rules! require_consumer {
     ($connection:expr,$dialect:expr,$input:expr,$claim:expr) => {{
         let claim = EntityId::from_dto(EntityKind::ConversationOperation, $claim)?;
         let query = match $dialect {
-            Dialect::Postgres => "SELECT queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE id=? FOR UPDATE",
-            Dialect::Sqlite => "SELECT queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE id=?",
+            Dialect::Postgres => "SELECT accepted_at,queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE id=? FOR UPDATE",
+            Dialect::Sqlite => "SELECT accepted_at,queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE id=?",
         };
         let row = diesel::sql_query($dialect.query(query))
             .bind::<IdentitySql, _>($input)
             .get_result::<$crate::conversations::input_queue::QueueRow>($connection).await?;
         let now = crate::directory::database_now!($connection, $dialect);
         if row.state()? != $crate::conversations::input_queue::ConversationInputQueueState::Pending
-            || row.consumer_expires_at <= now
+            || row.consumer_expires_at <= now || row.deadline() <= now
             || row.readiness_waiting
             || row.consumer_claim_id != Some(claim)
         {
@@ -82,15 +109,19 @@ impl Store {
                 "SELECT EXISTS(
                     SELECT 1 FROM conversation_inputs i
                     WHERE i.conversation_id=? AND i.id=? AND i.queue_state='ERROR'
-                    AND NOT EXISTS(
+                     AND (i.accepted_at<=? OR NOT EXISTS(
                         SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=i.id
                         AND i.mac_execution_id IS NOT NULL AND d.attachment_pickup_key IS NULL
                         AND d.delivery_state IN ('POSSIBLE','INSERTED','STEERED')
-                    )
+                    ))
                 ) AS failed",
             ))
             .bind::<IdentitySql, _>(conversation)
             .bind::<IdentitySql, _>(input)
+            .bind::<BigInt, _>(
+                crate::directory::database_now!(connection, dialect)
+                    .saturating_sub(INPUT_LIFETIME_MS),
+            )
             .get_result::<Failure>(connection)
             .await?;
             Ok(result.failed)
@@ -106,7 +137,7 @@ impl Store {
         let (conversation, input) = queue_ids(conversation, input)?;
         operation!(self, |connection, dialect| {
             let row = diesel::sql_query(dialect.query(
-                "SELECT queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE conversation_id=? AND id=?",
+                "SELECT accepted_at,queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE conversation_id=? AND id=?",
             ))
             .bind::<IdentitySql, _>(conversation)
             .bind::<IdentitySql, _>(input)
@@ -146,10 +177,10 @@ impl Store {
         operation!(self, |connection, dialect| {
             let query = match dialect {
                 Dialect::Postgres => {
-                    "SELECT queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE conversation_id=? AND id=? FOR UPDATE"
+                    "SELECT accepted_at,queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE conversation_id=? AND id=? FOR UPDATE"
                 }
                 Dialect::Sqlite => {
-                    "SELECT queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE conversation_id=? AND id=?"
+                    "SELECT accepted_at,queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE conversation_id=? AND id=?"
                 }
             };
             let row = diesel::sql_query(dialect.query(query))
@@ -168,10 +199,10 @@ impl Store {
                 return row.state();
             }
             let now = crate::directory::database_now!(connection, dialect);
-            if row.consumer_expires_at <= now {
+            if row.consumer_expires_at <= now || row.deadline() <= now {
                 return Ok(ConversationInputQueueState::Absent);
             }
-            let expires = policy.expiry(now, true)?;
+            let expires = policy.expiry(now, true)?.min(row.deadline());
             diesel::sql_query(
                 dialect.query("UPDATE conversation_inputs SET consumer_expires_at=? WHERE id=?"),
             )
@@ -224,20 +255,31 @@ impl Store {
             }
             let query = match dialect {
                 Dialect::Postgres => {
-                    "SELECT id FROM conversation_inputs WHERE queue_state='PENDING' AND readiness_waiting=FALSE AND consumer_expires_at<=? ORDER BY consumer_expires_at,id LIMIT 32 FOR UPDATE SKIP LOCKED"
+                    "SELECT id FROM conversation_inputs WHERE queue_state='PENDING' AND ((readiness_waiting=FALSE AND consumer_expires_at<=?) OR accepted_at<=?) ORDER BY accepted_at,id LIMIT 32 FOR UPDATE SKIP LOCKED"
                 }
                 Dialect::Sqlite => {
-                    "SELECT id FROM conversation_inputs WHERE queue_state='PENDING' AND readiness_waiting=FALSE AND consumer_expires_at<=? ORDER BY consumer_expires_at,id LIMIT 32"
+                    "SELECT id FROM conversation_inputs WHERE queue_state='PENDING' AND ((readiness_waiting=FALSE AND consumer_expires_at<=?) OR accepted_at<=?) ORDER BY accepted_at,id LIMIT 32"
                 }
             };
             let expired = diesel::sql_query(dialect.query(query))
                 .bind::<BigInt, _>(now)
+                .bind::<BigInt,_>(now.saturating_sub(INPUT_LIFETIME_MS))
                 .load::<Expired>(connection)
                 .await?;
             // Re-read facts in a new statement after ownership locks; a native
             // grant committed during a lock wait must never look pre-attempt.
             for row in expired {
                 let now = crate::directory::database_now!(connection, dialect);
+                if let Some(expired) = diesel::sql_query(dialect.query(
+                    "UPDATE conversation_inputs SET queue_state='ERROR',readiness_waiting=FALSE,wake_predecessor=NULL,
+                       consumer_claim_id=CASE WHEN EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id AND d.delivery_state='POSSIBLE') THEN consumer_claim_id ELSE NULL END,consumer_expires_at=0
+                     WHERE id=? AND queue_state='PENDING' AND accepted_at<=? RETURNING conversation_id AS id"
+                )).bind::<IdentitySql,_>(row.id).bind::<BigInt,_>(now.saturating_sub(INPUT_LIFETIME_MS))
+                   .get_result::<Expired>(connection).await.optional()? {
+                    close_failed_input!(connection,dialect,row.id,now);
+                    events.push(chapchoo_changes::Change::Conversation(expired.id.to_dto(EntityKind::Conversation)));
+                    continue;
+                }
                 if let Some(expired) = diesel::sql_query(dialect.query(
                 "UPDATE conversation_inputs SET
                     readiness_waiting=CASE
@@ -250,9 +292,10 @@ impl Store {
                        OR EXISTS(SELECT 1 FROM conversation_input_preparation p WHERE p.operation_id=conversation_inputs.id)
                        OR EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id)
                       THEN 'ERROR' ELSE 'PENDING' END,
-                    consumer_claim_id=NULL,consumer_expires_at=0
+                    consumer_claim_id=CASE WHEN EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id AND d.delivery_state='POSSIBLE') THEN consumer_claim_id ELSE NULL END,consumer_expires_at=0
                  WHERE id=? AND queue_state='PENDING' AND readiness_waiting=FALSE AND consumer_expires_at<=? RETURNING conversation_id AS id",
             )).bind::<IdentitySql,_>(row.id).bind::<BigInt, _>(now).get_result::<Expired>(connection).await.optional()? {
+                    close_failed_input!(connection,dialect,row.id,now);
                     events.push(chapchoo_changes::Change::Conversation(expired.id.to_dto(EntityKind::Conversation)));
                 }
             }

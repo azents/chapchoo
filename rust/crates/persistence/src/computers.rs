@@ -1569,12 +1569,12 @@ impl Store {
             }
             let now = if let Some(input) = queued_input {
                 #[derive(diesel::QueryableByName)]
-                struct InputFence { #[diesel(sql_type=IdentitySql)] _id: EntityId }
+                struct InputFence { #[diesel(sql_type=BigInt)] accepted_at:i64 }
                 let fence = match dialect {
-                    Dialect::Postgres => "SELECT i.id AS _id FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id WHERE i.id=? AND c.agent_id=? AND i.queue_state='PENDING' AND i.wake_predecessor=? FOR UPDATE OF i",
-                    Dialect::Sqlite => "SELECT i.id AS _id FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id WHERE i.id=? AND c.agent_id=? AND i.queue_state='PENDING' AND i.wake_predecessor=?",
+                    Dialect::Postgres => "SELECT i.accepted_at FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id WHERE i.id=? AND c.agent_id=? AND i.queue_state='PENDING' AND i.wake_predecessor=? FOR UPDATE OF i",
+                    Dialect::Sqlite => "SELECT i.accepted_at FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id WHERE i.id=? AND c.agent_id=? AND i.queue_state='PENDING' AND i.wake_predecessor=?",
                 };
-                diesel::sql_query(dialect.query(fence))
+                let locked=diesel::sql_query(dialect.query(fence))
                     .bind::<IdentitySql,_>(input)
                     .bind::<IdentitySql,_>(EntityId::from_dto(EntityKind::Agent, agent_id)?)
                     .bind::<Text,_>(&request.expected_request_id)
@@ -1584,6 +1584,9 @@ impl Store {
                 let now = crate::directory::database_now!(connection, dialect);
                 #[derive(diesel::QueryableByName)]
                 struct WakeActor { #[diesel(sql_type=Binary)] current_hash: Vec<u8> }
+                if locked.accepted_at.saturating_add(crate::conversations::input_queue::INPUT_LIFETIME_MS)<=now {
+                    return Err(StoreError::InvalidTransition);
+                }
                 let proof = diesel::sql_query(dialect.query("SELECT s.current_hash FROM conversation_inputs i JOIN auth_sessions s ON s.id=i.submitting_session_id WHERE i.id=? AND s.revoked_at IS NULL AND s.expires_at>?"))
                     .bind::<IdentitySql,_>(input).bind::<BigInt,_>(now)
                     .get_result::<WakeActor>(connection).await.optional()?.ok_or(StoreError::Unauthenticated)?;
