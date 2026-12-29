@@ -48,7 +48,12 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --locked --all-targets -- -D warnings
+          helpers=$(stat -f '%i:%m:%p' target/macos-helpers/chapchoo-*)
           cargo doc --locked --no-deps --document-private-items
+          if [[ "$helpers" != "$(stat -f '%i:%m:%p' target/macos-helpers/chapchoo-*)" ]]; then
+            echo "::error::Unchanged macOS helpers were replaced during documentation generation"
+            exit 1
+          fi
       - name: Verify Apple channel binding over the gRPC relay
         if: matrix.task == 'quality'
         run: bash swift/tools/relay-probe/check.sh

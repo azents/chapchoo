@@ -186,8 +186,19 @@ elif sys.argv[1] == 'fail':
         library = deps / "libdep-1234567890abcdef.rlib"
         executable.write_bytes(b"#!/bin/sh\nexit 0\n#" + b"code" * 750_000 + b"\n")
         executable.chmod(0o751)
-        library.write_bytes(b"data" * 750_000)
-        before = {f: (f.stat(), f.read_bytes()) for f in (executable, library)}
+        library.write_bytes(b"data" * 375_000)
+        macro = deps / "libmacro-0123456789abcdef.dylib"
+        macro.write_bytes(b"macro" * 120_000)
+        build = debug / "build" / "dep-abcdef0123456789"
+        build.mkdir(parents=True)
+        script = build / "build-script-build"
+        script.write_bytes(b"script" * 100_000)
+        generated = build / "out" / "build-script-build"
+        generated.parent.mkdir()
+        generated.write_bytes(b"custom" * 100_000)
+        before = {
+            f: (f.stat(), f.read_bytes()) for f in (executable, library, macro, script)
+        }
         with patch("scripts.cargo_cache.shutil.which", return_value=None):
             trim_cargo(self.root, 0, ceiling=4_000_000)
         for path, (metadata, content) in before.items():
@@ -197,6 +208,7 @@ elif sys.argv[1] == 'fail':
             self.assertEqual(path.stat().st_mode, metadata.st_mode)
             self.assertEqual(path.stat().st_mtime_ns, metadata.st_mtime_ns)
         subprocess.run([executable], check=True)
+        self.assertFalse(generated.stat().st_flags & stat.UF_COMPRESSED)
         self.assertEqual((fp / "test-lib-suite").read_bytes(), b"hash")
 
     def test_native_compression_failure_still_allows_eviction(self):

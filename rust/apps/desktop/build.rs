@@ -23,11 +23,11 @@ fn build_helpers() -> Result<(), Box<dyn std::error::Error>> {
     );
     let output = root.join("target/macos-helpers");
     std::fs::create_dir_all(&output)?;
-    let executable = output.join(format!("chapchoo-attachment-identity-{target}"));
-    let intermediate = output.join(format!(
-        ".attachment-identity-{target}-{}",
-        std::process::id()
-    ));
+    // The linker includes the output basename in the ad hoc signing identifier.
+    // Isolate concurrent builds by directory so identical inputs stay identical.
+    let staging = tempfile::tempdir_in(&output)?;
+    let identity = format!("chapchoo-attachment-identity-{target}");
+    let intermediate = staging.path().join(&identity);
     let status = Command::new("xcrun")
         .args([
             "--sdk",
@@ -51,12 +51,9 @@ fn build_helpers() -> Result<(), Box<dyn std::error::Error>> {
             io::Error::other("Could not compile the macOS attachment identity helper").into(),
         );
     }
-    std::fs::rename(intermediate, executable)?;
-    let executable = output.join(format!("chapchoo-notification-center-{target}"));
-    let intermediate = output.join(format!(
-        ".notification-center-{target}-{}",
-        std::process::id()
-    ));
+    publish_helper(&intermediate, &output.join(identity))?;
+    let notification = format!("chapchoo-notification-center-{target}");
+    let intermediate = staging.path().join(&notification);
     let status = Command::new("xcrun")
         .args([
             "--sdk",
@@ -76,6 +73,26 @@ fn build_helpers() -> Result<(), Box<dyn std::error::Error>> {
     if !status.success() {
         return Err(io::Error::other("Could not compile the native notification bridge").into());
     }
-    std::fs::rename(intermediate, executable)?;
+    publish_helper(&intermediate, &output.join(notification))?;
+    staging.close()?;
     Ok(())
+}
+
+// Tauri watches the bundled helpers. Replacing an identical file invalidates
+// this build script and recompiles the entire desktop host on the next run.
+fn publish_helper(source: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
+    use std::{fs, io};
+    match fs::symlink_metadata(target) {
+        Ok(info) => {
+            if info.is_file()
+                && info.permissions() == source.metadata()?.permissions()
+                && fs::read(source)? == fs::read(target)?
+            {
+                return Ok(());
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+    fs::rename(source, target)
 }

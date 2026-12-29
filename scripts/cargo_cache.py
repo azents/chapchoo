@@ -20,7 +20,28 @@ HOT_LIMIT = 4_000_000_000
 RECENT = 24 * 60 * 60
 LIBRARY = re.compile(r"lib[\w-]+-[0-9a-f]{16}\.(?:rlib|rmeta)")
 EXECUTABLE = re.compile(r"[\w-]+-[0-9a-f]{16}")
-MIN_ARTIFACT = 2_000_000
+MACRO = re.compile(r"lib[\w-]+-[0-9a-f]{16}\.dylib")
+MIN_ARTIFACT = 512_000 if sys.platform == "darwin" else 2_000_000
+
+
+def eligible_output(path: Path, profile: Path, *, leaf: bool) -> bool:
+    """Only compact known compiler outputs, never arbitrary build-script data."""
+    if path.parent == profile / "deps":
+        if LIBRARY.fullmatch(path.name):
+            return True
+        return sys.platform == "darwin" and bool(
+            MACRO.fullmatch(path.name) or (leaf and EXECUTABLE.fullmatch(path.name))
+        )
+    return (
+        sys.platform == "darwin"
+        and path.parent.parent == profile / "build"
+        and (
+            path.name in ("build-script-build", "build-script-main")
+            or bool(
+                re.fullmatch(r"build_script_(?:build|main)-[0-9a-f]{16}", path.name)
+            )
+        )
+    )
 
 
 def compact_macos(path: Path, info: os.stat_result) -> bool:
@@ -211,16 +232,8 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
                 if ages[group] >= cutoff
                 and (sys.platform == "darwin" or group not in leaves)
                 for index, path in enumerate(files)
-                if path.parent == group[0] / "deps"
-                and len(path.relative_to(directory).parts) in (4, 5)
-                and (
-                    LIBRARY.fullmatch(path.name)
-                    or (
-                        sys.platform == "darwin"
-                        and group in leaves
-                        and EXECUTABLE.fullmatch(path.name)
-                    )
-                )
+                if len(group[0].relative_to(directory).parts) in (2, 3)
+                and eligible_output(path, group[0], leaf=group in leaves)
             ]
             for blocks, path, group, index in sorted(candidates, reverse=True):
                 # Once under pressure, finish compacting the eligible macOS
