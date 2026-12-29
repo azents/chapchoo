@@ -14,6 +14,11 @@ pub(crate) mod input_queue;
 mod input_reads;
 mod inputs;
 mod messages;
+mod notification_state;
+pub use notification_state::{
+    AgentNotificationState, NotificationStateFilter, NotificationStatePage, ReadPositionAdvance,
+    ReceiptPosition,
+};
 mod model_selection;
 mod native_state;
 mod peer;

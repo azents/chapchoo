@@ -10,6 +10,7 @@ mod input_dispatcher;
 mod input_owner;
 mod input_work;
 mod messages;
+mod notification_state;
 mod records;
 mod stop_owner;
 mod system_prompts;

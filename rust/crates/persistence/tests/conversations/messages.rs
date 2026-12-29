@@ -392,6 +392,7 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
             .collect::<Vec<_>>(),
         (1..=10).collect::<Vec<_>>()
     );
+    verify_notification_state(store, f, &scope, &all).await?;
     let older = store
         .conversation_messages(
             actor.as_ref(),
@@ -553,6 +554,146 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
         2
     );
     Ok(conversation)
+}
+
+async fn verify_notification_state(
+    store: &Store,
+    f: &Fixture,
+    scope: &ConversationMessageScope<'_>,
+    region: &chapchoo_persistence::ConversationMessageRegion,
+) -> Result<(), TestError> {
+    use chapchoo_persistence::{NotificationStateFilter, ReadPositionAdvance, ReceiptPosition};
+    let owner = f.owner.digest();
+    let filter = || NotificationStateFilter {
+        agent_id: Some(scope.agent_id),
+        team_id: Some(&f.agent.team_id),
+        after_agent_id: None,
+        limit: 1,
+    };
+    let initial = store
+        .notification_state((&owner).into(), filter(), f.now)
+        .await?;
+    assert_eq!(initial.unread_total, 5);
+    let state = initial.agents.first().ok_or("Missing Agent state")?;
+    assert_eq!(state.read_through, 0);
+    assert_eq!(
+        state
+            .first_unread
+            .as_ref()
+            .ok_or("Missing unread anchor")?
+            .order,
+        2
+    );
+    assert!(!state.muted);
+    assert!(matches!(
+        store
+            .notification_state((&f.other.digest()).into(), filter(), f.now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    let muted = store
+        .set_agent_mute((&owner).into(), scope.agent_id, true, f.now)
+        .await?;
+    assert!(muted.muted);
+    assert_eq!(muted.unread_count, 5);
+    let position = |order: i64| -> Result<ReceiptPosition, TestError> {
+        let receipt = region
+            .messages
+            .iter()
+            .find(|m| m.receipt.receipt_order == order)
+            .ok_or("Missing notification test receipt")?;
+        Ok(ReceiptPosition {
+            receipt_id: receipt.receipt.id.clone(),
+            order,
+        })
+    };
+    let advance = |through, visible| ReadPositionAdvance {
+        scope: ConversationMessageScope {
+            agent_id: scope.agent_id,
+            conversation_id: scope.conversation_id,
+        },
+        through,
+        visible,
+    };
+    let newer = position(8)?;
+    let older = position(2)?;
+    let attention_only = store
+        .advance_read_position(
+            (&owner).into(),
+            advance(None, Some((&newer, &newer))),
+            f.now,
+        )
+        .await?;
+    assert_eq!(attention_only.read_through, 0);
+    assert_eq!(attention_only.unread_count, 5);
+    let (a, b) = tokio::join!(
+        store.advance_read_position((&owner).into(), advance(Some(&newer), None), f.now),
+        store.advance_read_position((&owner).into(), advance(Some(&older), None), f.now),
+    );
+    a?;
+    b?;
+    let after = store
+        .set_agent_mute((&owner).into(), scope.agent_id, false, f.now)
+        .await?;
+    assert_eq!(after.read_through, 8);
+    assert!(!after.muted);
+    assert_eq!(
+        after.unread_count,
+        i64::try_from(
+            region
+                .messages
+                .iter()
+                .filter(|m| {
+                    m.receipt.receipt_order > 8 && m.receipt.role == ConversationMessageRole::Agent
+                })
+                .count()
+        )?
+    );
+    let future = ReceiptPosition {
+        order: 11,
+        ..position(10)?
+    };
+    assert!(matches!(
+        store
+            .advance_read_position((&owner).into(), advance(Some(&future), None), f.now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    let paged = store
+        .notification_state(
+            (&owner).into(),
+            NotificationStateFilter {
+                agent_id: None,
+                after_agent_id: Some(scope.agent_id),
+                ..filter()
+            },
+            f.now,
+        )
+        .await?;
+    assert_eq!(paged.unread_total, after.unread_count);
+    Ok(())
+}
+
+macro_rules! verify_notification_baseline {
+    ($connection:expr, $migrations:expr) => {{
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000063"
+        );
+        $connection.run_pending_migrations($migrations)?;
+        #[derive(diesel::QueryableByName)]
+        struct MissingBaseline {
+            #[diesel(sql_type=diesel::sql_types::BigInt)]
+            n: i64,
+        }
+        let missing = diesel::sql_query(
+            "SELECT COUNT(*) AS n FROM conversation_message_heads h
+             LEFT JOIN conversation_read_positions p ON p.conversation_id=h.conversation_id
+             WHERE p.conversation_id IS NULL OR p.receipt_order<>h.last_order",
+        )
+        .get_result::<MissingBaseline>($connection)?;
+        assert_eq!(missing.n, 0);
+    }};
 }
 
 async fn exercise_delivery_retention(
@@ -839,6 +980,7 @@ fn sqlite_chat_receipts_and_lifetime() -> Result<(), TestError> {
     let conversation = runtime.block_on(exercise(&store, &f))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     connection.batch_execute("PRAGMA foreign_keys=ON")?;
+    verify_notification_baseline!(&mut connection, SQLITE_MIGRATIONS);
     connection.batch_execute(SQLITE_ROLLBACK)?;
     runtime.block_on(verify_rollback(
         &store,
@@ -892,6 +1034,7 @@ fn postgres_chat_receipts_and_lifetime() -> Result<(), TestError> {
         let f = runtime.block_on(fixture(&store))?;
         let conversation = runtime.block_on(exercise(&store, &f))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
+        verify_notification_baseline!(&mut connection, POSTGRES_MIGRATIONS);
         connection.batch_execute(POSTGRES_ROLLBACK)?;
         runtime.block_on(verify_rollback(
             &store,

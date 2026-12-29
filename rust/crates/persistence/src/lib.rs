@@ -123,6 +123,10 @@ pub use conversations::{
     VerifiedPendingBytes,
 };
 pub use conversations::{
+    AgentNotificationState, NotificationStateFilter, NotificationStatePage, ReadPositionAdvance,
+    ReceiptPosition,
+};
+pub use conversations::{
     AgentTask, AgentTaskAuthority, AgentTaskCommand, AgentTaskContent, AgentTaskMutation,
     AgentTaskPage, AgentTaskReceipt, AgentTaskState, AgentTaskSummary,
 };
