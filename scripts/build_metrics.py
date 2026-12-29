@@ -6,9 +6,11 @@ import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import IO
 
@@ -260,6 +262,54 @@ class Metrics:
                 )
 
 
+def stop_build(proc: subprocess.Popen) -> None:
+    """Stop the owned process group before the wrapper reclaims its files."""
+    # The group leader can exit before its compiler children. Poll the entire
+    # group, reaping the leader as soon as possible. Give fixtures a chance to
+    # run their interrupt handlers before forcing a stop.
+    try:
+        os.killpg(proc.pid, signal.SIGINT)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            proc.poll()
+            os.killpg(proc.pid, 0)
+            time.sleep(0.05)
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
+@contextmanager
+def build_process(command: list[str], managed: bool, **kwargs):
+    if not managed:
+        # Nested phase timers must stay inside the outer wrapper's group.
+        with subprocess.Popen(command, **kwargs) as proc:
+            yield proc, []
+        return
+
+    cancelled = []
+
+    def request_stop(signum, _frame):
+        # Defer cleanup until Popen has returned a process we can safely reap.
+        if not cancelled:
+            cancelled.append(signum)
+
+    previous = {}
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            previous[sig] = signal.signal(sig, request_stop)
+        with subprocess.Popen(command, start_new_session=True, **kwargs) as proc:
+            try:
+                yield proc, cancelled
+            except BaseException:
+                stop_build(proc)
+                raise
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
 def execute(
     command: list[str], label: str, *, monitor: Metrics | None, **kwargs
 ) -> int:
@@ -267,12 +317,20 @@ def execute(
     if monitor:
         monitor.started_ns = time.time_ns()
     threshold = 180 if label.split()[-1] in ("clippy", "lint", "lint:fix") else 300
-    with subprocess.Popen(command, **kwargs) as proc:
+    next_sample = start + 5
+    with build_process(command, monitor is not None, **kwargs) as (proc, cancelled):
         while True:
             try:
-                status = proc.wait(timeout=5)
+                status = proc.wait(timeout=0.25 if monitor else 5)
+                if cancelled:
+                    raise SystemExit(128 + cancelled[0])
                 break
             except subprocess.TimeoutExpired:
+                if cancelled:
+                    raise SystemExit(128 + cancelled[0]) from None
+                if time.monotonic() < next_sample:
+                    continue
+                next_sample = time.monotonic() + 5
                 if monitor:
                     monitor.sample(refresh=False)
                 elapsed = time.monotonic() - start

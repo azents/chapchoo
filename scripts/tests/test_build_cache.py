@@ -287,14 +287,29 @@ elif sys.argv[1] == 'fail':
         server_info.mkdir()
         marker = server_info / "bin-chapchoo"
         marker.write_bytes(b"hash")
-        preserved = sum(allocated(p) for p in (server, server_info, marker, library))
+        lint = debug / ".fingerprint/chapchoo-1111111111111111"
+        lint.mkdir()
+        lint_marker = lint / "test-lib-chapchoo"
+        lint_marker.write_bytes(b"lint")
+        meta = deps / "libchapchoo-1111111111111111.rmeta"
+        meta.touch()
+        preserved = sum(
+            allocated(p)
+            for p in (server, server_info, marker, library, lint, lint_marker, meta)
+        )
         trim_cargo(self.root, 0, ceiling=preserved)
         self.assertTrue(server.exists())
         self.assertTrue(library.exists())
         self.assertFalse(binary.exists())
         self.assertFalse(fingerprint.exists())
-        trim_cargo(self.root, 0, ceiling=allocated(library))
+        trim_cargo(
+            self.root,
+            0,
+            ceiling=sum(allocated(p) for p in (library, lint, lint_marker, meta)),
+        )
         self.assertTrue(library.exists())
+        self.assertTrue(lint_marker.exists())
+        self.assertTrue(meta.exists())
         self.assertFalse(server.exists())
         self.assertFalse(server_info.exists())
 
@@ -334,6 +349,53 @@ elif sys.argv[1] == 'fail':
         ):
             run(self.root, ["cargo", "build"], "cargo")
         self.assertFalse(unit.exists())
+
+    def test_wrapper_only_interrupt_stops_compiler_before_removing_active_cache(self):
+        store = self.root / "store"
+        compiler = self.root / "compiler.py"
+        compiler.write_text(
+            """
+import os, signal
+from pathlib import Path
+
+active = Path(os.environ["CARGO_BUILD_BUILD_DIR"])
+wrapper = os.getppid()
+signal.alarm(8)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+pid = os.fork()
+if pid:
+    os.waitpid(pid, 0)
+    raise SystemExit(0)
+
+def finish(*_):
+    (active / "final-write").write_text("complete")
+    (active.parent / "finished").write_text("stopped")
+    raise SystemExit(0)
+
+signal.alarm(8)
+signal.signal(signal.SIGINT, finish)
+os.kill(wrapper, signal.SIGINT)
+signal.pause()
+"""
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; from pathlib import Path; from scripts.build_cache import run; "
+                    "run(Path(sys.argv[1]), [sys.executable, sys.argv[2]], 'web')"
+                ),
+                str(store),
+                str(compiler),
+            ],
+            cwd=Path(__file__).resolve().parents[2],
+            timeout=12,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 130)
+        self.assertEqual((store / "finished").read_text(), "stopped")
+        self.assertFalse((store / "active").exists())
 
     def test_history_distinguishes_commands_without_recording_private_arguments(self):
         for kind, args, expected in [

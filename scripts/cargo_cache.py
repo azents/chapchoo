@@ -146,6 +146,17 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
     total = sum(sizes.values())
     cutoff = time.time() - RECENT
 
+    # Clippy also emits test and binary fingerprints, but only writes
+    # metadata. Evicting those small records forces a full lint of the crate.
+    leaves = {
+        key: rank
+        for key, rank in leaves.items()
+        if any(
+            path.parent.name in {"deps", "examples"} and not path.suffix
+            for path in groups[key]
+        )
+    }
+
     # A leaf executable can be rebuilt independently. Removing a foundation
     # crate instead can invalidate the entire graph on the next edit.
     def priority(key: tuple[Path, str]) -> tuple[int, float]:
