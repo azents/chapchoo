@@ -14,7 +14,10 @@ final class ServerEntryTests: XCTestCase {
     let instructions = app.staticTexts["pairing-instructions"]
     XCTAssertTrue(instructions.waitForExistence(timeout: 10))
     let field = app.descendants(matching: .any).matching(identifier: "pairing-url").firstMatch
-    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    guard field.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+      XCTFail("The pairing field did not become interactive.")
+      return
+    }
     let bounds = app.windows.firstMatch.frame
     for item in [instructions, field] {
       XCTAssertGreaterThanOrEqual(item.frame.minX - bounds.minX, 15.5)
@@ -27,8 +30,12 @@ final class ServerEntryTests: XCTestCase {
     let submit = app.buttons["Continue"]
     XCTAssertFalse(submit.isEnabled)
     field.tap()
+    guard app.keyboards.firstMatch.waitForExistence(timeout: 5) else {
+      XCTFail("The pairing field did not open the keyboard.")
+      return
+    }
     field.typeText("123456")
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
     instructions.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
     XCTAssertTrue(submit.isEnabled)

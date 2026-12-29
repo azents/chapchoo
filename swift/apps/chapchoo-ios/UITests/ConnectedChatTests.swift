@@ -527,13 +527,10 @@ final class ConnectedChatTests: XCTestCase {
       for observer in observers { observer.finish() }
     }
     defer { closeJourney() }
-    // Finish first launch before starting any in-process fixture listeners.
+    // Finish the cold keyboard launch before starting the in-process listener.
     app.launch()
     let address = app.textFields["server-address"]
-    guard address.waitForExistence(timeout: 10) else {
-      XCTFail("A fresh simulator must open server addition.")
-      return
-    }
+    guard Self.focusServerAddress(address, in: app) else { return }
 
     try await withGRPCServer(
       transport: .http2NIOTS(
@@ -578,17 +575,40 @@ final class ConnectedChatTests: XCTestCase {
   }
 
   @MainActor
-  private static func exerciseChat(
-    _ app: XCUIApplication, address: XCUIElement, port: Int, availability: ActivityAvailability
-  ) -> Bool {
-    let serverURL = "http://127.0.0.1:\(port)"
+  private static func focusServerAddress(_ address: XCUIElement, in app: XCUIApplication) -> Bool {
+    guard address.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+      XCTFail("The server address field did not become interactive.")
+      return false
+    }
     address.tap()
+    guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
+      XCTFail("The first tap on the server address field did not open the keyboard.")
+      return false
+    }
+    return true
+  }
+
+  @MainActor
+  private static func verifyServer(
+    _ serverURL: String, address: XCUIElement, in app: XCUIApplication
+  ) -> Bool {
     address.typeText(serverURL)
     // The first accessibility snapshot can still contain a prefix of the typed URL.
     let typedAddress = app.textFields.matching(identifier: "server-address")
       .matching(NSPredicate(format: "value == %@", serverURL)).firstMatch
-    XCTAssertTrue(typedAddress.waitForExistence(timeout: 10))
+    guard typedAddress.waitForExistence(timeout: 10) else {
+      XCTFail("The address field did not contain the complete server URL.")
+      return false
+    }
     app.buttons["Verify Server"].tap()
+    return true
+  }
+
+  @MainActor
+  private static func exerciseChat(
+    _ app: XCUIApplication, address: XCUIElement, port: Int, availability: ActivityAvailability
+  ) -> Bool {
+    guard verifyServer("http://127.0.0.1:\(port)", address: address, in: app) else { return false }
     let email = app.textFields["Email"]
     guard email.wait(for: \.isHittable, toEqual: true, timeout: 20) else {
       XCTFail("The verified server did not reach the email field.")
@@ -1037,10 +1057,9 @@ final class ConnectedChatTests: XCTestCase {
     app.buttons["Cancel"].tap()
     XCTAssertTrue(addServer.waitForExistence(timeout: 10))
     addServer.tap()
-    XCTAssertTrue(address.waitForExistence(timeout: 10))
-    address.tap()
-    address.typeText("http://localhost:\(studioPort)")
-    app.buttons["Verify Server"].tap()
+    guard focusServerAddress(address, in: app),
+      verifyServer("http://localhost:\(studioPort)", address: address, in: app)
+    else { return }
     signIn(app, emailAddress: ConnectedChatFixture.email)
     XCTAssertTrue(corgi.waitForExistence(timeout: 10))
 
