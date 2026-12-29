@@ -81,12 +81,15 @@ mod tests {
                 }),
             };
             assert!(operations.stop(command.clone())?);
-            let pending = operations
-                .tasks
-                .join_next()
+            operations
+                .next_report()
                 .await
-                .ok_or("Missing native waiter")??
+                .ok_or("Missing native waiter")??;
+            let pending = operations
+                .pending
+                .pop_front()
                 .ok_or("Expected exact native rejection")?;
+            assert!(operations.next_report().await.is_none());
             // Simulate a completed authenticated report. A command whose server
             // check was already pending must still be denied by this lease.
             operations.settled.push(pending);

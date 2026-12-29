@@ -391,18 +391,21 @@ atomic project publication and exact same-context Resume. Root Idle and metadata
 snapshots alone are not complete work evidence. The bounded deferred setup owner
 continues to handle observation, answer and Stop commands while waiting.
 
-An exact live Codex owner can satisfy a new input-scoped preparation without
-replacing the process or rebinding a tool relay. This requires matching source,
-instructions, built-in catalogue and harness supply, no known active foreground
-or outstanding effects, and
-[Control confirmation](server-tools.md#native-provision-and-verification) that
-the optional selection remains unchanged on the same Connector route. If the
-live session otherwise matches but its applied external relay belongs to a
-previous Connector connection, the actor can report native readiness on the
-current route without applying or rebinding that relay. The ordinary input can
-proceed; old external calls still fail their route check. Neither path marks the
-native work inventory complete. Changed supply or a new relay binding still
-uses the existing application fence.
+A live Codex thread can confirm readiness on a replacement Connector
+connection while a turn is active. The actor checks the exact snapshot, native
+session, Agent, conversation, instructions, built-in catalogue, GitHub profile
+and requested harness supply. It tracks the last confirmed connection separately
+from the applied optional tools. An active turn requires a known, different
+connection. Confirmation keeps the same process, turn and outstanding effects.
+A queued follow-up can then use ordinary [steering](#session-protocol-and-operation-ownership).
+The previous relay stays bound to its original connection and old external
+calls still fail their route check.
+
+On the same connection, input-scoped reuse still requires idle or unknown
+foreground, settled effects and [Control confirmation](server-tools.md#native-provision-and-verification)
+of the optional selection. Neither path establishes a complete work inventory.
+Changing the required configuration or binding a new relay still requires safe
+application.
 
 The current capture has an explicit snapshot/native-session manifest and ordered
 JSONL occurrences, with a single writer held through the source lifetime.

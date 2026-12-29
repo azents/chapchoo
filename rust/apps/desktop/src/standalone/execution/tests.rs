@@ -164,7 +164,7 @@ async fn recovers_an_unavailable_host_without_reopening_the_installation() -> Te
 
     let (next, concurrent) = tokio::try_join!(state.host(), state.host())?;
     assert!(Arc::ptr_eq(&next, &concurrent));
-    assert_ne!(next.control_id, previous.control_id);
+    assert_ne!(*next.control_id.borrow(), *previous.control_id.borrow());
     assert!(matches!(
         installation(&root).await,
         Err(DesktopError::AlreadyOpen)
@@ -178,6 +178,79 @@ async fn recovers_an_unavailable_host_without_reopening_the_installation() -> Te
         vec![&saved.id]
     );
     next.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_registration_reconnects_without_restarting_execution() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("app-data");
+    let host = Host::open_installation(installation(&root).await?).await?;
+    let agent = agent(&host, "busy-mac").await?;
+    host.ensure_execution(&agent.id).await?;
+    let old = wait_route(&host, &agent.id).await?;
+    let execution = host
+        .store
+        .local_execution_id(&host.owner, &agent.id)
+        .await?
+        .ok_or("No execution")?;
+    let old_id = old.component.control_id;
+    let policy = host.computers.policy().directory;
+    assert!(
+        host.store
+            .replace_expired_local_control(&host.owner, &old_id, policy)
+            .await
+            .is_err()
+    );
+
+    // Age only the isolated registration. No test delay, user event or
+    // explicit reconnect is needed to make SQLite reject its next renewal.
+    tokio::task::spawn_blocking(move || -> TestResult {
+        use diesel::{Connection, RunQueryDsl, SqliteConnection};
+        let mut db = SqliteConnection::establish(
+            root.join("chapchoo.sqlite3")
+                .to_str()
+                .ok_or("Invalid test path")?,
+        )?;
+        let changed = diesel::sql_query(
+            "UPDATE control_instances SET renewed_at=1,expires_at=2 WHERE draining=FALSE",
+        )
+        .execute(&mut db)?;
+        assert_eq!(changed, 1);
+        Ok(())
+    })
+    .await??;
+    let mut registration = host.control_id.clone();
+    tokio::time::timeout(
+        Duration::from_secs(25),
+        registration.wait_for(|id| id != &old_id),
+    )
+    .await??;
+    let route = wait_route(&host, &agent.id).await?;
+    assert_ne!(old.component.connection_id, route.component.connection_id);
+    assert_eq!(route.component.control_id, *registration.borrow());
+    assert!(host.computers.renew_control(&old_id).await.is_err());
+    assert!(
+        host.store
+            .replace_expired_local_control(&host.owner, &old_id, policy)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        host.store
+            .local_execution_id(&host.owner, &agent.id)
+            .await?,
+        Some(execution)
+    );
+    assert!(host.has_execution(&agent.id).await);
+    assert!(!host.unavailable.is_cancelled());
+    host.shutdown().await;
+    assert!(
+        host.computers
+            .renew_control(&route.component.control_id)
+            .await
+            .is_err()
+    );
     Ok(())
 }
 
@@ -204,16 +277,14 @@ async fn control_loss_reopens_only_active_connectors_without_a_client_request() 
         let state = state.clone();
         tokio::spawn(async move { state.supervise(|_| {}).await })
     };
-    previous
-        .computers
-        .drain_control(&previous.control_id)
-        .await?;
+    let previous_id = previous.control_id.borrow().clone();
+    previous.computers.drain_control(&previous_id).await?;
     tokio::time::timeout(Duration::from_secs(25), previous.unavailable.cancelled()).await?;
     let route = wait_route(&previous, &first.id).await?;
     assert_ne!(old.component.connection_id, route.component.connection_id);
     wait_route(&previous, &second.id).await?;
     let next = state.host().await?;
-    assert_ne!(previous.control_id, next.control_id);
+    assert_ne!(*previous.control_id.borrow(), *next.control_id.borrow());
     assert!(!next.has_execution(&unopened.id).await);
     assert_eq!(next.streams.active_streams(), 2);
     state.closing.cancel();

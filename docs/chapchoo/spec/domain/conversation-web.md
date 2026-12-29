@@ -115,8 +115,12 @@ Connector and prepares the Codex conversation before the first message. Codex
 reports the model and tuning choices during preparation. The app keeps each
 opened Agent's Connector across window close and Agent switching, and drains
 it on Quit. The Mac retries transient [Control renewal](computer-directory.md)
-failures inside the remaining validity window. When the registration or stream
-owner becomes unusable, a [local supervisor](../../../../rust/apps/desktop/src/standalone/recovery.rs)
+failures, including a busy database after expiry. An expired private
+registration cannot admit work. Once storage responds, the installation
+[replaces it](computer-directory.md) and reconnects the same live executions
+without a new Send, a synthetic continuation or replay of interrupted tools.
+A deliberate drain, rejected replacement or unhealthy stream owner still
+requires full recovery. In that case, a [local supervisor](../../../../rust/apps/desktop/src/standalone/recovery.rs)
 and concurrent requests share one replacement on the locked installation.
 The old runtime drains before a fresh registration opens. The supervisor
 reopens previously occupied, unsuspended Agent slots through the normal

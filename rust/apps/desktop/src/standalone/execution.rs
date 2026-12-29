@@ -65,7 +65,8 @@ pub(crate) struct Host {
     workers: Mutex<Vec<JoinHandle<()>>>,
     pub(super) computers: Arc<ComputersService>,
     pub(super) delivery: PeerDelivery,
-    control_id: String,
+    control_id: watch::Receiver<String>,
+    monitor: Mutex<Option<JoinHandle<()>>>,
     streams: ComponentConnectionServices,
     credentials: Arc<ExecutionAuthenticationService>,
     server_tools: ServerToolServices,
@@ -107,11 +108,13 @@ impl Host {
         let computers = Arc::new(ComputersService::new(store.clone()));
         let conversation = Arc::new(ConversationService::new(store.clone()));
         let registration = computers.register_control("http://chapchoo.memory").await?;
+        let (publish, current) = watch::channel(registration.id.clone());
         let streams = ComponentConnectionServices::new(
             computers.clone(),
             registration.id.clone(),
             admission.clone(),
-        );
+        )
+        .with_standalone_registration(current.clone());
         let auth = ComponentAuthenticationServices::new(
             computers.clone(),
             registration.id.clone(),
@@ -243,11 +246,13 @@ impl Host {
         let failure = unavailable.clone();
         let monitor_stop = stop.clone();
         let monitored = computers.clone();
-        let control_id = registration.id.clone();
+        let mut control_id = registration.id;
+        let monitor_store = store.clone();
+        let monitor_owner = owner.clone();
         let mut expires_at = registration.expires_at;
         let monitor_admission = admission.clone();
         let monitor_streams = streams.clone();
-        workers.push(tokio::spawn(async move {
+        let monitor = tokio::spawn(async move {
             let interval = Duration::from_millis(u64::from(monitored.policy().heartbeat_ms));
             let mut due = tokio::time::Instant::now() + interval;
             let mut sample = heartbeat::Observation::default();
@@ -259,10 +264,48 @@ impl Host {
                 }
                 let started = tokio::time::Instant::now();
                 sample.late = sample.late.max(started.saturating_duration_since(due));
-                let result = monitored.renew_control(&control_id).await;
+                let mut result = monitored.renew_control(&control_id).await;
+                if result
+                    .as_ref()
+                    .is_err_and(|error| error.reason() == DomainReason::InvalidTransition)
+                    && monitor_admission.load(Ordering::Acquire)
+                    && monitor_streams.ensure_healthy().is_ok()
+                {
+                    // Only the locked installation can distinguish an expired
+                    // registration from a deliberate drain on database time.
+                    result = monitor_store
+                        .replace_expired_local_control(
+                            &monitor_owner,
+                            &control_id,
+                            monitored.policy().directory,
+                        )
+                        .await
+                        .map_err(chapchoo_service::ServiceError::from);
+                }
                 sample.transaction = sample.transaction.max(started.elapsed());
                 match &result {
                     Ok(renewed) => {
+                        if renewed.id != control_id {
+                            let previous = publish.send_replace(renewed.id.clone());
+                            control_id.clone_from(&renewed.id);
+                            if monitored
+                                .withdraw_drained_control_connections(&previous)
+                                .await
+                                .is_err()
+                            {
+                                tracing::warn!("Could not remove expired private routes");
+                            }
+                            let cache = cache.clone();
+                            let observation = std::mem::take(&mut sample);
+                            if tokio::task::spawn_blocking(move || {
+                                observation.record(&cache, "expired_replaced", expires_at)
+                            })
+                            .await
+                            .is_err()
+                            {
+                                tracing::warn!("Desktop Control diagnostics worker failed");
+                            }
+                        }
                         expires_at = renewed.expires_at;
                         due = started + interval;
                     }
@@ -295,7 +338,7 @@ impl Host {
             {
                 tracing::warn!("Desktop Control diagnostics worker failed");
             }
-        }));
+        });
         Ok(Self {
             unavailable,
             store,
@@ -323,7 +366,8 @@ impl Host {
             workers: Mutex::new(workers),
             computers,
             delivery,
-            control_id: registration.id,
+            control_id: current,
+            monitor: Mutex::new(Some(monitor)),
             streams,
             credentials,
             server_tools,
@@ -558,11 +602,19 @@ impl Host {
             }
         }
         self.stop.cancel();
-        let directory = self.computers.drain_control(&self.control_id).await;
+        // A replacement already in SQLite must finish publishing before Quit
+        // selects the final registration to drain.
+        if let Some(monitor) = self.monitor.lock().await.take()
+            && monitor.await.is_err()
+        {
+            tracing::warn!("Desktop Control monitor stopped unexpectedly");
+        }
+        let control_id = self.control_id.borrow().clone();
+        let directory = self.computers.drain_control(&control_id).await;
         let streams = self.streams.drain().await;
         let cleanup = self
             .computers
-            .withdraw_drained_control_connections(&self.control_id)
+            .withdraw_drained_control_connections(&control_id)
             .await;
         if directory.is_err() || streams.is_err() || cleanup.is_err() {
             tracing::warn!("Desktop Control drain was incomplete");

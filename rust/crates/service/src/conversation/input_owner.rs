@@ -230,6 +230,7 @@ impl ConversationInputService {
         let attachment_retry = self.attachment_retry.clone();
         let live_blob = self.live_blob.clone();
         let delivery = self.work.clone();
+        let dispatcher = self.dispatcher.clone();
         self.admissions
             .run(bytes, move |_, sender| async move {
                 let admission = delivery.admission();
@@ -312,6 +313,7 @@ impl ConversationInputService {
                     ConversationInputAdmission::Accepted(receipt) => receipt,
                 };
                 drop(admission);
+                dispatcher.input_accepted();
                 let _ = sender.send(Ok((&receipt).into()));
                 Ok(())
             })

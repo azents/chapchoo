@@ -640,6 +640,25 @@ impl Operations {
     ) -> Result<(), AppError> {
         self.authentication
             .schedule(channel.clone(), origin.clone(), key)?;
+        self.publish_reports(channel, origin, key)
+    }
+
+    /// The command loop owns both receipt collection and native release.
+    pub(super) async fn next_report(&mut self) -> Option<Result<(), AppError>> {
+        let completed = self.tasks.join_next().await?;
+        Some(
+            completed
+                .map(|report| self.pending.extend(report))
+                .map_err(Into::into),
+        )
+    }
+
+    pub(super) fn publish_reports(
+        &mut self,
+        channel: Channel,
+        origin: c::CaptureSource,
+        key: &BearerSecret,
+    ) -> Result<(), AppError> {
         while let Some(result) = self.tasks.try_join_next() {
             if let Some(report) = result? {
                 self.pending.push_back(report);

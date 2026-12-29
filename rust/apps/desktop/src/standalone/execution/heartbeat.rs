@@ -2,16 +2,18 @@ use super::{DomainReason, now};
 use std::{io::Write, path::Path, time::Duration};
 
 /// The registration always expires on database time. This only chooses when
-/// to attempt a fresh transaction within the remaining window.
+/// to ask SQLite again. After expiry it can only grant a fresh registration.
 pub(super) fn retry_delay(reason: DomainReason, remaining_ms: i64) -> Option<Duration> {
-    if reason != DomainReason::Internal || remaining_ms <= 0 {
+    if reason != DomainReason::Internal {
         return None;
     }
-    Some(Duration::from_millis(if remaining_ms > 2_000 {
-        1_000
-    } else {
-        250
-    }))
+    Some(Duration::from_millis(
+        if !(1..=2_000).contains(&remaining_ms) {
+            1_000
+        } else {
+            250
+        },
+    ))
 }
 
 #[derive(Default)]
@@ -49,12 +51,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_transient_failures_retry_while_the_lease_is_live() {
+    fn only_transient_failures_retry_across_expiry() {
         assert_eq!(
             retry_delay(DomainReason::Internal, 36_000),
             Some(Duration::from_secs(1))
         );
-        assert_eq!(retry_delay(DomainReason::Internal, 0), None);
+        assert_eq!(
+            retry_delay(DomainReason::Internal, 0),
+            Some(Duration::from_secs(1))
+        );
         assert_eq!(retry_delay(DomainReason::InvalidTransition, 36_000), None);
     }
 }

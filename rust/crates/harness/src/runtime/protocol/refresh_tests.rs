@@ -30,6 +30,7 @@ async fn live_state_with_scope(
         codex: "0.165.0".into(),
     };
     state.live = Some(Live {
+        setup_connection_id: None,
         child,
         protocol: tokio::spawn(async move {
             stopping.cancelled().await;
@@ -106,6 +107,16 @@ async fn finish(mut state: State) -> Result<(), TestError> {
 #[tokio::test]
 async fn reconnect_reuses_the_restored_thread_without_adopting_old_external_tools()
 -> Result<(), TestError> {
+    reconnect_with_foreground(NativeForeground::Idle).await
+}
+
+#[tokio::test]
+async fn reconnect_during_a_running_turn_delivers_follow_up_to_that_turn() -> Result<(), TestError>
+{
+    reconnect_with_foreground(NativeForeground::Running).await
+}
+
+async fn reconnect_with_foreground(before: NativeForeground) -> Result<(), TestError> {
     struct PriorTools(crate::NativeExternalPreparation);
     impl crate::NativeToolLifetime for PriorTools {
         fn close(&self) {}
@@ -195,6 +206,18 @@ async fn reconnect_reuses_the_restored_thread_without_adopting_old_external_tool
             let method = frame["method"].as_str().ok_or("Missing fixture method")?;
             let result = match method {
                 "initialized" => continue,
+                "turn/steer" => {
+                    let params = &frame["params"];
+                    assert_eq!(params["threadId"], "refresh-native");
+                    assert_eq!(params["expectedTurnId"], "running-turn");
+                    assert_eq!(params["input"][0]["text"], "follow up");
+                    let inserted = json!({"method":"item/started","params":{
+                        "threadId":"refresh-native", "turnId":"running-turn",
+                        "item":{"type":"userMessage","id":"follow-up-id","clientId":params["clientUserMessageId"]}
+                    }});
+                    write.write_all(format!("{inserted}\n").as_bytes()).await?;
+                    json!({"turnId":"running-turn"})
+                }
                 "thread/resume" => json!({"thread":{"id":"refresh-native"}}),
                 "initialize" | "thread/unsubscribe" => json!({}),
                 "model/list"
@@ -243,13 +266,24 @@ async fn reconnect_reuses_the_restored_thread_without_adopting_old_external_tool
     );
     provision.complete_optional().await?;
     provision.bind_external(target.clone(), Some(&old));
+    live.setup_connection_id = Some(old.connection_id.clone());
     live.tools = Some(provision);
-    ingest(
-        &state,
-        &observations,
-        "refresh-native",
-        json!({"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}),
-    )?;
+    let capture = live.capture.clone();
+    let turn = |method: &str, status: &str| {
+        observations.record_app_server_turn(&capture, &json!({
+            "method":method,"params":{"threadId":"refresh-native","turn":{"id":"running-turn","status":status}}
+        }).to_string(), &target)
+    };
+    if before == NativeForeground::Running {
+        turn("turn/started", "inProgress")?;
+    } else {
+        ingest(
+            &state,
+            &observations,
+            "refresh-native",
+            json!({"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}),
+        )?;
+    }
     assert!(!state.refresh_safe());
     let next = ContinuationRouteLease::open();
     let tools = ReconnectedTools(next.route());
@@ -265,6 +299,11 @@ async fn reconnect_reuses_the_restored_thread_without_adopting_old_external_tool
         tool_catalog: Vec::new(),
         github_profile: Default::default(),
     };
+    assert_eq!(observations.current()?.foreground, before);
+    if before == NativeForeground::Running {
+        assert!(!state.can_reuse_setup(&operation, Some("old-connection")));
+        assert!(!state.can_reuse_setup(&operation, None));
+    }
     let mut mismatched = operation.clone();
     mismatched.tool_catalog = b"changed".to_vec();
     assert_eq!(
@@ -275,6 +314,32 @@ async fn reconnect_reuses_the_restored_thread_without_adopting_old_external_tool
         state.try_reuse_setup(&operation, &tools, false).await?,
         Some(NativeSetupObservation::Ready(target.clone()))
     );
+    assert_eq!(observations.current()?.foreground, before);
+    if before == NativeForeground::Running {
+        assert!(!state.can_reuse_setup(&operation, Some("new-connection")));
+        let session = state
+            .live
+            .as_ref()
+            .and_then(|owner| owner.session.as_ref())
+            .ok_or("Missing live session")?;
+        let message = ConversationText::parse("follow up".into())?;
+        let receipt = tokio::time::timeout(
+            Duration::from_secs(3),
+            session.steer(&message, Some(&tools.0)),
+        )
+        .await??;
+        assert_eq!(
+            receipt,
+            Some(NativePromptAcceptance::Inserted {
+                native_message_id: "follow-up-id".into()
+            })
+        );
+        assert_eq!(
+            observations.current()?.foreground,
+            NativeForeground::Running
+        );
+        turn("turn/completed", "completed")?;
+    }
     let recovered = state.setups.observe(&NativeSetupRequest {
         operation_id: operation.operation_id.clone(),
         scope: operation.scope.clone(),
