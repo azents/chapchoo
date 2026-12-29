@@ -13,6 +13,12 @@ import {
   Text,
   Tooltip,
 } from "@mantine/core";
+import { createReactContainer } from "@chapchoo/ui/createReactContainer";
+import {
+  useVideoPreview,
+  videoType,
+  type VideoProps,
+} from "../containers/useVideoPreview";
 import { useEffect, useRef, useState } from "react";
 import classes from "./Chat.module.css";
 import styles from "./ChatFiles.module.css";
@@ -28,7 +34,7 @@ const safeImage = new Set([
 ]);
 
 const visibleFiles = 2;
-const maxVideoBytes = 25 * 1024 * 1024;
+
 const paths = {
   file: "M6 3h8l4 4v14H6V3Zm8 0v5h4M9 12h6m-6 4h6",
   image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15 9h.01",
@@ -660,72 +666,30 @@ function OriginalImage({
   );
 }
 
-function WebMPreview({
-  access,
-  messageId,
-  file,
-  original,
-}: {
-  access: AttachmentAccess;
-  messageId: string;
-  file: ConversationMessageAttachment;
-  original?: string;
-}): ReactElement {
-  const { native, conversationId } = access;
-  const [source, setSource] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    const abort = new AbortController();
-    let url: string | undefined;
-    const read = async (): Promise<Blob> => {
-      if (native) return native.open(conversationId, messageId, file.id);
-      if (!original) throw new Error("Missing original URL");
-      const response = await fetch(original, { signal: abort.signal });
-      const length = Number(response.headers.get("content-length"));
-      if (
-        !response.ok ||
-        !Number.isSafeInteger(length) ||
-        length <= 0 ||
-        length > maxVideoBytes
-      ) {
-        await response.body?.cancel();
-        throw new Error("Could not load video");
-      }
-      return response.blob();
-    };
-    void read()
-      .then((blob) => {
-        if (abort.signal.aborted) return;
-        url = URL.createObjectURL(blob.slice(0, blob.size, "video/webm"));
-        setSource(url);
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) setFailed(true);
-      });
-    return () => {
-      abort.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [native, conversationId, messageId, file.id, original]);
-  if (failed) {
+const VideoPreview = createReactContainer(
+  "VideoPreview",
+  useVideoPreview,
+  VideoView,
+);
+
+function VideoView({ state, fail, name, korean }: VideoProps): ReactElement {
+  if (state.kind === "failed") {
     return (
       <Text role="status" size="sm">
-        {access.locale.startsWith("ko")
-          ? "동영상을 재생할 수 없어요."
-          : "Cannot play this video."}
+        {korean ? "동영상을 재생할 수 없어요." : "Cannot play this video."}
       </Text>
     );
   }
-  if (!source) return <Loader size="sm" />;
+  if (state.kind === "loading") return <Loader size="sm" />;
   return (
     <video
       className={styles.preview}
-      src={source}
-      aria-label={file.displayName}
+      src={state.url}
+      aria-label={name}
       controls
       playsInline
       preload="metadata"
-      onError={() => setFailed(true)}
+      onError={fail}
       onTouchStart={(event) => event.stopPropagation()}
       onTouchEnd={(event) => event.stopPropagation()}
     />
@@ -877,6 +841,7 @@ function FileDetail({
   const observed =
     power === "running" && probe?.url === scopeKey ? probe : undefined;
   const result = observed?.result;
+  const video = videoType(file.displayName, observed?.bytes);
   const image =
     result === "image" ||
     file.hasSavedPreview ||
@@ -1006,15 +971,13 @@ function FileDetail({
             }
           }}
         >
-          {result === "ready" &&
-          messageId &&
-          observed?.bytes !== undefined &&
-          observed.bytes <= maxVideoBytes &&
-          /\.webm$/i.test(file.displayName) ? (
-            <WebMPreview
+          {result === "ready" && messageId && video ? (
+            <VideoPreview
               key={scopeKey}
               access={access}
-              file={file}
+              fileId={file.id}
+              type={video}
+              name={file.displayName}
               messageId={messageId}
               original={original}
             />

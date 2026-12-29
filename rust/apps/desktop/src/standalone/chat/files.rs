@@ -355,7 +355,7 @@ pub(in crate::standalone) async fn chat_open_original(
         let _permit = permit;
         if file.size_bytes() > MAX_ORIGINAL_MEDIA_BYTES
             || (file.raster_format().map_err(original_error)?.is_none()
-                && !crate::media::is_webm(
+                && !crate::media::is_video(
                     &file
                         .read_chunk(0, file.size_bytes().min(4096) as usize)
                         .map_err(original_error)?,

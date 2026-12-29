@@ -1,4 +1,6 @@
+import AVKit
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 @MainActor
@@ -136,7 +138,11 @@ struct ChatOriginalView: View {
           Image(uiImage: image).resizable().scaledToFit()
         }.accessibilityLabel("Open original")
       } else if file.url.pathExtension.lowercased() == "webm" {
-        WebMPlayer(url: file.url).id(file.id)
+        BrowserMoviePlayer(url: file.url).id(file.id)
+      } else if let type = UTType(filenameExtension: file.url.pathExtension),
+        type.conforms(to: .movie) || type.conforms(to: .video)
+      {
+        MoviePlayer(url: file.url, type: type).id(file.id)
       } else {
         OriginalQuickLook(url: file.url).id(file.id)
       }
@@ -144,7 +150,28 @@ struct ChatOriginalView: View {
   }
 }
 
-struct WebMPlayer: UIViewRepresentable {
+private struct MoviePlayer: View {
+  let url: URL
+  let type: UTType
+  @State private var player: AVPlayer?
+
+  var body: some View {
+    Group {
+      if let mime = type.preferredMIMEType, AVURLAsset.isPlayableExtendedMIMEType(mime) {
+        VideoPlayer(player: player)
+          .onAppear { player = AVPlayer(url: url) }
+          .onDisappear {
+            player?.pause()
+            player = nil
+          }
+      } else {
+        BrowserMoviePlayer(url: url)
+      }
+    }
+  }
+}
+
+struct BrowserMoviePlayer: UIViewRepresentable {
   let url: URL
 
   func makeUIView(context: Context) -> WKWebView {

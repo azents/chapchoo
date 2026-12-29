@@ -55,8 +55,18 @@ import WebKit
     """
   let data = try #require(Data(base64Encoded: encoded, options: .ignoreUnknownCharacters))
   try data.write(to: url)
-  let page = try WebMPlayer.page(for: url)
-  let view = WKWebView()
+  let page = try BrowserMoviePlayer.page(for: url)
+  let config = WKWebViewConfiguration()
+  config.allowsInlineMediaPlayback = true
+  config.websiteDataStore = .nonPersistent()
+  let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 320), configuration: config)
+  let scene = try #require(
+    UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+  let window = UIWindow(windowScene: scene)
+  window.rootViewController = UIViewController()
+  window.rootViewController?.view.addSubview(view)
+  window.isHidden = false
+  defer { window.isHidden = true }
   view.loadFileURL(page, allowingReadAccessTo: directory)
   for _ in 0..<100 {
     try await Task.sleep(for: .milliseconds(100))

@@ -881,8 +881,14 @@ final class ChatModel {
     original = AttachmentPreview(files: message.attachments, selected: attachment) {
       [weak self] file in
       guard let self else { throw CancellationError() }
-      let result = try await self.active.chatOriginal(
-        file, message: message, agent: self.agent, conversationID: conversationID)
+      let result: ChatOriginal
+      do {
+        result = try await self.active.chatOriginal(
+          file, message: message, agent: self.agent, conversationID: conversationID)
+      } catch ClientFailure.sessionExpired {
+        self.session.reauthenticate(self.active)
+        throw ClientFailure.sessionExpired
+      }
       guard !Task.isCancelled, !self.lostAccess, self.session.isCurrent(self.active),
         self.state.conversationID == conversationID
       else {

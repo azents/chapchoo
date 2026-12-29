@@ -386,12 +386,6 @@ pub(crate) async fn desktop_client_original(
             }
         });
     }
-    if matches!(action, OriginalAction::Open)
-        && !raster
-        && !receipt.display_name.to_ascii_lowercase().ends_with(".webm")
-    {
-        return Err(Error::InvalidInput);
-    }
     let name = safe_filename(&receipt.display_name);
     let destination = if matches!(action, OriginalAction::Save) {
         let Some(path) = choose_destination(app, name.clone())
@@ -464,7 +458,7 @@ pub(crate) async fn desktop_client_original(
         file.persist(path).map_err(|_| Error::Storage)?;
         return original_view(OriginalView::Finished);
     }
-    if !raster && !crate::media::is_webm(&image) {
+    if !raster && !crate::media::is_video(&image) {
         return Err(Error::InvalidInput);
     }
     Ok(tauri::ipc::Response::new(image))
