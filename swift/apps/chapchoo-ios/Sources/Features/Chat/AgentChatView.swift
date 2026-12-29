@@ -17,6 +17,7 @@ struct AgentChatView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric(relativeTo: .subheadline) private var readBoundarySize = 14.0
   @State private var scroll: TranscriptScroll
   @State private var displayedHead: TranscriptHead?
   @State private var headerHeight: CGFloat = 0
@@ -479,6 +480,14 @@ struct AgentChatView: View {
     return displayedHead
   }
 
+  private var readBoundaryLine: some View {
+    Rectangle()
+      .fill(ChapchooTheme.accentText.opacity(0.32))
+      .background(ChapchooTheme.border)
+      .frame(height: 1)
+      .accessibilityHidden(true)
+  }
+
   private func transcript(bottomInset: CGFloat) -> some View {
     let previous = previousHead
     return ScrollView {
@@ -487,12 +496,16 @@ struct AgentChatView: View {
         ForEach(model.visibleMessages) { message in
           VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
             if model.unreadMarker == message.id {
-              HStack(spacing: ChapchooMetrics.smallSpacing) {
-                Divider()
-                Text("Read up to here").font(.caption.weight(.semibold))
-                Divider()
+              HStack(spacing: ChapchooMetrics.mediumSpacing) {
+                readBoundaryLine
+                Text("Read up to here")
+                  .font(.system(size: readBoundarySize, weight: .medium))
+                  .foregroundStyle(ChapchooTheme.accentText)
+                  .multilineTextAlignment(.center)
+                  .layoutPriority(1)
+                readBoundaryLine
               }
-              .foregroundStyle(palette.ink)
+              .padding(.bottom, ChapchooMetrics.smallSpacing)
             }
             MessageRow(
               agent: model.agent, message: message,

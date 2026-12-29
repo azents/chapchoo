@@ -314,8 +314,15 @@ private struct ConnectedChatFixture: RegistrableRPCService {
         var state = Chapchoo_Conversations_AgentNotificationState()
         state.agentID = id
         state.conversationID = "fixture-conversation"
-        state.readThrough = Int64(
-          Self.history.count + 1 + availability.replies.withLock { $0.count })
+        let count = Int64(1 + availability.replies.withLock { $0.count })
+        state.readThrough = Int64(Self.history.count)
+        if id == "fixture-corgi" {
+          state.firstUnread.order = state.readThrough + 1
+          state.firstUnread.receiptID = "fixture-message-\(state.firstUnread.order)"
+          state.unreadCount = count
+        } else {
+          state.readThrough += count
+        }
         return state
       }
       return page
@@ -950,7 +957,9 @@ final class ConnectedChatTests: XCTestCase {
       XCTFail("Expected the navigation drawer or the system sidebar.")
       return
     }
-    let corgi = app.buttons[ConnectedChatFixture.otherAgent]
+    let corgi = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", ConnectedChatFixture.otherAgent)
+    ).firstMatch
     XCTAssertTrue(corgi.exists)
     corgi.tap()
     let corgiPresence = app.buttons.matching(
@@ -974,7 +983,9 @@ final class ConnectedChatTests: XCTestCase {
     let open = app.buttons["Open Navigation"]
     let chooser = app.buttons["Switch Connection"]
     let home = app.buttons["Home"]
-    let corgi = app.buttons[ConnectedChatFixture.otherAgent]
+    let corgi = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", ConnectedChatFixture.otherAgent)
+    ).firstMatch
     let close = app.buttons["Close Navigation"]
     let addServer = app.buttons["Add Server"]
 
@@ -995,6 +1006,10 @@ final class ConnectedChatTests: XCTestCase {
         "chat-profile-status", ConnectedChatFixture.otherAgent)
     ).firstMatch
     XCTAssertTrue(corgiPresence.waitForExistence(timeout: 10))
+    let marker = app.staticTexts["Read up to here"]
+    XCTAssertTrue(marker.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertEqual(marker.frame.midX, app.scrollViews["chat-transcript"].frame.midX, accuracy: 1)
+    capture("Unread boundary", in: app)
     open.tap()
     home.tap()
     XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))
