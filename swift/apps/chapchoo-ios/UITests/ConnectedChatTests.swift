@@ -767,11 +767,23 @@ final class ConnectedChatTests: XCTestCase {
     availability.changed()
     XCTAssertTrue(summary.waitForExistence(timeout: 10))
     XCTAssertTrue(summary.label.contains("1/2"))
+    let message = app.staticTexts[ConnectedChatFixture.body]
+    let collapsedTop = summary.frame.minY
+    let gap = collapsedTop - message.frame.maxY
     summary.tap()
     let step = app.staticTexts["Compare revisions"]
     XCTAssertTrue(step.waitForExistence(timeout: 5))
     XCTAssertEqual(voice.frame, frame)
+    XCTAssertLessThan(summary.frame.minY, collapsedTop)
+    XCTAssertEqual(summary.frame.minY - message.frame.maxY, gap, accuracy: 2)
     capture("Expanded work", in: app)
+    summary.tap()
+    XCTAssertTrue(step.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(summary.frame.minY, collapsedTop, accuracy: 1)
+    XCTAssertEqual(summary.frame.minY - message.frame.maxY, gap, accuracy: 2)
+    XCTAssertEqual(voice.frame, frame)
+    summary.tap()
+    XCTAssertTrue(step.waitForExistence(timeout: 5))
     availability.work.withLock { $0?.tasks[1].status = .completed }
     availability.changed()
     XCTAssertTrue(
