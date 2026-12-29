@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   binary:
+    name: Build release binary
     runs-on: ${{ inputs.runner }}
     container:
       image: rust:1.99.1-bookworm@sha256:9181b56c2a21ab1d5e73cffe04fc762426d30aa7fac3c91141dd033f49a7fc8b
@@ -29,18 +30,19 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "off"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "128"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             .cargo
             .github/workflows
             proto
             rust
-      - name: Assert native Bookworm builder architecture
+      - name: Check the Debian build architecture
         env:
           EXPECTED_ARCH: ${{ inputs.architecture }}
         run: test "$(uname -m)" = "$EXPECTED_ARCH"
-      - name: Identify Linux binary build inputs
+      - name: Compute the server build cache key
         id: binary-inputs
         shell: bash
         env:
@@ -70,18 +72,19 @@ jobs:
       - name: Prepare native compiler prerequisites
         if: steps.binary-cache.outputs.cache-hit != 'true'
         run: apt-get install -y --no-install-recommends cmake pkg-config
-      - if: steps.binary-cache.outputs.cache-hit != 'true'
+      - name: Restore the Rust release build cache
+        if: steps.binary-cache.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
           shared-key: bookworm-release
           cache-workspace-crates: true
           save-if: ${{ inputs.save-build-caches }}
-      - name: Compile the release binary once
+      - name: Compile the Rust server in release mode
         if: steps.binary-cache.outputs.cache-hit != 'true'
         working-directory: rust
         run: cargo build --locked --release --package chapchoo --timings
-      - name: Export binary and target identity
+      - name: Archive the server binary and architecture
         if: steps.binary-cache.outputs.cache-hit != 'true'
         env:
           MACHINE: ${{ inputs.architecture }}
@@ -93,7 +96,8 @@ jobs:
           case "$MACHINE" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac
           printf '%s\n' "$arch" > "$RUNNER_TEMP/binary-artifacts/architecture"
           tar -cf "$RUNNER_TEMP/binary-artifacts.tar" -C "$RUNNER_TEMP/binary-artifacts" .
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload the server archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-build-${{ inputs.architecture }}
           path: ${{ runner.temp }}/binary-artifacts.tar
@@ -106,7 +110,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/binary-artifacts.tar
           key: ${{ steps.binary-inputs.outputs.key }}
-      - name: Preserve release compilation timing
+      - name: Upload release build timings
         if: always() && steps.binary-cache.outputs.cache-hit != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -29,6 +29,33 @@ class CiStructureTests(unittest.TestCase):
             tasks["@chapchoo/rpc-client#typecheck"]["dependencies"],
         )
 
+    def test_ci_jobs_and_steps_have_display_names(self) -> None:
+        workflows = ROOT / ".github/workflows"
+        paths = [workflows / filename for filename in ("ci.yaml", "ios.yaml")]
+        paths.extend(
+            ROOT / path
+            for path in re.findall(
+                r"uses: (\./\.github/workflows/\S+)", paths[0].read_text()
+            )
+        )
+        for path in paths:
+            jobs = path.read_text().split("\njobs:\n", 1)[1]
+            for job in re.split(r"^  [\w-]+:\n", jobs, flags=re.MULTILINE)[1:]:
+                with self.subTest(workflow=path.name, job=job.splitlines()[0]):
+                    self.assertRegex(job, r"(?m)^    name: \S")
+                    for step in re.split(r"^      - ", job, flags=re.MULTILINE)[1:]:
+                        self.assertRegex(step, r"(?m)^(?:        )?name: \S")
+
+    def test_ios_ci_reuses_the_build_for_simulator_tests(self) -> None:
+        workflow = (ROOT / ".github/workflows/ios.yaml").read_text()
+        self.assertEqual(
+            re.findall(r"run: bash swift/scripts/ios.sh (\S+)", workflow),
+            ["quality", "generate", "ci-build-tests", "ci-run-tests"],
+        )
+        self.assertIn(
+            "IOS_TEST_RUN_DIR: ${{ steps.build.outputs.directory }}", workflow
+        )
+
     def test_rust_and_frontend_checks_have_one_ci_owner(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yaml").read_text()
         self.assertEqual(
@@ -38,8 +65,12 @@ class CiStructureTests(unittest.TestCase):
             workflow.count("run: bash scripts/check-rust.sh --quality-only\n"), 1
         )
         self.assertIn("SKIP: rust-quality,ts-format,ts-lint,ts-typecheck", workflow)
-        self.assertIn(
-            "pnpm run format:check && pnpm run lint && pnpm run typecheck", workflow
+        frontend = workflow.split("  frontend-quality:", 1)[1].split(
+            "  frontend-tests:", 1
+        )[0]
+        self.assertEqual(
+            re.findall(r"^        run: pnpm run (.*)$", frontend, re.MULTILINE),
+            ["format:check", "lint", "typecheck"],
         )
         self.assertIn("run: uvx pre-commit run --all-files", workflow)
         hooks = (ROOT / ".pre-commit-config.yaml").read_text()

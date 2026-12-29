@@ -195,7 +195,7 @@ sys.exit(result.returncode)
 PY
 )
 
-test_app() (
+build_tests() (
   # Finish the compile before starting CoreSimulator on the test host.
   xcodebuild build-for-testing ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
     -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$APP_PACKAGES" \
@@ -203,7 +203,9 @@ test_app() (
     -derivedDataPath "$DERIVED_DATA" ARCHS=arm64 \
     ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     2>&1 | tee "$RUN_DIR/test-build.log"
+)
 
+run_tests() (
   plans=("$DERIVED_DATA"/Build/Products/Chapchoo_*.xctestrun)
   if [[ ${#plans[@]} != 1 || ! -f "${plans[0]}" ]]; then
     printf 'Expected one Chapchoo test plan in %s\n' "$RUN_DIR" >&2
@@ -419,6 +421,9 @@ case "$command" in
     quality
     exit 0
     ;;
+  ci-build-tests|ci-run-tests)
+    : "${GITHUB_ACTIONS:?These steps run in the iOS workflow}"
+    ;;
   bootstrap|generate|format|lint|quality|test|build|ci) ;;
   *) printf 'Unknown iOS command: %s\n' "$command" >&2; exit 2 ;;
 esac
@@ -430,7 +435,17 @@ case "$command" in
   format) format format --in-place ;;
   lint) bootstrap; lint ;;
   quality) bootstrap; quality ;;
-  test) bootstrap; generate; create_run_directory; test_app ;;
+  ci-build-tests)
+    create_run_directory
+    build_tests
+    printf 'directory=%s\n' "$RUN_DIR" >> "$GITHUB_OUTPUT"
+    ;;
+  ci-run-tests)
+    RUN_DIR="${IOS_TEST_RUN_DIR:?Missing simulator build directory}"
+    DERIVED_DATA="${IOS_DERIVED_DATA_PATH:-$RUN_DIR/DerivedData}"
+    run_tests
+    ;;
+  test) bootstrap; generate; create_run_directory; build_tests; run_tests ;;
   build) bootstrap; generate; create_run_directory; build_release ;;
-  ci) bootstrap; quality; generate; create_run_directory; test_app; build_release ;;
+  ci) bootstrap; quality; generate; create_run_directory; build_tests; run_tests; build_release ;;
 esac

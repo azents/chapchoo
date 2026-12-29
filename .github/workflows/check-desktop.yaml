@@ -8,6 +8,7 @@ permissions:
 
 jobs:
   macos-arm64:
+    name: ${{ matrix.task == 'quality' && 'Lint, docs and relay checks' || 'Native tests' }}
     runs-on: macos-26
     strategy:
       fail-fast: false
@@ -18,36 +19,47 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - name: Check out source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         if: matrix.task == 'quality'
         with:
           python-version: "3.14"
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
         with:
           toolchain: 1.99.1
           components: clippy,rustfmt
-      - name: Check macOS filesystem compression of Cargo outputs
+      - name: Test compression of cached Rust builds
         if: matrix.task == 'quality'
         run: python -m unittest scripts.tests.test_build_cache -k native_compression
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Restore Cargo dependencies and build outputs
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust/apps/desktop
           shared-key: desktop-macos-arm64-${{ matrix.task }}
           cache-workspace-crates: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up Node.js for desktop tests
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: matrix.task == 'native-tests'
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Check desktop formatting, Clippy and Rustdoc
+      - name: Check Rust formatting
+        if: matrix.task == 'quality'
+        working-directory: rust/apps/desktop
+        run: cargo fmt --all -- --check
+      - name: Lint desktop Rust with Clippy
+        if: matrix.task == 'quality'
+        working-directory: rust/apps/desktop
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Build API docs and check helper reuse
         if: matrix.task == 'quality'
         working-directory: rust/apps/desktop
         env:
           RUSTDOCFLAGS: -D warnings
         run: |
-          cargo fmt --all -- --check
-          cargo clippy --locked --all-targets -- -D warnings
           helpers=$(stat -f '%i:%m:%p' target/macos-helpers/chapchoo-*)
           cargo doc --locked --no-deps --document-private-items
           if [[ "$helpers" != "$(stat -f '%i:%m:%p' target/macos-helpers/chapchoo-*)" ]]; then
@@ -61,6 +73,6 @@ jobs:
         if: matrix.task == 'native-tests'
         working-directory: rust/apps/desktop
         run: cargo test --locked
-      - name: Verify independent Agent replies and native approval
+      - name: Test agent replies and approvals on macOS
         if: matrix.task == 'native-tests'
         run: bash scripts/check-standalone-macos.sh --managed
