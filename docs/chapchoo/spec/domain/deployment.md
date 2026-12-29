@@ -319,6 +319,55 @@ and commit the verified source-to-destination version mapping before any
 reader or worker uses the destination. Do not run otherwise. Same-location
 credential rotation does not change representation identity.
 
+## Chat push delivery
+
+Hosted Client processes can publish iOS alerts directly through APNs or use a
+compatible HTTPS forwarder. They advertise only routes configured for the
+app topic and APNs environment. A configuration without a matching route
+still supports Chat, unread counts and permission requests.
+Admin Server Settings controls whether configured remote delivery is enabled.
+`CHAPCHOO_PUSH_ENABLED=true` or `false` overrides that policy at deployment.
+Admin shows the effective setting and locks the control during an override.
+Changing the saved policy retires queued remote alerts so enabling delivery
+does not release alerts generated while it was disabled.
+
+Take a database backup before upgrading to the notification schema. Keep the
+current binary and disable remote delivery if the incident only affects push.
+Older binaries reject the newer schema. For a binary rollback, restore the
+matching pre-upgrade database from backup. The notification down migrations
+remove delivery state, read positions and mute preferences.
+
+| Route | Operator configuration |
+| --- | --- |
+| Direct APNs | `CHAPCHOO_APNS_KEY_FILE`, `CHAPCHOO_APNS_TEAM_ID`, `CHAPCHOO_APNS_KEY_ID`, `CHAPCHOO_APNS_TOPIC`, `CHAPCHOO_APNS_ENVIRONMENT` and `CHAPCHOO_PUSH_SENDER_SEED_FILE` |
+| HTTPS forwarder | `CHAPCHOO_PUSH_FORWARDER_ORIGIN`, `CHAPCHOO_PUSH_FORWARDER_TOPIC`, `CHAPCHOO_PUSH_FORWARDER_ENVIRONMENT`, `CHAPCHOO_PUSH_FORWARDER_CREDENTIAL_FILE` and `CHAPCHOO_PUSH_SENDER_SEED_FILE` |
+| Optional embedded gateway | Direct APNs settings plus `CHAPCHOO_PUSH_GATEWAY_LISTEN`, `CHAPCHOO_PUSH_GATEWAY_SENDER` and `CHAPCHOO_PUSH_GATEWAY_CREDENTIAL_FILE` |
+
+The environment is `development` or `production`. The sender seed file
+contains 32 raw bytes. The paired gateway credential files hold the same
+canonical, random, base64url bearer. Only the originating service holds the
+sender seed used by the recipient to authenticate this route. The gateway
+binds its credential to the configured forwarder choice ID advertised in
+`ListNotificationDeliveryChoices`. A separate gateway origin must be HTTPS.
+The embedded gateway listens on loopback behind the operator's HTTPS proxy.
+There is no built-in active official endpoint.
+
+The gateway exposes the versioned `/v1/push/enroll`, `/v1/push/bind`,
+`/v1/push/deliver` and `/v1/push/revoke` routes. iOS sends the provider token
+directly to the selected service and receives an opaque grant. The sender
+authenticates separately before binding, delivering or revoking that grant.
+The gateway bounds request sizes, expires unused enrollments, limits delivery
+per destination and stores provider tokens encrypted. It forwards only the
+sealed preview and generic APNs routing and presentation metadata.
+
+A Mac owner can authorize a forwarder for paired phones by configuring
+`push-forwarder.json` in the Mac app's local installation data directory.
+Its fields are `origin`, `application_id`, `environment`,
+`sender_seed_file` and `credential_file`. Secret paths are absolute and point
+to owner-managed files. The Mac reads the configuration when its paired
+connection service starts and checks the live pairing registry before
+handing off each event.
+
 ## Connections
 
 - [Linux artifacts and image assembly](account-delivery.md) — Build owners produce deployment-neutral inputs; packaging validates and assembles those exact artifacts without rebuilding them.

@@ -20,7 +20,7 @@ tags: [chat, notifications]
 | [1](push-261229-phase-1.md) | Private Store and RPC read state, mutation, baseline and generated clients | M2, M3 read evidence contract, M10 baseline |
 | [2](push-261229-phase-2.md) | Web, Mac and iOS unread state, attention, navigation and mute | M2, M3, M9, M10 compatibility |
 | [3](push-261229-phase-3.md) | Committed event references, delivery lifecycle, registration and operator trust | M1, M3–M6, M8, M10 |
-| 4 | Native notifications, previews, reply/recovery and platform validation | M5–M10 |
+| [4](push-261229-phase-4.md) | Native notifications, previews, reply/recovery and platform validation | M5–M10 |
 
 Stack each phase on its published predecessor. Open the complete series
 before checking GitHub CI or pull request reviews. Each checkpoint records the

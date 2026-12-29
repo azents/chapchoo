@@ -605,6 +605,8 @@ pub mod accounts {
         ChatBlobSettingEdit,
         ChatBlobSettingEditAction,
         UpdateChatBlobSettingsRequest,
+        PushDeliveryPolicy,
+        UpdatePushDeliverySettingsRequest,
         ComputerDisplaySettingsView,
         ComputerDisplaySettingsSource,
         UpdateComputerDisplaySettingsRequest,

@@ -18,6 +18,43 @@ pub struct InstallationAdapter {
 
 #[tonic::async_trait]
 impl wire::installation_server::Installation for InstallationAdapter {
+    async fn push_delivery_settings(
+        &self,
+        request: Request<()>,
+    ) -> Result<Response<wire::PushDeliveryPolicy>, Status> {
+        self.context.admit()?;
+        let actor = input::actor(&request)?;
+        let policy = self
+            .context
+            .service
+            .admin_push_policy(&actor, input::now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(push_policy(policy)))
+    }
+
+    async fn update_push_delivery_settings(
+        &self,
+        request: Request<wire::UpdatePushDeliverySettingsRequest>,
+    ) -> Result<Response<wire::PushDeliveryPolicy>, Status> {
+        self.context.admit()?;
+        let actor = input::actor(&request)?;
+        let update = request.into_inner();
+        let revision = update
+            .expected_revision
+            .filter(|revision| *revision >= 0)
+            .ok_or_else(|| {
+                Status::invalid_argument("The expected settings revision is required")
+            })?;
+        let policy = self
+            .context
+            .service
+            .update_push_policy(&actor, revision, update.enabled, input::now()?)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(push_policy(policy)))
+    }
+
     async fn computer_display_settings(
         &self,
         request: Request<()>,
@@ -370,5 +407,18 @@ fn session_settings(value: SessionPolicyView) -> wire::SessionLifetimeSettings {
         max_days: value.max_days,
         validity: Some(field(value.validity)),
         absolute: Some(field(value.absolute)),
+    }
+}
+
+fn push_policy(value: chapchoo_service::PushPolicy) -> wire::PushDeliveryPolicy {
+    wire::PushDeliveryPolicy {
+        revision: value.revision,
+        enabled: value.enabled,
+        writable: value.writable,
+        environment_variable: match value.source {
+            SettingSource::Environment(name) => Some(name.to_owned()),
+            _ => None,
+        },
+        saved_at_ms: value.saved_at,
     }
 }

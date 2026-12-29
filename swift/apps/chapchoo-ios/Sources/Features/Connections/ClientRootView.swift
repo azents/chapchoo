@@ -13,6 +13,7 @@ struct ClientRootView: View {
   }
 
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(IOSPush.self) private var push
   @State private var model = ClientModel()
   @State private var drawer: WorkspaceDrawerPage?
   @State private var connectionReturn: ConnectionReturn?
@@ -120,6 +121,7 @@ struct ClientRootView: View {
         drawer = sizeClass == .compact ? connectionReturn.successPage : nil
         self.connectionReturn = nil
       }
+      routeNotification()
     }
     .onChange(of: sizeClass) {
       if sizeClass == .regular {
@@ -127,13 +129,35 @@ struct ClientRootView: View {
         connectionReturn?.successPage = nil
       }
     }
-    .task { model.start() }
+    .task {
+      model.retireNotifications = push.retire
+      model.notificationRegistration = push.registration
+      model.start()
+    }
+    .task(id: push.intent?.id) { routeNotification() }
     .task(id: scenePhase == .active ? activeScope : nil) {
       if scenePhase == .active, let activeScope {
         await model.reconcileInactiveUnread(excluding: activeScope)
       }
     }
     .tint(ChapchooTheme.accentText)
+  }
+
+  private func routeNotification() {
+    guard let requested = push.intent, activeScope != requested.scope else { return }
+    if case .launching = model.screen { return }
+    if case .loading = model.screen { return }
+    if case .signIn = model.screen { return }
+    guard
+      let server = model.registry.servers.first(where: {
+        $0.destination == requested.scope.destination
+      }),
+      let account = server.accounts.first(where: { $0.id == requested.scope.accountID })
+    else {
+      push.unavailable(requested)
+      return
+    }
+    model.select(server, account: account)
   }
 
   private var activeScope: SessionScope? {
@@ -562,6 +586,7 @@ private struct ServerEditor: View {
 
 private struct ClientWorkspaceView: View {
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(IOSPush.self) private var push
   let model: ClientModel
   let active: ActiveClient
   @Binding var drawer: WorkspaceDrawerPage?
@@ -573,6 +598,9 @@ private struct ClientWorkspaceView: View {
   @State private var restoring: String?
   @State private var servers = false
   @State private var creating = false
+  @State private var notificationSettings = false
+  @State private var openedNotification: VerifiedNotification?
+  @State private var notificationIssue: String?
 
   init(
     model: ClientModel, active: ActiveClient, drawer: Binding<WorkspaceDrawerPage?>,
@@ -630,6 +658,21 @@ private struct ClientWorkspaceView: View {
       }
       .chapchooSheet()
     }
+    .sheet(isPresented: $notificationSettings) {
+      IOSPushSettings(active: active)
+        .chapchooSheet()
+    }
+    .alert(
+      "Notifications",
+      isPresented: Binding(
+        get: { notificationIssue != nil },
+        set: { if !$0 { notificationIssue = nil } }
+      )
+    ) {
+      Button("Done") { notificationIssue = nil }
+    } message: {
+      Text(notificationIssue ?? "")
+    }
     .onChange(of: selected?.id) {
       if let selected, restoring != selected.id { restoring = nil }
       if selected != nil || restoring == nil {
@@ -638,6 +681,16 @@ private struct ClientWorkspaceView: View {
     }
     .task(id: scenePhase) {
       if scenePhase == .active { await active.changes.watch(active, session: model) }
+    }
+    .task(id: scenePhase) {
+      if scenePhase == .active {
+        await push.refresh(active)
+        await push.reconcileToken(active)
+      }
+    }
+    .task(id: push.token) { await push.reconcileToken(active) }
+    .task(id: push.intent?.id) {
+      if let intent = push.intent, intent.scope == active.scope { await openNotification(intent) }
     }
     .task { await model.refreshMembership(active) }
     .task {
@@ -670,7 +723,8 @@ private struct ClientWorkspaceView: View {
         active: active, agent: selected, session: model,
         didRefreshAgent: { Task { await load() } }, leaveChat: closeChat,
         openNavigation: { drawer = .navigation },
-        navigationVisible: showsDrawer, explicitVisit: explicitChatVisit
+        navigationVisible: showsDrawer, explicitVisit: explicitChatVisit,
+        notification: openedNotification
       )
       .id(selected.id)
     } else if let restoring {
@@ -797,6 +851,7 @@ private struct ClientWorkspaceView: View {
   private var workspaceMenu: some View {
     Menu("Workspace", systemImage: "person.2") {
       Text(active.account.email)
+      Button("Notifications", systemImage: "bell") { notificationSettings = true }
       Picker(
         "Workspace",
         selection: Binding(
@@ -927,6 +982,7 @@ private struct ClientWorkspaceView: View {
 
   private func openAgent(_ agent: ClientAgent) {
     restoring = nil
+    openedNotification = nil
     explicitChatVisit = true
     selected = agent
   }
@@ -934,8 +990,49 @@ private struct ClientWorkspaceView: View {
   private func closeChat() {
     restoring = nil
     explicitChatVisit = false
+    openedNotification = nil
     selected = nil
     model.rememberChat(nil, in: active)
+  }
+
+  private func openNotification(_ intent: IOSPush.Intent) async {
+    let target = intent.notification
+    if active.workspace.id != target.teamId {
+      guard let workspace = active.workspaces.first(where: { $0.id == target.teamId }) else {
+        push.unavailable(intent)
+        notificationIssue = String(localized: "This notification is no longer available.")
+        return
+      }
+      model.selectWorkspace(workspace, in: active)
+      return
+    }
+    do {
+      let (agent, snapshot) = try await active.notificationTarget(target)
+      if target.kind == .permission, !target.stillDeliverable {
+        notificationIssue = String(localized: "This permission request expired.")
+      }
+      try Task.checkCancellation()
+      guard model.isCurrent(active) else { return }
+      restoring = nil
+      explicitChatVisit = false
+      openedNotification = target
+      selected = agent
+      if let reply = try intent.reply?.claimForDelivery() {
+        _ = try await active.send(reply.draft, snapshot: snapshot)
+        try reply.remove()
+      }
+      push.finish(intent.id)
+    } catch is CancellationError {
+      return
+    } catch ClientFailure.sessionExpired {
+      model.reauthenticate(active)
+    } catch {
+      push.finish(intent.id)
+      notificationIssue =
+        intent.reply == nil
+        ? String(localized: "This notification is no longer available.")
+        : String(localized: "Check the saved reply before sending it again.")
+    }
   }
 }
 

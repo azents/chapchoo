@@ -139,6 +139,8 @@ final class ChatModel {
   private(set) var mutingNotifications = false
   private var openedNotifications = false
   private var openingUnread: Chapchoo_Conversations_ReceiptPosition?
+  private var notificationAnchor:
+    (conversation: String, receipt: Chapchoo_Conversations_ReceiptPosition)?
   private var unreadConversation: String?
   private var readingNotificationState = false
   private var queuedNotificationState = false
@@ -308,9 +310,10 @@ final class ChatModel {
     do {
       var previous = latestPage
       var window: Int64?
-      if let anchor = openingUnread {
+      let requested = notificationAnchor
+      if let anchor = requested?.receipt ?? openingUnread {
         if !state.messages.contains(where: { $0.id == anchor.receiptID }),
-          let conversation = unreadConversation, anchor.order > 0
+          let conversation = requested?.conversation ?? unreadConversation, anchor.order > 0
         {
           let page = try await active.readMessages(
             agent: agent, conversationID: conversation, after: anchor.order - 1)
@@ -328,6 +331,7 @@ final class ChatModel {
           }
         }
         openingUnread = nil
+        if notificationAnchor?.receipt == requested?.receipt { notificationAnchor = nil }
         if state.messages.contains(where: { $0.id == anchor.receiptID }) {
           state.firstVisibleID = anchor.receiptID
           scrollingTo = anchor.receiptID
@@ -394,6 +398,15 @@ final class ChatModel {
     } catch {
       if !Task.isCancelled { recordReadError(error) }
     }
+  }
+
+  func revealNotification(_ notification: VerifiedNotification) async {
+    guard let order = notification.receiptOrder, order > 0 else { return }
+    var receipt = Chapchoo_Conversations_ReceiptPosition()
+    receipt.receiptID = notification.sourceId
+    receipt.order = order
+    notificationAnchor = (notification.conversationId, receipt)
+    await refreshMessages()
   }
 
   func refreshStatus() async {
@@ -581,7 +594,10 @@ final class ChatModel {
     }
   }
 
-  func acknowledge(visibleIDs: Set<String>, endingAt: Int64, jump: Bool) {
+  func acknowledge(
+    visibleIDs: Set<String>, endingAt: Int64, jump: Bool,
+    acknowledged: @escaping @MainActor (String, ClosedRange<Int64>, Int64) -> Void = { _, _, _ in }
+  ) {
     guard let notificationState, let conversation = state.conversationID,
       notificationState.hasConversationID, notificationState.conversationID == conversation,
       !lostAccess, session.isCurrent(active)
@@ -625,6 +641,9 @@ final class ChatModel {
               advances: acknowledgement.advances)
           }
           guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
+          acknowledged(
+            observation.conversation, observation.first.order...observation.last.order,
+            updated.readThrough)
           if updated.conversationID == self.state.conversationID,
             updated.readThrough >= (self.notificationState?.readThrough ?? 0)
           {

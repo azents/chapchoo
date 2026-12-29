@@ -128,6 +128,14 @@ pub struct BindNotificationRegistration<'a> {
 }
 
 #[derive(diesel::QueryableByName)]
+struct RetiredRegistration {
+    #[diesel(sql_type=Text)]
+    choice_id: String,
+    #[diesel(sql_type=Nullable<Binary>)]
+    provider_registration: Option<Vec<u8>>,
+}
+
+#[derive(diesel::QueryableByName)]
 struct RegistrationRow {
     #[diesel(sql_type=IdentitySql)]
     id: EntityId,
@@ -206,6 +214,8 @@ struct HandoffRow {
     conversation_id: EntityId,
     #[diesel(sql_type=IdentitySql)]
     agent_id: EntityId,
+    #[diesel(sql_type=IdentitySql)]
+    team_id: EntityId,
     #[diesel(sql_type=Nullable<IdentitySql>)]
     message_id: Option<EntityId>,
     #[diesel(sql_type=Nullable<Text>)]
@@ -220,6 +230,12 @@ struct HandoffRow {
     envelope_key: Option<Vec<u8>>,
     #[diesel(sql_type=Nullable<Binary>)]
     provider_registration: Option<Vec<u8>>,
+    #[diesel(sql_type=Text)]
+    agent_name: String,
+    #[diesel(sql_type=Nullable<Text>)]
+    preview: Option<String>,
+    #[diesel(sql_type=Nullable<BigInt>)]
+    receipt_order: Option<i64>,
 }
 
 pub struct NotificationDestination {
@@ -238,8 +254,12 @@ pub enum NotificationEvent {
 pub struct NotificationHandoff {
     pub target: NotificationDestination,
     pub agent_id: String,
+    pub team_id: String,
     pub conversation_id: String,
     pub event: NotificationEvent,
+    pub agent_name: String,
+    pub preview: Option<String>,
+    pub receipt_order: Option<i64>,
     pub expires_at: i64,
 }
 
@@ -285,7 +305,8 @@ AND NOT handing_off AND (claim_id IS NULL OR lease_until<=?)
 RETURNING id,registration_id,generation";
 
 const HANDOFF: &str = "SELECT d.conversation_id,d.message_id,d.request_occurrence_id,d.expires_at,r.owner_user_id,
-      a.id AS agent_id,r.connection_id,r.choice_id,r.envelope_key,r.provider_registration
+      a.id AS agent_id,a.team_id,a.name AS agent_name,substr(b.body,1,320) AS preview,b.receipt_order,
+      r.connection_id,r.choice_id,r.envelope_key,r.provider_registration
 FROM notification_deliveries d
 JOIN notification_registrations r ON r.id=d.registration_id AND r.generation=d.generation
 JOIN conversations c ON c.id=d.conversation_id
@@ -475,7 +496,7 @@ impl Store {
         &self,
         caller: NotificationConnection<'_>,
         registered: &NotificationRegistration,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Option<(String, ExternalSecret)>, StoreError> {
         let id = EntityId::from_dto(EntityKind::NotificationRegistration, &registered.id)?;
         if registered.generation <= 0 {
             return Err(StoreError::InvalidInput);
@@ -483,22 +504,28 @@ impl Store {
         operation!(self, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
             let (user, _, route) = scoped_owner!(self, connection, dialect, &caller, now);
-            let admitted = diesel::sql_query(registration_for_update(
+            let retired = diesel::sql_query(registration_for_update(
                 dialect,
-                "SELECT id,generation,expires_at FROM notification_registrations
+                "SELECT choice_id,provider_registration FROM notification_registrations
                  WHERE id=? AND owner_user_id=? AND connection_id=? AND generation=?",
             ))
             .bind::<IdentitySql, _>(id)
             .bind::<IdentitySql, _>(user)
             .bind::<Text, _>(&route)
             .bind::<BigInt, _>(registered.generation)
-            .get_result::<RegistrationRow>(connection)
+            .get_result::<RetiredRegistration>(connection)
             .await
             .optional()?;
-            if admitted.is_some() {
-                retire!(connection, dialect, id, registered.generation);
-            }
-            Ok(())
+            let Some(retired) = retired else {
+                return Ok(None);
+            };
+            retire!(connection, dialect, id, registered.generation);
+            let Some(protected) = retired.provider_registration else {
+                return Ok(None);
+            };
+            let proof =
+                self.open_notification_registration(user, id, registered.generation, &protected)?;
+            Ok(Some((retired.choice_id, proof)))
         })
     }
 
@@ -658,20 +685,15 @@ impl Store {
                 (None, Some(occurrence_id)) => NotificationEvent::Permission { occurrence_id },
                 _ => return Err(StoreError::Integrity),
             };
-            let owner_id = row.owner_user_id.to_dto(EntityKind::User);
-            let version = version_id(claim.registration_id, claim.generation);
             let registration = row
                 .provider_registration
                 .map(|protected| {
-                    let (nonce, body) = protected
-                        .split_at_checked(24)
-                        .ok_or(StoreError::Integrity)?;
-                    let envelope = ExternalSecretEnvelope::from_parts(
-                        nonce.try_into().map_err(|_| StoreError::Integrity)?,
-                        body.to_vec(),
-                    )?;
-                    let context = registration_context(&owner_id, &version)?;
-                    Ok::<_, StoreError>(self.cipher.recover_external(&context, &envelope)?)
+                    self.open_notification_registration(
+                        row.owner_user_id,
+                        claim.registration_id,
+                        claim.generation,
+                        &protected,
+                    )
                 })
                 .transpose()?;
             Ok(Some(NotificationHandoff {
@@ -688,8 +710,12 @@ impl Store {
                     provider_registration: registration,
                 },
                 agent_id: row.agent_id.to_dto(EntityKind::Agent),
+                team_id: row.team_id.to_dto(EntityKind::Team),
                 conversation_id: row.conversation_id.to_dto(EntityKind::Conversation),
                 event,
+                agent_name: row.agent_name,
+                preview: row.preview,
+                receipt_order: row.receipt_order,
                 expires_at: row.expires_at,
             }))
         })
@@ -748,6 +774,26 @@ impl Store {
             }
             Ok(())
         })
+    }
+
+    fn open_notification_registration(
+        &self,
+        owner: EntityId,
+        registration: EntityId,
+        generation: i64,
+        protected: &[u8],
+    ) -> Result<ExternalSecret, StoreError> {
+        let (nonce, body) = protected
+            .split_at_checked(24)
+            .ok_or(StoreError::Integrity)?;
+        let envelope = ExternalSecretEnvelope::from_parts(
+            nonce.try_into().map_err(|_| StoreError::Integrity)?,
+            body.to_vec(),
+        )?;
+        let owner_id = owner.to_dto(EntityKind::User);
+        let version = version_id(registration, generation);
+        let context = registration_context(&owner_id, &version)?;
+        Ok(self.cipher.recover_external(&context, &envelope)?)
     }
 
     pub async fn prune_notification_deliveries(&self) -> Result<(), StoreError> {

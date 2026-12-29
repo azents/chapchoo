@@ -104,6 +104,12 @@ pub(crate) struct DesktopState {
     closing: CancellationToken,
 }
 
+impl DesktopState {
+    pub(crate) fn notification_shutdown(&self) -> CancellationToken {
+        self.closing.clone()
+    }
+}
+
 pub(crate) async fn mac_native_owner(
     app: &tauri::AppHandle,
     storage: chapchoo_harness::NativeStorage,
@@ -145,6 +151,7 @@ pub(super) fn run() -> tauri::Result<()> {
             ));
             app.manage(crate::client::files::Transfers::default());
             app.manage(crate::client::mac_host::MacHost::default());
+            app.manage(crate::client::notifications::NativeNotifications::default());
             app.manage(crate::workspaces::Controls::default());
             app.manage(DesktopState {
                 path,
@@ -163,6 +170,7 @@ pub(super) fn run() -> tauri::Result<()> {
             });
             remote::restore(app.handle().clone());
             crate::client::mac_host::MacHost::start(app.handle().clone());
+            crate::client::notifications::NativeNotifications::start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -199,6 +207,11 @@ pub(super) fn run() -> tauri::Result<()> {
             crate::client::changes::desktop_client_unwatch,
             crate::client::operations::desktop_client_call,
             crate::client::operations::desktop_client_unread_total,
+            crate::client::notifications::desktop_notification_scopes,
+            crate::client::notifications::desktop_remove_native_alerts,
+            crate::client::notifications::desktop_notification_replies,
+            crate::client::notifications::desktop_notification_reply_claim,
+            crate::client::notifications::desktop_notification_reply_remove,
             crate::client::github::desktop_github_call,
             invoke::desktop_local_github_call,
             crate::client::tasks::desktop_task_call,

@@ -77,6 +77,7 @@ pub struct AccountsService {
     sessions: SessionPolicy,
     session_overrides: Option<SessionPolicyOverrides>,
     computer_display_overrides: ComputerDisplayOverrides,
+    push_override: Option<bool>,
     blob_admin_policy: BlobAdminPolicy,
 }
 
@@ -148,6 +149,7 @@ impl AccountsService {
             sessions: config.session_policy,
             session_overrides: None,
             computer_display_overrides: ComputerDisplayOverrides::default(),
+            push_override: None,
             blob_admin_policy: BlobAdminPolicy::local(Arc::new(BlobOverrides::capture(|_| None))),
         })
     }
@@ -160,6 +162,35 @@ impl AccountsService {
     pub fn with_computer_display_overrides(mut self, overrides: ComputerDisplayOverrides) -> Self {
         self.computer_display_overrides = overrides;
         self
+    }
+
+    pub fn with_push_override(mut self, enabled: Option<bool>) -> Self {
+        self.push_override = enabled;
+        self
+    }
+
+    pub async fn admin_push_policy(
+        &self,
+        actor: &SecretDigest,
+        now: i64,
+    ) -> Result<crate::PushPolicy, ServiceError> {
+        Ok(self
+            .store
+            .admin_push_policy(actor, self.push_override, now)
+            .await?)
+    }
+
+    pub async fn update_push_policy(
+        &self,
+        actor: &SecretDigest,
+        revision: i64,
+        enabled: Option<bool>,
+        now: i64,
+    ) -> Result<crate::PushPolicy, ServiceError> {
+        Ok(self
+            .store
+            .patch_push_policy(actor, self.push_override, revision, enabled, now)
+            .await?)
     }
 
     pub async fn admin_computer_display_settings(

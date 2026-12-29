@@ -30,6 +30,8 @@ use crate::{
 
 type BackendTasks = JoinSet<Result<(), AppError>>;
 mod attachments;
+mod push;
+mod push_gateway;
 #[derive(Default)]
 struct BackendOwners {
     // Control drain and authentication shutdown can still commit changes.
@@ -261,6 +263,7 @@ async fn start_backends(
         )?)),
         None => None,
     };
+    let push_enabled = push::enabled_override();
     let service = Arc::new(
         AccountsService::new(
             store.clone(),
@@ -270,6 +273,7 @@ async fn start_backends(
         )?
         .with_installation_session_policy(application.session_overrides)
         .with_computer_display_overrides(application.computer_display_overrides)
+        .with_push_override(push_enabled)
         .with_chat_blob_admin_policy(blob_admin_policy),
     );
     if groups.contains(ServiceGroup::Client) {
@@ -495,7 +499,14 @@ async fn start_backends(
             Some(attachments) => attachments.input(input)?,
             None => input,
         });
-        let notifications = chapchoo_service::Notifications::new(store.clone());
+        let configured_push = push::configured();
+        if let Some(gateway) = configured_push.gateway {
+            tasks.spawn(gateway.supervise(store.clone(), push_enabled, stop.clone()));
+        }
+        let notifications = chapchoo_service::Notifications::new(store.clone())
+            .with_installation_push_policy(push_enabled)
+            .with_push_providers(configured_push.providers)
+            .map_err(|_| "Invalid notification delivery configuration")?;
         let stops = Arc::new(chapchoo_service::ConversationStopService::new(
             store,
             processor.clone(),

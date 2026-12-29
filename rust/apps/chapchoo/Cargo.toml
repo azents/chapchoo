@@ -15,6 +15,7 @@ required-features = ["server"]
 default = ["server"]
 server = [
     "dep:aws-sdk-s3",
+    "dep:axum",
     "dep:base64",
     "dep:chapchoo-docker",
     "dep:chapchoo-kubernetes",
@@ -31,6 +32,7 @@ server = [
 ]
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"], optional = true }
 chapchoo-changes.workspace = true
 chapchoo-crypto.workspace = true
 chapchoo-domain.workspace = true

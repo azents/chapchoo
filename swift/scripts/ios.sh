@@ -118,7 +118,8 @@ generate() {
 
 format() {
   xcrun swift-format "$@" --recursive --configuration "$SWIFT_ROOT/.swift-format" \
-    "$APP_ROOT/Sources" "$APP_ROOT/Tests" "$APP_ROOT/UITests"
+    "$APP_ROOT/Sources" "$APP_ROOT/PushShared" "$APP_ROOT/NotificationExtension" \
+    "$APP_ROOT/Tests" "$APP_ROOT/UITests"
 }
 
 lint() {

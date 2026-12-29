@@ -29,6 +29,8 @@ macro_rules! verify_migration {
         let before = diesel::sql_query(&originals).load::<Original>(connection)?;
         let native_facts = "SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_input_preparation";
         let facts = diesel::sql_query(native_facts).get_result::<Count>(connection)?.n;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000066");
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000065");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000064");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000063");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000062");        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000061");

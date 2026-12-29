@@ -8,7 +8,7 @@ use tonic::{Request, Status};
 use zeroize::Zeroizing;
 
 impl Host {
-    pub(super) fn client_conversations(&self) -> Result<ConversationServices, Status> {
+    pub(crate) fn client_conversations(&self) -> Result<ConversationServices, Status> {
         ConversationServices::new(
             self.conversation.clone(),
             self.input.clone(),
