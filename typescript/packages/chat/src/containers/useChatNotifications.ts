@@ -185,8 +185,7 @@ export function useChatNotifications({
 
   const flush = useRef<() => void>(() => {});
   flush.current = (): void => {
-    if (!scope || !reading || !region.conversationId || inFlight.current)
-      return;
+    if (!scope || !region.conversationId || inFlight.current) return;
     const evidence = pending.current.shift();
     if (!evidence) return;
     const { first, last, jump } = evidence;
@@ -281,6 +280,20 @@ export function useChatNotifications({
     [expireInteraction, schedule],
   );
   const viewportRef = floating.viewportRef;
+  // Secondary surfaces pause sampling. Already observed ranges and the
+  // outstanding acknowledgement belong to the conversation.
+  useLayoutEffect(() => {
+    return (): void => {
+      readerVersion.current += 1;
+      lastObservation.current = undefined;
+      inFlight.current = false;
+      pending.current = [];
+      acknowledgedThrough.current = 0n;
+    };
+  }, [enabled, region.agentId, region.conversationId]);
+  useEffect(() => {
+    if (scope) flush.current();
+  }, [scope]);
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport || !enabled || !reading) return;
@@ -325,11 +338,6 @@ export function useChatNotifications({
       cancelAnimationFrame(frame.current);
       clearTimeout(timer.current);
       intent.current = "none";
-      readerVersion.current += 1;
-      lastObservation.current = undefined;
-      inFlight.current = false;
-      pending.current = [];
-      acknowledgedThrough.current = 0n;
     };
   }, [
     enabled,
