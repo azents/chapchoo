@@ -70,7 +70,7 @@ macro_rules! owned_agent {
 }
 pub(super) use owned_agent;
 
-macro_rules! owned_agent_user {
+macro_rules! lock_owned_agent {
     ($connection:expr,$dialect:expr,$user:expr,$agent:expr) => {{
         use $crate::conversations::authority::{AgentContext,LockedTeam,AGENT_QUERY};
         let user_id = $user;
@@ -95,6 +95,27 @@ macro_rules! owned_agent_user {
             return Err(StoreError::Conflict);
         }
         current
+    }};
+}
+
+crate::store::connection_query!(
+    pub(crate) AgentLookup,
+    lock_owned_agent(
+        dialect: crate::store::Dialect,
+        user: EntityId,
+        agent: EntityId,
+    ) -> AgentContext
+);
+
+macro_rules! owned_agent_user {
+    ($connection:expr, $dialect:expr, $user:expr, $agent:expr) => {{
+        $crate::conversations::authority::AgentLookup::lock_owned_agent(
+            $connection,
+            $dialect,
+            $user,
+            $agent,
+        )
+        .await?
     }};
 }
 pub(crate) use owned_agent_user;
@@ -314,7 +335,7 @@ impl ConnectorContext {
         Ok(())
     }
 }
-macro_rules! connector {
+macro_rules! lock_connector {
     ($connection:expr,$dialect:expr,$source:expr) => {{
         use $crate::conversations::authority::{ConnectorContext, connector_query};
         let source = $source;
@@ -365,6 +386,25 @@ macro_rules! connector {
         // rather than merely observing its draining flag before the final write.
         let _ = $crate::directory::live_control!($connection, $dialect, source.control_id);
         $crate::conversations::authority::observed_connector!($connection, $dialect, source)
+    }};
+}
+
+crate::store::connection_query!(
+    pub(crate) ConnectorLookup,
+    lock_connector(
+        dialect: crate::store::Dialect,
+        source: &crate::ConnectorSource<'_>,
+    ) -> ConnectorContext
+);
+
+macro_rules! connector {
+    ($connection:expr, $dialect:expr, $source:expr) => {{
+        $crate::conversations::authority::ConnectorLookup::lock_connector(
+            $connection,
+            $dialect,
+            $source,
+        )
+        .await?
     }};
 }
 pub(crate) use connector;

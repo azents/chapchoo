@@ -63,7 +63,7 @@ safe_debug!(CapturedEventPair);
 safe_debug!(EventPairMetadata);
 safe_debug!(EventPayloadChunk);
 
-macro_rules! source_conversation {
+macro_rules! lock_source_conversation {
     ($connection:expr,$dialect:expr,$source:expr,$id:expr) => {{
         use $crate::conversations::authority::LockedTeam;
         let team_sql=match $dialect {
@@ -78,6 +78,27 @@ macro_rules! source_conversation {
             .get_result::<ConversationRow>($connection).await.optional()?.ok_or(StoreError::NotFound)?;
         if !context.matches_agent(row.agent_id,context.computer_id) { return Err(StoreError::NotFound); }
         row
+    }};
+}
+
+crate::store::connection_query!(
+    pub(super) ConversationLookup,
+    lock_source_conversation(
+        dialect: crate::store::Dialect,
+        source: &ConnectorSource<'_>,
+        id: EntityId,
+    ) -> ConversationRow
+);
+
+macro_rules! source_conversation {
+    ($connection:expr, $dialect:expr, $source:expr, $id:expr) => {{
+        $crate::conversations::records::ConversationLookup::lock_source_conversation(
+            $connection,
+            $dialect,
+            $source,
+            $id,
+        )
+        .await?
     }};
 }
 pub(super) use source_conversation;

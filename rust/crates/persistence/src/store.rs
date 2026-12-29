@@ -262,6 +262,31 @@ impl Drop for CommitFence<'_> {
     }
 }
 
+// Compile a repeated query once per concrete Diesel connection. The caller
+// lends its transaction for the entire query, including lock revalidation.
+macro_rules! connection_query {
+    ($vis:vis $lookup:ident, $query:ident($($arg:ident: $ty:ty),+ $(,)?) -> $output:ty) => {
+        $vis trait $lookup {
+            async fn $query(&mut self, $($arg: $ty),+) -> Result<$output, $crate::StoreError>;
+        }
+        $crate::store::connection_query!(
+            @impl diesel_async::AsyncPgConnection, $lookup, $query($($arg: $ty),+) -> $output
+        );
+        $crate::store::connection_query!(
+            @impl $crate::store::Sqlite, $lookup, $query($($arg: $ty),+) -> $output
+        );
+    };
+    (@impl $connection:ty, $lookup:ident, $query:ident($($arg:ident: $ty:ty),+) -> $output:ty) => {
+        impl $lookup for $connection {
+            async fn $query(&mut self, $($arg: $ty),+) -> Result<$output, $crate::StoreError> {
+                let value = $query!(self, $($arg),+);
+                Ok(value)
+            }
+        }
+    };
+}
+pub(crate) use connection_query;
+
 macro_rules! operation {
     ($store:expr, notify $kind:ident $(($id:expr))?, |$connection:ident, $dialect:ident| $body:block) => {{
         let change = chapchoo_changes::Change::$kind $(($id.to_string()))?;

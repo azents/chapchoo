@@ -224,7 +224,7 @@ struct ScopeRoleRow {
 }
 
 // User lock is already held by authenticate!. Team mutations share this Team lock.
-macro_rules! admit_scope {
+macro_rules! check_scope {
     ($connection:expr,$dialect:expr,$scope:expr,$user:expr,$manage:expr) => {{
         match $scope {
             AuthenticationScope::Personal => Owner::personal(EntityId::from_dto(EntityKind::User, $user)?),
@@ -249,6 +249,29 @@ macro_rules! admit_scope {
                 Owner::team(team_id)
             }
         }
+    }};
+}
+
+crate::store::connection_query!(
+    ScopeLookup,
+    check_scope(
+        dialect: crate::store::Dialect,
+        scope: &AuthenticationScope,
+        user: &str,
+        manage: bool,
+    ) -> Owner
+);
+
+macro_rules! admit_scope {
+    ($connection:expr, $dialect:expr, $scope:expr, $user:expr, $manage:expr) => {{
+        $crate::external_auth::ScopeLookup::check_scope(
+            $connection,
+            $dialect,
+            $scope,
+            $user,
+            $manage,
+        )
+        .await?
     }};
 }
 

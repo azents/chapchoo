@@ -103,7 +103,7 @@ pub(crate) struct UserId {
 
 // Authentication is revalidated after taking the User lock. This keeps the same
 // User-first lock order as reset/renew/logout rather than locking a Session first.
-macro_rules! authenticate {
+macro_rules! authenticate_session {
     ($connection:expr, $dialect:expr, $digest:expr, $now:expr) => {{
         use diesel_async::RunQueryDsl;
         let digest = $digest;
@@ -147,6 +147,22 @@ macro_rules! authenticate {
             return Err($crate::StoreError::Unauthenticated);
         }
         user.summary()?
+    }};
+}
+
+crate::store::connection_query!(
+    pub(crate) SessionLookup,
+    authenticate_session(
+        dialect: crate::store::Dialect,
+        digest: &SecretDigest,
+        now: i64,
+    ) -> UserSummary
+);
+
+macro_rules! authenticate {
+    ($connection:expr, $dialect:expr, $digest:expr, $now:expr) => {{
+        $crate::models::SessionLookup::authenticate_session($connection, $dialect, $digest, $now)
+            .await?
     }};
 }
 
