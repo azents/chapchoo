@@ -713,9 +713,8 @@ else:
         self.assertCountEqual(
             [p.read_text() for p in work.rglob(binary.name)], ["two", "three"]
         )
-        trim_cargo(
-            self.root, 0, ceiling=allocated(binary) + allocated(fp / "test-bin-app")
-        )
+        retained = sum(allocated(p) for p in (binary, fp, fp / "test-bin-app"))
+        trim_cargo(self.root, 0, ceiling=retained)
         self.assertEqual([p.read_text() for p in work.rglob(binary.name)], ["three"])
         self.assertTrue(fp.is_dir())
 
