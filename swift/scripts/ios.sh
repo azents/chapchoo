@@ -5,6 +5,7 @@ SWIFT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "$SWIFT_ROOT/.." && pwd)"
 APP_ROOT="$SWIFT_ROOT/apps/chapchoo-ios"
 TOOLS_ROOT="$SWIFT_ROOT/.tools"
+APP_PACKAGES="${CHAPCHOO_IOS_APP_PACKAGES:-$TOOLS_ROOT/app-packages}"
 BUILD_ROOT="${IOS_BUILD_DIR:-$SWIFT_ROOT/.build}"
 source "$SWIFT_ROOT/toolchain.sh"
 
@@ -197,7 +198,7 @@ PY
 test_app() (
   # Finish the compile before starting CoreSimulator on the test host.
   xcodebuild build-for-testing ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
-    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$APP_PACKAGES" \
     -configuration Release -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED_DATA" ARCHS=arm64 \
     ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
@@ -329,14 +330,14 @@ verify_app() {
 
 build_release() {
   xcodebuild build ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
-    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$APP_PACKAGES" \
     -configuration Release -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED_DATA" \
     ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     2>&1 | tee "$RUN_DIR/simulator-build.log"
 
   xcodebuild archive ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
-    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$APP_PACKAGES" \
     -configuration Release -destination 'generic/platform=iOS' \
     -archivePath "$RUN_DIR/Chapchoo.xcarchive" -derivedDataPath "$DERIVED_DATA" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \

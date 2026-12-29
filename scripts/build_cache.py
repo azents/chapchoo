@@ -77,7 +77,11 @@ def entries(directory: Path) -> tuple[int, deque[list[Path]]]:
     groups: dict[str, list[Path]] = defaultdict(list)
     total = 0
     for path in directory.iterdir():
-        if path.name == "active" or re.fullmatch(r"[0-9a-f]{16}-cargo", path.name):
+        # Xcode owns the shared dependency sources. Count them in the disk
+        # inventory but never reclaim them as disposable compiler outputs.
+        if path.name == "active" or re.fullmatch(
+            r"[0-9a-f]{16}-(cargo|app-packages)", path.name
+        ):
             continue
         total += allocated(path)
         if path.is_symlink():
@@ -286,16 +290,17 @@ def run(
         elif kind == "ios":
             # The pinned generators are host tools. SwiftPM validates their
             # inputs under the build lock, independent of Xcode's DerivedData.
-            scratch = (
-                directory / f"{cache_identity(checkout or ROOT, 'swiftpm')}-swiftpm"
-            )
+            host = cache_identity(checkout or ROOT, "swiftpm")
+            scratch = directory / f"{host}-swiftpm"
+            packages = directory / f"{host}-app-packages"
             if any(
                 path.is_symlink()
-                for path in (scratch, scratch / "package", scratch / "out")
+                for path in (scratch, scratch / "package", scratch / "out", packages)
             ):
                 raise RuntimeError("Unexpected SwiftPM cache link")
             env["IOS_DERIVED_DATA_PATH"] = str(work / "DerivedData")
             env["IOS_CODEGEN_SCRATCH"] = str(scratch)
+            env["CHAPCHOO_IOS_APP_PACKAGES"] = str(packages)
         status = 1
         restored = {}
         work.mkdir(exist_ok=kind == "cargo")

@@ -50,6 +50,7 @@ def discover(
     *,
     targets: tuple[Path, ...] = (),
     cargo_objects: tuple[Path, ...] = (),
+    include_packages: bool = False,
 ) -> dict[Path, str]:
     """Count compiler state separately from deliverables and test diagnostics."""
     paths: dict[Path, str] = {}
@@ -104,6 +105,13 @@ def discover(
         cargo(root / "rust/apps/desktop/target")
         cargo(root / "target")
         add(root / "swift/.tools/rpc-codegen/out", "SwiftPM")
+        if include_packages:
+            # Older and unmanaged worktrees keep their own dependency mirrors.
+            # Walking them on every build would slow even unrelated commands.
+            tools = root / "swift/.tools"
+            add(tools / "app-packages", "Swift packages")
+            for name in ("repositories", "checkouts", "artifacts"):
+                add(tools / "rpc-codegen" / name, "Swift packages")
         for pattern in (
             "swift/.build/*DerivedData",
             "swift/.build/*/*DerivedData",
@@ -168,7 +176,7 @@ def measure(paths: dict[Path, str]) -> list[Usage]:
     return rows
 
 
-def inventory(root: Path, home: Path) -> list[Usage]:
+def inventory(root: Path, home: Path, *, include_packages: bool = False) -> list[Usage]:
     roots = worktrees(root)
     registry = home / ".config/chapchoo-build/roots"
     if registry.is_file():
@@ -197,6 +205,7 @@ def inventory(root: Path, home: Path) -> list[Usage]:
         home / "Library/Developer/Xcode/DerivedData",
         targets=registered("targets"),
         cargo_objects=registered("cargo-objects"),
+        include_packages=include_packages,
     )
     return measure(paths)
 
@@ -206,7 +215,7 @@ if __name__ == "__main__":
     parser.add_argument("--check", action="store_true", help="Fail above 1 GB")
     options = parser.parse_args()
     home = Path.home()
-    rows = inventory(Path(__file__).resolve().parents[1], home)
+    rows = inventory(Path(__file__).resolve().parents[1], home, include_packages=True)
     store = shared_store(home)
     if store.exists():
         rows.extend(measure({store: "Shared"}))

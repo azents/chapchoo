@@ -115,6 +115,49 @@ class BuildCacheTests(unittest.TestCase):
         ):
             run(store, ["true", "generate"], "ios")
 
+    def test_worktrees_share_xcode_package_sources_outside_compiler_eviction(self):
+        first = self.root.resolve() / "first"
+        second = first.parent / "second"
+        store = first.parent / "store"
+        env = {"PATH": os.environ["PATH"]}
+        subprocess.run(["git", "init", "-q", first], env=env, check=True)
+        subprocess.run(
+            ["git", "-C", first, "worktree", "add", "--orphan", "-b", "other", second],
+            env=env,
+            check=True,
+        )
+        command = """
+import os, sys
+from pathlib import Path
+packages = Path(os.environ["CHAPCHOO_IOS_APP_PACKAGES"])
+if sys.argv[1] == "seed":
+    packages.mkdir()
+    (packages / "source").write_bytes(b"package")
+else:
+    assert (packages / "source").read_bytes() == b"package"
+"""
+        with patch("scripts.build_metrics.inventory", return_value=[]):
+            for checkout, action in [(first, "seed"), (second, "reuse")]:
+                args = [sys.executable, "-c", command, action, "generate"]
+                self.assertEqual(run(store, args, "ios", checkout=checkout), 0)
+                prune(store, limit=0)
+
+    def test_inventory_reports_unmanaged_swift_packages_only_on_full_scan(self):
+        root = self.root.resolve()
+        tools = root / "swift/.tools"
+        packages = tools / "app-packages"
+        plugins = tools / "rpc-codegen/checkouts"
+        for folder in (packages, plugins):
+            folder.mkdir(parents=True)
+        (tools / "rpc-codegen/repositories").symlink_to(
+            packages, target_is_directory=True
+        )
+        self.assertEqual(discover({root}, set(), root), {})
+        self.assertEqual(
+            discover({root}, set(), root, include_packages=True),
+            {packages: "Swift packages", plugins: "Swift packages"},
+        )
+
     @unittest.skipUnless(shutil.which("zstd"), "local compression requires zstd")
     def test_ios_generate_reuses_tools_without_unpacking_xcode_outputs(self):
         store = self.root / "store"

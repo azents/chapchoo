@@ -51,7 +51,9 @@ python3 scripts/build_inventory.py
 The inventory counts compiler state in the checkout's Git worktrees, Xcode
 DerivedData, Chapchoo temporary directories and the shared store in
 `~/Library/Caches/chapchoo-build-v1` on macOS or `~/.cache/chapchoo-build-v1`
-on Linux. To include separate clones, list one
+on Linux. The full inventory also includes Swift package mirrors and checkouts
+under each worktree's `swift/.tools`. Normal build summaries skip this scan of
+independent dependency directories. To include separate clones, list one
 absolute checkout or bare repository path per line in
 `~/.config/chapchoo-build/roots`. Register custom Cargo target directories
 the same way in `~/.config/chapchoo-build/targets`. If a target links to
@@ -59,7 +61,7 @@ a separate object store, list that directory in
 `~/.config/chapchoo-build/cargo-objects`. The inventory counts registered
 stores including orphaned objects and does not follow project symlinks.
 The optional `--check`
-flag exits nonzero above the 1 GB target. Installed tools, dependency sources,
+flag exits nonzero above the 1 GB target. Installed tools, other dependency sources,
 distribution artifacts and diagnostics are separate from compiler caches.
 
 Cargo uses one stable build directory per repository and architecture.
@@ -92,7 +94,11 @@ control returns to the wrapper.
 The iOS RPC generators use one SwiftPM workspace per repository and host
 architecture. The local build lock protects the staged package inputs and
 compiled tools. SwiftPM still validates the pinned dependencies on each run.
-Xcode snapshots stay checkout-specific and `ios.sh generate` leaves them alone.
+Managed iOS builds also share one Xcode package directory per repository
+and host architecture. Xcode manages these pinned dependencies. They count
+toward shared disk use and are excluded from compiler eviction. Unmanaged
+builds and CI retain their own package directories. Xcode snapshots stay
+checkout-specific and `ios.sh generate` leaves them alone.
 The SwiftPM workspace, Turbo entries, Webpack packs and compressed snapshots
 share a separate 1 GB ceiling. The workspace is evicted as a unit under
 pressure. A large independent checkout cannot flush all shared caches.
