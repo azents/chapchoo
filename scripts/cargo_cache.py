@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import filecmp
 import os
 import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from collections import defaultdict
@@ -17,7 +19,35 @@ from pathlib import Path
 HOT_LIMIT = 4_000_000_000
 RECENT = 24 * 60 * 60
 LIBRARY = re.compile(r"lib[\w-]+-[0-9a-f]{16}\.(?:rlib|rmeta)")
-MIN_LIBRARY = 2_000_000
+EXECUTABLE = re.compile(r"[\w-]+-[0-9a-f]{16}")
+MIN_ARTIFACT = 2_000_000
+
+
+def compact_macos(path: Path, info: os.stat_result) -> bool:
+    """Keep large Cargo outputs directly usable without unpacking on every run."""
+    if sys.platform != "darwin" or not os.access("/usr/bin/ditto", os.X_OK):
+        return False
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        copy = Path(folder) / path.name
+        result = subprocess.run(
+            ["/usr/bin/ditto", "--noclone", "--hfsCompression", path, copy],
+            check=False,
+        )
+        if result.returncode:
+            return False
+        candidate = copy.lstat()
+        if (
+            candidate.st_mode != info.st_mode
+            or candidate.st_size != info.st_size
+            or candidate.st_blocks >= info.st_blocks
+            or not candidate.st_flags & stat.UF_COMPRESSED
+            or not filecmp.cmp(path, copy, shallow=False)
+            or path.lstat().st_ctime_ns != info.st_ctime_ns
+        ):
+            return False
+        os.utime(copy, ns=(info.st_atime_ns, info.st_mtime_ns))
+        copy.replace(path)
+        return True
 
 
 def transcode(source: Path, target: Path, *, unpack: bool) -> bool:
@@ -168,29 +198,63 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
     for key in sorted(groups, key=priority):
         if total <= target or (total <= ceiling and ages[key] >= cutoff):
             break
-        if not compressed and priority(key)[0] >= 2 and shutil.which("zstd"):
+        if not compressed and priority(key)[0] >= (
+            1 if sys.platform == "darwin" else 2
+        ):
             compressed = True
-            # Keep recent binaries to avoid relinking on every no-op build.
-            # Compress large libraries before evicting a shared dependency.
+            zstd = shutil.which("zstd")
+            # A unit-test binary can cost more than a minute to compile.
+            # Try to keep the entire recent graph before dropping any leaves.
             candidates = [
                 (path.lstat().st_blocks, path, group, index)
                 for group, files in groups.items()
-                if priority(group)[0] == 3
+                if ages[group] >= cutoff
+                and (sys.platform == "darwin" or group not in leaves)
                 for index, path in enumerate(files)
                 if path.parent == group[0] / "deps"
                 and len(path.relative_to(directory).parts) in (4, 5)
-                and LIBRARY.fullmatch(path.name)
+                and (
+                    LIBRARY.fullmatch(path.name)
+                    or (
+                        sys.platform == "darwin"
+                        and group in leaves
+                        and EXECUTABLE.fullmatch(path.name)
+                    )
+                )
             ]
             for blocks, path, group, index in sorted(candidates, reverse=True):
-                if total <= ceiling or blocks * 512 < MIN_LIBRARY:
+                # Once under pressure, finish compacting the eligible macOS
+                # working set to leave room for edits without extra unpacking.
+                if (
+                    blocks * 512 < MIN_ARTIFACT
+                    or total <= target
+                    or (total <= ceiling and sys.platform != "darwin")
+                ):
                     break
-                packed = path.with_suffix(path.suffix + ".zst")
-                if path.lstat().st_nlink == 1 and transcode(path, packed, unpack=False):
+                info = path.lstat()
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_nlink != 1
+                    or (sys.platform == "darwin" and info.st_flags & stat.UF_COMPRESSED)
+                ):
+                    continue
+                try:
+                    native = compact_macos(path, info)
+                except OSError:
+                    # Filesystem compression is optional on the build volume.
+                    native = False
+                if not native:
+                    if total <= ceiling or not zstd or not LIBRARY.fullmatch(path.name):
+                        continue
+                    packed = path.with_suffix(path.suffix + ".zst")
+                    if not transcode(path, packed, unpack=False):
+                        continue
                     path.unlink()
                     groups[group][index] = packed
-                    saved = (blocks - packed.stat().st_blocks) * 512
-                    sizes[group] -= saved
-                    total -= saved
+                    path = packed
+                saved = (blocks - path.stat().st_blocks) * 512
+                sizes[group] -= saved
+                total -= saved
             if total <= ceiling:
                 break
         for item in reversed(groups[key]):

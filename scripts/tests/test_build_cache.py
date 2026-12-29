@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -170,7 +171,63 @@ elif sys.argv[1] == 'fail':
         trim_cargo(self.root, 0, ceiling=0)
         self.assertFalse(fresh.exists())
 
+    @unittest.skipUnless(
+        sys.platform == "darwin", "requires macOS filesystem compression"
+    )
+    def test_native_compression_preserves_linked_test_and_library_for_cargo(self):
+        debug = self.root / ("a" * 16 + "-cargo") / "debug"
+        deps = debug / "deps"
+        deps.mkdir(parents=True)
+        unit = "suite-abcdef0123456789"
+        fp = debug / ".fingerprint" / unit
+        fp.mkdir(parents=True)
+        (fp / "test-lib-suite").write_bytes(b"hash")
+        executable = deps / unit
+        library = deps / "libdep-1234567890abcdef.rlib"
+        executable.write_bytes(b"#!/bin/sh\nexit 0\n#" + b"code" * 750_000 + b"\n")
+        executable.chmod(0o751)
+        library.write_bytes(b"data" * 750_000)
+        before = {f: (f.stat(), f.read_bytes()) for f in (executable, library)}
+        with patch("scripts.cargo_cache.shutil.which", return_value=None):
+            trim_cargo(self.root, 0, ceiling=4_000_000)
+        for path, (metadata, content) in before.items():
+            self.assertEqual(path.read_bytes(), content)
+            self.assertTrue(path.stat().st_flags & stat.UF_COMPRESSED)
+            self.assertLess(allocated(path), metadata.st_blocks * 512)
+            self.assertEqual(path.stat().st_mode, metadata.st_mode)
+            self.assertEqual(path.stat().st_mtime_ns, metadata.st_mtime_ns)
+        subprocess.run([executable], check=True)
+        self.assertEqual((fp / "test-lib-suite").read_bytes(), b"hash")
+
+    def test_native_compression_failure_still_allows_eviction(self):
+        deps = self.root / ("a" * 16 + "-cargo") / "debug/deps"
+        deps.mkdir(parents=True)
+        library = deps / "libdep-1234567890abcdef.rlib"
+        library.write_bytes(b"data" * 750_000)
+        with (
+            patch("scripts.cargo_cache.shutil.which", return_value=None),
+            patch("scripts.cargo_cache.compact_macos", side_effect=OSError) as compress,
+        ):
+            trim_cargo(self.root, 0, ceiling=0)
+        compress.assert_called_once()
+        self.assertFalse(library.exists())
+
+    def test_pressure_does_not_replace_linked_outputs_or_follow_symlinks(self):
+        deps = self.root / ("a" * 16 + "-cargo") / "debug/deps"
+        deps.mkdir(parents=True)
+        output = self.root / "external.rlib"
+        output.write_bytes(b"external" * 400_000)
+        original = output.stat()
+        os.link(output, deps / "libshared-1234567890abcdef.rlib")
+        (deps / "libother-0123456789abcdef.rlib").symlink_to(output)
+        with patch("scripts.cargo_cache.compact_macos") as compact:
+            trim_cargo(self.root, 0, ceiling=0)
+        compact.assert_not_called()
+        self.assertEqual(output.stat().st_ino, original.st_ino)
+        self.assertEqual(output.read_bytes(), b"external" * 400_000)
+
     @unittest.skipUnless(shutil.which("zstd"), "requires zstd")
+    @patch("scripts.cargo_cache.compact_macos", new=lambda *_: False)
     def test_pressure_preserves_libraries_and_does_not_restore_old_outputs(self):
         work = self.root / ("a" * 16 + "-cargo")
         scratch = self.root / "active"
@@ -222,6 +279,7 @@ elif sys.argv[1] == 'fail':
     @unittest.skipUnless(
         shutil.which("zstd") and shutil.which("cargo"), "requires zstd and Cargo"
     )
+    @patch("scripts.cargo_cache.compact_macos", new=lambda *_: False)
     def test_cargo_reports_fresh_after_compaction_and_rebuilds_on_edit(self):
         checkout = self.root.resolve()
         src = checkout / "rust/src"

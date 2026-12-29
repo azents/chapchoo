@@ -19,6 +19,13 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: matrix.task == 'quality'
+        with:
+          python-version: "3.14"
+      - name: Check macOS filesystem compression of Cargo outputs
+        if: matrix.task == 'quality'
+        run: python -m unittest scripts.tests.test_build_cache -k native_compression
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
         with:
           toolchain: 1.99.1

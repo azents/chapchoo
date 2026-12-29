@@ -70,11 +70,13 @@ the remaining artifacts, including those from partially successful runs.
 When total usage exceeds the target, the manager removes stale Cargo units
 first. It keeps recently used units for up to a day, with a 4 GB safety
 limit across managed Cargo directories to contain growth during heavy use.
-Under pressure it evicts cached test executables first. With zstd available,
-it then compresses large libraries before evicting other executables and
-shared dependencies. The next managed Cargo command restores their
-original timestamps before checking fingerprints and reuses the compressed
-copy when the library stays unchanged. Damaged streams become cache misses.
+Under pressure, macOS uses filesystem compression for large libraries and
+executables before evicting recent tests. Cargo can use those files directly.
+The manager checks content and permissions before replacing a file, preserves
+timestamps and skips shared inodes. On volumes without filesystem compression,
+zstd can compact libraries for restoration before Cargo checks fingerprints.
+Damaged streams become cache misses. When the working set still exceeds the
+limit, test executables are evicted before other binaries and dependencies.
 Final products in the project's
 target directory are preserved. Interrupted builds also run cleanup when
 control returns to the wrapper.
