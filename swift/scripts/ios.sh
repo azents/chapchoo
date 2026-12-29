@@ -98,6 +98,16 @@ generate_rpc() {
   install_tool protoc "$PROTOC_VERSION" \
     "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-osx-universal_binary.zip" \
     "$PROTOC_SHA256" bin/protoc
+  if [[ -n "${CHAPCHOO_BUILD_CACHE_ACTIVE:-}" && -n "${IOS_CODEGEN_SCRATCH:-}" ]]; then
+    # SwiftPM includes the package path in its build plan. Stage only the
+    # generator inputs under the shared lock and keep unchanged mtimes.
+    mkdir -p "$scratch/package"
+    rsync -rc --delete --include='*/' --include='*.swift' --include='Package.resolved' \
+      --exclude='*' "$codegen/Package.swift" "$codegen/Package.resolved" \
+      "$codegen/Sources" "$scratch/package/"
+    codegen="$scratch/package"
+    scratch="$scratch/out"
+  fi
   swift build ${swift_jobs[@]+"${swift_jobs[@]}"} --package-path "$codegen" --scratch-path "$scratch" \
     --disable-automatic-resolution --product protoc-gen-swift
   swift build ${swift_jobs[@]+"${swift_jobs[@]}"} --package-path "$codegen" --scratch-path "$scratch" \

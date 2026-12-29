@@ -89,8 +89,13 @@ dependencies in the eviction order.
 Final products in the project's
 target directory are preserved. Interrupted builds also run cleanup when
 control returns to the wrapper.
-Turbo entries, Webpack packs and compressed snapshots share a separate
-1 GB ceiling. A large independent checkout cannot flush all shared caches.
+The iOS RPC generators use one SwiftPM workspace per repository and host
+architecture. The local build lock protects the staged package inputs and
+compiled tools. SwiftPM still validates the pinned dependencies on each run.
+Xcode snapshots stay checkout-specific and `ios.sh generate` leaves them alone.
+The SwiftPM workspace, Turbo entries, Webpack packs and compressed snapshots
+share a separate 1 GB ceiling. The workspace is evicted as a unit under
+pressure. A large independent checkout cannot flush all shared caches.
 The combined inventory can exceed the target and reports this explicitly.
 
 The manager leaves independent build directories untouched. Direct tools

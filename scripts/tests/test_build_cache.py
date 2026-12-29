@@ -88,6 +88,79 @@ class BuildCacheTests(unittest.TestCase):
         self.assertEqual((new / "index.pack.gz").read_bytes(), b"pack")
         self.assertEqual((new / "0.pack.gz").read_bytes(), b"pack")
 
+    def test_codegen_eviction_removes_one_workspace_without_following_links(self):
+        store = self.root / "store"
+        scratch = store / ("f" * 16 + "-swiftpm")
+        output = scratch / "debug/generator"
+        output.parent.mkdir(parents=True)
+        output.write_bytes(b"binary")
+        source = self.root / "source"
+        source.mkdir()
+        (source / "keep").write_bytes(b"source")
+        (scratch / "link").symlink_to(source, target_is_directory=True)
+        self.assertGreaterEqual(prune(store), allocated(output))
+        self.assertTrue(output.is_file())
+        self.assertEqual(prune(store, limit=0), 0)
+        self.assertFalse(scratch.exists())
+        self.assertEqual((source / "keep").read_bytes(), b"source")
+
+    def test_codegen_rejects_linked_staging_root(self):
+        store = self.root / "store"
+        scratch = store / ("a" * 16 + "-swiftpm")
+        scratch.mkdir(parents=True)
+        (scratch / "package").symlink_to(self.root, target_is_directory=True)
+        with (
+            patch("scripts.build_cache.cache_identity", return_value="a" * 16),
+            self.assertRaisesRegex(RuntimeError, "SwiftPM cache link"),
+        ):
+            run(store, ["true", "generate"], "ios")
+
+    @unittest.skipUnless(shutil.which("zstd"), "local compression requires zstd")
+    def test_ios_generate_reuses_tools_without_unpacking_xcode_outputs(self):
+        store = self.root / "store"
+        command = """
+import os, sys
+from pathlib import Path
+scratch = Path(os.environ["IOS_CODEGEN_SCRATCH"])
+derived = Path(os.environ["IOS_DERIVED_DATA_PATH"])
+if sys.argv[1] == "test":
+    scratch.mkdir(parents=True)
+    (scratch / "tool").write_bytes(b"binary")
+    derived.mkdir()
+    (derived / "app").write_bytes(b"app")
+else:
+    assert (scratch / "tool").read_bytes() == b"binary"
+    assert not derived.exists()
+"""
+        for action in ("test", "generate"):
+            self.assertEqual(
+                run(store, [sys.executable, "-c", command, action], "ios"), 0
+            )
+        (archive,) = store.glob("*-ios.tar.zst")
+        listing = subprocess.check_output(["tar", "-tf", archive], text=True)
+        self.assertIn("DerivedData/app", listing)
+        self.assertNotIn("tool", listing)
+
+    @unittest.skipUnless(shutil.which("zstd"), "local compression requires zstd")
+    def test_old_ios_snapshot_restores_derived_data_only(self):
+        work = self.root / "active"
+        for directory in ("rpc-codegen", "DerivedData"):
+            (work / directory).mkdir(parents=True)
+            (work / directory / "item").write_bytes(b"cached")
+        archive = self.root / ("a" * 16 + "-ios.tar.zst")
+        pack(work, archive)
+        command = """
+import os
+from pathlib import Path
+derived = Path(os.environ["IOS_DERIVED_DATA_PATH"])
+assert (derived / "item").read_bytes() == b"cached"
+assert not (derived.parent / "rpc-codegen").exists()
+"""
+        with patch("scripts.build_cache.cache_identity", return_value="a" * 16):
+            self.assertEqual(
+                run(self.root, [sys.executable, "-c", command, "test"], "ios"), 0
+            )
+
     def test_format_reuses_turbo_without_touching_compiler_state(self):
         archive = self.root / (cache_identity(self.root, "web") + "-web.tar.zst")
         archive.write_bytes(b"existing compiler snapshot")
@@ -751,6 +824,10 @@ signal.pause()
         self.assertEqual(
             cache_identity(first, "cargo"), cache_identity(second, "cargo")
         )
+        self.assertEqual(
+            cache_identity(first, "swiftpm"), cache_identity(second, "swiftpm")
+        )
+        self.assertNotEqual(cache_identity(first, "ios"), cache_identity(second, "ios"))
         self.assertNotEqual(cache_identity(first, "web"), cache_identity(second, "web"))
         store = self.root / "cache"
         command = """
