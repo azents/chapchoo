@@ -23,6 +23,10 @@ else:
 # One full build can exceed the retention target in libraries alone. Allow
 # one recent working set, with a shared ceiling across profiles and clones.
 HOT_LIMIT = 4_000_000_000
+# Server builds, workspace tests and desktop tests can each resolve a
+# different feature graph for the same local library in the debug profile.
+LOCAL_GRAPHS = 3
+LOCAL_RLIB = re.compile(r"(libchapchoo(?:_\w+)?)-[a-f0-9]{16}\.rlib(?:\.zst)?")
 RECENT = 24 * 60 * 60
 OWNER = ".chapchoo-checkout"
 PREVIOUS = ".chapchoo-previous"
@@ -354,6 +358,7 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
     leaves: dict[tuple[Path, str], int] = {}
     parked: set[tuple[Path, str]] = set()
     queries: set[tuple[Path, str]] = set()
+    variants: dict[tuple[Path, str], set[tuple[Path, str]]] = defaultdict(set)
     candidates: dict[Path, tuple[tuple[Path, str], int, os.stat_result]] = {}
     seen = set()
     for store in directory.iterdir():
@@ -423,6 +428,10 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
                 info = path.lstat()
                 if not stat.S_ISDIR(info.st_mode):
                     ages[key] = max(ages[key], info.st_atime, info.st_mtime)
+                    if parent.name == "deps" and (
+                        library := LOCAL_RLIB.fullmatch(name)
+                    ):
+                        variants[parent, library[1]].add(key)
                 inode = (info.st_dev, info.st_ino)
                 if inode not in seen:
                     sizes[key] += info.st_blocks * 512
@@ -444,6 +453,15 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
         )
     }
 
+    # A profile change can leave an entire prior graph behind. Under pressure
+    # let older local variants compete with test executables by last use.
+    # Preserve the current graphs, external libraries and lint-only metadata.
+    surplus = {
+        key
+        for units in variants.values()
+        for key in sorted(units, key=ages.__getitem__)[:-LOCAL_GRAPHS]
+    }
+
     # A leaf executable can be rebuilt independently. Removing a foundation
     # crate instead can invalidate the entire graph on the next edit.
     def priority(key: tuple[Path, str]) -> tuple[int, float]:
@@ -453,6 +471,8 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
             return (1, ages[key])
         if key in queries:
             return (2, ages[key])
+        if key in surplus:
+            return (3, ages[key])
         return (2 + leaves.get(key, 3), ages[key])
 
     compressed = False

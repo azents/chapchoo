@@ -81,7 +81,11 @@ timestamps and skips shared inodes. On volumes without filesystem compression,
 zstd can compact libraries for restoration before Cargo checks fingerprints.
 Damaged streams become cache misses. When the working set still exceeds the
 limit, the manager drops the inactive worktree, then incremental query caches
-by age, before evicting test executables, other binaries and dependencies.
+by age. Server builds, workspace tests and desktop tests can each use a
+different local library variant. Per profile, the three most recently used
+variants of each Chapchoo library keep dependency priority. Older variants
+compete with test executables by last use, ahead of other binaries and
+dependencies in the eviction order.
 Final products in the project's
 target directory are preserved. Interrupted builds also run cleanup when
 control returns to the wrapper.

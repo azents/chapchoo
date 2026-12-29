@@ -476,6 +476,34 @@ elif sys.argv[1] == 'fail':
         self.assertTrue(binary.exists())
         self.assertTrue(marker.exists())
 
+    def test_pressure_reclaims_old_local_variants_before_active_tests(self):
+        debug = self.root / ("a" * 16 + "-cargo") / "debug"
+        deps = debug / "deps"
+        deps.mkdir(parents=True)
+        binary = deps / "feature-fedcba9876543210"
+        marker = debug / ".fingerprint/chapchoo-fedcba9876543210/test-feature"
+        marker.parent.mkdir(parents=True)
+        binary.write_bytes(b"test")
+        marker.write_bytes(b"fingerprint")
+        stamp = binary.stat().st_mtime
+        units = []
+        for i in range(4):
+            stem = f"libchapchoo_rpc-{i:016x}"
+            outputs = [deps / f"{stem}.{extension}" for extension in ("rlib", "rmeta")]
+            for path in outputs:
+                path.write_bytes(b"library")
+                os.utime(path, (stamp - 600 + i, stamp - 600 + i))
+            units.append(outputs)
+        active = [path for unit in units[1:] for path in unit]
+        retained = [binary, marker.parent, marker, *active]
+        ceiling = sum(allocated(path) for path in retained)
+        trim_cargo(self.root, 0, ceiling=ceiling)
+        self.assertTrue(all(path.exists() for path in retained))
+        self.assertFalse(any(path.exists() for path in units[0]))
+        trim_cargo(self.root, 0, ceiling=ceiling - allocated(binary))
+        self.assertFalse(binary.exists())
+        self.assertTrue(all(path.exists() for path in active))
+
     def test_pressure_keeps_dependencies_before_recent_leaf_test_binaries(self):
         debug = self.root / ("a" * 16 + "-cargo") / "debug"
         deps = debug / "deps"
