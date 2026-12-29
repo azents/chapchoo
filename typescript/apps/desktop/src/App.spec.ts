@@ -1410,6 +1410,11 @@ test("shows a centered unread count and preserves the unread divider after the r
   page,
 }) => {
   let readThrough = 0n;
+  let firstRange = 0n;
+  let releaseRead = (): void => {};
+  const response = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
   let failedAdvance = false;
   let notificationReadFailures = 2;
   let muted = false;
@@ -1426,7 +1431,7 @@ test("shows a centered unread count and preserves the unread divider after the r
   });
   await page.exposeFunction(
     "fixtureNotifications",
-    (operation: string, payload: number[]) => {
+    async (operation: string, payload: number[]) => {
       if (operation === "read_notification_state") {
         const request = Notifications.NotificationStateRequest.decode(
           Uint8Array.from(payload),
@@ -1447,6 +1452,10 @@ test("shows a centered unread count and preserves the unread divider after the r
         const request = Notifications.AdvanceReadPositionRequest.decode(
           Uint8Array.from(payload),
         );
+        if (request.through && !firstRange) {
+          firstRange = request.through.order;
+          await response;
+        }
         if (request.through?.order === 12n && !failedAdvance) {
           failedAdvance = true;
           throw new Error("Fixture dropped the first jump acknowledgement");
@@ -1489,13 +1498,21 @@ test("shows a centered unread count and preserves the unread divider after the r
   const y = handle.y + handle.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await expect.poll(() => readThrough > 0n).toBe(true);
-  const initialRead = readThrough;
+  await expect.poll(() => firstRange > 0n).toBe(true);
   // Hold the pointer past the timeout used for a discrete interaction.
   await page.waitForTimeout(300);
   await page.mouse.move(x, y + track.height * 0.15, { steps: 8 });
-  await expect.poll(() => readThrough > initialRead).toBe(true);
   await page.mouse.up();
+  await expect(
+    viewport.locator(`[data-message-id="alert-${firstRange + 1n}"]`),
+  ).toBeInViewport();
+  await page.getByRole("button", { name: /^Atlas ·/ }).click();
+  const activity = page.getByRole("dialog", { name: "Activity" });
+  await expect(activity).toBeVisible();
+  releaseRead();
+  await expect.poll(() => readThrough > firstRange).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(activity).toBeHidden();
   await page
     .getByRole("main", { name: "Atlas" })
     .getByRole("button", { name: /new messages/ })
