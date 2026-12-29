@@ -59,7 +59,7 @@ def macos_build_defaults(env: dict[str, str]) -> None:
 
 def cache_identity(checkout: Path, kind: str) -> str:
     scope = os.fsencode(checkout)
-    if kind == "cargo":
+    if kind in ("cargo", "swiftpm"):
         scope = git_output(
             checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"
         ).rstrip(b"\n")
@@ -73,11 +73,15 @@ def allocated(path: Path) -> int:
 
 
 def entries(directory: Path) -> tuple[int, deque[list[Path]]]:
-    """Group snapshots, Turbo entries and Webpack packs in last-use order."""
+    """Group reusable build outputs in last-use order."""
     groups: dict[str, list[Path]] = defaultdict(list)
     total = 0
     for path in directory.iterdir():
-        if path.name == "active" or re.fullmatch(r"[0-9a-f]{16}-cargo", path.name):
+        # Xcode owns the shared dependency sources. Count them in the disk
+        # inventory but never reclaim them as disposable compiler outputs.
+        if path.name == "active" or re.fullmatch(
+            r"[0-9a-f]{16}-(cargo|app-packages)", path.name
+        ):
             continue
         total += allocated(path)
         if path.is_symlink():
@@ -95,6 +99,12 @@ def entries(directory: Path) -> tuple[int, deque[list[Path]]]:
                     )
                 ):
                     groups[item.name[:16]].append(item)
+        elif path.is_dir() and re.fullmatch(r"[0-9a-f]{16}-swiftpm", path.name):
+            # SwiftPM's workspace state references its checkouts and products.
+            # Evict the entire scratch directory as a single unit.
+            members = list(path.rglob("*"))
+            total += sum(allocated(item) for item in members)
+            groups[path.name] = [path, *members]
         elif path.is_dir() and re.fullmatch(r"[0-9a-f]{16}-webpack", path.name):
             # Webpack already stores compressed packs. Keep the index and its
             # chunks together, independently for each app and compiler.
@@ -230,7 +240,11 @@ def run(
     directory: Path, command: list[str], kind: str, *, checkout: Path | None = None
 ) -> int:
     label = activity(kind, command)
-    snapshot = kind != "cargo" and label not in ("web format", "web format:check")
+    snapshot = kind != "cargo" and label not in (
+        "web format",
+        "web format:check",
+        "ios generate",
+    )
     metrics = Metrics(directory, checkout, label)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if directory.is_symlink() or directory.stat().st_uid != os.getuid():
@@ -274,8 +288,19 @@ def run(
                 raise RuntimeError("Unexpected Webpack cache link")
             env["CHAPCHOO_WEBPACK_CACHE"] = str(webpack)
         elif kind == "ios":
+            # The pinned generators are host tools. SwiftPM validates their
+            # inputs under the build lock, independent of Xcode's DerivedData.
+            host = cache_identity(checkout or ROOT, "swiftpm")
+            scratch = directory / f"{host}-swiftpm"
+            packages = directory / f"{host}-app-packages"
+            if any(
+                path.is_symlink()
+                for path in (scratch, scratch / "package", scratch / "out", packages)
+            ):
+                raise RuntimeError("Unexpected SwiftPM cache link")
             env["IOS_DERIVED_DATA_PATH"] = str(work / "DerivedData")
-            env["IOS_CODEGEN_SCRATCH"] = str(work / "rpc-codegen")
+            env["IOS_CODEGEN_SCRATCH"] = str(scratch)
+            env["CHAPCHOO_IOS_APP_PACKAGES"] = str(packages)
         status = 1
         restored = {}
         work.mkdir(exist_ok=kind == "cargo")
@@ -286,8 +311,9 @@ def run(
                 select_cargo_checkout(work, checkout or ROOT)
                 restored = restore_libraries(work, directory / "active")
             elif snapshot and archive.exists():
+                exclude = ["--exclude=./rpc-codegen"] if kind == "ios" else []
                 restore = subprocess.run(
-                    ["tar", "-xf", str(archive), "-C", str(work)], check=False
+                    ["tar", *exclude, "-xf", str(archive), "-C", str(work)], check=False
                 )
                 if restore.returncode:
                     shutil.rmtree(work)

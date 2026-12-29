@@ -5,6 +5,7 @@ SWIFT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "$SWIFT_ROOT/.." && pwd)"
 APP_ROOT="$SWIFT_ROOT/apps/chapchoo-ios"
 TOOLS_ROOT="$SWIFT_ROOT/.tools"
+APP_PACKAGES="${CHAPCHOO_IOS_APP_PACKAGES:-$TOOLS_ROOT/app-packages}"
 BUILD_ROOT="${IOS_BUILD_DIR:-$SWIFT_ROOT/.build}"
 source "$SWIFT_ROOT/toolchain.sh"
 
@@ -98,6 +99,16 @@ generate_rpc() {
   install_tool protoc "$PROTOC_VERSION" \
     "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-osx-universal_binary.zip" \
     "$PROTOC_SHA256" bin/protoc
+  if [[ -n "${CHAPCHOO_BUILD_CACHE_ACTIVE:-}" && -n "${IOS_CODEGEN_SCRATCH:-}" ]]; then
+    # SwiftPM includes the package path in its build plan. Stage only the
+    # generator inputs under the shared lock and keep unchanged mtimes.
+    mkdir -p "$scratch/package"
+    rsync -rc --delete --include='*/' --include='*.swift' --include='Package.resolved' \
+      --exclude='*' "$codegen/Package.swift" "$codegen/Package.resolved" \
+      "$codegen/Sources" "$scratch/package/"
+    codegen="$scratch/package"
+    scratch="$scratch/out"
+  fi
   swift build ${swift_jobs[@]+"${swift_jobs[@]}"} --package-path "$codegen" --scratch-path "$scratch" \
     --disable-automatic-resolution --product protoc-gen-swift
   swift build ${swift_jobs[@]+"${swift_jobs[@]}"} --package-path "$codegen" --scratch-path "$scratch" \
@@ -187,7 +198,7 @@ PY
 test_app() (
   # Finish the compile before starting CoreSimulator on the test host.
   xcodebuild build-for-testing ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
-    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$APP_PACKAGES" \
     -configuration Release -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED_DATA" ARCHS=arm64 \
     ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
@@ -325,14 +336,14 @@ verify_app() {
 
 build_release() {
   xcodebuild build ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
-    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$APP_PACKAGES" \
     -configuration Release -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath "$DERIVED_DATA" \
     ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     2>&1 | tee "$RUN_DIR/simulator-build.log"
 
   xcodebuild archive ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
-    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
+    -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$APP_PACKAGES" \
     -configuration Release -destination 'generic/platform=iOS' \
     -archivePath "$RUN_DIR/Chapchoo.xcarchive" -derivedDataPath "$DERIVED_DATA" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
