@@ -74,8 +74,27 @@ struct PastedFile {
 final class ChatTextView: UITextView {
   var attach: ([AttachmentSelection]) -> Void = { _ in }
 
+  var attachmentPasteboard = UIPasteboard.general
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    // The keyboard suggestion and edit menu check this action before calling paste.
+    // Check metadata only. Read the providers after the user chooses Paste.
+    if action == #selector(paste(_:)), isEditable,
+      attachmentPasteboard.hasImages
+        || attachmentPasteboard.contains(pasteboardTypes: [UTType.fileURL.identifier])
+    {
+      return true
+    }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
+    (isEditable && itemProviders.contains { PastedFile($0) != nil })
+      || super.canPaste(itemProviders)
+  }
+
   override func paste(_ sender: Any?) {
-    if !attachFiles(UIPasteboard.general.itemProviders) { super.paste(sender) }
+    if !attachFiles(attachmentPasteboard.itemProviders) { super.paste(sender) }
   }
 
   override func paste(itemProviders: [NSItemProvider]) {

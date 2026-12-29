@@ -115,6 +115,29 @@ import UniformTypeIdentifiers
 }
 
 @MainActor
+@Test func pasteActionAcceptsAScreenshotWithoutReplacingDraftText() throws {
+  let board = UIPasteboard.withUniqueName()
+  defer { UIPasteboard.remove(withName: board.name) }
+  let image = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12)).image { context in
+    UIColor.red.setFill()
+    context.fill(CGRect(x: 0, y: 0, width: 12, height: 12))
+  }
+  board.image = image
+  let view = ChatTextView()
+  view.attachmentPasteboard = board
+  view.text = "Draft"
+  var selections: [AttachmentSelection] = []
+  view.attach = { selections.append(contentsOf: $0) }
+  #expect(
+    view.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil))
+  #expect(view.canPaste(board.itemProviders))
+  #expect(selections.isEmpty)
+  view.paste(nil)
+  #expect(selections.count == 1)
+  #expect(view.text == "Draft")
+}
+
+@MainActor
 @Test func pasteKeepsTextAndAddsOneAttachmentPerProvider() async throws {
   let view = ChatTextView()
   view.text = "Draft"
@@ -131,6 +154,7 @@ import UniformTypeIdentifiers
   }
   let file = NSItemProvider(item: Data("hello".utf8) as NSData, typeIdentifier: "public.plain-text")
   file.suggestedName = "notes.txt"
+  #expect(view.canPaste([file]))
   view.paste(itemProviders: [image, file])
   #expect(view.text == "Draft")
   #expect(selections.map(\.name) == ["Photo.png", "notes.txt"])
