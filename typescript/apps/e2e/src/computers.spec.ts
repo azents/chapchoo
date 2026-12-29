@@ -455,10 +455,15 @@ test("owner manages one Computer while Admin observes independent cleanup invent
         exact: true,
       })
       .click();
+    // Activity also exposes Stop while client-side navigation is pending.
+    await expect(owner).toHaveURL(detailUrl);
+    const agentDetails = owner.getByRole("main");
 
     const shutdown = assembly.pauseComputerShutdown();
     try {
-      await owner.getByRole("button", { name: "Stop", exact: true }).click();
+      await agentDetails
+        .getByRole("button", { name: "Stop", exact: true })
+        .click();
       await owner
         .getByRole("dialog", { name: "Stop", exact: true })
         .getByRole("button", { name: "Confirm", exact: true })
