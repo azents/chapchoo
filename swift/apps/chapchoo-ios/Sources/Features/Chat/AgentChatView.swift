@@ -18,6 +18,7 @@ struct AgentChatView: View {
   @State private var headerHeight: CGFloat = 0
   @State private var viewportHeight: CGFloat = 0
   @State private var composerHeight: CGFloat = 0
+  private let composerBottomSpacing: CGFloat = 6
   @State private var details = false
   @State private var taskChatReference: AgentTaskChatReference?
   @State private var taskReport: String?
@@ -78,7 +79,10 @@ struct AgentChatView: View {
           .padding(.top, headerHeight)
           .padding(.bottom, composerHeight)
       } else {
-        transcript
+        // End the scroll view above the safe-area boundary. Otherwise SwiftUI
+        // can extend the scroll view under the keyboard and add a second inset.
+        transcript(bottomInset: max(0, composerHeight - composerBottomSpacing))
+          .padding(.bottom, composerBottomSpacing)
       }
     }
     .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
@@ -352,10 +356,17 @@ struct AgentChatView: View {
       displayedHead.conversationID == nil
         || displayedHead.conversationID == model.state.conversationID
     else { return nil }
+    // A batch of zero-height arrivals leaves the lazy stack without a visible
+    // row to anchor when the keyboard changes the available height.
+    if let penultimate = model.visibleMessages.dropLast().last,
+      penultimate.order > displayedHead.order
+    {
+      return nil
+    }
     return displayedHead
   }
 
-  private var transcript: some View {
+  private func transcript(bottomInset: CGFloat) -> some View {
     let previous = previousHead
     return ScrollView {
       // Keep scroll targets full width. The inset belongs inside each target.
@@ -401,14 +412,14 @@ struct AgentChatView: View {
       }
       .scrollTargetLayout()
       .padding(.top, ChapchooTheme.contentPadding)
-      .padding(.bottom, composerHeight + ChapchooTheme.contentPadding)
+      .padding(.bottom, bottomInset + ChapchooTheme.contentPadding)
     }
     // Lazy rows must stay inside the scroll viewport until they leave the
     // fade. Keep the top anchor clear of the header and include the composer
     // in content height so bottom tracking uses the same edge as the reader.
     .contentMargins(.top, headerHeight, for: .scrollContent)
     .contentMargins(.top, headerHeight, for: .scrollIndicators)
-    .contentMargins(.bottom, composerHeight, for: .scrollIndicators)
+    .contentMargins(.bottom, bottomInset, for: .scrollIndicators)
     .scrollDismissesKeyboard(.interactively)
     .accessibilityIdentifier("chat-transcript")
     .defaultScrollAnchor(.bottom, for: .alignment)
@@ -425,7 +436,7 @@ struct AgentChatView: View {
     .mask {
       GeometryReader { geometry in
         let height = max(1, geometry.size.height)
-        let bottom = max(0, height - composerHeight)
+        let bottom = max(0, height - bottomInset)
         LinearGradient(
           stops: [
             .init(color: .clear, location: headerHeight * 0.35 / height),
@@ -458,7 +469,7 @@ struct AgentChatView: View {
         }
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: scroll.unseen)
-        .padding(.bottom, composerHeight + 12)
+        .padding(.bottom, bottomInset + 12)
       }
     }
   }
@@ -475,7 +486,7 @@ struct AgentChatView: View {
       }
     }
     .chatColumn()
-    .padding(.bottom, 6)
+    .padding(.bottom, composerBottomSpacing)
   }
 
   private var canStartVoice: Bool {
