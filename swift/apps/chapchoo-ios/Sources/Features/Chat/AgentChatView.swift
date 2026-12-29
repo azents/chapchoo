@@ -484,13 +484,6 @@ struct AgentChatView: View {
     return ScrollView {
       // Keep scroll targets full width. The inset belongs inside each target.
       LazyVStack(spacing: ChapchooMetrics.largeSpacing) {
-        if model.hasOlder {
-          ChapchooHistoryButton(title: "Load Earlier Messages", loading: model.loadingOlder) {
-            scroll.beginReading()
-            model.readOlder()
-          }
-          .chatColumn()
-        }
         ForEach(model.visibleMessages) { message in
           VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
             if model.unreadMarker == message.id {
@@ -558,7 +551,16 @@ struct AgentChatView: View {
     .accessibilityIdentifier("chat-transcript")
     .defaultScrollAnchor(.bottom, for: .alignment)
     .transcriptScroll($scroll, latest: model.visibleMessages.last?.id, tolerance: 1)
-    .onScrollPhaseChange { _, phase in
+    .overlay(alignment: .top) {
+      if model.loadingOlder {
+        ProgressView()
+          .padding(8)
+          .background(.regularMaterial, in: Circle())
+          .padding(.top, headerHeight)
+          .allowsHitTesting(false)
+      }
+    }
+    .onScrollPhaseChange { previous, phase, context in
       if phase == .interacting
         || (phase == .decelerating && gestureHead == nil && !jumpRequested)
       {
@@ -567,6 +569,14 @@ struct AgentChatView: View {
         gestureHead = model.visibleMessages.last?.order
         observeReadableMessages()
       } else if phase == .idle {
+        // Wait for the swipe to settle so the lazy stack can keep the visible row anchored.
+        let geometry = context.geometry
+        if previous == .interacting || previous == .decelerating,
+          geometry.contentOffset.y + geometry.contentInsets.top <= 64,
+          !jumpRequested, taskReport == nil, model.hasOlder
+        {
+          model.readOlder()
+        }
         observeReadableMessages()
         gestureHead = nil
       }
