@@ -82,7 +82,7 @@ export const unavailableAttachmentContainerInput: ChatInput = {
 const presentationFiles = [
   { id: "photo", displayName: "Lake.png", hasSavedPreview: true },
   { id: "report", displayName: "Report.pdf", hasSavedPreview: false },
-  { id: "notes", displayName: "Notes.txt", hasSavedPreview: false },
+  { id: "video", displayName: "Video.webm", hasSavedPreview: false },
   { id: "lost", displayName: "Missing.png", hasSavedPreview: true },
 ];
 export const attachmentPresentationInput: ChatInput = {

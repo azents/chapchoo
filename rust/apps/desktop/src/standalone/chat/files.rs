@@ -313,7 +313,7 @@ pub(in crate::standalone) async fn chat_probe_original(
         let _permit = permit;
         match read_original(&root, &agent, &original) {
             Ok(file) => match file.raster_format() {
-                Ok(Some(_)) if file.size_bytes() <= MAX_ORIGINAL_IMAGE_BYTES => {
+                Ok(Some(_)) if file.size_bytes() <= MAX_ORIGINAL_MEDIA_BYTES => {
                     OriginalStatus::Image {
                         bytes: file.size_bytes(),
                     }
@@ -342,7 +342,7 @@ async fn authorized_original(
     }
 }
 
-const MAX_ORIGINAL_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_ORIGINAL_MEDIA_BYTES: u64 = 25 * 1024 * 1024;
 const PIECE: usize = 32 * 1024;
 const UPLOAD_IPC_BYTES: usize = 256 * 1024;
 
@@ -353,8 +353,13 @@ pub(in crate::standalone) async fn chat_open_original(
     let (file, permit) = original_reader(host, scope).await?;
     let image = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        if file.size_bytes() > MAX_ORIGINAL_IMAGE_BYTES
-            || file.raster_format().map_err(original_error)?.is_none()
+        if file.size_bytes() > MAX_ORIGINAL_MEDIA_BYTES
+            || (file.raster_format().map_err(original_error)?.is_none()
+                && !crate::media::is_webm(
+                    &file
+                        .read_chunk(0, file.size_bytes().min(4096) as usize)
+                        .map_err(original_error)?,
+                ))
         {
             return Err(DesktopError::Unavailable);
         }

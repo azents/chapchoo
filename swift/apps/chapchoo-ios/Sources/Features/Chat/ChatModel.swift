@@ -56,7 +56,7 @@ final class ChatModel {
     state.setAside.contains { $0.text == draft && $0.uploads == uploads.readyIDs }
   }
   private(set) var scrollingTo: String?
-  var original: ChatOriginal?
+  var original: AttachmentPreview?
   var draft: String {
     get { state.draft }
     set {
@@ -627,17 +627,18 @@ final class ChatModel {
 
   func openOriginal(_ attachment: ChatAttachment, message: ChatMessage) {
     guard let conversationID = state.conversationID else { return }
-    perform {
-      let file = try await self.active.chatOriginal(
-        attachment, message: message, agent: self.agent,
-        conversationID: conversationID)
+    original = AttachmentPreview(files: message.attachments, selected: attachment) {
+      [weak self] file in
+      guard let self else { throw CancellationError() }
+      let result = try await self.active.chatOriginal(
+        file, message: message, agent: self.agent, conversationID: conversationID)
       guard !Task.isCancelled, !self.lostAccess, self.session.isCurrent(self.active),
         self.state.conversationID == conversationID
       else {
-        file.remove()
-        return
+        result.remove()
+        throw CancellationError()
       }
-      self.original = file
+      return result
     }
   }
 

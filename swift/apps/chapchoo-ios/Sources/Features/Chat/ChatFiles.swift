@@ -14,6 +14,7 @@ struct ChatOriginal: Identifiable, Sendable {
   let id = UUID()
   let url: URL
   let mediaType: String
+  let bytes: Int
   var isImage: Bool { mediaType.hasPrefix("image/") }
 
   func remove() {
@@ -132,7 +133,7 @@ extension ActiveClient {
           }
           guard let size, size == offset else { throw ClientFailure.invalidResponse }
           try handle.close()
-          return ChatOriginal(url: path, mediaType: mediaType)
+          return ChatOriginal(url: path, mediaType: mediaType, bytes: Int(size))
         } catch {
           try? FileManager.default.removeItem(at: folder)
           throw error
@@ -142,30 +143,7 @@ extension ActiveClient {
   }
 }
 
-struct ChatOriginalView: View {
-  let original: ChatOriginal
-  @Environment(\.dismiss) private var dismiss
-
-  var body: some View {
-    NavigationStack {
-      Group {
-        if original.isImage, let image = UIImage(contentsOfFile: original.url.path()) {
-          ZoomableOriginal(image: image)
-        } else {
-          OriginalQuickLook(url: original.url)
-        }
-      }
-      .chapchooCanvas()
-      .navigationTitle(original.url.lastPathComponent)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar { Button("Done") { dismiss() } }
-    }
-    .chapchooSheet()
-    .onDisappear { original.remove() }
-  }
-}
-
-private struct ZoomableOriginal: UIViewRepresentable {
+struct ZoomableOriginal: UIViewRepresentable {
   let image: UIImage
 
   func makeCoordinator() -> Coordinator { Coordinator() }
@@ -199,7 +177,7 @@ private struct ZoomableOriginal: UIViewRepresentable {
   }
 }
 
-private struct OriginalQuickLook: UIViewControllerRepresentable {
+struct OriginalQuickLook: UIViewControllerRepresentable {
   let url: URL
 
   func makeCoordinator() -> Coordinator { Coordinator(url: url) }

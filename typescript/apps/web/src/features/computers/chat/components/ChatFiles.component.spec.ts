@@ -127,6 +127,9 @@ for (const width of [390, 1280]) {
     ).toHaveCount(0);
     await page.keyboard.press("ArrowLeft");
     await expect(dialog.getByText("3 / 4", { exact: true })).toBeVisible();
+    // The fixture returns PNG bytes for this WebM. Keep the original available.
+    await expect(dialog.getByText("Cannot play this video.")).toBeVisible();
+    expect(reads).toContain("GET:video");
     await expect(
       dialog.getByRole("link", { name: "Download", exact: true }),
     ).toBeVisible();
@@ -148,7 +151,9 @@ for (const width of [390, 1280]) {
     await expect(
       dialog.getByText("The shared original could not be found."),
     ).toBeVisible();
-    expect(reads.every((read) => read.startsWith("HEAD:"))).toBe(true);
+    expect(reads.filter((read) => !read.startsWith("HEAD:"))).toEqual([
+      "GET:video",
+    ]);
   });
 }
 
