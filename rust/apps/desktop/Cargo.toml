@@ -18,6 +18,7 @@ tauri = { version = "2.13.0", features = [] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
+infer = "0.22.0"
 diesel = { version = "2.3.14", default-features = false, features = ["sqlite"] }
 chapchoo = { path = "../chapchoo", default-features = false }
 chapchoo-crypto = { path = "../../crates/crypto" }

@@ -77,6 +77,7 @@
     "@chapchoo/rpc-client": "workspace:*",
     "@chapchoo/ui": "workspace:*",
     "@chapchoo/web-core": "workspace:*",
+    "mime": "4.1.0",
     "react-markdown": "^10.1.0",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",

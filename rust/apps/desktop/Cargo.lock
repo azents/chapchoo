@@ -1257,6 +1257,7 @@ dependencies = [
  "chapchoo-rpc",
  "chapchoo-service",
  "diesel",
+ "infer",
  "jiff 0.2.38",
  "objc2",
  "objc2-app-kit",

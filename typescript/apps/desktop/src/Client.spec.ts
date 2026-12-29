@@ -214,6 +214,11 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
                                 displayName: "original.png",
                                 hasSavedPreview: false,
                               },
+                              {
+                                id: "fixture-video",
+                                displayName: "sample.WEBM",
+                                hasSavedPreview: false,
+                              },
                             ]
                           : [],
                     }),
@@ -323,6 +328,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
             args: Call & {
               id: string;
               action?: string;
+              original?: { attachmentId: string };
               events?: { id: number };
               scopes?: NotificationScope[];
             },
@@ -411,6 +417,19 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
                     return { frames: index, expiresAt: Date.now() + 3600_000 };
                   });
               case "desktop_client_original":
+                if (args.original?.attachmentId === "fixture-video") {
+                  if (args.action !== "open")
+                    return Promise.resolve({ result: "ready", bytes: 500 });
+                  // One black VP9 frame, 32 by 32 pixels.
+                  return Promise.resolve(
+                    Uint8Array.from(
+                      atob(
+                        "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAHMEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAbrsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYQ/gAAATYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh160SDCNKSiDgQFV7oEBhoVWX1ZQOeCdsIEguoEgU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAANrngQCgQNSh5IEAAACCSYNCUAHwAfYGOCQcGDoAACBAACLb//+3RgPmOqREhPvy9WwukaLs09fJJnVnYs85a1Dx7LwJphxz//8TIte07xnp2OylXylO52XG/3sdOFAWyGWESfL2Ikz9LgxgAAB1oeum6e6BAaXkgkmDQgAB8AH2BjgkHBg6AAAgQAAnv///bb1WZA/gBJFE6okJMnEOY0gR4zaRwP/YHHtFLXOBkjKCtosC///xIEidmzqq8NZlbM88toro6aGvvjmsGDJColB3OFbFN4o7oUQAABxTu2uNu4uzgQC3hveBAfGB1A==",
+                      ),
+                      (char) => char.charCodeAt(0),
+                    ).buffer,
+                  );
+                }
                 if (args.action === "open") {
                   return Promise.resolve(
                     Uint8Array.from(
@@ -658,6 +677,17 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     await page.keyboard.press("Escape");
     await expect(imageDialog).toBeHidden();
     await expect(attachment).toBeVisible();
+    await attachment.getByRole("button", { name: "Next file" }).click();
+    const video = attachment.locator("video");
+    await expect(video).toHaveAttribute("controls", "");
+    await expect
+      .poll(() => video.evaluate((node: HTMLVideoElement) => node.videoWidth))
+      .toBeGreaterThan(0);
+    await expect(
+      attachment.getByRole("button", { name: "Download" }),
+    ).toBeEnabled();
+    await attachment.getByRole("button", { name: "Previous file" }).click();
+    await expect(video).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(attachment).toBeHidden();
     await rail

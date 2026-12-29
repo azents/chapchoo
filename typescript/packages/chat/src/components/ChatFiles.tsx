@@ -13,6 +13,12 @@ import {
   Text,
   Tooltip,
 } from "@mantine/core";
+import { createReactContainer } from "@chapchoo/ui/createReactContainer";
+import {
+  useVideoPreview,
+  videoType,
+  type VideoProps,
+} from "../containers/useVideoPreview";
 import { useEffect, useRef, useState } from "react";
 import classes from "./Chat.module.css";
 import styles from "./ChatFiles.module.css";
@@ -28,6 +34,7 @@ const safeImage = new Set([
 ]);
 
 const visibleFiles = 2;
+
 const paths = {
   file: "M6 3h8l4 4v14H6V3Zm8 0v5h4M9 12h6m-6 4h6",
   image: "M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15 9h.01",
@@ -530,6 +537,7 @@ export function ChatFiles({
         overlayProps={{ backgroundOpacity: 0.58, blur: 3 }}
         onKeyDown={(event) => {
           if (
+            event.target instanceof HTMLVideoElement ||
             zoomed ||
             !selected ||
             (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
@@ -654,6 +662,36 @@ function OriginalImage({
       alt={title}
       style={{ width: `${zoom}%` }}
       onError={onError}
+    />
+  );
+}
+
+const VideoPreview = createReactContainer(
+  "VideoPreview",
+  useVideoPreview,
+  VideoView,
+);
+
+function VideoView({ state, fail, name, korean }: VideoProps): ReactElement {
+  if (state.kind === "failed") {
+    return (
+      <Text role="status" size="sm">
+        {korean ? "동영상을 재생할 수 없어요." : "Cannot play this video."}
+      </Text>
+    );
+  }
+  if (state.kind === "loading") return <Loader size="sm" />;
+  return (
+    <video
+      className={styles.preview}
+      src={state.url}
+      aria-label={name}
+      controls
+      playsInline
+      preload="metadata"
+      onError={fail}
+      onTouchStart={(event) => event.stopPropagation()}
+      onTouchEnd={(event) => event.stopPropagation()}
     />
   );
 }
@@ -803,6 +841,7 @@ function FileDetail({
   const observed =
     power === "running" && probe?.url === scopeKey ? probe : undefined;
   const result = observed?.result;
+  const video = videoType(file.displayName, observed?.bytes);
   const image =
     result === "image" ||
     file.hasSavedPreview ||
@@ -932,7 +971,17 @@ function FileDetail({
             }
           }}
         >
-          {inlineOriginal && nativeOriginal ? (
+          {result === "ready" && messageId && video ? (
+            <VideoPreview
+              key={scopeKey}
+              access={access}
+              fileId={file.id}
+              type={video}
+              name={file.displayName}
+              messageId={messageId}
+              original={original}
+            />
+          ) : inlineOriginal && nativeOriginal ? (
             <button
               type="button"
               className={styles.previewLink}

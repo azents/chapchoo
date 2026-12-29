@@ -3,6 +3,8 @@
 #[cfg(target_os = "macos")]
 mod client;
 #[cfg(target_os = "macos")]
+mod media;
+#[cfg(target_os = "macos")]
 mod standalone;
 #[cfg(target_os = "macos")]
 mod toolbar;

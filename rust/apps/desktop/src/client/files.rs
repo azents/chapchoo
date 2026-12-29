@@ -386,9 +386,6 @@ pub(crate) async fn desktop_client_original(
             }
         });
     }
-    if matches!(action, OriginalAction::Open) && !raster {
-        return Err(Error::InvalidInput);
-    }
     let name = safe_filename(&receipt.display_name);
     let destination = if matches!(action, OriginalAction::Save) {
         let Some(path) = choose_destination(app, name.clone())
@@ -460,6 +457,9 @@ pub(crate) async fn desktop_client_original(
         file.as_file().sync_all().map_err(|_| Error::Storage)?;
         file.persist(path).map_err(|_| Error::Storage)?;
         return original_view(OriginalView::Finished);
+    }
+    if !raster && !crate::media::is_video(&image) {
+        return Err(Error::InvalidInput);
     }
     Ok(tauri::ipc::Response::new(image))
 }
