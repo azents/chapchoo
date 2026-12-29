@@ -63,10 +63,12 @@ flag exits nonzero above the 1 GB target. Installed tools, dependency sources,
 distribution artifacts and diagnostics are separate from compiler caches.
 
 Cargo uses one stable build directory per repository and architecture.
-Switching worktrees invalidates local package fingerprints, their compiled
-outputs, build scripts and incremental queries while retaining external
-dependencies. Cargo validates
-the remaining artifacts, including those from partially successful runs.
+Worktrees share external dependencies. Switching moves local package
+fingerprints, compiled outputs and build scripts out of Cargo's view and
+discards incremental queries. Returning to the previous worktree can reuse
+its own outputs after Cargo validates them. Recreating the worktree, restoring
+backdated inputs or interrupting a switch invalidates that reuse. There is
+room for at most one inactive worktree within the same Cargo budget.
 When total usage exceeds the target, the manager removes stale Cargo units
 first. It keeps recently used units for up to a day, with a 4 GB safety
 limit across managed Cargo directories to contain growth during heavy use.
@@ -76,7 +78,8 @@ The manager checks content and permissions before replacing a file, preserves
 timestamps and skips shared inodes. On volumes without filesystem compression,
 zstd can compact libraries for restoration before Cargo checks fingerprints.
 Damaged streams become cache misses. When the working set still exceeds the
-limit, test executables are evicted before other binaries and dependencies.
+limit, the manager drops the inactive worktree, then incremental query caches
+by age, before evicting test executables, other binaries and dependencies.
 Final products in the project's
 target directory are preserved. Interrupted builds also run cleanup when
 control returns to the wrapper.

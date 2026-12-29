@@ -19,11 +19,21 @@ from typing import BinaryIO
 if __package__:
     from .build_inventory import LIMIT, git_output, shared_store
     from .build_metrics import Metrics, acquire, activity, execute
-    from .cargo_cache import restore_libraries, retire_expanded, trim_cargo
+    from .cargo_cache import (
+        restore_libraries,
+        retire_expanded,
+        select_cargo_checkout,
+        trim_cargo,
+    )
 else:
     from build_inventory import LIMIT, git_output, shared_store
     from build_metrics import Metrics, acquire, activity, execute
-    from cargo_cache import restore_libraries, retire_expanded, trim_cargo
+    from cargo_cache import (
+        restore_libraries,
+        retire_expanded,
+        select_cargo_checkout,
+        trim_cargo,
+    )
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,49 +66,6 @@ def cache_identity(checkout: Path, kind: str) -> str:
     return hashlib.sha256(
         scope + os.fsencode(f":{platform.machine()}:{kind}")
     ).hexdigest()[:16]
-
-
-def select_cargo_checkout(work: Path, checkout: Path) -> None:
-    """Keep external dependencies, invalidating all Chapchoo path crates on a switch."""
-    owner = work / ".chapchoo-checkout"
-    if owner.is_symlink():
-        raise RuntimeError("Unexpected Cargo checkout marker link")
-    identity = os.fsencode(checkout)
-    if owner.is_file() and owner.read_bytes() == identity:
-        return
-    # A different worktree can have older source timestamps. Force Cargo to
-    # rebuild the workspace and its build scripts even in that case.
-    for fingerprints in work.rglob(".fingerprint"):
-        if fingerprints.is_symlink() or not fingerprints.is_dir():
-            continue
-        profile = fingerprints.parent
-        # An invalidated unit's outputs are no longer reusable, including test
-        # binaries that may have a different name from their owning package.
-        invalidated = {
-            entry.name.rsplit("-", 1)[-1]
-            for entry in fingerprints.glob("chapchoo-*")
-            if re.search(r"-[a-f0-9]{16}$", entry.name)
-        }
-        for outputs in (profile / "deps", profile / "examples"):
-            if outputs.is_symlink() or not outputs.is_dir():
-                continue
-            for path in outputs.iterdir():
-                unit = re.search(r"-([a-f0-9]{16})(?:\.|$)", path.name)
-                if unit and unit[1] in invalidated and not path.is_dir():
-                    path.unlink()
-        for base in (fingerprints, profile / "build"):
-            if base.is_symlink():
-                continue
-            for entry in base.glob("chapchoo-*"):
-                if entry.is_dir() and not entry.is_symlink():
-                    shutil.rmtree(entry)
-        incremental = profile / "incremental"
-        if incremental.is_dir() and not incremental.is_symlink():
-            shutil.rmtree(incremental)
-    # Record the switch before invoking Cargo. A failed or interrupted build
-    # may already have written new fingerprints when the next checkout runs.
-    owner.unlink(missing_ok=True)
-    owner.write_bytes(identity)
 
 
 def allocated(path: Path) -> int:

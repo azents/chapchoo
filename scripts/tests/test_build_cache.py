@@ -21,7 +21,12 @@ from scripts.build_cache import (
 )
 from scripts.build_inventory import Usage, discover, measure, shared_store, worktrees
 from scripts.build_metrics import Metrics, activity, duration, reuse, slow_units
-from scripts.cargo_cache import restore_libraries, retire_expanded, trim_cargo
+from scripts.cargo_cache import (
+    restore_libraries,
+    retire_expanded,
+    select_cargo_checkout,
+    trim_cargo,
+)
 
 
 class BuildCacheTests(unittest.TestCase):
@@ -374,6 +379,36 @@ elif sys.argv[1] == 'fail':
         )
         self.assertEqual(slow_units("const UNIT_DATA = ["), [])
 
+    def test_pressure_drops_old_queries_before_relinking_recent_tests(self):
+        debug = self.root / ("a" * 16 + "-cargo") / "debug"
+        binary = debug / "deps/feature-fedcba9876543210"
+        marker = debug / ".fingerprint/chapchoo-fedcba9876543210/test-feature"
+        old = debug / "incremental/chapchoo-fedcba9876543210/s-old/dep-graph.bin"
+        fresh = debug / "incremental/chapchoo-new/s-new/dep-graph.bin"
+        for path in (binary, marker, old, fresh):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"output")
+        stamp = old.stat().st_mtime - 600
+        os.utime(old, (stamp, stamp))
+        trim_cargo(self.root, 0)
+        self.assertTrue(old.exists())
+        preserved = sum(
+            allocated(p)
+            for p in (
+                binary,
+                marker.parent,
+                marker,
+                fresh.parent.parent,
+                fresh.parent,
+                fresh,
+            )
+        )
+        trim_cargo(self.root, 0, ceiling=preserved)
+        self.assertFalse(old.parent.parent.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(binary.exists())
+        self.assertTrue(marker.exists())
+
     def test_pressure_keeps_dependencies_before_recent_leaf_test_binaries(self):
         debug = self.root / ("a" * 16 + "-cargo") / "debug"
         deps = debug / "deps"
@@ -658,6 +693,106 @@ else:
                 )
         self.assertEqual(len(list(store.glob("*-cargo"))), 1)
 
+    def test_only_one_previous_checkout_is_kept_and_under_pressure_it_goes_first(self):
+        work = self.root / ("a" * 16 + "-cargo")
+        checkout = [self.root / name for name in ("one", "two", "three")]
+        work.mkdir()
+        for tree in checkout:
+            tree.mkdir()
+        profile = work / "debug"
+        unit = "0" * 16
+        fp = profile / ".fingerprint" / f"chapchoo-app-{unit}"
+        binary = profile / "deps" / f"app-{unit}"
+        binary.parent.mkdir(parents=True)
+        for tree in checkout:
+            select_cargo_checkout(work, tree)
+            self.assertFalse(binary.exists())
+            fp.mkdir(parents=True)
+            (fp / "test-bin-app").write_bytes(b"hash")
+            binary.write_text(tree.name)
+        self.assertCountEqual(
+            [p.read_text() for p in work.rglob(binary.name)], ["two", "three"]
+        )
+        trim_cargo(
+            self.root, 0, ceiling=allocated(binary) + allocated(fp / "test-bin-app")
+        )
+        self.assertEqual([p.read_text() for p in work.rglob(binary.name)], ["three"])
+        self.assertTrue(fp.is_dir())
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "requires macOS filesystem compression"
+    )
+    def test_native_compression_keeps_previous_worktree_within_the_same_budget(self):
+        first = self.root / "one"
+        second = self.root / "two"
+        store = self.root / "cache"
+        work = store / ("a" * 16 + "-cargo")
+        for root in (first, second, work):
+            root.mkdir(parents=True)
+        select_cargo_checkout(work, first)
+        unit = "a" * 16
+        fp = work / "debug/.fingerprint" / f"chapchoo-demo-{unit}"
+        fp.mkdir(parents=True)
+        output = work / "debug/deps" / f"libchapchoo_demo-{unit}.rlib"
+        output.parent.mkdir()
+        output.write_bytes(b"library" * 400_000)
+        stamp = output.stat().st_mtime_ns
+        select_cargo_checkout(work, second)
+        self.assertFalse(output.exists())
+        active = output.with_name("libother-bbbbbbbbbbbbbbbb.rlib")
+        active.write_bytes(os.urandom(300_000))
+        trim_cargo(store, 0, ceiling=1_000_000)
+        select_cargo_checkout(work, first)
+        self.assertTrue(active.exists())
+        self.assertTrue(fp.exists())
+        self.assertEqual(output.read_bytes(), b"library" * 400_000)
+        self.assertEqual(output.stat().st_mtime_ns, stamp)
+        self.assertTrue(output.stat().st_flags & stat.UF_COMPRESSED)
+
+    def test_a_link_in_an_inactive_store_cannot_redirect_eviction(self):
+        work = self.root / ("a" * 16 + "-cargo")
+        work.mkdir()
+        outside = self.root / "other"
+        outside.mkdir()
+        marker = outside / ".chapchoo-checkout"
+        marker.write_text("untouched")
+        (work / ".chapchoo-previous").symlink_to(outside)
+        with self.assertRaises(RuntimeError):
+            trim_cargo(self.root, 0, ceiling=0)
+        self.assertEqual(marker.read_text(), "untouched")
+
+    def test_interrupted_switch_never_publishes_mixed_local_outputs(self):
+        first = self.root / "first"
+        second = self.root / "second"
+        work = self.root / "work"
+        for directory in (first, second, work):
+            directory.mkdir()
+        select_cargo_checkout(work, first)
+        fp = work / "debug/.fingerprint/chapchoo-app-0123456789abcdef"
+        fp.mkdir(parents=True)
+        with (
+            patch("scripts.cargo_cache.move_local_units", side_effect=InterruptedError),
+            self.assertRaises(InterruptedError),
+        ):
+            select_cargo_checkout(work, second)
+        select_cargo_checkout(work, first)
+        self.assertFalse(fp.exists())
+
+    def test_recreated_worktree_cannot_restore_the_old_checkouts_fingerprint(self):
+        work = self.root / "work"
+        checkout = self.root / "one"
+        other = self.root / "two"
+        for directory in (work, checkout, other):
+            directory.mkdir()
+        select_cargo_checkout(work, checkout)
+        fp = work / "debug/.fingerprint/chapchoo-app-0123456789abcdef"
+        fp.mkdir(parents=True)
+        select_cargo_checkout(work, other)
+        checkout.rename(self.root / "original")
+        checkout.mkdir()
+        select_cargo_checkout(work, checkout)
+        self.assertFalse(fp.exists())
+
     @unittest.skipUnless(shutil.which("cargo"), "requires a Rust toolchain")
     def test_cargo_runs_edited_source_and_older_worktree_without_stale_binaries(self):
         first = self.root.resolve() / "one"
@@ -706,6 +841,11 @@ else:
             )
             self.assertEqual(build(other, "different", older=True), "different")
             self.assertEqual(build(first, None), "edited")
+            self.assertIn(
+                "Cargo reused 1/1", (store / "history.log").read_text().splitlines()[-1]
+            )
+            self.assertEqual(build(other, None), "different")
+            self.assertEqual(build(first, "backdated", older=True), "backdated")
 
     def test_inventory_counts_distinct_compiler_files_and_excludes_deliverables(self):
         root = self.root.resolve()

@@ -14,14 +14,145 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+if __package__:
+    from .build_inventory import worktrees
+else:
+    from build_inventory import worktrees
+
 # One full build can exceed the retention target in libraries alone. Allow
 # one recent working set, with a shared ceiling across profiles and clones.
 HOT_LIMIT = 4_000_000_000
 RECENT = 24 * 60 * 60
+OWNER = ".chapchoo-checkout"
+PREVIOUS = ".chapchoo-previous"
+MOVING = ".chapchoo-moving"
 LIBRARY = re.compile(r"lib[\w-]+-[0-9a-f]{16}\.(?:rlib|rmeta)")
 EXECUTABLE = re.compile(r"[\w-]+-[0-9a-f]{16}")
 MACRO = re.compile(r"lib[\w-]+-[0-9a-f]{16}\.dylib")
 MIN_ARTIFACT = 512_000 if sys.platform == "darwin" else 2_000_000
+
+
+def checkout_id(checkout: Path) -> bytes:
+    """Distinguish a new checkout even if it reoccupies an old worktree path."""
+    root = checkout.stat()
+    git = checkout / ".git"
+    marker = git.lstat() if git.exists() else root
+    stamp = marker.st_ctime_ns if stat.S_ISREG(marker.st_mode) else 0
+    identity = f"{root.st_dev}:{root.st_ino}:{marker.st_ino}:{stamp}"
+    return os.fsencode(checkout) + b"\0" + identity.encode()
+
+
+def backdated_inputs(checkout: Path, since: int) -> bool:
+    """Cargo checks mtimes. Reject restored files that kept an older timestamp."""
+    for subtree in ("rust", "proto", "infra", ".cargo"):
+        root = checkout / subtree
+        if root.is_symlink():
+            return True
+        if not root.is_dir():
+            continue
+        for base, dirs, files in os.walk(root):
+            if "target" in dirs:
+                dirs.remove("target")
+            for name in files:
+                try:
+                    info = (Path(base) / name).lstat()
+                except FileNotFoundError:
+                    return True
+                if info.st_ctime_ns > since and info.st_mtime_ns < info.st_ctime_ns:
+                    return True
+    return False
+
+
+def move_local_units(source: Path, destination: Path, *, compact: bool = False) -> None:
+    """Move local fingerprints together with their outputs under the build lock."""
+
+    def move(item: Path) -> None:
+        target = destination / item.relative_to(source)
+        if any(
+            parent.is_symlink()
+            for parent in target.parents
+            if parent.is_relative_to(destination)
+        ):
+            raise RuntimeError("Unexpected link in Cargo output directory")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        item.replace(target)
+
+    for fingerprints in source.rglob(".fingerprint"):
+        relative = fingerprints.relative_to(source)
+        if relative.parts[0] in (PREVIOUS, MOVING) or fingerprints.is_symlink():
+            continue
+        profile = fingerprints.parent
+        local = list(fingerprints.glob("chapchoo-*"))
+        hashes = {
+            entry.name.rsplit("-", 1)[-1]
+            for entry in local
+            if re.search(r"-[a-f0-9]{16}$", entry.name)
+        }
+        for outputs in (profile / "deps", profile / "examples"):
+            if outputs.is_symlink() or not outputs.is_dir():
+                continue
+            for item in outputs.iterdir():
+                unit = re.search(r"-([a-f0-9]{16})(?:\.|$)", item.name)
+                if unit and unit[1] in hashes and not item.is_dir():
+                    if compact and eligible_output(item, profile, leaf=True):
+                        info = item.lstat()
+                        if info.st_blocks * 512 >= MIN_ARTIFACT and can_compact(info):
+                            try_native(item, info)
+                    move(item)
+        build = profile / "build"
+        if not build.is_symlink():
+            for entry in build.glob("chapchoo-*"):
+                move(entry)
+        incremental = profile / "incremental"
+        if incremental.is_dir() and not incremental.is_symlink():
+            shutil.rmtree(incremental)
+        for entry in local:
+            move(entry)
+
+
+def select_cargo_checkout(work: Path, checkout: Path) -> None:
+    """Keep at most the last checkout's local units alongside shared dependencies."""
+    owner = work / OWNER
+    previous = work / PREVIOUS
+    moving = work / MOVING
+    if any(p.is_symlink() for p in (owner, previous, moving, previous / OWNER)):
+        raise RuntimeError("Unexpected link in Cargo checkout cache")
+    current = owner.read_bytes() if owner.is_file() else None
+    incoming = checkout_id(checkout)
+    if current == incoming:
+        # Bound the backdated-input check by the last Cargo invocation.
+        owner.touch()
+        return
+
+    path, _, identity = (current or b"").partition(b"\0")
+    keep = bool(identity)
+    if keep and (checkout / ".git").exists():
+        # A temporary worktree can be removed before the next build starts.
+        keep = Path(os.fsdecode(path)) in worktrees(checkout)
+
+    # Without a published owner a prior swap may have stopped midway. Discard
+    # both sets of local units before letting Cargo consider any fingerprints.
+    if moving.exists():
+        shutil.rmtree(moving)
+    moving.mkdir()
+    if current:
+        owner.rename(moving / OWNER)
+    move_local_units(work, moving, compact=keep and sys.platform == "darwin")
+    if previous.exists():
+        saved = previous / OWNER
+        if (
+            current
+            and saved.is_file()
+            and saved.read_bytes() == incoming
+            and not backdated_inputs(checkout, saved.stat().st_mtime_ns)
+        ):
+            move_local_units(previous, work)
+        shutil.rmtree(previous)
+    if keep and any(entry.name != OWNER for entry in moving.iterdir()):
+        moving.rename(previous)
+    else:
+        shutil.rmtree(moving)
+    owner.write_bytes(incoming)
 
 
 def eligible_output(path: Path, profile: Path, *, leaf: bool) -> bool:
@@ -42,6 +173,22 @@ def eligible_output(path: Path, profile: Path, *, leaf: bool) -> bool:
             )
         )
     )
+
+
+def can_compact(info: os.stat_result) -> bool:
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and not (sys.platform == "darwin" and info.st_flags & stat.UF_COMPRESSED)
+    )
+
+
+def try_native(path: Path, info: os.stat_result) -> bool:
+    try:
+        return compact_macos(path, info)
+    except OSError:
+        # Filesystem compression is optional on the build volume.
+        return False
 
 
 def compact_macos(path: Path, info: os.stat_result) -> bool:
@@ -99,6 +246,8 @@ def restore_libraries(work: Path, scratch: Path) -> dict[Path, tuple[Path, int]]
     restored = {}
     available = shutil.which("zstd")
     for base, dirs, files in os.walk(work):
+        if Path(base) == work:
+            dirs[:] = [d for d in dirs if d not in (PREVIOUS, MOVING)]
         if len(Path(base).relative_to(work).parts) >= 3:
             dirs.clear()
         if Path(base).name != "deps":
@@ -139,6 +288,8 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
     ages: dict[tuple[Path, str], float] = defaultdict(float)
     sizes: dict[tuple[Path, str], int] = defaultdict(int)
     leaves: dict[tuple[Path, str], int] = {}
+    parked: set[tuple[Path, str]] = set()
+    queries: set[tuple[Path, str]] = set()
     seen = set()
     for store in directory.iterdir():
         if not re.fullmatch(r"[0-9a-f]{16}-cargo", store.name) or store.is_symlink():
@@ -149,9 +300,21 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
             for name in dirs + files:
                 path = parent / name
                 parts = (*rel, name)
+                if parts[0] == PREVIOUS:
+                    # Treat the inactive checkout as one expendable unit.
+                    key = (store, PREVIOUS)
+                    info = path.lstat()
+                    if len(parts) == 1:
+                        if not stat.S_ISDIR(info.st_mode):
+                            raise RuntimeError("Invalid previous Cargo checkout")
+                        parked.add(key)
+                        ages[key] = info.st_mtime
+                    sizes[key] += info.st_blocks * 512
+                    groups[key].append(path)
+                    continue
                 # Never evict the owner marker or lock files. Cargo handles
                 # intermediate invalidation for missing compiler outputs.
-                if name.startswith(".cargo-") or name == ".chapchoo-checkout":
+                if name.startswith(".cargo-") or name == OWNER:
                     continue
                 key = (path, name)
                 for i, part in enumerate(parts[:-1]):
@@ -163,6 +326,12 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
                         "examples",
                     }:
                         unit = parts[i + 1]
+                        if part == "incremental":
+                            # rustc can reconstruct a crate's query cache on its
+                            # next edit without invalidating the current binary.
+                            key = (store.joinpath(*parts[: i + 1]), unit)
+                            queries.add(key)
+                            break
                         match = re.search(r"-([a-f0-9]{16})(?:\.|$)", unit)
                         key = (store.joinpath(*parts[:i]), match[1] if match else unit)
                         if part == ".fingerprint":
@@ -213,14 +382,18 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
     def priority(key: tuple[Path, str]) -> tuple[int, float]:
         if ages[key] < cutoff:
             return (0, ages[key])
-        return (leaves.get(key, 3), ages[key])
+        if key in parked:
+            return (1, ages[key])
+        if key in queries:
+            return (2, ages[key])
+        return (2 + leaves.get(key, 3), ages[key])
 
     compressed = False
     for key in sorted(groups, key=priority):
         if total <= target or (total <= ceiling and ages[key] >= cutoff):
             break
         if not compressed and priority(key)[0] >= (
-            1 if sys.platform == "darwin" else 2
+            1 if sys.platform == "darwin" else 4
         ):
             compressed = True
             zstd = shutil.which("zstd")
@@ -229,7 +402,8 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
             candidates = [
                 (path.lstat().st_blocks, path, group, index)
                 for group, files in groups.items()
-                if ages[group] >= cutoff
+                if group not in parked
+                and ages[group] >= cutoff
                 and (sys.platform == "darwin" or group not in leaves)
                 for index, path in enumerate(files)
                 if len(group[0].relative_to(directory).parts) in (2, 3)
@@ -245,18 +419,9 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
                 ):
                     break
                 info = path.lstat()
-                if (
-                    not stat.S_ISREG(info.st_mode)
-                    or info.st_nlink != 1
-                    or (sys.platform == "darwin" and info.st_flags & stat.UF_COMPRESSED)
-                ):
+                if not can_compact(info):
                     continue
-                try:
-                    native = compact_macos(path, info)
-                except OSError:
-                    # Filesystem compression is optional on the build volume.
-                    native = False
-                if not native:
+                if not try_native(path, info):
                     if total <= ceiling or not zstd or not LIBRARY.fullmatch(path.name):
                         continue
                     packed = path.with_suffix(path.suffix + ".zst")
@@ -270,6 +435,12 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
                 total -= saved
             if total <= ceiling:
                 break
+        if key in parked:
+            # Invalidate before deleting any of the saved fingerprints.
+            (key[0] / PREVIOUS / OWNER).unlink(missing_ok=True)
+            shutil.rmtree(key[0] / PREVIOUS)
+            total -= sizes[key]
+            continue
         for item in reversed(groups[key]):
             if item.is_symlink() or not item.is_dir():
                 item.unlink()
