@@ -72,8 +72,10 @@ room for at most one inactive worktree within the same Cargo budget.
 When total usage exceeds the target, the manager removes stale Cargo units
 first. It keeps recently used units for up to a day, with a 4 GB safety
 limit across managed Cargo directories to contain growth during heavy use.
-Under pressure, macOS uses filesystem compression for large libraries and
-executables before evicting recent tests. Cargo can use those files directly.
+Above the target, macOS batches filesystem compression of compiler outputs
+including Rust metadata, static libraries, test binaries and linked examples.
+Each batch holds at most 32 files and 32 MB of input. A larger file runs
+alone. Cargo can use those files directly.
 The manager checks content and permissions before replacing a file, preserves
 timestamps and skips shared inodes. On volumes without filesystem compression,
 zstd can compact libraries for restoration before Cargo checks fingerprints.

@@ -22,6 +22,7 @@ from scripts.build_cache import (
 from scripts.build_inventory import Usage, discover, measure, shared_store, worktrees
 from scripts.build_metrics import Metrics, activity, duration, reuse, slow_units
 from scripts.cargo_cache import (
+    batches,
     restore_libraries,
     retire_expanded,
     select_cargo_checkout,
@@ -229,6 +230,59 @@ elif sys.argv[1] == 'fail':
         compress.assert_called_once()
         self.assertFalse(library.exists())
 
+    def test_native_compression_limits_temporary_copies_and_separates_names(self):
+        files = {}
+        for name in ["one", "two"]:
+            parent = self.root / name
+            parent.mkdir()
+            for index in range(34):
+                path = parent / str(index)
+                with path.open("wb") as handle:
+                    handle.truncate(20_000_000 if index < 2 else 100_000)
+                files[path] = path.stat()
+        groups = list(batches(files))
+        self.assertCountEqual([p for group in groups for p in group], files.keys())
+        self.assertTrue(any(len(group) > 1 for group in groups))
+        for group in groups:
+            self.assertEqual(len({p.parent for p in group}), 1)
+            self.assertLessEqual(len(group), 32)
+            self.assertLessEqual(sum(s.st_size for s in group.values()), 32_000_000)
+
+    @unittest.skipUnless(
+        sys.platform == "darwin", "requires macOS filesystem compression"
+    )
+    def test_native_compression_reuses_small_libraries_and_examples_under_pressure(
+        self,
+    ):
+        debug = self.root / ("a" * 16 + "-cargo") / "debug"
+        deps = debug / "deps"
+        deps.mkdir(parents=True)
+        libraries = [
+            deps / f"libprobe-0123456789abcdef.{suffix}"
+            for suffix in ("rlib", "rmeta", "a")
+        ]
+        example = debug / "examples/probe-1234567890abcdef"
+        example.parent.mkdir()
+        fingerprint = debug / ".fingerprint/probe-1234567890abcdef/example-probe"
+        fingerprint.parent.mkdir(parents=True)
+        fingerprint.write_bytes(b"hash")
+        other = example.with_name("untracked-abcdef0123456789")
+        data = b"#!/bin/sh\nexit 0\n#" + b"data" * 64_000 + b"\n"
+        for path in [*libraries, example, other]:
+            path.write_bytes(data)
+        example.chmod(0o755)
+        # The normal budget can be exceeded before hitting the safety ceiling.
+        with patch("scripts.cargo_cache.subprocess.run", wraps=subprocess.run) as run:
+            trim_cargo(self.root, 100_000)
+            self.assertEqual(run.call_count, 2)
+            trim_cargo(self.root, 100_000)
+            self.assertEqual(run.call_count, 2)
+        for path in [*libraries, example]:
+            self.assertEqual(path.read_bytes(), data)
+            self.assertLess(allocated(path), len(data))
+        self.assertFalse(other.stat().st_flags & stat.UF_COMPRESSED)
+        subprocess.run([example], check=True)
+
     def test_pressure_does_not_replace_linked_outputs_or_follow_symlinks(self):
         deps = self.root / ("a" * 16 + "-cargo") / "debug/deps"
         deps.mkdir(parents=True)
@@ -298,6 +352,15 @@ elif sys.argv[1] == 'fail':
     )
     @patch("scripts.cargo_cache.compact_macos", new=lambda *_: False)
     def test_cargo_reports_fresh_after_compaction_and_rebuilds_on_edit(self):
+        self.check_cargo_reuse(native=False)
+
+    @unittest.skipUnless(
+        sys.platform == "darwin" and shutil.which("cargo"), "requires macOS and Cargo"
+    )
+    def test_native_compression_reuses_cargo_outputs_until_source_changes(self):
+        self.check_cargo_reuse(native=True)
+
+    def check_cargo_reuse(self, *, native):
         checkout = self.root.resolve()
         src = checkout / "rust/src"
         src.mkdir(parents=True)
@@ -329,7 +392,11 @@ elif sys.argv[1] == 'fail':
             # shares its inode with the intermediate library.
             (src.parent / "target/debug/libchapchoo_probe.rlib").unlink()
             trim_cargo(store, 0, ceiling=1_000_000)
-            self.assertTrue(list(store.glob("*-cargo/debug/deps/*.rlib.zst")))
+            if native:
+                (library,) = store.glob("*-cargo/debug/deps/*.rlib")
+                self.assertTrue(library.stat().st_flags & stat.UF_COMPRESSED)
+            else:
+                self.assertTrue(list(store.glob("*-cargo/debug/deps/*.rlib.zst")))
             self.assertEqual(run(store, command, "cargo", checkout=checkout), 0)
             self.assertIn(
                 "Cargo reused 1/1", (store / "history.log").read_text().splitlines()[-1]

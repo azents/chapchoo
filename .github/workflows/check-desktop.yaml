@@ -23,13 +23,13 @@ jobs:
         if: matrix.task == 'quality'
         with:
           python-version: "3.14"
-      - name: Check macOS filesystem compression of Cargo outputs
-        if: matrix.task == 'quality'
-        run: python -m unittest scripts.tests.test_build_cache -k native_compression
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
         with:
           toolchain: 1.99.1
           components: clippy,rustfmt
+      - name: Check macOS filesystem compression of Cargo outputs
+        if: matrix.task == 'quality'
+        run: python -m unittest scripts.tests.test_build_cache -k native_compression
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust/apps/desktop

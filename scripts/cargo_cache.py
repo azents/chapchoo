@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 
 if __package__:
@@ -28,8 +29,8 @@ PREVIOUS = ".chapchoo-previous"
 MOVING = ".chapchoo-moving"
 LIBRARY = re.compile(r"lib[\w-]+-[0-9a-f]{16}\.(?:rlib|rmeta)")
 EXECUTABLE = re.compile(r"[\w-]+-[0-9a-f]{16}")
-MACRO = re.compile(r"lib[\w-]+-[0-9a-f]{16}\.dylib")
-MIN_ARTIFACT = 512_000 if sys.platform == "darwin" else 2_000_000
+NATIVE_LIBRARY = re.compile(r"lib[\w-]+-[0-9a-f]{16}\.(?:dylib|a)")
+MIN_ARTIFACT = 128_000 if sys.platform == "darwin" else 2_000_000
 
 
 def checkout_id(checkout: Path) -> bytes:
@@ -91,14 +92,20 @@ def move_local_units(source: Path, destination: Path, *, compact: bool = False) 
         for outputs in (profile / "deps", profile / "examples"):
             if outputs.is_symlink() or not outputs.is_dir():
                 continue
+            local_outputs = []
+            candidates = {}
             for item in outputs.iterdir():
                 unit = re.search(r"-([a-f0-9]{16})(?:\.|$)", item.name)
                 if unit and unit[1] in hashes and not item.is_dir():
                     if compact and eligible_output(item, profile, leaf=True):
                         info = item.lstat()
                         if info.st_blocks * 512 >= MIN_ARTIFACT and can_compact(info):
-                            try_native(item, info)
-                    move(item)
+                            candidates[item] = info
+                    local_outputs.append(item)
+            for batch in batches(candidates):
+                try_native(batch)
+            for item in local_outputs:
+                move(item)
         build = profile / "build"
         if not build.is_symlink():
             for entry in build.glob("chapchoo-*"):
@@ -161,7 +168,12 @@ def eligible_output(path: Path, profile: Path, *, leaf: bool) -> bool:
         if LIBRARY.fullmatch(path.name):
             return True
         return sys.platform == "darwin" and bool(
-            MACRO.fullmatch(path.name) or (leaf and EXECUTABLE.fullmatch(path.name))
+            NATIVE_LIBRARY.fullmatch(path.name)
+            or (leaf and EXECUTABLE.fullmatch(path.name))
+        )
+    if path.parent == profile / "examples":
+        return (
+            sys.platform == "darwin" and leaf and bool(EXECUTABLE.fullmatch(path.name))
         )
     return (
         sys.platform == "darwin"
@@ -183,39 +195,61 @@ def can_compact(info: os.stat_result) -> bool:
     )
 
 
-def try_native(path: Path, info: os.stat_result) -> bool:
+def batches(files: dict[Path, os.stat_result]) -> Iterator[dict[Path, os.stat_result]]:
+    """Bound temporary space and keep identical names in separate directories."""
+    batch = {}
+    size = 0
+    parent = None
+    for path in sorted(files):
+        info = files[path]
+        if batch and (
+            path.parent != parent
+            or len(batch) >= 32
+            or size + info.st_size > 32_000_000
+        ):
+            yield batch
+            batch = {}
+            size = 0
+        parent = path.parent
+        batch[path] = info
+        size += info.st_size
+    if batch:
+        yield batch
+
+
+def try_native(batch: dict[Path, os.stat_result]) -> None:
     try:
-        return compact_macos(path, info)
+        compact_macos(batch)
     except OSError:
         # Filesystem compression is optional on the build volume.
-        return False
+        pass
 
 
-def compact_macos(path: Path, info: os.stat_result) -> bool:
+def compact_macos(batch: dict[Path, os.stat_result]) -> None:
     """Keep large Cargo outputs directly usable without unpacking on every run."""
     if sys.platform != "darwin" or not os.access("/usr/bin/ditto", os.X_OK):
-        return False
-    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
-        copy = Path(folder) / path.name
+        return
+    with tempfile.TemporaryDirectory(dir=next(iter(batch)).parent) as folder:
         result = subprocess.run(
-            ["/usr/bin/ditto", "--noclone", "--hfsCompression", path, copy],
+            ["/usr/bin/ditto", "--noclone", "--hfsCompression", *batch, folder],
             check=False,
         )
         if result.returncode:
-            return False
-        candidate = copy.lstat()
-        if (
-            candidate.st_mode != info.st_mode
-            or candidate.st_size != info.st_size
-            or candidate.st_blocks >= info.st_blocks
-            or not candidate.st_flags & stat.UF_COMPRESSED
-            or not filecmp.cmp(path, copy, shallow=False)
-            or path.lstat().st_ctime_ns != info.st_ctime_ns
-        ):
-            return False
-        os.utime(copy, ns=(info.st_atime_ns, info.st_mtime_ns))
-        copy.replace(path)
-        return True
+            return
+        for path, info in batch.items():
+            copy = Path(folder) / path.name
+            candidate = copy.lstat()
+            if (
+                candidate.st_mode != info.st_mode
+                or candidate.st_size != info.st_size
+                or candidate.st_blocks >= info.st_blocks
+                or not candidate.st_flags & stat.UF_COMPRESSED
+                or not filecmp.cmp(path, copy, shallow=False)
+                or path.lstat().st_ctime_ns != info.st_ctime_ns
+            ):
+                continue
+            os.utime(copy, ns=(info.st_atime_ns, info.st_mtime_ns))
+            copy.replace(path)
 
 
 def transcode(source: Path, target: Path, *, unpack: bool) -> bool:
@@ -282,6 +316,36 @@ def retire_expanded(restored: dict[Path, tuple[Path, int]]) -> None:
             saved.unlink()
 
 
+def compact_outputs(
+    files: dict[Path, os.stat_result], excess: int, required: int
+) -> Iterator[tuple[Path, Path, int]]:
+    """Try transparent compression before packing any libraries for later restore."""
+    for batch in batches(files):
+        try_native(batch)
+        for path, info in batch.items():
+            saved = (info.st_blocks - path.lstat().st_blocks) * 512
+            if saved > 0:
+                excess -= saved
+                required -= saved
+                yield path, path, saved
+        if excess <= 0:
+            return
+    if required <= 0 or not shutil.which("zstd"):
+        return
+    for path in sorted(files, key=lambda p: files[p].st_blocks, reverse=True):
+        if not LIBRARY.fullmatch(path.name) or not can_compact(path.lstat()):
+            continue
+        packed = path.with_suffix(path.suffix + ".zst")
+        if not transcode(path, packed, unpack=False):
+            continue
+        path.unlink()
+        saved = (files[path].st_blocks - packed.stat().st_blocks) * 512
+        required -= saved
+        yield path, packed, saved
+        if required <= 0:
+            return
+
+
 def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
     """Evict cold units first, preserving dependency metadata with its library."""
     groups: dict[tuple[Path, str], list[Path]] = defaultdict(list)
@@ -290,6 +354,7 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
     leaves: dict[tuple[Path, str], int] = {}
     parked: set[tuple[Path, str]] = set()
     queries: set[tuple[Path, str]] = set()
+    candidates: dict[Path, tuple[tuple[Path, str], int, os.stat_result]] = {}
     seen = set()
     for store in directory.iterdir():
         if not re.fullmatch(r"[0-9a-f]{16}-cargo", store.name) or store.is_symlink():
@@ -362,6 +427,8 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
                 if inode not in seen:
                     sizes[key] += info.st_blocks * 512
                     seen.add(inode)
+                if info.st_blocks * 512 >= MIN_ARTIFACT and can_compact(info):
+                    candidates[path] = (key, len(groups[key]), info)
                 groups[key].append(path)
     total = sum(sizes.values())
     cutoff = time.time() - RECENT
@@ -390,51 +457,32 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
 
     compressed = False
     for key in sorted(groups, key=priority):
-        if total <= target or (total <= ceiling and ages[key] >= cutoff):
+        if total <= target:
             break
-        if not compressed and priority(key)[0] >= (
-            1 if sys.platform == "darwin" else 4
+        if not compressed and (
+            (sys.platform == "darwin" and ages[key] >= cutoff)
+            or (total > ceiling and priority(key)[0] >= 4)
         ):
             compressed = True
-            zstd = shutil.which("zstd")
             # A unit-test binary can cost more than a minute to compile.
             # Try to keep the entire recent graph before dropping any leaves.
-            candidates = [
-                (path.lstat().st_blocks, path, group, index)
-                for group, files in groups.items()
-                if group not in parked
-                and ages[group] >= cutoff
+            files = {
+                path: info
+                for path, (group, _, info) in candidates.items()
+                if ages[group] >= cutoff
                 and (sys.platform == "darwin" or group not in leaves)
-                for index, path in enumerate(files)
-                if len(group[0].relative_to(directory).parts) in (2, 3)
+                and len(group[0].relative_to(directory).parts) in (2, 3)
                 and eligible_output(path, group[0], leaf=group in leaves)
-            ]
-            for blocks, path, group, index in sorted(candidates, reverse=True):
-                # Once under pressure, finish compacting the eligible macOS
-                # working set to leave room for edits without extra unpacking.
-                if (
-                    blocks * 512 < MIN_ARTIFACT
-                    or total <= target
-                    or (total <= ceiling and sys.platform != "darwin")
-                ):
-                    break
-                info = path.lstat()
-                if not can_compact(info):
-                    continue
-                if not try_native(path, info):
-                    if total <= ceiling or not zstd or not LIBRARY.fullmatch(path.name):
-                        continue
-                    packed = path.with_suffix(path.suffix + ".zst")
-                    if not transcode(path, packed, unpack=False):
-                        continue
-                    path.unlink()
-                    groups[group][index] = packed
-                    path = packed
-                saved = (blocks - path.stat().st_blocks) * 512
+            }
+            for path, replacement, saved in compact_outputs(
+                files, total - target, total - ceiling
+            ):
+                group, index, _ = candidates[path]
+                groups[group][index] = replacement
                 sizes[group] -= saved
                 total -= saved
-            if total <= ceiling:
-                break
+        if total <= ceiling and ages[key] >= cutoff:
+            break
         if key in parked:
             # Invalidate before deleting any of the saved fingerprints.
             (key[0] / PREVIOUS / OWNER).unlink(missing_ok=True)
