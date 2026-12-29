@@ -163,9 +163,11 @@ struct UploadProgress {
 enum AttachmentSelection: Sendable {
   case file(URL)
   case photo(PhotosPickerItem)
+  case pasted(PastedFile)
 
   var name: String {
     switch self {
+    case .pasted(let file): file.name
     case .file(let url): url.lastPathComponent
     case .photo(let item):
       "Photo." + (item.supportedContentTypes.first?.preferredFilenameExtension ?? "image")
@@ -174,6 +176,7 @@ enum AttachmentSelection: Sendable {
 
   func withFile<T: Sendable>(_ body: @Sendable (URL) async throws -> T) async throws -> T {
     switch self {
+    case .pasted(let file): return try await file.withFile(body)
     case .file(let url):
       let scoped = url.startAccessingSecurityScopedResource()
       defer { if scoped { url.stopAccessingSecurityScopedResource() } }

@@ -680,6 +680,11 @@ export function Chat(props: ChatProps): ReactElement {
                       error={Boolean(props.inputError)}
                       placeholder={`${agent.name} · ${c.input}`}
                       onChange={props.onInput}
+                      onPasteFiles={(files) => {
+                        if (props.files.selecting && props.files.openPicker()) {
+                          props.files.add(files);
+                        }
+                      }}
                       onSend={props.onSend}
                     />
                     <ComposerFiles

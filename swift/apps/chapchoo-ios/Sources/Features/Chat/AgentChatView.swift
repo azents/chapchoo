@@ -28,7 +28,7 @@ struct AgentChatView: View {
   @State private var photos: [PhotosPickerItem] = []
   @State private var question: LiveChatQuestion?
   @State private var fileError: String?
-  @FocusState private var composerFocused: Bool
+  @State private var composerFocused = false
 
   private var palette: AgentColors { AgentColors(model.agent.palette) }
 
@@ -556,18 +556,19 @@ struct AgentChatView: View {
         Text("Edit the draft to send a new message.").font(.footnote).foregroundStyle(.secondary)
       }
       VStack(alignment: .leading, spacing: 4) {
-        TextField(
-          "\(model.agent.name) · Message",
-          text: Binding(
-            get: { model.draft }, set: { model.draft = $0 }
-          ), axis: .vertical
+        let placeholder = String(localized: "\(model.agent.name) · Message")
+        ChatEditor(
+          text: Binding(get: { model.draft }, set: { model.draft = $0 }),
+          focused: $composerFocused, label: placeholder, attach: model.upload
         )
-        .textFieldStyle(.plain)
-        .lineLimit(1...6)
+        .overlay(alignment: .topLeading) {
+          if model.draft.isEmpty {
+            Text(placeholder).foregroundStyle(.placeholder).lineLimit(1)
+              .allowsHitTesting(false).accessibilityHidden(true)
+          }
+        }
         .padding(.horizontal, 6)
         .padding(.top, 5)
-        .focused($composerFocused)
-        .accessibilityIdentifier("message-composer")
         HStack(spacing: 8) {
           Menu("Attach", systemImage: "paperclip") {
             Button("Choose File", systemImage: "folder") { attachmentPicker = .file }

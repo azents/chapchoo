@@ -373,10 +373,18 @@ test("a lost first upload receipt keeps the file after the first Chat header arr
   const editor = page.getByRole("textbox", { name: "Message", exact: true });
   const send = page.getByRole("button", { name: "Send", exact: true });
   await editor.fill("Keep the attachment");
-  await page.locator('input[type="file"]').setInputFiles({
-    name: "lost.bin",
-    mimeType: "application/octet-stream",
-    buffer: Buffer.from("draft"),
+  await editor.evaluate((node) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File(["draft"], "lost.bin", { type: "application/octet-stream" }),
+    );
+    node.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
   });
   await expect(
     page.getByRole("alert").filter({ hasText: "Could not upload" }),
