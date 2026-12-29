@@ -1,12 +1,27 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "globalDependencies": [
+    "typescript/scripts/build-next.mjs",
     "typescript/scripts/stage-web-fonts.mjs"
   ],
   "globalPassThroughEnv": [
-    "SWC_NATIVE_BINDING_CACHE"
+    "SWC_NATIVE_BINDING_CACHE",
+    "CHAPCHOO_BUILD_CACHE_ACTIVE",
+    "CARGO_BUILD_BUILD_DIR",
+    "CARGO_BUILD_JOBS",
+    "CARGO_INCREMENTAL",
+    "CARGO_PROFILE_DEV_DEBUG",
+    "CARGO_PROFILE_DEV_STRIP",
+    "RAYON_NUM_THREADS",
+    "CHAPCHOO_WEBPACK_CACHE"
   ],
   "tasks": {
+    "@chapchoo/ui#build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": []
+    },
     "@chapchoo/chat#build": {
       "dependsOn": [
         "^build"

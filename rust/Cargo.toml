@@ -15,6 +15,7 @@ members = [
     "crates/docker",
     "crates/harness",
     "apps/chapchoo",
+    "tools/generate-node",
 ]
 resolver = "3"
 
@@ -24,6 +25,16 @@ edition = "2024"
 rust-version = "1.99"
 license = "MIT"
 publish = false
+
+# The test profile inherits dev. Avoid emitting and then stripping debug data.
+[profile.dev]
+debug = 0
+strip = "none"
+
+# Limit LLVM work on the generated tonic dispatch code and its many service types.
+[profile.release.package.chapchoo-rpc]
+opt-level = 1
+codegen-units = 64
 
 [workspace.dependencies]
 base64 = "0.22.1"
@@ -52,7 +63,7 @@ chapchoo-crypto = { path = "crates/crypto" }
 chapchoo-persistence = { path = "crates/persistence" }
 chapchoo-protocol = { path = "crates/protocol" }
 chapchoo-service = { path = "crates/service" }
-chapchoo-rpc = { path = "crates/rpc" }
+chapchoo-rpc = { path = "crates/rpc", default-features = false }
 chapchoo-mail = { path = "crates/mail" }
 chapchoo-openai-auth = { path = "crates/openai-auth" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "form", "system-proxy", "http2"] }

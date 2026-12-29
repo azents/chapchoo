@@ -32,6 +32,13 @@ The repository root owns the pnpm workspace, lockfile and Turbo task graph.
 It includes `typescript/apps/*`, `typescript/packages/*` and `testenv/chapchoo`.
 Run the commands above from the repository root.
 
+Both Next apps ship one standalone server per app. Next combines the file
+traces for all routes in that server. The dynamic Node `/health` route
+includes the custom entrypoint, configuration and Next runtime once for
+the entire app. When changing that route, verify that each standalone
+tree still contains `typescript/apps/<app>/server.mjs` and can serve
+`/health` with runtime configuration.
+
 CI's existing `browser-e2e` job consumes the native build's x86-64 archive and runs
 the core journeys once. The reusable native workflow only builds; it has no E2E
 or runtime acceptance steps. Local E2E can still assemble source for development.

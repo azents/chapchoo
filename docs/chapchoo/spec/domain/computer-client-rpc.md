@@ -148,4 +148,4 @@ acceptance; those remain separate integration gates.
 
 - [`proto/chapchoo/computers.proto`](../../../../proto/chapchoo/computers.proto)
 - [`rust/crates/rpc/src/computers.rs`](../../../../rust/crates/rpc/src/computers.rs)
-- [`rust/crates/rpc/tests/computers.rs`](../../../../rust/crates/rpc/tests/computers.rs)
+- [`rust/crates/rpc/tests/transport/computers.rs`](../../../../rust/crates/rpc/tests/transport/computers.rs)

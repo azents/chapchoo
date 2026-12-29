@@ -107,3 +107,12 @@ TestFlight requires a signed archive and the distribution team's credentials.
 - [Designing for iOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios)
 - [Xcode testing systems](https://developer.apple.com/documentation/xcode/adding-tests-to-your-xcode-project)
 - [Verification-oriented coding agent workflows](https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex)
+
+## Local compiler cache
+
+On macOS with `zstd` installed, the default build and test commands reuse
+DerivedData through the shared Chapchoo build cache. Each run retains separate
+logs and release artifacts. Generation preserves modification times on
+identical Swift and asset inputs so that repeat builds can reuse their outputs.
+Set `IOS_BUILD_DIR` for an isolated build as in
+the hosted workflow. The local cache lock serializes participating builds.

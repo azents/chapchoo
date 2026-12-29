@@ -7,6 +7,7 @@ import getpass
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import urlencode
@@ -35,6 +36,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rpc-clients", action="store_true")
     options = parser.parse_args()
+    if sys.platform == "darwin" and not any(
+        os.environ.get(key)
+        for key in (
+            "CI",
+            "CHAPCHOO_BUILD_CACHE_ACTIVE",
+            "CARGO_BUILD_BUILD_DIR",
+            "CARGO_TARGET_DIR",
+        )
+    ):
+        os.execv(
+            sys.executable,
+            [
+                sys.executable,
+                str(ROOT / "scripts/build_cache.py"),
+                "cargo",
+                sys.executable,
+                *sys.argv,
+            ],
+        )
     environment = dict(os.environ)
     # The storage fixtures require canonical paths. macOS may advertise /var via a symlink.
     environment["TMPDIR"] = str(Path(tempfile.gettempdir()).resolve(strict=True))

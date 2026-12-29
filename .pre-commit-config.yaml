@@ -1,6 +1,12 @@
 repos:
   - repo: local
     hooks:
+      - id: build-cache
+        name: Local build cache contracts
+        entry: python3 -m unittest scripts.tests.test_build_cache
+        language: system
+        files: ^scripts/(build_cache|build_inventory|build_metrics|cargo_cache|tests/test_build_cache)\.py$
+        pass_filenames: false
       - id: rust-quality
         name: Rust format, lint, test and dependency boundaries
         entry: bash scripts/check-rust.sh

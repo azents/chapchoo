@@ -10,6 +10,21 @@ publish = false
 [workspace]
 resolver = "3"
 
+# The desktop workspace also owns its direct cargo test profile.
+[profile.dev]
+debug = 0
+strip = "none"
+
+# Bound optimization work on the Tauri command handlers and tonic dispatch.
+# Third-party dependencies retain the normal release profile.
+[profile.release.package.chapchoo-desktop]
+opt-level = 1
+codegen-units = 64
+
+[profile.release.package.chapchoo-rpc]
+opt-level = 1
+codegen-units = 64
+
 [build-dependencies]
 tauri-build = { version = "2.8.0", features = [] }
 
@@ -33,7 +48,7 @@ unicode-normalization = "0.1.26"
 sha2 = "0.11.3"
 xattr = "1.7.0"
 qrcode = { version = "0.14.1", default-features = false }
-chapchoo-rpc = { path = "../../crates/rpc" }
+chapchoo-rpc = { path = "../../crates/rpc", default-features = false }
 chapchoo-service = { path = "../../crates/service" }
 jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 objc2 = "0.6.5"

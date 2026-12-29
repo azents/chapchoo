@@ -18,6 +18,15 @@ RUST = ROOT / "rust"
 
 
 class RustCheckDebugDefaultsTest(unittest.TestCase):
+    def test_direct_server_and_desktop_commands_use_compact_profiles(self) -> None:
+        for root in (RUST, RUST / "apps/desktop"):
+            with self.subTest(root=root):
+                profiles = tomllib.loads((root / "Cargo.toml").read_text())["profile"]
+                for profile in ("dev", "test"):
+                    options = profiles["dev"] | profiles.get(profile, {})
+                    self.assertEqual(options["debug"], 0)
+                    self.assertEqual(options["strip"], "none")
+
     def test_profiles_default_independently_and_preserve_explicit_overrides(
         self,
     ) -> None:
@@ -63,6 +72,8 @@ class RustPolicyTest(unittest.TestCase):
                 with self.subTest(manifest=manifest.relative_to(ROOT)):
                     package = tomllib.loads(manifest.read_text())
                     self.assertIs(package.get("lints", {}).get("workspace"), True)
+                    # The shared cache invalidates path packages by this prefix.
+                    self.assertRegex(package["package"]["name"], r"^chapchoo(?:-|$)")
 
     def test_actual_policy_rejects_bad_code_and_accepts_valid_counterpart(self) -> None:
         manifest = (RUST / "Cargo.toml").read_text()

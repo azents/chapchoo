@@ -6,13 +6,17 @@ if [[ $# != 1 ]] || [[ "$(uname -s):$(uname -m)" != Darwin:arm64 ]]; then
   exit 2
 fi
 
+if [[ "$(uname -s)" == Darwin && -z "${CI:-}" && -z "${CHAPCHOO_BUILD_CACHE_ACTIVE:-}" &&
+      -z "${CARGO_BUILD_BUILD_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" ]]; then
+  exec python3 "$(dirname "$0")/build_cache.py" cargo bash "$0" "$@"
+fi
 mkdir -p "$1"
 output="$(cd "$1" && pwd)"
 cd "$(dirname "$0")/.."
 
 target="aarch64-apple-darwin"
 CARGO_TARGET_DIR="$PWD/rust/apps/desktop/target" \
-  pnpm --filter @chapchoo/desktop run tauri build --target "$target" --bundles app -- --locked
+  pnpm --filter @chapchoo/desktop run tauri build --target "$target" --bundles app -- --locked --timings
 
 app="Chapchoo.app"
 archive="chapchoo-macos-arm64.zip"

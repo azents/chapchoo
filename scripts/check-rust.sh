@@ -5,6 +5,10 @@ if (( $# > 1 )) || [[ "$mode" != all && "$mode" != --ci-checks && "$mode" != --d
   printf 'Usage: %s [--ci-checks | --docs-only]\n' "$0" >&2
   exit 2
 fi
+if [[ "$(uname -s)" == Darwin && -z "${CI:-}" && -z "${CHAPCHOO_BUILD_CACHE_ACTIVE:-}" &&
+      -z "${CARGO_BUILD_BUILD_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" ]]; then
+  exec python3 "$(dirname "$0")/build_cache.py" cargo bash "$0" "$@"
+fi
 cd "$(dirname "$0")/../rust"
 source ../scripts/rust-check-env.sh
 expected="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
@@ -14,23 +18,24 @@ if [[ "$actual" != "$expected" ]]; then
   exit 1
 fi
 check_docs() {
-  RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" cargo doc --locked --workspace --no-deps --document-private-items
+  RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -D warnings" python3 ../scripts/build_metrics.py docs cargo doc --timings --locked --workspace --no-deps --document-private-items
 }
 if [[ "$mode" == --docs-only ]]; then
   check_docs
   exit 0
 fi
 cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets --timings -- -D warnings
+python3 ../scripts/build_metrics.py clippy cargo clippy --locked --workspace --all-targets --timings -- -D warnings
 python3 ../scripts/tests/test_rust_tooling.py
 if [[ "$mode" == all ]]; then
   check_docs
 fi
-python3 ../scripts/run-rust-tests.py
+python3 ../scripts/build_metrics.py tests python3 ../scripts/run-rust-tests.py
 cargo metadata --locked --format-version 1 --no-deps | python3 -c '
 import json, sys
 packages = {p["name"]: p for p in json.load(sys.stdin)["packages"]}
 allowed = {
+    "chapchoo-generate-node": {"protoc-bin-vendored"},
     "chapchoo-changes": {"redis", "serde", "serde_json", "getrandom", "tokio"},
     "chapchoo-relay": {
         "chapchoo-protocol", "tokio", "tokio-stream", "tonic", "rustls",
