@@ -527,8 +527,12 @@ final class ConnectedChatTests: XCTestCase {
       for observer in observers { observer.finish() }
     }
     defer { closeJourney() }
-    // Finish the cold keyboard launch before starting the in-process listener.
+    // On a fresh simulator UIKit can flood XCTest's console while the first
+    // keyboard is acquiring focus. Limit this to the initial app process.
+    let originalEnvironment = app.launchEnvironment
+    app.launchEnvironment["OS_ACTIVITY_MODE"] = "disable"
     app.launch()
+    app.launchEnvironment = originalEnvironment
     let address = app.textFields["server-address"]
     guard Self.focusServerAddress(address, in: app) else { return }
 
@@ -582,6 +586,7 @@ final class ConnectedChatTests: XCTestCase {
     }
     address.tap()
     guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
+      capture("Server address after failed keyboard presentation", in: app)
       XCTFail("The first tap on the server address field did not open the keyboard.")
       return false
     }
