@@ -144,6 +144,7 @@ def main() -> None:
             "cargo",
             "build",
             "--locked",
+            "--timings",
             "-p",
             "chapchoo",
             "--message-format=json-render-diagnostics",

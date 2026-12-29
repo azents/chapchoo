@@ -16,16 +16,24 @@ rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
 bash scripts/check-rust.sh
 ```
 
-The Rust and RPC quality scripts (`check-rust.sh` and `check-rpc.sh`), including
-their commit-hook invocations, default Cargo's `dev` and `test` debug information
-to `0` to keep verification artifacts smaller. Test assertions, incremental
-compilation, direct Cargo invocations and release builds keep their usual
-settings. To run a check with full debug information, override the profile
-settings for that command:
+The server and standalone desktop workspaces omit debug information by
+default in development and tests, including direct Cargo invocations. This
+keeps object files for generated RPC code small and avoids a redundant
+post-build strip operation. Debug assertions and incremental compilation
+retain their normal settings. To enable full debug information for a
+verification run, override the profiles for that command:
 
 ```sh
 CARGO_PROFILE_DEV_DEBUG=2 CARGO_PROFILE_TEST_DEBUG=2 bash scripts/check-rust.sh
+CARGO_PROFILE_TEST_DEBUG=2 cargo test --manifest-path rust/apps/desktop/Cargo.toml --locked
 ```
+
+Node RPC generation uses the `chapchoo-generate-node` workspace binary and
+the pinned protoc executable. It can run independently of the Rust service
+and protocol crates. The backend enables the `server-routes` feature of
+`chapchoo-rpc` to assemble the public service groups. The desktop app uses
+the individual services directly. The workspace checks cover the full server
+feature set, including the group integration tests.
 
 `rust/rust-toolchain.toml` is the toolchain authority. The workspace lockfile is
 committed; checks deny unsafe code, unhandled lint warnings, production unwraps/

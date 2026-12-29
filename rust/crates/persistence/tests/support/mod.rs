@@ -2,6 +2,11 @@ use std::{error::Error, fmt};
 
 type TestError = Box<dyn Error + Send + Sync>;
 
+// Schema isolation cannot isolate the database-wide preparation advisory lock.
+// Cargo runs the integration binaries in sequence, but libtest runs each
+// binary's fixtures concurrently.
+pub static POSTGRES_FIXTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct CompletionFailure {
     primary: TestError,
     secondary: TestError,

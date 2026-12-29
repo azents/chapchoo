@@ -294,7 +294,7 @@ fn validate_scope(scope: ComputerRequest<'_>) -> Result<(), StoreError> {
 
 // Lock order: Provider -> route -> Control (shared) -> Computer. The shared
 // Control lock fences draining/expiry renewal without serializing its Providers.
-macro_rules! current_source {
+macro_rules! lock_current_provider {
     ($connection:expr,$dialect:expr,$source:expr) => {{
         let source = $source;
         let now = $crate::directory::database_now!($connection, $dialect);
@@ -353,6 +353,25 @@ macro_rules! current_source {
             return Err(StoreError::Unauthenticated);
         }
         (provider, now)
+    }};
+}
+
+crate::store::connection_query!(
+    pub(crate) ProviderLookup,
+    lock_current_provider(
+        dialect: crate::store::Dialect,
+        source: &ProviderSource<'_>,
+    ) -> (crate::computers::ProviderRow, i64)
+);
+
+macro_rules! current_source {
+    ($connection:expr, $dialect:expr, $source:expr) => {{
+        $crate::computer_executions::ProviderLookup::lock_current_provider(
+            $connection,
+            $dialect,
+            $source,
+        )
+        .await?
     }};
 }
 pub(crate) use current_source;

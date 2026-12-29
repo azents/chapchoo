@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node ../../scripts/stage-web-fonts.mjs admin-web && next dev --webpack --hostname 127.0.0.1 --port 3004",
-    "build": "node ../../scripts/stage-web-fonts.mjs admin-web && next build --webpack",
+    "build": "node ../../scripts/stage-web-fonts.mjs admin-web && node ../../scripts/build-next.mjs",
     "start": "node server.mjs",
     "test": "tsx --test 'src/**/*.test.mts'",
     "storybook": "node ../../scripts/stage-web-fonts.mjs admin-web && STORYBOOK_DISABLE_TELEMETRY=1 storybook dev -p 6007",

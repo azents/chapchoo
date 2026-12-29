@@ -16,6 +16,7 @@ mod conversation_models;
 mod conversation_processor;
 mod conversations;
 mod delivery;
+#[cfg(feature = "server-routes")]
 mod groups;
 mod ingress;
 mod mapping;
@@ -55,6 +56,7 @@ pub use conversation_capture::{
 pub use conversation_processor::{ConversationControlProcessor, PreparedAttachmentObservation};
 pub use conversations::ConversationServices;
 pub use delivery::PeerDelivery;
+#[cfg(feature = "server-routes")]
 pub use groups::{ServiceGroup, ServiceGroups};
 pub use memory::{MemoryIncoming, memory_transport, memory_transport_pair};
 pub use peer::PeerServices;

@@ -25,8 +25,17 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      # Avoid local ThinLTO over generated RPC and database code on cold builds.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "128"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .cargo
+            .github/workflows
+            proto
+            rust
       - name: Assert native Bookworm builder architecture
         env:
           EXPECTED_ARCH: ${{ inputs.architecture }}

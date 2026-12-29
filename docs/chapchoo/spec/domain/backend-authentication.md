@@ -326,4 +326,4 @@ outside these RPCs.
 - [`rust/crates/service/src/authentication.rs`](../../../../rust/crates/service/src/authentication.rs)
 - [`rust/crates/persistence/src/external_auth.rs`](../../../../rust/crates/persistence/src/external_auth.rs)
 - [`rust/crates/openai-auth/src/lib.rs`](../../../../rust/crates/openai-auth/src/lib.rs)
-- [`rust/crates/rpc/tests/authentication.rs`](../../../../rust/crates/rpc/tests/authentication.rs)
+- [`rust/crates/rpc/tests/transport/authentication.rs`](../../../../rust/crates/rpc/tests/transport/authentication.rs)

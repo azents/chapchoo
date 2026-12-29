@@ -135,7 +135,7 @@ pub(crate) struct DatabaseClock {
     pub now: i64,
 }
 
-macro_rules! database_now {
+macro_rules! read_clock {
     ($connection:expr,$dialect:expr) => {{
         let query = match $dialect {
             $crate::store::Dialect::Postgres => {
@@ -152,6 +152,15 @@ macro_rules! database_now {
             .await?
             .now
     }};
+}
+
+crate::store::connection_query!(
+    pub(crate) DatabaseTime,
+    read_clock(dialect: crate::store::Dialect) -> i64
+);
+
+macro_rules! database_now {
+    ($connection:expr, $dialect:expr) => {{ $crate::directory::DatabaseTime::read_clock($connection, $dialect).await? }};
 }
 pub(crate) use database_now;
 pub(crate) fn control_query(dialect: Dialect, exclusive: bool) -> &'static str {

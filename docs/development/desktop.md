@@ -16,6 +16,11 @@ server and opens the native window. The content extends beneath the native
 window controls. Drag the top of the canvas to move the window. The packaged
 app embeds its production frontend.
 
+The macOS packaging command uses the [local build cache](../../DEVELOPMENT.md#local-build-reuse).
+The release profile sets optimization level 1 and 64 code generation units
+for the desktop host and its RPC adapter. Third-party dependencies retain
+Cargo's release defaults.
+
 Open **New Agent** to select or connect Codex and save an Agent on this Mac.
 The app prepares an Agent workspace and downloads the managed Codex release
 on the first execution. **Settings** can switch future executions to a

@@ -32,10 +32,10 @@ class CiStructureTests(unittest.TestCase):
     def test_rust_and_frontend_checks_have_one_ci_owner(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yaml").read_text()
         self.assertEqual(
-            workflow.count("run: bash scripts/check-rust.sh --ci-checks\n"), 1
+            workflow.count("run: bash scripts/check-rust.sh --tests-only\n"), 1
         )
         self.assertEqual(
-            workflow.count("run: bash scripts/check-rust.sh --docs-only\n"), 1
+            workflow.count("run: bash scripts/check-rust.sh --quality-only\n"), 1
         )
         self.assertIn("SKIP: rust-quality,ts-format,ts-lint,ts-typecheck", workflow)
         self.assertIn(
@@ -62,32 +62,45 @@ class CiStructureTests(unittest.TestCase):
 
     def test_rust_quality_cache_uses_only_the_job_toolchain_inventory(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yaml").read_text()
-        rust_job = workflow.split("  rust:", 1)[1].split("  repository-checks:", 1)[0]
-        isolation = (
-            'echo "RUSTUP_HOME=$RUNNER_TEMP/rust-quality-rustup" >> "$GITHUB_ENV"'
-        )
-        install = "uses: dtolnay/rust-toolchain@"
-        cache = "uses: Swatinem/rust-cache@"
-        check = "run: bash scripts/check-rust.sh --ci-checks"
-        self.assertEqual(workflow.count(isolation), 1)
-        offsets = [rust_job.index(step) for step in (isolation, install, cache, check)]
-        self.assertEqual(offsets, sorted(offsets))
-        self.assertIn("env-vars: ImageOS", rust_job)
-        self.assertNotIn("add-rust-environment-hash-key: false", rust_job)
+        for job, following, mode in (
+            ("rust-quality", "rust", "--quality-only"),
+            ("rust", "repository-checks", "--tests-only"),
+        ):
+            section = workflow.split(f"  {job}:\n", 1)[1].split(f"  {following}:\n", 1)[
+                0
+            ]
+            key = "rust-tests" if job == "rust" else job
+            steps = [
+                f'echo "RUSTUP_HOME=$RUNNER_TEMP/{key}-rustup" >> "$GITHUB_ENV"',
+                "uses: dtolnay/rust-toolchain@",
+                "uses: Swatinem/rust-cache@",
+                f"shared-key: {key}\n",
+                f"run: bash scripts/check-rust.sh {mode}\n",
+            ]
+            offsets = [section.index(step) for step in steps]
+            self.assertEqual(offsets, sorted(offsets))
+            self.assertIn("env-vars: ImageOS", section)
+            self.assertNotIn("add-rust-environment-hash-key: false", section)
+            self.assertNotIn("continue-on-error:", section)
+            self.assertNotIn("needs:", section)
+            self.assertIn(f"timeout-minutes: {25 if job == 'rust' else 15}", section)
 
-    def test_rust_docs_remain_mandatory_in_the_parallel_repository_job(self) -> None:
+    def test_documentation_and_lint_run_together_outside_the_rpc_build(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yaml").read_text()
         repository_job = workflow.split("  repository-checks:", 1)[1].split(
             "  frontend-quality:", 1
         )[0]
-        hooks = "run: uvx pre-commit run --all-files"
-        docs_step = "- run: bash scripts/check-rust.sh --docs-only"
-        self.assertIn(f"\n      {docs_step}\n", repository_job)
-        self.assertLess(repository_job.index(hooks), repository_job.index(docs_step))
+        self.assertIn("run: uvx pre-commit run --all-files", repository_job)
+        self.assertNotIn("bash scripts/check-rust.sh", repository_job)
         self.assertNotIn("continue-on-error:", repository_job)
         self.assertIn("timeout-minutes: 15", repository_job)
-        rust_job = workflow.split("  rust:", 1)[1].split("  repository-checks:", 1)[0]
-        self.assertIn("timeout-minutes: 25", rust_job)
+        gate = (ROOT / "scripts/check-rust.sh").read_text()
+        quality = gate.split('if [[ "$mode" != --tests-only ]]; then', 1)[1].split(
+            'if [[ "$mode" == --quality-only ]]; then', 1
+        )[0]
+        self.assertIn("cargo clippy", quality)
+        self.assertIn("  check_docs\n", quality)
+        self.assertIn("--document-private-items", gate)
 
     def test_native_build_exports_outputs_to_one_downstream_browser_gate(self) -> None:
         workflow = (ROOT / ".github/workflows/linux-package.yaml").read_text()
@@ -305,6 +318,7 @@ class CiStructureTests(unittest.TestCase):
         )
         for owner in [
             "repository-checks",
+            "rust-quality",
             "frontend-quality",
             "desktop-changes",
         ]:
@@ -346,7 +360,7 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("needs: native-build\n", jobs["browser-e2e"])
         self.assertIn("if: always()", jobs["validate"])
         self.assertIn(
-            "needs: [repository-checks, frontend-quality, frontend-tests, desktop-changes, desktop-macos]",
+            "needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, desktop-changes, desktop-macos]",
             jobs["validate"],
         )
         self.assertIn("toJSON(needs)", jobs["validate"])
@@ -453,6 +467,9 @@ class CiStructureTests(unittest.TestCase):
 
         self.assertIn('CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"', binary)
         self.assertIn("ENV CARGO_PROFILE_RELEASE_OPT_LEVEL=1", dockerfile)
+        for knob, value in (("LTO", "off"), ("CODEGEN_UNITS", "128")):
+            self.assertIn(f'CARGO_PROFILE_RELEASE_{knob}: "{value}"', binary)
+            self.assertIn(f"CARGO_PROFILE_RELEASE_{knob}={value}", dockerfile)
         self.assertEqual(ci.count("save-build-caches: true"), 2)
         self.assertIn("save-build-caches: false", snapshot)
         self.assertIn("save-if: ${{ inputs.save-build-caches }}", binary)
@@ -733,15 +750,40 @@ class CiStructureTests(unittest.TestCase):
         gate = ci.split("  validate:", 1)[1].split("  browser-e2e:", 1)[0]
         script = gate.split("python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
         for native, desktop, decision, owners, expected in [
-            ("true", "success", "success", ["success"] * 3, 0),
-            ("false", "skipped", "success", ["success"] * 3, 0),
-            ("false", "skipped", "failure", ["success"] * 3, 1),
-            ("true", "skipped", "success", ["success"] * 3, 1),
-            ("true", "failure", "success", ["success"] * 3, 1),
-            ("", "skipped", "success", ["success"] * 3, 1),
-            ("true", "success", "success", ["failure", "success", "success"], 1),
-            ("true", "success", "success", ["success", "cancelled", "success"], 1),
-            ("false", "skipped", "success", ["success", "success", "skipped"], 1),
+            ("true", "success", "success", ["success"] * 4, 0),
+            ("false", "skipped", "success", ["success"] * 4, 0),
+            ("false", "skipped", "failure", ["success"] * 4, 1),
+            ("true", "skipped", "success", ["success"] * 4, 1),
+            ("true", "failure", "success", ["success"] * 4, 1),
+            ("", "skipped", "success", ["success"] * 4, 1),
+            (
+                "true",
+                "success",
+                "success",
+                ["failure", "success", "success", "success"],
+                1,
+            ),
+            (
+                "true",
+                "success",
+                "success",
+                ["success", "cancelled", "success", "success"],
+                1,
+            ),
+            (
+                "false",
+                "skipped",
+                "success",
+                ["success", "success", "success", "skipped"],
+                1,
+            ),
+            (
+                "true",
+                "success",
+                "success",
+                ["success", "success", "cancelled", "success"],
+                1,
+            ),
         ]:
             results = {
                 "desktop-macos": {"result": desktop},
@@ -752,7 +794,12 @@ class CiStructureTests(unittest.TestCase):
                 **{
                     name: {"result": status}
                     for name, status in zip(
-                        ["repository-checks", "frontend-quality", "frontend-tests"],
+                        [
+                            "repository-checks",
+                            "rust-quality",
+                            "frontend-quality",
+                            "frontend-tests",
+                        ],
                         owners,
                         strict=True,
                     )

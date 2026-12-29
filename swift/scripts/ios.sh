@@ -8,6 +8,14 @@ TOOLS_ROOT="$SWIFT_ROOT/.tools"
 BUILD_ROOT="${IOS_BUILD_DIR:-$SWIFT_ROOT/.build}"
 source "$SWIFT_ROOT/toolchain.sh"
 
+# Hosted runners select their own parallelism unless explicitly configured.
+swift_jobs=()
+xcode_jobs=()
+if [[ -z "${CI:-}" || -n "${IOS_BUILD_JOBS:-}" ]]; then
+  swift_jobs=(-j "${IOS_BUILD_JOBS:-2}")
+  xcode_jobs=(-jobs "${IOS_BUILD_JOBS:-2}")
+fi
+
 select_xcode() {
   if [[ "$(uname -s)" != Darwin ]]; then
     printf 'iOS verification requires macOS; use the iOS workflow on GitHub.\n' >&2
@@ -83,27 +91,33 @@ bootstrap() {
 
 generate_rpc() {
   local codegen="$SWIFT_ROOT/tools/rpc-codegen"
-  local scratch="$TOOLS_ROOT/rpc-codegen"
+  local scratch="${IOS_CODEGEN_SCRATCH:-$TOOLS_ROOT/rpc-codegen}"
   local protoc_root="$TOOLS_ROOT/protoc-$PROTOC_VERSION-$PROTOC_SHA256"
   local generated="$APP_ROOT/Generated/RPC"
   local plugins
   install_tool protoc "$PROTOC_VERSION" \
     "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-osx-universal_binary.zip" \
     "$PROTOC_SHA256" bin/protoc
-  swift build --package-path "$codegen" --scratch-path "$scratch" \
+  swift build ${swift_jobs[@]+"${swift_jobs[@]}"} --package-path "$codegen" --scratch-path "$scratch" \
     --disable-automatic-resolution --product protoc-gen-swift
-  swift build --package-path "$codegen" --scratch-path "$scratch" \
+  swift build ${swift_jobs[@]+"${swift_jobs[@]}"} --package-path "$codegen" --scratch-path "$scratch" \
     --disable-automatic-resolution --product protoc-gen-grpc-swift-2
-  plugins="$(swift build --package-path "$codegen" --scratch-path "$scratch" --show-bin-path)"
+  plugins="$(swift build ${swift_jobs[@]+"${swift_jobs[@]}"} --package-path "$codegen" --scratch-path "$scratch" --show-bin-path)"
   mkdir -p "$generated"
   (
+    local staging
+    staging="$(mktemp -d)"
+    trap 'rm -rf "$staging"' EXIT
+    staging="$(cd "$staging" && pwd -P)"
     cd "$REPO_ROOT/proto/chapchoo"
     "$protoc_root/bin/protoc" -I . -I "$protoc_root/include" \
       --plugin="protoc-gen-swift=$plugins/protoc-gen-swift" \
       --plugin="protoc-gen-grpc-swift-2=$plugins/protoc-gen-grpc-swift-2" \
-      --swift_out="$generated" --grpc-swift-2_out="$generated" \
+      --swift_out="$staging" --grpc-swift-2_out="$staging" \
       --grpc-swift-2_opt=Client=true,Server=false \
       accounts.proto authentication.proto computers.proto conversations.proto relay.proto
+    # Preserve timestamps for unchanged Swift sources on incremental builds.
+    rsync -rc "$staging/" "$generated/"
   )
 }
 
@@ -113,7 +127,9 @@ generate() {
   "$xcodegen" generate --spec "$APP_ROOT/project.yml" --project "$APP_ROOT"
   local resolution="$APP_ROOT/Chapchoo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm"
   mkdir -p "$resolution"
-  cp "$APP_ROOT/Package.resolved" "$resolution/Package.resolved"
+  if ! cmp -s "$APP_ROOT/Package.resolved" "$resolution/Package.resolved"; then
+    cp "$APP_ROOT/Package.resolved" "$resolution/Package.resolved"
+  fi
 }
 
 format() {
@@ -135,6 +151,7 @@ create_run_directory() {
   mkdir -p "$BUILD_ROOT"
   BUILD_ROOT="$(cd "$BUILD_ROOT" && pwd)"
   RUN_DIR="$(mktemp -d "$BUILD_ROOT/ios-run.XXXXXX")"
+  DERIVED_DATA="${IOS_DERIVED_DATA_PATH:-$RUN_DIR/DerivedData}"
   printf 'iOS build and diagnostic directory: %s\n' "$RUN_DIR"
 }
 
@@ -168,15 +185,15 @@ PY
 )
 
 test_app() (
-  # Finish the cold compile before starting CoreSimulator on the test host.
-  xcodebuild build-for-testing -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+  # Finish the compile before starting CoreSimulator on the test host.
+  xcodebuild build-for-testing ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
     -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
     -configuration Release -destination 'generic/platform=iOS Simulator' \
-    -derivedDataPath "$RUN_DIR/DerivedData" ARCHS=arm64 \
+    -derivedDataPath "$DERIVED_DATA" ARCHS=arm64 \
     ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     2>&1 | tee "$RUN_DIR/test-build.log"
 
-  plans=("$RUN_DIR"/DerivedData/Build/Products/Chapchoo_*.xctestrun)
+  plans=("$DERIVED_DATA"/Build/Products/Chapchoo_*.xctestrun)
   if [[ ${#plans[@]} != 1 || ! -f "${plans[0]}" ]]; then
     printf 'Expected one Chapchoo test plan in %s\n' "$RUN_DIR" >&2
     exit 1
@@ -307,21 +324,21 @@ verify_app() {
 }
 
 build_release() {
-  xcodebuild build -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+  xcodebuild build ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
     -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
     -configuration Release -destination 'generic/platform=iOS Simulator' \
-    -derivedDataPath "$RUN_DIR/DerivedData" \
+    -derivedDataPath "$DERIVED_DATA" \
     ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     2>&1 | tee "$RUN_DIR/simulator-build.log"
 
-  xcodebuild archive -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
+  xcodebuild archive ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
     -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$TOOLS_ROOT/app-packages" \
     -configuration Release -destination 'generic/platform=iOS' \
-    -archivePath "$RUN_DIR/Chapchoo.xcarchive" -derivedDataPath "$RUN_DIR/DerivedData" \
+    -archivePath "$RUN_DIR/Chapchoo.xcarchive" -derivedDataPath "$DERIVED_DATA" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
     2>&1 | tee "$RUN_DIR/archive.log"
 
-  sim_app="$RUN_DIR/DerivedData/Build/Products/Release-iphonesimulator/Chapchoo.app"
+  sim_app="$DERIVED_DATA/Build/Products/Release-iphonesimulator/Chapchoo.app"
   device_app="$RUN_DIR/Chapchoo.xcarchive/Products/Applications/Chapchoo.app"
   verify_app "$sim_app" IOSSIMULATOR
   verify_app "$device_app" IOS
@@ -371,6 +388,10 @@ PY
 }
 
 command="${1:-help}"
+if [[ -z "${CHAPCHOO_BUILD_CACHE_ACTIVE:-}" && -z "${CI:-}" && -z "${IOS_BUILD_DIR:-}" && -z "${IOS_DERIVED_DATA_PATH:-}" &&
+      "$(uname -s)" == Darwin && "$command" =~ ^(generate|test|build|ci)$ ]] && command -v zstd >/dev/null; then
+  exec python3 "$REPO_ROOT/scripts/build_cache.py" ios bash "$0" "$@"
+fi
 case "$command" in
   help|-h|--help)
     printf 'Usage: bash swift/scripts/ios.sh {bootstrap|generate|format|lint|quality|test|build|ci}\n'

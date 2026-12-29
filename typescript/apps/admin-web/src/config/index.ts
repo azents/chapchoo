@@ -50,3 +50,7 @@ export function getLoginRedirect(): string {
     ? "/login"
     : `${getPublicConfig().publicBasePath}/login`;
 }
+
+export function getWebpackCacheRoot(): string | null {
+  return process.env.CHAPCHOO_WEBPACK_CACHE ?? null;
+}

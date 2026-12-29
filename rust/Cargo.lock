@@ -1249,6 +1249,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chapchoo-generate-node"
+version = "0.1.0"
+dependencies = [
+ "protoc-bin-vendored",
+]
+
+[[package]]
 name = "chapchoo-harness"
 version = "0.1.0"
 dependencies = [

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$(uname -s)" == Darwin && -z "${CI:-}" && -z "${CHAPCHOO_BUILD_CACHE_ACTIVE:-}" &&
+      -z "${CARGO_BUILD_BUILD_DIR:-}" && -z "${CARGO_TARGET_DIR:-}" ]]; then
+  exec python3 "$(dirname "$0")/build_cache.py" cargo bash "$0" "$@"
+fi
 cd "$(dirname "$0")/../rust"
-cargo build --locked -p chapchoo-changes --examples
+cargo build --locked --timings -p chapchoo-changes --examples
 image=redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
 broker="$(docker run --rm -d -p 127.0.0.1::6379 "$image" sh -ec 'while :; do docker-entrypoint.sh redis-server --save "" --appendonly no; done')"
 observer=

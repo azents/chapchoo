@@ -19,10 +19,17 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: matrix.task == 'quality'
+        with:
+          python-version: "3.14"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
         with:
           toolchain: 1.99.1
           components: clippy,rustfmt
+      - name: Check macOS filesystem compression of Cargo outputs
+        if: matrix.task == 'quality'
+        run: python -m unittest scripts.tests.test_build_cache -k native_compression
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust/apps/desktop
@@ -41,7 +48,12 @@ jobs:
         run: |
           cargo fmt --all -- --check
           cargo clippy --locked --all-targets -- -D warnings
+          helpers=$(stat -f '%i:%m:%p' target/macos-helpers/chapchoo-*)
           cargo doc --locked --no-deps --document-private-items
+          if [[ "$helpers" != "$(stat -f '%i:%m:%p' target/macos-helpers/chapchoo-*)" ]]; then
+            echo "::error::Unchanged macOS helpers were replaced during documentation generation"
+            exit 1
+          fi
       - name: Verify Apple channel binding over the gRPC relay
         if: matrix.task == 'quality'
         run: bash swift/tools/relay-probe/check.sh

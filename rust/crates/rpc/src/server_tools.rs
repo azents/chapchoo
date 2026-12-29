@@ -71,6 +71,7 @@ impl ServerToolServices {
         self.attachments = Some(endpoint.clone());
         (self, endpoint)
     }
+    #[cfg(feature = "server-routes")]
     pub(crate) fn attachment_previews(&self) -> Option<&AgentAttachmentPreviewServices> {
         self.attachments.as_ref()
     }

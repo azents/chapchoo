@@ -23,6 +23,8 @@ export default async function nextConfig(phase) {
   const nextRoot = dirname(
     fileURLToPath(import.meta.resolve("next/package.json")),
   );
+  const { getWebpackCacheRoot } = await import("./src/config/index.ts");
+  const cacheRoot = getWebpackCacheRoot();
   const development = {};
   if (phase === PHASE_DEVELOPMENT_SERVER) {
     const { getConfig } = await import("./src/config/index.ts");
@@ -31,16 +33,23 @@ export default async function nextConfig(phase) {
   return createNextIntlPlugin("./src/i18n/request.ts")({
     ...shared,
     ...development,
+    ...(cacheRoot ? { experimental: { cpus: 2 } } : {}),
     webpack(config, { isServer }) {
       if (!isServer && phase !== PHASE_DEVELOPMENT_SERVER) {
         config.output.publicPath = "auto";
+      }
+      if (cacheRoot && config.cache?.type === "filesystem") {
+        config.cache.cacheDirectory = resolve(cacheRoot, "admin-web");
+        config.cache.compression = "gzip";
       }
       return config;
     },
     output: "standalone",
     outputFileTracingRoot: resolve(import.meta.dirname, "../../.."),
     outputFileTracingIncludes: {
-      "/*": [
+      // Standalone output merges all route traces. Include the shared server
+      // once through the always-dynamic Node health route.
+      "/health": [
         "./server.mjs",
         "./next.config.mjs",
         "./src/config/index.ts",
