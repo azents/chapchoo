@@ -50,7 +50,8 @@ python3 scripts/build_inventory.py
 
 The inventory counts compiler state in the checkout's Git worktrees, Xcode
 DerivedData, Chapchoo temporary directories and the shared store in
-`~/Library/Caches/chapchoo-build-v1`. To include separate clones, list one
+`~/Library/Caches/chapchoo-build-v1` on macOS or `~/.cache/chapchoo-build-v1`
+on Linux. To include separate clones, list one
 absolute checkout or bare repository path per line in
 `~/.config/chapchoo-build/roots`. Register custom Cargo target directories
 the same way in `~/.config/chapchoo-build/targets`. If a target links to

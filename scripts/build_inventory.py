@@ -5,12 +5,18 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
+import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
 LIMIT = 1_000_000_000
+
+
+def shared_store(home: Path) -> Path:
+    base = "Library/Caches" if sys.platform == "darwin" else ".cache"
+    return home / base / "chapchoo-build-v1"
 
 
 class Usage(NamedTuple):
@@ -201,7 +207,7 @@ if __name__ == "__main__":
     options = parser.parse_args()
     home = Path.home()
     rows = inventory(Path(__file__).resolve().parents[1], home)
-    store = home / "Library/Caches/chapchoo-build-v1"
+    store = shared_store(home)
     if store.exists():
         rows.extend(measure({store: "Shared"}))
     totals: Counter[str] = Counter()

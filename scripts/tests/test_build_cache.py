@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts.build_cache import LIMIT, allocated, cache_identity, pack, prune, run
-from scripts.build_inventory import Usage, discover, measure, worktrees
+from scripts.build_inventory import Usage, discover, measure, shared_store, worktrees
 from scripts.build_metrics import Metrics, activity, duration, reuse, slow_units
 from scripts.cargo_cache import restore_libraries, retire_expanded, trim_cargo
 
@@ -20,6 +20,16 @@ class BuildCacheTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+
+    def test_shared_store_matches_the_platform_cache_directory(self):
+        for platform, base in (("linux", ".cache"), ("darwin", "Library/Caches")):
+            with (
+                self.subTest(platform=platform),
+                patch.object(sys, "platform", platform),
+            ):
+                self.assertEqual(
+                    shared_store(self.root), self.root / base / "chapchoo-build-v1"
+                )
 
     def test_webpack_evicts_one_compiler_pack_with_its_index(self):
         web = self.root / ("a" * 16 + "-webpack") / "web"

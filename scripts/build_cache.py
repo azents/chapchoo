@@ -17,11 +17,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 if __package__:
-    from .build_inventory import LIMIT, git_output
+    from .build_inventory import LIMIT, git_output, shared_store
     from .build_metrics import Metrics, acquire, activity, execute
     from .cargo_cache import restore_libraries, retire_expanded, trim_cargo
 else:
-    from build_inventory import LIMIT, git_output
+    from build_inventory import LIMIT, git_output, shared_store
     from build_metrics import Metrics, acquire, activity, execute
     from cargo_cache import restore_libraries, retire_expanded, trim_cargo
 
@@ -354,7 +354,6 @@ if __name__ == "__main__":
     options = parser.parse_args()
     if not options.command:
         parser.error("Expected a build or lint command")
-    cache = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
     if os.environ.get("CHAPCHOO_BUILD_CACHE_ACTIVE") == "1":
         sys.exit(subprocess.call(options.command))
     if sys.platform == "darwin":
@@ -370,5 +369,5 @@ if __name__ == "__main__":
             *options.command,
         ]
     sys.exit(
-        run(cache / "chapchoo-build-v1", options.command, options.kind, checkout=ROOT)
+        run(shared_store(Path.home()), options.command, options.kind, checkout=ROOT)
     )
