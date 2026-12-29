@@ -141,8 +141,11 @@ inputs. General and Admin export only final image layers to their runtime
 cache scopes. This keeps intermediate staging layers out of remote cache
 downloads when packaging the same-run artifacts. Snapshot reads those same
 scopes. Linux binary jobs reuse the archive only on an exact match for the
-architecture and the tracked server build inputs. CI saves the archive and
-compiler caches. Snapshot restores caches without saving them and uploads the
+architecture and the tracked server build inputs. On an archive miss, CI saves
+the exact archive after uploading the binary artifact. CI opts into the
+optional compiler-cache save only if the successful job has used less than
+13 minutes since its first step; this leaves headroom within the 15-minute
+job limit. Snapshot restores caches without saving them and uploads the
 binary archive for its own run. Both provision Zstandard in the binary builder
 before cache operations so they use the same cache format. Cache restoration
 never replaces Rust SQLite/PostgreSQL tests, the browser gate, archive/checksum

@@ -455,7 +455,11 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("ENV CARGO_PROFILE_RELEASE_OPT_LEVEL=1", dockerfile)
         self.assertEqual(ci.count("save-build-caches: true"), 2)
         self.assertIn("save-build-caches: false", snapshot)
-        self.assertIn("save-if: ${{ inputs.save-build-caches }}", binary)
+        self.assertIn(
+            "save-if: ${{ inputs.save-build-caches && "
+            "env.RELEASE_COMPILER_CACHE_SAVE == 'true' }}",
+            binary,
+        )
         self.assertIn(
             "if: inputs.save-build-caches && steps.binary-cache.outputs.cache-hit != 'true'",
             binary,
@@ -466,6 +470,64 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("name: binary-build-${{ inputs.architecture }}", upload)
         self.assertNotIn("cache-hit", upload)
         self.assertNotIn("restore-keys:", binary)
+
+    def test_optional_release_compiler_cache_requires_time_headroom(self) -> None:
+        binary = (ROOT / ".github/workflows/build-binary.yaml").read_text()
+        self.assertIn('RELEASE_COMPILER_CACHE_SAVE: "false"', binary)
+        clock = binary.index("id: release-clock\n")
+        self.assertLess(clock, binary.index("uses: actions/checkout@"))
+        budget = binary.split("id: compiler-cache-budget\n", 1)[1]
+        condition, script = budget.split("run: |\n", 1)
+        self.assertIn(
+            "if: inputs.save-build-caches && steps.binary-cache.outputs.cache-hit != 'true'",
+            condition,
+        )
+        self.assertIn(
+            "RELEASE_START_SECONDS: ${{ steps.release-clock.outputs.seconds }}",
+            condition,
+        )
+        self.assertLess(
+            binary.index("- name: Preserve release compilation timing"),
+            binary.index("id: compiler-cache-budget\n"),
+        )
+        self.assertIn("timeout-minutes: 15\n", binary)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            uptime = root / "uptime"
+            output = root / "output"
+            decision = textwrap.dedent(script).replace("/proc/uptime", "./uptime")
+            cases = (
+                ("1000", "1779.50", "true"),
+                ("1000", "1780.00", "false"),
+                ("1000", "1842.00", "false"),
+                ("1000", "999.99", "false"),
+                ("", "1400.00", "false"),
+                ("invalid", "1400.00", "false"),
+                ("1000", "invalid", "false"),
+                ("1000", None, "false"),
+            )
+            for start, now, expected in cases:
+                with self.subTest(start=start, now=now):
+                    if now is None:
+                        uptime.unlink()
+                    else:
+                        uptime.write_text(f"{now} 0.00\n")
+                    output.write_text("")
+                    subprocess.run(
+                        ["bash", "-e", "-u", "-c", decision],
+                        cwd=root,
+                        env={
+                            **os.environ,
+                            "GITHUB_ENV": str(output),
+                            "RELEASE_START_SECONDS": start,
+                        },
+                        capture_output=True,
+                        check=True,
+                    )
+                    self.assertEqual(
+                        output.read_text(), f"RELEASE_COMPILER_CACHE_SAVE={expected}\n"
+                    )
 
     def test_linux_binary_cache_provisions_zstd_before_restoring(self) -> None:
         workflow = (ROOT / ".github/workflows/build-binary.yaml").read_text()
