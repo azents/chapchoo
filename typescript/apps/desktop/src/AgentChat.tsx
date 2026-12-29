@@ -9,6 +9,8 @@ import {
   useVoiceCall,
 } from "@chapchoo/chat/containers/useVoiceCall";
 import { useChatFocus } from "@chapchoo/chat/containers/useChatFocus";
+import { useChatNotifications } from "@chapchoo/chat/containers/useChatNotifications";
+import { ChangesContext } from "@chapchoo/chat/changes";
 import { useConversationReader } from "@chapchoo/chat/containers/useConversationReader";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
 import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
@@ -32,7 +34,14 @@ import {
   reviewQuestionAnswer,
 } from "@chapchoo/web-core/conversation-form";
 import { Alert, Button } from "@mantine/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { desktopError } from "./desktop";
 import { agentTaskClient } from "@chapchoo/chat/agentTaskClient";
 import { type TaskRoute } from "@chapchoo/chat/AgentTasks";
@@ -45,6 +54,10 @@ import { remoteChat } from "./clientChat";
 import { remoteFiles } from "./clientFiles";
 import type { ClientScope } from "./clientProtocol";
 import { desktopVoice } from "./desktopVoice";
+import {
+  desktopNotifications,
+  useDesktopNotifications,
+} from "./desktopNotifications";
 import { desktopChat, desktopChatFiles } from "./desktopChat";
 import type { ChatOperations } from "./desktopChat";
 import { chatRequestError as errorKind } from "./chatRequestError";
@@ -427,6 +440,39 @@ export function DesktopChat({
     },
     readingPosition,
   );
+  const changes = useContext(ChangesContext);
+  const notificationAPI = useMemo(() => desktopNotifications(scope), [scope]);
+  const readNotifications = useCallback(
+    () =>
+      notificationAPI.read({
+        teamId: scope?.workspaceId,
+        agentId: agent.id,
+        limit: 1,
+      }),
+    [agent.id, notificationAPI, scope?.workspaceId],
+  );
+  const notificationState = useDesktopNotifications(
+    scope,
+    changes,
+    true,
+    readNotifications,
+  );
+  const notifications = useChatNotifications({
+    enabled: true,
+    reading: !opened && !taskReport,
+    state: notificationState.value?.agents[0],
+    region: messages.region,
+    floating,
+    openFrom: messages.openFrom,
+    advance: async (request) => {
+      await notificationAPI.advance(request);
+      notificationState.refresh();
+    },
+    mute: async (muted) => {
+      await notificationAPI.mute(muted, agent.id);
+      notificationState.refresh();
+    },
+  });
   const refreshChat = useRef(() => {});
   refreshChat.current = (): void => {
     reader.refresh();
@@ -1052,6 +1098,7 @@ export function DesktopChat({
         agent={{ ...agent, profileImage: { assetKey: agent.imageAssetKey } }}
         copy={copy}
         locale={locale}
+        notifications={notifications}
         basePath=""
         detailLink={{ href: `#${agent.handle}`, onClick: openDetails }}
         attachmentAccess={

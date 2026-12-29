@@ -4,6 +4,7 @@ import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { FontFaces } from "@chapchoo/ui/FontFaces";
 import { LoadingFeedback } from "@chapchoo/ui/Feedback";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
+import { UnreadBadge } from "@chapchoo/chat/UnreadBadge";
 import { AppMantineProvider } from "@chapchoo/ui/provider";
 import {
   Alert,
@@ -28,6 +29,7 @@ import {
 import { WorkspaceSettings } from "./Workspace";
 import { PairedDevices } from "./PairedDevices";
 import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { DesktopWindowToolbar } from "./DesktopWindowToolbar";
 import { AgentDetails } from "./AgentDetails";
 import {
@@ -50,7 +52,19 @@ import {
   retainOnFailure,
 } from "./readCache";
 import type { RetainedChat } from "./readCache";
-import { sameAccount, useClientContext } from "./useClientContext";
+import {
+  accountIdentity,
+  sameAccount,
+  useClientContext,
+} from "./useClientContext";
+import {
+  desktopNotifications,
+  inactiveAccountUnreadTotal,
+  useDesktopNotifications,
+  workspaceNotificationStates,
+} from "./desktopNotifications";
+import type { AgentNotificationState } from "@chapchoo/rpc-client/wire/conversations";
+import type { DesktopWorkspaceNotifications } from "./desktopNotifications";
 import type { PendingChatSend, UpdateChatSend } from "./AgentChat";
 import type { ClientScope } from "./clientProtocol";
 import type { AccountKey } from "./clientConnections";
@@ -70,6 +84,8 @@ type Selection =
   | { kind: "settings" };
 
 const allAgents: Selection = { kind: "agents" };
+const readLocalNotifications = (): Promise<DesktopWorkspaceNotifications> =>
+  workspaceNotificationStates();
 
 type Startup =
   | { kind: "opening" }
@@ -79,6 +95,8 @@ type Startup =
 interface AppViewProps {
   changes: AccountChanges | null;
   startup: Startup;
+  notificationStates: ReadonlyMap<string, AgentNotificationState> | undefined;
+  unreadTotals: ReadonlyMap<string, bigint>;
   source: CodexSource;
   selection: Selection;
   selected: Agent | undefined;
@@ -198,6 +216,158 @@ function useAppContainer(): AppViewProps {
       finish();
     };
   }, [changes, scope, refreshWorkspaces]);
+  const readWorkspaceNotifications = useCallback(
+    () => workspaceNotificationStates(scope),
+    [scope],
+  );
+  const readAccountNotifications = useCallback(
+    () => desktopNotifications(scope).read({ limit: 1 }),
+    [scope],
+  );
+  const localNotifications = useDesktopNotifications(
+    undefined,
+    null,
+    true,
+    readLocalNotifications,
+  );
+  const workspaceNotifications = useDesktopNotifications(
+    scope,
+    changes,
+    Boolean(scope),
+    readWorkspaceNotifications,
+  );
+  const accountNotifications = useDesktopNotifications(
+    scope,
+    changes,
+    Boolean(scope),
+    readAccountNotifications,
+  );
+  const [accountTotals, setAccountTotals] = useState(
+    () => new Map<string, { api: string; count: bigint }>(),
+  );
+  const updateAccountTotal = useCallback(
+    (key: string, api: string, count?: bigint): void => {
+      setAccountTotals((current) => {
+        const prior = current.get(key);
+        if (count === undefined) {
+          if (prior?.api !== api) return current;
+          const next = new Map(current);
+          next.delete(key);
+          return next;
+        }
+        return prior?.count === count && prior.api === api
+          ? current
+          : new Map(current).set(key, { api, count });
+      });
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!scope || !accountNotifications.value) return;
+    updateAccountTotal(
+      accountIdentity(scope.account),
+      scope.clientApiUrl,
+      accountNotifications.value.unreadTotal,
+    );
+  }, [scope, accountNotifications.value, updateAccountTotal]);
+  const activeNotificationAccount = scope
+    ? accountIdentity(scope.account)
+    : undefined;
+  useEffect(() => {
+    const inactive = client.connections
+      .flatMap((server) =>
+        server.accounts.map(({ accountId, clientApiUrl }) => ({
+          account: {
+            installationAddress: server.installationAddress,
+            accountId,
+          },
+          clientApiUrl,
+        })),
+      )
+      .filter(({ account }) => {
+        const key = accountIdentity(account);
+        return (
+          key !== activeNotificationAccount &&
+          client.statuses.get(key) !== "sign_in_required"
+        );
+      });
+    if (!inactive.length) return;
+    let observing = true;
+    const isObserving = (): boolean => observing;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async (): Promise<void> => {
+      for (const { account, clientApiUrl } of inactive) {
+        if (!isObserving()) return;
+        const key = accountIdentity(account);
+        try {
+          const total = await inactiveAccountUnreadTotal(account, clientApiUrl);
+          if (isObserving()) updateAccountTotal(key, clientApiUrl, total);
+        } catch (error) {
+          const kind = connectionErrorKind(error);
+          if (
+            isObserving() &&
+            (kind === "sign_in_required" ||
+              kind === "account_removed" ||
+              kind === "access_denied")
+          ) {
+            updateAccountTotal(key, clientApiUrl);
+          }
+        }
+      }
+      if (isObserving()) timer = setTimeout(() => void poll(), 30_000);
+    };
+    void poll();
+    return (): void => {
+      observing = false;
+      clearTimeout(timer);
+    };
+  }, [
+    activeNotificationAccount,
+    client.connections,
+    client.statuses,
+    updateAccountTotal,
+  ]);
+  const unreadTotals = useMemo(() => {
+    const totals = new Map<string, bigint>([
+      ["local", localNotifications.value?.total ?? 0n],
+    ]);
+    for (const server of client.connections) {
+      for (const account of server.accounts) {
+        const key = accountIdentity({
+          installationAddress: server.installationAddress,
+          accountId: account.accountId,
+        });
+        const cached = accountTotals.get(key);
+        if (
+          client.statuses.get(key) === "sign_in_required" ||
+          (active &&
+            key === accountIdentity(active.key) &&
+            active.state.kind === "unavailable" &&
+            ["access_denied", "account_removed", "session_changed"].includes(
+              active.state.reason,
+            ))
+        )
+          continue;
+        if (cached?.api === account.clientApiUrl) totals.set(key, cached.count);
+      }
+    }
+    return totals;
+  }, [
+    accountTotals,
+    active,
+    client.connections,
+    client.statuses,
+    localNotifications.value,
+  ]);
+  const unreadBadgeCount = [...unreadTotals.values()].reduce(
+    (sum, count) => sum + count,
+    0n,
+  );
+  useEffect(() => {
+    void invoke("desktop_notification_badge", {
+      count: String(unreadBadgeCount),
+    }).catch(() => undefined);
+  }, [unreadBadgeCount]);
   const selection = locations.get(contextKey) ?? allAgents;
   const agentOperations = useMemo((): AgentOperations => {
     const operations = scope
@@ -488,6 +658,9 @@ function useAppContainer(): AppViewProps {
   return {
     changes,
     startup,
+    notificationStates: (local ? localNotifications : workspaceNotifications)
+      .value?.states,
+    unreadTotals,
     source,
     selection,
     selected,
@@ -520,6 +693,8 @@ function useAppContainer(): AppViewProps {
 function AppView({
   changes,
   startup,
+  notificationStates,
+  unreadTotals,
   source,
   selection,
   selected,
@@ -593,6 +768,7 @@ function AppView({
                 connections={client.connections}
                 active={active?.key ?? null}
                 statuses={client.statuses}
+                unreadTotals={unreadTotals}
                 onSelect={selectConnection}
                 onAdd={addServer}
               />
@@ -650,6 +826,13 @@ function AppView({
                         className={classes.thumbnail}
                       />
                       <span className={classes.clip}>{agent.name}</span>
+                      <UnreadBadge
+                        count={
+                          notificationStates?.get(agent.id)?.unreadCount ?? 0n
+                        }
+                        muted={notificationStates?.get(agent.id)?.muted}
+                        locale={navigator.language || "en"}
+                      />
                     </UnstyledButton>
                   ))}
                 </nav>

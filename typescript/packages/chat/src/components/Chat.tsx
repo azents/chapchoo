@@ -16,6 +16,7 @@ import {
   Button,
   Group,
   Loader,
+  Menu,
   ScrollArea,
   Stack,
   Text,
@@ -27,6 +28,7 @@ import { OlderRecordsContainer } from "../containers/OlderRecordsContainer";
 import { useActivityIndicatorSize } from "../containers/useActivityIndicatorSize";
 import { activityStatus, nativeStatus, requestErrorLabel } from "../copy";
 import { MessageEditor } from "../MessageEditor";
+import { notificationCopy } from "../notificationCopy";
 import { ReturnToLatest } from "../ReturnToLatest";
 import { ActivitySettings } from "./ActivitySettings";
 import classes from "./Chat.module.css";
@@ -244,6 +246,7 @@ function VoiceFeedback({
 }
 
 export function Chat(props: ChatProps): ReactElement {
+  const notice = notificationCopy(props.locale);
   const { basePath, copy: c, floating: f, agent } = props;
   const voice = props.voice;
   const inCall = Boolean(voice && voice.phase !== "idle");
@@ -305,6 +308,14 @@ export function Chat(props: ChatProps): ReactElement {
   const supplyLink = useRef<HTMLButtonElement>(null);
   const promptLink = useRef<HTMLButtonElement>(null);
   const activityViewport = useRef<HTMLDivElement>(null);
+  const settingsTarget = useRef<HTMLDivElement>(null);
+  const opensAtSettings = useRef(false);
+  useLayoutEffect(() => {
+    if (props.opened && opensAtSettings.current && settingsTarget.current) {
+      opensAtSettings.current = false;
+      settingsTarget.current.scrollIntoView({ block: "start" });
+    }
+  });
   const returnTo = useRef<{ page: ChatSettingsPage; scroll: number } | null>(
     null,
   );
@@ -431,16 +442,52 @@ export function Chat(props: ChatProps): ReactElement {
             </div>
             <div className={classes.right}>
               {props.headerControls}
-              <ActionIcon
-                onClick={props.onOpen}
-                variant="subtle"
-                size="2.75rem"
-                aria-haspopup="dialog"
-                aria-label={c.activity}
-                className={classes.more}
-              >
-                <ChatIcon name="more" />
-              </ActionIcon>
+              {props.notifications ? (
+                <Menu shadow="md" position="bottom-end">
+                  <Menu.Target>
+                    <ActionIcon
+                      variant="subtle"
+                      size="2.75rem"
+                      aria-label={notice.menu}
+                      className={classes.more}
+                    >
+                      <ChatIcon name="more" />
+                    </ActionIcon>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Item component="a" {...props.detailLink}>
+                      {c.detail}
+                    </Menu.Item>
+                    <Menu.Item
+                      onClick={() => {
+                        opensAtSettings.current = true;
+                        props.onOpen();
+                      }}
+                    >
+                      {notice.settings}
+                    </Menu.Item>
+                    <Menu.Item onClick={props.onOpen}>{c.activity}</Menu.Item>
+                    <Menu.Divider />
+                    <Menu.Item
+                      disabled={props.notifications.busy}
+                      onClick={props.notifications.toggle}
+                    >
+                      {props.notifications.muted ? notice.unmute : notice.mute}
+                    </Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
+              ) : (
+                <ActionIcon
+                  onClick={props.onOpen}
+                  variant="subtle"
+                  size="2.75rem"
+                  aria-haspopup="dialog"
+                  aria-label={c.activity}
+                  className={classes.more}
+                >
+                  <ChatIcon name="more" />
+                </ActionIcon>
+              )}
             </div>
           </header>
           {failedToOpen ? (
@@ -484,6 +531,10 @@ export function Chat(props: ChatProps): ReactElement {
               viewportRef={f.viewportRef}
               type="hover"
               overscrollBehavior="auto"
+              onPointerDown={(event) => {
+                if (event.nativeEvent.isTrusted)
+                  props.notifications?.interact();
+              }}
               classNames={{
                 viewport: classes.viewport,
                 scrollbar: classes.scrollbar,
@@ -493,6 +544,18 @@ export function Chat(props: ChatProps): ReactElement {
                 role: "log",
                 "aria-label": c.message,
                 tabIndex: 0,
+                onTouchMove: (event) => {
+                  if (event.nativeEvent.isTrusted)
+                    props.notifications?.interact();
+                },
+                onKeyDown: (event) => {
+                  if (event.nativeEvent.isTrusted)
+                    props.notifications?.interact();
+                },
+                onWheel: (event) => {
+                  if (event.nativeEvent.isTrusted)
+                    props.notifications?.interact();
+                },
               }}
             >
               <div className={classes.conversation} ref={f.contentRef}>
@@ -535,6 +598,8 @@ export function Chat(props: ChatProps): ReactElement {
                 <ConversationBody
                   controls={props.conversation}
                   messages={props.messages}
+                  unreadMarker={props.notifications?.marker}
+                  unreadLabel={notice.readBoundary}
                   copy={c}
                   writable={props.writable}
                   nativeWritable={props.nativeWritable}
@@ -555,6 +620,10 @@ export function Chat(props: ChatProps): ReactElement {
             <footer
               className={classes.composerArea}
               ref={f.overlayRef}
+              onInput={(event) => {
+                if (event.nativeEvent.isTrusted)
+                  props.notifications?.interact();
+              }}
               onKeyDown={(event) => {
                 if (
                   voiceError &&
@@ -578,10 +647,17 @@ export function Chat(props: ChatProps): ReactElement {
               <ReturnToLatest
                 key={`return:${motionSource}`}
                 visible={f.detached && !voiceError}
-                unread={f.unseen}
+                unread={f.unseen || Boolean(props.notifications?.count)}
                 label={c.scrollDown}
-                unreadLabel={c.newMessages}
-                onLatest={props.messages.onLatest}
+                unreadLabel={
+                  props.notifications?.count
+                    ? notice.count(props.notifications.count)
+                    : c.newMessages
+                }
+                onLatest={() => {
+                  props.notifications?.jump();
+                  props.messages.onLatest();
+                }}
               />
               <ChatPresence key={`composer:${motionSource}`}>
                 {props.inputError ? (
@@ -719,7 +795,9 @@ export function Chat(props: ChatProps): ReactElement {
                             aria-label={c.send}
                             disabled={!props.sendable}
                             onPointerDown={(event) => event.preventDefault()}
-                            onClick={() => {
+                            onClick={(event) => {
+                              if (event.nativeEvent.isTrusted)
+                                props.notifications?.interact();
                               f.editorRef.current?.focus({
                                 preventScroll: true,
                               });
@@ -885,48 +963,50 @@ export function Chat(props: ChatProps): ReactElement {
                 </section>
               ) : null}
               {props.activityControls}
-              <ActivitySettings
-                label={c.settings}
-                model={
-                  selection ? (
-                    <ModelSelectionEntry
-                      controls={selection}
-                      buttonRef={modelButton}
-                    />
-                  ) : null
-                }
-                permission={
-                  selection &&
-                  (selection.permissionChoices.length > 0 ||
-                    selection.readFailed) ? (
-                    <ModelSelectionEntry
-                      controls={selection}
-                      kind="permission"
-                      buttonRef={permissionButton}
-                    />
-                  ) : null
-                }
-                supply={
-                  <Button
-                    ref={supplyLink}
-                    variant="default"
-                    fullWidth
-                    onClick={() => enterSettings("supply")}
-                  >
-                    {settingsPages.supply.title}
-                  </Button>
-                }
-                prompt={
-                  <Button
-                    ref={promptLink}
-                    variant="default"
-                    fullWidth
-                    onClick={() => enterSettings("prompt")}
-                  >
-                    {settingsPages.prompt.title}
-                  </Button>
-                }
-              />
+              <div ref={settingsTarget}>
+                <ActivitySettings
+                  label={c.settings}
+                  model={
+                    selection ? (
+                      <ModelSelectionEntry
+                        controls={selection}
+                        buttonRef={modelButton}
+                      />
+                    ) : null
+                  }
+                  permission={
+                    selection &&
+                    (selection.permissionChoices.length > 0 ||
+                      selection.readFailed) ? (
+                      <ModelSelectionEntry
+                        controls={selection}
+                        kind="permission"
+                        buttonRef={permissionButton}
+                      />
+                    ) : null
+                  }
+                  supply={
+                    <Button
+                      ref={supplyLink}
+                      variant="default"
+                      fullWidth
+                      onClick={() => enterSettings("supply")}
+                    >
+                      {settingsPages.supply.title}
+                    </Button>
+                  }
+                  prompt={
+                    <Button
+                      ref={promptLink}
+                      variant="default"
+                      fullWidth
+                      onClick={() => enterSettings("prompt")}
+                    >
+                      {settingsPages.prompt.title}
+                    </Button>
+                  }
+                />
+              </div>
               <div className={classes.summary}>
                 <span>
                   {agent.name} · {c.codex}

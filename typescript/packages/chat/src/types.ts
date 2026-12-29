@@ -146,6 +146,7 @@ export interface ChatProps {
   modelSelection?: ModelSelectionControls;
   conversation: ConversationControls;
   messages: MessageControls;
+  notifications?: import("./containers/useChatNotifications").ChatNotificationControls;
   recentRecords: ConversationRegion;
   recentRead: "ready" | "loading" | "error";
   onReadRecent: () => void;

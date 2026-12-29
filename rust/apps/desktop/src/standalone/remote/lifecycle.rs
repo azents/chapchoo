@@ -118,24 +118,6 @@ impl Service {
                 }
             });
         }
-        let notify = app.clone();
-        let store = self.host.store.clone();
-        workers.spawn(async move {
-            loop {
-                let Ok(mut events) = store.changes().subscribe() else {
-                    break;
-                };
-                let _ = notify.emit("local-agent-change", ());
-                while let Ok(change) = events.next().await {
-                    if matches!(
-                        change,
-                        chapchoo_changes::Change::Agent(_) | chapchoo_changes::Change::Reconcile
-                    ) {
-                        let _ = notify.emit("local-agent-change", ());
-                    }
-                }
-            }
-        });
         let grants = self.grants.clone();
         let unavailable = self.host.unavailable.clone();
         Ok(tokio::spawn(async move {

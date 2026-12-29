@@ -948,3 +948,53 @@ test("reconciles a new arrival beyond the bounded catch-up window", async () => 
     disconnect();
   }
 });
+
+test("fetches a new arrival reported while opening the unread window", async () => {
+  const { MessageReadSession } =
+    await import("@chapchoo/chat/containers/useMessageReader");
+  const initial = {
+    agentId: "fixture",
+    conversationId: "one",
+    through: 1n,
+    messages: [],
+    renderedAt: Date.now(),
+    window: { type: "latest" as const },
+  };
+  const session = new MessageReadSession(initial, false, false);
+  const windows: unknown[] = [];
+  const disconnect = session.connect(
+    ({ window }) => {
+      windows.push(window);
+      const order = BigInt(windows.length) + 2n;
+      if (order === 3n) session.getSnapshot().refresh();
+      return Promise.resolve({
+        ...initial,
+        window,
+        through: order,
+        messages: [
+          {
+            id: String(order),
+            role: "agent" as const,
+            text: String(order),
+            order,
+            receivedAt: order,
+          },
+        ],
+      });
+    },
+    undefined,
+    false,
+  );
+  try {
+    session.getSnapshot().openFrom({ order: 3n, receiptId: "3" });
+    await expect
+      .poll(() => session.getSnapshot().region.messages.map(({ id }) => id))
+      .toEqual(["3", "4"]);
+    expect(windows).toEqual([
+      { type: "after", order: 2n },
+      { type: "after", order: 3n, through: undefined },
+    ]);
+  } finally {
+    disconnect();
+  }
+});

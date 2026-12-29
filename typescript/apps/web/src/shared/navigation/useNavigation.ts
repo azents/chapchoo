@@ -23,6 +23,7 @@ import { useDocumentVisibility, useMediaQuery } from "@mantine/hooks";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { trpc } from "@/shared/rpc/client";
+import { retryTransientRead } from "@/shared/rpc/request-error";
 import { navigationOwnerMatches } from "./navigationOwner";
 import type { AgentNavigationProps } from "./AgentNavigation";
 import type { InitialNavigation } from "./types";
@@ -93,6 +94,14 @@ export function useNavigation({
     identity?.id ?? null,
   );
   const teamId = admittedIdentity && routeTeam && selected ? selected.id : "";
+  const notifications = trpc.conversations.notificationState.useQuery(
+    { teamId },
+    {
+      enabled: identity !== null && Boolean(teamId) && visibility === "visible",
+      retry: retryTransientRead,
+      refetchOnWindowFocus: true,
+    },
+  );
   const agentList = trpc.computers.list.useQuery(
     { teamId },
     {
@@ -260,6 +269,8 @@ export function useNavigation({
             createLabel: computerText.create,
             allAgentsLabel: copy.allAgents,
             items: agentList.data?.items ?? [],
+            notificationStates: notifications.data?.agents,
+            locale: display.value.language,
             selectedHandle:
               currentAgent && validHandle(currentAgent) ? currentAgent : null,
             agentHref: (handle) => agentChatPath(basePath, selected, handle),

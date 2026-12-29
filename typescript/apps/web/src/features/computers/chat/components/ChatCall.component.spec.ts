@@ -216,6 +216,9 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
         case "conversations.messages":
           value = storedMessages;
           break;
+        case "conversations.notificationState":
+          value = { agents: [], unreadTotal: 0 };
+          break;
         case "conversations.model":
           value = {};
           break;

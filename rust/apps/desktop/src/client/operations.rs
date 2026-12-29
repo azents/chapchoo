@@ -59,6 +59,9 @@ pub(crate) enum Operation {
     CancelDevice,
     AuthenticationResult,
     Current,
+    ReadNotificationState,
+    AdvanceReadPosition,
+    SetAgentMute,
     CallLease,
     ExchangeCallOffer,
     ReadCallCaptions,
@@ -298,6 +301,26 @@ impl Scope {
 }
 
 #[tauri::command]
+pub(crate) async fn desktop_client_unread_total(
+    state: State<'_, ClientState>,
+    account: AccountKey,
+    client_api_url: String,
+) -> Result<String, Error> {
+    let (channel, credential) = state.channel_for(&account, &client_api_url).await?;
+    let request = chat::NotificationStateRequest {
+        limit: 1,
+        ..Default::default()
+    };
+    let value = grpc(
+        ConversationsClient::new(channel)
+            .read_notification_state(authorized(&credential, request)?),
+    )
+    .await?
+    .into_inner();
+    Ok(value.unread_total.to_string())
+}
+
+#[tauri::command]
 pub(crate) async fn desktop_client_call(
     state: State<'_, ClientState>,
     scope: Scope,
@@ -460,6 +483,27 @@ pub(crate) async fn desktop_client_call(
         Operation::ExchangeCallOffer => direct!(exchange_call_offer, chat::OwnerCallOffer),
         Operation::ReadCallCaptions => direct!(read_call_captions, chat::CallCaptionRead),
         Operation::Current => direct!(current, chat::OwnerConversationRequest),
+        Operation::ReadNotificationState => owned!(
+            read_notification_state,
+            chat::NotificationStateRequest,
+            request,
+            request
+                .team_id
+                .as_deref()
+                .is_none_or(|team| team == scope.workspace_id)
+                && request
+                    .agent_id
+                    .as_deref()
+                    .is_none_or(|agent| scope.agent(agent))
+        ),
+        Operation::AdvanceReadPosition => {
+            scoped!(
+                advance_read_position,
+                chat::AdvanceReadPositionRequest,
+                scope
+            )
+        }
+        Operation::SetAgentMute => direct!(set_agent_mute, chat::SetAgentMuteRequest),
         Operation::SystemPrompt => direct!(system_prompt, chat::OwnerConversationRequest),
         Operation::GetSupply => direct!(get_supply, chat::OwnerConversationRequest),
         Operation::SaveSupply => direct!(save_supply, chat::SaveSupplyRequest),

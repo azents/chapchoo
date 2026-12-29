@@ -9,7 +9,11 @@ import type { AgentNavigationProps } from "./AgentNavigation";
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
 import type { ReactElement } from "react";
 
-function Fixture(): ReactElement {
+function Fixture({
+  showUnread = false,
+}: {
+  showUnread?: boolean;
+}): ReactElement {
   const [mobile, setMobile] = useState(false);
   const props: AgentNavigationProps = {
     basePath: "",
@@ -18,6 +22,14 @@ function Fixture(): ReactElement {
     createHref: "/teams/design/new-agent",
     createLabel: "Create Agent",
     allAgentsLabel: "All Agents",
+    notificationStates: showUnread
+      ? [
+          { agentId: "corgi", unreadCount: 0n, muted: false },
+          { agentId: "agent-1", unreadCount: 3n, muted: false },
+          { agentId: "agent-2", unreadCount: 12n, muted: false },
+          { agentId: "agent-3", unreadCount: 7n, muted: true },
+        ]
+      : [],
     selectedHandle: "corgi",
     agentHref: (handle) => `/teams/design/agents/${handle}/chat`,
     items: [
@@ -111,3 +123,5 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const TeamPage: Story = {};
+
+export const UnreadCounts: Story = { args: { showUnread: true } };

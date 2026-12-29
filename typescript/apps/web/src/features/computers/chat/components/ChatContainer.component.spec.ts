@@ -14,10 +14,20 @@ import type { Route } from "@playwright/test";
 
 test.use({ timezoneId: containerUser.display.timeZone });
 
-const chatRpc = /\/api\/trpc\/(?!computers\.tasks\.command(?:\?|$))/;
+const chatRpc =
+  /\/api\/trpc\/(?!(?:computers\.tasks\.command|conversations\.notificationState)(?:\?|$))/;
 const taskRpc = "**/api/trpc/computers.tasks.command";
 
 test.beforeEach(async ({ page }) => {
+  await page.route(
+    /\/api\/trpc\/conversations\.notificationState(?:\?|$)/,
+    (route) =>
+      route.fulfill({
+        json: {
+          result: { data: superjson.serialize({ agents: [], unreadTotal: 0 }) },
+        },
+      }),
+  );
   await page.route(taskRpc, async (route) => {
     expect(route.request().postDataJSON()).toMatchObject({
       json: { operation: "list" },
@@ -692,7 +702,7 @@ test("permissions can be saved independently of model discovery", async ({
   await page.goto(
     "/iframe.html?id=chat-container-transport--enqueue-failure&viewMode=story",
   );
-  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  await page.getByRole("button", { name: /^Activity: / }).click();
   const row = page.getByRole("button", { name: /^Permissions/ });
   await expect(row).toHaveText("Permissions");
   await row.click();
@@ -789,7 +799,7 @@ for (const width of [390, 1280]) {
       "/iframe.html?id=chat-container-transport--enqueue-failure&viewMode=story",
     );
     const open = page.getByRole("button", {
-      name: width === 390 ? "Activity: Corgi" : "Activity",
+      name: "Activity: Corgi",
       exact: true,
     });
     await open.click();
@@ -1185,9 +1195,7 @@ for (const outcome of [
         await expect(input).toHaveText("");
         await expect(input).toHaveAttribute("aria-readonly", "true");
         if (missing) {
-          await page
-            .getByRole("button", { name: "Activity", exact: true })
-            .click();
+          await page.getByRole("button", { name: /^Activity: / }).click();
           await page.getByRole("button", { name: "Set aside" }).click();
           await expect(input).toHaveAttribute("aria-readonly", "false");
           await input.fill("A different message");
@@ -1395,7 +1403,7 @@ test("opens a task report while the transcript is idle", async ({ page }) => {
   });
   const editor = page.getByRole("textbox", { name: "Message", exact: true });
   await editor.fill("Keep typing");
-  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  await page.getByRole("button", { name: /^Activity: / }).click();
   await page.getByRole("button", { name: "Revise cover" }).click();
   await page.getByRole("button", { name: "Open the revised cover" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();

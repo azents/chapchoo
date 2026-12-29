@@ -128,6 +128,11 @@ struct ClientRootView: View {
       }
     }
     .task { model.start() }
+    .task(id: scenePhase == .active ? activeScope : nil) {
+      if scenePhase == .active, let activeScope {
+        await model.reconcileInactiveUnread(excluding: activeScope)
+      }
+    }
     .tint(ChapchooTheme.accentText)
   }
 
@@ -564,6 +569,7 @@ private struct ClientWorkspaceView: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var agentList: WorkspaceAgentRead
   @State private var selected: ClientAgent?
+  @State private var explicitChatVisit = false
   @State private var restoring: String?
   @State private var servers = false
   @State private var creating = false
@@ -600,6 +606,7 @@ private struct ClientWorkspaceView: View {
         WorkspaceNavigationDrawer(
           page: $drawer, scope: active.scope, account: active.account,
           servers: model.registry.servers, state: agentList.state,
+          notifications: agentList.notifications, unreadTotals: model.unreadTotals,
           currentAgentID: selected?.id ?? restoring,
           showHome: closeChat, openAgent: openAgent, connectionAction: changeConnection,
           manageServers: {
@@ -636,6 +643,12 @@ private struct ClientWorkspaceView: View {
     .task {
       for await _ in active.changes.updates(.navigation) { await load() }
     }
+    .task(id: scenePhase) {
+      guard scenePhase == .active else { return }
+      for await _ in active.changes.updates(.notifications) {
+        await agentList.refreshNotifications()
+      }
+    }
     .task {
       if let restoring { await restore(restoring) }
     }
@@ -656,7 +669,8 @@ private struct ClientWorkspaceView: View {
       AgentChatView(
         active: active, agent: selected, session: model,
         didRefreshAgent: { Task { await load() } }, leaveChat: closeChat,
-        openNavigation: { drawer = .navigation }
+        openNavigation: { drawer = .navigation },
+        navigationVisible: showsDrawer, explicitVisit: explicitChatVisit
       )
       .id(selected.id)
     } else if let restoring {
@@ -697,10 +711,16 @@ private struct ClientWorkspaceView: View {
           Button {
             if !isSelected { openAgent(agent) }
           } label: {
-            Label {
-              Text(agent.name)
-            } icon: {
-              AgentMascot(assetKey: agent.mascot, size: 28)
+            HStack(spacing: ChapchooMetrics.smallSpacing) {
+              Label {
+                Text(agent.name)
+              } icon: {
+                AgentMascot(assetKey: agent.mascot, size: 28)
+              }
+              Spacer(minLength: 0)
+              ChapchooUnreadBadge(
+                count: agentList.notifications[agent.id]?.unreadCount ?? 0,
+                muted: agentList.notifications[agent.id]?.muted ?? false)
             }
           }
           .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -837,7 +857,13 @@ private struct ClientWorkspaceView: View {
                 .frame(width: ChapchooMetrics.touchTarget, height: ChapchooMetrics.touchTarget)
                 .background(
                   selected ? ChapchooTheme.selected : .clear,
-                  in: .rect(cornerRadius: ChapchooMetrics.controlRadius))
+                  in: .rect(cornerRadius: ChapchooMetrics.controlRadius)
+                )
+                .overlay(alignment: .topTrailing) {
+                  ChapchooUnreadBadge(
+                    count: model.unreadTotals[
+                      SessionScope(destination: server.destination, accountID: account.id)] ?? 0)
+                }
             }
             .accessibilityLabel("\(server.name) · \(account.email)")
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -901,11 +927,13 @@ private struct ClientWorkspaceView: View {
 
   private func openAgent(_ agent: ClientAgent) {
     restoring = nil
+    explicitChatVisit = true
     selected = agent
   }
 
   private func closeChat() {
     restoring = nil
+    explicitChatVisit = false
     selected = nil
     model.rememberChat(nil, in: active)
   }

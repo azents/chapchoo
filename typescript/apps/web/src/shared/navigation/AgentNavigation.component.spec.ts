@@ -47,3 +47,22 @@ test("mobile Team navigation contains the same Agent choices", async ({
     drawer.getByRole("link", { name: "Create Agent", exact: true }),
   ).toBeVisible();
 });
+
+test("Agent navigation shows unread counts and distinguishes muted notifications", async ({
+  page,
+}) => {
+  await page.goto(
+    "/iframe.html?id=navigation-team-agents--unread-counts&viewMode=story",
+  );
+  const sidebar = page.locator("aside");
+  const link = (handle: string) =>
+    sidebar.locator(`a[href$="/${handle}/chat"]`);
+
+  await expect(link("corgi")).not.toHaveAccessibleName(/new messages/);
+  await expect(link("agent-1")).toHaveAccessibleName(/3 new messages/);
+  await expect(link("agent-2")).toHaveAccessibleName(/12 new messages/);
+  await expect(link("agent-3")).toHaveAccessibleName(
+    /7 new messages, Notifications muted/,
+  );
+  await expect(link("agent-3").locator("[data-muted='true']")).toBeVisible();
+});

@@ -23,6 +23,7 @@ export interface FloatingChat {
   unseen: boolean;
   followLatest: (smooth?: boolean) => void;
   preserveHistory: () => void;
+  showReceipt: (id: string) => boolean;
 }
 /** Measured overlay clearance and explicit latest-follow intent, independent of status size. */
 export function useFloatingChat(
@@ -288,6 +289,27 @@ export function useFloatingChat(
     detached,
     unseen,
     followLatest,
+    showReceipt: (id): boolean => {
+      const viewport = viewportRef.current;
+      const element = document.getElementById(
+        `message-${encodeURIComponent(id)}`,
+      );
+      if (!viewport || !element || !viewport.contains(element)) return false;
+      following.current = false;
+      returning.current = false;
+      cancelAnimationFrame(frame.current);
+      const viewportTop = viewport.getBoundingClientRect().top;
+      const top = Math.max(
+        viewportTop,
+        profileRef.current?.getBoundingClientRect().bottom ?? 0,
+      );
+      historyAnchor.current = { element, top: top - viewportTop };
+      viewport.scrollTop += element.getBoundingClientRect().top - top;
+      setDetached(
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 1,
+      );
+      return true;
+    },
     preserveHistory: () => {
       const viewport = viewportRef.current;
       if (viewport) {
