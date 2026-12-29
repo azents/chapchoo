@@ -110,6 +110,7 @@ targets:
     info:
       path: Generated/NotificationService-Info.plist
       properties:
+        CFBundleDisplayName: Chapchoo Notifications
         ChapchooPushKeychainGroup: "$(CHAPCHOO_PUSH_KEYCHAIN_GROUP)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service

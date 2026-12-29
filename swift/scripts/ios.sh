@@ -298,6 +298,12 @@ verify_app() {
   xcrun vtool -show-build "$app/$executable" |
     awk -v platform="$platform" '$1 == "platform" && $2 == platform { found=1 } END { exit !found }'
   test -s "$app/Assets.car"
+  local extension_plist="$app/PlugIns/ChapchooNotificationService.appex/Info.plist" display_name
+  if ! display_name="$(plutil -extract CFBundleDisplayName raw -expect string "$extension_plist")" ||
+    [[ -z "${display_name//[[:space:]]/}" ]]; then
+    printf 'Missing notification extension display name in %s\n' "$extension_plist" >&2
+    return 1
+  fi
 }
 
 build_release() {
