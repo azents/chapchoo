@@ -268,6 +268,22 @@ impl Store {
             if let Some((first, last)) = request.visible {
                 checked_receipt!(connection, dialect, conversation, first);
                 checked_receipt!(connection, dialect, conversation, last);
+                diesel::sql_query(dialect.query(
+                    "DELETE FROM notification_deliveries
+                     WHERE conversation_id=? AND NOT handing_off AND due_at>?
+                       AND registration_id IN (SELECT id FROM notification_registrations WHERE owner_user_id=?)
+                       AND message_id IN (
+                         SELECT id FROM conversation_messages
+                         WHERE conversation_id=? AND receipt_order BETWEEN ? AND ?
+                       )"
+                ))
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<BigInt, _>(crate::directory::database_now!(connection, dialect))
+                .bind::<IdentitySql, _>(user)
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<BigInt, _>(first.order)
+                .bind::<BigInt, _>(last.order)
+                .execute(connection).await?;
             }
             if let Some(through) = request.through {
                 checked_receipt!(connection, dialect, conversation, through);
@@ -314,6 +330,15 @@ impl Store {
                 .execute(connection)
                 .await?;
             if changed != 0 {
+                if muted {
+                    diesel::sql_query(dialect.query(
+                        "DELETE FROM notification_deliveries WHERE NOT handing_off
+                         AND conversation_id IN (SELECT id FROM conversations WHERE agent_id=?)
+                         AND registration_id IN (SELECT id FROM notification_registrations WHERE owner_user_id=?)"
+                    ))
+                    .bind::<IdentitySql, _>(agent).bind::<IdentitySql, _>(user)
+                    .execute(connection).await?;
+                }
                 events.push(chapchoo_changes::Change::Agent(agent_id.to_owned()));
             }
             read_rows!(dialect, user, None::<EntityId>, Some(agent), None::<EntityId>, local, 1_i64)

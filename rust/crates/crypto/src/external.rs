@@ -56,6 +56,7 @@ pub enum ExternalSecretKind {
     GitHubDevice,
     GitHubAppUserGrant,
     GitHubBotKey,
+    NotificationRegistration,
     InstallationSettings,
 }
 
@@ -88,13 +89,15 @@ impl<'a> ExternalSecretContext<'a> {
                 ExternalSecretOwner::User(id),
                 ExternalSecretKind::GitHubPat
                 | ExternalSecretKind::GitHubDevice
-                | ExternalSecretKind::GitHubAppUserGrant,
+                | ExternalSecretKind::GitHubAppUserGrant
+                | ExternalSecretKind::NotificationRegistration,
             ) => id,
             (
                 _,
                 ExternalSecretKind::GitHubPat
                 | ExternalSecretKind::GitHubDevice
-                | ExternalSecretKind::GitHubAppUserGrant,
+                | ExternalSecretKind::GitHubAppUserGrant
+                | ExternalSecretKind::NotificationRegistration,
             ) => return Err(CryptoError::InvalidContext),
             (ExternalSecretOwner::Agent(_), _)
             | (_, ExternalSecretKind::McpBearer | ExternalSecretKind::GitHubBotKey) => {
@@ -136,6 +139,7 @@ impl<'a> ExternalSecretContext<'a> {
             ExternalSecretKind::GitHubDevice => b"github-device".as_slice(),
             ExternalSecretKind::GitHubAppUserGrant => b"github-app-user-grant".as_slice(),
             ExternalSecretKind::GitHubBotKey => b"github-bot-key".as_slice(),
+            ExternalSecretKind::NotificationRegistration => b"push-registration".as_slice(),
             ExternalSecretKind::InstallationSettings => b"installation-settings".as_slice(),
         };
         let mut bytes = b"chapchoo/external-secret\0".to_vec();
@@ -158,6 +162,7 @@ impl<'a> ExternalSecretContext<'a> {
             | ExternalSecretKind::GitHubAppRegistration
             | ExternalSecretKind::GitHubAppUserGrant
             | ExternalSecretKind::GitHubPat
+            | ExternalSecretKind::NotificationRegistration
             | ExternalSecretKind::GitHubBotKey => cipher.external_auth.as_slice(),
         }
     }

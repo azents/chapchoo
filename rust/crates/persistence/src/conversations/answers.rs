@@ -631,6 +631,11 @@ impl Store {
                 if !request.open && previous.is_open {
                     diesel::sql_query(dialect.query("UPDATE conversation_requests SET is_open=FALSE WHERE conversation_id=? AND responder_token=?"))
                         .bind::<IdentitySql,_>(id).bind::<Text,_>(&request.responder_token).execute(connection).await?;
+                    diesel::sql_query(dialect.query(
+                        "DELETE FROM notification_deliveries WHERE conversation_id=? AND request_occurrence_id=? AND NOT handing_off"
+                    ))
+                    .bind::<IdentitySql,_>(id).bind::<Text,_>(request.occurrence.occurrence().as_str())
+                    .execute(connection).await?;
                 }
                 let mut expired = previous.approval_expired_at.is_some();
                 if request.open && previous.is_open && !expired
@@ -663,6 +668,12 @@ impl Store {
                 .bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(route._execution_id)
                 .bind::<Text,_>(target.snapshot.as_str()).bind::<Text,_>(target.native_session.as_str())
                 .execute(connection).await?;
+            if let Some(deadline) = deadline {
+                super::notification_delivery::enroll!(
+                    connection, dialect, id, None::<EntityId>, Some(request.occurrence.occurrence().as_str()),
+                    database_time, deadline, database_time
+                );
+            }
             Ok(ConversationRequestObservation { approval_deadline_at: deadline, approval_expired: false })
         })
     }
@@ -793,6 +804,13 @@ impl Store {
             diesel::sql_query(dialect.query("INSERT INTO conversation_answers(id,conversation_id,request_id,responder_token,ordinal,occurrence_id,answer,accepted_at,delivery_state) VALUES(?,?,?,?,?,?,?,?,'ACCEPTED')"))
                 .bind::<IdentitySql,_>(operation).bind::<IdentitySql,_>(id).bind::<Text,_>(draft.request_id).bind::<Text,_>(draft.responder_token)
                 .bind::<BigInt,_>(request.ordinal).bind::<Text,_>(&request.occurrence_id).bind::<Binary,_>(&bytes).bind::<BigInt,_>(accepted_at).execute(connection).await?;
+            if request.approval_deadline_at.is_some() {
+                diesel::sql_query(dialect.query(
+                    "DELETE FROM notification_deliveries WHERE conversation_id=? AND request_occurrence_id=? AND NOT handing_off",
+                ))
+                .bind::<IdentitySql,_>(id).bind::<Text,_>(&request.occurrence_id)
+                .execute(connection).await?;
+            }
             let receipt = answer!(connection, dialect, id, draft.request_id)
                 .ok_or(StoreError::Integrity)?
                 .receipt()?;

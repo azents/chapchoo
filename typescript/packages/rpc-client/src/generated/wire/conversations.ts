@@ -44,6 +44,21 @@ export enum MessageRole {
   UNRECOGNIZED = -1,
 }
 
+export enum NotificationPlatform {
+  NOTIFICATION_PLATFORM_UNSPECIFIED = 0,
+  NOTIFICATION_PLATFORM_MAC = 1,
+  NOTIFICATION_PLATFORM_IOS = 2,
+  UNRECOGNIZED = -1,
+}
+
+export enum NotificationTransport {
+  NOTIFICATION_TRANSPORT_UNSPECIFIED = 0,
+  NOTIFICATION_TRANSPORT_LOCAL = 1,
+  NOTIFICATION_TRANSPORT_APNS = 2,
+  NOTIFICATION_TRANSPORT_FORWARDER = 3,
+  UNRECOGNIZED = -1,
+}
+
 export enum ConversationWorkTaskStatus {
   CONVERSATION_WORK_TASK_STATUS_UNSPECIFIED = 0,
   CONVERSATION_WORK_TASK_STATUS_PENDING = 1,
@@ -455,6 +470,49 @@ export interface AdvanceReadPositionRequest {
 export interface SetAgentMuteRequest {
   agentId: string;
   muted: boolean;
+}
+
+export interface NotificationClient {
+  platform: NotificationPlatform;
+  applicationId: string;
+  providerEnvironment: string;
+}
+
+export interface NotificationDeliveryChoice {
+  id: string;
+  transport: NotificationTransport;
+  name: string;
+  enrollmentOrigin?: string | undefined;
+}
+
+export interface NotificationDeliveryChoices {
+  choices: NotificationDeliveryChoice[];
+}
+
+export interface NotificationRegistration {
+  id: string;
+  generation: bigint;
+}
+
+export interface BindNotificationDestinationRequest {
+  client: NotificationClient | undefined;
+  installationId: string;
+  choiceId: string;
+  previous: NotificationRegistration | undefined;
+  recipientKey: Uint8Array;
+  providerRegistration: Uint8Array;
+}
+
+export interface NotificationReference {
+  agentId: string;
+  conversationId: string;
+  receiptId?: string | undefined;
+  permissionOccurrenceId?: string | undefined;
+}
+
+export interface LocalNotification {
+  reference: NotificationReference | undefined;
+  expiresAt: bigint;
 }
 
 export interface OwnerConversation {
@@ -5130,6 +5188,596 @@ export const SetAgentMuteRequest: MessageFns<SetAgentMuteRequest> = {
     const message = createBaseSetAgentMuteRequest();
     message.agentId = object.agentId ?? "";
     message.muted = object.muted ?? false;
+    return message;
+  },
+};
+
+function createBaseNotificationClient(): NotificationClient {
+  return { platform: 0, applicationId: "", providerEnvironment: "" };
+}
+
+export const NotificationClient: MessageFns<NotificationClient> = {
+  encode(message: NotificationClient, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.platform !== 0) {
+      writer.uint32(8).int32(message.platform);
+    }
+    if (message.applicationId !== "") {
+      writer.uint32(18).string(message.applicationId);
+    }
+    if (message.providerEnvironment !== "") {
+      writer.uint32(26).string(message.providerEnvironment);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): NotificationClient {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseNotificationClient();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.platform = reader.int32() as any;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.applicationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.providerEnvironment = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<NotificationClient>, I>>(base?: I): NotificationClient {
+    return NotificationClient.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<NotificationClient>, I>>(object: I): NotificationClient {
+    const message = createBaseNotificationClient();
+    message.platform = object.platform ?? 0;
+    message.applicationId = object.applicationId ?? "";
+    message.providerEnvironment = object.providerEnvironment ?? "";
+    return message;
+  },
+};
+
+function createBaseNotificationDeliveryChoice(): NotificationDeliveryChoice {
+  return { id: "", transport: 0, name: "", enrollmentOrigin: undefined };
+}
+
+export const NotificationDeliveryChoice: MessageFns<NotificationDeliveryChoice> = {
+  encode(message: NotificationDeliveryChoice, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.transport !== 0) {
+      writer.uint32(16).int32(message.transport);
+    }
+    if (message.name !== "") {
+      writer.uint32(26).string(message.name);
+    }
+    if (message.enrollmentOrigin !== undefined) {
+      writer.uint32(34).string(message.enrollmentOrigin);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): NotificationDeliveryChoice {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseNotificationDeliveryChoice();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.transport = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.enrollmentOrigin = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<NotificationDeliveryChoice>, I>>(base?: I): NotificationDeliveryChoice {
+    return NotificationDeliveryChoice.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<NotificationDeliveryChoice>, I>>(object: I): NotificationDeliveryChoice {
+    const message = createBaseNotificationDeliveryChoice();
+    message.id = object.id ?? "";
+    message.transport = object.transport ?? 0;
+    message.name = object.name ?? "";
+    message.enrollmentOrigin = object.enrollmentOrigin ?? undefined;
+    return message;
+  },
+};
+
+function createBaseNotificationDeliveryChoices(): NotificationDeliveryChoices {
+  return { choices: [] };
+}
+
+export const NotificationDeliveryChoices: MessageFns<NotificationDeliveryChoices> = {
+  encode(message: NotificationDeliveryChoices, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.choices) {
+      NotificationDeliveryChoice.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): NotificationDeliveryChoices {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseNotificationDeliveryChoices();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.choices.push(NotificationDeliveryChoice.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<NotificationDeliveryChoices>, I>>(base?: I): NotificationDeliveryChoices {
+    return NotificationDeliveryChoices.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<NotificationDeliveryChoices>, I>>(object: I): NotificationDeliveryChoices {
+    const message = createBaseNotificationDeliveryChoices();
+    message.choices = object.choices?.map((e) => NotificationDeliveryChoice.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseNotificationRegistration(): NotificationRegistration {
+  return { id: "", generation: 0n };
+}
+
+export const NotificationRegistration: MessageFns<NotificationRegistration> = {
+  encode(message: NotificationRegistration, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.generation !== 0n) {
+      if (BigInt.asIntN(64, message.generation) !== message.generation) {
+        throw new globalThis.Error("value provided for field message.generation of type int64 too large");
+      }
+      writer.uint32(16).int64(message.generation);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): NotificationRegistration {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseNotificationRegistration();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.generation = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<NotificationRegistration>, I>>(base?: I): NotificationRegistration {
+    return NotificationRegistration.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<NotificationRegistration>, I>>(object: I): NotificationRegistration {
+    const message = createBaseNotificationRegistration();
+    message.id = object.id ?? "";
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? BigInt(object.generation)
+      : 0n;
+    return message;
+  },
+};
+
+function createBaseBindNotificationDestinationRequest(): BindNotificationDestinationRequest {
+  return {
+    client: undefined,
+    installationId: "",
+    choiceId: "",
+    previous: undefined,
+    recipientKey: new Uint8Array(0),
+    providerRegistration: new Uint8Array(0),
+  };
+}
+
+export const BindNotificationDestinationRequest: MessageFns<BindNotificationDestinationRequest> = {
+  encode(message: BindNotificationDestinationRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.client !== undefined) {
+      NotificationClient.encode(message.client, writer.uint32(10).fork()).join();
+    }
+    if (message.installationId !== "") {
+      writer.uint32(18).string(message.installationId);
+    }
+    if (message.choiceId !== "") {
+      writer.uint32(26).string(message.choiceId);
+    }
+    if (message.previous !== undefined) {
+      NotificationRegistration.encode(message.previous, writer.uint32(34).fork()).join();
+    }
+    if (message.recipientKey.length !== 0) {
+      writer.uint32(42).bytes(message.recipientKey);
+    }
+    if (message.providerRegistration.length !== 0) {
+      writer.uint32(50).bytes(message.providerRegistration);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BindNotificationDestinationRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseBindNotificationDestinationRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.client = NotificationClient.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.installationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.choiceId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.previous = NotificationRegistration.decode(reader, reader.uint32());
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.recipientKey = reader.bytes();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.providerRegistration = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<BindNotificationDestinationRequest>, I>>(
+    base?: I,
+  ): BindNotificationDestinationRequest {
+    return BindNotificationDestinationRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BindNotificationDestinationRequest>, I>>(
+    object: I,
+  ): BindNotificationDestinationRequest {
+    const message = createBaseBindNotificationDestinationRequest();
+    message.client = (object.client !== undefined && object.client !== null)
+      ? NotificationClient.fromPartial(object.client)
+      : undefined;
+    message.installationId = object.installationId ?? "";
+    message.choiceId = object.choiceId ?? "";
+    message.previous = (object.previous !== undefined && object.previous !== null)
+      ? NotificationRegistration.fromPartial(object.previous)
+      : undefined;
+    message.recipientKey = object.recipientKey ?? new Uint8Array(0);
+    message.providerRegistration = object.providerRegistration ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBaseNotificationReference(): NotificationReference {
+  return { agentId: "", conversationId: "", receiptId: undefined, permissionOccurrenceId: undefined };
+}
+
+export const NotificationReference: MessageFns<NotificationReference> = {
+  encode(message: NotificationReference, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(18).string(message.conversationId);
+    }
+    if (message.receiptId !== undefined) {
+      writer.uint32(26).string(message.receiptId);
+    }
+    if (message.permissionOccurrenceId !== undefined) {
+      writer.uint32(34).string(message.permissionOccurrenceId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): NotificationReference {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseNotificationReference();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.receiptId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.permissionOccurrenceId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<NotificationReference>, I>>(base?: I): NotificationReference {
+    return NotificationReference.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<NotificationReference>, I>>(object: I): NotificationReference {
+    const message = createBaseNotificationReference();
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.receiptId = object.receiptId ?? undefined;
+    message.permissionOccurrenceId = object.permissionOccurrenceId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseLocalNotification(): LocalNotification {
+  return { reference: undefined, expiresAt: 0n };
+}
+
+export const LocalNotification: MessageFns<LocalNotification> = {
+  encode(message: LocalNotification, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.reference !== undefined) {
+      NotificationReference.encode(message.reference, writer.uint32(10).fork()).join();
+    }
+    if (message.expiresAt !== 0n) {
+      if (BigInt.asIntN(64, message.expiresAt) !== message.expiresAt) {
+        throw new globalThis.Error("value provided for field message.expiresAt of type int64 too large");
+      }
+      writer.uint32(16).int64(message.expiresAt);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LocalNotification {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseLocalNotification();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.reference = NotificationReference.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.expiresAt = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<LocalNotification>, I>>(base?: I): LocalNotification {
+    return LocalNotification.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LocalNotification>, I>>(object: I): LocalNotification {
+    const message = createBaseLocalNotification();
+    message.reference = (object.reference !== undefined && object.reference !== null)
+      ? NotificationReference.fromPartial(object.reference)
+      : undefined;
+    message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null) ? BigInt(object.expiresAt) : 0n;
     return message;
   },
 };

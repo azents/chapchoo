@@ -16,6 +16,7 @@ impl Host {
             self.answers.clone(),
             self.admission.clone(),
         )
+        .with_notifications(chapchoo_service::Notifications::new(self.store.clone()))
         .with_voice_signaling(self.computers.clone(), self.delivery.clone())
         .for_local_connection(self.owner.clone(), self.attachments.is_some())
     }
