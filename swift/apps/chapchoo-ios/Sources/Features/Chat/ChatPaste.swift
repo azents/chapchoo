@@ -43,10 +43,8 @@ struct PastedFile {
           }
         }
       }
-      guard url.startAccessingSecurityScopedResource() else { throw UploadIssue.failed }
-      defer { url.stopAccessingSecurityScopedResource() }
       try Task.checkCancellation()
-      return try await body(url)
+      return try await AttachmentSelection.file(url).withFile(body)
     }
     let path = URL.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: path) }

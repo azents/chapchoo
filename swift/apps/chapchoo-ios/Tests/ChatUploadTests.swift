@@ -2,6 +2,7 @@ import Foundation
 import GRPCCore
 import Testing
 import UIKit
+import UniformTypeIdentifiers
 
 @testable import Chapchoo
 
@@ -140,4 +141,19 @@ import UIKit
     return url
   }
   #expect(!FileManager.default.fileExists(atPath: url.path))
+}
+
+@MainActor
+@Test func pasteReadsAnAlreadyAccessibleFileURL() async throws {
+  let url = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  let bytes = Data("Local file".utf8)
+  try bytes.write(to: url)
+  defer { try? FileManager.default.removeItem(at: url) }
+  let provider = NSItemProvider(object: url as NSURL)
+  provider.suggestedName = "notes.txt"
+  let file = try #require(PastedFile(provider))
+  #expect(file.type == .fileURL)
+  let contents = try await file.withFile { try Data(contentsOf: $0) }
+  #expect(contents == bytes)
+  #expect(FileManager.default.fileExists(atPath: url.path))
 }
