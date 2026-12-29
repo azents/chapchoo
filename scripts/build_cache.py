@@ -19,11 +19,11 @@ from typing import BinaryIO
 if __package__:
     from .build_inventory import LIMIT, git_output
     from .build_metrics import Metrics, acquire, activity, execute
-    from .cargo_cache import trim_cargo
+    from .cargo_cache import restore_libraries, retire_expanded, trim_cargo
 else:
     from build_inventory import LIMIT, git_output
     from build_metrics import Metrics, acquire, activity, execute
-    from cargo_cache import trim_cargo
+    from cargo_cache import restore_libraries, retire_expanded, trim_cargo
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -290,12 +290,14 @@ def run(
             env["IOS_DERIVED_DATA_PATH"] = str(work / "DerivedData")
             env["IOS_CODEGEN_SCRATCH"] = str(work / "rpc-codegen")
         status = 1
+        restored = {}
         work.mkdir(exist_ok=kind == "cargo")
         try:
             if archive.is_symlink():
                 raise RuntimeError("Unexpected archive link")
             if kind == "cargo":
                 select_cargo_checkout(work, checkout or ROOT)
+                restored = restore_libraries(work, directory / "active")
             elif snapshot and archive.exists():
                 restore = subprocess.run(
                     ["tar", "-xf", str(archive), "-C", str(work)], check=False
@@ -329,7 +331,11 @@ def run(
                 pack(work, archive)
                 metrics.sample(refresh=False)
         finally:
-            if kind != "cargo":
+            if kind == "cargo":
+                retire_expanded(restored)
+                if (directory / "active").exists():
+                    shutil.rmtree(directory / "active")
+            else:
                 shutil.rmtree(work)
             # Reclaim obsolete files on interrupted builds as well as regular exits.
             other = prune(directory)

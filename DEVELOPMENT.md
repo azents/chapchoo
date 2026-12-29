@@ -70,7 +70,11 @@ When total usage exceeds the target, the manager removes stale Cargo units
 first. It keeps recently used units for up to a day, with a 4 GB safety
 limit across managed Cargo directories to contain growth during heavy use.
 Under pressure it evicts cached test executables first, then other cached
-executables before recent shared libraries. Final products in the project's
+executables. With zstd available, it compresses large libraries before
+evicting shared dependencies. The next managed Cargo command restores their
+original timestamps before checking fingerprints and reuses the compressed
+copy when the library stays unchanged. Damaged streams become cache misses.
+Final products in the project's
 target directory are preserved. Interrupted builds also run cleanup when
 control returns to the wrapper.
 Turbo entries, Webpack packs and compressed snapshots share a separate

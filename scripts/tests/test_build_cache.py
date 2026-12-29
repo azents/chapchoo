@@ -12,7 +12,7 @@ from unittest.mock import patch
 from scripts.build_cache import LIMIT, allocated, cache_identity, pack, prune, run
 from scripts.build_inventory import Usage, discover, measure, worktrees
 from scripts.build_metrics import Metrics, activity, duration, reuse, slow_units
-from scripts.cargo_cache import trim_cargo
+from scripts.cargo_cache import restore_libraries, retire_expanded, trim_cargo
 
 
 class BuildCacheTests(unittest.TestCase):
@@ -125,6 +125,96 @@ elif sys.argv[1] == 'fail':
         self.assertFalse(any(p.exists() for p in stale))
         trim_cargo(self.root, 0, ceiling=0)
         self.assertFalse(fresh.exists())
+
+    @unittest.skipUnless(shutil.which("zstd"), "requires zstd")
+    def test_pressure_preserves_libraries_and_does_not_restore_old_outputs(self):
+        work = self.root / ("a" * 16 + "-cargo")
+        scratch = self.root / "active"
+        deps = work / "debug/deps"
+        deps.mkdir(parents=True)
+        raw = b"a" * 3_000_000
+        library = deps / "libshared-0123456789abcdef.rlib"
+        library.write_bytes(raw)
+        compressed = library.with_suffix(".rlib.zst")
+        modified = library.stat().st_mtime_ns
+        trim_cargo(self.root, 0, ceiling=100_000)
+        self.assertFalse(library.exists())
+        self.assertLess(allocated(compressed), 100_000)
+        original_inode = compressed.stat().st_ino
+        restored = restore_libraries(work, scratch)
+        self.assertEqual(library.read_bytes(), raw)
+        self.assertEqual(library.stat().st_mtime_ns, modified)
+        self.assertFalse(compressed.exists())
+        retire_expanded(restored)
+        self.assertEqual(compressed.stat().st_ino, original_inode)
+        restored = restore_libraries(work, scratch)
+        library.write_bytes(b"recompiled")
+        retire_expanded(restored)
+        self.assertFalse(compressed.exists())
+        self.assertEqual(library.read_bytes(), b"recompiled")
+
+    @unittest.skipUnless(shutil.which("zstd"), "requires zstd")
+    def test_failed_or_interrupted_restore_cannot_overwrite_compiler_output(self):
+        work = self.root / ("a" * 16 + "-cargo")
+        deps = work / "debug/deps"
+        deps.mkdir(parents=True)
+        library = deps / "libshared-0123456789abcdef.rmeta"
+        packed = library.with_suffix(".rmeta.zst")
+        packed.write_bytes(b"truncated")
+        self.assertFalse(restore_libraries(work, self.root / "active"))
+        self.assertEqual(list(deps.iterdir()), [])
+        library.write_bytes(b"new")
+        packed.write_bytes(b"old")
+        self.assertFalse(restore_libraries(work, self.root / "active"))
+        self.assertEqual(library.read_bytes(), b"new")
+        self.assertFalse(packed.exists())
+
+    @unittest.skipUnless(
+        shutil.which("zstd") and shutil.which("cargo"), "requires zstd and Cargo"
+    )
+    def test_cargo_reports_fresh_after_compaction_and_rebuilds_on_edit(self):
+        checkout = self.root.resolve()
+        src = checkout / "rust/src"
+        src.mkdir(parents=True)
+        store = checkout / "store"
+        subprocess.run(
+            ["git", "init", "-q", checkout],
+            env={"PATH": os.environ["PATH"]},
+            check=True,
+        )
+        (src.parent / "Cargo.toml").write_text(
+            '[package]\nname="chapchoo-probe"\nversion="0.1.0"\nedition="2021"\n'
+            "[profile.dev]\nincremental=false\n"
+        )
+        source = src / "lib.rs"
+        source.write_text("pub static DATA: [u8; 3_000_000] = [1; 3_000_000];\n")
+        command = [
+            "cargo",
+            "build",
+            "--offline",
+            "--timings",
+            "--manifest-path",
+            str(src.parent / "Cargo.toml"),
+            "--target-dir",
+            str(src.parent / "target"),
+        ]
+        with patch("scripts.build_metrics.inventory", return_value=[]):
+            self.assertEqual(run(store, command, "cargo", checkout=checkout), 0)
+            # Drop the fixture's public hard link on filesystems where Cargo
+            # shares its inode with the intermediate library.
+            (src.parent / "target/debug/libchapchoo_probe.rlib").unlink()
+            trim_cargo(store, 0, ceiling=1_000_000)
+            self.assertTrue(list(store.glob("*-cargo/debug/deps/*.rlib.zst")))
+            self.assertEqual(run(store, command, "cargo", checkout=checkout), 0)
+            self.assertIn(
+                "Cargo reused 1/1", (store / "history.log").read_text().splitlines()[-1]
+            )
+            source.write_text("pub static DATA: [u8; 3_000_000] = [2; 3_000_000];\n")
+            self.assertEqual(run(store, command, "cargo", checkout=checkout), 0)
+            self.assertIn(
+                "Cargo reused 0/1", (store / "history.log").read_text().splitlines()[-1]
+            )
+            self.assertFalse(list(store.glob("*-cargo/debug/deps/*.rlib.zst")))
 
     def test_disk_sampling_retries_transient_object_replacement(self):
         metrics = Metrics(self.root, self.root, "server build")

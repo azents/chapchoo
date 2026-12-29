@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
+import subprocess
+import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -13,6 +16,70 @@ from pathlib import Path
 # one recent working set, with a shared ceiling across profiles and clones.
 HOT_LIMIT = 4_000_000_000
 RECENT = 24 * 60 * 60
+LIBRARY = re.compile(r"lib[\w-]+-[0-9a-f]{16}\.(?:rlib|rmeta)")
+MIN_LIBRARY = 2_000_000
+
+
+def transcode(source: Path, target: Path, *, unpack: bool) -> bool:
+    """Publish complete zstd streams only, preserving Cargo's nanosecond timestamps."""
+    info = source.lstat()
+    if not stat.S_ISREG(info.st_mode) or os.path.lexists(target):
+        return False
+    with tempfile.NamedTemporaryFile(dir=source.parent, delete=False) as output:
+        tmp = Path(output.name)
+        try:
+            mode = ["-d"] if unpack else ["-1", "--single-thread"]
+            result = subprocess.run(
+                ["zstd", "-qq", *mode, "-c", source], stdout=output, check=False
+            )
+            if result.returncode or (
+                not unpack and tmp.stat().st_blocks >= info.st_blocks
+            ):
+                return False
+            os.utime(tmp, ns=(info.st_atime_ns, info.st_mtime_ns))
+            tmp.replace(target)
+            return True
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def restore_libraries(work: Path, scratch: Path) -> dict[Path, tuple[Path, int]]:
+    """Expand managed libraries before Cargo validates their fingerprints."""
+    restored = {}
+    available = shutil.which("zstd")
+    for base, dirs, files in os.walk(work):
+        if len(Path(base).relative_to(work).parts) >= 3:
+            dirs.clear()
+        if Path(base).name != "deps":
+            continue
+        dirs.clear()
+        for name in files:
+            if not name.endswith(".zst") or not LIBRARY.fullmatch(name[:-4]):
+                continue
+            packed = Path(base) / name
+            library = packed.with_suffix("")
+            if available and transcode(packed, library, unpack=True):
+                # Never leave an old stream in the live store during compilation.
+                # An interrupted rebuild may remove or replace the library.
+                scratch.mkdir(exist_ok=True)
+                saved = packed.replace(scratch / str(len(restored)))
+                restored[library] = (saved, library.stat().st_ctime_ns)
+            else:
+                # A corrupt stream is a miss. On interruption the live file wins.
+                packed.unlink()
+    return restored
+
+
+def retire_expanded(restored: dict[Path, tuple[Path, int]]) -> None:
+    """Reuse the compressed copy only if Cargo left the restored file untouched."""
+    for library, (saved, stamp) in restored.items():
+        if library.is_file() and library.lstat().st_ctime_ns == stamp:
+            info = library.stat()
+            os.utime(saved, ns=(info.st_atime_ns, info.st_mtime_ns))
+            saved.replace(library.with_suffix(library.suffix + ".zst"))
+            library.unlink()
+        else:
+            saved.unlink()
 
 
 def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
@@ -86,9 +153,35 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
             return (0, ages[key])
         return (leaves.get(key, 3), ages[key])
 
+    compressed = False
     for key in sorted(groups, key=priority):
         if total <= target or (total <= ceiling and ages[key] >= cutoff):
             break
+        if not compressed and priority(key)[0] == 3 and shutil.which("zstd"):
+            compressed = True
+            # Reclaim space from the largest libraries before evicting shared
+            # build scripts or foundational crates and invalidating their users.
+            candidates = [
+                (path.lstat().st_blocks, path, group, index)
+                for group, files in groups.items()
+                if priority(group)[0] == 3
+                for index, path in enumerate(files)
+                if path.parent == group[0] / "deps"
+                and len(path.relative_to(directory).parts) in (4, 5)
+                and LIBRARY.fullmatch(path.name)
+            ]
+            for blocks, path, group, index in sorted(candidates, reverse=True):
+                if total <= ceiling or blocks * 512 < MIN_LIBRARY:
+                    break
+                packed = path.with_suffix(path.suffix + ".zst")
+                if path.lstat().st_nlink == 1 and transcode(path, packed, unpack=False):
+                    path.unlink()
+                    groups[group][index] = packed
+                    saved = (blocks - packed.stat().st_blocks) * 512
+                    sizes[group] -= saved
+                    total -= saved
+            if total <= ceiling:
+                break
         for item in reversed(groups[key]):
             if item.is_symlink() or not item.is_dir():
                 item.unlink()
