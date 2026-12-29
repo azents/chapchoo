@@ -1,7 +1,8 @@
 {
   "bundle": {
     "externalBin": [
-      "target/macos-helpers/chapchoo-attachment-identity"
+      "target/macos-helpers/chapchoo-attachment-identity",
+      "target/macos-helpers/chapchoo-notification-center"
     ]
   }
 }

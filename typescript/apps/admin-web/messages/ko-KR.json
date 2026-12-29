@@ -29,6 +29,16 @@
     "stale": "저장된 설정이 바뀌었습니다. 다시 불러온 뒤 저장하세요.",
     "saveUnknown": "저장 결과를 확인하지 못했습니다. 설정을 다시 불러온 뒤 시도하세요."
   },
+  "AdminPushDelivery": {
+    "title": "대화 푸시 알림",
+    "enabled": "원격 푸시 발송 허용",
+    "environment": "{variable}에서 관리합니다.",
+    "scope": "이 설치에 설정된 푸시 서비스에 적용됩니다.",
+    "loading": "푸시 알림 설정을 불러오는 중…",
+    "clear": "기본값으로 복원",
+    "reload": "설정 다시 불러오기",
+    "saveError": "푸시 알림 설정을 불러오거나 저장할 수 없습니다."
+  },
   "AdminComputerDisplay": {
     "title": "컴퓨터 표시",
     "delay": "시작 지연 표시 기준 (밀리초)",

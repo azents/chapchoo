@@ -8,8 +8,12 @@ struct AgentChatView: View {
   let didRefreshAgent: () -> Void
   let leaveChat: () -> Void
   let openNavigation: () -> Void
+  let navigationVisible: Bool
+  let notification: VerifiedNotification?
+  @State private var pendingVisit: Bool
   @State private var model: ChatModel
   @State private var voice = ChatVoiceCall()
+  @Environment(IOSPush.self) private var push
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,6 +21,9 @@ struct AgentChatView: View {
   @State private var displayedHead: TranscriptHead?
   @State private var headerHeight: CGFloat = 0
   @State private var viewportHeight: CGFloat = 0
+  @State private var receiptFrames = ReceiptFrames()
+  @State private var gestureHead: Int64?
+  @State private var jumpRequested = false
   @State private var composerHeight: CGFloat = 0
   private let composerBottomSpacing: CGFloat = 6
   @State private var details = false
@@ -25,6 +32,8 @@ struct AgentChatView: View {
   @State private var taskHistory = false
   @State private var settings = false
   @State private var activity = false
+  @State private var savedReplies = false
+  @State private var hasSavedReplies = false
   @State private var attachmentPicker: AttachmentPicker?
   @State private var photos: [PhotosPickerItem] = []
   @State private var question: LiveChatQuestion?
@@ -33,18 +42,36 @@ struct AgentChatView: View {
 
   private var palette: AgentColors { AgentColors(model.agent.palette) }
 
+  private var receiptBounds: Range<CGFloat>? {
+    let bottom = viewportHeight - composerHeight
+    guard headerHeight > 0, composerHeight > 0, bottom > headerHeight else { return nil }
+    return headerHeight..<bottom
+  }
+
   init(
     active: ActiveClient, agent: ClientAgent, session: ClientModel,
     didRefreshAgent: @escaping () -> Void,
-    leaveChat: @escaping () -> Void, openNavigation: @escaping () -> Void
+    leaveChat: @escaping () -> Void, openNavigation: @escaping () -> Void,
+    navigationVisible: Bool = false, explicitVisit: Bool = false,
+    notification: VerifiedNotification? = nil
   ) {
     self.active = active
     self.didRefreshAgent = didRefreshAgent
     self.leaveChat = leaveChat
     self.openNavigation = openNavigation
+    self.navigationVisible = navigationVisible
+    self.notification = notification
+    _pendingVisit = State(initialValue: explicitVisit)
     let chat = ChatModel(active: active, agent: agent, session: session)
     _model = State(initialValue: chat)
     _scroll = State(initialValue: TranscriptScroll(selected: chat.initialAnchor))
+  }
+
+  private func handleAudioInterruption(_ note: Notification) {
+    let interruption = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+    if interruption == AVAudioSession.InterruptionType.began.rawValue {
+      voice.interrupt()
+    }
   }
 
   private func locateTaskReport() {
@@ -55,6 +82,36 @@ struct AgentChatView: View {
     } else if model.hasOlder, !model.loadingOlder {
       model.readOlder()
     }
+  }
+
+  private func observeReadableMessages() {
+    guard scenePhase == .active, model.notificationState != nil,
+      !navigationVisible, !details, !settings, !activity, !savedReplies,
+      question == nil, taskReport == nil, !taskHistory, let receiptBounds,
+      let head = jumpRequested
+        ? model.verifiedJumpTail?.order
+        : (pendingVisit ? model.visibleMessages.last?.order : gestureHead)
+    else { return }
+    let visible = receiptFrames.visible(in: receiptBounds)
+    guard !visible.isEmpty else { return }
+    if pendingVisit, let marker = model.unreadMarker, !visible.contains(marker) { return }
+    if jumpRequested {
+      guard let latest = model.verifiedJumpTail, visible.contains(latest.id) else { return }
+    }
+    model.acknowledge(visibleIDs: visible, endingAt: head, jump: jumpRequested) {
+      conversation, orders, through in
+      push.noteRead(active.scope, conversation: conversation, orders: orders, through: through)
+    }
+    jumpRequested = false
+    pendingVisit = false
+  }
+
+  private func acknowledgeFromComposer() {
+    guard scroll.following else { return }
+    pendingVisit = false
+    gestureHead = model.visibleMessages.last?.order
+    observeReadableMessages()
+    gestureHead = nil
   }
 
   private func openTaskChatAfterDismissal() {
@@ -70,6 +127,17 @@ struct AgentChatView: View {
       taskReport = id
       locateTaskReport()
     }
+  }
+
+  private func refreshSavedReplies() {
+    guard let conversation = model.state.conversationID else {
+      hasSavedReplies = false
+      return
+    }
+    hasSavedReplies =
+      (try? PendingNotificationReply.saved(in: active.scope).contains {
+        $0.agentID == model.agent.id && $0.conversationID == conversation
+      }) == true
   }
 
   var body: some View {
@@ -119,6 +187,7 @@ struct AgentChatView: View {
     } action: {
       viewportHeight = $0
     }
+    .onChange(of: receiptBounds) { observeReadableMessages() }
     .chapchooCanvas()
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(isCompact ? .hidden : .visible, for: .navigationBar)
@@ -130,11 +199,44 @@ struct AgentChatView: View {
     .task(id: scenePhase) {
       if scenePhase == .active { await model.showWhileActive() }
     }
+    .task(id: notification?.sourceId) {
+      guard let notification else { return }
+      if notification.kind == .message {
+        scroll.beginReading()
+        await model.revealNotification(notification)
+      } else if notification.stillDeliverable {
+        do {
+          let snapshot = try await active.chatSnapshot(model.agent)
+          guard snapshot.capture.conversationID == notification.conversationId else { return }
+          let current = try await active.liveQuestions(snapshot)
+          try Task.checkCancellation()
+          if let request = current.first(where: { $0.occurrenceID == notification.sourceId }),
+            case .permission = request.content
+          {
+            question = request
+          } else {
+            fileError = String(localized: "This permission request is no longer open.")
+          }
+        } catch is CancellationError {
+          return
+        } catch {
+          fileError = ClientModel.message(error)
+        }
+      }
+    }
     .task(id: scenePhase == .active && model.recoveryActive) {
       if scenePhase == .active { await model.recoverReads() }
     }
+    .task(id: scenePhase == .active && model.notificationRecoveryActive) {
+      if scenePhase == .active { await model.recoverNotifications() }
+    }
     .onChange(of: scenePhase) {
-      if scenePhase != .active { model.stopForeground() }
+      if scenePhase != .active {
+        gestureHead = nil
+        jumpRequested = false
+        pendingVisit = false
+        model.stopForeground()
+      }
     }
     .onChange(of: transcriptHead, initial: true) { _, head in
       let animate = previousHead != nil
@@ -149,14 +251,10 @@ struct AgentChatView: View {
     .onChange(of: !model.draft.isEmpty || !model.uploads.isEmpty) { _, composing in
       if composing { voice.dismissIssue() }
     }
-    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
-      note in
-      if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-        == AVAudioSession.InterruptionType.began.rawValue
-      {
-        voice.interrupt()
-      }
-    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification),
+      perform: handleAudioInterruption
+    )
     .onDisappear {
       voice.end()
       model.stopForeground()
@@ -308,10 +406,25 @@ struct AgentChatView: View {
         Button("Check Delivery") { model.confirmDelivery(last) }
           .disabled(model.working || !model.connected)
       }
+      if hasSavedReplies {
+        Button("Saved replies", systemImage: "arrowshape.turn.up.left") { savedReplies = true }
+      }
       if model.current != nil {
         Button("Agent Details", systemImage: "person.crop.circle") { details = true }
         Button("Execution Settings", systemImage: "slider.horizontal.3") { settings = true }
         Button("Work Status", systemImage: "list.bullet.rectangle") { activity = true }
+      }
+      if let state = model.notificationState {
+        Button {
+          model.toggleNotifications()
+        } label: {
+          if state.muted {
+            Label("Unmute notifications", systemImage: "bell")
+          } else {
+            Label("Mute notifications", systemImage: "bell.slash")
+          }
+        }
+        .disabled(model.mutingNotifications)
       }
       if model.canStop {
         Button("Stop Agent Work", systemImage: "stop.circle", role: .destructive) { model.stop() }
@@ -379,18 +492,35 @@ struct AgentChatView: View {
           .chatColumn()
         }
         ForEach(model.visibleMessages) { message in
-          MessageRow(
-            agent: model.agent, message: message,
-            preview: { attachment in
-              guard let conversation = model.state.conversationID else { return nil }
-              return try? await active.chatPreview(
-                attachment, message: message, agent: model.agent, conversationID: conversation)
-            },
-            open: { attachment in model.openOriginal(attachment, message: message) }
-          )
+          VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+            if model.unreadMarker == message.id {
+              HStack(spacing: ChapchooMetrics.smallSpacing) {
+                Divider()
+                Text("Read up to here").font(.caption.weight(.semibold))
+                Divider()
+              }
+              .foregroundStyle(palette.ink)
+            }
+            MessageRow(
+              agent: model.agent, message: message,
+              preview: { attachment in
+                guard let conversation = model.state.conversationID else { return nil }
+                return try? await active.chatPreview(
+                  attachment, message: message, agent: model.agent, conversationID: conversation)
+              },
+              open: { attachment in model.openOriginal(attachment, message: message) }
+            )
+          }
           .chatColumn()
           .transcriptArrival(previous?.precedes(message) == true)
           .id(message.id)
+          .background {
+            GeometryReader { geometry in
+              Color.clear.preference(
+                key: ReceiptFramePreference.self,
+                value: [message.id: geometry.frame(in: .scrollView(axis: .vertical))])
+            }
+          }
         }
         if !model.state.loaded, model.headlineError == nil {
           ChapchooLoading("Loading conversation…")
@@ -413,6 +543,10 @@ struct AgentChatView: View {
       .scrollTargetLayout()
       .padding(.top, ChapchooTheme.contentPadding)
       .padding(.bottom, bottomInset + ChapchooTheme.contentPadding)
+      .onPreferenceChange(ReceiptFramePreference.self) { frames in
+        receiptFrames.items = frames
+        observeReadableMessages()
+      }
     }
     // Lazy rows must stay inside the scroll viewport until they leave the
     // fade. Keep the top anchor clear of the header and include the composer
@@ -424,10 +558,51 @@ struct AgentChatView: View {
     .accessibilityIdentifier("chat-transcript")
     .defaultScrollAnchor(.bottom, for: .alignment)
     .transcriptScroll($scroll, latest: model.visibleMessages.last?.id, tolerance: 1)
+    .onScrollPhaseChange { _, phase in
+      if phase == .interacting
+        || (phase == .decelerating && gestureHead == nil && !jumpRequested)
+      {
+        pendingVisit = false
+        jumpRequested = false
+        gestureHead = model.visibleMessages.last?.order
+        observeReadableMessages()
+      } else if phase == .idle {
+        observeReadableMessages()
+        gestureHead = nil
+      }
+    }
+    .simultaneousGesture(
+      TapGesture().onEnded {
+        pendingVisit = false
+        gestureHead = model.visibleMessages.last?.order
+        observeReadableMessages()
+        gestureHead = nil
+      }
+    )
     .onChange(of: scroll.readingAnchor) { model.visibleAnchorChanged(scroll.readingAnchor) }
-    .onChange(of: model.scrollingTo) {
-      if !scroll.following, let id = model.scrollingTo {
+    .onChange(of: model.scrollingTo, initial: true) {
+      if let id = model.scrollingTo, !jumpRequested,
+        !scroll.following || id == model.unreadMarker
+      {
+        scroll.beginReading()
         scroll.position.scrollTo(id: id, anchor: .top)
+      }
+    }
+    .onChange(of: model.verifiedJumpTail?.id) { observeReadableMessages() }
+    .onChange(of: model.notificationState) { observeReadableMessages() }
+    .onChange(of: model.state.conversationID, initial: true) { refreshSavedReplies() }
+    .onReceive(NotificationCenter.default.publisher(for: PendingNotificationReply.didChange)) { _ in
+      refreshSavedReplies()
+    }
+    .sheet(isPresented: $savedReplies) {
+      if let conversation = model.state.conversationID {
+        SavedNotificationReplies(
+          active: active, agentID: model.agent.id, conversationID: conversation)
+      }
+    }
+    .task(id: model.notificationState?.muted) {
+      if model.notificationState?.muted == true {
+        await push.removeMutedAlerts(active.scope, agent: model.agent.id)
       }
     }
     .onChange(of: Set(model.questions.map(\.id))) { previous, current in
@@ -453,13 +628,23 @@ struct AgentChatView: View {
     .overlay(alignment: .bottom) {
       if !scroll.following && voice.issue == nil {
         Button {
+          pendingVisit = false
+          gestureHead = nil
+          jumpRequested = true
           withAnimation(reduceMotion ? nil : .easeInOut) { scroll.follow() }
+          observeReadableMessages()
         } label: {
           HStack(spacing: 6) {
             Image(systemName: "arrow.down").font(.body).accessibilityHidden(true)
-            Text(scroll.unseen ? "View new messages" : "Scroll down")
-              .font(.footnote)
-              .contentTransition(.opacity)
+            Group {
+              if let count = model.notificationState?.unreadCount, count > 0 {
+                Text("\(count) unread messages")
+              } else {
+                Text(scroll.unseen ? "View new messages" : "Scroll down")
+              }
+            }
+            .font(.footnote)
+            .contentTransition(.opacity)
           }
           .foregroundStyle(palette.ink)
           .padding(.horizontal, 14)
@@ -569,7 +754,14 @@ struct AgentChatView: View {
       VStack(alignment: .leading, spacing: 4) {
         let placeholder = String(localized: "\(model.agent.name) · Message")
         ChatEditor(
-          text: Binding(get: { model.draft }, set: { model.draft = $0 }),
+          text: Binding(
+            get: { model.draft },
+            set: {
+              guard model.draft != $0 else { return }
+              model.draft = $0
+              acknowledgeFromComposer()
+            }
+          ),
           focused: $composerFocused, label: placeholder, attach: model.upload
         )
         .overlay(alignment: .topLeading) {
@@ -600,6 +792,7 @@ struct AgentChatView: View {
             .accessibilityIdentifier("voice-start")
           } else {
             Button {
+              acknowledgeFromComposer()
               let conversationID = model.current?.capture.conversationID
               model.send(waitForCallEnd: { await voice.waitForEnd(conversationID: conversationID) })
               if model.unconfirmed != nil && !scroll.following { scroll.follow() }
@@ -629,6 +822,29 @@ extension View {
     frame(maxWidth: ChapchooMetrics.readingMeasure, alignment: alignment)
       .padding(.horizontal, ChapchooTheme.contentPadding)
       .frame(maxWidth: .infinity)
+  }
+}
+
+@MainActor
+private final class ReceiptFrames {
+  var items: [String: CGRect] = [:]
+
+  func visible(in bounds: Range<CGFloat>) -> Set<String> {
+    Set(
+      items.compactMap { id, frame in
+        let height = min(frame.maxY, bounds.upperBound) - max(frame.minY, bounds.lowerBound)
+        return frame.height > 0 && height >= min(frame.height, 24) ? id : nil
+      })
+  }
+}
+
+private struct ReceiptFramePreference: PreferenceKey {
+  static let defaultValue: [String: CGRect] = [:]
+
+  static func reduce(
+    value: inout [String: CGRect], nextValue: () -> [String: CGRect]
+  ) {
+    value.merge(nextValue()) { _, newest in newest }
   }
 }
 

@@ -501,6 +501,7 @@ pub(crate) async fn desktop_client_rename_server(
 pub(crate) async fn desktop_client_disconnect(
     state: State<'_, ClientState>,
     mac: State<'_, super::mac_host::MacHost>,
+    notifications: State<'_, super::notifications::NativeNotifications>,
     installation_address: String,
     account_id: Option<String>,
 ) -> Result<(), Error> {
@@ -524,6 +525,8 @@ pub(crate) async fn desktop_client_disconnect(
         .await;
     mac.resume(&cached_address, cached_account.as_deref()).await;
     let removed = removed?;
+    notifications.remove_account_alerts(cached_address.clone(), cached_account.clone());
+    super::notifications::retire_account(cached_address.clone(), cached_account.clone()).await;
     let cache = state.message_cache.clone();
     let _ = tokio::task::spawn_blocking(move || {
         cache.purge(&cached_address, cached_account.as_deref())

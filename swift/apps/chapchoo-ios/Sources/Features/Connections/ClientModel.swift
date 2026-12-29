@@ -1,6 +1,7 @@
 import Foundation
 import GRPCCore
 import Observation
+import UserNotifications
 
 struct ClientAgent: Identifiable, Hashable, Sendable {
   let id: String
@@ -112,11 +113,16 @@ final class ClientModel {
   private(set) var screen = Screen.launching
   private(set) var isWorking = false
   private(set) var notice: String?
+  private(set) var unreadTotals: [SessionScope: Int64] = [:]
+  private var badgeUpdate: Task<Void, Never>?
 
   let reads = ClientReadStore()
   let creations = PendingAgentCreations()
   private let storage: RegistryStorage
   private let keychain: SessionKeychain
+  var retireNotifications: ((SessionScope) throws -> Void)?
+  var notificationRegistration:
+    ((SessionScope) -> Chapchoo_Conversations_NotificationRegistration?)?
   private var operation: Task<Void, Never>?
   private var operationID = UUID()
 
@@ -202,8 +208,11 @@ final class ClientModel {
     }
   }
 
-  private func openMac(_ scope: SessionScope, name: String) async throws -> MacLogin {
-    guard let access = try keychain.load(scope)?.mac, access.registration == scope.destination.mac
+  private func openMac(_ scope: SessionScope, name: String, credential: SessionCredential? = nil)
+    async throws -> MacLogin
+  {
+    guard let access = try (credential ?? keychain.load(scope))?.mac,
+      access.registration == scope.destination.mac
     else {
       throw PairingFailure.offline
     }
@@ -561,6 +570,7 @@ final class ClientModel {
     guard case .workspace(let current) = screen, current.scope == active.scope,
       current.changes === active.changes, current.connection === active.connection
     else { return }
+    updateUnreadTotal(0, scope: active.scope)
     screen = .signIn(
       SignIn(
         destination: active.scope.destination, connection: active.connection,
@@ -611,6 +621,69 @@ final class ClientModel {
     }
   }
 
+  func updateUnreadTotal(_ count: Int64, scope: SessionScope) {
+    unreadTotals[scope] = count > 0 ? count : nil
+    badgeUpdate?.cancel()
+    badgeUpdate = Task {
+      let center = UNUserNotificationCenter.current()
+      let settings = await center.notificationSettings()
+      guard !Task.isCancelled, settings.badgeSetting == .enabled else { return }
+      let total = unreadTotals.values.reduce(Int64.zero) { total, count in
+        let (sum, overflow) = total.addingReportingOverflow(count)
+        return overflow ? Int64.max : sum
+      }
+      try? await center.setBadgeCount(Int(clamping: total))
+    }
+  }
+
+  func reconcileInactiveUnread(excluding active: SessionScope) async {
+    repeat {
+      for server in registry.servers {
+        for account in server.accounts {
+          guard !Task.isCancelled else { return }
+          let scope = SessionScope(destination: server.destination, accountID: account.id)
+          if scope != active { await refreshInactiveUnread(scope, server: server) }
+        }
+      }
+      do { try await Task.sleep(for: .seconds(30)) } catch { return }
+    } while !Task.isCancelled
+  }
+
+  private func refreshInactiveUnread(_ scope: SessionScope, server: SavedServer) async {
+    guard let credential = try? keychain.load(scope) else { return }
+    let count: Int64
+    do {
+      let connection: VerifiedConnection
+      if server.isMac {
+        connection = try await openMac(scope, name: server.name).connection
+      } else {
+        connection = try await VerifiedConnection.open(
+          address: server.id.absoluteString, expected: scope.destination
+        ).connection
+      }
+      do {
+        var request = Chapchoo_Conversations_NotificationStateRequest()
+        request.limit = 1
+        count = try await connection.readNotificationState(request, credential: credential)
+          .unreadTotal
+        await connection.close()
+      } catch {
+        await connection.close()
+        throw error
+      }
+    } catch ClientFailure.sessionExpired, PairingFailure.removed {
+      count = 0
+    } catch let error as RPCError where error.code == .permissionDenied {
+      count = 0
+    } catch {
+      return
+    }
+    guard !Task.isCancelled, let current = try? keychain.load(scope),
+      current.token == credential.token, current.mac?.device == credential.mac?.device
+    else { return }
+    updateUnreadTotal(count, scope: scope)
+  }
+
   func replace(_ server: SavedServer) {
     run { [self] in
       let verified = try await VerifiedConnection.open(address: server.id.absoluteString)
@@ -621,12 +694,7 @@ final class ClientModel {
         select(server)
         return
       }
-      for account in server.accounts {
-        let scope = SessionScope(destination: server.destination, accountID: account.id)
-        try keychain.remove(scope)
-        reads.clear(scope)
-        creations.clear(scope)
-      }
+      let retired = try detachAccounts(server.accounts, from: server)
       var next = registry
       next.update(
         SavedServer(
@@ -634,6 +702,7 @@ final class ClientModel {
         ))
       if next.selection?.scope.destination == server.destination { next.selection = nil }
       try persist(next)
+      retireRemoteSessions(retired)
       screen = .signIn(
         SignIn(
           destination: verified.destination, connection: verified.connection, expectedAccount: nil
@@ -644,6 +713,8 @@ final class ClientModel {
   private struct RetiredSession: Sendable {
     let scope: SessionScope
     let credential: SessionCredential
+    let serverName: String
+    let registration: Chapchoo_Conversations_NotificationRegistration?
   }
 
   private func detachAccounts(_ accounts: [ConnectedAccount], from server: SavedServer) throws
@@ -652,11 +723,17 @@ final class ClientModel {
     try accounts.compactMap { account in
       let scope = SessionScope(destination: server.destination, accountID: account.id)
       let credential = try keychain.load(scope)
+      let registration = notificationRegistration?(scope)
       try keychain.remove(scope)
       reads.clear(scope)
       creations.clear(scope)
-      if server.isMac { return nil }
-      return credential.map { RetiredSession(scope: scope, credential: $0) }
+      try retireNotifications?(scope)
+      updateUnreadTotal(0, scope: scope)
+      if server.isMac && registration == nil { return nil }
+      return credential.map {
+        RetiredSession(
+          scope: scope, credential: $0, serverName: server.name, registration: registration)
+      }
     }
   }
 
@@ -664,6 +741,18 @@ final class ClientModel {
     for session in retired {
       Task {
         do {
+          if let registration = session.registration, session.scope.destination.mac != nil {
+            let login = try await openMac(
+              session.scope, name: session.serverName, credential: session.credential)
+            do {
+              try await login.connection.removePush(registration, credential: login.credential)
+            } catch {
+              await login.connection.close()
+              throw error
+            }
+            await login.connection.close()
+            return
+          }
           let verified = try await VerifiedConnection.open(
             address: session.scope.destination.address.absoluteString,
             expected: session.scope.destination

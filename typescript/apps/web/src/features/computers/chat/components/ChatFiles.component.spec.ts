@@ -33,6 +33,9 @@ async function fixture(page: Page, stopped = false): Promise<string[]> {
       case "conversations.messages":
         value = input.initialMessages;
         break;
+      case "conversations.notificationState":
+        value = { agents: [], unreadTotal: 0 };
+        break;
       case "conversations.model":
         value = {};
         break;

@@ -8,7 +8,7 @@ use tonic::{Request, Status};
 use zeroize::Zeroizing;
 
 impl Host {
-    pub(super) fn client_conversations(&self) -> Result<ConversationServices, Status> {
+    pub(crate) fn client_conversations(&self) -> Result<ConversationServices, Status> {
         ConversationServices::new(
             self.conversation.clone(),
             self.input.clone(),
@@ -16,6 +16,7 @@ impl Host {
             self.answers.clone(),
             self.admission.clone(),
         )
+        .with_notifications(chapchoo_service::Notifications::new(self.store.clone()))
         .with_voice_signaling(self.computers.clone(), self.delivery.clone())
         .for_local_connection(self.owner.clone(), self.attachments.is_some())
     }

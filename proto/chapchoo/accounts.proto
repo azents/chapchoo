@@ -98,6 +98,8 @@ service Installation {
   rpc UpdateSessionLifetimePolicy(UpdateSessionLifetimeSettings) returns (SessionLifetimeSettings);
   rpc ChatBlobSettings(google.protobuf.Empty) returns (ChatBlobSettingsView);
   rpc UpdateChatBlobSettings(UpdateChatBlobSettingsRequest) returns (ChatBlobSettingsView);
+  rpc PushDeliverySettings(google.protobuf.Empty) returns (PushDeliveryPolicy);
+  rpc UpdatePushDeliverySettings(UpdatePushDeliverySettingsRequest) returns (PushDeliveryPolicy);
   rpc ComputerDisplaySettings(google.protobuf.Empty) returns (ComputerDisplaySettingsView);
   rpc UpdateComputerDisplaySettings(UpdateComputerDisplaySettingsRequest) returns (ComputerDisplaySettingsView);
 }
@@ -159,6 +161,19 @@ message ChatBlobSettingEdit {
 message UpdateChatBlobSettingsRequest {
   optional int64 expected_revision = 1;
   repeated ChatBlobSettingEdit edits = 2;
+}
+
+message PushDeliveryPolicy {
+  int64 revision = 1;
+  bool enabled = 2;
+  bool writable = 3;
+  optional string environment_variable = 4;
+  optional int64 saved_at_ms = 5;
+}
+message UpdatePushDeliverySettingsRequest {
+  optional int64 expected_revision = 1;
+  // Absence restores the installation default.
+  optional bool enabled = 2;
 }
 
 message ComputerDisplaySettingsView {

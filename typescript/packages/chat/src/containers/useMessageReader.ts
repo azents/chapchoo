@@ -24,6 +24,7 @@ export interface MessageReader {
   refresh: () => void;
   older: () => void;
   latest: () => void;
+  openFrom: (receipt: { order: bigint; receiptId: string }) => void;
 }
 
 type ReadMessages = (
@@ -43,6 +44,7 @@ export class MessageReadSession {
   private queued = false;
   private before: bigint | undefined;
   private selectLatest: boolean;
+  private opening: { order: bigint; receiptId: string } | undefined;
   private retryHead = false;
   private headFailures = 0;
   private verifiedAt = 0;
@@ -64,6 +66,7 @@ export class MessageReadSession {
       refresh: this.refresh,
       older: this.older,
       latest: this.latest,
+      openFrom: this.openFrom,
     };
   }
 
@@ -127,6 +130,7 @@ export class MessageReadSession {
   private expireSnapshot(): void {
     this.verifiedAt = 0;
     this.before = undefined;
+    this.opening = undefined;
     this.selectLatest = true;
     this.update({
       region: this.initial,
@@ -155,6 +159,7 @@ export class MessageReadSession {
   clear(): void {
     this.pause();
     this.before = undefined;
+    this.opening = undefined;
     this.selectLatest = true;
     this.retryHead = false;
     this.update({
@@ -178,7 +183,18 @@ export class MessageReadSession {
     this.refresh();
   };
 
+  private readonly openFrom = (receipt: {
+    order: bigint;
+    receiptId: string;
+  }): void => {
+    this.opening = receipt;
+    this.before = undefined;
+    this.selectLatest = false;
+    this.refresh();
+  };
+
   private readonly latest = (): void => {
+    this.opening = undefined;
     this.selectLatest = true;
     this.before = undefined;
     this.retryHead = false;
@@ -205,16 +221,19 @@ export class MessageReadSession {
     const deny = this.denied;
     const previous = this.snapshot.region;
     const requestedLatest = this.selectLatest;
+    const opening = this.opening;
     const anchor = requestedLatest || this.retryHead ? undefined : this.before;
     const window: ConversationMessageWindow = requestedLatest
       ? { type: "latest" }
-      : anchor !== void 0
-        ? { type: "before", order: anchor }
-        : {
-            type: "after",
-            order: previous.next?.order ?? previous.through,
-            through: previous.next?.through,
-          };
+      : opening
+        ? { type: "after", order: opening.order - 1n }
+        : anchor !== void 0
+          ? { type: "before", order: anchor }
+          : {
+              type: "after",
+              order: previous.next?.order ?? previous.through,
+              through: previous.next?.through,
+            };
     try {
       const incoming = await fetcher({
         agentId: previous.agentId,
@@ -222,6 +241,7 @@ export class MessageReadSession {
         window,
         restore: (region): void => {
           if (
+            !opening &&
             epoch === this.epoch &&
             this.snapshot.read !== "ready" &&
             region.agentId === previous.agentId &&
@@ -235,6 +255,23 @@ export class MessageReadSession {
       });
       if (epoch !== this.epoch) return;
       this.verifiedAt = Date.now();
+      if (opening !== this.opening) return;
+      if (opening && incoming.conversationId === previous.conversationId) {
+        this.opening = undefined;
+        if (incoming.messages[0]?.id === opening.receiptId) {
+          this.update({
+            region: incoming,
+            read: "ready",
+            olderRead: "ready",
+            readingOlder: false,
+            paginationReset: {},
+          });
+          this.scheduleExpiry(epoch);
+          this.queued ||= Boolean(incoming.next);
+        }
+        return;
+      }
+      if (opening) this.opening = undefined;
       if (anchor !== void 0 && this.selectLatest) {
         this.queued = true;
         return;

@@ -14,6 +14,12 @@ pub(crate) mod input_queue;
 mod input_reads;
 mod inputs;
 mod messages;
+mod notification_delivery;
+pub use notification_delivery::{
+    BindNotificationRegistration, NotificationClaim, NotificationConnection,
+    NotificationDestination, NotificationEvent, NotificationHandoff, NotificationRegistration,
+    NotificationResult, NotificationTransport,
+};
 mod notification_state;
 pub use notification_state::{
     AgentNotificationState, NotificationStateFilter, NotificationStatePage, ReadPositionAdvance,

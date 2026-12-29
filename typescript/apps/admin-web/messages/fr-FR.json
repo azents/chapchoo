@@ -29,6 +29,16 @@
     "stale": "Les paramètres enregistrés ont changé. Rechargez-les avant d’enregistrer à nouveau.",
     "saveUnknown": "Impossible de confirmer l’enregistrement. Rechargez les paramètres avant de réessayer."
   },
+  "AdminPushDelivery": {
+    "title": "Notifications push de chat",
+    "enabled": "Autoriser l’envoi de notifications push",
+    "environment": "Géré par {variable}.",
+    "scope": "S’applique aux services push configurés pour cette installation.",
+    "loading": "Chargement des paramètres de notification push…",
+    "clear": "Rétablir la valeur par défaut",
+    "reload": "Recharger les paramètres",
+    "saveError": "Impossible de lire ou d’enregistrer les paramètres de notification push."
+  },
   "AdminComputerDisplay": {
     "title": "Affichage de l’ordinateur",
     "delay": "Signaler un retard de démarrage après (ms)",

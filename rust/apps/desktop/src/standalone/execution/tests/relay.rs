@@ -57,7 +57,7 @@ async fn simulator_relay_peer() -> TestResult {
             .connect()
             .await?;
     let invitation = registry.invite(url)?;
-    let client = Client(host.clone());
+    let client = Client::for_test(host.clone());
     let listen = |lane| -> TestResult<_> {
         let key = identity.clone();
         let registry = registry.clone();

@@ -11,6 +11,7 @@ import { trpc } from "@/shared/rpc/client";
 import { AttachmentLimits } from "./AttachmentLimits";
 import { BlobSettings } from "./BlobSettings";
 import { ComputerDisplay } from "./ComputerDisplay";
+import { PushDelivery } from "./PushDelivery";
 import { SessionLifetimes } from "./SessionLifetimes";
 import type { DisplaySettingsPageProps } from "@chapchoo/ui/DisplaySettings";
 import type { DisplayChoices, DisplayValue } from "@chapchoo/web-core/display";
@@ -60,6 +61,7 @@ function useServerSettings({
       createElement(BlobSettings),
       createElement(ComputerDisplay),
       createElement(SessionLifetimes),
+      createElement(PushDelivery),
     ),
     mascotReplayLabel: authText("replayMascot"),
     contextLabel: "ADMINISTRATION",

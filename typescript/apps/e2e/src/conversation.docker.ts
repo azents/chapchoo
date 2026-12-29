@@ -152,7 +152,7 @@ test("owner follows Conversation Work and inspects native typed-answer records",
     await expect(message).toBeEnabled({ timeout: 90_000 });
     expect(historyReads).toBe(0);
     stage = "open-model-settings";
-    await page.getByRole("button", { name: "Activity", exact: true }).click();
+    await page.getByRole("button", { name: /^Activity: / }).click();
     const settings = page.getByRole("dialog", {
       name: "Activity",
       exact: true,

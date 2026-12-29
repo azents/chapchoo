@@ -181,6 +181,9 @@ macro_rules! append_message {
             .bind::<BigInt,_>(order).bind::<BigInt,_>(now)
             .bind::<Nullable<IdentitySql>,_>(input).bind::<Nullable<Text>,_>(source_request).bind::<Nullable<BigInt>,_>(original_accepted_at)
             .execute($connection).await?;
+        if role == ConversationMessageRole::Agent {
+            $crate::conversations::notification_delivery::enroll_message!($connection,$dialect,conversation,message,now);
+        }
         ConversationMessageReceipt { id: message.to_dto(EntityKind::ConversationMessage),
             conversation_id: conversation.to_dto(EntityKind::Conversation), role,
             receipt_order: order, received_at: now,

@@ -9,6 +9,8 @@ import {
   useVoiceCall,
 } from "@chapchoo/chat/containers/useVoiceCall";
 import { useChatFocus } from "@chapchoo/chat/containers/useChatFocus";
+import { useChatNotifications } from "@chapchoo/chat/containers/useChatNotifications";
+import { ChangesContext } from "@chapchoo/chat/changes";
 import { useConversationReader } from "@chapchoo/chat/containers/useConversationReader";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
 import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
@@ -31,8 +33,21 @@ import {
   initialQuestionDraft,
   reviewQuestionAnswer,
 } from "@chapchoo/web-core/conversation-form";
-import { Alert, Button } from "@mantine/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Button, Group, Stack, Text } from "@mantine/core";
+import { useNativeNotification } from "./useNativeNotification";
+import {
+  nativeNotificationCopy,
+  nativeNotifications,
+} from "./nativeNotifications";
+import type { NativeNotification } from "./nativeNotifications";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { desktopError } from "./desktop";
 import { agentTaskClient } from "@chapchoo/chat/agentTaskClient";
 import { type TaskRoute } from "@chapchoo/chat/AgentTasks";
@@ -45,6 +60,10 @@ import { remoteChat } from "./clientChat";
 import { remoteFiles } from "./clientFiles";
 import type { ClientScope } from "./clientProtocol";
 import { desktopVoice } from "./desktopVoice";
+import {
+  desktopNotifications,
+  useDesktopNotifications,
+} from "./desktopNotifications";
 import { desktopChat, desktopChatFiles } from "./desktopChat";
 import type { ChatOperations } from "./desktopChat";
 import { chatRequestError as errorKind } from "./chatRequestError";
@@ -97,6 +116,8 @@ interface DesktopChatProps {
   onDetails: () => void;
   scope?: ClientScope;
   retained: RetainedChat;
+  notification?: NativeNotification;
+  clearNotification: () => void;
   onDenied: () => void;
 }
 
@@ -210,6 +231,8 @@ export function DesktopChat({
   scope,
   retained,
   onDenied,
+  notification,
+  clearNotification,
 }: DesktopChatProps): ReactElement {
   const operations = useMemo<ChatOperations>(
     () => (scope ? remoteChat(scope) : desktopChat),
@@ -427,12 +450,90 @@ export function DesktopChat({
     },
     readingPosition,
   );
+  const changes = useContext(ChangesContext);
+  const notificationAPI = useMemo(() => desktopNotifications(scope), [scope]);
+  const readNotifications = useCallback(
+    () =>
+      notificationAPI.read({
+        teamId: scope?.workspaceId,
+        agentId: agent.id,
+        limit: 1,
+      }),
+    [agent.id, notificationAPI, scope?.workspaceId],
+  );
+  const notificationState = useDesktopNotifications(
+    scope,
+    changes,
+    true,
+    readNotifications,
+  );
+  const notifications = useChatNotifications({
+    enabled: true,
+    reading: !opened && !taskReport && !notification,
+    state: notificationState.value?.agents[0],
+    region: messages.region,
+    floating,
+    openFrom: messages.openFrom,
+    advance: async (request) => {
+      await notificationAPI.advance(request);
+      notificationState.refresh();
+      const range = request.visible;
+      const last = request.through?.order ?? range?.last?.order;
+      if (last !== undefined) {
+        void nativeNotifications
+          .removeAlerts({
+            kind: "read",
+            account: scope?.account ?? null,
+            agentId: agent.id,
+            conversationId: request.scope.conversationId,
+            first: request.through ? undefined : range?.first?.order.toString(),
+            last: last.toString(),
+          })
+          .catch(() => undefined);
+      }
+    },
+    mute: async (muted) => {
+      await notificationAPI.mute(muted, agent.id);
+      notificationState.refresh();
+    },
+  });
+  const notificationsMuted = notificationState.value?.agents[0]?.muted;
+  const notificationAccount = scope?.account ?? null;
+  useEffect(() => {
+    if (!notificationsMuted) return;
+    void nativeNotifications
+      .removeAlerts({
+        kind: "muted",
+        account: notificationAccount,
+        agentId: agent.id,
+      })
+      .catch(() => undefined);
+  }, [agent.id, notificationAccount, notificationsMuted]);
   const refreshChat = useRef(() => {});
   refreshChat.current = (): void => {
     reader.refresh();
     messages.refresh();
     recent.refresh();
   };
+  const notificationCopy = nativeNotificationCopy(locale);
+  const [replyToResend, setReplyToResend] = useState<string>();
+  const nativeNotification = useNativeNotification({
+    host: scope,
+    agentId: agent.id,
+    conversationId,
+    snapshot,
+    ready: reader.read === "ready" && messages.read === "ready",
+    activityReady: reader.currentActivity,
+    writable: canSend && !sending && !unsettled,
+    notification,
+    clear: clearNotification,
+    region: messages.region,
+    records: region.records,
+    operations,
+    openFrom: messages.openFrom,
+    preserveHistory: floating.preserveHistory,
+    refresh: () => refreshChat.current(),
+  });
 
   const call = useVoiceCall(
     desktopVoice(scope),
@@ -1052,6 +1153,7 @@ export function DesktopChat({
         agent={{ ...agent, profileImage: { assetKey: agent.imageAssetKey } }}
         copy={copy}
         locale={locale}
+        notifications={notifications}
         basePath=""
         detailLink={{ href: `#${agent.handle}`, onClick: openDetails }}
         attachmentAccess={
@@ -1121,40 +1223,93 @@ export function DesktopChat({
           ) : null
         }
         activityNotice={
-          remote.failure && !confirmation ? (
-            <Alert color="red" role="alert">
-              {remote.failure}
-            </Alert>
-          ) : null
+          <>
+            {remote.failure && !confirmation ? (
+              <Alert color="red" role="alert">
+                {remote.failure}
+              </Alert>
+            ) : null}
+            {nativeNotification.replies.length > 0 && (
+              <Stack gap="sm" aria-label={notificationCopy.heading}>
+                <Text fw={600}>{notificationCopy.heading}</Text>
+                {nativeNotification.replies.map(
+                  ({ target, text }) =>
+                    target.replyId && (
+                      <Stack key={target.replyId} gap="xs">
+                        <Text lineClamp={3}>{text}</Text>
+                        <Group gap="xs">
+                          <Button
+                            size="compact-sm"
+                            variant="light"
+                            disabled={!canSend || nativeNotification.busy}
+                            onClick={() =>
+                              setReplyToResend(target.replyId ?? undefined)
+                            }
+                          >
+                            {notificationCopy.retry}
+                          </Button>
+                          <Button
+                            size="compact-sm"
+                            variant="default"
+                            disabled={nativeNotification.busy}
+                            onClick={() =>
+                              target.replyId &&
+                              nativeNotification.discard(target.replyId)
+                            }
+                          >
+                            {notificationCopy.discard}
+                          </Button>
+                        </Group>
+                      </Stack>
+                    ),
+                )}
+              </Stack>
+            )}
+          </>
         }
         activityOverlay={
-          scope ? (
+          <>
             <ConfirmationDialog
-              opened={confirmation !== null}
-              title={
-                confirmation
-                  ? powerCopy[confirmation.action]
-                  : powerCopy.confirm
-              }
-              message={
-                confirmation?.action === "retryPreparation"
-                  ? powerCopy.retryPreparationWarning
-                  : powerCopy.stopWarning
-              }
-              confirmLabel={powerCopy.confirm}
-              cancelLabel={powerCopy.cancel}
-              onConfirm={remote.actions.confirm}
-              onCancel={remote.actions.cancel}
-              onExitTransitionEnd={focus.nestedClosed}
-              state={
-                remote.pending
-                  ? { type: "PENDING" }
-                  : remote.failure
-                    ? { type: "ERROR", message: remote.failure }
-                    : { type: "READY" }
-              }
+              opened={replyToResend !== undefined}
+              title={notificationCopy.retry}
+              message={notificationCopy.duplicate}
+              confirmLabel={notificationCopy.retry}
+              cancelLabel={notificationCopy.cancel}
+              onConfirm={() => {
+                const id = replyToResend;
+                setReplyToResend(undefined);
+                if (id) void nativeNotification.send(id);
+              }}
+              onCancel={() => setReplyToResend(undefined)}
             />
-          ) : null
+            {scope ? (
+              <ConfirmationDialog
+                opened={confirmation !== null}
+                title={
+                  confirmation
+                    ? powerCopy[confirmation.action]
+                    : powerCopy.confirm
+                }
+                message={
+                  confirmation?.action === "retryPreparation"
+                    ? powerCopy.retryPreparationWarning
+                    : powerCopy.stopWarning
+                }
+                confirmLabel={powerCopy.confirm}
+                cancelLabel={powerCopy.cancel}
+                onConfirm={remote.actions.confirm}
+                onCancel={remote.actions.cancel}
+                onExitTransitionEnd={focus.nestedClosed}
+                state={
+                  remote.pending
+                    ? { type: "PENDING" }
+                    : remote.failure
+                      ? { type: "ERROR", message: remote.failure }
+                      : { type: "READY" }
+                }
+              />
+            ) : null}
+          </>
         }
         modelSelection={modelSelection}
         conversation={controls}
@@ -1224,7 +1379,11 @@ export function DesktopChat({
             : undefined
         }
         inputError={
-          nativeError ?? (error ? requestErrorLabel(copy, error) : undefined)
+          nativeError ??
+          (error ? requestErrorLabel(copy, error) : undefined) ??
+          (nativeNotification.issue
+            ? notificationCopy[nativeNotification.issue]
+            : undefined)
         }
         statusAction={
           attachmentPower === "stopped" ? (
@@ -1318,6 +1477,7 @@ export function DesktopChat({
           setInput(value);
           setNativeError(undefined);
           setError(undefined);
+          nativeNotification.clearIssue();
         }}
         onSend={() => void send()}
         onStop={() => void stopWork()}

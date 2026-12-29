@@ -1,0 +1,1 @@
+DROP TABLE push_forwarder_destinations;

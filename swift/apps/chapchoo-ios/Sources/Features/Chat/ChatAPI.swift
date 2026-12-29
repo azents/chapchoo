@@ -165,7 +165,7 @@ extension ActiveClient {
   }
 
   func readMessages(
-    agent: ClientAgent, conversationID: String? = nil, before: Int64? = nil,
+    agent: ClientAgent, conversationID: String? = nil, before: Int64? = nil, after: Int64? = nil,
     cache: ChatMessagePage? = nil, through: Int64? = nil
   ) async throws -> ChatMessagePage {
     let team = workspace.id
@@ -176,6 +176,12 @@ extension ActiveClient {
       request.teamID = team
       request.limit = UInt32(ChatMessagePage.batchSize)
       if let before { request.window = .before(before) }
+      if let after {
+        request.expectedConversationID = request.scope.conversationID
+        var window = Chapchoo_Conversations_MessageAfter()
+        window.order = after
+        request.window = .after(window)
+      }
       if let cache, let scope = cache.conversationID,
         let last = cache.messages.last, last.order == cache.head
       {

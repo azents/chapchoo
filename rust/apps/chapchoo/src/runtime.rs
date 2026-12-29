@@ -30,6 +30,8 @@ use crate::{
 
 type BackendTasks = JoinSet<Result<(), AppError>>;
 mod attachments;
+mod push;
+mod push_gateway;
 #[derive(Default)]
 struct BackendOwners {
     // Control drain and authentication shutdown can still commit changes.
@@ -261,6 +263,7 @@ async fn start_backends(
         )?)),
         None => None,
     };
+    let push_enabled = push::enabled_override();
     let service = Arc::new(
         AccountsService::new(
             store.clone(),
@@ -270,6 +273,7 @@ async fn start_backends(
         )?
         .with_installation_session_policy(application.session_overrides)
         .with_computer_display_overrides(application.computer_display_overrides)
+        .with_push_override(push_enabled)
         .with_chat_blob_admin_policy(blob_admin_policy),
     );
     if groups.contains(ServiceGroup::Client) {
@@ -495,6 +499,14 @@ async fn start_backends(
             Some(attachments) => attachments.input(input)?,
             None => input,
         });
+        let configured_push = push::configured();
+        if let Some(gateway) = configured_push.gateway {
+            tasks.spawn(gateway.supervise(store.clone(), push_enabled, stop.clone()));
+        }
+        let notifications = chapchoo_service::Notifications::new(store.clone())
+            .with_installation_push_policy(push_enabled)
+            .with_push_providers(configured_push.providers)
+            .map_err(|_| "Invalid notification delivery configuration")?;
         let stops = Arc::new(chapchoo_service::ConversationStopService::new(
             store,
             processor.clone(),
@@ -510,7 +522,39 @@ async fn start_backends(
             answers,
             admission.clone(),
         )
+        .with_notifications(notifications.clone())
         .with_voice_signaling(app.clone(), delivery.clone());
+        let notification_stop = stop.clone();
+        let push = notifications.clone();
+        let push_stop = stop.clone();
+        tasks.spawn(async move {
+            let mut dispatch = tokio::time::interval(Duration::from_millis(500));
+            dispatch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = push_stop.cancelled() => return Ok(()),
+                    _ = dispatch.tick() => {
+                        if push.dispatch_remote(|connection| connection.starts_with('S')).await.is_err() {
+                            tracing::warn!("Could not dispatch pending notifications");
+                        }
+                    }
+                }
+            }
+        });
+        tasks.spawn(async move {
+            let mut sweep = tokio::time::interval(Duration::from_secs(10));
+            sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = notification_stop.cancelled() => return Ok(()),
+                    _ = sweep.tick() => {
+                        if notifications.prune().await.is_err() {
+                            tracing::warn!("Could not prune expired notification deliveries");
+                        }
+                    }
+                }
+            }
+        });
         let services = match &attachments {
             Some(attachments) => {
                 attachments.conversations(services, admission.clone(), app.clone(), delivery)

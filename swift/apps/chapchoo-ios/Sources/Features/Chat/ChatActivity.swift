@@ -203,6 +203,7 @@ struct LiveChatQuestion: Identifiable, Sendable {
   let content: Content
   let target: Chapchoo_Conversations_NativeTarget
   let conversationID: String
+  var occurrenceID: String? = nil
   var id: String { token }
 }
 
@@ -311,7 +312,8 @@ extension ActiveClient {
         output.append(
           LiveChatQuestion(
             token: item.responderToken, content: content, target: observed.target,
-            conversationID: snapshot.capture.conversationID
+            conversationID: snapshot.capture.conversationID,
+            occurrenceID: item.occurrence.occurrenceID
           ))
       }
       return output

@@ -64,6 +64,8 @@ struct WorkspaceNavigationDrawer: View {
   let account: ConnectedAccount
   let servers: [SavedServer]
   let state: WorkspaceAgentRead.State
+  var notifications: [String: AgentNotificationState] = [:]
+  var unreadTotals: [SessionScope: Int64] = [:]
   let currentAgentID: String?
   let showHome: () -> Void
   let openAgent: (ClientAgent) -> Void
@@ -73,6 +75,7 @@ struct WorkspaceNavigationDrawer: View {
   var body: some View {
     ConnectionDrawer(
       page: $page, destination: scope.destination, account: account, servers: servers,
+      unreadTotals: unreadTotals,
       connectionAction: connectionAction, manageServers: manageServers
     ) {
       destinations
@@ -108,10 +111,16 @@ struct WorkspaceNavigationDrawer: View {
             page = nil
             if !selected { openAgent(agent) }
           } label: {
-            Label {
-              Text(agent.name).fontWeight(selected ? .semibold : .regular)
-            } icon: {
-              AgentMascot(assetKey: agent.mascot, size: 28)
+            HStack(spacing: ChapchooMetrics.smallSpacing) {
+              Label {
+                Text(agent.name).fontWeight(selected ? .semibold : .regular)
+              } icon: {
+                AgentMascot(assetKey: agent.mascot, size: 28)
+              }
+              Spacer(minLength: 0)
+              ChapchooUnreadBadge(
+                count: notifications[agent.id]?.unreadCount ?? 0,
+                muted: notifications[agent.id]?.muted ?? false)
             }
             .drawerRow(selected: selected)
           }
@@ -133,6 +142,7 @@ struct ConnectionDrawer<Destinations: View>: View {
   let destination: VerifiedServer
   let account: ConnectedAccount?
   let servers: [SavedServer]
+  var unreadTotals: [SessionScope: Int64] = [:]
   let connectionAction: (WorkspaceConnectionAction) -> Void
   let manageServers: () -> Void
   @ViewBuilder let destinations: Destinations
@@ -227,12 +237,17 @@ struct ConnectionDrawer<Destinations: View>: View {
             Button {
               connectionAction(.select(server, entry))
             } label: {
-              Label(entry.email, systemImage: "person")
-                .font(.subheadline.weight(selected ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .drawerRow(selected: selected)
+              HStack(spacing: ChapchooMetrics.smallSpacing) {
+                Label(entry.email, systemImage: "person")
+                  .font(.subheadline.weight(selected ? .semibold : .regular))
+                  .lineLimit(1)
+                  .truncationMode(.middle)
+                Spacer(minLength: 0)
+                ChapchooUnreadBadge(
+                  count: unreadTotals[
+                    SessionScope(destination: server.destination, accountID: entry.id)] ?? 0)
+              }
+              .drawerRow(selected: selected)
             }
             .accessibilityLabel("\(entry.email), \(server.name)")
             .accessibilityHint(server.displayAddress)

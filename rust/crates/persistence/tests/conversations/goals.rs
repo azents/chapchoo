@@ -760,6 +760,9 @@ fn sqlite_goal_projection_and_continuation_admission() -> Result<(), TestError> 
         Ok(())
     }))?;
     for expected in [
+        "00000000000066",
+        "00000000000065",
+        "00000000000064",
         "00000000000063",
         "00000000000062",
         "00000000000061",
@@ -854,6 +857,9 @@ fn postgres_goal_projection_and_continuation_admission() -> Result<(), TestError
             })
         }))?;
         for expected in [
+            "00000000000066",
+            "00000000000065",
+            "00000000000064",
             "00000000000063",
             "00000000000062",
             "00000000000061",

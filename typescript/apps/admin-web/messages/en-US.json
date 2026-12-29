@@ -29,6 +29,16 @@
     "stale": "The stored settings changed. Reload them before saving again.",
     "saveUnknown": "Could not confirm the save. Reload the settings before trying again."
   },
+  "AdminPushDelivery": {
+    "title": "Chat push notifications",
+    "enabled": "Allow remote push delivery",
+    "environment": "Managed by {variable}.",
+    "scope": "Applies to configured push services for this installation.",
+    "loading": "Loading push notification settings…",
+    "clear": "Restore default",
+    "reload": "Reload settings",
+    "saveError": "Could not read or save push notification settings."
+  },
   "AdminComputerDisplay": {
     "title": "Computer display",
     "delay": "Show start delay after (ms)",

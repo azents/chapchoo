@@ -41,3 +41,7 @@ export function requestError(error: unknown): RequestError {
       return "server";
   }
 }
+
+export function retryTransientRead(failures: number, error: unknown): boolean {
+  return failures < 2 && requestError(error) === "connection";
+}

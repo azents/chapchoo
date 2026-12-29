@@ -4,6 +4,7 @@ import {
   InstructionEvidenceNotice,
 } from "@chapchoo/chat/components/InstructionEvidence";
 import { SupplyContent } from "@chapchoo/chat/components/Supply";
+import { useChatNotifications } from "@chapchoo/chat/containers/useChatNotifications";
 import { useChatSubmissions } from "@chapchoo/chat/containers/useChatSubmissions";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
 import { useComposerVoice } from "@chapchoo/chat/containers/useVoiceCall";
@@ -42,6 +43,7 @@ import {
   requestCode,
   requestError,
   requestReason,
+  retryTransientRead,
 } from "@/shared/rpc/request-error";
 import { useAgentsContainer } from "../../containers/useAgentsContainer";
 import { useAgentTasksContainer } from "../../containers/useAgentTasksContainer";
@@ -334,6 +336,47 @@ export function useChatContainer(props: ChatInput): ChatProps {
       tail: region.records.at(-1)?.anchor ?? null,
     },
   );
+  const notificationState = trpc.conversations.notificationState.useQuery(
+    { teamId: product.data.teamId, agentId: agent.id },
+    {
+      enabled: product.access === "authorized",
+      retry: retryTransientRead,
+      refetchOnWindowFocus: true,
+    },
+  );
+  const notificationAdvance =
+    trpc.conversations.advanceReadPosition.useMutation();
+  const notificationMute = trpc.conversations.setAgentMute.useMutation();
+  const notifications = useChatNotifications({
+    enabled: product.access === "authorized",
+    reading: !secondaryOverlay && !opened && !history,
+    state: notificationState.data?.agents[0],
+    region: messageReader.region,
+    floating,
+    openFrom: messageReader.openFrom,
+    advance: (request) =>
+      notificationAdvance.mutateAsync({
+        scope: request.scope,
+        through: request.through && {
+          ...request.through,
+          order: String(request.through.order),
+        },
+        visible:
+          request.visible?.first && request.visible.last
+            ? {
+                first: {
+                  ...request.visible.first,
+                  order: String(request.visible.first.order),
+                },
+                last: {
+                  ...request.visible.last,
+                  order: String(request.visible.last.order),
+                },
+              }
+            : void 0,
+      }),
+    mute: (muted) => notificationMute.mutateAsync({ agentId: agent.id, muted }),
+  });
   const supply = useSupplyContainer({
     agentId: agent.id,
     active:
@@ -986,6 +1029,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     secondaryOverlay,
     agentNavigation: navigation?.content,
     conversation,
+    notifications,
     messages: {
       region: messageReader.region,
       read: messageReader.read,

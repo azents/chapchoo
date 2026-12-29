@@ -116,6 +116,11 @@ final class ChatModel {
   }
   var canUpload: Bool { !lostAccess && connected && current?.canUpload == true }
   var visibleMessages: [ChatMessage] { state.messages }
+  var verifiedJumpTail: ChatMessage? {
+    guard !readingMessages, let last = state.messages.last, last.order == verifiedTranscriptHead
+    else { return nil }
+    return last
+  }
   var initialAnchor: String? { state.firstVisibleID }
   var hasOlder: Bool { (state.messages.first?.order ?? 0) > 1 && !reachedStart }
 
@@ -127,7 +132,55 @@ final class ChatModel {
   private var queuedStatus = false
   private var inputRevision = 0
   private var latestPage: ChatMessagePage?
+  private var verifiedTranscriptHead: Int64?
   private var reachedStart = false
+  private(set) var notificationState: AgentNotificationState?
+  private(set) var unreadMarker: String?
+  private(set) var mutingNotifications = false
+  private var openedNotifications = false
+  private var openingUnread: Chapchoo_Conversations_ReceiptPosition?
+  private var notificationAnchor:
+    (conversation: String, receipt: Chapchoo_Conversations_ReceiptPosition)?
+  private var unreadConversation: String?
+  private var readingNotificationState = false
+  private var queuedNotificationState = false
+  private var notificationReadFailed = false
+  private var readAcknowledgement: Task<Void, Never>?
+  private var readAcknowledgementVersion = 0
+  private var lastAcknowledgement: ReadAcknowledgement?
+  private var queuedObservations: [ReadObservation] = []
+
+  struct ReadObservation: Equatable {
+    let conversation: String
+    let first: ChatMessage
+    let last: ChatMessage
+    let jump: Bool
+
+    func joining(_ next: Self) -> Self? {
+      guard conversation == next.conversation, !jump, !next.jump,
+        next.first.order - 1 <= last.order, first.order - 1 <= next.last.order
+      else { return nil }
+      return Self(
+        conversation: conversation, first: first.order < next.first.order ? first : next.first,
+        last: last.order > next.last.order ? last : next.last, jump: false)
+    }
+
+    func canAdvance(_ state: AgentNotificationState) -> Bool {
+      let firstUnread = state.firstUnread.order
+      return jump || !state.hasFirstUnread || first.order - 1 <= state.readThrough
+        || (first.order <= firstUnread && firstUnread <= last.order)
+    }
+  }
+
+  struct ReadAcknowledgement: Equatable {
+    let observation: ReadObservation
+    let advances: Bool
+
+    init(_ observation: ReadObservation, state: AgentNotificationState) {
+      self.observation = observation
+      advances = observation.canAdvance(state)
+    }
+  }
 
   init(active: ActiveClient, agent: ClientAgent, session: ClientModel) {
     self.active = active
@@ -149,6 +202,7 @@ final class ChatModel {
     }
     guard !Task.isCancelled else { return }
     let changes = active.changes.updates(.agent(initialAgent.id), initial: false)
+    await refreshNotifications()
     // The transcript belongs to the account and can load while the Mac prepares Codex.
     async let initialMessages: Void = refreshMessages()
     await preparation
@@ -159,7 +213,8 @@ final class ChatModel {
       guard !Task.isCancelled, session.isCurrent(active), !lostAccess else { return }
       async let messages: Void = refreshMessages()
       async let status: Void = refreshStatus()
-      _ = await (messages, status)
+      async let notifications: Void = refreshNotifications()
+      _ = await (messages, status, notifications)
     }
   }
 
@@ -179,6 +234,7 @@ final class ChatModel {
   }
 
   private var recovering = false
+  private var recoveringNotifications = false
 
   // Keep the task identity stable through pagination, activity details and
   // queued reads even when an intermediate response clears an error.
@@ -188,6 +244,12 @@ final class ChatModel {
     !lostAccess && active.changes.connected
       && (transcriptInterrupted || headlineError != nil || (completedStart && !statusAvailable)
         || activityReadFailed)
+  }
+
+  var notificationRecoveryActive: Bool { recoveringNotifications || needsNotificationRecovery }
+
+  private var needsNotificationRecovery: Bool {
+    !lostAccess && active.changes.connected && notificationReadFailed
   }
 
   func recoverReads() async {
@@ -211,6 +273,24 @@ final class ChatModel {
     }
   }
 
+  func recoverNotifications() async {
+    guard needsNotificationRecovery, !Task.isCancelled else { return }
+    recoveringNotifications = true
+    defer { recoveringNotifications = false }
+    var delay = 500
+    while needsNotificationRecovery && session.isCurrent(active) {
+      do {
+        try await Task.sleep(for: .milliseconds(delay))
+      } catch {
+        return
+      }
+      guard !Task.isCancelled, needsNotificationRecovery, session.isCurrent(active) else { return }
+      await refreshNotifications()
+      if openingUnread != nil { await refreshMessages() }
+      delay = min(15_000, delay * 2)
+    }
+  }
+
   func refreshMessages() async {
     guard !lostAccess, session.isCurrent(active) else { return }
     if readingMessages {
@@ -226,9 +306,39 @@ final class ChatModel {
   }
 
   private func readMessages() async {
+    verifiedTranscriptHead = nil
     do {
       var previous = latestPage
       var window: Int64?
+      let requested = notificationAnchor
+      if let anchor = requested?.receipt ?? openingUnread {
+        if !state.messages.contains(where: { $0.id == anchor.receiptID }),
+          let conversation = requested?.conversation ?? unreadConversation, anchor.order > 0
+        {
+          let page = try await active.readMessages(
+            agent: agent, conversationID: conversation, after: anchor.order - 1)
+          try Task.checkCancellation()
+          guard !lostAccess, session.isCurrent(active) else { return }
+          if page.conversationID == conversation, page.messages.first?.id == anchor.receiptID {
+            state.conversationID = page.conversationID
+            state.messages = page.messages
+            state.loaded = true
+            state.reconcileMessages()
+            reachedStart = false
+            previous = page.checkpoint(retaining: page.messages)
+            latestPage = previous
+            if let last = page.messages.last, last.order < page.head { window = page.head }
+          }
+        }
+        openingUnread = nil
+        if notificationAnchor?.receipt == requested?.receipt { notificationAnchor = nil }
+        if state.messages.contains(where: { $0.id == anchor.receiptID }) {
+          state.firstVisibleID = anchor.receiptID
+          scrollingTo = anchor.receiptID
+        } else {
+          unreadMarker = nil
+        }
+      }
       repeat {
         let page = try await active.readMessages(agent: agent, cache: previous, through: window)
         try Task.checkCancellation()
@@ -273,6 +383,7 @@ final class ChatModel {
           window = page.head
         } else {
           previous = nil
+          verifiedTranscriptHead = page.head
           if !recent.isEmpty {
             session.reads.storeVerifiedPage(newPage, scope: scope)
           }
@@ -287,6 +398,15 @@ final class ChatModel {
     } catch {
       if !Task.isCancelled { recordReadError(error) }
     }
+  }
+
+  func revealNotification(_ notification: VerifiedNotification) async {
+    guard let order = notification.receiptOrder, order > 0 else { return }
+    var receipt = Chapchoo_Conversations_ReceiptPosition()
+    receipt.receiptID = notification.sourceId
+    receipt.order = order
+    notificationAnchor = (notification.conversationId, receipt)
+    await refreshMessages()
   }
 
   func refreshStatus() async {
@@ -377,6 +497,9 @@ final class ChatModel {
     uploads = []
     state = ChatReadState()
     latestPage = nil
+    verifiedTranscriptHead = nil
+    notificationState = nil
+    unreadMarker = nil
     session.reads.clear(scope)
   }
 
@@ -408,6 +531,134 @@ final class ChatModel {
   func visibleAnchorChanged(_ id: String?) {
     state.firstVisibleID = id
     retain()
+  }
+
+  private func refreshNotifications() async {
+    if readingNotificationState {
+      queuedNotificationState = true
+      return
+    }
+    readingNotificationState = true
+    defer { readingNotificationState = false }
+    repeat {
+      queuedNotificationState = false
+      do {
+        let page = try await active.notificationState(agentID: initialAgent.id, limit: 1)
+        try Task.checkCancellation()
+        guard session.isCurrent(active), !lostAccess else { return }
+        guard let state = page.agents.first, state.agentID == initialAgent.id else { return }
+        notificationReadFailed = false
+        if let previous = notificationState, previous.conversationID == state.conversationID,
+          previous.readThrough > state.readThrough
+        {
+          continue
+        }
+        notificationState = state
+        if !openedNotifications {
+          openedNotifications = true
+          if state.hasFirstUnread, state.hasConversationID {
+            unreadMarker = state.firstUnread.receiptID
+            unreadConversation = state.conversationID
+            openingUnread = state.firstUnread
+          }
+        }
+      } catch is CancellationError {
+        return
+      } catch ClientFailure.sessionExpired {
+        if session.isCurrent(active) { session.reauthenticate(active) }
+        return
+      } catch {
+        if !Task.isCancelled && session.isCurrent(active) && !lostAccess {
+          notificationReadFailed = true
+        }
+        return
+      }
+    } while queuedNotificationState
+  }
+
+  func toggleNotifications() {
+    guard let state = notificationState, !mutingNotifications else { return }
+    mutingNotifications = true
+    Task {
+      defer { mutingNotifications = false }
+      do {
+        let result = try await active.muteNotifications(agentID: agent.id, muted: !state.muted)
+        guard session.isCurrent(active), !lostAccess, var current = notificationState else {
+          return
+        }
+        current.muted = result.muted
+        notificationState = current
+      } catch {
+        if session.isCurrent(active), !lostAccess { recordOperationFailure(error) }
+      }
+    }
+  }
+
+  func acknowledge(
+    visibleIDs: Set<String>, endingAt: Int64, jump: Bool,
+    acknowledged: @escaping @MainActor (String, ClosedRange<Int64>, Int64) -> Void = { _, _, _ in }
+  ) {
+    guard let notificationState, let conversation = state.conversationID,
+      notificationState.hasConversationID, notificationState.conversationID == conversation,
+      !lostAccess, session.isCurrent(active)
+    else { return }
+    let visible = state.messages.filter { visibleIDs.contains($0.id) && $0.order <= endingAt }
+    guard let first = visible.first, let last = visible.last else { return }
+    if jump, state.messages.last?.id != last.id { return }
+    let observation = ReadObservation(
+      conversation: conversation, first: first, last: last, jump: jump)
+    guard ReadAcknowledgement(observation, state: notificationState) != lastAcknowledgement,
+      observation != queuedObservations.last
+    else { return }
+    if let index = queuedObservations.indices.last,
+      let joined = queuedObservations[index].joining(observation)
+    {
+      queuedObservations[index] = joined
+    } else {
+      queuedObservations.append(observation)
+    }
+    guard readAcknowledgement == nil else { return }
+    let version = readAcknowledgementVersion
+    readAcknowledgement = Task {
+      defer { if version == readAcknowledgementVersion { readAcknowledgement = nil } }
+      while !queuedObservations.isEmpty && !Task.isCancelled {
+        let observation = queuedObservations.removeFirst()
+        guard let state = self.notificationState, state.hasConversationID,
+          state.conversationID == observation.conversation,
+          self.state.conversationID == observation.conversation,
+          session.isCurrent(active), !lostAccess
+        else { continue }
+        let acknowledgement = ReadAcknowledgement(observation, state: state)
+        lastAcknowledgement = acknowledgement
+        do {
+          let updated = try await retryNotificationRequest {
+            guard session.isCurrent(active), !lostAccess,
+              self.state.conversationID == observation.conversation
+            else { throw CancellationError() }
+            return try await active.readPosition(
+              agentID: agent.id, conversationID: observation.conversation,
+              first: observation.first, last: observation.last,
+              advances: acknowledgement.advances)
+          }
+          guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
+          acknowledged(
+            observation.conversation, observation.first.order...observation.last.order,
+            updated.readThrough)
+          if updated.conversationID == self.state.conversationID,
+            updated.readThrough >= (self.notificationState?.readThrough ?? 0)
+          {
+            self.notificationState = updated
+          }
+        } catch is CancellationError {
+          if Task.isCancelled { return }
+        } catch ClientFailure.sessionExpired {
+          if !Task.isCancelled { session.reauthenticate(active) }
+          return
+        } catch {
+          if !Task.isCancelled { lastAcknowledgement = nil }
+        }
+      }
+    }
   }
 
   func send(waitForCallEnd: @escaping @MainActor () async -> Bool = { true }) {
@@ -674,6 +925,11 @@ final class ChatModel {
   }
 
   func stopForeground() {
+    queuedObservations.removeAll()
+    lastAcknowledgement = nil
+    readAcknowledgementVersion += 1
+    readAcknowledgement?.cancel()
+    readAcknowledgement = nil
     statusAvailable = false
     finishUploads()
     original?.remove()

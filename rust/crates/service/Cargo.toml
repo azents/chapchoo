@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+a2 = { version = "0.10.0", default-features = false, features = ["ring"] }
+base64.workspace = true
+hpke-rs = { version = "0.6.1", features = ["rustcrypto", "std"] }
 jsonschema.workspace = true
 chapchoo-changes.workspace = true
 chapchoo-attachment-raster.workspace = true
@@ -38,7 +41,6 @@ jiff.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-base64.workspace = true
 tempfile.workspace = true
 rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }

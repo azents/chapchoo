@@ -1,4 +1,5 @@
 import * as Tasks from "@chapchoo/rpc-client/wire/computers";
+import * as Notifications from "@chapchoo/rpc-client/wire/conversations";
 import { GitHubWire as GitHub } from "@chapchoo/web-core/github-tools";
 import { expect, test } from "@playwright/test";
 import type { Agent, Connection } from "./desktop";
@@ -8,6 +9,10 @@ declare global {
   interface Window {
     fixtureTask?: (operation: string, payload: number[]) => Promise<number[]>;
     fixtureGitHub?: (operation: string, payload: number[]) => Promise<number[]>;
+    fixtureNotifications?: (
+      operation: string,
+      payload: number[],
+    ) => Promise<number[]>;
   }
 }
 
@@ -38,7 +43,8 @@ async function installFixture(
     | "queued"
     | "working"
     | "rejected"
-    | "prepared" = "standard",
+    | "prepared"
+    | "notifications" = "standard",
 ): Promise<void> {
   await page.addInitScript(
     ({ initial, mode }) => {
@@ -317,6 +323,15 @@ async function installFixture(
                     args.payload ?? [],
                   ) ?? []
                 );
+              case "desktop_local_notification_state":
+                return (
+                  window.fixtureNotifications?.(
+                    args.operation ?? "",
+                    args.payload ?? [],
+                  ) ?? []
+                );
+              case "desktop_notification_badge":
+                return;
               case "desktop_local_github_call":
                 return (
                   window.fixtureGitHub?.(
@@ -386,7 +401,10 @@ async function installFixture(
                   sessionStorage.setItem("fixture-runtime", args.source);
                 return;
               case "chat_prepare":
-                if (mode === "prepared" && !chat) {
+                if (
+                  (mode === "prepared" || mode === "notifications") &&
+                  !chat
+                ) {
                   conversations.set(agentId, {
                     receipt: {
                       id: "unused",
@@ -395,7 +413,14 @@ async function installFixture(
                     },
                     text: "",
                     foreground: "idle",
-                    messages: [],
+                    messages:
+                      mode === "notifications"
+                        ? Array.from({ length: 12 }, (_, index) => ({
+                            id: `alert-${index + 1}`,
+                            role: "agent",
+                            text: `Notification ${index + 1}: ${"A full conversation row. ".repeat(12)}`,
+                          }))
+                        : [],
                     pending: false,
                     answered: false,
                   });
@@ -1379,6 +1404,107 @@ test("keeps a short conversation above the composer when the window grows", asyn
       })
       .toBe(true);
   }
+});
+
+test("shows a centered unread count and preserves the unread divider after the reader acknowledges messages", async ({
+  page,
+}) => {
+  let readThrough = 0n;
+  let failedAdvance = false;
+  let notificationReadFailures = 2;
+  let muted = false;
+  const state = (): Notifications.AgentNotificationState => ({
+    agentId: first.id,
+    conversationId: `${first.id}-chat`,
+    readThrough,
+    firstUnread:
+      readThrough < 12n
+        ? { receiptId: `alert-${readThrough + 1n}`, order: readThrough + 1n }
+        : undefined,
+    unreadCount: 12n - readThrough,
+    muted,
+  });
+  await page.exposeFunction(
+    "fixtureNotifications",
+    (operation: string, payload: number[]) => {
+      if (operation === "read_notification_state") {
+        const request = Notifications.NotificationStateRequest.decode(
+          Uint8Array.from(payload),
+        );
+        if (request.agentId && notificationReadFailures > 0) {
+          notificationReadFailures -= 1;
+          throw new Error("Fixture temporarily lost the notification state");
+        }
+        return Array.from(
+          Notifications.NotificationStatePage.encode({
+            agents: [state()],
+            unreadTotal: state().unreadCount,
+            nextAgentId: undefined,
+          }).finish(),
+        );
+      }
+      if (operation === "advance_read_position") {
+        const request = Notifications.AdvanceReadPositionRequest.decode(
+          Uint8Array.from(payload),
+        );
+        if (request.through?.order === 12n && !failedAdvance) {
+          failedAdvance = true;
+          throw new Error("Fixture dropped the first jump acknowledgement");
+        }
+        if (request.through && request.through.order > readThrough) {
+          readThrough = request.through.order;
+        }
+      }
+      if (operation === "set_agent_mute") {
+        muted = Notifications.SetAgentMuteRequest.decode(
+          Uint8Array.from(payload),
+        ).muted;
+      }
+      return Array.from(
+        Notifications.AgentNotificationState.encode(state()).finish(),
+      );
+    },
+  );
+  await installFixture(page, [first], "notifications");
+  await page.goto("/");
+  const agent = page
+    .getByRole("navigation", { name: "Agents on this Mac" })
+    .getByRole("button", { name: "Atlas 12 new messages" });
+  await expect(agent).toBeVisible();
+  await agent.click();
+  const marker = page.getByText("Read up to here");
+  await expect(marker).toBeInViewport();
+  const viewport = page.getByRole("log");
+  await viewport.hover();
+  await expect.poll(() => readThrough.toString()).toBe("0");
+  const scrollbar = viewport
+    .locator("..")
+    .locator('[data-orientation="vertical"]');
+  const thumb = scrollbar.locator('[data-state="visible"]');
+  await expect(thumb).toBeVisible();
+  const track = await scrollbar.boundingBox();
+  const handle = await thumb.boundingBox();
+  if (!track || !handle) throw new Error("Missing transcript scrollbar");
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect.poll(() => readThrough > 0n).toBe(true);
+  const initialRead = readThrough;
+  // Hold the pointer past the timeout used for a discrete interaction.
+  await page.waitForTimeout(300);
+  await page.mouse.move(x, y + track.height * 0.15, { steps: 8 });
+  await expect.poll(() => readThrough > initialRead).toBe(true);
+  await page.mouse.up();
+  await page
+    .getByRole("main", { name: "Atlas" })
+    .getByRole("button", { name: /new messages/ })
+    .click();
+  await expect.poll(() => readThrough.toString()).toBe("12");
+  await expect(marker).toHaveCount(1);
+  await page.getByRole("button", { name: "Agent actions" }).click();
+  await page.getByRole("menuitem", { name: "Mute notifications" }).click();
+  await expect.poll(() => muted).toBe(true);
 });
 
 test("uses the shared Activity, History and settings for the local Agent", async ({

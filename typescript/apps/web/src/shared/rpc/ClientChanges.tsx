@@ -31,7 +31,11 @@ function QueryChanges(): null {
         }
         const [area = "", name = ""] = parts.data;
         if (area === "conversations") {
-          if (!["model", "systemPrompt", "supply"].includes(name)) {
+          if (
+            !["model", "systemPrompt", "supply", "notificationState"].includes(
+              name,
+            )
+          ) {
             continue;
           }
         } else if (area === "computers") {

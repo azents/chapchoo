@@ -93,8 +93,34 @@ impl Service {
             .map_err(|_| DesktopError::Unavailable)?;
         let registry = self.registry.clone();
         let identity = self.identity.clone();
-        let client = Client(self.host.clone());
+        let notifications = super::push::configured(&self.host.root, self.host.store.clone());
+        let client = Client(self.host.clone(), notifications.clone());
         let mut workers = JoinSet::new();
+        let notification_registry = registry.clone();
+        workers.spawn(async move {
+            let mut dispatch = tokio::time::interval(Duration::from_millis(500));
+            let mut prune = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                tokio::select! {
+                    _ = dispatch.tick() => {
+                        if notifications.dispatch_remote(|connection| {
+                            let Some(id) = connection.strip_prefix("pairing/") else { return false };
+                            notification_registry.devices().is_ok_and(|devices| {
+                                devices.enabled && devices.phones.iter().any(|device| {
+                                    !device.removed && device.registration.iter()
+                                        .map(|byte| format!("{byte:02x}")).collect::<String>() == id
+                                })
+                            })
+                        }).await.is_err() {
+                            tracing::warn!("Could not dispatch paired phone notifications");
+                        }
+                    }
+                    _ = prune.tick() => {
+                        let _ = notifications.prune().await;
+                    }
+                }
+            }
+        });
         if self.address == OFFICIAL {
             let authority = official().ok_or(DesktopError::Unavailable)?;
             let issuer = self::channel("https://entitlements.chapchoo.com")?;
@@ -118,24 +144,6 @@ impl Service {
                 }
             });
         }
-        let notify = app.clone();
-        let store = self.host.store.clone();
-        workers.spawn(async move {
-            loop {
-                let Ok(mut events) = store.changes().subscribe() else {
-                    break;
-                };
-                let _ = notify.emit("local-agent-change", ());
-                while let Ok(change) = events.next().await {
-                    if matches!(
-                        change,
-                        chapchoo_changes::Change::Agent(_) | chapchoo_changes::Change::Reconcile
-                    ) {
-                        let _ = notify.emit("local-agent-change", ());
-                    }
-                }
-            }
-        });
         let grants = self.grants.clone();
         let unavailable = self.host.unavailable.clone();
         Ok(tokio::spawn(async move {

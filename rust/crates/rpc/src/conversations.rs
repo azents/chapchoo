@@ -2,6 +2,7 @@
 mod answers;
 mod input;
 mod messages;
+mod notification_delivery;
 mod notification_state;
 mod records;
 mod transfer;
@@ -81,6 +82,7 @@ struct LocalClient {
 pub struct ConversationServices {
     voice: Option<voice::Signaling>,
     local: Option<LocalClient>,
+    notifications: Option<chapchoo_service::Notifications>,
     conversation: Arc<ConversationService>,
     inputs: Arc<ConversationInputService>,
     answers: Arc<chapchoo_service::ConversationAnswerService>,
@@ -103,6 +105,7 @@ impl ConversationServices {
         Self {
             local: None,
             voice: None,
+            notifications: None,
             conversation,
             inputs,
             stops,
@@ -154,6 +157,10 @@ impl ConversationServices {
             // At most 25 receipts, each with an attachment set bounded by
             // admission's native envelope. Body reads keep their own bounds.
             .max_encoding_message_size(16 * 1024 * 1024)
+    }
+    pub fn with_notifications(mut self, notifications: chapchoo_service::Notifications) -> Self {
+        self.notifications = Some(notifications);
+        self
     }
     pub fn close(&self) {
         self.inputs.close();
@@ -468,6 +475,30 @@ impl Conversations for ConversationServices {
         request: Request<wire::SetAgentMuteRequest>,
     ) -> Result<Response<wire::AgentNotificationState>, Status> {
         notification_state::mute(self, request).await
+    }
+    async fn list_notification_delivery_choices(
+        &self,
+        request: Request<wire::NotificationClient>,
+    ) -> Result<Response<wire::NotificationDeliveryChoices>, Status> {
+        notification_delivery::choices(self, request).await
+    }
+    async fn bind_notification_destination(
+        &self,
+        request: Request<wire::BindNotificationDestinationRequest>,
+    ) -> Result<Response<wire::NotificationRegistration>, Status> {
+        notification_delivery::bind(self, request).await
+    }
+    async fn remove_notification_destination(
+        &self,
+        request: Request<wire::NotificationRegistration>,
+    ) -> Result<Response<()>, Status> {
+        notification_delivery::remove(self, request).await
+    }
+    async fn wait_for_local_notification(
+        &self,
+        request: Request<wire::NotificationRegistration>,
+    ) -> Result<Response<wire::LocalNotification>, Status> {
+        notification_delivery::wait(self, request).await
     }
     async fn inputs(
         &self,

@@ -553,7 +553,183 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
             .count(),
         2
     );
+    verify_notification_delivery(store, f, &scope).await?;
     Ok(conversation)
+}
+
+async fn verify_notification_delivery(
+    store: &Store,
+    f: &Fixture,
+    scope: &ConversationMessageScope<'_>,
+) -> Result<(), TestError> {
+    use chapchoo_persistence::{
+        BindNotificationRegistration, NotificationConnection, NotificationEvent,
+        NotificationResult, NotificationTransport, ReadPositionAdvance, ReceiptPosition,
+    };
+    let owner = f.owner.digest();
+    let other = f.other.digest();
+    let registration = store
+        .bind_notification_registration(
+            NotificationConnection::Hosted(&owner),
+            &BindNotificationRegistration {
+                installation_id: "mac-fixture",
+                previous: None,
+                transport: NotificationTransport::Local,
+                choice_id: "local",
+                envelope_key: None,
+                provider_registration: None,
+                expires_at: f.now + 60_000,
+            },
+        )
+        .await?;
+    let connector = f.connector.digest();
+    let source = f.source(&connector);
+    let text = ConversationText::parse("Same visible message".to_owned())?;
+    let draft = PublishConversationMessage {
+        agent_id: scope.agent_id,
+        conversation_id: scope.conversation_id,
+        text: &text,
+    };
+    let seen = store.publish_conversation_message(&source, &draft).await?;
+    let unseen = store.publish_conversation_message(&source, &draft).await?;
+    let receipt = ReceiptPosition {
+        receipt_id: seen.id,
+        order: seen.receipt_order,
+    };
+    store
+        .advance_read_position(
+            (&owner).into(),
+            ReadPositionAdvance {
+                scope: ConversationMessageScope {
+                    agent_id: scope.agent_id,
+                    conversation_id: scope.conversation_id,
+                },
+                through: None,
+                visible: Some((&receipt, &receipt)),
+            },
+            f.now,
+        )
+        .await?;
+    assert!(
+        store
+            .claim_local_notification(NotificationConnection::Hosted(&owner), &registration)
+            .await?
+            .is_none()
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(5_100)).await;
+    assert!(
+        store
+            .claim_local_notification(NotificationConnection::Hosted(&other), &registration)
+            .await?
+            .is_none()
+    );
+    let first = store
+        .claim_local_notification(NotificationConnection::Hosted(&owner), &registration)
+        .await?
+        .ok_or("Unseen message must remain eligible")?;
+    assert!(
+        store
+            .claim_local_notification(NotificationConnection::Hosted(&owner), &registration)
+            .await?
+            .is_none()
+    );
+    let handed_off = store
+        .begin_notification_handoff(&first)
+        .await?
+        .ok_or("Expected handoff")?;
+    assert!(
+        matches!(handed_off.event, NotificationEvent::Message{receipt_id} if receipt_id == unseen.id)
+    );
+    assert!(store.begin_notification_handoff(&first).await?.is_none());
+    store
+        .finish_notification(&first, NotificationResult::InvalidRegistration)
+        .await?;
+    let retired = store
+        .bind_notification_registration(
+            NotificationConnection::Hosted(&owner),
+            &BindNotificationRegistration {
+                installation_id: "mac-fixture",
+                previous: Some(&registration),
+                transport: NotificationTransport::Local,
+                choice_id: "local",
+                envelope_key: None,
+                provider_registration: None,
+                expires_at: f.now + 60_000,
+            },
+        )
+        .await;
+    assert!(matches!(
+        retired,
+        Err(chapchoo_persistence::StoreError::NotFound)
+    ));
+    assert!(
+        store
+            .claim_local_notification(NotificationConnection::Hosted(&owner), &registration)
+            .await?
+            .is_none()
+    );
+    store
+        .remove_notification_registration(NotificationConnection::Hosted(&owner), &registration)
+        .await?;
+    verify_push_forwarder_grants(store).await?;
+    Ok(())
+}
+
+async fn verify_push_forwarder_grants(store: &Store) -> Result<(), TestError> {
+    use chapchoo_crypto::{BearerSecret, ExternalSecret};
+    use chapchoo_persistence::{PushForwarderDestination, PushForwarderUse};
+    let grant = BearerSecret::generate()?;
+    let token = ExternalSecret::new(b"synthetic-notification-destination".to_vec())?;
+    let destination = PushForwarderDestination {
+        grant: &grant,
+        sender: "sender",
+        installation: "installation",
+        recipient: "recipient",
+    };
+    store.save_forwarder_grant(&destination, &token).await?;
+    assert!(matches!(
+        store
+            .use_forwarder_grant("sender", &grant, "recipient")
+            .await?,
+        PushForwarderUse::Invalid
+    ));
+    assert!(
+        store
+            .bind_forwarder_grant(&PushForwarderDestination {
+                sender: "another-sender",
+                ..destination
+            })
+            .await?
+            .is_none()
+    );
+    assert!(
+        store
+            .bind_forwarder_grant(&PushForwarderDestination {
+                recipient: "another-recipient",
+                ..destination
+            })
+            .await?
+            .is_none()
+    );
+    let expiry = store.bind_forwarder_grant(&destination).await?;
+    assert!(expiry.is_some());
+    assert_eq!(store.bind_forwarder_grant(&destination).await?, expiry);
+    store
+        .revoke_forwarder_grant("another-sender", &grant)
+        .await?;
+    assert!(
+        matches!(store.use_forwarder_grant("sender", &grant, "recipient").await?,
+        PushForwarderUse::Token(recovered) if recovered.expose() == token.expose())
+    );
+    store.revoke_forwarder_grant("sender", &grant).await?;
+    assert!(matches!(
+        store
+            .use_forwarder_grant("sender", &grant, "recipient")
+            .await?,
+        PushForwarderUse::Invalid
+    ));
+    store.prune_forwarder_grants().await?;
+    Ok(())
 }
 
 async fn verify_notification_state(
@@ -676,6 +852,18 @@ async fn verify_notification_state(
 
 macro_rules! verify_notification_baseline {
     ($connection:expr, $migrations:expr) => {{
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000066"
+        );
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000065"
+        );
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000064"
+        );
         assert_eq!(
             $connection.revert_last_migration($migrations)?.to_string(),
             "00000000000063"

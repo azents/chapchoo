@@ -1,3 +1,4 @@
+import { UnreadBadge } from "@chapchoo/chat/UnreadBadge";
 import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { pressSurfaceClassName } from "@chapchoo/ui/PressFeedback";
@@ -15,6 +16,12 @@ export interface AgentNavigationProps {
   createLabel: string;
   allAgentsLabel: string;
   items: readonly AgentView[];
+  locale?: string;
+  notificationStates?: readonly {
+    agentId: string;
+    unreadCount: bigint;
+    muted: boolean;
+  }[];
   selectedHandle: string | null;
   agentHref: (handle: string) => string;
   status: "loading" | "ready" | "error";
@@ -39,27 +46,39 @@ export function AgentNavigation(props: AgentNavigationProps): ReactElement {
         </ActionIcon>
       </Group>
       <nav aria-label={props.copy.agents}>
-        {props.items.slice(0, 5).map((agent) => (
-          <a
-            key={agent.id}
-            href={props.agentHref(agent.handle)}
-            className={`${classes.agent} ${pressSurfaceClassName}`}
-            onClick={props.onSelect}
-            aria-current={
-              agent.handle === props.selectedHandle ? "page" : void 0
-            }
-          >
-            <CharacterArtwork
-              basePath={props.basePath}
-              assetKey={agent.profileImage.assetKey}
-              className={classes.portrait}
-            />
-            <span>
-              {agent.name}
-              <small>@{agent.handle}</small>
-            </span>
-          </a>
-        ))}
+        {props.items.slice(0, 5).map((agent) => {
+          const unread = props.notificationStates?.find(
+            (state) => state.agentId === agent.id,
+          );
+          return (
+            <a
+              key={agent.id}
+              href={props.agentHref(agent.handle)}
+              className={`${classes.agent} ${pressSurfaceClassName}`}
+              onClick={props.onSelect}
+              aria-current={
+                agent.handle === props.selectedHandle ? "page" : void 0
+              }
+            >
+              <CharacterArtwork
+                basePath={props.basePath}
+                assetKey={agent.profileImage.assetKey}
+                className={classes.portrait}
+              />
+              <span>
+                {agent.name}
+                <small>@{agent.handle}</small>
+              </span>
+              {unread && (
+                <UnreadBadge
+                  count={unread.unreadCount}
+                  locale={props.locale ?? "en-US"}
+                  muted={unread.muted}
+                />
+              )}
+            </a>
+          );
+        })}
         <a
           href={props.titleHref}
           onClick={props.onSelect}

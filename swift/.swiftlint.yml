@@ -1,5 +1,7 @@
 included:
   - apps/chapchoo-ios/Sources
+  - apps/chapchoo-ios/PushShared
+  - apps/chapchoo-ios/NotificationExtension
   - apps/chapchoo-ios/Tests
   - apps/chapchoo-ios/UITests
 only_rules:

@@ -4,6 +4,7 @@ import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { FontFaces } from "@chapchoo/ui/FontFaces";
 import { LoadingFeedback } from "@chapchoo/ui/Feedback";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
+import { UnreadBadge } from "@chapchoo/chat/UnreadBadge";
 import { AppMantineProvider } from "@chapchoo/ui/provider";
 import {
   Alert,
@@ -28,6 +29,9 @@ import {
 import { WorkspaceSettings } from "./Workspace";
 import { PairedDevices } from "./PairedDevices";
 import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { nativeNotifications } from "./nativeNotifications";
+import type { NativeNotification } from "./nativeNotifications";
 import { DesktopWindowToolbar } from "./DesktopWindowToolbar";
 import { AgentDetails } from "./AgentDetails";
 import {
@@ -50,7 +54,19 @@ import {
   retainOnFailure,
 } from "./readCache";
 import type { RetainedChat } from "./readCache";
-import { sameAccount, useClientContext } from "./useClientContext";
+import {
+  accountIdentity,
+  sameAccount,
+  useClientContext,
+} from "./useClientContext";
+import {
+  desktopNotifications,
+  inactiveAccountUnreadTotal,
+  useDesktopNotifications,
+  workspaceNotificationStates,
+} from "./desktopNotifications";
+import type { AgentNotificationState } from "@chapchoo/rpc-client/wire/conversations";
+import type { DesktopWorkspaceNotifications } from "./desktopNotifications";
 import type { PendingChatSend, UpdateChatSend } from "./AgentChat";
 import type { ClientScope } from "./clientProtocol";
 import type { AccountKey } from "./clientConnections";
@@ -70,6 +86,8 @@ type Selection =
   | { kind: "settings" };
 
 const allAgents: Selection = { kind: "agents" };
+const readLocalNotifications = (): Promise<DesktopWorkspaceNotifications> =>
+  workspaceNotificationStates();
 
 type Startup =
   | { kind: "opening" }
@@ -79,6 +97,8 @@ type Startup =
 interface AppViewProps {
   changes: AccountChanges | null;
   startup: Startup;
+  notificationStates: ReadonlyMap<string, AgentNotificationState> | undefined;
+  unreadTotals: ReadonlyMap<string, bigint>;
   source: CodexSource;
   selection: Selection;
   selected: Agent | undefined;
@@ -93,6 +113,8 @@ interface AppViewProps {
   pendingSend: PendingChatSend | undefined;
   updateSend: UpdateChatSend;
   retained: RetainedChat | undefined;
+  notification: NativeNotification | undefined;
+  clearNotification: () => void;
   onDenied: () => void;
   toggleSidebar: () => void;
   select: (selection: Selection) => void;
@@ -137,6 +159,8 @@ function useAppContainer(): AppViewProps {
   );
   const client = useClientContext(invalidate);
   const [source, setSource] = useState<CodexSource>("managed");
+  const [notification, setNotification] = useState<NativeNotification>();
+  const clearNotification = useCallback(() => setNotification(undefined), []);
   const [locations, setLocations] = useState(
     () => new Map<string, Selection>(),
   );
@@ -184,6 +208,15 @@ function useAppContainer(): AppViewProps {
     scopeGeneration,
   ]);
   currentScope.current = scope;
+  useEffect(() => {
+    const subscription = listen<NativeNotification>(
+      "native-notification",
+      (event) => setNotification(event.payload),
+    );
+    return (): void => {
+      void subscription.then((stop) => stop()).catch(() => undefined);
+    };
+  }, []);
   const changes = useMemo(() => (scope ? new AccountChanges() : null), [scope]);
   const refreshWorkspaces = client.refreshWorkspaces;
   useEffect(() => {
@@ -198,6 +231,163 @@ function useAppContainer(): AppViewProps {
       finish();
     };
   }, [changes, scope, refreshWorkspaces]);
+  const readWorkspaceNotifications = useCallback(
+    () => workspaceNotificationStates(scope),
+    [scope],
+  );
+  const readAccountNotifications = useCallback(
+    () => desktopNotifications(scope).read({ limit: 1 }),
+    [scope],
+  );
+  const localNotifications = useDesktopNotifications(
+    undefined,
+    null,
+    true,
+    readLocalNotifications,
+  );
+  const workspaceNotifications = useDesktopNotifications(
+    scope,
+    changes,
+    Boolean(scope),
+    readWorkspaceNotifications,
+  );
+  const accountNotifications = useDesktopNotifications(
+    scope,
+    changes,
+    Boolean(scope),
+    readAccountNotifications,
+  );
+  const [accountTotals, setAccountTotals] = useState(
+    () => new Map<string, { api: string; count: bigint }>(),
+  );
+  const updateAccountTotal = useCallback(
+    (key: string, api: string, count?: bigint): void => {
+      setAccountTotals((current) => {
+        const prior = current.get(key);
+        if (count === undefined) {
+          if (prior?.api !== api) return current;
+          const next = new Map(current);
+          next.delete(key);
+          return next;
+        }
+        return prior?.count === count && prior.api === api
+          ? current
+          : new Map(current).set(key, { api, count });
+      });
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!scope || !accountNotifications.value) return;
+    updateAccountTotal(
+      accountIdentity(scope.account),
+      scope.clientApiUrl,
+      accountNotifications.value.unreadTotal,
+    );
+  }, [scope, accountNotifications.value, updateAccountTotal]);
+  const activeNotificationAccount = scope
+    ? accountIdentity(scope.account)
+    : undefined;
+  const notificationAccounts = useMemo(
+    () =>
+      client.connections
+        .flatMap((server) =>
+          server.accounts.map(({ accountId, clientApiUrl }) => ({
+            account: {
+              installationAddress: server.installationAddress,
+              accountId,
+            },
+            clientApiUrl,
+          })),
+        )
+        .filter(
+          ({ account }) =>
+            client.statuses.get(accountIdentity(account)) !==
+            "sign_in_required",
+        ),
+    [client.connections, client.statuses],
+  );
+  useEffect(() => {
+    void nativeNotifications
+      .setAccounts(notificationAccounts)
+      .catch(() => undefined);
+  }, [notificationAccounts]);
+  useEffect(() => {
+    const inactive = notificationAccounts.filter(
+      ({ account }) => accountIdentity(account) !== activeNotificationAccount,
+    );
+    if (!inactive.length) return;
+    let observing = true;
+    const isObserving = (): boolean => observing;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async (): Promise<void> => {
+      for (const { account, clientApiUrl } of inactive) {
+        if (!isObserving()) return;
+        const key = accountIdentity(account);
+        try {
+          const total = await inactiveAccountUnreadTotal(account, clientApiUrl);
+          if (isObserving()) updateAccountTotal(key, clientApiUrl, total);
+        } catch (error) {
+          const kind = connectionErrorKind(error);
+          if (
+            isObserving() &&
+            (kind === "sign_in_required" ||
+              kind === "account_removed" ||
+              kind === "access_denied")
+          ) {
+            updateAccountTotal(key, clientApiUrl);
+          }
+        }
+      }
+      if (isObserving()) timer = setTimeout(() => void poll(), 30_000);
+    };
+    void poll();
+    return (): void => {
+      observing = false;
+      clearTimeout(timer);
+    };
+  }, [activeNotificationAccount, notificationAccounts, updateAccountTotal]);
+  const unreadTotals = useMemo(() => {
+    const totals = new Map<string, bigint>([
+      ["local", localNotifications.value?.total ?? 0n],
+    ]);
+    for (const server of client.connections) {
+      for (const account of server.accounts) {
+        const key = accountIdentity({
+          installationAddress: server.installationAddress,
+          accountId: account.accountId,
+        });
+        const cached = accountTotals.get(key);
+        if (
+          client.statuses.get(key) === "sign_in_required" ||
+          (active &&
+            key === accountIdentity(active.key) &&
+            active.state.kind === "unavailable" &&
+            ["access_denied", "account_removed", "session_changed"].includes(
+              active.state.reason,
+            ))
+        )
+          continue;
+        if (cached?.api === account.clientApiUrl) totals.set(key, cached.count);
+      }
+    }
+    return totals;
+  }, [
+    accountTotals,
+    active,
+    client.connections,
+    client.statuses,
+    localNotifications.value,
+  ]);
+  const unreadBadgeCount = [...unreadTotals.values()].reduce(
+    (sum, count) => sum + count,
+    0n,
+  );
+  useEffect(() => {
+    void invoke("desktop_notification_badge", {
+      count: String(unreadBadgeCount),
+    }).catch(() => undefined);
+  }, [unreadBadgeCount]);
   const selection = locations.get(contextKey) ?? allAgents;
   const agentOperations = useMemo((): AgentOperations => {
     const operations = scope
@@ -240,6 +430,55 @@ function useAppContainer(): AppViewProps {
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const notificationSelection = useRef<NativeNotification | undefined>(
+    undefined,
+  );
+  useEffect(() => {
+    if (!notification || notificationSelection.current === notification) return;
+    if (notification.account) {
+      if (!active || !sameAccount(active.key, notification.account)) {
+        const account = notification.account;
+        const saved = client.connections.some(
+          (server) =>
+            server.installationAddress === account.installationAddress &&
+            server.accounts.some(
+              (entry) => entry.accountId === account.accountId,
+            ),
+        );
+        if (saved) client.select(account);
+        else setNotification(undefined);
+        return;
+      }
+      if (active.state.kind !== "ready") return;
+      if (active.workspaceId !== notification.teamId) {
+        if (
+          active.state.workspaces.some(
+            (team) => team.id === notification.teamId,
+          )
+        ) {
+          if (!client.savingWorkspace)
+            void client.chooseWorkspace(active.key, notification.teamId);
+        } else setNotification(undefined);
+        return;
+      }
+    } else if (active) {
+      client.select(null);
+      return;
+    }
+    if (!cachedAgents) return;
+    if (cachedAgents.value.some((agent) => agent.id === notification.agentId)) {
+      notificationSelection.current = notification;
+      setCreatingIn(null);
+      setLocations((known) =>
+        new Map(known).set(contextKey, {
+          kind: "agent",
+          id: notification.agentId,
+        }),
+      );
+    } else {
+      setNotification(undefined);
+    }
+  }, [active, cachedAgents, client, contextKey, notification]);
   const selected =
     selection.kind === "agent" || selection.kind === "details"
       ? startup.kind === "ready"
@@ -488,6 +727,9 @@ function useAppContainer(): AppViewProps {
   return {
     changes,
     startup,
+    notificationStates: (local ? localNotifications : workspaceNotifications)
+      .value?.states,
+    unreadTotals,
     source,
     selection,
     selected,
@@ -504,6 +746,8 @@ function useAppContainer(): AppViewProps {
       : undefined,
     updateSend,
     retained,
+    notification,
+    clearNotification,
     onDenied,
     toggleSidebar,
     select,
@@ -520,6 +764,8 @@ function useAppContainer(): AppViewProps {
 function AppView({
   changes,
   startup,
+  notificationStates,
+  unreadTotals,
   source,
   selection,
   selected,
@@ -534,6 +780,8 @@ function AppView({
   pendingSend,
   updateSend,
   retained,
+  notification,
+  clearNotification,
   onDenied,
   toggleSidebar,
   select,
@@ -593,6 +841,7 @@ function AppView({
                 connections={client.connections}
                 active={active?.key ?? null}
                 statuses={client.statuses}
+                unreadTotals={unreadTotals}
                 onSelect={selectConnection}
                 onAdd={addServer}
               />
@@ -650,6 +899,13 @@ function AppView({
                         className={classes.thumbnail}
                       />
                       <span className={classes.clip}>{agent.name}</span>
+                      <UnreadBadge
+                        count={
+                          notificationStates?.get(agent.id)?.unreadCount ?? 0n
+                        }
+                        muted={notificationStates?.get(agent.id)?.muted}
+                        locale={navigator.language || "en"}
+                      />
                     </UnstyledButton>
                   ))}
                 </nav>
@@ -809,6 +1065,12 @@ function AppView({
                     pending={pendingSend}
                     updateSend={updateSend}
                     retained={retained}
+                    notification={
+                      notification?.agentId === selected.id
+                        ? notification
+                        : undefined
+                    }
+                    clearNotification={clearNotification}
                     onDenied={onDenied}
                     onDetails={() =>
                       select({ kind: "details", id: selected.id })

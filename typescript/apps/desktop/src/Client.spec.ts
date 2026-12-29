@@ -10,8 +10,13 @@ interface Call {
   payload: number[];
 }
 
+type NotificationScope =
+  | { kind: "local" }
+  | { kind: "connected"; scope: Pick<ClientScope, "account" | "clientApiUrl"> };
+
 declare global {
   interface Window {
+    nativeNotificationScopes: NotificationScope[];
     publishAgentChange: (agentId: string) => void;
     callClientFixture: (call: Call) => Promise<number[] | "sign_in_required">;
     readMacAuthentications: (payload: number[]) => Promise<number[]>;
@@ -325,6 +330,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
               action?: string;
               original?: { attachmentId: string };
               events?: { id: number };
+              scopes?: NotificationScope[];
             },
           ): Promise<unknown> {
             switch (command) {
@@ -348,6 +354,9 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
                 return Promise.resolve({ center: 20, height: 40, leading: 88 });
               case "desktop_client_connections":
                 return Promise.resolve([server]);
+              case "desktop_notification_scopes":
+                window.nativeNotificationScopes = args.scopes ?? [];
+                return Promise.resolve();
               case "desktop_client_workspaces":
                 return Promise.resolve([
                   { id: workspaceId, name: "Fixture Workspace" },
@@ -447,6 +456,22 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
   try {
     await page.clock.install();
     await page.goto("/");
+    const notificationScopes = (): Promise<NotificationScope[]> =>
+      page.evaluate(() => window.nativeNotificationScopes);
+    const localNotifications = { kind: "local" };
+    const accountAlerts = (accountId: string): NotificationScope => ({
+      kind: "connected",
+      scope: {
+        account: { installationAddress: endpoint, accountId },
+        clientApiUrl: endpoint,
+      },
+    });
+    const allScopes = [
+      localNotifications,
+      accountAlerts("first"),
+      accountAlerts("second"),
+    ];
+    await expect.poll(notificationScopes).toEqual(allScopes);
     const title = page.locator("#desktop-window-title");
     await expect(title).toHaveText("Agents");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -591,6 +616,7 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
     });
     await secondAccount.click();
     await expect(secondAccount).toHaveAttribute("aria-current", "true");
+    await expect.poll(notificationScopes).toEqual(allScopes);
     await page.getByRole("button", { name: "Show sidebar" }).click();
     await page
       .getByRole("navigation", { name: "Agents on Fixture Server" })
@@ -702,6 +728,9 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
       page.getByRole("button", { name: "Sign in again" }),
     ).toBeVisible();
     await expect(secondAccount).toHaveAccessibleDescription("Sign-in required");
+    await expect
+      .poll(notificationScopes)
+      .toEqual([localNotifications, accountAlerts("first")]);
     await expect(page.getByText("Second account only")).toHaveCount(0);
     await expect(title).toHaveText("Workspace");
     await rail.getByRole("button", { name: "This Mac" }).click();
@@ -973,6 +1002,56 @@ test("reconciles a new arrival beyond the bounded catch-up window", async () => 
       { type: "after", order: 0n, through: undefined },
       { type: "after", order: 1n, through: 2n },
       { type: "after", order: 2n, through: undefined },
+    ]);
+  } finally {
+    disconnect();
+  }
+});
+
+test("fetches a new arrival reported while opening the unread window", async () => {
+  const { MessageReadSession } =
+    await import("@chapchoo/chat/containers/useMessageReader");
+  const initial = {
+    agentId: "fixture",
+    conversationId: "one",
+    through: 1n,
+    messages: [],
+    renderedAt: Date.now(),
+    window: { type: "latest" as const },
+  };
+  const session = new MessageReadSession(initial, false, false);
+  const windows: unknown[] = [];
+  const disconnect = session.connect(
+    ({ window }) => {
+      windows.push(window);
+      const order = BigInt(windows.length) + 2n;
+      if (order === 3n) session.getSnapshot().refresh();
+      return Promise.resolve({
+        ...initial,
+        window,
+        through: order,
+        messages: [
+          {
+            id: String(order),
+            role: "agent" as const,
+            text: String(order),
+            order,
+            receivedAt: order,
+          },
+        ],
+      });
+    },
+    undefined,
+    false,
+  );
+  try {
+    session.getSnapshot().openFrom({ order: 3n, receiptId: "3" });
+    await expect
+      .poll(() => session.getSnapshot().region.messages.map(({ id }) => id))
+      .toEqual(["3", "4"]);
+    expect(windows).toEqual([
+      { type: "after", order: 2n },
+      { type: "after", order: 3n, through: undefined },
     ]);
   } finally {
     disconnect();
