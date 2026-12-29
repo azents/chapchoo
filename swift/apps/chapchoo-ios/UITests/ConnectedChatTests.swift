@@ -858,7 +858,13 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(jump.exists)
     capture("End of a long reply", in: app)
 
+    let gap = composer.frame.minY - longReply.frame.maxY
     composer.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertTrue(longReply.isHittable)
+    XCTAssertEqual(composer.frame.minY - longReply.frame.maxY, gap, accuracy: 2)
+    XCTAssertFalse(down.exists)
+    capture("Focused composer after a long reply", in: app)
     composer.typeText("Hi")
     app.buttons["Send"].tap()
     let sender = transcript.staticTexts["You"]
@@ -884,9 +890,12 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(down.exists)
     XCTAssertTrue(app.keyboards.firstMatch.exists)
     capture("Confirmed reply with keyboard", in: app)
+    let confirmedGap = composer.frame.minY - confirmed.frame.maxY
     confirmed.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
     XCTAssertTrue(confirmed.isHittable)
+    XCTAssertEqual(composer.frame.minY - confirmed.frame.maxY, confirmedGap, accuracy: 2)
+    capture("Confirmed reply after keyboard dismissal", in: app)
     XCTAssertFalse(down.exists)
   }
 
