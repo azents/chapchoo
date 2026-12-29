@@ -15,6 +15,10 @@ resolver = "3"
 debug = 0
 strip = "none"
 
+# Keep the account dependency compatible with the server's dev and test builds.
+[profile.dev.package.blowfish]
+opt-level = 2
+
 # Bound optimization work on the Tauri command handlers and tonic dispatch.
 # Third-party dependencies retain the normal release profile.
 [profile.release.package.chapchoo-desktop]

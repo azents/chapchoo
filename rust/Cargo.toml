@@ -31,6 +31,11 @@ publish = false
 debug = 0
 strip = "none"
 
+# Account fixtures use the real password cost. Optimize their hot dependency
+# in both dev and test builds so switching between them reuses the same code.
+[profile.dev.package.blowfish]
+opt-level = 2
+
 # Limit LLVM work on the generated tonic dispatch code and its many service types.
 [profile.release.package.chapchoo-rpc]
 opt-level = 1
