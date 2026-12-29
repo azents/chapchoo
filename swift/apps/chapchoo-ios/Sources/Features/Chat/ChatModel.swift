@@ -521,7 +521,6 @@ final class ChatModel {
         state.messages.insert(
           contentsOf: page.messages.filter { !orders.contains($0.order) }, at: 0)
         retain()
-        scrollingTo = before.id
       } catch {
         if !Task.isCancelled { recordOperationFailure(error) }
       }

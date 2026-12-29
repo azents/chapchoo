@@ -14,6 +14,7 @@ private final class ActivityAvailability: Sendable {
   let notificationsUnavailable = Mutex(true)
   let notificationAttempts = Mutex(0)
   let submittedID = Mutex<String?>(nil)
+  let historyReads = Mutex(0)
   let replies = Mutex<[String]>([])
   let systemPrompt = Mutex("")
   let observers = Mutex<[UUID: AsyncStream<Void>.Continuation]>([:])
@@ -29,6 +30,7 @@ private struct ConnectedChatFixture: RegistrableRPCService {
   static let agent = "Chapchoo"
   static let otherAgent = "Corgi"
   static let alternateAgent = "Bichon"
+  static let history = (1...10).map { "Past message \($0)" }
   static let body = "The full message includes its final sentence."
   static let historyMessage = "Fixture: check the workspace"
   static let historyCommand = "pwd"
@@ -312,7 +314,15 @@ private struct ConnectedChatFixture: RegistrableRPCService {
         var state = Chapchoo_Conversations_AgentNotificationState()
         state.agentID = id
         state.conversationID = "fixture-conversation"
-        state.readThrough = Int64(1 + availability.replies.withLock { $0.count })
+        let count = Int64(1 + availability.replies.withLock { $0.count })
+        state.readThrough = Int64(Self.history.count)
+        if id == "fixture-corgi" {
+          state.firstUnread.order = state.readThrough + 1
+          state.firstUnread.receiptID = "fixture-message-\(state.firstUnread.order)"
+          state.unreadCount = count
+        } else {
+          state.readThrough += count
+        }
         return state
       }
       return page
@@ -332,12 +342,19 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       guard (1...25).contains(input.limit) else {
         throw RPCError(code: .invalidArgument, message: "Invalid transcript page size")
       }
-      let messages = [Self.body] + availability.replies.withLock { $0 }
+      let messages = Self.history + [Self.body] + availability.replies.withLock { $0 }
       let head = input.cachedHead
       let verified =
         input.hasCachedHead && head.order > 0 && head.order <= Int64(messages.count)
         && head.receiptID == "fixture-message-\(head.order)"
-      let page = messages.enumerated().dropFirst(verified ? Int(head.order) : 0)
+      let range: Range<Int>
+      if case .before(let order) = input.window {
+        availability.historyReads.withLock { $0 += 1 }
+        range = 0..<(Int(order) - 1)
+      } else {
+        range = (verified ? Int(head.order) : Self.history.count)..<messages.count
+      }
+      let page = messages[range].indices.map { ($0, messages[$0]) }
       return StreamingServerResponse(metadata: [:]) { writer in
         var header = Chapchoo_Conversations_MessageRegion()
         header.conversationID = "fixture-conversation"
@@ -853,10 +870,20 @@ final class ConnectedChatTests: XCTestCase {
     transcript.swipeUp()
     let down = app.buttons["Scroll down"]
     XCTAssertFalse(down.exists)
+    XCTAssertEqual(availability.historyReads.withLock { $0 }, 0)
     transcript.swipeDown()
     XCTAssertTrue(down.waitForExistence(timeout: 5))
     XCTAssertEqual(down.frame.midX, transcript.frame.midX, accuracy: 1)
     capture("Return to latest", in: app)
+    let first = app.staticTexts[ConnectedChatFixture.body]
+    for _ in 0..<4 where availability.historyReads.withLock({ $0 }) == 0 {
+      transcript.swipeDown()
+    }
+    XCTAssertEqual(availability.historyReads.withLock { $0 }, 1)
+    XCTAssertTrue(first.isHittable)
+    let older = app.staticTexts["Past message 10"]
+    transcript.swipeDown()
+    XCTAssertTrue(older.wait(for: \.isHittable, toEqual: true, timeout: 5))
     availability.replies.withLock { $0.append("Arrived while reading") }
     availability.changed()
     guard jump.waitForExistence(timeout: 10) else {
@@ -930,7 +957,9 @@ final class ConnectedChatTests: XCTestCase {
       XCTFail("Expected the navigation drawer or the system sidebar.")
       return
     }
-    let corgi = app.buttons[ConnectedChatFixture.otherAgent]
+    let corgi = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", ConnectedChatFixture.otherAgent)
+    ).firstMatch
     XCTAssertTrue(corgi.exists)
     corgi.tap()
     let corgiPresence = app.buttons.matching(
@@ -954,7 +983,9 @@ final class ConnectedChatTests: XCTestCase {
     let open = app.buttons["Open Navigation"]
     let chooser = app.buttons["Switch Connection"]
     let home = app.buttons["Home"]
-    let corgi = app.buttons[ConnectedChatFixture.otherAgent]
+    let corgi = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", ConnectedChatFixture.otherAgent)
+    ).firstMatch
     let close = app.buttons["Close Navigation"]
     let addServer = app.buttons["Add Server"]
 
@@ -975,6 +1006,10 @@ final class ConnectedChatTests: XCTestCase {
         "chat-profile-status", ConnectedChatFixture.otherAgent)
     ).firstMatch
     XCTAssertTrue(corgiPresence.waitForExistence(timeout: 10))
+    let marker = app.staticTexts["Read up to here"]
+    XCTAssertTrue(marker.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertEqual(marker.frame.midX, app.scrollViews["chat-transcript"].frame.midX, accuracy: 1)
+    capture("Unread boundary", in: app)
     open.tap()
     home.tap()
     XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))

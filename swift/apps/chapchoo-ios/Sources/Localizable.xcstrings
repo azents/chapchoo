@@ -6116,28 +6116,6 @@
         }
       }
     },
-    "Load Earlier Messages" : {
-      "localizations" : {
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이전 메시지 불러오기"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以前のメッセージを読み込む"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Charger les messages précédents"
-          }
-        }
-      }
-    },
     "Load Earlier Records" : {
       "localizations" : {
         "ko" : {

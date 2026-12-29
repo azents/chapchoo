@@ -17,6 +17,7 @@ struct AgentChatView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric(relativeTo: .subheadline) private var readBoundarySize = 14.0
   @State private var scroll: TranscriptScroll
   @State private var displayedHead: TranscriptHead?
   @State private var headerHeight: CGFloat = 0
@@ -479,27 +480,32 @@ struct AgentChatView: View {
     return displayedHead
   }
 
+  private var readBoundaryLine: some View {
+    Rectangle()
+      .fill(ChapchooTheme.accentText.opacity(0.32))
+      .background(ChapchooTheme.border)
+      .frame(height: 1)
+      .accessibilityHidden(true)
+  }
+
   private func transcript(bottomInset: CGFloat) -> some View {
     let previous = previousHead
     return ScrollView {
       // Keep scroll targets full width. The inset belongs inside each target.
       LazyVStack(spacing: ChapchooMetrics.largeSpacing) {
-        if model.hasOlder {
-          ChapchooHistoryButton(title: "Load Earlier Messages", loading: model.loadingOlder) {
-            scroll.beginReading()
-            model.readOlder()
-          }
-          .chatColumn()
-        }
         ForEach(model.visibleMessages) { message in
           VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
             if model.unreadMarker == message.id {
-              HStack(spacing: ChapchooMetrics.smallSpacing) {
-                Divider()
-                Text("Read up to here").font(.caption.weight(.semibold))
-                Divider()
+              HStack(spacing: ChapchooMetrics.mediumSpacing) {
+                readBoundaryLine
+                Text("Read up to here")
+                  .font(.system(size: readBoundarySize, weight: .medium))
+                  .foregroundStyle(ChapchooTheme.accentText)
+                  .multilineTextAlignment(.center)
+                  .layoutPriority(1)
+                readBoundaryLine
               }
-              .foregroundStyle(palette.ink)
+              .padding(.bottom, ChapchooMetrics.smallSpacing)
             }
             MessageRow(
               agent: model.agent, message: message,
@@ -558,7 +564,16 @@ struct AgentChatView: View {
     .accessibilityIdentifier("chat-transcript")
     .defaultScrollAnchor(.bottom, for: .alignment)
     .transcriptScroll($scroll, latest: model.visibleMessages.last?.id, tolerance: 1)
-    .onScrollPhaseChange { _, phase in
+    .overlay(alignment: .top) {
+      if model.loadingOlder {
+        ProgressView()
+          .padding(8)
+          .background(.regularMaterial, in: Circle())
+          .padding(.top, headerHeight)
+          .allowsHitTesting(false)
+      }
+    }
+    .onScrollPhaseChange { previous, phase, context in
       if phase == .interacting
         || (phase == .decelerating && gestureHead == nil && !jumpRequested)
       {
@@ -567,6 +582,14 @@ struct AgentChatView: View {
         gestureHead = model.visibleMessages.last?.order
         observeReadableMessages()
       } else if phase == .idle {
+        // Wait for the swipe to settle so the lazy stack can keep the visible row anchored.
+        let geometry = context.geometry
+        if previous == .interacting || previous == .decelerating,
+          geometry.contentOffset.y + geometry.contentInsets.top <= 64,
+          !jumpRequested, taskReport == nil, model.hasOlder
+        {
+          model.readOlder()
+        }
         observeReadableMessages()
         gestureHead = nil
       }
