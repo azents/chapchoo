@@ -149,6 +149,41 @@ export const appRouter = router({
         ),
       ),
   }),
+  pushDelivery: router({
+    read: procedure.query(({ ctx }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          call(
+            ctx.backend.installation.pushDeliverySettings.bind(
+              ctx.backend.installation,
+            ),
+            {},
+            token,
+          ),
+        ),
+      ),
+    ),
+    update: procedure
+      .input(
+        z.strictObject({
+          expectedRevision: z.bigint().nonnegative(),
+          enabled: z.boolean().optional(),
+        }),
+      )
+      .mutation(({ ctx, input }) =>
+        attempt(() =>
+          ctx.session.authenticated((token) =>
+            call(
+              ctx.backend.installation.updatePushDeliverySettings.bind(
+                ctx.backend.installation,
+              ),
+              input,
+              token,
+            ),
+          ),
+        ),
+      ),
+  }),
   computerDisplay: router({
     read: procedure.query(({ ctx }) =>
       attempt(() =>

@@ -50,6 +50,13 @@ impl NotificationAudience<'_> {
 pub struct Notifications {
     store: Store,
     providers: Arc<[Arc<dyn PushProvider>]>,
+    policy: PushPolicy,
+}
+
+#[derive(Clone, Copy)]
+enum PushPolicy {
+    Configured,
+    Installation(Option<bool>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +82,7 @@ pub struct PushChoice {
     pub application_id: String,
     pub environment: String,
     pub enrollment_origin: Option<url::Url>,
+    pub sender_key: Vec<u8>,
 }
 
 pub struct PushEnrollment<'a> {
@@ -110,6 +118,9 @@ pub trait PushProvider: Send + Sync {
         request: &'a PushEnrollment<'a>,
     ) -> BoxFuture<'a, Result<VerifiedPushEnrollment, ServiceError>>;
     fn deliver(&self, handoff: NotificationHandoff) -> BoxFuture<'_, NotificationResult>;
+    fn revoke<'a>(&'a self, _proof: &'a ExternalSecret) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 }
 
 impl std::fmt::Debug for Notifications {
@@ -125,6 +136,24 @@ impl Notifications {
         Self {
             store,
             providers: Arc::from([]),
+            policy: PushPolicy::Configured,
+        }
+    }
+
+    pub fn with_installation_push_policy(mut self, environment: Option<bool>) -> Self {
+        self.policy = PushPolicy::Installation(environment);
+        self
+    }
+
+    pub async fn push_enabled(&self) -> Result<bool, ServiceError> {
+        if self.providers.is_empty() {
+            return Ok(false);
+        }
+        match self.policy {
+            PushPolicy::Configured => Ok(true),
+            PushPolicy::Installation(environment) => {
+                Ok(self.store.push_enabled(environment).await?)
+            }
         }
     }
 
@@ -172,6 +201,9 @@ impl Notifications {
         enrollment: PushEnrollment<'_>,
     ) -> Result<NotificationRegistration, ServiceError> {
         self.authorize(audience).await?;
+        if !self.push_enabled().await? {
+            return Err(ServiceError::domain(DomainReason::InvalidTransition));
+        }
         let provider = self
             .providers
             .iter()
@@ -204,6 +236,9 @@ impl Notifications {
         &self,
         admit_connection: impl Fn(&str) -> bool,
     ) -> Result<(), ServiceError> {
+        if !self.push_enabled().await? {
+            return Ok(());
+        }
         for kind in [PushTransport::Apns, PushTransport::Forwarder] {
             if !self
                 .providers
@@ -223,7 +258,9 @@ impl Notifications {
                             let choice = provider.choice();
                             choice.transport == kind && choice.id == handoff.target.choice_id
                         });
-                        if let Some(provider) = provider {
+                        if !self.push_enabled().await? {
+                            NotificationResult::Retire
+                        } else if let Some(provider) = provider {
                             tokio::time::timeout(Duration::from_secs(2), provider.deliver(handoff))
                                 .await
                                 .unwrap_or(NotificationResult::Retire)
@@ -289,10 +326,19 @@ impl Notifications {
         audience: &NotificationAudience<'_>,
         registration: &NotificationRegistration,
     ) -> Result<(), ServiceError> {
-        Ok(self
+        let retired = self
             .store
             .remove_notification_registration(audience.connection(), registration)
-            .await?)
+            .await?;
+        if let Some((choice, proof)) = retired
+            && let Some(provider) = self
+                .providers
+                .iter()
+                .find(|provider| provider.choice().id == choice)
+        {
+            provider.revoke(&proof).await;
+        }
+        Ok(())
     }
 
     pub async fn wait_local(

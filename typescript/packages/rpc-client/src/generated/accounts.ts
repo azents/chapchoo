@@ -189,6 +189,22 @@ export interface UpdateChatBlobSettingsRequest {
   edits: ChatBlobSettingEdit[];
 }
 
+export interface PushDeliveryPolicy {
+  revision: bigint;
+  enabled: boolean;
+  writable: boolean;
+  environmentVariable?: string | undefined;
+  savedAtMs?: bigint | undefined;
+}
+
+export interface UpdatePushDeliverySettingsRequest {
+  expectedRevision?:
+    | bigint
+    | undefined;
+  /** Absence restores the installation default. */
+  enabled?: boolean | undefined;
+}
+
 export interface ComputerDisplaySettingsView {
   revision: bigint;
   startDelayMs: bigint;
@@ -1072,6 +1088,193 @@ export const UpdateChatBlobSettingsRequest: MessageFns<UpdateChatBlobSettingsReq
       ? BigInt(object.expectedRevision)
       : undefined;
     message.edits = object.edits?.map((e) => ChatBlobSettingEdit.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBasePushDeliveryPolicy(): PushDeliveryPolicy {
+  return { revision: 0n, enabled: false, writable: false, environmentVariable: undefined, savedAtMs: undefined };
+}
+
+export const PushDeliveryPolicy: MessageFns<PushDeliveryPolicy> = {
+  encode(message: PushDeliveryPolicy, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.revision !== 0n) {
+      if (BigInt.asIntN(64, message.revision) !== message.revision) {
+        throw new globalThis.Error("value provided for field message.revision of type int64 too large");
+      }
+      writer.uint32(8).int64(message.revision);
+    }
+    if (message.enabled !== false) {
+      writer.uint32(16).bool(message.enabled);
+    }
+    if (message.writable !== false) {
+      writer.uint32(24).bool(message.writable);
+    }
+    if (message.environmentVariable !== undefined) {
+      writer.uint32(34).string(message.environmentVariable);
+    }
+    if (message.savedAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.savedAtMs) !== message.savedAtMs) {
+        throw new globalThis.Error("value provided for field message.savedAtMs of type int64 too large");
+      }
+      writer.uint32(40).int64(message.savedAtMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PushDeliveryPolicy {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBasePushDeliveryPolicy();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.revision = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.enabled = reader.bool();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.writable = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.environmentVariable = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.savedAtMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<PushDeliveryPolicy>, I>>(base?: I): PushDeliveryPolicy {
+    return PushDeliveryPolicy.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PushDeliveryPolicy>, I>>(object: I): PushDeliveryPolicy {
+    const message = createBasePushDeliveryPolicy();
+    message.revision = (object.revision !== undefined && object.revision !== null) ? BigInt(object.revision) : 0n;
+    message.enabled = object.enabled ?? false;
+    message.writable = object.writable ?? false;
+    message.environmentVariable = object.environmentVariable ?? undefined;
+    message.savedAtMs = (object.savedAtMs !== undefined && object.savedAtMs !== null)
+      ? BigInt(object.savedAtMs)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseUpdatePushDeliverySettingsRequest(): UpdatePushDeliverySettingsRequest {
+  return { expectedRevision: undefined, enabled: undefined };
+}
+
+export const UpdatePushDeliverySettingsRequest: MessageFns<UpdatePushDeliverySettingsRequest> = {
+  encode(message: UpdatePushDeliverySettingsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.expectedRevision !== undefined) {
+      if (BigInt.asIntN(64, message.expectedRevision) !== message.expectedRevision) {
+        throw new globalThis.Error("value provided for field message.expectedRevision of type int64 too large");
+      }
+      writer.uint32(8).int64(message.expectedRevision);
+    }
+    if (message.enabled !== undefined) {
+      writer.uint32(16).bool(message.enabled);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): UpdatePushDeliverySettingsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseUpdatePushDeliverySettingsRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.expectedRevision = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.enabled = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<UpdatePushDeliverySettingsRequest>, I>>(
+    base?: I,
+  ): UpdatePushDeliverySettingsRequest {
+    return UpdatePushDeliverySettingsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<UpdatePushDeliverySettingsRequest>, I>>(
+    object: I,
+  ): UpdatePushDeliverySettingsRequest {
+    const message = createBaseUpdatePushDeliverySettingsRequest();
+    message.expectedRevision = (object.expectedRevision !== undefined && object.expectedRevision !== null)
+      ? BigInt(object.expectedRevision)
+      : undefined;
+    message.enabled = object.enabled ?? undefined;
     return message;
   },
 };
@@ -5649,6 +5852,26 @@ export const InstallationService = {
       Buffer.from(ChatBlobSettingsView.encode(value).finish()),
     responseDeserialize: (value: Buffer): ChatBlobSettingsView => ChatBlobSettingsView.decode(value),
   },
+  pushDeliverySettings: {
+    path: "/chapchoo.accounts.Installation/PushDeliverySettings" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    requestDeserialize: (value: Buffer): Empty => Empty.decode(value),
+    responseSerialize: (value: PushDeliveryPolicy): Buffer => Buffer.from(PushDeliveryPolicy.encode(value).finish()),
+    responseDeserialize: (value: Buffer): PushDeliveryPolicy => PushDeliveryPolicy.decode(value),
+  },
+  updatePushDeliverySettings: {
+    path: "/chapchoo.accounts.Installation/UpdatePushDeliverySettings" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: UpdatePushDeliverySettingsRequest): Buffer =>
+      Buffer.from(UpdatePushDeliverySettingsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): UpdatePushDeliverySettingsRequest =>
+      UpdatePushDeliverySettingsRequest.decode(value),
+    responseSerialize: (value: PushDeliveryPolicy): Buffer => Buffer.from(PushDeliveryPolicy.encode(value).finish()),
+    responseDeserialize: (value: Buffer): PushDeliveryPolicy => PushDeliveryPolicy.decode(value),
+  },
   computerDisplaySettings: {
     path: "/chapchoo.accounts.Installation/ComputerDisplaySettings" as const,
     requestStream: false as const,
@@ -5682,6 +5905,8 @@ export interface InstallationServer extends UntypedServiceImplementation {
   updateSessionLifetimePolicy: handleUnaryCall<UpdateSessionLifetimeSettings, SessionLifetimeSettings>;
   chatBlobSettings: handleUnaryCall<Empty, ChatBlobSettingsView>;
   updateChatBlobSettings: handleUnaryCall<UpdateChatBlobSettingsRequest, ChatBlobSettingsView>;
+  pushDeliverySettings: handleUnaryCall<Empty, PushDeliveryPolicy>;
+  updatePushDeliverySettings: handleUnaryCall<UpdatePushDeliverySettingsRequest, PushDeliveryPolicy>;
   computerDisplaySettings: handleUnaryCall<Empty, ComputerDisplaySettingsView>;
   updateComputerDisplaySettings: handleUnaryCall<UpdateComputerDisplaySettingsRequest, ComputerDisplaySettingsView>;
 }
@@ -5806,6 +6031,36 @@ export interface InstallationClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: ChatBlobSettingsView) => void,
+  ): ClientUnaryCall;
+  pushDeliverySettings(
+    request: Empty,
+    callback: (error: ServiceError | null, response: PushDeliveryPolicy) => void,
+  ): ClientUnaryCall;
+  pushDeliverySettings(
+    request: Empty,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: PushDeliveryPolicy) => void,
+  ): ClientUnaryCall;
+  pushDeliverySettings(
+    request: Empty,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: PushDeliveryPolicy) => void,
+  ): ClientUnaryCall;
+  updatePushDeliverySettings(
+    request: UpdatePushDeliverySettingsRequest,
+    callback: (error: ServiceError | null, response: PushDeliveryPolicy) => void,
+  ): ClientUnaryCall;
+  updatePushDeliverySettings(
+    request: UpdatePushDeliverySettingsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: PushDeliveryPolicy) => void,
+  ): ClientUnaryCall;
+  updatePushDeliverySettings(
+    request: UpdatePushDeliverySettingsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: PushDeliveryPolicy) => void,
   ): ClientUnaryCall;
   computerDisplaySettings(
     request: Empty,

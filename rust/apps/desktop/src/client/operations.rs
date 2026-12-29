@@ -26,7 +26,7 @@ use super::{
     registry::{AccountKey, Credential},
 };
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Scope {
     pub(super) account: AccountKey,

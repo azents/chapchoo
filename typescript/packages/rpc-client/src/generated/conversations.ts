@@ -499,6 +499,7 @@ export interface NotificationDeliveryChoice {
   transport: NotificationTransport;
   name: string;
   enrollmentOrigin?: string | undefined;
+  senderKey: Buffer;
 }
 
 export interface NotificationDeliveryChoices {
@@ -522,6 +523,8 @@ export interface BindNotificationDestinationRequest {
 export interface NotificationReference {
   agentId: string;
   conversationId: string;
+  teamId: string;
+  receiptOrder?: bigint | undefined;
   receiptId?: string | undefined;
   permissionOccurrenceId?: string | undefined;
 }
@@ -529,6 +532,8 @@ export interface NotificationReference {
 export interface LocalNotification {
   reference: NotificationReference | undefined;
   expiresAt: bigint;
+  agentName: string;
+  preview?: string | undefined;
 }
 
 export interface OwnerConversation {
@@ -5288,7 +5293,7 @@ export const NotificationClient: MessageFns<NotificationClient> = {
 };
 
 function createBaseNotificationDeliveryChoice(): NotificationDeliveryChoice {
-  return { id: "", transport: 0, name: "", enrollmentOrigin: undefined };
+  return { id: "", transport: 0, name: "", enrollmentOrigin: undefined, senderKey: Buffer.alloc(0) };
 }
 
 export const NotificationDeliveryChoice: MessageFns<NotificationDeliveryChoice> = {
@@ -5304,6 +5309,9 @@ export const NotificationDeliveryChoice: MessageFns<NotificationDeliveryChoice> 
     }
     if (message.enrollmentOrigin !== undefined) {
       writer.uint32(34).string(message.enrollmentOrigin);
+    }
+    if (message.senderKey.length !== 0) {
+      writer.uint32(42).bytes(message.senderKey);
     }
     return writer;
   },
@@ -5353,6 +5361,14 @@ export const NotificationDeliveryChoice: MessageFns<NotificationDeliveryChoice> 
             message.enrollmentOrigin = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.senderKey = Buffer.from(reader.bytes());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5374,6 +5390,7 @@ export const NotificationDeliveryChoice: MessageFns<NotificationDeliveryChoice> 
     message.transport = object.transport ?? 0;
     message.name = object.name ?? "";
     message.enrollmentOrigin = object.enrollmentOrigin ?? undefined;
+    message.senderKey = object.senderKey ?? Buffer.alloc(0);
     return message;
   },
 };
@@ -5636,7 +5653,14 @@ export const BindNotificationDestinationRequest: MessageFns<BindNotificationDest
 };
 
 function createBaseNotificationReference(): NotificationReference {
-  return { agentId: "", conversationId: "", receiptId: undefined, permissionOccurrenceId: undefined };
+  return {
+    agentId: "",
+    conversationId: "",
+    teamId: "",
+    receiptOrder: undefined,
+    receiptId: undefined,
+    permissionOccurrenceId: undefined,
+  };
 }
 
 export const NotificationReference: MessageFns<NotificationReference> = {
@@ -5646,6 +5670,15 @@ export const NotificationReference: MessageFns<NotificationReference> = {
     }
     if (message.conversationId !== "") {
       writer.uint32(18).string(message.conversationId);
+    }
+    if (message.teamId !== "") {
+      writer.uint32(42).string(message.teamId);
+    }
+    if (message.receiptOrder !== undefined) {
+      if (BigInt.asIntN(64, message.receiptOrder) !== message.receiptOrder) {
+        throw new globalThis.Error("value provided for field message.receiptOrder of type int64 too large");
+      }
+      writer.uint32(48).int64(message.receiptOrder);
     }
     if (message.receiptId !== undefined) {
       writer.uint32(26).string(message.receiptId);
@@ -5685,6 +5718,22 @@ export const NotificationReference: MessageFns<NotificationReference> = {
             message.conversationId = reader.string();
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.teamId = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.receiptOrder = reader.int64() as bigint;
+            continue;
+          }
           case 3: {
             if (tag !== 26) {
               break;
@@ -5720,6 +5769,10 @@ export const NotificationReference: MessageFns<NotificationReference> = {
     const message = createBaseNotificationReference();
     message.agentId = object.agentId ?? "";
     message.conversationId = object.conversationId ?? "";
+    message.teamId = object.teamId ?? "";
+    message.receiptOrder = (object.receiptOrder !== undefined && object.receiptOrder !== null)
+      ? BigInt(object.receiptOrder)
+      : undefined;
     message.receiptId = object.receiptId ?? undefined;
     message.permissionOccurrenceId = object.permissionOccurrenceId ?? undefined;
     return message;
@@ -5727,7 +5780,7 @@ export const NotificationReference: MessageFns<NotificationReference> = {
 };
 
 function createBaseLocalNotification(): LocalNotification {
-  return { reference: undefined, expiresAt: 0n };
+  return { reference: undefined, expiresAt: 0n, agentName: "", preview: undefined };
 }
 
 export const LocalNotification: MessageFns<LocalNotification> = {
@@ -5740,6 +5793,12 @@ export const LocalNotification: MessageFns<LocalNotification> = {
         throw new globalThis.Error("value provided for field message.expiresAt of type int64 too large");
       }
       writer.uint32(16).int64(message.expiresAt);
+    }
+    if (message.agentName !== "") {
+      writer.uint32(26).string(message.agentName);
+    }
+    if (message.preview !== undefined) {
+      writer.uint32(34).string(message.preview);
     }
     return writer;
   },
@@ -5773,6 +5832,22 @@ export const LocalNotification: MessageFns<LocalNotification> = {
             message.expiresAt = reader.int64() as bigint;
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.agentName = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.preview = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -5794,6 +5869,8 @@ export const LocalNotification: MessageFns<LocalNotification> = {
       ? NotificationReference.fromPartial(object.reference)
       : undefined;
     message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null) ? BigInt(object.expiresAt) : 0n;
+    message.agentName = object.agentName ?? "";
+    message.preview = object.preview ?? undefined;
     return message;
   },
 };

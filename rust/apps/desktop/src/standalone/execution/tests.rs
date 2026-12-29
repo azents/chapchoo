@@ -1148,7 +1148,7 @@ async fn paired_creation_is_scoped_and_read_only_recovery_does_not_start_work() 
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("paired");
     let host = Arc::new(Host::open_installation(installation(&root).await?).await?);
-    let client = Client(host.clone());
+    let client = Client::for_test(host.clone());
     let mut changes = client.watch(Request::new(())).await?.into_inner();
     assert_eq!(
         changes.next().await.ok_or("No readiness")??.scope,
@@ -1260,7 +1260,7 @@ async fn paired_chat_changes_target_the_owning_agent() -> TestResult {
         .admit_local_conversation_input(&host.owner, &draft, now()?)
         .await?
         .into_receipt();
-    let mut stream = Client(host.clone())
+    let mut stream = Client::for_test(host.clone())
         .watch(tonic::Request::new(()))
         .await?
         .into_inner();

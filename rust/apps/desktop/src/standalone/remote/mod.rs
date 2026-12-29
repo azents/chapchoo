@@ -1,5 +1,6 @@
 pub(super) mod client;
 mod lifecycle;
+mod push;
 mod storage;
 use super::{DesktopError, DesktopResult, DesktopState, execution::Host};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};

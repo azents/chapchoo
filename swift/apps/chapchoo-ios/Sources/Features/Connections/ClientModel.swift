@@ -120,6 +120,9 @@ final class ClientModel {
   let creations = PendingAgentCreations()
   private let storage: RegistryStorage
   private let keychain: SessionKeychain
+  var retireNotifications: ((SessionScope) throws -> Void)?
+  var notificationRegistration:
+    ((SessionScope) -> Chapchoo_Conversations_NotificationRegistration?)?
   private var operation: Task<Void, Never>?
   private var operationID = UUID()
 
@@ -205,8 +208,11 @@ final class ClientModel {
     }
   }
 
-  private func openMac(_ scope: SessionScope, name: String) async throws -> MacLogin {
-    guard let access = try keychain.load(scope)?.mac, access.registration == scope.destination.mac
+  private func openMac(_ scope: SessionScope, name: String, credential: SessionCredential? = nil)
+    async throws -> MacLogin
+  {
+    guard let access = try (credential ?? keychain.load(scope))?.mac,
+      access.registration == scope.destination.mac
     else {
       throw PairingFailure.offline
     }
@@ -688,13 +694,7 @@ final class ClientModel {
         select(server)
         return
       }
-      for account in server.accounts {
-        let scope = SessionScope(destination: server.destination, accountID: account.id)
-        try keychain.remove(scope)
-        reads.clear(scope)
-        creations.clear(scope)
-        updateUnreadTotal(0, scope: scope)
-      }
+      let retired = try detachAccounts(server.accounts, from: server)
       var next = registry
       next.update(
         SavedServer(
@@ -702,6 +702,7 @@ final class ClientModel {
         ))
       if next.selection?.scope.destination == server.destination { next.selection = nil }
       try persist(next)
+      retireRemoteSessions(retired)
       screen = .signIn(
         SignIn(
           destination: verified.destination, connection: verified.connection, expectedAccount: nil
@@ -712,6 +713,8 @@ final class ClientModel {
   private struct RetiredSession: Sendable {
     let scope: SessionScope
     let credential: SessionCredential
+    let serverName: String
+    let registration: Chapchoo_Conversations_NotificationRegistration?
   }
 
   private func detachAccounts(_ accounts: [ConnectedAccount], from server: SavedServer) throws
@@ -720,12 +723,17 @@ final class ClientModel {
     try accounts.compactMap { account in
       let scope = SessionScope(destination: server.destination, accountID: account.id)
       let credential = try keychain.load(scope)
+      let registration = notificationRegistration?(scope)
       try keychain.remove(scope)
       reads.clear(scope)
       creations.clear(scope)
+      try retireNotifications?(scope)
       updateUnreadTotal(0, scope: scope)
-      if server.isMac { return nil }
-      return credential.map { RetiredSession(scope: scope, credential: $0) }
+      if server.isMac && registration == nil { return nil }
+      return credential.map {
+        RetiredSession(
+          scope: scope, credential: $0, serverName: server.name, registration: registration)
+      }
     }
   }
 
@@ -733,6 +741,18 @@ final class ClientModel {
     for session in retired {
       Task {
         do {
+          if let registration = session.registration, session.scope.destination.mac != nil {
+            let login = try await openMac(
+              session.scope, name: session.serverName, credential: session.credential)
+            do {
+              try await login.connection.removePush(registration, credential: login.credential)
+            } catch {
+              await login.connection.close()
+              throw error
+            }
+            await login.connection.close()
+            return
+          }
           let verified = try await VerifiedConnection.open(
             address: session.scope.destination.address.absoluteString,
             expected: session.scope.destination

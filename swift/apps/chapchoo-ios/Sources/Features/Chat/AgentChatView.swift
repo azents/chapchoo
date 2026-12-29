@@ -9,9 +9,11 @@ struct AgentChatView: View {
   let leaveChat: () -> Void
   let openNavigation: () -> Void
   let navigationVisible: Bool
+  let notification: VerifiedNotification?
   @State private var pendingVisit: Bool
   @State private var model: ChatModel
   @State private var voice = ChatVoiceCall()
+  @Environment(IOSPush.self) private var push
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -30,6 +32,8 @@ struct AgentChatView: View {
   @State private var taskHistory = false
   @State private var settings = false
   @State private var activity = false
+  @State private var savedReplies = false
+  @State private var hasSavedReplies = false
   @State private var attachmentPicker: AttachmentPicker?
   @State private var photos: [PhotosPickerItem] = []
   @State private var question: LiveChatQuestion?
@@ -48,17 +52,26 @@ struct AgentChatView: View {
     active: ActiveClient, agent: ClientAgent, session: ClientModel,
     didRefreshAgent: @escaping () -> Void,
     leaveChat: @escaping () -> Void, openNavigation: @escaping () -> Void,
-    navigationVisible: Bool = false, explicitVisit: Bool = false
+    navigationVisible: Bool = false, explicitVisit: Bool = false,
+    notification: VerifiedNotification? = nil
   ) {
     self.active = active
     self.didRefreshAgent = didRefreshAgent
     self.leaveChat = leaveChat
     self.openNavigation = openNavigation
     self.navigationVisible = navigationVisible
+    self.notification = notification
     _pendingVisit = State(initialValue: explicitVisit)
     let chat = ChatModel(active: active, agent: agent, session: session)
     _model = State(initialValue: chat)
     _scroll = State(initialValue: TranscriptScroll(selected: chat.initialAnchor))
+  }
+
+  private func handleAudioInterruption(_ note: Notification) {
+    let interruption = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+    if interruption == AVAudioSession.InterruptionType.began.rawValue {
+      voice.interrupt()
+    }
   }
 
   private func locateTaskReport() {
@@ -73,7 +86,7 @@ struct AgentChatView: View {
 
   private func observeReadableMessages() {
     guard scenePhase == .active, model.notificationState != nil,
-      !navigationVisible, !details, !settings, !activity,
+      !navigationVisible, !details, !settings, !activity, !savedReplies,
       question == nil, taskReport == nil, !taskHistory, let receiptBounds,
       let head = jumpRequested
         ? model.verifiedJumpTail?.order
@@ -85,7 +98,10 @@ struct AgentChatView: View {
     if jumpRequested {
       guard let latest = model.verifiedJumpTail, visible.contains(latest.id) else { return }
     }
-    model.acknowledge(visibleIDs: visible, endingAt: head, jump: jumpRequested)
+    model.acknowledge(visibleIDs: visible, endingAt: head, jump: jumpRequested) {
+      conversation, orders, through in
+      push.noteRead(active.scope, conversation: conversation, orders: orders, through: through)
+    }
     jumpRequested = false
     pendingVisit = false
   }
@@ -111,6 +127,17 @@ struct AgentChatView: View {
       taskReport = id
       locateTaskReport()
     }
+  }
+
+  private func refreshSavedReplies() {
+    guard let conversation = model.state.conversationID else {
+      hasSavedReplies = false
+      return
+    }
+    hasSavedReplies =
+      (try? PendingNotificationReply.saved(in: active.scope).contains {
+        $0.agentID == model.agent.id && $0.conversationID == conversation
+      }) == true
   }
 
   var body: some View {
@@ -172,6 +199,31 @@ struct AgentChatView: View {
     .task(id: scenePhase) {
       if scenePhase == .active { await model.showWhileActive() }
     }
+    .task(id: notification?.sourceId) {
+      guard let notification else { return }
+      if notification.kind == .message {
+        scroll.beginReading()
+        await model.revealNotification(notification)
+      } else if notification.stillDeliverable {
+        do {
+          let snapshot = try await active.chatSnapshot(model.agent)
+          guard snapshot.capture.conversationID == notification.conversationId else { return }
+          let current = try await active.liveQuestions(snapshot)
+          try Task.checkCancellation()
+          if let request = current.first(where: { $0.occurrenceID == notification.sourceId }),
+            case .permission = request.content
+          {
+            question = request
+          } else {
+            fileError = String(localized: "This permission request is no longer open.")
+          }
+        } catch is CancellationError {
+          return
+        } catch {
+          fileError = ClientModel.message(error)
+        }
+      }
+    }
     .task(id: scenePhase == .active && model.recoveryActive) {
       if scenePhase == .active { await model.recoverReads() }
     }
@@ -199,14 +251,10 @@ struct AgentChatView: View {
     .onChange(of: !model.draft.isEmpty || !model.uploads.isEmpty) { _, composing in
       if composing { voice.dismissIssue() }
     }
-    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) {
-      note in
-      if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-        == AVAudioSession.InterruptionType.began.rawValue
-      {
-        voice.interrupt()
-      }
-    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification),
+      perform: handleAudioInterruption
+    )
     .onDisappear {
       voice.end()
       model.stopForeground()
@@ -357,6 +405,9 @@ struct AgentChatView: View {
       if let last = model.setAside.last {
         Button("Check Delivery") { model.confirmDelivery(last) }
           .disabled(model.working || !model.connected)
+      }
+      if hasSavedReplies {
+        Button("Saved replies", systemImage: "arrowshape.turn.up.left") { savedReplies = true }
       }
       if model.current != nil {
         Button("Agent Details", systemImage: "person.crop.circle") { details = true }
@@ -539,6 +590,21 @@ struct AgentChatView: View {
     }
     .onChange(of: model.verifiedJumpTail?.id) { observeReadableMessages() }
     .onChange(of: model.notificationState) { observeReadableMessages() }
+    .onChange(of: model.state.conversationID, initial: true) { refreshSavedReplies() }
+    .onReceive(NotificationCenter.default.publisher(for: PendingNotificationReply.didChange)) { _ in
+      refreshSavedReplies()
+    }
+    .sheet(isPresented: $savedReplies) {
+      if let conversation = model.state.conversationID {
+        SavedNotificationReplies(
+          active: active, agentID: model.agent.id, conversationID: conversation)
+      }
+    }
+    .task(id: model.notificationState?.muted) {
+      if model.notificationState?.muted == true {
+        await push.removeMutedAlerts(active.scope, agent: model.agent.id)
+      }
+    }
     .onChange(of: Set(model.questions.map(\.id))) { previous, current in
       if !current.isSubset(of: previous) { scroll.receivedLatest() }
     }

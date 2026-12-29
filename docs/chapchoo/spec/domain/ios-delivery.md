@@ -45,6 +45,27 @@ fresh proof. Only verified removal matching the saved registration clears
 its credentials and scoped reads automatically. A connection failure offers
 retry and switching.
 
+## Chat notifications
+
+The app displays matching routes in Notifications for the active connection.
+It prefers a configured direct APNs route and supports explicit selection
+of an authorized forwarder. Denied notification permission leaves Chat
+available. An explicit enable action can open the system settings.
+
+The notification service extension decrypts and verifies each preview with
+per-device keys shared through a signed Keychain access group. A missing key
+or invalid envelope leaves the generic system alert. A message alert opens
+the original receipt in the verified connection. A permission alert opens
+the existing review flow only for a live request. The extension offers an
+authenticated reply on a verified message. The app stores an interrupted
+reply in Keychain so the user can check delivery or explicitly retry.
+
+Debug device builds use development APNs. Release builds use production APNs.
+The main application and its notification service extension both derive
+their bundle identifiers from `CHAPCHOO_APP_BUNDLE_ID`. Beta signing must
+provision `com.chapchoo.ios.beta`, its notification service extension and
+their shared Keychain group.
+
 ## Direct connections
 
 The app uses the published HTTPS discovery descriptor and platform TLS. An

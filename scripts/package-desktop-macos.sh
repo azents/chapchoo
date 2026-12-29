@@ -32,10 +32,12 @@ ditto -c -k --keepParent "$bundle" "$scratch/$archive"
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.chapchoo.desktop
   test -s "unpacked/$app/Contents/Resources/$icon"
   test "$(lipo -archs "unpacked/$app/Contents/MacOS/$executable")" = arm64
-  helper="unpacked/$app/Contents/MacOS/chapchoo-attachment-identity"
-  test -x "$helper"
-  test "$(lipo -archs "$helper")" = arm64
-  codesign --verify --strict "$helper"
+  for helper in chapchoo-attachment-identity chapchoo-notification-center; do
+    binary="unpacked/$app/Contents/MacOS/$helper"
+    test -x "$binary"
+    test "$(lipo -archs "$binary")" = arm64
+    codesign --verify --strict "$binary"
+  done
   codesign --verify --deep --strict "unpacked/$app"
 )
 mv "$scratch/$archive" "$scratch/$archive.sha256" "$output/"

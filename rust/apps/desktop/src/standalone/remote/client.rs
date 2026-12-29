@@ -19,7 +19,7 @@ use tokio_stream::Stream;
 use tonic::{Request, Response, Status, service::Routes};
 
 #[derive(Clone)]
-pub(in crate::standalone) struct Client(pub Arc<Host>);
+pub(in crate::standalone) struct Client(pub Arc<Host>, pub chapchoo_service::Notifications);
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("LocalClient")
@@ -57,10 +57,16 @@ fn next(count: usize, limit: i64, id: Option<&String>) -> Option<String> {
     id.filter(|_| i64::try_from(count) == Ok(limit)).cloned()
 }
 impl Client {
+    #[cfg(test)]
+    pub(in crate::standalone) fn for_test(host: Arc<Host>) -> Self {
+        let notifications = chapchoo_service::Notifications::new(host.store.clone());
+        Self(host, notifications)
+    }
+
     pub(in crate::standalone) fn routes(&self) -> Result<Routes, Status> {
         let h = &self.0;
         h.check().map_err(error)?;
-        let chats = h.client_conversations()?;
+        let chats = h.client_conversations()?.with_notifications(self.1.clone());
         Ok(Routes::new(LocalAgentsServer::new(self.clone()).max_decoding_message_size(65536))
             .add_service(chats.server())
             .add_service(ClientChangesServer::new(self.clone()))

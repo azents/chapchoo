@@ -81,6 +81,8 @@ async fn standalone_reopens_the_same_private_installation() -> Result<(), TestEr
         .get_result::<Count>(&mut database)?;
     assert_eq!(auth_count.total, 0);
     for expected in [
+        "00000000000066",
+        "00000000000065",
         "00000000000064",
         "00000000000063",
         "00000000000062",
@@ -390,6 +392,8 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
          SET boot_identity='previous-boot-fixture', boot_signature=zeroblob(32)",
     )?;
     for version in [
+        "00000000000066",
+        "00000000000065",
         "00000000000064",
         "00000000000063",
         "00000000000062",

@@ -671,6 +671,64 @@ async fn verify_notification_delivery(
     store
         .remove_notification_registration(NotificationConnection::Hosted(&owner), &registration)
         .await?;
+    verify_push_forwarder_grants(store).await?;
+    Ok(())
+}
+
+async fn verify_push_forwarder_grants(store: &Store) -> Result<(), TestError> {
+    use chapchoo_crypto::{BearerSecret, ExternalSecret};
+    use chapchoo_persistence::{PushForwarderDestination, PushForwarderUse};
+    let grant = BearerSecret::generate()?;
+    let token = ExternalSecret::new(b"synthetic-notification-destination".to_vec())?;
+    let destination = PushForwarderDestination {
+        grant: &grant,
+        sender: "sender",
+        installation: "installation",
+        recipient: "recipient",
+    };
+    store.save_forwarder_grant(&destination, &token).await?;
+    assert!(matches!(
+        store
+            .use_forwarder_grant("sender", &grant, "recipient")
+            .await?,
+        PushForwarderUse::Invalid
+    ));
+    assert!(
+        store
+            .bind_forwarder_grant(&PushForwarderDestination {
+                sender: "another-sender",
+                ..destination
+            })
+            .await?
+            .is_none()
+    );
+    assert!(
+        store
+            .bind_forwarder_grant(&PushForwarderDestination {
+                recipient: "another-recipient",
+                ..destination
+            })
+            .await?
+            .is_none()
+    );
+    let expiry = store.bind_forwarder_grant(&destination).await?;
+    assert!(expiry.is_some());
+    assert_eq!(store.bind_forwarder_grant(&destination).await?, expiry);
+    store
+        .revoke_forwarder_grant("another-sender", &grant)
+        .await?;
+    assert!(
+        matches!(store.use_forwarder_grant("sender", &grant, "recipient").await?,
+        PushForwarderUse::Token(recovered) if recovered.expose() == token.expose())
+    );
+    store.revoke_forwarder_grant("sender", &grant).await?;
+    assert!(matches!(
+        store
+            .use_forwarder_grant("sender", &grant, "recipient")
+            .await?,
+        PushForwarderUse::Invalid
+    ));
+    store.prune_forwarder_grants().await?;
     Ok(())
 }
 
@@ -794,6 +852,14 @@ async fn verify_notification_state(
 
 macro_rules! verify_notification_baseline {
     ($connection:expr, $migrations:expr) => {{
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000066"
+        );
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000065"
+        );
         assert_eq!(
             $connection.revert_last_migration($migrations)?.to_string(),
             "00000000000064"

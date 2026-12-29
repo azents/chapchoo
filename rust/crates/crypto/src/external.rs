@@ -57,6 +57,7 @@ pub enum ExternalSecretKind {
     GitHubAppUserGrant,
     GitHubBotKey,
     NotificationRegistration,
+    NotificationForwarder,
     InstallationSettings,
 }
 
@@ -74,11 +75,17 @@ impl<'a> ExternalSecretContext<'a> {
         kind: ExternalSecretKind,
     ) -> Result<Self, CryptoError> {
         let owner_id = match (owner, kind) {
-            (ExternalSecretOwner::Installation, ExternalSecretKind::InstallationSettings) => {
-                "installation"
-            }
+            (
+                ExternalSecretOwner::Installation,
+                ExternalSecretKind::InstallationSettings
+                | ExternalSecretKind::NotificationForwarder,
+            ) => "installation",
             (ExternalSecretOwner::Installation, _)
-            | (_, ExternalSecretKind::InstallationSettings) => {
+            | (
+                _,
+                ExternalSecretKind::InstallationSettings
+                | ExternalSecretKind::NotificationForwarder,
+            ) => {
                 return Err(CryptoError::InvalidContext);
             }
             (
@@ -140,6 +147,7 @@ impl<'a> ExternalSecretContext<'a> {
             ExternalSecretKind::GitHubAppUserGrant => b"github-app-user-grant".as_slice(),
             ExternalSecretKind::GitHubBotKey => b"github-bot-key".as_slice(),
             ExternalSecretKind::NotificationRegistration => b"push-registration".as_slice(),
+            ExternalSecretKind::NotificationForwarder => b"push-forwarder".as_slice(),
             ExternalSecretKind::InstallationSettings => b"installation-settings".as_slice(),
         };
         let mut bytes = b"chapchoo/external-secret\0".to_vec();
@@ -156,7 +164,8 @@ impl<'a> ExternalSecretContext<'a> {
                 cipher.device_attempt.as_slice()
             }
             ExternalSecretKind::McpBearer => cipher.mcp_auth.as_slice(),
-            ExternalSecretKind::InstallationSettings => cipher.installation_settings.as_slice(),
+            ExternalSecretKind::InstallationSettings
+            | ExternalSecretKind::NotificationForwarder => cipher.installation_settings.as_slice(),
             ExternalSecretKind::ChatGpt
             | ExternalSecretKind::OpenAiApiKey
             | ExternalSecretKind::GitHubAppRegistration

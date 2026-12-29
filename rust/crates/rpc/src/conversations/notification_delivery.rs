@@ -93,10 +93,13 @@ pub(super) async fn choices(
             transport: wire::NotificationTransport::Local as i32,
             name: "This Mac".to_owned(),
             enrollment_origin: None,
+            sender_key: Vec::new(),
         })
         .into_iter()
         .collect();
-    if client.platform == wire::NotificationPlatform::Ios as i32 {
+    if client.platform == wire::NotificationPlatform::Ios as i32
+        && notifications.push_enabled().await.map_err(status)?
+    {
         choices.extend(
             notifications
                 .choices(&client.application_id, &client.provider_environment)
@@ -109,6 +112,7 @@ pub(super) async fn choices(
                     },
                     name: choice.name.clone(),
                     enrollment_origin: choice.enrollment_origin.as_ref().map(ToString::to_string),
+                    sender_key: choice.sender_key.clone(),
                 }),
         );
     }
@@ -200,9 +204,13 @@ pub(super) async fn wait(
                 reference: Some(wire::NotificationReference {
                     agent_id: result.agent_id,
                     conversation_id: result.conversation_id,
+                    team_id: result.team_id,
+                    receipt_order: result.receipt_order,
                     source: Some(source),
                 }),
                 expires_at: result.expires_at,
+                agent_name: result.agent_name,
+                preview: result.preview,
             }
         }
         None => wire::LocalNotification::default(),

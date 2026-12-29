@@ -54,6 +54,7 @@ allowed = {
         "protoc-bin-vendored",
     },
     "chapchoo-service": {
+        "a2", "hpke-rs",
         "chapchoo-changes",
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "tokio",
         "chapchoo-attachment-raster",
@@ -91,7 +92,7 @@ allowed = {
         "serde", "serde_json", "sha2", "semver", "flate2", "tar", "tempfile", "thiserror", "zeroize", "jiff", "chapchoo-attachment-raster",
     },
     "chapchoo": {
-        "chapchoo-changes",
+        "axum", "chapchoo-changes",
         "chapchoo-crypto", "chapchoo-domain", "chapchoo-persistence", "chapchoo-service",
         "chapchoo-rpc", "chapchoo-mail", "chapchoo-openai-auth", "chapchoo-kubernetes", "chapchoo-docker", "chapchoo-harness", "clap", "tokio", "tokio-stream", "tokio-util",
         "tonic", "tonic-health", "tracing", "tracing-subscriber", "thiserror", "zeroize",
