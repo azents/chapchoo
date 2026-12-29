@@ -143,11 +143,17 @@ elif sys.argv[1] == 'fail':
         deps = work / "debug/deps"
         deps.mkdir(parents=True)
         raw = b"a" * 3_000_000
+        binary = deps / "chapchoo-abcdef0123456789"
+        binary.write_bytes(b"linked server")
+        fingerprint = work / "debug/.fingerprint/chapchoo-abcdef0123456789"
+        fingerprint.mkdir(parents=True)
+        (fingerprint / "bin-chapchoo").write_bytes(b"hash")
         library = deps / "libshared-0123456789abcdef.rlib"
         library.write_bytes(raw)
         compressed = library.with_suffix(".rlib.zst")
         modified = library.stat().st_mtime_ns
         trim_cargo(self.root, 0, ceiling=100_000)
+        self.assertEqual(binary.read_bytes(), b"linked server")
         self.assertFalse(library.exists())
         self.assertLess(allocated(compressed), 100_000)
         original_inode = compressed.stat().st_ino

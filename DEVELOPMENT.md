@@ -70,9 +70,9 @@ the remaining artifacts, including those from partially successful runs.
 When total usage exceeds the target, the manager removes stale Cargo units
 first. It keeps recently used units for up to a day, with a 4 GB safety
 limit across managed Cargo directories to contain growth during heavy use.
-Under pressure it evicts cached test executables first, then other cached
-executables. With zstd available, it compresses large libraries before
-evicting shared dependencies. The next managed Cargo command restores their
+Under pressure it evicts cached test executables first. With zstd available,
+it then compresses large libraries before evicting other executables and
+shared dependencies. The next managed Cargo command restores their
 original timestamps before checking fingerprints and reuses the compressed
 copy when the library stays unchanged. Damaged streams become cache misses.
 Final products in the project's

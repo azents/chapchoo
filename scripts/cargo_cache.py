@@ -157,10 +157,10 @@ def trim_cargo(directory: Path, target: int, ceiling: int = HOT_LIMIT) -> None:
     for key in sorted(groups, key=priority):
         if total <= target or (total <= ceiling and ages[key] >= cutoff):
             break
-        if not compressed and priority(key)[0] == 3 and shutil.which("zstd"):
+        if not compressed and priority(key)[0] >= 2 and shutil.which("zstd"):
             compressed = True
-            # Reclaim space from the largest libraries before evicting shared
-            # build scripts or foundational crates and invalidating their users.
+            # Keep recent binaries to avoid relinking on every no-op build.
+            # Compress large libraries before evicting a shared dependency.
             candidates = [
                 (path.lstat().st_blocks, path, group, index)
                 for group, files in groups.items()
