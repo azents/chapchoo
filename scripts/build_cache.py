@@ -28,6 +28,25 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def macos_build_defaults(env: dict[str, str]) -> None:
+    """Use the same SDK defaults as Apple's Git shim for terminal builds."""
+    if sys.platform != "darwin" or "SDKROOT" in env:
+        return
+    # cc-rs fingerprints CPATH and SDKROOT. Alternating a terminal build and
+    # a Git hook otherwise invalidates SQLite and the TLS dependency trees.
+    settings = subprocess.run(
+        ["/usr/bin/xcrun", "env"],
+        env={k: env[k] for k in ("HOME", "PATH", "DEVELOPER_DIR") if k in env},
+        capture_output=True,
+        check=False,
+    )
+    if settings.returncode == 0:
+        for line in os.fsdecode(settings.stdout).splitlines():
+            name, _, value = line.partition("=")
+            if name in {"SDKROOT", "CPATH", "LIBRARY_PATH"} and value:
+                env.setdefault(name, value)
+
+
 def cache_identity(checkout: Path, kind: str) -> str:
     scope = os.fsencode(checkout)
     if kind == "cargo":
@@ -281,6 +300,7 @@ def run(
         env.setdefault("PLAYWRIGHT_WORKERS", "1")
         env.setdefault("IOS_BUILD_JOBS", "2")
         if kind in ("cargo", "web"):
+            macos_build_defaults(env)
             env["CARGO_BUILD_BUILD_DIR"] = str(work)
             webpack = directory / f"{identity}-webpack"
             if webpack.is_symlink():

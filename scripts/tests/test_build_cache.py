@@ -9,7 +9,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.build_cache import LIMIT, allocated, cache_identity, pack, prune, run
+from scripts.build_cache import (
+    LIMIT,
+    allocated,
+    cache_identity,
+    macos_build_defaults,
+    pack,
+    prune,
+    run,
+)
 from scripts.build_inventory import Usage, discover, measure, shared_store, worktrees
 from scripts.build_metrics import Metrics, activity, duration, reuse, slow_units
 from scripts.cargo_cache import restore_libraries, retire_expanded, trim_cargo
@@ -20,6 +28,32 @@ class BuildCacheTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+
+    def test_terminal_matches_git_sdk_without_replacing_build_overrides(self):
+        defaults = b"SDKROOT=/sdk\nCPATH=/include\nLIBRARY_PATH=/lib\nOTHER=yes\n"
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch(
+                "scripts.build_cache.subprocess.run",
+                return_value=subprocess.CompletedProcess([], 0, stdout=defaults),
+            ) as probe,
+        ):
+            env = {"CPATH": "/mine", "DEVELOPER_DIR": "/tools"}
+            macos_build_defaults(env)
+            self.assertEqual(
+                env,
+                {
+                    "SDKROOT": "/sdk",
+                    "CPATH": "/mine",
+                    "LIBRARY_PATH": "/lib",
+                    "DEVELOPER_DIR": "/tools",
+                },
+            )
+            self.assertEqual(probe.call_args.kwargs["env"], {"DEVELOPER_DIR": "/tools"})
+            explicit = {"SDKROOT": "/custom"}
+            macos_build_defaults(explicit)
+            self.assertEqual(explicit, {"SDKROOT": "/custom"})
+            probe.assert_called_once()
 
     def test_shared_store_matches_the_platform_cache_directory(self):
         for platform, base in (("linux", ".cache"), ("darwin", "Library/Caches")):
