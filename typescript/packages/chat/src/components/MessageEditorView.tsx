@@ -33,6 +33,7 @@ export function MessageEditorView(props: MessageEditorViewProps): ReactElement {
         aria-placeholder={props.placeholder}
         data-empty={!props.value || void 0}
         onInput={props.onInput}
+        onPaste={props.onPaste}
         onKeyDown={props.onKeyDown}
         onCompositionStart={props.onCompositionStart}
         onCompositionEnd={props.onCompositionEnd}

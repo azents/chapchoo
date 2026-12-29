@@ -1,6 +1,11 @@
 "use client";
 import { useLayoutEffect, useRef } from "react";
-import type { FormEvent, KeyboardEvent, RefObject } from "react";
+import type {
+  ClipboardEvent,
+  FormEvent,
+  KeyboardEvent,
+  RefObject,
+} from "react";
 
 export interface MessageEditorInput {
   id: string;
@@ -13,9 +18,11 @@ export interface MessageEditorInput {
   editorRef: RefObject<HTMLDivElement | null>;
   onChange: (text: string) => void;
   onSend: () => void;
+  onPasteFiles?: (files: File[]) => void;
 }
 export interface MessageEditorViewProps extends MessageEditorInput {
   initialText: string;
+  onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
   onInput: (event: FormEvent<HTMLDivElement>) => void;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onCompositionStart: () => void;
@@ -124,6 +131,12 @@ export function useMessageEditor(
       if (editable && deferredExternal.current === null) {
         publish(event.currentTarget);
       }
+    },
+    onPaste: (event) => {
+      const { files } = event.clipboardData;
+      if (!files.length || !props.onPasteFiles) return;
+      event.preventDefault();
+      if (editable) props.onPasteFiles(Array.from(files));
     },
     onKeyDown: (event) => {
       if (

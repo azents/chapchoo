@@ -112,3 +112,32 @@ import UIKit
     try await AttachmentInfo.read(url, name: "big.png")
   }
 }
+
+@MainActor
+@Test func pasteKeepsTextAndAddsOneAttachmentPerProvider() async throws {
+  let view = ChatTextView()
+  view.text = "Draft"
+  var selections: [AttachmentSelection] = []
+  view.attach = { selections = $0 }
+  let text = NSItemProvider(object: "Text" as NSString)
+  #expect(PastedFile(text) == nil)
+  let link = try #require(NSURL(string: "https://example.com"))
+  #expect(PastedFile(NSItemProvider(object: link)) == nil)
+  let image = NSItemProvider(item: Data([1, 2]) as NSData, typeIdentifier: "public.png")
+  image.registerDataRepresentation(forTypeIdentifier: "public.jpeg", visibility: .all) { done in
+    done(Data([3]), nil)
+    return nil
+  }
+  let file = NSItemProvider(item: Data("hello".utf8) as NSData, typeIdentifier: "public.plain-text")
+  file.suggestedName = "notes.txt"
+  view.paste(itemProviders: [image, file])
+  #expect(view.text == "Draft")
+  #expect(selections.map(\.name) == ["Photo.png", "notes.txt"])
+  let first = try #require(selections.first)
+  let url = try await first.withFile { url in
+    let bytes = try Data(contentsOf: url)
+    #expect(bytes == Data([1, 2]))
+    return url
+  }
+  #expect(!FileManager.default.fileExists(atPath: url.path))
+}

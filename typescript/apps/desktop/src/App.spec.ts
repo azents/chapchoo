@@ -1842,3 +1842,42 @@ test("reviews workspace changes before committing a move", async ({ page }) => {
     page.getByText("/Volumes/Agent disk/Chapchoo", { exact: true }),
   ).toBeVisible();
 });
+
+test("paste adds files once and preserves the text draft", async ({ page }) => {
+  await installFixture(page, [first], "standard");
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  const editor = page.getByRole("textbox", { name: "Message" });
+  await editor.fill("Draft");
+  const canceled = await editor.evaluate((node) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "fallback");
+    const paste = (): boolean =>
+      !node.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    const text = paste();
+    clipboardData.items.add(
+      new File(["image"], "photo.png", { type: "image/png" }),
+    );
+    clipboardData.items.add(
+      new File(["notes"], "notes.txt", { type: "text/plain" }),
+    );
+    return [text, paste()];
+  });
+  expect(canceled).toEqual([false, true]);
+  await expect(editor).toHaveText("Draft");
+  await expect(editor).toBeFocused();
+  await page.getByRole("button", { name: "Remove photo.png" }).click();
+  await page.getByRole("button", { name: "Remove notes.txt" }).click();
+  await expect(
+    page.getByRole("button", { name: /Remove (photo.png|notes.txt)/ }),
+  ).toHaveCount(0);
+});
