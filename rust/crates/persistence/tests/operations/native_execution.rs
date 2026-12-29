@@ -464,6 +464,9 @@ fn postgres_native_execution_preserves_original_storage_and_uncertain_retirement
 }
 
 fn postgres_run(scoped_delete: bool) -> Result<(), Error> {
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut admin = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let suffix = BearerSecret::generate()?.digest().as_bytes()[..8]

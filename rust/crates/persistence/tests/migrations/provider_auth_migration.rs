@@ -310,6 +310,9 @@ fn sqlite_team_provider_deletion_revokes_and_preserves_referenced_identity() -> 
 fn postgres_team_provider_deletion_revokes_and_preserves_referenced_identity() -> Result<(), Error>
 {
     use base64::{Engine, engine::general_purpose::URL_SAFE};
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut admin = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let token = BearerSecret::generate()?;

@@ -138,6 +138,9 @@ fn sqlite_populated_upgrade_is_atomic_and_preserves_default_and_backfill_authori
 #[test]
 fn postgres_populated_upgrade_is_atomic_and_preserves_default_and_backfill_authorities()
 -> Result<(), TestError> {
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut admin = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let token = BearerSecret::generate()?;

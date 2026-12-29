@@ -216,8 +216,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use support::POSTGRES_FIXTURE_LOCK as POSTGRES_CONVERSATION_LOCK;
+
 type TestError = Box<dyn Error + Send + Sync>;
-static POSTGRES_CONVERSATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn cipher() -> Result<Arc<CredentialCipher>, TestError> {
     Ok(Arc::new(CredentialCipher::new(RootKey::parse(
         URL_SAFE.encode([57; 32]),

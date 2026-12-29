@@ -695,6 +695,9 @@ fn team_and_invitation_operations_on_sqlite() -> Result<(), TestError> {
 
 #[test]
 fn team_and_invitation_operations_on_postgres() -> Result<(), TestError> {
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut admin = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let unique = BearerSecret::generate()?;

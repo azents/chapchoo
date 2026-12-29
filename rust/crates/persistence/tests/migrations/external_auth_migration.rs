@@ -298,6 +298,9 @@ fn sqlite_external_auth_binary_columns_reject_equal_length_text() -> Result<(), 
 #[test]
 fn postgres_external_auth_schema_preserves_existing_receipts_and_rejects_invalid_state()
 -> Result<(), TestError> {
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let suffix = BearerSecret::generate()?.digest().as_bytes()[..8]

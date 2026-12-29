@@ -2554,6 +2554,9 @@ fn sqlite_current_source_execution_and_cleanup() -> Result<(), TestError> {
 }
 #[test]
 fn postgres_current_source_execution_and_cleanup() -> Result<(), TestError> {
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut admin = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let suffix = BearerSecret::generate()?.digest().as_bytes()[..8]

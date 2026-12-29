@@ -217,6 +217,9 @@ fn explicit_sqlite_preparation_resumes_before_first_key_binding()
 fn postgres_preparation_requires_real_disposable_database()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     // Mandatory integration prerequisite, never a skip counted as success.
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let token = chapchoo_crypto::BearerSecret::generate()?;

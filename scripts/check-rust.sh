@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mode="${1:-all}"
-if (( $# > 1 )) || [[ "$mode" != all && "$mode" != --ci-checks && "$mode" != --docs-only ]]; then
-  printf 'Usage: %s [--ci-checks | --docs-only]\n' "$0" >&2
+if (( $# > 1 )) || [[ "$mode" != all && "$mode" != --tests-only && "$mode" != --quality-only && "$mode" != --docs-only ]]; then
+  printf 'Usage: %s [--quality-only | --tests-only | --docs-only]\n' "$0" >&2
   exit 2
 fi
 if [[ "$(uname -s)" == Darwin && -z "${CI:-}" && -z "${CHAPCHOO_BUILD_CACHE_ACTIVE:-}" &&
@@ -24,11 +24,14 @@ if [[ "$mode" == --docs-only ]]; then
   check_docs
   exit 0
 fi
-cargo fmt --all -- --check
-python3 ../scripts/build_metrics.py clippy cargo clippy --locked --workspace --all-targets --timings -- -D warnings
-python3 ../scripts/tests/test_rust_tooling.py
-if [[ "$mode" == all ]]; then
+if [[ "$mode" != --tests-only ]]; then
+  cargo fmt --all -- --check
+  python3 ../scripts/build_metrics.py clippy cargo clippy --locked --workspace --all-targets --timings -- -D warnings
+  python3 ../scripts/tests/test_rust_tooling.py
   check_docs
+fi
+if [[ "$mode" == --quality-only ]]; then
+  exit 0
 fi
 python3 ../scripts/build_metrics.py tests python3 ../scripts/run-rust-tests.py
 cargo metadata --locked --format-version 1 --no-deps | python3 -c '

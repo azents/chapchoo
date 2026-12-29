@@ -260,6 +260,9 @@ fn sqlite_server_user_team_exchange_and_revocation() -> Result<(), Error> {
 }
 #[test]
 fn postgres_server_user_team_exchange_and_revocation() -> Result<(), Error> {
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut admin = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let marker = BearerSecret::generate()?;

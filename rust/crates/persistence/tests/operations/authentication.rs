@@ -542,6 +542,9 @@ fn authentication_on_sqlite() -> Result<(), TestError> {
 
 #[test]
 fn authentication_on_postgres() -> Result<(), TestError> {
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let suffix = BearerSecret::generate()?.digest().as_bytes()[..8]

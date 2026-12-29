@@ -3,6 +3,7 @@ mod device;
 #[path = "external_authentication/selection.rs"]
 mod selection;
 mod support;
+use support::POSTGRES_FIXTURE_LOCK;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use chapchoo_crypto::{
@@ -22,8 +23,6 @@ use std::{error::Error, sync::Arc};
 
 type TestError = Box<dyn Error + Send + Sync>;
 const NOW: i64 = 1_000_000;
-// Both schema fixtures share the database-scoped preparation advisory lock.
-static POSTGRES_FIXTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn cipher() -> Result<Arc<CredentialCipher>, TestError> {
     Ok(Arc::new(CredentialCipher::new(RootKey::parse(

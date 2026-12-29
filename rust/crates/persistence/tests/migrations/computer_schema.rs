@@ -247,6 +247,9 @@ struct Count {
 
 #[test]
 fn postgres_computer_constraints_and_provider_only_root_guard() -> Result<(), TestError> {
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut admin = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let token = BearerSecret::generate()?;

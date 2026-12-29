@@ -102,6 +102,25 @@ jobs:
       architecture: aarch64
       node-architecture: arm64
       verify-images: true
+  rust-quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Isolate the selected Rust toolchain
+        # rust-cache enumerates every rustup toolchain, not just the active one.
+        run: echo "RUSTUP_HOME=$RUNNER_TEMP/rust-quality-rustup" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
+        with:
+          toolchain: 1.99.1
+          components: clippy,rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          shared-key: rust-quality
+          env-vars: ImageOS
+          cache-workspace-crates: true
+      - run: bash scripts/check-rust.sh --quality-only
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -126,18 +145,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Isolate the selected Rust toolchain
         # rust-cache enumerates every rustup toolchain, not just the active one.
-        run: echo "RUSTUP_HOME=$RUNNER_TEMP/rust-quality-rustup" >> "$GITHUB_ENV"
+        run: echo "RUSTUP_HOME=$RUNNER_TEMP/rust-tests-rustup" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
         with:
           toolchain: 1.99.1
-          components: clippy,rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
-          shared-key: rust-quality
+          shared-key: rust-tests
           env-vars: ImageOS
           cache-workspace-crates: true
-      - run: bash scripts/check-rust.sh --ci-checks
+      - run: bash scripts/check-rust.sh --tests-only
       - name: Detect writer loss with live Redis subscribers
         run: bash scripts/check-change-loss.sh
       - name: Exercise relay placement and renewal behind TLS ingress
@@ -209,9 +227,6 @@ jobs:
         env:
           SKIP: rust-quality,ts-format,ts-lint,ts-typecheck
         run: uvx pre-commit run --all-files
-      # Keep API documentation validation mandatory without serializing it
-      # with the cold Clippy and Rust workspace test builds.
-      - run: bash scripts/check-rust.sh --docs-only
       - run: uv run --locked --project .codex python -m unittest discover -s .codex/hooks -p '*_test.py'
       - run: python -m unittest scripts.tests.test_validate_docs
       - run: python -m unittest scripts.tests.test_ci_structure scripts.tests.test_build_artifacts
@@ -316,7 +331,7 @@ jobs:
   validate:
     # Keep the existing aggregate check fail-closed for every split validation job.
     if: always()
-    needs: [repository-checks, frontend-quality, frontend-tests, desktop-changes, desktop-macos]
+    needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, desktop-changes, desktop-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

@@ -466,6 +466,9 @@ fn sqlite_private_team_agents_and_departure_cleanup() -> Result<(), TestError> {
 }
 #[test]
 fn postgres_private_team_agents_and_departure_cleanup() -> Result<(), TestError> {
+    let _fixture = crate::support::POSTGRES_FIXTURE_LOCK
+        .lock()
+        .map_err(|_| "PostgreSQL fixture lock poisoned")?;
     let base = std::env::var("CHAPCHOO_TEST_POSTGRES_URL")?;
     let mut admin = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&base)?;
     let schema = format!(
