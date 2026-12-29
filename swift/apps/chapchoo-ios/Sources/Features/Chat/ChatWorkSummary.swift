@@ -10,6 +10,10 @@ struct ChatWorkSummary: View {
   @State private var pressed = false
   @State private var loaded = false
 
+  private var resize: Animation? {
+    reduceMotion ? nil : .spring(duration: 0.35, bounce: 0)
+  }
+
   private var work: Chapchoo_Conversations_ConversationWorkSummary? {
     guard let conversation, conversation.hasWork else { return nil }
     return conversation.work
@@ -21,8 +25,7 @@ struct ChatWorkSummary: View {
         let shape = RoundedRectangle(cornerRadius: 27)
         VStack(spacing: 0) {
           header(work)
-          if expanded && !work.tasks.isEmpty {
-            Divider()
+          if !work.tasks.isEmpty {
             ScrollView {
               ChapchooStack(gap: .group) {
                 ForEach(Array(work.tasks.enumerated()), id: \.offset) { _, task in
@@ -33,12 +36,16 @@ struct ChatWorkSummary: View {
               .frame(maxWidth: .infinity, alignment: .leading)
               .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
-              } action: {
-                listHeight = $0
+              } action: { height in
+                withAnimation(expanded ? resize : nil) { listHeight = height }
               }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(maxHeight, listHeight > 0 ? listHeight : maxHeight))
+            .overlay(alignment: .top) { Divider() }
+            .modifier(WorkSectionHeight(.list, expanded ? min(maxHeight, listHeight) : 0))
+            .clipped()
+            .allowsHitTesting(expanded)
+            .accessibilityHidden(!expanded)
           }
         }
         .padding(
@@ -61,7 +68,6 @@ struct ChatWorkSummary: View {
     }
     .onChange(of: work?.id) { _, _ in
       expanded = false
-      listHeight = 0
       pressed = false
     }
   }
@@ -72,7 +78,7 @@ struct ChatWorkSummary: View {
     let title = String(localized: "Current work")
     let waiting = work.waitingForInput ? ", " + String(localized: "Waiting for your reply") : ""
     return Button {
-      withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { expanded.toggle() }
+      withAnimation(resize) { expanded.toggle() }
     } label: {
       HStack(spacing: ChapchooMetrics.smallSpacing) {
         Image(systemName: work.waitingForInput ? "clock" : "circle.inset.filled")
@@ -83,7 +89,7 @@ struct ChatWorkSummary: View {
       }
       .font(.subheadline)
       .foregroundStyle(palette.ink)
-      .frame(minHeight: expanded ? 52 : ChapchooMetrics.touchTarget)
+      .modifier(WorkSectionHeight(.header, expanded ? 52 : ChapchooMetrics.touchTarget))
       .contentShape(.rect)
     }
     .buttonStyle(WorkPressStyle(pressed: $pressed))
@@ -105,6 +111,32 @@ struct ChatWorkSummary: View {
         .accessibilityValue(Text(status))
     }
     .font(.subheadline)
+  }
+}
+
+// Give the composer a layout height on every frame. Its geometry drives the
+// transcript's bottom inset, including when the user reverses the animation.
+private struct WorkSectionHeight: ViewModifier, Animatable {
+  enum Section { case header, list }
+
+  let section: Section
+  var height: CGFloat
+
+  init(_ section: Section, _ height: CGFloat) {
+    self.section = section
+    self.height = height
+  }
+
+  nonisolated var animatableData: CGFloat {
+    get { height }
+    set { height = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    switch section {
+    case .header: content.frame(minHeight: height)
+    case .list: content.frame(height: max(0, height))
+    }
   }
 }
 
