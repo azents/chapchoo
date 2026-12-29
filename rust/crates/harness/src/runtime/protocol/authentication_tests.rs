@@ -156,6 +156,7 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
         codex: "0.165.0".into(),
     };
     state.live = Some(Live {
+        setup_connection_id: None,
         child,
         protocol: tokio::spawn(async move {
             protocol

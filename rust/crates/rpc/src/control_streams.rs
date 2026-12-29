@@ -483,6 +483,7 @@ impl From<ProviderDispatchFailure> for Status {
 /// Separate component-facing factory. It does not register internal PeerRelay.
 #[derive(Debug, Clone)]
 pub struct ComponentConnectionServices {
+    standalone: Option<tokio::sync::watch::Receiver<String>>,
     inner: Arc<Inner>,
 }
 impl ComponentConnectionServices {
@@ -492,6 +493,7 @@ impl ComponentConnectionServices {
         admission: Arc<AtomicBool>,
     ) -> Self {
         Self {
+            standalone: None,
             inner: Arc::new(Inner {
                 service,
                 instance_id,
@@ -507,6 +509,16 @@ impl ComponentConnectionServices {
             }),
         }
     }
+    /// The private Mac listener outlives individual directory registrations.
+    /// Each new stream pins a single registration through prepare and admission.
+    pub fn with_standalone_registration(
+        mut self,
+        registration: tokio::sync::watch::Receiver<String>,
+    ) -> Self {
+        self.standalone = Some(registration);
+        self
+    }
+
     pub fn provider_server(
         &self,
     ) -> wire::provider_connection_server::ProviderConnectionServer<ProviderConnectionAdapter> {
@@ -522,6 +534,7 @@ impl ComponentConnectionServices {
     {
         wire::connector_connection_server::ConnectorConnectionServer::new(
             ConnectorConnectionAdapter {
+                standalone: self.standalone.clone(),
                 inner: self.inner.clone(),
             },
         )
@@ -765,7 +778,11 @@ impl ComponentConnectionServices {
                 });
             }
         };
-        if owner.instance_id != self.inner.instance_id
+        let owns_registration = match (&scope, &self.standalone) {
+            (ConnectorScope::Local(_), Some(current)) => owner.instance_id == *current.borrow(),
+            _ => owner.instance_id == self.inner.instance_id,
+        };
+        if !owns_registration
             || route.component.control_id != owner.instance_id
             || route.component.connection_id != owner.connection_id
         {
@@ -783,7 +800,9 @@ impl ComponentConnectionServices {
             .get(&scope)
             .cloned();
         let Some(entry) = entry.filter(|entry| {
-            entry.prepared.owner().connection_id == owner.connection_id && !entry.calls.is_closed()
+            entry.prepared.owner().control_id == owner.instance_id
+                && entry.prepared.owner().connection_id == owner.connection_id
+                && !entry.calls.is_closed()
         }) else {
             return Ok(wire::ConnectorInvocationResult {
                 outcome: wire::ForwardingOutcome::NotOwner as i32,
@@ -843,6 +862,7 @@ pub struct ProviderConnectionAdapter {
 }
 #[derive(Debug, Clone)]
 pub struct ConnectorConnectionAdapter {
+    standalone: Option<tokio::sync::watch::Receiver<String>>,
     inner: Arc<Inner>,
 }
 struct ComponentOutbound {
@@ -891,7 +911,7 @@ fn connected(
         .map_err(|_| Status::internal("Component validity policy is invalid"))?;
     Ok(wire::ControlFrame {
         payload: Some(wire::control_frame::Payload::Connected(wire::Connected {
-            instance_id: inner.instance_id.clone(),
+            instance_id: prepared.owner().control_id.clone(),
             connection_id: prepared.owner().connection_id.clone(),
             heartbeat_interval_ms: inner.service.policy().heartbeat_ms,
             validity_ms,
@@ -1030,14 +1050,18 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
             .connector_identity(&hello.session_id, &credential, AcceptanceTime::System)
             .await
             .map_err(status)?;
+        let mut registration = self
+            .standalone
+            .clone()
+            .filter(|_| identity.local_agent_id.is_some());
+        let instance_id = match &mut registration {
+            Some(current) => current.borrow_and_update().clone(),
+            None => self.inner.instance_id.clone(),
+        };
         let prepared = Arc::new(
             self.inner
                 .service
-                .prepare_connector_connection(
-                    &hello.session_id,
-                    &credential,
-                    &self.inner.instance_id,
-                )
+                .prepare_connector_connection(&hello.session_id, &credential, &instance_id)
                 .await
                 .map_err(status)?,
         );
@@ -1122,8 +1146,16 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
         let reader = entry.clone();
         if let Err(error)=self.inner.spawn(async move {
             let mut interval=tokio::time::interval(Duration::from_millis(u64::from(inner.service.policy().heartbeat_ms)));interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let replaced = async {
+                match &mut registration {
+                    Some(current) => { let _ = current.changed().await; }
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            tokio::pin!(replaced);
             loop {
                 tokio::select! {
+                    _=&mut replaced=>break,
                     _=reader.calls.closed()=>break,
                     _=interval.tick()=>if inner.verify(&reader).await.is_err(){break;},
                     frame=incoming.message()=>match frame {

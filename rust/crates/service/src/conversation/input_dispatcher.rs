@@ -4,12 +4,13 @@ use crate::{DomainReason, ServiceError};
 use chapchoo_persistence::{ConversationInputCandidate, Store};
 use std::{sync::Arc, time::Duration};
 use tokio::{
-    sync::{Mutex, watch},
+    sync::{Mutex, Notify, watch},
     task::JoinHandle,
 };
 
 pub(super) struct Dispatcher {
     stop: watch::Sender<bool>,
+    accepted: Arc<Notify>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 #[derive(Default)]
@@ -27,7 +28,19 @@ impl Scan {
         }
     }
 }
+async fn next_scan(cadence: &mut tokio::time::Interval, accepted: &Notify) {
+    tokio::select! {
+        _ = accepted.notified() => {}
+        _ = cadence.tick() => {}
+    }
+}
+
 impl Dispatcher {
+    /// One permit covers a burst. The durable queue remains authoritative.
+    pub(super) fn input_accepted(&self) {
+        self.accepted.notify_one();
+    }
+
     pub(super) fn new(
         store: Store,
         processor: Arc<dyn ConversationInputProcessor>,
@@ -36,6 +49,8 @@ impl Dispatcher {
     ) -> Result<Self, ServiceError> {
         let handle = tokio::runtime::Handle::try_current().map_err(ServiceError::infrastructure)?;
         let (stop, mut stopped) = watch::channel(false);
+        let accepted = Arc::new(Notify::new());
+        let signal = accepted.clone();
         let task = handle.spawn(async move {
             let mut cadence = tokio::time::interval(Duration::from_secs(1));
             cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -43,7 +58,7 @@ impl Dispatcher {
             loop {
                 tokio::select! {
                     changed=stopped.changed()=>{if changed.is_err() || *stopped.borrow(){break}},
-                    _=cadence.tick()=>{}
+                    _=next_scan(&mut cadence, &signal)=>{}
                 }
                 if *stopped.borrow() {
                     break;
@@ -89,6 +104,7 @@ impl Dispatcher {
             }
         });
         Ok(Self {
+            accepted,
             stop,
             task: Mutex::new(Some(task)),
         })
@@ -276,11 +292,33 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn accepted_burst_wakes_one_scan_without_losing_periodic_recovery() {
+        let (stop, _stopped) = watch::channel(false);
+        let dispatcher = Dispatcher {
+            accepted: Arc::default(),
+            stop,
+            task: Mutex::new(None),
+        };
+        let mut cadence = tokio::time::interval(Duration::from_secs(1));
+        cadence.tick().await;
+        let start = tokio::time::Instant::now();
+        dispatcher.input_accepted();
+        dispatcher.input_accepted();
+        next_scan(&mut cadence, &dispatcher.accepted).await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        next_scan(&mut cadence, &dispatcher.accepted).await;
+        assert!(
+            (Duration::from_millis(999)..=Duration::from_millis(1001)).contains(&start.elapsed())
+        );
+    }
+
     #[tokio::test]
     async fn failed_dispatcher_join_is_settled_once() {
         let (stop, _stopped) = watch::channel(false);
         let injected_failure = true;
         let dispatcher = Dispatcher {
+            accepted: Arc::default(),
             stop,
             task: Mutex::new(Some(tokio::spawn(async move {
                 assert!(!injected_failure, "Injected dispatcher panic");

@@ -451,7 +451,7 @@ impl NativeOwner {
                         let safe = state.refresh_safe();
                         let pending = &mut deferred[0];
                         let now = tokio::time::Instant::now();
-                        let can_confirm = !safe && state.can_reuse_setup(&pending.operation);
+                        let can_confirm = !safe && state.can_reuse_setup(&pending.operation, pending.tools.setup_connection_id());
                         if (can_confirm || pending.empty_confirmation_pending)
                             && pending.next_empty_check.is_none_or(|next| next <= now)
                             && pending.tools.has_pending_external()
@@ -1230,6 +1230,7 @@ struct Live {
     _authentication: NativeAuthenticationBinding,
     api_key_source: Option<[u8; 24]>,
     tools: Option<crate::NativeToolProvision>,
+    setup_connection_id: Option<String>,
     instructions: chapchoo_domain::ProjectInstructions,
     tool_catalog: Vec<u8>,
     github_profile: crate::NativeGitHubProfile,
@@ -1517,6 +1518,7 @@ impl State {
                 live.task_guidance = Some(material.clone());
                 let _ = task_guidance::apply(live).await;
             }
+            live.setup_connection_id = tools.setup_connection_id().map(str::to_owned);
             return Ok(native_session);
         }
         self.scope = Some(match &self.preparer {
@@ -1833,6 +1835,7 @@ impl State {
             _authentication: binding,
             api_key_source,
             tools: self.pending_tools.take(),
+            setup_connection_id: tools.setup_connection_id().map(str::to_owned),
             instructions: config.instructions.clone(),
             tool_catalog: config.tool_catalog.to_vec(),
             github_profile: config.github_profile.clone(),

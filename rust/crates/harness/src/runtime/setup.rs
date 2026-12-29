@@ -199,7 +199,7 @@ impl State {
         };
         if !route.is_open()
             || !tools.has_pending_external()
-            || (!observe_only && !self.can_reuse_setup(operation))
+            || (!observe_only && !self.can_reuse_setup(operation, Some(connection)))
         {
             return Ok(None);
         }
@@ -233,7 +233,7 @@ impl State {
                         .confirm_external_reuse(target, applied, false)
                         .await
                         .map_err(|_| Error::DeliveryUncertain)?
-                        && self.can_reuse_setup(operation)
+                        && self.can_reuse_setup(operation, Some(connection))
                 }
             }
         };
@@ -247,11 +247,18 @@ impl State {
             let ready = NativeSetupObservation::Ready(target.clone());
             self.setups
                 .completed(&operation.operation_id, ready.clone())?;
+            if let Some(live) = &mut self.live {
+                live.setup_connection_id = Some(connection.to_owned());
+            }
             Ok(Some(ready))
         })
     }
 
-    pub(super) fn can_reuse_setup(&self, operation: &NativeSetupOperation) -> bool {
+    pub(super) fn can_reuse_setup(
+        &self,
+        operation: &NativeSetupOperation,
+        connection: Option<&str>,
+    ) -> bool {
         let NativeSetupIntent::Existing(target) = &operation.intent else {
             return false;
         };
@@ -278,12 +285,21 @@ impl State {
                     })
                     && live.tools.as_ref().is_some()
                     && live.observations.current().is_ok_and(|observed| {
-                        matches!(
-                            observed.foreground,
-                            NativeForeground::Idle | NativeForeground::Unknown
-                        )
+                        match observed.foreground {
+                            NativeForeground::Idle | NativeForeground::Unknown => {
+                                self.refresh_effects_settled(live)
+                            }
+                            // A new connection can witness this exact thread without
+                            // retiring it or transferring any running tool calls.
+                            NativeForeground::Running
+                            | NativeForeground::RequiresAction
+                            | NativeForeground::OtherActive => live
+                                .setup_connection_id
+                                .as_deref()
+                                .zip(connection)
+                                .is_some_and(|(previous, current)| previous != current),
+                        }
                     })
-                    && self.refresh_effects_settled(live)
             })
     }
 

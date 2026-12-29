@@ -554,6 +554,12 @@ async fn connected(
                 // reader and staging identifier.
                 saved_mount=result.filter(|_| kubernetes_original.is_some());
             }
+            Some(completed)=operations.next_report()=>{
+                completed?;
+                operations.publish_reports(channel.clone(),chapchoo_protocol::conversations::CaptureSource {
+                    session_id:session.into(),control_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone(),
+                },key)?;
+            }
             _=capture_tick.tick()=>{
                 stages.sweep().await?;
                 capture_sync.schedule(channel.clone(),chapchoo_protocol::conversations::CaptureSource {

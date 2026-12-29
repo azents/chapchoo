@@ -365,8 +365,10 @@ The Store distinguishes newly accepted input from exact receipt recovery in its
 completed admission transaction. `ConversationInputService` reserves a bounded
 process task and byte budget before short durable admission, then releases that
 reservation. Acceptance returns a small reference, not the full body or native
-success. The service-owned dispatcher scans at most 32 metadata candidates per
-one-second pass with a wrapping keyset cursor and a frozen metadata-only upper
+success. After a new admission commits, the service wakes its dispatcher.
+Concurrent notifications coalesce and exact receipt recovery emits no wake.
+A one-second scan remains for restart, remote admissions and readiness changes.
+Each pass scans at most 32 metadata candidates with a wrapping keyset cursor and a frozen metadata-only upper
 input-ID frontier per finite scan. Continuous arrivals cannot postpone revisiting
 earlier readiness waiting. It reserves existing task/body capacity before claiming
 and loading original text, then co-owns processing and renewal. Saturated delivery

@@ -32,6 +32,15 @@ require component credentials to remain valid during owned shutdown, and cannot
 remove a successor owned by a different Control. Registration and route expiry
 already deny authority independently of physical row removal.
 
+On a locked Standalone installation, [the local store](../../../../rust/crates/persistence/src/standalone.rs)
+can atomically drain an expired, non-draining private registration and insert a
+fresh one when no other registration is live. This requires the installation's
+Local owner. The private listener closes old Connector streams and pins each
+new admission to the current registration. No route, key grant or outstanding
+call moves to the new registration. The Connector retains its execution and
+native owner while reconnecting through normal authentication. A deliberate
+drain still takes the full [shutdown path](conversation-web.md).
+
 Every component admission captures its current owner tuple before preparing the
 local stream. `PreparedComponentConnection` contains a Repository-issued new
 Connection ID, captured expected owner and authenticated target/credential digest;

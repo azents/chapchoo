@@ -106,6 +106,55 @@ impl Store {
         Err(StoreError::Unauthenticated)
     }
 
+    /// Replace only this installation's expired in-memory Control. A drain
+    /// request wins over expiry. No connections or credentials are transferred.
+    pub async fn replace_expired_local_control(
+        &self,
+        owner: &LocalOwner,
+        previous: &str,
+        policy: crate::DirectoryPolicy,
+    ) -> Result<crate::ControlRegistration, StoreError> {
+        let previous = EntityId::from_dto(EntityKind::ControlInstance, previous)?;
+        let mut lease = self
+            .local_pool(owner)?
+            .get()
+            .await
+            .map_err(StoreError::pool)?;
+        lease.immediate_transaction::<_, StoreError, _>(async |connection| {
+            let now = crate::directory::database_now!(connection, Dialect::Sqlite);
+            let endpoint = "http://chapchoo.memory/";
+            let changed = diesel::sql_query(
+                "UPDATE control_instances SET draining=TRUE
+                 WHERE id=? AND endpoint=? AND draining=FALSE AND expires_at<=?
+                 AND NOT EXISTS (SELECT 1 FROM control_instances WHERE draining=FALSE AND expires_at>?)",
+            )
+            .bind::<IdentitySql, _>(previous)
+            .bind::<Text, _>(endpoint)
+            .bind::<BigInt, _>(now)
+            .bind::<BigInt, _>(now)
+            .execute(connection).await?;
+            if changed != 1 {
+                return Err(StoreError::InvalidTransition);
+            }
+            let id = EntityId::generate(now)?;
+            let expires_at = policy.expiry(now, false)?;
+            diesel::sql_query(
+                "INSERT INTO control_instances(id,endpoint,renewed_at,expires_at) VALUES(?,?,?,?)",
+            )
+            .bind::<IdentitySql, _>(id)
+            .bind::<Text, _>(endpoint)
+            .bind::<BigInt, _>(now)
+            .bind::<BigInt, _>(expires_at)
+            .execute(connection).await?;
+            Ok(crate::ControlRegistration {
+                id: id.to_dto(EntityKind::ControlInstance),
+                endpoint: endpoint.into(),
+                draining: false,
+                expires_at,
+            })
+        }).await
+    }
+
     pub async fn bootstrap_standalone(
         &self,
         now: i64,

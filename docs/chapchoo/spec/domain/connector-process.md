@@ -162,7 +162,10 @@ native-fact release: a transport status alone is not proof of irreversible sourc
 fencing. This recycles acknowledged capacity without
 adding a persistent outgoing journal or expiring captured history.
 
-The Connector publishes one retained result at a time. Reports waiting for
+A completed native operation wakes the Connector command loop so it can
+publish the result before the next capture tick. The periodic tick still drains
+retained results and retries failed reports. The Connector publishes one
+retained result at a time. Reports waiting for
 publication are selected in queue order. If an attempt fails and remains
 eligible for report retry, it rejoins behind reports already waiting with their
 own leases. This rotates result delivery, not the native operations that
