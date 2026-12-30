@@ -456,3 +456,20 @@ private func readObservation(
   #expect(attempts == 3)
   #expect(waits == [.milliseconds(500), .milliseconds(1_500)])
 }
+
+@Test func workStatusWaitsForScheduledRetriesBeforeWarning() {
+  var recovery = WorkStatusRecovery()
+  for _ in 0..<12 { recovery.failed(retry: false) }
+  #expect(recovery.presentation == .refreshing())
+  for _ in 0..<2 {
+    recovery.failed(retry: true)
+    #expect(recovery.presentation == .refreshing())
+  }
+  recovery.failed(retry: true)
+  guard case .status = recovery.presentation else {
+    Issue.record("Expected a warning after three unsuccessful retries")
+    return
+  }
+  recovery.failed(retry: false)
+  #expect(recovery.presentation.label != nil)
+}

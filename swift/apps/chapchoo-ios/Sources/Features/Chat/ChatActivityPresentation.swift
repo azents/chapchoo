@@ -127,3 +127,17 @@ extension ChatSnapshot {
     }
   }
 }
+
+/// Only scheduled retries consume the quiet period. Stream events can arrive in bursts.
+struct WorkStatusRecovery {
+  private var retriesLeft = 3
+
+  mutating func failed(retry: Bool) {
+    if retry && retriesLeft > 0 { retriesLeft -= 1 }
+  }
+
+  var presentation: ChatActivityPresentation {
+    retriesLeft == 0
+      ? .status(String(localized: "Could not refresh work status.")) : .refreshing()
+  }
+}
