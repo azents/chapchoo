@@ -66,7 +66,8 @@ final class IOSPush {
 
   nonisolated static let replyID = "chapchoo.reply"
   var token: Data?
-  private(set) var choices: [Choice] = []
+  private var route: Choice?
+  var hasRoute: Bool { route != nil }
   private(set) var authorization = UNAuthorizationStatus.notDetermined
   private(set) var error: String?
   private(set) var binding: Binding?
@@ -136,21 +137,44 @@ final class IOSPush {
     }
   }
 
+  static func deliveryRoute(
+    origin: String?, destination: VerifiedServer, choices: [Choice]
+  ) throws -> Choice? {
+    guard let origin, !origin.isEmpty else { return nil }
+    let publisher = try ServerAddress(origin, originOnly: true)
+    guard !publisher.isLocalHTTP else { throw ClientFailure.invalidAddress }
+    if destination.mac == nil, destination.address == publisher.url,
+      let direct = choices.first(where: { $0.transport == .apns })
+    {
+      return direct
+    }
+    return try choices.first { choice in
+      guard choice.transport == .forwarder else { return false }
+      let advertised = try ServerAddress(choice.enrollmentOrigin, originOnly: true)
+      return advertised == publisher
+    }
+  }
+
   func refresh(_ active: ActiveClient) async {
     activeScope = active.scope
     replyConnection = active
     binding = Binding.current(in: active.scope, from: bindings)
-    choices = []
+    route = nil
+    error = nil
     do {
       let advertised = try await active.pushChoices()
       try Task.checkCancellation()
       guard activeScope == active.scope else { return }
-      choices = advertised
-      if !choices.isEmpty { await requestAuthorization(explicit: false) }
+      route = try Self.deliveryRoute(
+        origin: Bundle.main.object(forInfoDictionaryKey: "ChapchooPushOrigin") as? String,
+        destination: active.scope.destination, choices: advertised)
+      if route != nil, !declined.contains(active.scope) {
+        await requestAuthorization(explicit: false)
+      }
     } catch ClientFailure.sessionExpired {
       error = String(localized: "Reconnect to change notifications.")
     } catch let failure as RPCError where failure.code == .unimplemented {
-      choices = []
+      return
     } catch is CancellationError {
       return
     } catch {
@@ -180,33 +204,32 @@ final class IOSPush {
     }
   }
 
-  func enable() async { await requestAuthorization(explicit: true) }
+  func enable(_ active: ActiveClient) async {
+    guard activeScope == active.scope, route != nil else { return }
+    do {
+      try setDeclined(false, scope: active.scope)
+      await requestAuthorization(explicit: true)
+      await reconcileToken(active)
+    } catch {
+      self.error = ClientModel.message(error)
+    }
+  }
 
   func registrationFailed() {
     error = String(localized: "Could not register this device for notifications.")
   }
 
   func reconcileToken(_ active: ActiveClient) async {
-    guard activeScope == active.scope, let token else { return }
+    guard !changing, activeScope == active.scope, !declined.contains(active.scope),
+      authorization == .authorized || authorization == .provisional || authorization == .ephemeral,
+      let choice = route, let token
+    else { return }
     if let binding {
       let renewal = binding.renewedAt?.addingTimeInterval(60 * 24 * 60 * 60) ?? .distantPast
-      guard let choice = choices.first(where: { $0.id == binding.choiceID }),
-        binding.deviceTokenHash != Data(SHA256.hash(data: token))
+      guard
+        binding.choiceID != choice.id || binding.deviceTokenHash != Data(SHA256.hash(data: token))
           || binding.senderKey != choice.senderKey || renewal <= .now
       else { return }
-      await choose(choice, active: active)
-    } else if !declined.contains(active.scope),
-      let direct = choices.first(where: { $0.transport == .apns })
-    {
-      await choose(direct, active: active)
-    }
-  }
-
-  func choose(_ choice: Choice, active: ActiveClient) async {
-    guard !changing, activeScope == active.scope else { return }
-    guard let token else {
-      await enable()
-      return
     }
     changing = true
     error = nil

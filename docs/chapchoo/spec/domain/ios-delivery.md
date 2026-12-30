@@ -47,10 +47,14 @@ retry and switching.
 
 ## Chat notifications
 
-The app displays matching routes in Notifications for the active connection.
-It prefers a configured direct APNs route and supports explicit selection
-of an authorized forwarder. Denied notification permission leaves Chat
-available. An explicit enable action can open the system settings.
+The distributor sets one HTTPS publisher origin through `CHAPCHOO_PUSH_ORIGIN`
+at build time. An empty setting disables remote enrollment. The active host
+advertises compatible routes for the bundle ID and APNs environment. The app
+uses direct APNs only on the publisher's own hosted installation. Otherwise
+it requires an authorized forwarder matching that exact origin, including the
+port. A paired Mac only supports forwarding. Notifications exposes enable
+and disable controls per connection. An explicit opt-out survives reconnects.
+Denied permission leaves Chat available and enabling can open system settings.
 
 The notification service extension decrypts and verifies each preview with
 per-device keys shared through a signed Keychain access group. A missing key

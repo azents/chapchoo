@@ -85,3 +85,32 @@ import Testing
   )
   #expect(throws: NotificationProtectionError.self) { try envelope.open(retired) }
 }
+
+@MainActor
+@Test func notificationPublisherIsFixedByTheAppBuild() throws {
+  let origin = "https://publisher.invalid"
+  let address = try #require(URL(string: origin))
+  var server = VerifiedServer(address: address, clientOrigin: address, fingerprint: nil)
+  var direct = IOSPush.Choice()
+  direct.transport = .apns
+  direct.id = "direct"
+  var relay = IOSPush.Choice()
+  relay.transport = .forwarder
+  relay.id = "relay"
+  relay.enrollmentOrigin = origin + "/"
+  var other = relay
+  other.enrollmentOrigin = "https://other.invalid"
+  func selected(_ configured: String?, _ choices: [IOSPush.Choice]) throws -> String? {
+    try IOSPush.deliveryRoute(origin: configured, destination: server, choices: choices)?.id
+  }
+  #expect(try selected(origin, [relay, direct]) == "direct")
+  #expect(try selected(nil, [relay, direct]) == nil)
+  #expect(try selected("", [relay, direct]) == nil)
+  #expect(try selected(other.enrollmentOrigin, [direct, relay]) == nil)
+  server.mac = MacRegistration(installation: Data(), registration: Data(), lane: Data())
+  #expect(try selected(origin, [direct, other, relay]) == "relay")
+  #expect(try selected(origin, [direct, other]) == nil)
+  #expect(try selected(origin + ":444", [relay]) == nil)
+  #expect(throws: ClientFailure.self) { try selected("http://publisher.invalid", [relay]) }
+  #expect(throws: ClientFailure.self) { try selected(origin + "/foo", [relay]) }
+}
