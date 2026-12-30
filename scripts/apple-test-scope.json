@@ -41,8 +41,8 @@
   },
   "rust/apps/desktop/src/standalone/execution/tests.rs": {
     "tests": 8,
-    "lines": 1316,
-    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+    "lines": 1317,
+    "reason": "The macOS standalone reconnect fixture uses a second SQLite connection while the desktop runtime is active. Its busy_timeout matches the Store so a concurrent writer cannot spuriously fail registration expiry. No new test case."
   },
   "rust/apps/desktop/src/standalone/execution/tests/relay.rs": {
     "tests": 1,
