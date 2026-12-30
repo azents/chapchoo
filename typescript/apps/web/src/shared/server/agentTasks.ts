@@ -10,14 +10,7 @@ export const agentTasksRouter = router({
     .input(
       z
         .object({
-          operation: z.enum([
-            "list",
-            "get",
-            "document",
-            "activity",
-            "execute",
-            "change",
-          ]),
+          operation: z.enum(["list", "get", "document", "activity"]),
           payload: z.array(z.number().int().min(0).max(255)).max(65_536),
         })
         .strict(),
@@ -62,26 +55,6 @@ export const agentTasksRouter = router({
               );
               return Array.from(
                 Wire.AgentTaskActivity.encode(response).finish(),
-              );
-            }
-            case "execute": {
-              const response = await call(
-                agents.controlTaskExecution.bind(agents),
-                Wire.AgentTaskExecutionCommand.decode(bytes),
-                token,
-              );
-              return Array.from(
-                Wire.AgentTaskExecutionReceipt.encode(response).finish(),
-              );
-            }
-            case "change": {
-              const response = await call(
-                agents.changeTask.bind(agents),
-                Wire.AgentTaskChange.decode(bytes),
-                token,
-              );
-              return Array.from(
-                Wire.AgentTaskChangeReceipt.encode(response).finish(),
               );
             }
           }

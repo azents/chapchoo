@@ -267,10 +267,6 @@ private final class AgentTaskDetailModel {
     case failed(String)
   }
 
-  enum Edit {
-    case pause, resume, complete, reopen, delete
-  }
-
   let active: ActiveClient
   let agent: ClientAgent
   let taskID: String
@@ -285,7 +281,6 @@ private final class AgentTaskDetailModel {
   private(set) var handover: TaskDocument?
   private var loading = false
   private var refreshPending = false
-  private var executionRequests: [String: String] = [:]
 
   struct TaskDocument: Identifiable {
     let field: Chapchoo_Computers_AgentTaskDocumentField
@@ -372,49 +367,6 @@ private final class AgentTaskDetailModel {
     }
   }
 
-  func change(_ edit: Edit, revision: Int64) async -> Bool {
-    await perform {
-      var request = Chapchoo_Computers_AgentTaskChange()
-      request.task = task
-      request.expectedRevision = revision
-      request.requestID = UUID().uuidString
-      switch edit {
-      case .pause: request.pause = Chapchoo_Computers_PauseAgentTask()
-      case .resume: request.resume = .init()
-      case .complete: request.complete = .init()
-      case .reopen: request.reopen = .init()
-      case .delete: request.confirmDelete = .init()
-      }
-      _ = try await active.changeTask(request)
-      if edit != .delete { await load() }
-    }
-  }
-
-  func execute(revision: Int64, stop: String? = nil) async {
-    _ = await perform {
-      var request = Chapchoo_Computers_AgentTaskExecutionCommand()
-      request.task = task
-      let key = stop ?? "run:\(revision)"
-      let requestID = executionRequests[key] ?? UUID().uuidString
-      executionRequests[key] = requestID
-      request.requestID = requestID
-      if let stop { request.stopRunID = stop } else { request.runOnceRevision = revision }
-      do {
-        _ = try await active.controlTaskExecution(request)
-        executionRequests[key] = nil
-        await load()
-      } catch {
-        if let status = error as? RPCError,
-          [.invalidArgument, .notFound, .aborted, .failedPrecondition, .permissionDenied]
-            .contains(status.code)
-        {
-          executionRequests[key] = nil
-        }
-        throw error
-      }
-    }
-  }
-
   func loadHandover(revision: Int64) async {
     _ = await perform(failure: Failure.handover) {
       handover = try await read(.handover, revision: revision)
@@ -472,13 +424,6 @@ private final class AgentTaskDetailModel {
 private struct AgentTaskDetailView: View {
   let openChat: (AgentTaskChatReference) -> Void
   @State private var model: AgentTaskDetailModel
-  private struct Confirmation {
-    let edit: AgentTaskDetailModel.Edit
-    let revision: Int64
-  }
-
-  @State private var confirmation: Confirmation?
-  @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scene
 
   init(
@@ -519,27 +464,12 @@ private struct AgentTaskDetailView: View {
       HStack(spacing: 12) {
         Text(task.title).font(.title3.weight(.semibold))
         Spacer()
-        Menu {
-          controls(task, activity: activity)
-          Button("Delete Task", systemImage: "trash", role: .destructive) {
-            confirmation = Confirmation(edit: .delete, revision: task.revision)
-          }
-        } label: {
-          Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(.rect)
-        }.accessibilityLabel("More Actions")
       }
       if task.hasSummary { Text(task.summary).font(.subheadline).textSelection(.enabled) }
       if task.state == .paused || task.state == .completed {
         HStack {
           Text(taskState(task.state)).font(.subheadline)
           Spacer()
-          if task.state == .paused {
-            Button("Resume") { Task { _ = await model.change(.resume, revision: task.revision) } }
-              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
-          } else {
-            Button("Reopen") { Task { _ = await model.change(.reopen, revision: task.revision) } }
-              .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
-          }
         }.padding(ChapchooTheme.contentPadding).chapchooCard()
       }
       if task.hasDueAtMs { labeledTime("Due", task.dueAtMs) }
@@ -555,9 +485,6 @@ private struct AgentTaskDetailView: View {
           ProgressView()
           Text(runState(run.state))
           Spacer()
-          Button("Stop Run", role: .destructive) {
-            Task { await model.execute(revision: task.revision, stop: run.runID) }
-          }.buttonStyle(ChapchooActionStyle(emphasis: .destructive))
         }.font(.subheadline).padding(ChapchooTheme.contentPadding).chapchooCard()
       }
       if let document = model.document {
@@ -592,35 +519,6 @@ private struct AgentTaskDetailView: View {
           }
         }
       }
-    }
-    .confirmationDialog(
-      confirmationTitle,
-      isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
-      titleVisibility: .visible
-    ) {
-      confirmAction(revision: task.revision)
-    } message: {
-      Text(confirmationMessage(revision: task.revision))
-    }
-  }
-
-  @ViewBuilder
-  private func controls(
-    _ task: Chapchoo_Computers_AgentTaskSummary, activity: Chapchoo_Computers_AgentTaskActivity
-  ) -> some View {
-    if activity.canRunOnce {
-      Button("Run Once") { Task { await model.execute(revision: task.revision) } }
-    }
-    switch task.state {
-    case .active:
-      Button("Pause") { Task { _ = await model.change(.pause, revision: task.revision) } }
-      Button("Complete") { confirmation = Confirmation(edit: .complete, revision: task.revision) }
-    case .paused:
-      Button("Resume") { Task { _ = await model.change(.resume, revision: task.revision) } }
-      Button("Complete") { confirmation = Confirmation(edit: .complete, revision: task.revision) }
-    case .completed:
-      Button("Reopen") { Task { _ = await model.change(.reopen, revision: task.revision) } }
-    default: EmptyView()
     }
   }
 
@@ -709,38 +607,6 @@ private struct AgentTaskDetailView: View {
         Text(run.evidence).font(.subheadline)
       }
       Divider()
-    }
-  }
-
-  private var confirmationTitle: LocalizedStringKey {
-    confirmation?.edit == .delete ? "Delete Task?" : "Complete Task?"
-  }
-
-  private func confirmationMessage(revision: Int64) -> LocalizedStringKey {
-    if confirmation?.revision != revision {
-      return "This task changed. Review its current details before continuing."
-    }
-    if confirmation?.edit == .delete {
-      return
-        "The task, its documents and activity will be deleted. Queued and active runs stop. Existing chat messages stay in the conversation."
-    }
-    return "Completing this task stops its outstanding runs and future schedules."
-  }
-
-  @ViewBuilder
-  private func confirmAction(revision: Int64) -> some View {
-    if let confirmation, confirmation.revision == revision {
-      let title: LocalizedStringKey =
-        confirmation.edit == .delete ? "Delete Task" : "Complete Task"
-      Button(title, role: .destructive) {
-        Task { @MainActor in
-          if await model.change(confirmation.edit, revision: confirmation.revision),
-            confirmation.edit == .delete
-          {
-            dismiss()
-          }
-        }
-      }
     }
   }
 

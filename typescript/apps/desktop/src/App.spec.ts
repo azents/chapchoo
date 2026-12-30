@@ -998,8 +998,6 @@ test("inspects one Agent’s work and returns to its existing draft", async ({
     state: Tasks.AgentTaskState.AGENT_TASK_STATE_ACTIVE,
     changedAtMs: 1n,
   };
-  const executions = new Map<string, string>();
-  const attempts: string[] = [];
   await page.exposeFunction(
     "fixtureTask",
     (operation: string, payload: number[]): number[] => {
@@ -1038,34 +1036,25 @@ test("inspects one Agent’s work and returns to its existing draft", async ({
           }).finish(),
         );
       }
-      if (operation === "execute") {
-        const command = Tasks.AgentTaskExecutionCommand.decode(bytes);
-        expect(command.task?.taskId).toBe(summary.taskId);
-        expect(command.runOnceRevision).toBe(2n);
-        attempts.push(command.requestId);
-        if (!executions.has(command.requestId)) {
-          executions.set(command.requestId, "run-1");
-          if (attempts.length === 1) throw new Error("Lost execution receipt");
-        }
-        return Array.from(
-          Tasks.AgentTaskExecutionReceipt.encode({ runId: "run-1" }).finish(),
-        );
-      }
       if (operation === "activity") {
         return Array.from(
           Tasks.AgentTaskActivity.encode({
             schedules: [],
-            canRunOnce: true,
+            canRunOnce: false,
             review: undefined,
-            executions: [...executions.values()].map((runId) => ({
-              runId,
-              cause:
-                Tasks.AgentTaskExecutionCause.AGENT_TASK_EXECUTION_CAUSE_MANUAL,
-              state:
-                Tasks.AgentTaskExecutionState.AGENT_TASK_EXECUTION_STATE_QUEUED,
-              dueAtMs: 1n,
-              admittedAtMs: 1n,
-            })),
+            executions: [
+              {
+                runId: "run-1",
+                cause:
+                  Tasks.AgentTaskExecutionCause
+                    .AGENT_TASK_EXECUTION_CAUSE_MANUAL,
+                state:
+                  Tasks.AgentTaskExecutionState
+                    .AGENT_TASK_EXECUTION_STATE_QUEUED,
+                dueAtMs: 1n,
+                admittedAtMs: 1n,
+              },
+            ],
           }).finish(),
         );
       }
@@ -1092,22 +1081,11 @@ test("inspects one Agent’s work and returns to its existing draft", async ({
       .filter({ visible: true }),
   ).toBeVisible();
   await expect(page.getByText("Passport", { exact: true })).toBeVisible();
-  const actions = page.getByRole("button", { name: "More actions" });
-  const runOnce = page.getByRole("menuitem", { name: "Run once" });
-  await actions.click();
-  await runOnce.click();
-  await expect(page.getByRole("alert")).toContainText(
-    "temporarily unavailable",
-  );
-  await actions.click();
-  await runOnce.click();
   await expect(page.getByText(/Queued/).first()).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveText(
     "Keep my draft.",
   );
-  expect(attempts).toHaveLength(2);
-  expect(executions.size).toBe(1);
 });
 
 test("edits exact Agent instructions, keeps a failed draft and clears the saved prompt", async ({

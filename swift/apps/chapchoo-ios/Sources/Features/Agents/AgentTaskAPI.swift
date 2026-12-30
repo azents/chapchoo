@@ -52,30 +52,4 @@ extension ActiveClient {
         request, metadata: headers, options: VerifiedConnection.deadline)
     }
   }
-
-  func controlTaskExecution(
-    _ request: Chapchoo_Computers_AgentTaskExecutionCommand
-  ) async throws -> Chapchoo_Computers_AgentTaskExecutionReceipt {
-    try await connection.call(credential) { rpc, headers in
-      if self.isMac {
-        return try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc).controlTaskExecution(
-          request, metadata: headers, options: VerifiedConnection.deadline)
-      }
-      return try await Chapchoo_Computers_Agents.Client(wrapping: rpc).controlTaskExecution(
-        request, metadata: headers, options: VerifiedConnection.deadline)
-    }
-  }
-
-  func changeTask(
-    _ request: Chapchoo_Computers_AgentTaskChange
-  ) async throws -> Chapchoo_Computers_AgentTaskChangeReceipt {
-    try await connection.call(credential) { rpc, headers in
-      if self.isMac {
-        return try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc).changeTask(
-          request, metadata: headers, options: VerifiedConnection.deadline)
-      }
-      return try await Chapchoo_Computers_Agents.Client(wrapping: rpc).changeTask(
-        request, metadata: headers, options: VerifiedConnection.deadline)
-    }
-  }
 }

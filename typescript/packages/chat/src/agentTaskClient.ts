@@ -1,7 +1,6 @@
 import * as wire from "@chapchoo/rpc-client/wire/computers";
 
-export type TaskOperation =
-  "list" | "get" | "document" | "activity" | "execute" | "change";
+export type TaskOperation = "list" | "get" | "document" | "activity";
 
 export type TaskTransport = (
   operation: TaskOperation,
@@ -17,10 +16,6 @@ export interface AgentTaskClient {
   activity(
     input: wire.AgentTaskActivityRequest,
   ): Promise<wire.AgentTaskActivity>;
-  execute(
-    input: wire.AgentTaskExecutionCommand,
-  ): Promise<wire.AgentTaskExecutionReceipt>;
-  change(input: wire.AgentTaskChange): Promise<wire.AgentTaskChangeReceipt>;
 }
 
 export interface AgentTaskSnapshot {
@@ -57,19 +52,6 @@ export function agentTaskClient(transport: TaskTransport): AgentTaskClient {
           "activity",
           wire.AgentTaskActivityRequest.encode(input).finish(),
         ),
-      );
-    },
-    async execute(input) {
-      return wire.AgentTaskExecutionReceipt.decode(
-        await transport(
-          "execute",
-          wire.AgentTaskExecutionCommand.encode(input).finish(),
-        ),
-      );
-    },
-    async change(input) {
-      return wire.AgentTaskChangeReceipt.decode(
-        await transport("change", wire.AgentTaskChange.encode(input).finish()),
       );
     },
   };

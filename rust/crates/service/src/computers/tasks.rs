@@ -1,7 +1,7 @@
-//! Owner-scoped reads and explicit task lifecycle commands.
+//! Owner-scoped reads.
 
 use super::*;
-use crate::{AgentTask, AgentTaskCommand, AgentTaskPage, AgentTaskReceipt};
+use crate::{AgentTask, AgentTaskPage};
 use chapchoo_domain::ConversationSource;
 use chapchoo_persistence::{
     ConversationDeliveryTarget, ConversationRequestKind, OwnerAdmission, StoreError,
@@ -102,34 +102,6 @@ impl ComputersService {
         Ok(self
             .store
             .agent_task_activity(actor, scope, before, limit, clock.now()?)
-            .await?)
-    }
-
-    pub async fn control_task_execution<'a>(
-        &self,
-        actor: impl Into<OwnerAdmission<'a>>,
-        scope: &crate::TaskOwnerScope<'_>,
-        request_id: &str,
-        action: crate::TaskExecutionAction<'_>,
-        clock: AcceptanceTime,
-    ) -> Result<String, ServiceError> {
-        Ok(self
-            .store
-            .control_agent_task_execution(actor, scope, request_id, action, clock.now()?)
-            .await?)
-    }
-
-    pub async fn change_agent_task<'a>(
-        &self,
-        actor: impl Into<OwnerAdmission<'a>>,
-        agent_id: &str,
-        request_id: &str,
-        command: AgentTaskCommand,
-        clock: AcceptanceTime,
-    ) -> Result<AgentTaskReceipt, ServiceError> {
-        Ok(self
-            .store
-            .apply_agent_task_command(actor, agent_id, request_id, command, clock.now()?)
             .await?)
     }
 }

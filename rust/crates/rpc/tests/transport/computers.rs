@@ -168,6 +168,24 @@ fn domain_rpc_keeps_private_owner_authority_and_independent_admin_residual_inven
                 }),
         );
         let mut agents = AgentsClient::new(channel.clone());
+        assert_eq!(
+            agents
+                .change_task(auth(wire::AgentTaskChange::default(), &user)?)
+                .await
+                .err()
+                .ok_or("Owner task mutation accepted")?
+                .code(),
+            Code::PermissionDenied
+        );
+        assert_eq!(
+            agents
+                .control_task_execution(auth(wire::AgentTaskExecutionCommand::default(), &user)?)
+                .await
+                .err()
+                .ok_or("Owner execution command accepted")?
+                .code(),
+            Code::PermissionDenied
+        );
         let mut computers = ComputersClient::new(channel.clone());
         let mut catalog = ProviderCatalogClient::new(channel.clone());
         let mut inventory = ProviderInventoryClient::new(channel.clone());

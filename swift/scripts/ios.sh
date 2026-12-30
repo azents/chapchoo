@@ -23,7 +23,7 @@ select_xcode() {
     exit 1
   fi
   if [[ -z "${DEVELOPER_DIR:-}" ]]; then
-    versioned="/Applications/Xcode_$XCODE_VERSION.app/Contents/Developer"
+    versioned="/Applications/Xcode_$XCODE_MIN_VERSION.app/Contents/Developer"
     if [[ -d "$versioned" ]]; then
       export DEVELOPER_DIR="$versioned"
     else
@@ -34,12 +34,20 @@ select_xcode() {
 
 use_xcode() {
   select_xcode
-  local version expected
+  local version pattern
   version="$(xcodebuild -version)"
-  expected="$(printf 'Xcode %s\nBuild version %s' "$XCODE_VERSION" "$XCODE_BUILD")"
-  if [[ "$version" != "$expected" ]]; then
-    printf 'Expected Xcode %s (%s) at %s, found:\n%s\n' \
-      "$XCODE_VERSION" "$XCODE_BUILD" "$DEVELOPER_DIR" "$version" >&2
+  pattern=$'^Xcode ([0-9]+[.][0-9]+([.][0-9]+)?)\nBuild version ([[:alnum:]]+)$'
+  if [[ ! "$version" =~ $pattern ]]; then
+    printf 'Cannot read the Xcode version at %s\n%s\n' "$DEVELOPER_DIR" "$version" >&2
+    exit 1
+  fi
+  XCODE_VERSION="${BASH_REMATCH[1]}"
+  XCODE_BUILD="${BASH_REMATCH[3]}"
+  local minor="${XCODE_VERSION#*.}"
+  if [[ "${XCODE_VERSION%%.*}" != "${XCODE_MIN_VERSION%%.*}" ]] ||
+    (( 10#${minor%%.*} < 10#${XCODE_MIN_VERSION#*.} )); then
+    printf 'Use Xcode %s or a later release in the same major version. Found %s at %s.\n' \
+      "$XCODE_MIN_VERSION" "$XCODE_VERSION" "$DEVELOPER_DIR" >&2
     exit 1
   fi
 }
@@ -424,7 +432,7 @@ case "$command" in
       printf 'Swift source verification runs on macOS in the iOS CI workflow.\n'
       exit 0
     fi
-    # Source checks work with the installed Xcode. Builds and CI use the pinned SDK.
+    # Source checks work with the installed Xcode. CI selects its SDK explicitly.
     select_xcode
     bootstrap
     quality
@@ -432,7 +440,6 @@ case "$command" in
     ;;
   local-test)
     # Developers can use the installed Xcode with the pinned simulator runtime.
-    # CI, packaging and full release verification still require the exact SDK.
     select_xcode
     xcodebuild -version
     bootstrap

@@ -2,7 +2,7 @@
 
 use super::*;
 use chapchoo_service::OwnerAdmission;
-use chapchoo_service::{AgentTaskCommand, AgentTaskMutation, AgentTaskState, AgentTaskSummary};
+use chapchoo_service::{AgentTaskState, AgentTaskSummary};
 
 const DEFAULT_LIMIT: u32 = 30;
 const MAX_LIMIT: u32 = 50;
@@ -116,48 +116,6 @@ async fn read_document(
     }))
 }
 
-async fn change(
-    service: &ComputersService,
-    actor: OwnerAdmission<'_>,
-    value: wire::AgentTaskChange,
-) -> Result<Response<wire::AgentTaskChangeReceipt>, Status> {
-    let scope = value
-        .task
-        .ok_or_else(|| Status::invalid_argument("Task is required"))?;
-    use wire::agent_task_change::Action;
-    let mutation = match value
-        .action
-        .ok_or_else(|| Status::invalid_argument("Task action is required"))?
-    {
-        Action::Pause(pause) => AgentTaskMutation::Pause {
-            resume_at_ms: pause.resume_at_ms,
-        },
-        Action::Resume(()) => AgentTaskMutation::Resume,
-        Action::Complete(()) => AgentTaskMutation::Complete,
-        Action::Reopen(()) => AgentTaskMutation::Reopen,
-        Action::ConfirmDelete(()) => AgentTaskMutation::ConfirmDelete,
-    };
-    let result = service
-        .change_agent_task(
-            actor,
-            &scope.agent_id,
-            &value.request_id,
-            AgentTaskCommand::Change {
-                task_id: scope.task_id,
-                expected_revision: value.expected_revision,
-                mutation,
-            },
-            AcceptanceTime::System,
-        )
-        .await
-        .map_err(status)?;
-    Ok(Response::new(wire::AgentTaskChangeReceipt {
-        task_id: result.task_id,
-        revision: result.revision,
-        deleted: result.deleted,
-    }))
-}
-
 fn summary(value: AgentTaskSummary) -> wire::AgentTaskSummary {
     let (state, resume_at) = match value.state {
         AgentTaskState::Active => (wire::AgentTaskState::Active, None),
@@ -246,7 +204,7 @@ async fn activity(
             })
             .collect(),
         next_cursor: page.next_cursor,
-        can_run_once: page.can_run_once,
+        can_run_once: false,
         conversation_id: page.conversation_id,
         last_checked_at_ms: page.last_checked_at,
         review: page.review.map(|review| wire::AgentTaskReviewSummary {
@@ -286,42 +244,6 @@ fn schedule(value: chapchoo_service::TaskScheduleSummary) -> wire::AgentTaskSche
             chapchoo_service::AgentTaskSchedulePurpose::FixedReminder { .. }
         ),
     }
-}
-
-async fn execution(
-    service: &ComputersService,
-    actor: OwnerAdmission<'_>,
-    value: wire::AgentTaskExecutionCommand,
-) -> Result<Response<wire::AgentTaskExecutionReceipt>, Status> {
-    use chapchoo_service::{TaskExecutionAction, TaskOwnerScope};
-    use wire::agent_task_execution_command::Action;
-    let scope = value
-        .task
-        .ok_or_else(|| Status::invalid_argument("Task is required"))?;
-    let action = value
-        .action
-        .as_ref()
-        .ok_or_else(|| Status::invalid_argument("Execution action is required"))?;
-    let action = match action {
-        Action::RunOnceRevision(revision) => TaskExecutionAction::RunOnce {
-            revision: *revision,
-        },
-        Action::StopRunId(run_id) => TaskExecutionAction::Stop { run_id },
-    };
-    let run_id = service
-        .control_task_execution(
-            actor,
-            &TaskOwnerScope {
-                agent_id: &scope.agent_id,
-                task_id: &scope.task_id,
-            },
-            &value.request_id,
-            action,
-            AcceptanceTime::System,
-        )
-        .await
-        .map_err(status)?;
-    Ok(Response::new(wire::AgentTaskExecutionReceipt { run_id }))
 }
 
 /// The same task adapter serves authenticated Client sessions and the local owner.
@@ -371,15 +293,19 @@ impl<'a> TaskClient<'a> {
 
     pub async fn control_task_execution(
         &self,
-        request: Request<wire::AgentTaskExecutionCommand>,
+        _request: Request<wire::AgentTaskExecutionCommand>,
     ) -> Result<Response<wire::AgentTaskExecutionReceipt>, Status> {
-        execution(self.service, self.actor, request.into_inner()).await
+        Err(Status::permission_denied(
+            "Only the Agent can manage tasks.",
+        ))
     }
 
     pub async fn change_task(
         &self,
-        request: Request<wire::AgentTaskChange>,
+        _request: Request<wire::AgentTaskChange>,
     ) -> Result<Response<wire::AgentTaskChangeReceipt>, Status> {
-        change(self.service, self.actor, request.into_inner()).await
+        Err(Status::permission_denied(
+            "Only the Agent can manage tasks.",
+        ))
     }
 }

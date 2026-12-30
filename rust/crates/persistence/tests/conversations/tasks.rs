@@ -352,17 +352,28 @@ async fn exercise_occurrences(store: &Store, fixture: &Fixture) -> Result<(), Te
             .await,
         Err(StoreError::InvalidTransition)
     ));
+    let paused = store
+        .apply_agent_task_command_as(
+            authority(),
+            agent,
+            "pause-occurrences",
+            AgentTaskCommand::Change {
+                task_id: task.task_id.clone(),
+                expected_revision: task.revision,
+                mutation: AgentTaskMutation::Pause { resume_at_ms: None },
+            },
+        )
+        .await?;
     let completed = store
-        .apply_agent_task_command(
-            &owner,
+        .apply_agent_task_command_as(
+            authority(),
             agent,
             "complete-occurrences",
             AgentTaskCommand::Change {
                 task_id: task.task_id.clone(),
-                expected_revision: task.revision,
+                expected_revision: paused.revision,
                 mutation: AgentTaskMutation::Complete,
             },
-            now,
         )
         .await?;
     store
@@ -1196,6 +1207,38 @@ async fn exercise_execution(
     assert_eq!(retained.runs.len(), 1);
     assert_eq!(retained.runs[0].run_id, remaining);
 
+    let complete = || AgentTaskCommand::Change {
+        task_id: task.task_id.clone(),
+        expected_revision: current.summary.revision,
+        mutation: AgentTaskMutation::Complete,
+    };
+    for _ in 0..2 {
+        let receipt = store
+            .apply_agent_task_command_as(task_authority, &f.agent.id, "finish-series", complete())
+            .await?;
+        assert_eq!(receipt.revision, current.summary.revision + 1);
+    }
+    let finished = store
+        .agent_task_activity(&owner, &owner_scope, None, 20, f.now)
+        .await?;
+    assert!(
+        finished
+            .schedules
+            .iter()
+            .all(|s| s.next_at.is_none() && s.pending_at.is_none())
+    );
+    assert!(
+        finished
+            .executions
+            .iter()
+            .any(|r| r.id == remaining && matches!(r.state, TaskExecutionState::Cancelled))
+    );
+    assert!(matches!(
+        store
+            .check_agent_task_dispatch(&source, &scope, &retained.operation_id)
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
     Ok(())
 }
 

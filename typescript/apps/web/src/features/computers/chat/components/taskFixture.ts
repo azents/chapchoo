@@ -66,7 +66,7 @@ export const taskFixture: AgentTaskClient = {
     return Promise.resolve(
       wire.AgentTaskActivity.fromPartial({
         conversationId: "fixture",
-        canRunOnce: true,
+        canRunOnce: false,
         schedules: [
           {
             scheduleId: "once",
@@ -90,12 +90,6 @@ export const taskFixture: AgentTaskClient = {
         })),
       }),
     );
-  },
-  execute() {
-    return Promise.reject(new Error("Read-only fixture"));
-  },
-  change() {
-    return Promise.reject(new Error("Read-only fixture"));
   },
 };
 export const emptyTaskFixture: AgentTaskClient = {
