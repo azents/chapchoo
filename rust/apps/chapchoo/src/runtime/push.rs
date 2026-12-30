@@ -61,18 +61,32 @@ fn forwarder() -> Result<Option<PushForwarder>, AppError> {
     Ok(Some(provider))
 }
 
+// Only an explicit Pod listener may leave loopback. The chart supplies the
+// address through the Downward API and restricts ingress to the TLS controller.
+fn gateway_address(listen: &str, pod_ip: Option<&str>) -> Result<SocketAddr, AppError> {
+    if let Some(port) = listen.strip_prefix("pod:") {
+        let ip: std::net::IpAddr = pod_ip.ok_or("Missing gateway Pod IP")?.parse()?;
+        let port = port.parse()?;
+        if ip.is_unspecified() || ip.is_multicast() || ip.is_loopback() || port == 0 {
+            return Err("Invalid push gateway Pod listener".into());
+        }
+        return Ok(SocketAddr::new(ip, port));
+    }
+    let address: SocketAddr = listen.parse()?;
+    if !address.ip().is_loopback() {
+        return Err("Expected a loopback or Pod push gateway listener".into());
+    }
+    Ok(address)
+}
+
 fn gateway(publisher: Option<Arc<ApplePushProvider>>) -> Result<Option<Gateway>, AppError> {
     let Some(listen) = env::var_os("CHAPCHOO_PUSH_GATEWAY_LISTEN") else {
         return Ok(None);
     };
-    let listen: SocketAddr = listen
-        .to_str()
-        .ok_or("Invalid push gateway listener")?
-        .parse()?;
-    // The operator's HTTPS proxy is the only public listener for this service.
-    if !listen.ip().is_loopback() {
-        return Err("The push gateway must listen on loopback behind an HTTPS proxy".into());
-    }
+    let listen = gateway_address(
+        listen.to_str().ok_or("Invalid push gateway listener")?,
+        env::var("POD_IP").ok().as_deref(),
+    )?;
     let sender = required("CHAPCHOO_PUSH_GATEWAY_SENDER")?;
     if !sender.starts_with("forwarder-")
         || sender.len() != 53
@@ -132,4 +146,42 @@ fn required(name: &'static str) -> Result<String, AppError> {
         .ok()
         .filter(|value| !value.is_empty())
         .ok_or_else(|| format!("Missing push configuration {name}").into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gateway_address;
+    use crate::AppError;
+
+    #[test]
+    fn gateway_binds_only_to_loopback_or_the_selected_pod() -> Result<(), AppError> {
+        for (listen, ip, expected) in [
+            ("127.0.0.1:8090", None, "127.0.0.1:8090"),
+            ("[::1]:8090", Some("10.1.2.3"), "[::1]:8090"),
+            ("pod:8080", Some("10.1.2.3"), "10.1.2.3:8080"),
+            ("pod:8080", Some("fd00::5"), "[fd00::5]:8080"),
+        ] {
+            assert_eq!(gateway_address(listen, ip)?.to_string(), expected);
+        }
+        for listen in [
+            "0.0.0.0:8080",
+            "[::]:8080",
+            "10.1.2.3:8080",
+            "pod:0",
+            "pod:bad",
+        ] {
+            assert!(gateway_address(listen, Some("10.1.2.3")).is_err());
+        }
+        for ip in [
+            None,
+            Some(""),
+            Some("0.0.0.0"),
+            Some("::"),
+            Some("ff02::1"),
+            Some("127.0.0.1"),
+        ] {
+            assert!(gateway_address("pod:8080", ip).is_err());
+        }
+        Ok(())
+    }
 }
