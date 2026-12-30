@@ -154,12 +154,12 @@ native builds. The `validate` aggregate succeeds only when all three validation
 owners succeed; failures, cancellation and skipped owners fail the aggregate.
 The frontend test owner explicitly builds shared RPC exports before direct unit
 tests rather than relying on the repository hooks or static checks to build them.
-The repository-hook step omits only the separately owned quality calls;
-generated RPC and other contract hooks still execute. The repository job also
-requires a warning-free workspace API documentation build, in parallel with
-the Rust job's format, Clippy, workspace tests (including doctests), and
-dependency checks. Local commit hooks retain the complete Rust check in one
-invocation. Cargo, pre-commit environments, Turbo results and
+Pre-commit runs static checks only. Contributors run relevant tests locally
+before committing. CI runs RPC, build cache, publication, packaging, chart,
+setup, documentation and workflow contract tests as explicit repository steps.
+Rust quality owns formatting, Clippy and warning-free API documentation.
+Rust tests cover workspace tests, doctests and dependency boundaries.
+Cargo, pre-commit environments, Turbo results and
 Next compiler caches are reused with toolchain/dependency-aware keys; source
 verification and actual tests remain required on every full CI execution.
 The hosted Rust quality job installs its pinned toolchain into a job-private

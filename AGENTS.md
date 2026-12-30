@@ -51,7 +51,9 @@ changes them. Avoid adding flags or fallback branches to preserve incorrect logi
 
 See DEVELOPMENT.md for authoritative runnable commands. Run frontend format,
 lint, typecheck, tests, and build before completing frontend changes.
-Never bypass commit hooks.
+Run the tests relevant to each change locally before committing and check
+their results. Keep pre-commit hooks limited to static checks. Run builds,
+code generation and tests separately. Never bypass commit hooks.
 
 ## Documentation
 

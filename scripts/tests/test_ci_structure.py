@@ -64,7 +64,9 @@ class CiStructureTests(unittest.TestCase):
         self.assertEqual(
             workflow.count("run: bash scripts/check-rust.sh --quality-only\n"), 1
         )
-        self.assertIn("SKIP: rust-quality,ts-format,ts-lint,ts-typecheck", workflow)
+        self.assertIn(
+            "SKIP: rust-format,ts-format,ts-lint,ts-design-boundaries", workflow
+        )
         frontend = workflow.split("  frontend-quality:", 1)[1].split(
             "  frontend-tests:", 1
         )[0]
@@ -73,9 +75,6 @@ class CiStructureTests(unittest.TestCase):
             ["format:check", "lint", "typecheck"],
         )
         self.assertIn("run: uvx pre-commit run --all-files", workflow)
-        hooks = (ROOT / ".pre-commit-config.yaml").read_text()
-        self.assertIn("entry: bash scripts/check-rust.sh", hooks)
-        self.assertIn("entry: bash scripts/check-rpc.sh", hooks)
         self.assertIn("  browser-e2e:\n", workflow)
         self.assertIn("run: pnpm --filter @chapchoo/e2e test:e2e", workflow)
         for command in [
@@ -90,6 +89,33 @@ class CiStructureTests(unittest.TestCase):
         rust_job = workflow.split("  rust:", 1)[1].split("  repository-checks:", 1)[0]
         self.assertIn('CARGO_PROFILE_DEV_DEBUG: "0"', rust_job)
         self.assertIn('CARGO_PROFILE_TEST_DEBUG: "0"', rust_job)
+
+    def test_commit_hooks_are_static_and_ci_owns_contract_tests(self) -> None:
+        hooks = (ROOT / ".pre-commit-config.yaml").read_text()
+        self.assertIn("cargo fmt --all -- --check", hooks)
+        self.assertNotRegex(
+            hooks,
+            r"(?m)^ +entry: .*(unittest|--test|check-(rust|rpc|chart)|pnpm run (lint|typecheck))",
+        )
+        self.assertIn("entry: node typescript/scripts/design-boundaries.mjs", hooks)
+        self.assertIn("entry: pnpm exec turbo run lint:fix --only", hooks)
+        workflow = (ROOT / ".github/workflows/ci.yaml").read_text()
+        repository = workflow.split("  repository-checks:", 1)[1].split(
+            "  frontend-quality:", 1
+        )[0]
+        for command in (
+            "bash scripts/check-rpc.sh",
+            "python scripts/check-chart.py",
+            "scripts.tests.test_build_cache",
+            "scripts.tests.test_snapshot",
+            "scripts.tests.test_package_linux",
+            "scripts.tests.test_setup_proof",
+            "scripts.tests.test_validate_docs",
+            "scripts.tests.test_ci_structure",
+            "scripts.tests.test_build_artifacts",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(repository.count(command), 1)
 
     def test_rust_quality_cache_uses_only_the_job_toolchain_inventory(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yaml").read_text()

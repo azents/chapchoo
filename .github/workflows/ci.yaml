@@ -239,12 +239,22 @@ jobs:
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
-      - name: Run repository hooks and RPC compatibility tests
+      - name: Run static repository checks
         # Rust and frontend checks have independent CI owners.
         # Local commits still execute every configured hook.
         env:
-          SKIP: rust-quality,ts-format,ts-lint,ts-typecheck
+          SKIP: rust-format,ts-format,ts-lint,ts-design-boundaries
         run: uvx pre-commit run --all-files
+      - name: Verify generated RPC clients and live Node to Rust compatibility
+        run: bash scripts/check-rpc.sh
+      - name: Test build cache management
+        run: python -m unittest scripts.tests.test_build_cache
+      - name: Test snapshot publication and Linux packaging
+        run: python -m unittest scripts.tests.test_snapshot scripts.tests.test_package_linux
+      - name: Lint Helm and test chart rendering
+        run: uv run --locked --project .codex python scripts/check-chart.py
+      - name: Test deployment setup proof
+        run: python -m unittest scripts.tests.test_setup_proof
       - name: Test Codex hooks
         run: uv run --locked --project .codex python -m unittest discover -s .codex/hooks -p '*_test.py'
       - name: Test the documentation validator
