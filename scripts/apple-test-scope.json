@@ -70,9 +70,9 @@
     "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
   },
   "swift/apps/chapchoo-ios/Tests/ChatReadTests.swift": {
-    "tests": 22,
-    "lines": 426,
-    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+    "tests": 23,
+    "lines": 442,
+    "reason": "The iOS app target owns ChatActivityPresentation. Verify that only scheduled retries reveal its localized status label."
   },
   "swift/apps/chapchoo-ios/Tests/ChatUploadTests.swift": {
     "tests": 10,
@@ -111,8 +111,8 @@
   },
   "swift/apps/chapchoo-ios/UITests/ConnectedChatTests.swift": {
     "tests": 1,
-    "lines": 1094,
-    "reason": "XCTest checks the rendered history anchor and Home gesture after drawer dismissal. Capture both UI states on failure."
+    "lines": 1099,
+    "reason": "XCTest checks the iOS status button frame after its resize animation and the history anchor after drawer dismissal."
   },
   "swift/apps/chapchoo-ios/UITests/ServerEntryTests.swift": {
     "tests": 2,

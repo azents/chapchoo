@@ -727,7 +727,8 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertEqual(app.buttons["Send"].frame, sendFrame)
     let warnings = app.staticTexts.matching(identifier: "Could not refresh work status.")
     XCTAssertEqual(warnings.count, 1)
-    XCTAssertTrue(failure.frame.contains(warnings.firstMatch.frame))
+    // Accessibility publishes the label before the status pill finishes resizing.
+    XCTAssertTrue(app.wait(for: \.workWarningFits, toEqual: true, timeout: 5))
     Self.capture("Chat during status recovery", in: app)
     XCTAssertFalse(app.staticTexts["The server is disconnected."].exists)
     XCTAssertFalse(app.staticTexts["This Computer is offline."].exists)
@@ -1148,5 +1149,11 @@ extension XCUIElement {
   // current screen first, retaining the full wait for asynchronous arrivals.
   fileprivate func isPresent(timeout: TimeInterval) -> Bool {
     exists || waitForExistence(timeout: timeout)
+  }
+
+  fileprivate var workWarningFits: Bool {
+    let warning = staticTexts["Could not refresh work status."]
+    let pill = buttons["chat-profile-status"]
+    return warning.exists && pill.exists && pill.frame.contains(warning.frame)
   }
 }
