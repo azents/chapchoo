@@ -87,6 +87,9 @@ final class IOSPush {
     let scope: SessionScope
     let notification: VerifiedNotification
     let reply: PendingNotificationReply?
+
+    // A reply owns its intent until the send completes, even if the row appears first.
+    var finishesOnVisibility: Bool { notification.kind == .message && reply == nil }
   }
 
   private struct ReadEvidence {

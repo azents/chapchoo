@@ -1053,7 +1053,7 @@ private struct ClientWorkspaceView: View {
   private func finishNotification(_ id: UUID, visible: Bool) {
     guard openedNotification?.id == id else { return }
     openedNotification = nil
-    guard push.intent?.id == id else { return }
+    guard let intent = push.intent, intent.id == id, intent.finishesOnVisibility else { return }
     if visible {
       push.finish(id)
     } else {
@@ -1091,7 +1091,7 @@ private struct ClientWorkspaceView: View {
         _ = try await active.send(reply.draft, snapshot: snapshot)
         try reply.remove()
       }
-      if intent.reply != nil || page == nil { push.finish(intent.id) }
+      if !intent.finishesOnVisibility { push.finish(intent.id) }
     } catch is CancellationError {
       return
     } catch ClientFailure.sessionExpired {

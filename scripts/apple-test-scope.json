@@ -70,8 +70,8 @@
     "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
   },
   "swift/apps/chapchoo-ios/Tests/ChatReadTests.swift": {
-    "tests": 26,
-    "lines": 506,
+    "tests": 27,
+    "lines": 522,
     "reason": "The iOS app owns VerifiedNotification, ClientFailure and the message page reader. Exercise notification opening through those app types and the main actor."
   },
   "swift/apps/chapchoo-ios/Tests/ChatUploadTests.swift": {

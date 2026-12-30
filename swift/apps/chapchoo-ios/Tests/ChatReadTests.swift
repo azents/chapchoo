@@ -540,3 +540,20 @@ func disconnectedNotificationExhaustsRetriesWithoutReading() async {
   state.applyNotificationPage(page)
   #expect(state.messages == page.messages)
 }
+
+@Test @MainActor
+func showingTheMessageCannotFinishAPendingReply() throws {
+  let address = try #require(URL(string: "https://test.invalid"))
+  let scope = SessionScope(
+    destination: VerifiedServer(address: address, clientOrigin: address, fingerprint: nil),
+    accountID: "account")
+  let target = VerifiedNotification(
+    agentId: "agent", conversationId: "conversation", teamId: "team", receiptOrder: 1,
+    registrationId: "registration", generation: 1, kind: .message, sourceId: "message-1",
+    expiresAt: 1, title: "Message", preview: nil)
+  let reply = PendingNotificationReply(
+    id: "reply", scope: scope, agentID: "agent", conversationID: "conversation",
+    text: "Reply", state: .attempted)
+  #expect(IOSPush.Intent(scope: scope, notification: target, reply: nil).finishesOnVisibility)
+  #expect(!IOSPush.Intent(scope: scope, notification: target, reply: reply).finishesOnVisibility)
+}
