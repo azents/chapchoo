@@ -26,7 +26,9 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 mod conversation_operations;
 #[path = "../test_support.rs"]
 mod test_support;
-#[tokio::test]
+// Match the app runtime: the SQLite adapter waits for in-flight work when an
+// RPC is cancelled, which requires Tokio's multi-thread runtime.
+#[tokio::test(flavor = "multi_thread")]
 async fn connector_process_exchanges_connects_and_observes_independently_of_provider_key()
 -> Result<(), Error> {
     let dir = tempfile::tempdir()?;
