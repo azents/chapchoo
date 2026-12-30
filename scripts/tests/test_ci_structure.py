@@ -29,6 +29,33 @@ class CiStructureTests(unittest.TestCase):
             tasks["@chapchoo/rpc-client#typecheck"]["dependencies"],
         )
 
+    def test_ci_jobs_and_steps_have_display_names(self) -> None:
+        workflows = ROOT / ".github/workflows"
+        paths = [workflows / filename for filename in ("ci.yaml", "ios.yaml")]
+        paths.extend(
+            ROOT / path
+            for path in re.findall(
+                r"uses: (\./\.github/workflows/\S+)", paths[0].read_text()
+            )
+        )
+        for path in paths:
+            jobs = path.read_text().split("\njobs:\n", 1)[1]
+            for job in re.split(r"^  [\w-]+:\n", jobs, flags=re.MULTILINE)[1:]:
+                with self.subTest(workflow=path.name, job=job.splitlines()[0]):
+                    self.assertRegex(job, r"(?m)^    name: \S")
+                    for step in re.split(r"^      - ", job, flags=re.MULTILINE)[1:]:
+                        self.assertRegex(step, r"(?m)^(?:        )?name: \S")
+
+    def test_ios_ci_reuses_the_build_for_simulator_tests(self) -> None:
+        workflow = (ROOT / ".github/workflows/ios.yaml").read_text()
+        self.assertEqual(
+            re.findall(r"run: bash swift/scripts/ios.sh (\S+)", workflow),
+            ["quality", "generate", "ci-build-tests", "ci-run-tests"],
+        )
+        self.assertIn(
+            "IOS_TEST_RUN_DIR: ${{ steps.build.outputs.directory }}", workflow
+        )
+
     def test_rust_and_frontend_checks_have_one_ci_owner(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yaml").read_text()
         self.assertEqual(
@@ -38,8 +65,12 @@ class CiStructureTests(unittest.TestCase):
             workflow.count("run: bash scripts/check-rust.sh --quality-only\n"), 1
         )
         self.assertIn("SKIP: rust-quality,ts-format,ts-lint,ts-typecheck", workflow)
-        self.assertIn(
-            "pnpm run format:check && pnpm run lint && pnpm run typecheck", workflow
+        frontend = workflow.split("  frontend-quality:", 1)[1].split(
+            "  frontend-tests:", 1
+        )[0]
+        self.assertEqual(
+            re.findall(r"^        run: pnpm run (.*)$", frontend, re.MULTILINE),
+            ["format:check", "lint", "typecheck"],
         )
         self.assertIn("run: uvx pre-commit run --all-files", workflow)
         hooks = (ROOT / ".pre-commit-config.yaml").read_text()
@@ -360,7 +391,7 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("needs: native-build\n", jobs["browser-e2e"])
         self.assertIn("if: always()", jobs["validate"])
         self.assertIn(
-            "needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, desktop-changes, desktop-macos]",
+            "needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, frontend-components, desktop-changes, desktop-macos]",
             jobs["validate"],
         )
         self.assertIn("toJSON(needs)", jobs["validate"])
@@ -371,6 +402,44 @@ class CiStructureTests(unittest.TestCase):
             ),
             jobs["frontend-tests"].index("pnpm --filter @chapchoo/testenv test"),
         )
+
+    def test_component_jobs_share_one_build_and_cover_every_shard(self) -> None:
+        ci = (ROOT / ".github/workflows/ci.yaml").read_text()
+        producer, consumers = ci.split("  frontend-tests:\n", 1)[1].split(
+            "  frontend-components:\n", 1
+        )
+        consumers = consumers.split("  validate:\n", 1)[0]
+        self.assertIn("name: component-build", producer)
+        self.assertIn("typescript/packages/{rpc-client,web-core}/dist", producer)
+        self.assertIn(
+            "typescript/{packages/ui,apps/web,apps/admin-web}/storybook-static",
+            producer,
+        )
+        self.assertNotIn("test:components", producer)
+        self.assertIn("needs: frontend-tests", consumers)
+        self.assertIn("fail-fast: false", consumers)
+        self.assertIn("name: component-build", consumers)
+        self.assertNotIn("build-storybook", consumers)
+        self.assertNotIn("rust-toolchain", consumers)
+        self.assertIn("suite: [ui, web-1, web-2, web-3, admin-web]", consumers)
+        script = textwrap.dedent(consumers.split("        run: |\n")[-1])
+        for suite, target, options in [
+            ("ui", "ui", []),
+            ("admin-web", "admin-web", []),
+            *((f"web-{i}", "web", [f"--shard={i}/3"]) for i in range(1, 4)),
+        ]:
+            with self.subTest(suite=suite):
+                result = subprocess.run(
+                    ["bash", "-ec", 'pnpm() { echo "$@"; }\n' + script],
+                    env={**os.environ, "SUITE": suite},
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(
+                    result.stdout.split(),
+                    ["--filter", f"@chapchoo/{target}", "test:components", *options],
+                )
 
     def test_desktop_pr_inputs(self) -> None:
         ci = (ROOT / ".github/workflows/ci.yaml").read_text()
@@ -385,30 +454,31 @@ class CiStructureTests(unittest.TestCase):
         async function check(filename, native, frontend, previous_filename, count = 1) {
           const pull_request = filename && { number: 1, changed_files: count };
           const outputs = {};
-          await run({payload: {pull_request}}, {
+          await run({payload: {pull_request}, eventName: filename ? 'pull_request' : 'push',
+                     ref: 'refs/heads/main'}, {
             rest: {pulls: {}},
             paginate: async () => [{filename, previous_filename}],
           }, {setOutput: (key, value) => outputs[key] = value});
           assert.deepEqual(outputs, {native, frontend}, filename);
         }
         await check(null, true, true);
-        await check('README.md', true, true, undefined, 3001);
+        await check('README.md', false, true, undefined, 3001);
         await check('docs/example.md', false, false);
         await check('rust/apps/desktop/README.md', false, false);
         await check('rust/crates/docker/src/lib.rs', false, false);
         await check('rust/apps/chapchoo/src/provider.rs', false, false);
         await check('typescript/apps/web/src/page.tsx', false, false);
         await check('swift/apps/chapchoo-ios/Sources/Chat.swift', false, false);
-        await check('rust/apps/desktop/native/attachment_identity.c', true, false);
-        await check('rust/crates/persistence/migrations/sqlite/1/up.sql', true, false);
-        await check('rust/apps/chapchoo/src/connector.rs', true, false);
-        await check('rust/crates/relay/tests/support/mod.rs', true, false);
-        await check('swift/apps/chapchoo-ios/Sources/Features/Connections/RelayBinding.swift', true, false);
-        await check('proto/chapchoo/control.proto', true, false);
-        await check('outside.rs', true, false, 'rust/apps/desktop/src/removed.rs');
+        await check('rust/apps/desktop/native/attachment_identity.c', false, false);
+        await check('rust/crates/persistence/migrations/sqlite/1/up.sql', false, false);
+        await check('rust/apps/chapchoo/src/connector.rs', false, false);
+        await check('rust/crates/relay/tests/support/mod.rs', false, false);
+        await check('swift/apps/chapchoo-ios/Sources/Features/Connections/RelayBinding.swift', false, false);
+        await check('proto/chapchoo/control.proto', false, false);
+        await check('outside.rs', false, false, 'rust/apps/desktop/src/removed.rs');
         await check('typescript/apps/desktop/src/App.tsx', false, true);
         await check('typescript/packages/chat/src/index.ts', false, true);
-        await check('.github/workflows/ci.yaml', true, true);
+        await check('.github/workflows/ci.yaml', false, true);
         """
         subprocess.run(
             ["node", "--input-type=module", "-e", harness],
@@ -416,17 +486,18 @@ class CiStructureTests(unittest.TestCase):
             check=True,
         )
 
-    def test_ios_pr_inputs_follow_the_swift_generator(self) -> None:
+    def test_local_ios_inputs_follow_the_swift_generator(self) -> None:
         ios = (ROOT / ".github/workflows/ios.yaml").read_text()
-        paths = ios.split("  pull_request:", 1)[1].split("  push:", 1)[0]
+        from scripts.apple_push import IOS_PROTO
+
+        self.assertNotIn("  pull_request:", ios)
+        self.assertIn("  push:\n    branches: [main]", ios)
+        self.assertNotIn("    paths:", ios)
         generate = (ROOT / "swift/scripts/ios.sh").read_text()
         self.assertEqual(
-            set(re.findall(r"proto/chapchoo/([^']+)", paths)),
+            {f"{name}.proto" for name in IOS_PROTO},
             set(re.findall(r"[a-z_]+\.proto\b", generate)),
         )
-        self.assertIn("'swift/apps/chapchoo-ios/**'", paths)
-        self.assertNotIn("'swift/**'", paths)
-        self.assertIn("'DESIGN.md'", paths)
 
     def test_desktop_validation_is_independent_of_optional_packaging(self) -> None:
         workflows = ROOT / ".github/workflows"
@@ -750,40 +821,41 @@ class CiStructureTests(unittest.TestCase):
         gate = ci.split("  validate:", 1)[1].split("  browser-e2e:", 1)[0]
         script = gate.split("python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
         for native, desktop, decision, owners, expected in [
-            ("true", "success", "success", ["success"] * 4, 0),
-            ("false", "skipped", "success", ["success"] * 4, 0),
-            ("false", "skipped", "failure", ["success"] * 4, 1),
-            ("true", "skipped", "success", ["success"] * 4, 1),
-            ("true", "failure", "success", ["success"] * 4, 1),
-            ("", "skipped", "success", ["success"] * 4, 1),
+            ("true", "success", "success", ["success"] * 5, 0),
+            ("false", "skipped", "success", ["success"] * 5, 0),
+            ("false", "skipped", "failure", ["success"] * 5, 1),
+            ("true", "skipped", "success", ["success"] * 5, 1),
+            ("true", "failure", "success", ["success"] * 5, 1),
+            ("", "skipped", "success", ["success"] * 5, 1),
             (
                 "true",
                 "success",
                 "success",
-                ["failure", "success", "success", "success"],
+                ["failure", "success", "success", "success", "success"],
                 1,
             ),
             (
                 "true",
                 "success",
                 "success",
-                ["success", "cancelled", "success", "success"],
+                ["success", "cancelled", "success", "success", "success"],
                 1,
             ),
             (
                 "false",
                 "skipped",
                 "success",
-                ["success", "success", "success", "skipped"],
+                ["success", "success", "success", "skipped", "success"],
                 1,
             ),
             (
                 "true",
                 "success",
                 "success",
-                ["success", "success", "cancelled", "success"],
+                ["success", "success", "cancelled", "success", "success"],
                 1,
             ),
+            ("false", "skipped", "success", ["success"] * 4 + ["cancelled"], 1),
         ]:
             results = {
                 "desktop-macos": {"result": desktop},
@@ -799,6 +871,7 @@ class CiStructureTests(unittest.TestCase):
                             "rust-quality",
                             "frontend-quality",
                             "frontend-tests",
+                            "frontend-components",
                         ],
                         owners,
                         strict=True,

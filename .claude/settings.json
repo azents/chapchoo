@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "test -f \"$(git rev-parse --git-path hooks/pre-commit)\" || uvx pre-commit install"
+            "command": "(test -f \"$(git rev-parse --git-path hooks/pre-commit)\" || uvx pre-commit install) && bash scripts/install-apple-hook.sh"
           }
         ]
       }

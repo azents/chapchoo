@@ -13,7 +13,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Assert native Docker architecture
+    - name: Check the Docker host architecture
       shell: bash
       env:
         EXPECTED_ARCH: ${{ inputs.architecture }}
@@ -25,8 +25,9 @@ runs:
           x86_64:x86_64|x86_64:amd64|aarch64:aarch64|aarch64:arm64) ;;
           *) echo 'Docker must use the same native architecture'; exit 1 ;;
         esac
-    - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
-    - name: Package existing target outputs into native images
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+    - name: Build Docker images from compiled artifacts
       uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
       env:
         WEB_ARTIFACTS: ${{ inputs.web-artifacts }}
@@ -44,7 +45,7 @@ runs:
           general-web.cache-to=type=gha,scope=general-runtime-${{ inputs.architecture }},mode=min
           admin-web.cache-from=type=gha,scope=admin-runtime-${{ inputs.architecture }}
           admin-web.cache-to=type=gha,scope=admin-runtime-${{ inputs.architecture }},mode=min
-    - name: Smoke test the existing native images
+    - name: Smoke-test the server and both web apps
       shell: bash
       run: |
         python3 scripts/test-container-images.py \

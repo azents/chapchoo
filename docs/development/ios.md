@@ -39,14 +39,13 @@ bash swift/scripts/ios.sh ci
 Release app in an isolated iPhone simulator through XCTest and captures a
 screenshot. `build` packages both Release destinations. `ci` runs the same
 quality, test, and packaging commands used by the GitHub iOS workflow.
-GitHub runs simulator verification and release packaging in parallel and
-requires both jobs to succeed. The simulator uses a Release build of Chapchoo
+Pushes to main run the complete simulator plan. Release packaging is on demand. The simulator uses a Release build of Chapchoo
 with an unoptimized XCTest runner. The test command first compiles both
 suites, then creates a simulator and waits for boot to finish before running
 the resulting test plan once. Inspect `test-build.log` and `boot.log` to
 distinguish compilation and device startup failures.
 The compiler runs in Swift 6 mode with strict concurrency and warnings as
-errors. Linux development can use the hosted macOS job for SwiftUI verification.
+errors. Linux contributors can request a manual run of the iOS workflow.
 
 The script prints a fresh `swift/.build/ios-run.*` directory for every build or
 test. Set `IOS_BUILD_DIR` to put it elsewhere. Read `test.log` and
@@ -75,10 +74,12 @@ the version and build are still checked.
 
 ## Download or use artifacts
 
-PR validation follows the iOS app, Swift tooling, the five protocols compiled
-by the app, shared design inputs and the iOS workflow. Server-only protocols
-and the macOS relay probe are excluded. Main push filters and manual runs
-remain independent.
+On macOS, install the [Apple pre-push hook](repository-tooling.md).
+It uses the installed Xcode with the pinned simulator runtime. Run
+`bash swift/scripts/ios.sh local-test all` to reproduce the full local test
+selection. The `chat` and `entry` selections run the corresponding UI suite
+and all unit tests. The `unit` selection runs the app-hosted unit tests.
+The hosted iOS workflow uses the pinned Xcode. Packaging is separate.
 Its release artifact contains:
 
 - `Chapchoo-iOS-Simulator-arm64.app.zip` for an Apple Silicon simulator.

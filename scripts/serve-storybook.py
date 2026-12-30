@@ -8,6 +8,11 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 class StorybookHandler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def log_request(self, code="-", size="-"):
+        # Keep failures visible without streaming one CI line per successful asset.
+        if not isinstance(code, int) or code >= 400:
+            super().log_request(code, size)
+
 
 class StorybookServer(ThreadingHTTPServer):
     # Browsers load Storybook's module and stylesheet dependencies in bursts.

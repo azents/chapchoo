@@ -195,7 +195,7 @@ sys.exit(result.returncode)
 PY
 )
 
-test_app() (
+build_tests() (
   # Finish the compile before starting CoreSimulator on the test host.
   xcodebuild build-for-testing ${xcode_jobs[@]+"${xcode_jobs[@]}"} -project "$APP_ROOT/Chapchoo.xcodeproj" -scheme Chapchoo \
     -disableAutomaticPackageResolution -clonedSourcePackagesDirPath "$APP_PACKAGES" \
@@ -203,7 +203,9 @@ test_app() (
     -derivedDataPath "$DERIVED_DATA" ARCHS=arm64 \
     ENABLE_TESTABILITY=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
     2>&1 | tee "$RUN_DIR/test-build.log"
+)
 
+run_tests() (
   plans=("$DERIVED_DATA"/Build/Products/Chapchoo_*.xctestrun)
   if [[ ${#plans[@]} != 1 || ! -f "${plans[0]}" ]]; then
     printf 'Expected one Chapchoo test plan in %s\n' "$RUN_DIR" >&2
@@ -308,11 +310,20 @@ PY
     ) > "$RUN_DIR/first-address-tap-observer.log" 2>&1 &
     tap_observer_pid=$!
   fi
-  xcodebuild test-without-building -xctestrun "${plans[0]}" \
+  local filters=()
+  case "${1:-all}" in
+    all) ;;
+    unit) filters=(-only-testing:ChapchooTests) ;;
+    chat) filters=(-only-testing:ChapchooTests -only-testing:ChapchooUITests/ConnectedChatTests) ;;
+    entry) filters=(-only-testing:ChapchooTests -only-testing:ChapchooUITests/ServerEntryTests) ;;
+    *) echo "Unknown test selection" >&2; exit 2 ;;
+  esac
+  xcodebuild test-without-building ${filters[@]+"${filters[@]}"} -xctestrun "${plans[0]}" \
     -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
     -resultBundlePath "$RUN_DIR/UITests.xcresult" \
     2>&1 | tee "$RUN_DIR/test.log"
 
+  python3 "$REPO_ROOT/scripts/apple_tests.py" result "${1:-all}" "$RUN_DIR/test.log"
   xcrun xcresulttool export attachments --path "$RUN_DIR/UITests.xcresult" \
     --output-path "$RUN_DIR/screenshots"
 )
@@ -400,12 +411,12 @@ PY
 
 command="${1:-help}"
 if [[ -z "${CHAPCHOO_BUILD_CACHE_ACTIVE:-}" && -z "${CI:-}" && -z "${IOS_BUILD_DIR:-}" && -z "${IOS_DERIVED_DATA_PATH:-}" &&
-      "$(uname -s)" == Darwin && "$command" =~ ^(generate|test|build|ci)$ ]] && command -v zstd >/dev/null; then
+      "$(uname -s)" == Darwin && "$command" =~ ^(generate|test|local-test|build|ci)$ ]] && command -v zstd >/dev/null; then
   exec python3 "$REPO_ROOT/scripts/build_cache.py" ios bash "$0" "$@"
 fi
 case "$command" in
   help|-h|--help)
-    printf 'Usage: bash swift/scripts/ios.sh {bootstrap|generate|format|lint|quality|test|build|ci}\n'
+    printf 'Usage: bash swift/scripts/ios.sh {bootstrap|generate|format|lint|quality|test|local-test|build|ci}\n'
     exit 0
     ;;
   hook)
@@ -419,6 +430,22 @@ case "$command" in
     quality
     exit 0
     ;;
+  local-test)
+    # Developers can use the installed Xcode with the pinned simulator runtime.
+    # CI, packaging and full release verification still require the exact SDK.
+    select_xcode
+    xcodebuild -version
+    bootstrap
+    quality
+    generate
+    create_run_directory
+    build_tests
+    run_tests "${2:-all}"
+    exit 0
+    ;;
+  ci-build-tests|ci-run-tests)
+    : "${GITHUB_ACTIONS:?These steps run in the iOS workflow}"
+    ;;
   bootstrap|generate|format|lint|quality|test|build|ci) ;;
   *) printf 'Unknown iOS command: %s\n' "$command" >&2; exit 2 ;;
 esac
@@ -430,7 +457,17 @@ case "$command" in
   format) format format --in-place ;;
   lint) bootstrap; lint ;;
   quality) bootstrap; quality ;;
-  test) bootstrap; generate; create_run_directory; test_app ;;
+  ci-build-tests)
+    create_run_directory
+    build_tests
+    printf 'directory=%s\n' "$RUN_DIR" >> "$GITHUB_OUTPUT"
+    ;;
+  ci-run-tests)
+    RUN_DIR="${IOS_TEST_RUN_DIR:?Missing simulator build directory}"
+    DERIVED_DATA="${IOS_DERIVED_DATA_PATH:-$RUN_DIR/DerivedData}"
+    run_tests
+    ;;
+  test) bootstrap; generate; create_run_directory; build_tests; run_tests ;;
   build) bootstrap; generate; create_run_directory; build_release ;;
-  ci) bootstrap; quality; generate; create_run_directory; test_app; build_release ;;
+  ci) bootstrap; quality; generate; create_run_directory; build_tests; run_tests; build_release ;;
 esac

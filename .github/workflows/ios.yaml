@@ -1,39 +1,8 @@
 name: iOS
 
 on:
-  pull_request:
-    paths:
-      - 'swift/apps/chapchoo-ios/**'
-      - 'swift/scripts/**'
-      - 'swift/tools/rpc-codegen/**'
-      - 'swift/toolchain.sh'
-      - 'swift/.swift-format'
-      - 'swift/.swiftlint.yml'
-      - '!swift/**/*.md'
-      # Keep aligned with the inputs to protoc in swift/scripts/ios.sh.
-      - 'proto/chapchoo/accounts.proto'
-      - 'proto/chapchoo/authentication.proto'
-      - 'proto/chapchoo/computers.proto'
-      - 'proto/chapchoo/conversations.proto'
-      - 'proto/chapchoo/relay.proto'
-      - 'DESIGN.md'
-      - 'typescript/packages/ui/assets/icons/01-retriever/icon-1024.png'
-      - 'typescript/packages/ui/assets/icons/codex/logo.svg'
-      - 'typescript/packages/ui/assets/icons/codex/LICENSE'
-      - 'typescript/packages/ui/assets/mascots/transparent/*.png'
-      - 'typescript/packages/ui/src/profileColors.json'
-      - '.github/workflows/ios.yaml'
   push:
     branches: [main]
-    paths:
-      - 'swift/**'
-      - 'proto/chapchoo/**'
-      - 'DESIGN.md'
-      - 'typescript/packages/ui/assets/icons/01-retriever/icon-1024.png'
-      - 'typescript/packages/ui/assets/icons/codex/**'
-      - 'typescript/packages/ui/assets/mascots/transparent/*.png'
-      - 'typescript/packages/ui/src/profileColors.json'
-      - '.github/workflows/ios.yaml'
   workflow_dispatch:
 
 permissions:
@@ -45,28 +14,37 @@ concurrency:
 
 jobs:
   native-tests:
-    name: Swift quality and simulator tests
+    name: Swift lint, Release build and simulator tests
     runs-on: xcode-27
     # A cold Release compile plus both simulator suites can exceed 25 minutes.
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Verify Swift and the Release simulator app
+      - name: Check Swift formatting and run SwiftLint
+        run: bash swift/scripts/ios.sh quality
+      - name: Generate assets, RPC clients and Xcode project
+        run: bash swift/scripts/ios.sh generate
+      - name: Build the Release app and tests for Simulator
+        id: build
         env:
           IOS_BUILD_DIR: ${{ runner.temp }}/chapchoo-ios
+        run: bash swift/scripts/ios.sh ci-build-tests
+      - name: Run unit and UI tests in Simulator
+        env:
+          IOS_TEST_RUN_DIR: ${{ steps.build.outputs.directory }}
           IOS_CI_SIMULATOR_TIMELINE: '1'
           IOS_CI_FIRST_ADDRESS_TAP_SAMPLE: '1'
-        run: |
-          bash swift/scripts/ios.sh quality
-          bash swift/scripts/ios.sh test
-      - name: Verify the first-address tap observer
+        run: bash swift/scripts/ios.sh ci-run-tests
+      - name: Test diagnostics for the first server address tap
         if: ${{ !cancelled() }}
         run: python3 swift/scripts/test-sample-first-address-tap.py
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload simulator logs, screenshots and test results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: chapchoo-ios-diagnostics-${{ github.sha }}

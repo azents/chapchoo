@@ -19,6 +19,8 @@ import {
 } from "./config/index.js";
 import type { DockerFixtureConfig } from "./config/index.js";
 import { DockerFixture } from "./docker.js";
+import { fixturePorts } from "./fixturePorts.js";
+import type { FixturePorts } from "./fixturePorts.js";
 import { ProcessOwner } from "./processes.js";
 import { fixtureUser, secret, safeMessage } from "./safety.js";
 import { seedRegisteredUser, seedAdministrator } from "./seed.js";
@@ -83,10 +85,7 @@ export class Assembly {
 
   private constructor(
     private readonly directory: string,
-    private readonly generalPort: number,
-    private readonly adminPort: number,
-    generalWebPort: number,
-    adminWebPort: number,
+    private readonly ports: FixturePorts,
     private packageRoot: string | null,
     docker: DockerFixtureConfig | null,
     private readonly nativeBinary: string | null,
@@ -94,8 +93,8 @@ export class Assembly {
   ) {
     this.docker = docker ? new DockerFixture(docker) : null;
     this.owner = new ProcessOwner(join(directory, "owned-processes.jsonl"));
-    this.generalUrl = `http://127.0.0.1:${generalWebPort}${packageRoot ? "" : "/app"}`;
-    this.adminUrl = `http://127.0.0.1:${adminWebPort}${packageRoot ? "" : "/admin"}`;
+    this.generalUrl = `http://127.0.0.1:${ports.generalWeb}${packageRoot ? "" : "/app"}`;
+    this.adminUrl = `http://127.0.0.1:${ports.adminWeb}${packageRoot ? "" : "/admin"}`;
   }
   static async create(): Promise<Assembly> {
     return Assembly.createOwned(false);
@@ -125,22 +124,11 @@ export class Assembly {
       browser,
     );
     const directory = await mkdtemp(join(tmpdir(), "chapchoo-e2e-"));
-    const ports = new Set<number>();
     let assembly: Assembly | null = null;
     try {
-      while (ports.size < 4) {
-        ports.add(await privatePort());
-      }
-      const [general, admin, generalWeb, adminWeb] = [...ports];
-      if (!general || !admin || !generalWeb || !adminWeb) {
-        throw new Error("Could not allocate isolated fixture ports");
-      }
       assembly = new Assembly(
         directory,
-        general,
-        admin,
-        generalWeb,
-        adminWeb,
+        await fixturePorts(privatePort),
         packageRoot,
         docker,
         nativeBinary,
@@ -311,7 +299,7 @@ export class Assembly {
         15_000,
       );
     }
-    const redisPort = await privatePort();
+    const redisPort = this.ports.redis;
     const broker = this.owner.start(
       "Isolated change broker",
       "redis-server",
@@ -333,7 +321,13 @@ export class Assembly {
     const adminBackend = this.owner.start(
       "Admin-only API server",
       binary,
-      ["serve", "--groups", "admin", "--listen", `127.0.0.1:${this.adminPort}`],
+      [
+        "serve",
+        "--groups",
+        "admin",
+        "--listen",
+        `127.0.0.1:${this.ports.admin}`,
+      ],
       repository,
       {
         ...backendEnv,
@@ -354,7 +348,7 @@ export class Assembly {
         "--groups",
         "client,control",
         "--listen",
-        `${this.docker ? "0.0.0.0" : "127.0.0.1"}:${this.generalPort}`,
+        `${this.docker ? "0.0.0.0" : "127.0.0.1"}:${this.ports.general}`,
         ...(this.packageRoot
           ? [
               "--web",
@@ -372,8 +366,8 @@ export class Assembly {
         CHAPCHOO_SETUP_PROOF: this.setupProof,
         CHAPCHOO_GENERAL_WEB_URL: this.generalUrl,
         CHAPCHOO_ADMIN_WEB_URL: this.adminUrl,
-        CHAPCHOO_GENERAL_BACKEND_URL: `http://127.0.0.1:${this.generalPort}`,
-        CHAPCHOO_ADMIN_BACKEND_URL: `http://127.0.0.1:${this.adminPort}`,
+        CHAPCHOO_GENERAL_BACKEND_URL: `http://127.0.0.1:${this.ports.general}`,
+        CHAPCHOO_ADMIN_BACKEND_URL: `http://127.0.0.1:${this.ports.admin}`,
         CHAPCHOO_PROVIDER_BOOTSTRAP_CONFIG: JSON.stringify({
           secretKeyProviderIds: bootstrapProviders,
         }),
@@ -391,8 +385,8 @@ export class Assembly {
       return;
     }
     for (const [name, url, backendPort] of [
-      ["web", this.generalUrl, this.generalPort],
-      ["admin-web", this.adminUrl, this.adminPort],
+      ["web", this.generalUrl, this.ports.general],
+      ["admin-web", this.adminUrl, this.ports.admin],
     ] satisfies [string, string, number][]) {
       const cwd = join(typescript, "apps", name);
       const env = this.webEnvironment(url, backendPort);
@@ -433,7 +427,7 @@ export class Assembly {
   }
   async initializeAdministrator(): Promise<void> {
     await seedAdministrator(
-      `127.0.0.1:${this.adminPort}`,
+      `127.0.0.1:${this.ports.admin}`,
       this.setupProof,
       this.administrator,
     );
@@ -503,7 +497,7 @@ export class Assembly {
       repository,
       {
         ...env,
-        CHAPCHOO_CONTROL_ENDPOINT: `http://127.0.0.1:${this.generalPort}`,
+        CHAPCHOO_CONTROL_ENDPOINT: `http://127.0.0.1:${this.ports.general}`,
         CHAPCHOO_PROVIDER_ID: "fixture-provider",
         CHAPCHOO_PROVIDER_NAME: "Acceptance Kubernetes",
         CHAPCHOO_PROVIDER_AUTH_METHOD: "secret-key",
@@ -516,13 +510,13 @@ export class Assembly {
     );
   }
   get generalRpcEndpoint(): string {
-    return `127.0.0.1:${this.generalPort}`;
+    return `127.0.0.1:${this.ports.general}`;
   }
   async startDockerProvider(): Promise<OwnedChild> {
     if (!this.docker) {
       throw new Error("Real Docker Assembly was not explicitly selected");
     }
-    await this.docker.prepare(this.generalPort);
+    await this.docker.prepare(this.ports.general);
     const binary =
       this.nativeBinary ??
       (this.packageRoot
@@ -538,7 +532,7 @@ export class Assembly {
         ...(this.packageRoot
           ? { PATH: join(this.directory, "no-host-tools") }
           : {}),
-        CHAPCHOO_CONTROL_ENDPOINT: `http://127.0.0.1:${this.generalPort}`,
+        CHAPCHOO_CONTROL_ENDPOINT: `http://127.0.0.1:${this.ports.general}`,
         CHAPCHOO_CONTAINER_CONTROL_ENDPOINT: this.docker.controlEndpoint,
         CHAPCHOO_PROVIDER_ID: this.docker.registrationKey,
         CHAPCHOO_PROVIDER_NAME: "Acceptance Docker",
@@ -608,8 +602,8 @@ export class Assembly {
   }
   async seedSecondUser(): Promise<void> {
     await seedRegisteredUser(
-      `127.0.0.1:${this.generalPort}`,
-      `127.0.0.1:${this.adminPort}`,
+      `127.0.0.1:${this.ports.general}`,
+      `127.0.0.1:${this.ports.admin}`,
       this.administrator,
       this.second,
     );
