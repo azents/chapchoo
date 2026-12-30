@@ -601,7 +601,7 @@ final class ConnectedChatTests: XCTestCase {
     // The first accessibility snapshot can still contain a prefix of the typed URL.
     let typedAddress = app.textFields.matching(identifier: "server-address")
       .matching(NSPredicate(format: "value == %@", serverURL)).firstMatch
-    guard typedAddress.waitForExistence(timeout: 10) else {
+    guard typedAddress.isPresent(timeout: 10) else {
       XCTFail("The address field did not contain the complete server URL.")
       return false
     }
@@ -620,7 +620,7 @@ final class ConnectedChatTests: XCTestCase {
       return false
     }
     email.tap()
-    guard app.keyboards.firstMatch.waitForExistence(timeout: 10) else {
+    guard app.keyboards.firstMatch.isPresent(timeout: 10) else {
       XCTFail("The sign-in form did not open the keyboard.")
       return false
     }
@@ -632,49 +632,49 @@ final class ConnectedChatTests: XCTestCase {
     app.buttons["Sign In"].tap()
 
     let agent = app.buttons["home-agent-fixture-agent"]
-    guard agent.waitForExistence(timeout: 20) else {
+    guard agent.isPresent(timeout: 20) else {
       XCTFail("The verified workspace did not list the fixture Agent.")
       return false
     }
     app.buttons["New Agent"].tap()
-    XCTAssertTrue(app.buttons["Fixture Cloud"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Fixture Cloud"].isPresent(timeout: 15))
     app.buttons["Continue"].tap()
-    XCTAssertTrue(app.buttons["Fixture Connection"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Fixture Connection"].isPresent(timeout: 15))
     app.buttons["Fixture Connection"].tap()
     app.buttons["Continue"].tap()
-    XCTAssertTrue(app.buttons["Create Agent"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Create Agent"].isPresent(timeout: 10))
     app.buttons["close-agent-creation"].tap()
     agent.tap()
     let body = app.staticTexts[ConnectedChatFixture.body]
-    XCTAssertTrue(body.waitForExistence(timeout: 20))
+    XCTAssertTrue(body.isPresent(timeout: 20))
     let status = app.buttons["chat-profile-status"]
-    XCTAssertTrue(status.waitForExistence(timeout: 10))
+    XCTAssertTrue(status.isPresent(timeout: 10))
     status.tap()
-    XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Work Status"].isPresent(timeout: 10))
     Self.capture("Work Status", in: app)
     app.buttons["Full History"].tap()
-    XCTAssertTrue(app.navigationBars["Full History"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Full History"].isPresent(timeout: 10))
     let toolRecord = app.buttons.containing(
       NSPredicate(format: "label CONTAINS %@", ConnectedChatFixture.historyCommand)
     ).firstMatch
-    XCTAssertTrue(toolRecord.waitForExistence(timeout: 10))
+    XCTAssertTrue(toolRecord.isPresent(timeout: 10))
     XCTAssertTrue(
       app.buttons.containing(
         NSPredicate(format: "label CONTAINS %@", ConnectedChatFixture.historyMessage)
-      ).firstMatch.waitForExistence(timeout: 10))
+      ).firstMatch.isPresent(timeout: 10))
     Self.capture("Full History", in: app)
     toolRecord.tap()
-    XCTAssertTrue(app.staticTexts["Tool Output"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Tool Output"].isPresent(timeout: 10))
     XCTAssertTrue(app.navigationBars["Full History"].exists)
     Self.capture("Expanded Full History", in: app)
     toolRecord.tap()
     XCTAssertTrue(app.staticTexts["Tool Output"].waitForNonExistence(timeout: 10))
     app.buttons["BackButton"].tap()
-    XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Work Status"].isPresent(timeout: 10))
     let profile = app.buttons["work-agent-details"]
     XCTAssertTrue(profile.wait(for: \.isHittable, toEqual: true, timeout: 10))
     profile.tap()
-    XCTAssertTrue(app.navigationBars["Agent Details"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Agent Details"].isPresent(timeout: 10))
     XCTAssertTrue(app.buttons["Edit Profile"].isHittable)
     Self.capture("Agent Details", in: app)
     app.buttons["agent-github-tools"].tap()
@@ -683,11 +683,11 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertEqual(token.label, "Personal access token")
     Self.capture("GitHub token entry", in: app)
     app.buttons["github-close"].tap()
-    XCTAssertTrue(app.navigationBars["Agent Details"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Agent Details"].isPresent(timeout: 10))
     let prompt = app.buttons["agent-system-prompt"]
     prompt.tap()
     let instructions = app.textViews["system-prompt-instructions"]
-    XCTAssertTrue(instructions.waitForExistence(timeout: 10))
+    XCTAssertTrue(instructions.isPresent(timeout: 10))
     instructions.tap()
     let savedPrompt = "Use short answers."
     instructions.typeText(savedPrompt)
@@ -699,15 +699,15 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(prompt.wait(for: \.isHittable, toEqual: true, timeout: 10))
     XCTAssertEqual(availability.systemPrompt.withLock { $0 }, savedPrompt)
     prompt.tap()
-    XCTAssertTrue(instructions.waitForExistence(timeout: 10))
+    XCTAssertTrue(instructions.isPresent(timeout: 10))
     XCTAssertEqual(instructions.value as? String, savedPrompt)
     app.buttons["Close"].tap()
     XCTAssertTrue(
       app.buttons["agent-details-done"].wait(for: \.isHittable, toEqual: true, timeout: 10))
     app.buttons["agent-details-done"].tap()
-    XCTAssertTrue(app.navigationBars["Work Status"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Work Status"].isPresent(timeout: 10))
     app.buttons["work-status-done"].tap()
-    XCTAssertTrue(status.waitForExistence(timeout: 10))
+    XCTAssertTrue(status.isPresent(timeout: 10))
     XCTAssertTrue(status.label.contains("Mac is offline"))
     XCTAssertFalse(app.buttons["Send"].isEnabled)
     let sendFrame = app.buttons["Send"].frame
@@ -722,7 +722,7 @@ final class ConnectedChatTests: XCTestCase {
         format: "identifier == %@ AND label CONTAINS %@", "chat-profile-status",
         "Could not refresh work status.")
     ).firstMatch
-    XCTAssertTrue(failure.waitForExistence(timeout: 10))
+    XCTAssertTrue(failure.isPresent(timeout: 10))
     XCTAssertTrue(body.exists)
     XCTAssertEqual(app.buttons["Send"].frame, sendFrame)
     let warnings = app.staticTexts.matching(identifier: "Could not refresh work status.")
@@ -745,16 +745,16 @@ final class ConnectedChatTests: XCTestCase {
     app.terminate()
     availability.voiceReady.withLock { $0 = true }
     app.launch()
-    XCTAssertTrue(body.waitForExistence(timeout: 20))
+    XCTAssertTrue(body.isPresent(timeout: 20))
     XCTAssertFalse(app.staticTexts["conversation-loading"].exists)
 
     capture("Restored Chapchoo conversation", in: app)
     let voice = app.buttons["voice-start"]
-    XCTAssertTrue(voice.waitForExistence(timeout: 10))
+    XCTAssertTrue(voice.isPresent(timeout: 10))
     let voiceFrame = voice.frame
     voice.tap()
     let close = app.buttons["voice-feedback-close"]
-    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    XCTAssertTrue(close.isPresent(timeout: 10))
     XCTAssertEqual(voice.frame, voiceFrame)
     XCTAssertLessThan(close.frame.maxY, voice.frame.minY)
     capture("Voice feedback", in: app)
@@ -765,7 +765,7 @@ final class ConnectedChatTests: XCTestCase {
     } else {
       voice.tap()
     }
-    XCTAssertTrue(close.waitForExistence(timeout: 10))
+    XCTAssertTrue(close.isPresent(timeout: 10))
     XCTAssertEqual(availability.attempts.withLock { $0 }, 2)
     close.tap()
     XCTAssertTrue(close.waitForNonExistence(timeout: 5))
@@ -783,7 +783,7 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 10))
     more.tap()
     let title = app.navigationBars["Attachments"]
-    XCTAssertTrue(title.waitForExistence(timeout: 10))
+    XCTAssertTrue(title.isPresent(timeout: 10))
     let third = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "data.csv"))
       .firstMatch
     XCTAssertTrue(third.wait(for: \.isHittable, toEqual: true, timeout: 10))
@@ -865,8 +865,7 @@ final class ConnectedChatTests: XCTestCase {
   private static func exerciseTranscript(_ app: XCUIApplication, availability: ActivityAvailability)
   {
     let transcript = app.scrollViews["chat-transcript"]
-    let composer = app.descendants(matching: .any).matching(identifier: "message-composer")
-      .firstMatch
+    let composer = app.textViews["message-composer"]
     let leading = app.staticTexts[ConnectedChatFixture.body].frame.minX
     XCTAssertGreaterThan(leading, transcript.frame.minX)
     let jump = app.buttons["View new messages"]
@@ -930,11 +929,11 @@ final class ConnectedChatTests: XCTestCase {
     let longReply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Line 1"))
       .firstMatch
     XCTAssertTrue(longReply.wait(for: \.isHittable, toEqual: true, timeout: 10))
-    XCTAssertLessThanOrEqual(longReply.frame.maxY, composer.frame.minY + 1)
+    let gap = composer.frame.minY - longReply.frame.maxY
+    XCTAssertGreaterThanOrEqual(gap, -1)
     XCTAssertFalse(jump.exists)
     capture("End of a long reply", in: app)
 
-    let gap = composer.frame.minY - longReply.frame.maxY
     composer.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     XCTAssertTrue(longReply.isHittable)
@@ -962,11 +961,11 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertEqual(transcript.staticTexts.matching(identifier: "Hi").count, 1)
     XCTAssertTrue(sender.exists)
     XCTAssertGreaterThan(transcript.staticTexts["Hi"].frame.midX, transcript.frame.midX)
-    XCTAssertLessThanOrEqual(confirmed.frame.maxY, composer.frame.minY + 1)
+    let confirmedGap = composer.frame.minY - confirmed.frame.maxY
+    XCTAssertGreaterThanOrEqual(confirmedGap, -1)
     XCTAssertFalse(down.exists)
     XCTAssertTrue(app.keyboards.firstMatch.exists)
     capture("Confirmed reply with keyboard", in: app)
-    let confirmedGap = composer.frame.minY - confirmed.frame.maxY
     confirmed.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
     XCTAssertTrue(confirmed.isHittable)
@@ -978,7 +977,7 @@ final class ConnectedChatTests: XCTestCase {
   @MainActor
   private static func exerciseSplitNavigation(_ app: XCUIApplication) {
     let home = app.buttons["Home"]
-    guard home.waitForExistence(timeout: 10) else {
+    guard home.isPresent(timeout: 10) else {
       XCTFail("Expected the navigation drawer or the system sidebar.")
       return
     }
@@ -992,12 +991,12 @@ final class ConnectedChatTests: XCTestCase {
         format: "identifier == %@ AND label CONTAINS %@",
         "chat-profile-status", ConnectedChatFixture.otherAgent)
     ).firstMatch
-    XCTAssertTrue(corgiPresence.waitForExistence(timeout: 10))
+    XCTAssertTrue(corgiPresence.isPresent(timeout: 10))
     XCTAssertTrue(app.buttons["Servers"].exists)
     XCTAssertTrue(app.buttons["Workspace"].exists)
     capture("System sidebar with Agent Chat", in: app)
     home.tap()
-    XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["New Agent"].isPresent(timeout: 10))
     capture("System sidebar with Home", in: app)
   }
 
@@ -1014,14 +1013,14 @@ final class ConnectedChatTests: XCTestCase {
     let close = app.buttons["Close Navigation"]
     let addServer = app.buttons["Add Server"]
 
-    guard open.waitForExistence(timeout: 10) else {
+    guard open.isPresent(timeout: 10) else {
       XCTFail("The iPhone Chat did not expose the navigation drawer.")
       return
     }
     let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.45))
     let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.45))
     edge.press(forDuration: 0.05, thenDragTo: inside)
-    XCTAssertTrue(home.waitForExistence(timeout: 10))
+    XCTAssertTrue(home.isPresent(timeout: 10))
     XCTAssertTrue(corgi.exists)
     capture("Navigation drawer", in: app)
     corgi.tap()
@@ -1030,74 +1029,74 @@ final class ConnectedChatTests: XCTestCase {
         format: "identifier == %@ AND label CONTAINS %@",
         "chat-profile-status", ConnectedChatFixture.otherAgent)
     ).firstMatch
-    XCTAssertTrue(corgiPresence.waitForExistence(timeout: 10))
+    XCTAssertTrue(corgiPresence.isPresent(timeout: 10))
     let marker = app.staticTexts["Read up to here"]
     XCTAssertTrue(marker.wait(for: \.isHittable, toEqual: true, timeout: 10))
     XCTAssertEqual(marker.frame.midX, app.scrollViews["chat-transcript"].frame.midX, accuracy: 1)
     capture("Unread boundary", in: app)
     open.tap()
     home.tap()
-    XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["New Agent"].isPresent(timeout: 10))
 
     edge.press(forDuration: 0.05, thenDragTo: inside)
-    XCTAssertTrue(chooser.waitForExistence(timeout: 5))
+    XCTAssertTrue(chooser.isPresent(timeout: 5))
     chooser.tap()
-    XCTAssertTrue(addServer.waitForExistence(timeout: 10))
+    XCTAssertTrue(addServer.isPresent(timeout: 10))
     let addAccount = app.buttons["Add Account to 127.0.0.1"]
     addAccount.tap()
-    XCTAssertTrue(app.staticTexts["Sign In"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Sign In"].isPresent(timeout: 10))
     availability.reauthenticate.withLock { $0 = ConnectedChatFixture.email }
     app.buttons["Cancel"].tap()
     signIn(app, emailAddress: ConnectedChatFixture.email, reauthenticating: true)
-    XCTAssertTrue(addAccount.waitForExistence(timeout: 10))
+    XCTAssertTrue(addAccount.isPresent(timeout: 10))
     addAccount.tap()
     signIn(app, emailAddress: ConnectedChatFixture.otherEmail)
-    XCTAssertTrue(app.buttons[ConnectedChatFixture.alternateAgent].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons[ConnectedChatFixture.alternateAgent].isPresent(timeout: 10))
     open.tap()
     chooser.tap()
-    XCTAssertTrue(addServer.waitForExistence(timeout: 10))
+    XCTAssertTrue(addServer.isPresent(timeout: 10))
     addServer.tap()
     let address = app.textFields["server-address"]
-    XCTAssertTrue(address.waitForExistence(timeout: 10))
+    XCTAssertTrue(address.isPresent(timeout: 10))
     app.buttons["Cancel"].tap()
-    XCTAssertTrue(addServer.waitForExistence(timeout: 10))
+    XCTAssertTrue(addServer.isPresent(timeout: 10))
     addServer.tap()
     guard focusServerAddress(address, in: app),
       verifyServer("http://localhost:\(studioPort)", address: address, in: app)
     else { return }
     signIn(app, emailAddress: ConnectedChatFixture.email)
-    XCTAssertTrue(corgi.waitForExistence(timeout: 10))
+    XCTAssertTrue(corgi.isPresent(timeout: 10))
 
     open.tap()
     chooser.tap()
     let original = app.buttons["\(ConnectedChatFixture.email), 127.0.0.1"]
     let alternate = app.buttons["\(ConnectedChatFixture.otherEmail), 127.0.0.1"]
     let secondServer = app.buttons["\(ConnectedChatFixture.email), localhost"]
-    XCTAssertTrue(secondServer.waitForExistence(timeout: 10))
+    XCTAssertTrue(secondServer.isPresent(timeout: 10))
     XCTAssertTrue(secondServer.isSelected)
     XCTAssertFalse(original.isSelected)
     capture("Server and account selector", in: app)
     original.tap()
-    XCTAssertTrue(chooser.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.buttons[ConnectedChatFixture.agent].waitForExistence(timeout: 10))
+    XCTAssertTrue(chooser.isPresent(timeout: 10))
+    XCTAssertTrue(app.buttons[ConnectedChatFixture.agent].isPresent(timeout: 10))
     XCTAssertFalse(app.buttons[ConnectedChatFixture.alternateAgent].exists)
     chooser.tap()
-    XCTAssertTrue(original.waitForExistence(timeout: 10))
+    XCTAssertTrue(original.isPresent(timeout: 10))
     XCTAssertTrue(original.isSelected)
     XCTAssertFalse(secondServer.isSelected)
     availability.reauthenticate.withLock { $0 = ConnectedChatFixture.otherEmail }
     alternate.tap()
     signIn(app, emailAddress: ConnectedChatFixture.otherEmail, reauthenticating: true)
-    XCTAssertTrue(chooser.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.buttons[ConnectedChatFixture.alternateAgent].waitForExistence(timeout: 10))
+    XCTAssertTrue(chooser.isPresent(timeout: 10))
+    XCTAssertTrue(app.buttons[ConnectedChatFixture.alternateAgent].isPresent(timeout: 10))
     XCTAssertFalse(corgi.exists)
     capture("After switching accounts", in: app)
     close.tap()
-    XCTAssertTrue(app.buttons["New Agent"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["New Agent"].isPresent(timeout: 10))
     open.tap()
     chooser.tap()
     app.buttons["Manage Servers"].tap()
-    XCTAssertTrue(app.navigationBars["Servers"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Servers"].isPresent(timeout: 10))
     XCTAssertTrue(app.buttons["Manage"].firstMatch.exists)
   }
 
@@ -1111,7 +1110,7 @@ final class ConnectedChatTests: XCTestCase {
       ? fields.matching(NSPredicate(format: "enabled == false AND value == %@", emailAddress))
         .firstMatch
       : fields.firstMatch
-    guard email.waitForExistence(timeout: 20) else {
+    guard email.isPresent(timeout: 20) else {
       XCTFail("The connection did not reach sign-in.")
       return
     }
@@ -1127,4 +1126,13 @@ final class ConnectedChatTests: XCTestCase {
     app.buttons["Sign In"].tap()
   }
 
+}
+
+@MainActor
+extension XCUIElement {
+  // XCTest delays the first wait poll even after a tap has settled. Check the
+  // current screen first, retaining the full wait for asynchronous arrivals.
+  fileprivate func isPresent(timeout: TimeInterval) -> Bool {
+    exists || waitForExistence(timeout: timeout)
+  }
 }
