@@ -50,6 +50,18 @@ impl<'a> From<&'a SecretDigest> for QueueSubmission<'a> {
 
 macro_rules! insert_waiting_input {
     ($connection:expr,$dialect:expr,$id:expr,$conversation:expr,$actor:expr,$computer:expr,$agent:expr,$request:expr,$target:expr,$text:expr,$now:expr,$replaces:expr) => {{
+        let reserved = diesel::sql_query($dialect.query(
+            "INSERT INTO conversation_input_request_keys(conversation_id,request_id,operation_id)
+             VALUES(?,?,?) ON CONFLICT(conversation_id,request_id) DO NOTHING",
+        ))
+        .bind::<IdentitySql, _>($conversation)
+        .bind::<Text, _>($request)
+        .bind::<IdentitySql, _>($id)
+        .execute($connection)
+        .await?;
+        if reserved != 1 {
+            return Err(StoreError::Conflict);
+        }
         #[derive(diesel::QueryableByName)]
         struct Context {
             #[diesel(sql_type=IdentitySql)] session_id: EntityId,

@@ -380,6 +380,34 @@ async fn exercise_queue(
     store
         .delete_failed_conversation_input(&actor, &scope, &last.request_id, f.now)
         .await?;
+    let replay = AcceptConversationInput {
+        agent_id: f.agent.id.clone(),
+        conversation_id: Some(conversation.clone()),
+        target: target.clone(),
+        request_id: retried.request_id.clone(),
+        text: retried.text.clone(),
+    };
+    assert!(matches!(
+        store.admit_conversation_input(&actor, &replay, f.now).await,
+        Err(StoreError::Conflict)
+    ));
+    let repeated_content = AcceptConversationInput {
+        request_id: "deliberate-repeat-after-removal".into(),
+        ..replay
+    };
+    let ConversationInputAdmission::Accepted(fresh) = store
+        .admit_conversation_input(&actor, &repeated_content, f.now)
+        .await?
+    else {
+        return Err("A deliberate repeat must create a fresh request".into());
+    };
+    assert_ne!(fresh.id, retried.id);
+    store
+        .fail_conversation_input(conversation, &fresh.id)
+        .await?;
+    store
+        .delete_failed_conversation_input(&actor, &scope, &fresh.request_id, f.now)
+        .await?;
     store
         .delete_failed_conversation_input(&actor, &scope, &last.request_id, f.now)
         .await?;

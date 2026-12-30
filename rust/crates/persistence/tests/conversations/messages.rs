@@ -504,17 +504,25 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
             .collect::<Vec<_>>(),
         ids
     );
-    // This nonce is provenance only. Once its pending operation has ended, an
-    // explicit new submission is not permanently deduplicated through chat.
+    let reused_key = AcceptConversationInput {
+        agent_id: f.agent.id.clone(),
+        conversation_id: Some(conversation.clone()),
+        request_id: "chat-first".into(),
+        target: ConversationTarget::Snapshot(snapshot_b.clone()),
+        text: ConversationText::parse("An explicit new submission".into())?,
+    };
+    assert!(matches!(
+        store
+            .accept_conversation_input(&actor, &reused_key, f.now)
+            .await,
+        Err(StoreError::Conflict)
+    ));
     let fresh = store
         .accept_conversation_input(
             &actor,
             &AcceptConversationInput {
-                agent_id: f.agent.id.clone(),
-                conversation_id: Some(conversation.clone()),
-                request_id: "chat-first".into(),
-                target: ConversationTarget::Snapshot(snapshot_b.clone()),
-                text: ConversationText::parse("An explicit new submission".into())?,
+                request_id: "chat-explicit-repeat".into(),
+                ..reused_key
             },
             f.now,
         )
@@ -551,7 +559,7 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<String, TestError> {
             .iter()
             .filter(|m| m.receipt.source_input_request_id.as_deref() == Some("chat-first"))
             .count(),
-        2
+        1
     );
     verify_notification_delivery(store, f, &scope).await?;
     Ok(conversation)
@@ -852,6 +860,15 @@ async fn verify_notification_state(
 
 macro_rules! verify_notification_baseline {
     ($connection:expr, $migrations:expr) => {{
+        retire_synthetic_request_keys($connection)?;
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000068"
+        );
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000067"
+        );
         assert_eq!(
             $connection.revert_last_migration($migrations)?.to_string(),
             "00000000000067"

@@ -117,6 +117,17 @@ exists; changed input under that request conflicts. Receipt recovery never
 dispatches native work or establishes native acceptance. Missing/replaced
 evidence does not prove non-delivery or authorize automatic resend.
 
+Admission and Retry reserve the conversation-scoped request key in the
+transaction that creates the outgoing row. The reservation survives
+delivery, explicit removal, replacement and restart for the life of the
+conversation. A reserved key whose acceptance can no longer be recovered
+conflicts at admission. Deliberately repeating the same content uses a fresh
+key. Migration 68 reserves keys from retained inputs and user messages. It
+fences keys that name several historical operations without guessing which
+one they identify. The original rows and receipt order are preserved.
+Downgrade is refused if a reservation for a removed request has no surviving
+input or message from which it could be reconstructed.
+
 `NOT_STARTED`, `LOADING` and `READY` source states retain their source authority.
 Matching loading-source submissions enter durable waiting. Several not-started
 inputs can join the same initial input/startup binding without changing their
