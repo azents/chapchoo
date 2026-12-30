@@ -15,8 +15,6 @@ pub(crate) enum TaskOperation {
     Get,
     Document,
     Activity,
-    Execute,
-    Change,
 }
 
 macro_rules! dispatch {
@@ -47,24 +45,6 @@ macro_rules! dispatch {
             Activity => $call!(
                 task_activity,
                 wire::AgentTaskActivityRequest,
-                request,
-                request
-                    .task
-                    .as_ref()
-                    .is_some_and(|task| $scope.agent(&task.agent_id))
-            ),
-            Execute => $call!(
-                control_task_execution,
-                wire::AgentTaskExecutionCommand,
-                request,
-                request
-                    .task
-                    .as_ref()
-                    .is_some_and(|task| $scope.agent(&task.agent_id))
-            ),
-            Change => $call!(
-                change_task,
-                wire::AgentTaskChange,
                 request,
                 request
                     .task

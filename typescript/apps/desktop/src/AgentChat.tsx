@@ -1174,13 +1174,6 @@ export function DesktopChat({
           update: taskUpdates,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           formatError: scope ? connectionError : desktopError,
-          rejected: (error) =>
-            [
-              "conflict",
-              "invalid_input",
-              "not_found",
-              "access_denied",
-            ].includes(connectionErrorKind(error)),
           openChat: (context) => {
             if (context?.history) {
               navigateTask({ page: "preview" });

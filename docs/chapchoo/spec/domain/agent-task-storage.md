@@ -9,8 +9,7 @@ holds an instruction, optional Markdown working document, the current
 handover and relevant change summary, and separate due and observation
 times. It records active, paused or completed lifecycle state. A paused
 record may retain a requested resumption time. The owner RPC exposes
-paged task metadata, detail, revision-pinned document chunks and explicit
-lifecycle actions.
+paged task metadata, detail, revision-pinned document chunks and activity.
 
 ## Access and state
 
@@ -21,13 +20,13 @@ Computer rejects the operation. A task ID from another Agent cannot select
 a row. Reads return immutable ID pagination and never interpret an existing
 conversation plan as a responsibility.
 
-The owner mutation names a request ID and, for existing work, its expected
+The Agent mutation names a request ID and, for existing work, its expected
 revision. Identical repeats return the original typed receipt. Reusing a
 request ID with different content or editing an older revision conflicts.
 Pause can be applied or rescheduled while active or paused. Explicit resume
-applies to paused work, and reopening applies to completed work. An owner
-can explicitly complete active or paused work. These actions preserve the
-current content. The Store uses database time for acceptance and for
+applies to paused work, and reopening applies to completed work. The Agent
+can complete active or paused work even with pending schedules or reports.
+These actions preserve the current content. The Store uses database time for acceptance and for
 checking a future resumption instant.
 
 ## Relations and deletion
@@ -58,7 +57,10 @@ schedule's pending instant. Advancing its cursor, replacing its pending
 instant and admitting a run occur in one transaction. Another schedule on
 the same task is independent. Explicit resume excludes instants during
 the pause. The agreed automatic resume instant is eligible. Explicit
-completion clears future and pending instants and settles queued runs. The
+completion clears future and pending instants, consumes moved occurrences
+and cancels open runs in one transaction. Submit the final result before
+completion to keep the run outcome. Recorded reports remain publishable.
+Reopening requires new schedules for future runs. The
 historical schedule and run remain until task deletion.
 
 Control scans while admitted. For a still-current fixed reminder within
@@ -129,8 +131,8 @@ and the reminder or execution instruction. The client reads the working document
 and handover at a specific revision and renders them as read-only Markdown.
 
 Detail links can open a confirmed report or Full History while preserving the
-composer draft. The owner requests task changes in ordinary Chat. Owner controls
-follow the lifecycle and execution state. Approvals, ordinary questions and
+composer draft. The owner requests task changes in ordinary Chat. Owner clients have read-only access.
+The shared RPC adapter denies lifecycle changes and execution commands. Approvals, ordinary questions and
 connection recovery retain their existing Chat surfaces.
 
 

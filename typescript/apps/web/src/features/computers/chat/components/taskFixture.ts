@@ -91,12 +91,6 @@ export const taskFixture: AgentTaskClient = {
       }),
     );
   },
-  execute() {
-    return Promise.reject(new Error("Read-only fixture"));
-  },
-  change() {
-    return Promise.reject(new Error("Read-only fixture"));
-  },
 };
 export const emptyTaskFixture: AgentTaskClient = {
   ...taskFixture,

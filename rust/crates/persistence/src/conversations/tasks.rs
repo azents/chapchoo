@@ -580,21 +580,6 @@ impl Store {
                             .await?;
                         }
                         _ => {
-                            let owner = matches!(authority, AgentTaskAuthority::Owner { .. });
-                            if matches!(mutation, AgentTaskMutation::Complete) && !owner {
-                                let unfinished = diesel::sql_query(dialect.query(
-                                    "SELECT (EXISTS(SELECT 1 FROM agent_task_runs WHERE task_id=? AND
-                                          (finished_at IS NULL OR (report_body IS NOT NULL AND chat_message_id IS NULL)))
-                                         OR EXISTS(SELECT 1 FROM agent_task_schedules WHERE task_id=? AND
-                                           (next_at IS NOT NULL OR pending_at IS NOT NULL OR EXISTS(
-                                               SELECT 1 FROM agent_task_occurrence_moves m WHERE m.schedule_id=agent_task_schedules.id
-                                                 AND m.is_current=TRUE AND m.consumed=FALSE)))) AS present"
-                                )).bind::<IdentitySql,_>(id).bind::<IdentitySql,_>(id)
-                                  .get_result::<super::task_recovery::Present>(connection).await?.present;
-                                if unfinished {
-                                    return Err(StoreError::InvalidTransition);
-                                }
-                            }
                             let (state, resume_at) = transition(current.state()?, mutation, changed_at)?;
                             let cutoff = matches!(mutation, AgentTaskMutation::Resume | AgentTaskMutation::Reopen).then_some(changed_at.saturating_sub(1));
                             diesel::sql_query(dialect.query(
@@ -609,15 +594,16 @@ impl Store {
                             .bind::<IdentitySql, _>(id)
                             .execute(connection)
                             .await?;
-                            if matches!(mutation, AgentTaskMutation::Complete) && owner {
+                            if matches!(mutation, AgentTaskMutation::Complete) {
                                 diesel::sql_query(dialect.query(
                                     "UPDATE agent_task_runs SET
                                        finished_at=CASE WHEN admitted_at>? THEN admitted_at ELSE ? END,
-                                       result='CANCELLED',result_evidence='The owner completed the task.'
+                                       stop_request_id=?,result='CANCELLED',result_evidence='The task was completed.'
                                      WHERE task_id=? AND finished_at IS NULL"
                                 ))
                                 .bind::<BigInt, _>(changed_at)
                                 .bind::<BigInt, _>(changed_at)
+                                .bind::<Text, _>(request_id)
                                 .bind::<IdentitySql, _>(id)
                                 .execute(connection)
                                 .await?;

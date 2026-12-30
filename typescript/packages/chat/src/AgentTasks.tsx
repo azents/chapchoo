@@ -1,15 +1,6 @@
 "use client";
 
-import {
-  ActionIcon,
-  Alert,
-  Button,
-  Group,
-  Menu,
-  Modal,
-  Stack,
-  Text,
-} from "@mantine/core";
+import { Alert, Button, Text } from "@mantine/core";
 import { useDocumentVisibility } from "@mantine/hooks";
 import {
   AgentTaskAttention,
@@ -28,7 +19,6 @@ import { readTaskDocument } from "./agentTaskClient";
 import { ConversationMarkdown } from "./components/ConversationMarkdown";
 import type {
   AgentTaskActivity,
-  AgentTaskChange,
   AgentTaskPage,
   AgentTaskSummary,
   AgentTaskSchedule,
@@ -46,7 +36,6 @@ export type TaskChatFocus = {
   reportId?: string;
   history?: boolean;
 };
-type Edit = "pause" | "resume" | "complete" | "reopen" | "delete";
 
 export type TaskRoute =
   | { page: "preview" | "list" }
@@ -58,7 +47,6 @@ export interface TaskSheet {
   timeZone: string;
   update?: number;
   formatError?: (error: unknown) => string;
-  rejected?: (error: unknown) => boolean;
   openChat: (context?: TaskChatFocus) => void;
 }
 
@@ -75,7 +63,6 @@ interface AgentTasksProps {
   openChat: (context: TaskChatFocus) => void;
   openAgentChat: () => void;
   formatError?: (error: unknown) => string;
-  rejected?: (error: unknown) => boolean;
 }
 
 const en = {
@@ -84,7 +71,6 @@ const en = {
   viewAll: "View all",
   chat: "Go to chat",
   hide: "Hide handover",
-  actions: "More actions",
   once: "Once",
   daily: "Daily",
   weekly: "Weekly",
@@ -117,18 +103,8 @@ const en = {
   fullHistory: "Full history",
   report: "Open report",
   noRuns: "No runs yet",
-  pause: "Pause",
-  resume: "Resume",
-  complete: "Complete",
-  reopen: "Reopen",
-  delete: "Delete task",
-  cancel: "Cancel",
-  close: "Close",
-  changed: "This task changed. Review its current details before continuing.",
   approval: "Review approval in chat",
   reconnect: "Open chat to reconnect",
-  run: "Run once",
-  stop: "Stop run",
   queued: "Queued",
   running: "Running",
   succeeded: "Succeeded",
@@ -136,11 +112,6 @@ const en = {
   cancelled: "Stopped",
   skipped: "Skipped",
   calendar: "Choose a valid schedule time in chat.",
-  deleteCopy:
-    "This deletes the task, its documents and its activity. Existing chat messages stay in the conversation.",
-  deleteBusy: "This also stops the task’s queued and active runs.",
-  completeCopy:
-    "Completing this task stops its outstanding runs and future schedules.",
 };
 
 const ko: typeof en = {
@@ -149,7 +120,6 @@ const ko: typeof en = {
   viewAll: "전체 보기",
   chat: "대화로 이동",
   hide: "인수인계 접기",
-  actions: "더 보기",
   once: "한 번",
   daily: "매일",
   weekly: "매주",
@@ -182,18 +152,8 @@ const ko: typeof en = {
   fullHistory: "전체 기록",
   report: "보고 열기",
   noRuns: "아직 실행 기록이 없습니다",
-  pause: "일시 정지",
-  resume: "재개",
-  complete: "완료 처리",
-  reopen: "다시 열기",
-  delete: "작업 삭제",
-  cancel: "취소",
-  close: "닫기",
-  changed: "작업이 변경됐습니다. 현재 내용을 확인한 뒤 다시 시도해 주세요.",
   approval: "채팅에서 승인 확인",
   reconnect: "채팅에서 다시 연결",
-  run: "지금 실행",
-  stop: "이번 실행 중지",
   queued: "실행 대기",
   running: "실행 중",
   succeeded: "성공",
@@ -201,11 +161,6 @@ const ko: typeof en = {
   cancelled: "중지됨",
   skipped: "건너뜀",
   calendar: "채팅에서 실행 시각을 다시 정해 주세요.",
-  deleteCopy:
-    "작업과 문서, 실행 기록을 삭제합니다. 기존 대화 메시지는 남습니다.",
-  deleteBusy: "대기 중이거나 실행 중인 작업도 중지합니다.",
-  completeCopy:
-    "이 작업을 완료하면 대기·실행 중인 작업과 이후 일정을 중지합니다.",
 };
 
 type LoadState =
@@ -262,7 +217,6 @@ function useTaskScreen({
   openChat,
   openAgentChat,
   formatError,
-  rejected,
 }: AgentTasksProps) {
   const copy = taskCopy(locale);
   const [past, togglePast] = useState(false);
@@ -273,17 +227,12 @@ function useTaskScreen({
     handoverRevision?: bigint;
   }>();
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<{
-    edit: "complete" | "delete";
-    revision: bigint;
-  }>();
   const [document, setDocument] = useState<{
     text: string;
     revision: bigint;
   }>();
   const [refresh, setRefresh] = useState(0);
   const sequence = useRef(0);
-  const pendingCommands = useRef(new Map<string, string>());
   const reload = (): void => setRefresh((value) => value + 1);
   const visibility = useDocumentVisibility();
   const changes = useChanges();
@@ -381,55 +330,6 @@ function useTaskScreen({
     }
   }
 
-  const change = (
-    edit: Edit,
-    summary: NonNullable<AgentTaskSnapshot["detail"]["summary"]>,
-    expectedRevision = summary.revision,
-  ): void => {
-    const task = { agentId, taskId: summary.taskId };
-    const choices: Record<Edit, Partial<AgentTaskChange>> = {
-      pause: { pause: {} },
-      resume: { resume: {} },
-      complete: { complete: {} },
-      reopen: { reopen: {} },
-      delete: { confirmDelete: {} },
-    };
-    void operation(async () => {
-      await client.change({
-        task,
-        requestId: crypto.randomUUID(),
-        expectedRevision,
-        ...choices[edit],
-      });
-      setConfirm(undefined);
-      if (edit === "delete") select();
-      else reload();
-    });
-  };
-  const execute = (
-    summary: NonNullable<AgentTaskSnapshot["detail"]["summary"]>,
-    runId?: string,
-  ): void => {
-    void operation(async () => {
-      const key = runId ?? `run:${summary.revision}`;
-      const requests = pendingCommands.current;
-      const requestId = requests.get(key) ?? crypto.randomUUID();
-      requests.set(key, requestId);
-      try {
-        await client.execute({
-          task: { agentId, taskId: summary.taskId },
-          requestId,
-          stopRunId: runId,
-          runOnceRevision: runId ? undefined : summary.revision,
-        });
-        requests.delete(key);
-        reload();
-      } catch (error) {
-        if (rejected?.(error)) requests.delete(key);
-        throw error;
-      }
-    });
-  };
   const showHandover = (
     summary: NonNullable<AgentTaskSnapshot["detail"]["summary"]>,
   ): void => {
@@ -528,14 +428,12 @@ function useTaskScreen({
     load,
     notice,
     busy,
-    confirm,
     document,
     time,
     selected,
     select,
     openChat,
     openAgentChat,
-    setConfirm,
     preview,
     showAll,
     past,
@@ -546,8 +444,6 @@ function useTaskScreen({
     reload,
     appendTasks,
     appendActivity,
-    change,
-    execute,
     showHandover,
   };
 }
@@ -561,13 +457,11 @@ function TaskPresentation({
   load,
   notice,
   busy,
-  confirm,
   document,
   time,
   select,
   openChat,
   openAgentChat,
-  setConfirm,
   preview,
   showAll,
   past,
@@ -578,8 +472,6 @@ function TaskPresentation({
   reload,
   appendTasks,
   appendActivity,
-  change,
-  execute,
   showHandover,
 }: ReturnType<typeof useTaskScreen>): ReactElement {
   if (load.kind === "loading")
@@ -713,9 +605,8 @@ function TaskPresentation({
   const { detail, activity } = data.snapshot;
   const summary = detail.summary;
   if (!summary) return <Alert role="alert">{copy.loadError}</Alert>;
-  const ready = summary.state === AgentTaskState.AGENT_TASK_STATE_ACTIVE;
   const paused = summary.state === AgentTaskState.AGENT_TASK_STATE_PAUSED;
-  const canStop = (run: AgentTaskActivity["executions"][number]): boolean =>
+  const isPending = (run: AgentTaskActivity["executions"][number]): boolean =>
     run.state === AgentTaskExecutionState.AGENT_TASK_EXECUTION_STATE_QUEUED ||
     run.state === AgentTaskExecutionState.AGENT_TASK_EXECUTION_STATE_RUNNING;
   const runStates = {
@@ -740,50 +631,6 @@ function TaskPresentation({
     <section className={classes.view}>
       <div className={classes.title}>
         <h2>{summary.title}</h2>
-        <Menu position="bottom-end" withinPortal={false}>
-          <Menu.Target>
-            <ActionIcon
-              variant="subtle"
-              disabled={busy}
-              aria-label={copy.actions}
-            >
-              <Icon name="more" size={21} />
-            </ActionIcon>
-          </Menu.Target>
-          <Menu.Dropdown>
-            {activity.canRunOnce && (
-              <Menu.Item onClick={() => execute(summary)}>{copy.run}</Menu.Item>
-            )}
-            {ready && (
-              <Menu.Item onClick={() => change("pause", summary)}>
-                {copy.pause}
-              </Menu.Item>
-            )}
-            {paused && (
-              <Menu.Item onClick={() => change("resume", summary)}>
-                {copy.resume}
-              </Menu.Item>
-            )}
-            {(ready || paused) && (
-              <Menu.Item
-                onClick={() => setConfirm({ edit: "complete", revision })}
-              >
-                {copy.complete}
-              </Menu.Item>
-            )}
-            {summary.state === completed && (
-              <Menu.Item onClick={() => change("reopen", summary)}>
-                {copy.reopen}
-              </Menu.Item>
-            )}
-            <Menu.Item
-              color="red"
-              onClick={() => setConfirm({ edit: "delete", revision })}
-            >
-              {copy.delete}
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
       </div>
       {summary.summary && (
         <p className={classes.description}>{summary.summary}</p>
@@ -791,13 +638,6 @@ function TaskPresentation({
       {(paused || summary.state === completed) && (
         <div className={classes.prompt}>
           <strong>{paused ? copy.paused : copy.completed}</strong>
-          <Button
-            variant="default"
-            disabled={busy}
-            onClick={() => change(paused ? "resume" : "reopen", summary)}
-          >
-            {paused ? copy.resume : copy.reopen}
-          </Button>
         </div>
       )}
       {summary.dueAtMs !== undefined && (
@@ -819,20 +659,12 @@ function TaskPresentation({
         AgentTaskReviewOutcome.AGENT_TASK_REVIEW_OUTCOME_FAILED && (
         <Alert>{copy.reviewError}</Alert>
       )}
-      {activity.executions.filter(canStop).map((run) => (
+      {activity.executions.filter(isPending).map((run) => (
         <div key={run.runId} className={classes.prompt}>
           <strong>{runStates[run.state]}</strong>
-          <Button
-            variant="light"
-            color="red"
-            disabled={busy}
-            onClick={() => execute(summary, run.runId)}
-          >
-            {copy.stop}
-          </Button>
         </div>
       ))}
-      {notice && notice.handoverRevision === undefined && !confirm && (
+      {notice && notice.handoverRevision === undefined && (
         <Alert role="alert">{notice.message}</Alert>
       )}
       {data.working && (
@@ -945,47 +777,6 @@ function TaskPresentation({
           {handover && <ConversationMarkdown text={document.text} />}
         </>
       )}
-      <Modal
-        opened={confirm !== undefined}
-        title={confirm ? copy[confirm.edit] : undefined}
-        closeButtonProps={{ "aria-label": copy.close }}
-        onClose={() => {
-          if (!busy) setConfirm(undefined);
-        }}
-        centered
-      >
-        {confirm && (
-          <Stack>
-            <Text>
-              {confirm.edit === "delete" ? copy.deleteCopy : copy.completeCopy}
-            </Text>
-            {confirm.edit === "delete" && activity.executions.some(canStop) && (
-              <Text>{copy.deleteBusy}</Text>
-            )}
-            {summary.revision !== confirm.revision && (
-              <Alert role="alert">{copy.changed}</Alert>
-            )}
-            {notice && <Alert role="alert">{notice.message}</Alert>}
-            <Group justify="flex-end">
-              <Button
-                variant="default"
-                disabled={busy}
-                onClick={() => setConfirm(undefined)}
-              >
-                {copy.cancel}
-              </Button>
-              <Button
-                color={confirm.edit === "delete" ? "red" : undefined}
-                loading={busy}
-                disabled={summary.revision !== confirm.revision}
-                onClick={() => change(confirm.edit, summary, confirm.revision)}
-              >
-                {copy[confirm.edit]}
-              </Button>
-            </Group>
-          </Stack>
-        )}
-      </Modal>
     </section>
   );
 }

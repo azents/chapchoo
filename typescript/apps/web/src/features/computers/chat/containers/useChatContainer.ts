@@ -1002,7 +1002,6 @@ export function useChatContainer(props: ChatInput): ChatProps {
     taskSheet: {
       ...taskSheet,
       timeZone: display.value.timeZone,
-      rejected: (error) => requestError(error) === "rejected",
       openChat: (context) => {
         if (context?.history) {
           conversation.onHistory();

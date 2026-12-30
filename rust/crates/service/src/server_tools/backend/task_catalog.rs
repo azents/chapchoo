@@ -50,7 +50,7 @@ pub(super) fn definitions() -> [Value; 6] {
         ),
         tool(
             change,
-            "Apply a delegated lifecycle change using the current task revision.",
+            "Use the current task revision. Submit any final run result before completion. Completion cancels open runs and all future occurrences.",
             json!({
                 "action": {"type": "string", "enum": ["pause", "resume", "complete", "reopen"]},
                 "request_id": {"type": "string", "minLength": 1, "maxLength": 128},
