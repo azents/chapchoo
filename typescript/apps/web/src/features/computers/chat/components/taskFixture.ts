@@ -66,7 +66,7 @@ export const taskFixture: AgentTaskClient = {
     return Promise.resolve(
       wire.AgentTaskActivity.fromPartial({
         conversationId: "fixture",
-        canRunOnce: true,
+        canRunOnce: false,
         schedules: [
           {
             scheduleId: "once",

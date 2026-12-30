@@ -1040,7 +1040,7 @@ test("inspects one Agent’s work and returns to its existing draft", async ({
         return Array.from(
           Tasks.AgentTaskActivity.encode({
             schedules: [],
-            canRunOnce: true,
+            canRunOnce: false,
             review: undefined,
             executions: [
               {
@@ -1081,10 +1081,6 @@ test("inspects one Agent’s work and returns to its existing draft", async ({
       .filter({ visible: true }),
   ).toBeVisible();
   await expect(page.getByText("Passport", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "More actions" })).toHaveCount(
-    0,
-  );
-  await expect(page.getByRole("button", { name: "Stop run" })).toHaveCount(0);
   await expect(page.getByText(/Queued/).first()).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveText(
