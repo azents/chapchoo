@@ -64,6 +64,13 @@ the existing review flow only for a live request. The extension offers an
 authenticated reply on a verified message. The app stores an interrupted
 reply in Keychain so the user can check delivery or explicitly retry.
 
+When a message alert opens, the app waits for the active connection and
+checks the conversation, receipt order and message ID. It retries temporary
+read failures after 0.5, 1.5 and 3 seconds. A transcript behind the requested
+order can catch up during these retries. The chat uses the verified page
+and finishes opening when the requested row is visible. A temporary failure
+after the retries offers Try Again. Retrying a read never resends a reply.
+
 Debug device builds use development APNs. Release builds use production APNs.
 The main application and its notification service extension both derive
 their bundle identifiers from `CHAPCHOO_APP_BUNDLE_ID`. Beta signing must

@@ -4,11 +4,12 @@ import GRPCCore
 
 extension ActiveClient {
   func notificationTarget(_ target: VerifiedNotification) async throws -> (
-    ClientAgent, ChatSnapshot
+    ClientAgent, ChatSnapshot, ChatMessagePage?
   ) {
     guard workspace.id == target.teamId else { throw ClientFailure.invalidResponse }
     let record = try await agent(id: target.agentId)
     let snapshot = try await chatSnapshot(record.agent)
+    if snapshot.capture.conversationID.isEmpty { throw ClientFailure.unavailable }
     guard snapshot.capture.conversationID == target.conversationId else {
       throw ClientFailure.invalidResponse
     }
@@ -16,10 +17,10 @@ extension ActiveClient {
       guard let order = target.receiptOrder, order > 0 else { throw ClientFailure.invalidResponse }
       let page = try await readMessages(
         agent: record.agent, conversationID: target.conversationId, after: order - 1)
-      guard page.conversationID == target.conversationId, page.messages.first?.id == target.sourceId
-      else { throw ClientFailure.invalidResponse }
+      try target.verify(page)
+      return (record.agent, snapshot, page)
     }
-    return (record.agent, snapshot)
+    return (record.agent, snapshot, nil)
   }
 
   private var notificationClient: Chapchoo_Conversations_NotificationClient {

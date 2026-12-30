@@ -614,8 +614,24 @@ private struct ClientWorkspaceView: View {
   @State private var servers = false
   @State private var creating = false
   @State private var notificationSettings = false
-  @State private var openedNotification: VerifiedNotification?
-  @State private var notificationIssue: String?
+  @State private var openedNotification: OpenedNotification?
+  @State private var notificationIssue: NotificationIssue?
+
+  private enum NotificationIssue {
+    case retry(UUID, String)
+    case terminal(String)
+
+    var message: String {
+      switch self {
+      case .retry(_, let message), .terminal(let message): message
+      }
+    }
+
+    var retryID: UUID? {
+      if case .retry(let id, _) = self { return id }
+      return nil
+    }
+  }
 
   init(
     model: ClientModel, active: ActiveClient, drawer: Binding<WorkspaceDrawerPage?>,
@@ -684,9 +700,14 @@ private struct ClientWorkspaceView: View {
         set: { if !$0 { notificationIssue = nil } }
       )
     ) {
-      Button("Done") { notificationIssue = nil }
+      if let id = notificationIssue?.retryID {
+        Button("Try Again") { push.retryOpen(id) }
+        Button("Cancel", role: .cancel) { push.finish(id) }
+      } else {
+        Button("Done") { notificationIssue = nil }
+      }
     } message: {
-      Text(notificationIssue ?? "")
+      Text(notificationIssue?.message ?? "")
     }
     .onChange(of: selected?.id) {
       if let selected, restoring != selected.id { restoring = nil }
@@ -704,8 +725,13 @@ private struct ClientWorkspaceView: View {
       }
     }
     .task(id: push.token) { await push.reconcileToken(active) }
-    .task(id: push.intent?.id) {
-      if let intent = push.intent, intent.scope == active.scope { await openNotification(intent) }
+    .task(id: openingID) {
+      guard let intent = push.intent, intent.scope == active.scope, openingID == intent.id,
+        notificationIssue?.retryID != intent.id, openedNotification?.id != intent.id
+      else { return }
+      notificationIssue = nil
+      openedNotification = nil
+      await openNotification(intent)
     }
     .task { await model.refreshMembership(active) }
     .task {
@@ -739,7 +765,8 @@ private struct ClientWorkspaceView: View {
         didRefreshAgent: { Task { await load() } }, leaveChat: closeChat,
         openNavigation: { drawer = .navigation },
         navigationVisible: showsDrawer, explicitVisit: explicitChatVisit,
-        notification: openedNotification
+        notification: openedNotification,
+        finishNotification: finishNotification
       )
       .id(selected.id)
     } else if let restoring {
@@ -995,9 +1022,16 @@ private struct ClientWorkspaceView: View {
 
   private var showsDrawer: Bool { sizeClass == .compact && drawer != nil }
 
+  private func cancelNotification() {
+    if let intent = push.intent, intent.scope == active.scope, intent.reply == nil {
+      push.finish(intent.id)
+    }
+    openedNotification = nil
+  }
+
   private func openAgent(_ agent: ClientAgent) {
     restoring = nil
-    openedNotification = nil
+    cancelNotification()
     explicitChatVisit = true
     selected = agent
   }
@@ -1005,9 +1039,26 @@ private struct ClientWorkspaceView: View {
   private func closeChat() {
     restoring = nil
     explicitChatVisit = false
-    openedNotification = nil
+    cancelNotification()
     selected = nil
     model.rememberChat(nil, in: active)
+  }
+
+  private var openingID: UUID? {
+    guard let intent = push.intent else { return nil }
+    if intent.reply == nil && scenePhase != .active { return nil }
+    return intent.id
+  }
+
+  private func finishNotification(_ id: UUID, visible: Bool) {
+    guard openedNotification?.id == id else { return }
+    openedNotification = nil
+    guard let intent = push.intent, intent.id == id, intent.finishesOnVisibility else { return }
+    if visible {
+      push.finish(id)
+    } else {
+      notificationIssue = .retry(id, String(localized: "Conversation unavailable"))
+    }
   }
 
   private func openNotification(_ intent: IOSPush.Intent) async {
@@ -1015,38 +1066,47 @@ private struct ClientWorkspaceView: View {
     if active.workspace.id != target.teamId {
       guard let workspace = active.workspaces.first(where: { $0.id == target.teamId }) else {
         push.unavailable(intent)
-        notificationIssue = String(localized: "This notification is no longer available.")
+        notificationIssue = .terminal(
+          String(localized: "This notification is no longer available."))
         return
       }
       model.selectWorkspace(workspace, in: active)
       return
     }
     do {
-      let (agent, snapshot) = try await active.notificationTarget(target)
-      if target.kind == .permission, !target.stillDeliverable {
-        notificationIssue = String(localized: "This permission request expired.")
-      }
+      let (agent, snapshot, page) = try await loadNotification(
+        connected: { intent.reply != nil || active.changes.connected },
+        request: { try await active.notificationTarget(target) })
       try Task.checkCancellation()
-      guard model.isCurrent(active) else { return }
+      guard push.intent?.id == intent.id, model.isCurrent(active) else { return }
+      if target.kind == .permission, !target.stillDeliverable {
+        notificationIssue = .terminal(String(localized: "This permission request expired."))
+      }
       restoring = nil
       explicitChatVisit = false
-      openedNotification = target
+      drawer = nil
+      openedNotification = OpenedNotification(id: intent.id, target: target, page: page)
       selected = agent
       if let reply = try intent.reply?.claimForDelivery() {
         _ = try await active.send(reply.draft, snapshot: snapshot)
         try reply.remove()
       }
-      push.finish(intent.id)
+      if !intent.finishesOnVisibility { push.finish(intent.id) }
     } catch is CancellationError {
       return
     } catch ClientFailure.sessionExpired {
       model.reauthenticate(active)
     } catch {
+      guard !Task.isCancelled, model.isCurrent(active), push.intent?.id == intent.id else { return }
+      if intent.reply == nil, ClientModel.canReconnect(error) || uncertainClientResult(error) {
+        notificationIssue = .retry(intent.id, String(localized: "Connection unavailable"))
+        return
+      }
       push.finish(intent.id)
-      notificationIssue =
+      notificationIssue = .terminal(
         intent.reply == nil
-        ? String(localized: "This notification is no longer available.")
-        : String(localized: "Check the saved reply before sending it again.")
+          ? String(localized: "This notification is no longer available.")
+          : String(localized: "Check the saved reply before sending it again."))
     }
   }
 }

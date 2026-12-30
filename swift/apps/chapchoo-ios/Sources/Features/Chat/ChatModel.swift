@@ -140,8 +140,7 @@ final class ChatModel {
   private(set) var mutingNotifications = false
   private var openedNotifications = false
   private var openingUnread: Chapchoo_Conversations_ReceiptPosition?
-  private var notificationAnchor:
-    (conversation: String, receipt: Chapchoo_Conversations_ReceiptPosition)?
+  private(set) var notificationVisit: UUID?
   private var unreadConversation: String?
   private var readingNotificationState = false
   private var queuedNotificationState = false
@@ -199,7 +198,8 @@ final class ChatModel {
   func showWhileActive() async {
     async let preparation: Void = prepareIfNeeded()
     if latestPage == nil {
-      latestPage = await session.reads.cachedPage(scope)
+      let cached = await session.reads.cachedPage(scope)
+      if latestPage == nil { latestPage = cached }
     }
     guard !Task.isCancelled else { return }
     let changes = active.changes.updates(.agent(initialAgent.id), initial: false)
@@ -313,15 +313,15 @@ final class ChatModel {
     do {
       var previous = latestPage
       var window: Int64?
-      let requested = notificationAnchor
-      if let anchor = requested?.receipt ?? openingUnread {
+      let visit = notificationVisit
+      if let anchor = openingUnread {
         if !state.messages.contains(where: { $0.id == anchor.receiptID }),
-          let conversation = requested?.conversation ?? unreadConversation, anchor.order > 0
+          let conversation = unreadConversation, anchor.order > 0
         {
           let page = try await active.readMessages(
             agent: agent, conversationID: conversation, after: anchor.order - 1)
           try Task.checkCancellation()
-          guard !lostAccess, session.isCurrent(active) else { return }
+          guard !lostAccess, session.isCurrent(active), visit == notificationVisit else { return }
           if page.conversationID == conversation, page.messages.first?.id == anchor.receiptID {
             state.conversationID = page.conversationID
             state.messages = page.messages
@@ -334,7 +334,6 @@ final class ChatModel {
           }
         }
         openingUnread = nil
-        if notificationAnchor?.receipt == requested?.receipt { notificationAnchor = nil }
         if state.messages.contains(where: { $0.id == anchor.receiptID }) {
           state.firstVisibleID = anchor.receiptID
           scrollingTo = anchor.receiptID
@@ -345,7 +344,7 @@ final class ChatModel {
       repeat {
         let page = try await active.readMessages(agent: agent, cache: previous, through: window)
         try Task.checkCancellation()
-        guard !lostAccess, session.isCurrent(active) else { return }
+        guard !lostAccess, session.isCurrent(active), visit == notificationVisit else { return }
         let canReuse =
           page.matchesCache && !page.reset && page.conversationID == previous?.conversationID
         let updates = page.messages
@@ -403,13 +402,27 @@ final class ChatModel {
     }
   }
 
-  func revealNotification(_ notification: VerifiedNotification) async {
-    guard let order = notification.receiptOrder, order > 0 else { return }
-    var receipt = Chapchoo_Conversations_ReceiptPosition()
-    receipt.receiptID = notification.sourceId
-    receipt.order = order
-    notificationAnchor = (notification.conversationId, receipt)
-    await refreshMessages()
+  // Invalidate outstanding reads before applying the already verified notification page.
+  func revealNotification(_ visit: OpenedNotification) {
+    guard let page = visit.page, let first = page.messages.first,
+      visit.target.agentId == agent.id, !lostAccess, session.isCurrent(active)
+    else { return }
+    notificationVisit = visit.id
+    openingUnread = nil
+    scrollingTo = nil
+    if state.conversationID != page.conversationID
+      || !state.messages.contains(where: { $0.id == first.id && $0.order == first.order })
+    {
+      olderAction?.cancel()
+      loadingOlder = false
+      reachedStart = false
+      state.applyNotificationPage(page)
+      latestPage = page.checkpoint(
+        retaining: Array(state.messages.suffix(ChatMessagePage.batchSize)))
+      verifiedTranscriptHead = nil
+    }
+    state.firstVisibleID = first.id
+    retain()
   }
 
   func refreshStatus(retry: Bool = false) async {
@@ -569,7 +582,7 @@ final class ChatModel {
           if state.hasFirstUnread, state.hasConversationID {
             unreadMarker = state.firstUnread.receiptID
             unreadConversation = state.conversationID
-            openingUnread = state.firstUnread
+            if notificationVisit == nil { openingUnread = state.firstUnread }
           }
         }
       } catch is CancellationError {

@@ -473,3 +473,87 @@ private func readObservation(
   recovery.failed(retry: false)
   #expect(recovery.presentation.label != nil)
 }
+
+@Test @MainActor
+func openingNotificationWaitsForConnectionAndMatchingReceipt() async throws {
+  let target = VerifiedNotification(
+    agentId: "agent", conversationId: "fixture-conversation", teamId: "team", receiptOrder: 1,
+    registrationId: "registration", generation: 1, kind: .message, sourceId: "message-1",
+    expiresAt: 1, title: "Message", preview: nil)
+  var reader = MessagePageReader()
+  for frame in messageFrames(for: "body") { try reader.read(frame) }
+  let page = try reader.finish()
+  var waits = 0
+  var reads = 0
+  let result = try await loadNotification(
+    connected: { waits > 0 }, wait: { _ in waits += 1 },
+    request: {
+      reads += 1
+      let current =
+        reads == 1
+        ? ChatMessagePage(
+          conversationID: page.conversationID, head: 0, matchesCache: false,
+          reset: false, messages: []) : page
+      try target.verify(current)
+      return current
+    })
+  #expect(waits == 2)
+  #expect(reads == 2)
+  #expect(result.messages.first?.id == target.sourceId)
+  let different = ChatMessagePage(
+    conversationID: page.conversationID, head: page.head, matchesCache: false,
+    reset: false, messages: Array(page.messages.dropFirst()))
+  #expect(throws: ClientFailure.self) { try target.verify(different) }
+}
+
+@Test @MainActor
+func disconnectedNotificationExhaustsRetriesWithoutReading() async {
+  var waits: [Duration] = []
+  do {
+    _ = try await loadNotification(
+      connected: { false }, wait: { waits.append($0) },
+      request: {
+        Issue.record("A disconnected client must not read messages")
+      })
+    Issue.record("Expected a retryable connection failure")
+  } catch ClientFailure.unavailable {
+    #expect(waits == [.milliseconds(500), .milliseconds(1_500), .seconds(3)])
+  } catch {
+    Issue.record(error)
+  }
+}
+
+@Test func notificationPagePreservesAdjacentHistoryWithoutJoiningDifferentConversations() {
+  let rows = (322...323).map { order in
+    ChatMessage(
+      id: "m-\(order)", order: Int64(order), fromUser: false, body: "Body",
+      attachments: [], inputRequestID: nil)
+  }
+  let page = ChatMessagePage(
+    conversationID: "chat", head: 323, matchesCache: false, reset: false,
+    messages: Array(rows.suffix(1)))
+  var state = ChatReadState(conversationID: "chat", messages: Array(rows.prefix(1)))
+  state.applyNotificationPage(page)
+  #expect(state.messages == rows)
+  #expect(state.loaded)
+  state = ChatReadState(conversationID: "another", messages: Array(rows.prefix(1)))
+  state.applyNotificationPage(page)
+  #expect(state.messages == page.messages)
+}
+
+@Test @MainActor
+func showingTheMessageCannotFinishAPendingReply() throws {
+  let address = try #require(URL(string: "https://test.invalid"))
+  let scope = SessionScope(
+    destination: VerifiedServer(address: address, clientOrigin: address, fingerprint: nil),
+    accountID: "account")
+  let target = VerifiedNotification(
+    agentId: "agent", conversationId: "conversation", teamId: "team", receiptOrder: 1,
+    registrationId: "registration", generation: 1, kind: .message, sourceId: "message-1",
+    expiresAt: 1, title: "Message", preview: nil)
+  let reply = PendingNotificationReply(
+    id: "reply", scope: scope, agentID: "agent", conversationID: "conversation",
+    text: "Reply", state: .attempted)
+  #expect(IOSPush.Intent(scope: scope, notification: target, reply: nil).finishesOnVisibility)
+  #expect(!IOSPush.Intent(scope: scope, notification: target, reply: reply).finishesOnVisibility)
+}
