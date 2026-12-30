@@ -206,12 +206,14 @@ async fn expired_registration_reconnects_without_restarting_execution() -> TestR
     // Age only the isolated registration. No test delay, user event or
     // explicit reconnect is needed to make SQLite reject its next renewal.
     tokio::task::spawn_blocking(move || -> TestResult {
-        use diesel::{Connection, RunQueryDsl, SqliteConnection};
+        use diesel::{Connection, RunQueryDsl, SqliteConnection, connection::SimpleConnection};
         let mut db = SqliteConnection::establish(
             root.join("chapchoo.sqlite3")
                 .to_str()
                 .ok_or("Invalid test path")?,
         )?;
+        // Match the Store's busy timeout on this separate fixture connection.
+        db.batch_execute("PRAGMA busy_timeout=5000")?;
         let changed = diesel::sql_query(
             "UPDATE control_instances SET renewed_at=1,expires_at=2 WHERE draining=FALSE",
         )
