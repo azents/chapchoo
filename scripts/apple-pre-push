@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+if test -f scripts/apple_push.py; then
+  exec python3 scripts/apple_push.py "$@"
+fi

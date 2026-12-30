@@ -1,0 +1,122 @@
+{
+  "rust/apps/desktop/src/client.rs": {
+    "tests": 3,
+    "lines": 67,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/client/changes.rs": {
+    "tests": 1,
+    "lines": 16,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/client/connections.rs": {
+    "tests": 1,
+    "lines": 35,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/client/mac_host.rs": {
+    "tests": 2,
+    "lines": 74,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/client/message_cache.rs": {
+    "tests": 2,
+    "lines": 50,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/client/registry.rs": {
+    "tests": 4,
+    "lines": 242,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/media.rs": {
+    "tests": 1,
+    "lines": 12,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/standalone/execution/heartbeat.rs": {
+    "tests": 1,
+    "lines": 16,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/standalone/execution/tests.rs": {
+    "tests": 8,
+    "lines": 1316,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/standalone/execution/tests/relay.rs": {
+    "tests": 1,
+    "lines": 103,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/workspaces/commands.rs": {
+    "tests": 1,
+    "lines": 95,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/workspaces/mod.rs": {
+    "tests": 5,
+    "lines": 289,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "rust/apps/desktop/src/workspaces/relocation.rs": {
+    "tests": 1,
+    "lines": 42,
+    "reason": "Existing macOS-only desktop module. Move portable additions to workspace Rust tests."
+  },
+  "swift/apps/chapchoo-ios/Tests/AttachmentPreviewTests.swift": {
+    "tests": 2,
+    "lines": 74,
+    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+  },
+  "swift/apps/chapchoo-ios/Tests/ChatReadTests.swift": {
+    "tests": 22,
+    "lines": 426,
+    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+  },
+  "swift/apps/chapchoo-ios/Tests/ChatUploadTests.swift": {
+    "tests": 10,
+    "lines": 172,
+    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+  },
+  "swift/apps/chapchoo-ios/Tests/ClientConnectionTests.swift": {
+    "tests": 8,
+    "lines": 379,
+    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+  },
+  "swift/apps/chapchoo-ios/Tests/MacPairingTests.swift": {
+    "tests": 3,
+    "lines": 124,
+    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+  },
+  "swift/apps/chapchoo-ios/Tests/MarkdownTests.swift": {
+    "tests": 4,
+    "lines": 83,
+    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+  },
+  "swift/apps/chapchoo-ios/Tests/NotificationProtectionTests.swift": {
+    "tests": 3,
+    "lines": 78,
+    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+  },
+  "swift/apps/chapchoo-ios/Tests/RelayWindowTests.swift": {
+    "tests": 2,
+    "lines": 57,
+    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+  },
+  "swift/apps/chapchoo-ios/Tests/VoiceCallTests.swift": {
+    "tests": 6,
+    "lines": 255,
+    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+  },
+  "swift/apps/chapchoo-ios/UITests/ConnectedChatTests.swift": {
+    "tests": 1,
+    "lines": 1094,
+    "reason": "XCTest checks the rendered history anchor and Home gesture after drawer dismissal. Capture both UI states on failure."
+  },
+  "swift/apps/chapchoo-ios/UITests/ServerEntryTests.swift": {
+    "tests": 2,
+    "lines": 94,
+    "reason": "XCTest exercises server field focus and pairing sheet geometry."
+  }
+}

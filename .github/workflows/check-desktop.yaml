@@ -72,7 +72,10 @@ jobs:
       - name: Test the desktop Rust crate
         if: matrix.task == 'native-tests'
         working-directory: rust/apps/desktop
-        run: cargo test --locked
+        shell: bash
+        run: |
+          cargo test --locked | tee "$RUNNER_TEMP/desktop-tests.log"
+          python3 ../../../scripts/apple_tests.py desktop "$RUNNER_TEMP/desktop-tests.log"
       - name: Test agent replies and approvals on macOS
         if: matrix.task == 'native-tests'
         run: bash scripts/check-standalone-macos.sh --managed

@@ -904,7 +904,12 @@ final class ConnectedChatTests: XCTestCase {
       transcript.swipeDown()
     }
     XCTAssertEqual(availability.historyReads.withLock { $0 }, 1)
-    XCTAssertTrue(first.isHittable)
+    // The fixture counts requests before SwiftUI inserts the page and restores its anchor.
+    guard first.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+      capture("History anchor missing", in: app)
+      XCTFail("The former first message left the viewport during pagination.")
+      return
+    }
     let older = app.staticTexts["Past message 10"]
     transcript.swipeDown()
     XCTAssertTrue(older.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -1036,10 +1041,19 @@ final class ConnectedChatTests: XCTestCase {
     capture("Unread boundary", in: app)
     open.tap()
     home.tap()
-    XCTAssertTrue(app.buttons["New Agent"].isPresent(timeout: 10))
-
+    // The Home hierarchy exists while the previous drawer is still leaving the hit-test area.
+    guard app.buttons["New Agent"].wait(for: \.isHittable, toEqual: true, timeout: 10),
+      open.isHittable, !close.exists
+    else {
+      XCTFail("Home did not regain navigation after leaving chat.")
+      return
+    }
     edge.press(forDuration: 0.05, thenDragTo: inside)
-    XCTAssertTrue(chooser.isPresent(timeout: 5))
+    guard chooser.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
+      capture("Home edge swipe failed", in: app)
+      XCTFail("The Home edge swipe did not expose the connection switcher.")
+      return
+    }
     chooser.tap()
     XCTAssertTrue(addServer.isPresent(timeout: 10))
     let addAccount = app.buttons["Add Account to 127.0.0.1"]

@@ -2,6 +2,7 @@
 
 ```sh
 uvx pre-commit install
+bash scripts/install-apple-hook.sh
 uvx pre-commit run --all-files
 uv run --project .codex python -m unittest discover -s .codex/hooks -p '*_test.py'
 python -m unittest scripts.tests.test_validate_docs
@@ -15,6 +16,40 @@ uv run --locked --project .codex --with 'pytest==9.1.1' python -m pytest .claude
 CI gives each quality check one owner: the Rust job runs the full Rust gate,
 and explicit frontend steps run read-only format/lint/typecheck. Its repository
 hook step omits those duplicate calls only; local commits still run all hooks.
+
+## Local Apple checks
+
+On a Mac, run `bash scripts/install-apple-hook.sh` once for the repository.
+The installer leaves any existing custom hook intact. Use Python 3.11 or
+later, Xcode with the iOS runtime, zstd and the repository toolchains.
+Push the checked-out branch from a clean worktree and fetch the remote's
+main branch first. The hook checks all updated branch ranges, including
+deletions and both names of a rename. New branches use the merge base
+with main. A failed check stops the push. A repeat push can reuse the last
+success for that commit, selected commands and Xcode in that worktree.
+
+- Chat and server entry UI changes run their own simulator journeys plus
+  all unit tests. Shared app or generation inputs select the complete suite.
+- Desktop changes run formatting, Clippy, native tests and the managed
+  replies and approvals fixture. Relay changes select the Apple SDK probe.
+- The Linux PR jobs cover portable code, browser behavior and the Apple
+  test inventory. The full Apple workflows run after pushes to main.
+  Local hooks cannot certify results on another contributor's machine.
+  Request a manual iOS workflow when a contributor has no Mac.
+
+### Where to test
+
+Keep portable decisions in workspace crates, web tests or portable Swift
+libraries. Use native tests for Apple SDK integration and XCTest for
+observable device behavior. The baseline in `scripts/apple-test-scope.json`
+records existing coverage, including legacy app-hosted logic. New files
+need a reason. Raising a file's test count or non-comment line allowance
+requires a changed reason explaining the Apple dependency. Run
+`python3 scripts/apple_tests.py check origin/main` before committing.
+The workflow warns on a chat journey over three minutes, another UI case
+over 30 seconds or a desktop test suite over one minute excluding compilation.
+Investigate warnings before extending a journey. Preserve failure logs and
+fix the cause before another run.
 
 Each inherited skill's companion scripts and references are preserved. Service
 examples inside those skills are not runnable unless the referenced package and

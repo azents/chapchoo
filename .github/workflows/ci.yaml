@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   desktop-changes:
-    name: Select macOS checks for changed files
+    name: Select desktop browser tests and main-only Mac validation
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -23,14 +23,14 @@ jobs:
       native: ${{ steps.paths.outputs.native }}
       frontend: ${{ steps.paths.outputs.frontend }}
     steps:
-      - name: Identify changes that need desktop tests
+      - name: Check desktop web inputs and event type
         id: paths
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const pr = context.payload.pull_request;
-            // Preserve main validation and run both checks if GitHub truncates the diff.
-            let native = true;
+            // Truncated PR diffs still get full browser coverage on Linux.
+            const native = context.eventName === 'push' && context.ref === 'refs/heads/main';
             let frontend = true;
             if (pr) {
               const files = await github.paginate(github.rest.pulls.listFiles, {
@@ -39,20 +39,6 @@ jobs:
               if (files.length === pr.changed_files) {
                 const paths = files.flatMap(f => [f.filename, f.previous_filename])
                   .filter(p => p && !p.endsWith('.md'));
-                // The desktop links the Connector library and a subset of the Rust workspace.
-                native = paths.some(p =>
-                  /^rust\/apps\/desktop\//.test(p) ||
-                  /^rust\/apps\/chapchoo\/(Cargo\.toml|build\.rs|src\/(lib\.rs|completion\.rs|connector\.rs|connector\/.*))$/.test(p) ||
-                  /^rust\/crates\/(attachment-raster|changes|crypto|domain|harness|openai-auth|persistence|protocol|relay|rpc|service)\/(src\/|migrations\/|Cargo\.toml$|build\.rs$)/.test(p) ||
-                  /^rust\/(Cargo\.(toml|lock)|clippy\.toml|rust-toolchain\.toml|crates\/relay\/examples\/apple_binding\.rs)$/.test(p) ||
-                  /^proto\/chapchoo\/.*\.proto$/.test(p) ||
-                  p === 'rust/crates/relay/tests/support/mod.rs' ||
-                  /^swift\/tools\/relay-probe\/(check\.sh|Probe\.swift)$/.test(p) ||
-                  p === 'swift/apps/chapchoo-ios/Sources/Features/Connections/RelayBinding.swift' ||
-                  p === 'scripts/check-standalone-macos.sh' ||
-                  p === 'testenv/chapchoo/fixtures/standalone-model.cjs' ||
-                  /^\.github\/workflows\/(ci|check-desktop)\.yaml$/.test(p)
-                );
                 frontend = paths.some(p =>
                   /^typescript\/(apps\/desktop\/|packages\/(chat|rpc-client|ui|web-core)\/|scripts\/stage-web-fonts\.mjs$|tsconfig\.base\.json$)/.test(p) ||
                   /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|turbo\.json)$/.test(p) ||
@@ -213,6 +199,8 @@ jobs:
     steps:
       - name: Check out source code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -261,6 +249,14 @@ jobs:
         run: uv run --locked --project .codex python -m unittest discover -s .codex/hooks -p '*_test.py'
       - name: Test the documentation validator
         run: python -m unittest scripts.tests.test_validate_docs
+      - name: Check Apple test scope and local push selection on Linux
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python scripts/apple_tests.py check HEAD^1
+          else
+            python scripts/apple_tests.py check
+          fi
+          python -m unittest scripts.tests.test_apple_checks
       - name: Test CI workflows and build artifacts
         run: python -m unittest scripts.tests.test_ci_structure scripts.tests.test_build_artifacts
       - name: Validate documentation metadata

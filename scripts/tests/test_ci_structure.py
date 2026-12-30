@@ -416,30 +416,31 @@ class CiStructureTests(unittest.TestCase):
         async function check(filename, native, frontend, previous_filename, count = 1) {
           const pull_request = filename && { number: 1, changed_files: count };
           const outputs = {};
-          await run({payload: {pull_request}}, {
+          await run({payload: {pull_request}, eventName: filename ? 'pull_request' : 'push',
+                     ref: 'refs/heads/main'}, {
             rest: {pulls: {}},
             paginate: async () => [{filename, previous_filename}],
           }, {setOutput: (key, value) => outputs[key] = value});
           assert.deepEqual(outputs, {native, frontend}, filename);
         }
         await check(null, true, true);
-        await check('README.md', true, true, undefined, 3001);
+        await check('README.md', false, true, undefined, 3001);
         await check('docs/example.md', false, false);
         await check('rust/apps/desktop/README.md', false, false);
         await check('rust/crates/docker/src/lib.rs', false, false);
         await check('rust/apps/chapchoo/src/provider.rs', false, false);
         await check('typescript/apps/web/src/page.tsx', false, false);
         await check('swift/apps/chapchoo-ios/Sources/Chat.swift', false, false);
-        await check('rust/apps/desktop/native/attachment_identity.c', true, false);
-        await check('rust/crates/persistence/migrations/sqlite/1/up.sql', true, false);
-        await check('rust/apps/chapchoo/src/connector.rs', true, false);
-        await check('rust/crates/relay/tests/support/mod.rs', true, false);
-        await check('swift/apps/chapchoo-ios/Sources/Features/Connections/RelayBinding.swift', true, false);
-        await check('proto/chapchoo/control.proto', true, false);
-        await check('outside.rs', true, false, 'rust/apps/desktop/src/removed.rs');
+        await check('rust/apps/desktop/native/attachment_identity.c', false, false);
+        await check('rust/crates/persistence/migrations/sqlite/1/up.sql', false, false);
+        await check('rust/apps/chapchoo/src/connector.rs', false, false);
+        await check('rust/crates/relay/tests/support/mod.rs', false, false);
+        await check('swift/apps/chapchoo-ios/Sources/Features/Connections/RelayBinding.swift', false, false);
+        await check('proto/chapchoo/control.proto', false, false);
+        await check('outside.rs', false, false, 'rust/apps/desktop/src/removed.rs');
         await check('typescript/apps/desktop/src/App.tsx', false, true);
         await check('typescript/packages/chat/src/index.ts', false, true);
-        await check('.github/workflows/ci.yaml', true, true);
+        await check('.github/workflows/ci.yaml', false, true);
         """
         subprocess.run(
             ["node", "--input-type=module", "-e", harness],
@@ -447,17 +448,18 @@ class CiStructureTests(unittest.TestCase):
             check=True,
         )
 
-    def test_ios_pr_inputs_follow_the_swift_generator(self) -> None:
+    def test_local_ios_inputs_follow_the_swift_generator(self) -> None:
         ios = (ROOT / ".github/workflows/ios.yaml").read_text()
-        paths = ios.split("  pull_request:", 1)[1].split("  push:", 1)[0]
+        from scripts.apple_push import IOS_PROTO
+
+        self.assertNotIn("  pull_request:", ios)
+        self.assertIn("  push:\n    branches: [main]", ios)
+        self.assertNotIn("    paths:", ios)
         generate = (ROOT / "swift/scripts/ios.sh").read_text()
         self.assertEqual(
-            set(re.findall(r"proto/chapchoo/([^']+)", paths)),
+            {f"{name}.proto" for name in IOS_PROTO},
             set(re.findall(r"[a-z_]+\.proto\b", generate)),
         )
-        self.assertIn("'swift/apps/chapchoo-ios/**'", paths)
-        self.assertNotIn("'swift/**'", paths)
-        self.assertIn("'DESIGN.md'", paths)
 
     def test_desktop_validation_is_independent_of_optional_packaging(self) -> None:
         workflows = ROOT / ".github/workflows"

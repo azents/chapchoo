@@ -32,6 +32,7 @@ before starting the web apps.
 
 ```sh
 uvx pre-commit install
+bash scripts/install-apple-hook.sh
 pnpm install --frozen-lockfile
 CHAPCHOO_BACKEND_URL=http://127.0.0.1:50051 \
   pnpm run dev --filter=@chapchoo/web --filter=@chapchoo/admin-web
