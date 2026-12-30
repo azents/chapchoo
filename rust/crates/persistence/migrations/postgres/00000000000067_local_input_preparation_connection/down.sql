@@ -1,0 +1,1 @@
+ALTER TABLE project_instruction_evidence DROP COLUMN input_applied_connection_id;

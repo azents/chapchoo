@@ -1023,11 +1023,12 @@ impl Store {
             if state == "READY" {
                 let applied_at = crate::directory::database_now!(connection, dialect);
                 diesel::sql_query(dialect.query(
-                    "UPDATE project_instruction_evidence SET applied_snapshot=?,applied_native_session=?,applied_at=? WHERE operation_id=? AND execution_id=?",
+                    "UPDATE project_instruction_evidence SET applied_snapshot=?,applied_native_session=?,applied_at=?,input_applied_connection_id=? WHERE operation_id=? AND execution_id=?",
                 ))
                 .bind::<Nullable<Text>, _>(snapshot)
                 .bind::<Nullable<Text>, _>(native)
                 .bind::<BigInt, _>(applied_at)
+                .bind::<Nullable<IdentitySql>, _>(application_connection.filter(|_| input_exists && route.local_agent_id == Some(agent)))
                 .bind::<IdentitySql, _>(operation)
                 .bind::<IdentitySql, _>(route._execution_id)
                 .execute(connection)

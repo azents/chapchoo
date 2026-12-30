@@ -757,6 +757,7 @@ fn sqlite_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
     }))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     for expected in [
+        "00000000000067",
         "00000000000066",
         "00000000000065",
         "00000000000064",
@@ -826,6 +827,7 @@ fn postgres_agent_attachment_publication_is_atomic() -> Result<(), TestError> {
         }))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         for expected in [
+            "00000000000067",
             "00000000000066",
             "00000000000065",
             "00000000000064",

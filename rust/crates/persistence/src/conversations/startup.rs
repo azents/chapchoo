@@ -71,7 +71,6 @@ pub enum ConnectionStartupAdmission {
     Settled {
         agent_id: String,
         conversation_id: String,
-        facts: ConversationPreparationFacts,
     },
 }
 pub struct ConnectionStartupObservation {
@@ -422,6 +421,28 @@ macro_rules! admit_agent {
                     conversation_id,
                 }));
             }
+            if $local && row.source_state == "READY" {
+                // Input consumption removes its temporary preparation row, not its
+                // applied evidence. On the same route and source, reconcile settings
+                // against that application instead of reserving duplicate setup.
+                let applied = diesel::sql_query($dialect.query(
+                    "SELECT count(*) AS n FROM conversations c JOIN project_instruction_evidence e
+                        ON e.operation_id=c.current_preparation_operation_id AND e.conversation_id=c.id AND e.agent_id=c.agent_id
+                     WHERE c.id=? AND e.execution_id=? AND e.input_applied_connection_id=?
+                       AND e.applied_at IS NOT NULL AND e.applied_snapshot=c.source_snapshot AND e.applied_native_session=c.native_session_id",
+                ))
+                .bind::<IdentitySql, _>(row.id)
+                .bind::<IdentitySql, _>(*execution_id)
+                .bind::<IdentitySql, _>(connection_id)
+                .get_result::<CountRow>($connection)
+                .await?;
+                if applied.n > 0 {
+                    break 'agent Ok(Some(ConnectionStartupAdmission::Settled {
+                        agent_id,
+                        conversation_id,
+                    }));
+                }
+            }
             let mut retired = false;
             let recovered = loop {
                 let Some(head) = latest_startup_head!($connection, $dialect, row.id) else {
@@ -474,7 +495,6 @@ macro_rules! admit_agent {
                         break 'agent Ok(Some(ConnectionStartupAdmission::Settled {
                             agent_id,
                             conversation_id,
-                            facts,
                         }));
                     }
                     StartupRecovery::Redispatch(context) => {

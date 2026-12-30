@@ -7,11 +7,13 @@ use chapchoo_domain::{
 use chapchoo_persistence::{
     AcceptConversationInput, AuthenticationAcceptedResult, AuthenticationScope, ComponentKeyDraft,
     ComponentKeyPolicy, ComputerRequest, ConnectionOwner, ConnectionStartupAdmission,
-    ConnectorSessionDraft, ConnectorSessionResult, ConnectorSource, ConversationInputAuthority,
-    ConversationInputPreparation, ConversationInputQueueState, CreateAgentProfile,
-    CreateLocalAgent, DirectoryPolicy, LocalAgentSave, QueuedConversationCommand,
-    QueuedSetupContext, RegisterApiKey, SQLITE_MIGRATIONS, StandaloneCodexSource, Store,
-    StoreError, WorkspacePreparation, prepare_sqlite,
+    ConnectorSessionDraft, ConnectorSessionResult, ConnectorSource,
+    ConversationForwardingAdmission, ConversationInputAuthority, ConversationInputOutcome,
+    ConversationInputPreparation, ConversationInputQueueState, ConversationOperationForwarding,
+    ConversationPreparationAdmission, CreateAgentProfile, CreateLocalAgent, DirectoryPolicy,
+    LocalAgentSave, QueuedConversationCommand, QueuedSetupContext, RegisterApiKey,
+    SQLITE_MIGRATIONS, StandaloneCodexSource, Store, StoreError, WorkspacePreparation,
+    prepare_sqlite,
 };
 use chapchoo_persistence::{
     ConversationInputScope, ConversationModelChoice, ConversationModelObservation,
@@ -81,6 +83,7 @@ async fn standalone_reopens_the_same_private_installation() -> Result<(), TestEr
         .get_result::<Count>(&mut database)?;
     assert_eq!(auth_count.total, 0);
     for expected in [
+        "00000000000067",
         "00000000000066",
         "00000000000065",
         "00000000000064",
@@ -392,6 +395,7 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
          SET boot_identity='previous-boot-fixture', boot_signature=zeroblob(32)",
     )?;
     for version in [
+        "00000000000067",
         "00000000000066",
         "00000000000065",
         "00000000000064",
@@ -839,30 +843,53 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
             .await?
             .is_none()
     );
-    // A local Computer has no cloud power intent. Its own live Agent
-    // execution must still apply saved changes without an incoming message.
-    let Some(ConnectionStartupAdmission::Dispatch {
-        conversation_id,
-        operation_id,
-        ..
-    }) = store
-        .admit_connection_startup(&install.computer_id, &first_route)
+    // Schedule the first local input before the connection-startup worker.
+    let input = store
+        .admit_local_conversation_input(
+            &install.owner,
+            &AcceptConversationInput {
+                agent_id: first_agent.clone(),
+                conversation_id: None,
+                request_id: "input-before-startup".into(),
+                target: ConversationTarget::NotStarted,
+                text: ConversationText::parse("Hello".into())?,
+            },
+            now,
+        )
         .await?
-        .pop()
-    else {
-        return Err("Missing local startup".into());
+        .into_receipt();
+    let conversation_id = input.conversation_id.clone();
+    let candidates = store.waiting_conversation_inputs(None, &input.id).await?;
+    let [candidate] = candidates.as_slice() else {
+        return Err("Missing first Agent's queued input".into());
+    };
+    let claimed = store
+        .claim_conversation_input(candidate, DirectoryPolicy::default())
+        .await?
+        .ok_or("Could not claim first Agent's input")?;
+    let authority = ConversationInputAuthority {
+        agent_id: first_agent.clone(),
+        conversation_id: conversation_id.clone(),
+        input_id: input.id.clone(),
+        claim_id: claimed.claim_id,
     };
     let draft = ConversationInputPreparation {
         agent_id: first_agent,
         conversation_id: &conversation_id,
-        operation_id: &operation_id,
+        operation_id: &input.id,
     };
+    assert!(matches!(
+        store
+            .queued_begin_conversation_input_preparation(&authority, &first_route, &draft)
+            .await?,
+        ConversationPreparationAdmission::Granted { .. }
+    ));
     let original = store
         .project_instructions_for_startup(&first_route, first_agent, &conversation_id)
         .await?;
     let tools = br#"{"tools":[]}"#;
     store
-        .seal_startup_project_instructions(&first_route, &draft, &original, tools, now)
+        .seal_queued_project_instructions(&authority, &first_route, &draft, &original, tools)
         .await?;
     let snapshot = SnapshotId::parse("local-prompt-source".into())?;
     let native_session = NativeConversationId::parse("local-prompt-native".into())?;
@@ -880,15 +907,128 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
     store
         .complete_conversation_source(&source_a, &conversation_id, &snapshot, None)
         .await?;
-    let ready = chapchoo_persistence::ConversationPreparationOutcome::SessionReady(
-        chapchoo_persistence::ConversationDeliveryTarget {
-            snapshot,
-            native_session,
-        },
+    let target = chapchoo_persistence::ConversationDeliveryTarget {
+        snapshot,
+        native_session,
+    };
+    let ready = chapchoo_persistence::ConversationPreparationOutcome::SessionReady(target.clone());
+    store
+        .report_conversation_input_preparation(
+            &source_a,
+            &draft,
+            &ready,
+            Some(source_a.connection_id),
+            false,
+        )
+        .await?;
+    let forwarding = ConversationOperationForwarding {
+        agent_id: first_agent,
+        conversation_id: &conversation_id,
+        operation_id: &input.id,
+        target: &target,
+    };
+    assert!(matches!(
+        store
+            .queued_begin_conversation_input_forwarding(&authority, &first_route, &forwarding)
+            .await?,
+        ConversationForwardingAdmission::Granted(_)
+    ));
+    store
+        .complete_conversation_input_forwarding(
+            &source_a,
+            &forwarding,
+            &ConversationInputOutcome::Inserted {
+                native_message_id: "first-native-input".into(),
+            },
+        )
+        .await?;
+    let applied = store
+        .latest_system_prompt(&install.owner, first_agent, now)
+        .await?
+        .ok_or("Missing applied prompt after input consumption")?;
+    assert_eq!(applied.operation_id, input.id);
+    assert_eq!(applied.applied_target.as_ref(), Some(&target));
+
+    let startups = store
+        .admit_connection_startup(&install.computer_id, &first_route)
+        .await?;
+    assert_eq!(
+        store
+            .latest_system_prompt(&install.owner, first_agent, now)
+            .await?
+            .as_ref(),
+        Some(&applied),
+        "Connection reconciliation must not erase the completed local input's applied prompt"
     );
+    assert!(matches!(
+        startups.as_slice(),
+        [ConnectionStartupAdmission::Settled { .. }]
+    ));
+    assert!(
+        store
+            .admit_project_refresh(
+                &first_route,
+                first_agent,
+                &conversation_id,
+                &original,
+                tools,
+                now,
+            )
+            .await?
+            .is_none()
+    );
+
+    let reconnected = store
+        .prepare_connector_connection(&first.id, &first_key, &control.id)
+        .await?;
+    store
+        .admit_connector_connection(
+            &first.id,
+            &first_key,
+            reconnected.expected.as_ref(),
+            &reconnected.owner,
+            DirectoryPolicy::default(),
+        )
+        .await?;
+    let first_route = store
+        .resolve_local_connector_route(first_agent)
+        .await?
+        .ok_or("Missing reconnected first Agent route")?;
+    assert_ne!(first_route.component.connection_id, source_a.connection_id);
+    let source_a = ConnectorSource {
+        connection_id: &reconnected.owner.connection_id,
+        ..source_a
+    };
+    let Some(ConnectionStartupAdmission::Dispatch {
+        operation_id: reprepare,
+        ..
+    }) = store
+        .admit_connection_startup(&install.computer_id, &first_route)
+        .await?
+        .pop()
+    else {
+        return Err("Old connection evidence must not settle the new connection".into());
+    };
+    assert!(
+        store
+            .latest_system_prompt(&install.owner, first_agent, now)
+            .await?
+            .is_none(),
+        "A genuine new preparation invalidates the superseded evidence"
+    );
+    let draft = ConversationInputPreparation {
+        operation_id: &reprepare,
+        ..draft
+    };
+    store
+        .seal_startup_project_instructions(&first_route, &draft, &original, tools, now)
+        .await?;
     store
         .complete_conversation_input_preparation(&source_a, &draft, &ready)
         .await?;
+
+    // A local Computer has no cloud power intent. Its own live Agent
+    // execution must still apply saved changes without an incoming message.
     for text in ["first", "latest"] {
         store
             .save_system_prompt(&install.owner, first_agent, text, now)
