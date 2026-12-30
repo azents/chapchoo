@@ -354,7 +354,7 @@ final class IOSPush {
     _ pending: PendingNotificationReply, message: VerifiedNotification, active: ActiveClient
   ) async {
     do {
-      let (_, snapshot) = try await active.notificationTarget(message)
+      let (_, snapshot, _) = try await active.notificationTarget(message)
       try Task.checkCancellation()
       guard replyConnection?.connection === active.connection,
         let attempt = try pending.claimForDelivery()
@@ -364,6 +364,11 @@ final class IOSPush {
     } catch {
       self.error = String(localized: "Check the saved reply before sending it again.")
     }
+  }
+
+  func retryOpen(_ id: UUID) {
+    guard let current = intent, current.id == id, current.reply == nil else { return }
+    intent = Intent(scope: current.scope, notification: current.notification, reply: nil)
   }
 
   func finish(_ id: UUID) {

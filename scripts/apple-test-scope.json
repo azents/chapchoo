@@ -70,9 +70,9 @@
     "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
   },
   "swift/apps/chapchoo-ios/Tests/ChatReadTests.swift": {
-    "tests": 23,
-    "lines": 442,
-    "reason": "The iOS app target owns ChatActivityPresentation. Verify that only scheduled retries reveal its localized status label."
+    "tests": 26,
+    "lines": 506,
+    "reason": "The iOS app owns VerifiedNotification, ClientFailure and the message page reader. Exercise notification opening through those app types and the main actor."
   },
   "swift/apps/chapchoo-ios/Tests/ChatUploadTests.swift": {
     "tests": 10,

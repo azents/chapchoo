@@ -9,7 +9,8 @@ struct AgentChatView: View {
   let leaveChat: () -> Void
   let openNavigation: () -> Void
   let navigationVisible: Bool
-  let notification: VerifiedNotification?
+  let notification: OpenedNotification?
+  let finishNotification: (UUID, Bool) -> Void
   @State private var pendingVisit: Bool
   @State private var model: ChatModel
   @State private var voice = ChatVoiceCall()
@@ -54,7 +55,8 @@ struct AgentChatView: View {
     didRefreshAgent: @escaping () -> Void,
     leaveChat: @escaping () -> Void, openNavigation: @escaping () -> Void,
     navigationVisible: Bool = false, explicitVisit: Bool = false,
-    notification: VerifiedNotification? = nil
+    notification: OpenedNotification? = nil,
+    finishNotification: @escaping (UUID, Bool) -> Void = { _, _ in }
   ) {
     self.active = active
     self.didRefreshAgent = didRefreshAgent
@@ -62,6 +64,7 @@ struct AgentChatView: View {
     self.openNavigation = openNavigation
     self.navigationVisible = navigationVisible
     self.notification = notification
+    self.finishNotification = finishNotification
     _pendingVisit = State(initialValue: explicitVisit)
     let chat = ChatModel(active: active, agent: agent, session: session)
     _model = State(initialValue: chat)
@@ -73,6 +76,33 @@ struct AgentChatView: View {
     if interruption == AVAudioSession.InterruptionType.began.rawValue {
       voice.interrupt()
     }
+  }
+
+  private func revealMessage(_ visit: OpenedNotification) async {
+    let id = visit.target.sourceId
+    jumpRequested = false
+    pendingVisit = false
+    scroll.beginReading()
+    model.revealNotification(visit)
+    // The lazy stack may still be laying out a newly mounted conversation.
+    for delay in [0, 100, 250, 500, 1_000, 2_000] {
+      do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+      guard !Task.isCancelled else { return }
+      if notificationIsVisible(visit) {
+        finishNotification(visit.id, true)
+        return
+      }
+      if delay < 2_000 { scroll.position.scrollTo(id: id, anchor: .top) }
+    }
+    finishNotification(visit.id, false)
+  }
+
+  private func notificationIsVisible(_ visit: OpenedNotification) -> Bool {
+    guard scenePhase == .active, !navigationVisible, !details, !settings, !activity, !savedReplies,
+      question == nil, !taskHistory, let receiptBounds, model.notificationVisit == visit.id,
+      model.state.conversationID == visit.target.conversationId
+    else { return false }
+    return receiptFrames.visible(in: receiptBounds).contains(visit.target.sourceId)
   }
 
   private func locateTaskReport() {
@@ -200,11 +230,14 @@ struct AgentChatView: View {
     .task(id: scenePhase) {
       if scenePhase == .active { await model.showWhileActive() }
     }
-    .task(id: notification?.sourceId) {
-      guard let notification else { return }
+    .task(id: model.notificationVisit) {
+      if model.notificationVisit != nil { await model.refreshMessages() }
+    }
+    .task(id: scenePhase == .active ? notification?.id : nil) {
+      guard scenePhase == .active, let visit = notification else { return }
+      let notification = visit.target
       if notification.kind == .message {
-        scroll.beginReading()
-        await model.revealNotification(notification)
+        await revealMessage(visit)
       } else if notification.stillDeliverable {
         do {
           let snapshot = try await active.chatSnapshot(model.agent)
@@ -551,6 +584,9 @@ struct AgentChatView: View {
       .padding(.bottom, bottomInset + ChapchooTheme.contentPadding)
       .onPreferenceChange(ReceiptFramePreference.self) { frames in
         receiptFrames.items = frames
+        if let notification, notificationIsVisible(notification) {
+          finishNotification(notification.id, true)
+        }
         observeReadableMessages()
       }
     }

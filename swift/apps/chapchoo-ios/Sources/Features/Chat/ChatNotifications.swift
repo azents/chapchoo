@@ -77,3 +77,52 @@ extension ChatMessage {
     return position
   }
 }
+
+struct OpenedNotification: Identifiable {
+  let id: UUID
+  let target: VerifiedNotification
+  let page: ChatMessagePage?
+}
+
+extension VerifiedNotification {
+  func verify(_ page: ChatMessagePage) throws {
+    guard page.conversationID == conversationId, let order = receiptOrder else {
+      throw ClientFailure.invalidResponse
+    }
+    // A replica behind the notification cannot establish that the message is gone.
+    guard page.head >= order else { throw ClientFailure.unavailable }
+    guard page.messages.first?.order == order, page.messages.first?.id == sourceId else {
+      throw ClientFailure.invalidResponse
+    }
+  }
+}
+
+@MainActor
+func loadNotification<Result>(
+  connected: @MainActor () -> Bool,
+  wait: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+  request: @MainActor () async throws -> Result
+) async throws -> Result {
+  try await retryNotificationRequest(wait: wait) {
+    try Task.checkCancellation()
+    guard connected() else { throw ClientFailure.unavailable }
+    return try await request()
+  }
+}
+
+extension ChatReadState {
+  /// Keep the visible history when the notification follows the current tail.
+  mutating func applyNotificationPage(_ page: ChatMessagePage) {
+    guard let first = page.messages.first else { return }
+    if conversationID == page.conversationID, let last = messages.last,
+      last.order == first.order - 1
+    {
+      messages.append(contentsOf: page.messages)
+    } else {
+      messages = page.messages
+    }
+    conversationID = page.conversationID
+    loaded = true
+    reconcileMessages()
+  }
+}
