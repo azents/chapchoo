@@ -175,8 +175,9 @@ disconnected server disables submission. The composer uses Photos and Files.
 Receipt-scoped originals open with native image zoom or system preview.
 
 The [iOS workflow](../../../../.github/workflows/ios.yaml) runs Swift quality
-checks and simulator tests for relevant changes. Packaging is not part of that
-verification. Use **Run workflow** in [Build iOS artifacts](../../../../.github/workflows/build-ios.yaml)
+checks and simulator tests on manual dispatch. On main,
+[CI](../../../../.github/workflows/ci.yaml) calls the same workflow and runs
+the desktop checks on that runner after the simulator plan. Packaging is separate. Use **Run workflow** in [Build iOS artifacts](../../../../.github/workflows/build-ios.yaml)
 or comment `/package-ios` as a repository writer on an open same-repository PR.
 The optional build checks out the selected commit and uploads the simulator app
 and unsigned device archive under that commit's SHA; it does not publish a release.

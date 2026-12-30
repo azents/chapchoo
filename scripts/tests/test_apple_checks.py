@@ -59,6 +59,7 @@ class AppleSelectionTests(unittest.TestCase):
             (push.BINDING, ["all", "relay"]),
             ("proto/chapchoo/control.proto", ["desktop"]),
             ("proto/chapchoo/relay.proto", ["all", "all"]),
+            (".github/workflows/ios.yaml", ["all", "all"]),
         ):
             self.assertEqual([cmd[-1] for cmd in push.plan({path})], modes, path)
 

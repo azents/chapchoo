@@ -96,4 +96,5 @@ package a branch directly, select the branch and use **Run workflow** in
 local macOS checks for the native host, linked Rust code, protocol, relay
 probe and test inputs. PR workflows use Linux for desktop browser coverage.
 The desktop frontend smoke test follows the desktop app, its shared packages
-and build configuration. Pushes to main still run both checks.
+and build configuration. On main, macOS validation follows the simulator
+tests on the same runner and reuses one Cargo cache for lint and tests.

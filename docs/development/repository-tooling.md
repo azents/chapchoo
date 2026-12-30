@@ -33,7 +33,10 @@ success for that commit, selected commands and Xcode in that worktree.
 - Desktop changes run formatting, Clippy, native tests and the managed
   replies and approvals fixture. Relay changes select the Apple SDK probe.
 - The Linux PR jobs cover portable code, browser behavior and the Apple
-  test inventory. The full Apple workflows run after pushes to main.
+  test inventory. On main, CI allocates one Xcode runner for the
+  complete iOS simulator plan followed by macOS quality, relay and native
+  tests. Desktop checks share the checkout and Cargo cache. Independent
+  checks continue after a failure, and the combined result is required.
   Local hooks cannot certify results on another contributor's machine.
   Request a manual iOS workflow when a contributor has no Mac.
 

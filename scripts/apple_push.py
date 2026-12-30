@@ -31,11 +31,12 @@ RELAY = (
     BINDING,
     "proto/chapchoo/relay.proto",
 )
+APPLE_WORKFLOW = ".github/workflows/ios.yaml"
 DESKTOP_CHECKS = (
     "scripts/apple-desktop.sh",
     "scripts/check-standalone-macos.sh",
     "testenv/chapchoo/fixtures/standalone-model.cjs",
-    ".github/workflows/check-desktop.yaml",
+    APPLE_WORKFLOW,
 )
 
 
@@ -64,7 +65,7 @@ def ios_suite(path: str) -> str | None:
             "swift/tools/rpc-codegen/",
             "swift/toolchain.sh",
             "swift/.swift",
-            ".github/workflows/ios.yaml",
+            APPLE_WORKFLOW,
             "typescript/packages/ui/assets/mascots/transparent/",
             "typescript/packages/ui/assets/icons/01-retriever/icon-1024.png",
             "typescript/packages/ui/assets/icons/codex/",
@@ -94,7 +95,7 @@ def plan(paths: set[str]) -> list[list[str]]:
         p.startswith(RELAY)
         or p
         in {
-            ".github/workflows/check-desktop.yaml",
+            APPLE_WORKFLOW,
             "rust/Cargo.lock",
             "rust/Cargo.toml",
             "rust/rust-toolchain.toml",

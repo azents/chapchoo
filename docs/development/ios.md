@@ -39,7 +39,9 @@ bash swift/scripts/ios.sh ci
 Release app in an isolated iPhone simulator through XCTest and captures a
 screenshot. `build` packages both Release destinations. `ci` runs the same
 quality, test, and packaging commands used by the GitHub iOS workflow.
-Pushes to main run the complete simulator plan. Release packaging is on demand. The simulator uses a Release build of Chapchoo
+On main, the complete simulator plan runs before the desktop checks on
+the same Xcode runner. A manual iOS run covers only iOS. Release packaging
+is on demand. The simulator uses a Release build of Chapchoo
 with an unoptimized XCTest runner. The test command first compiles both
 suites, then creates a simulator and waits for boot to finish before running
 the resulting test plan once. Inspect `test-build.log` and `boot.log` to
