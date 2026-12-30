@@ -68,6 +68,94 @@ class ChartContractsTest(unittest.TestCase):
         self.assertTrue(all(isinstance(doc, dict) for doc in documents))
         return documents
 
+    def test_push_credentials_are_opt_in_and_limited_to_client(self) -> None:
+        push = {"existingSecret": "apple", "topic": "com.chapchoo.ios.beta"}
+        for settings in ({}, push):
+            docs = self.render({"push": settings})
+            pod = self.component(docs, "backend-combined")["spec"]["template"]["spec"]
+            (backend,) = pod["containers"]
+            env = self.environment(backend)
+            self.assertEqual("CHAPCHOO_APNS_KEY_FILE" in env, bool(settings))
+            self.assertNotIn("CHAPCHOO_PUSH_GATEWAY_LISTEN", env)
+            self.assertNotIn("CHAPCHOO_PUSH_ENABLED", env)
+            self.assertFalse(any(d["metadata"]["name"].endswith("-push") for d in docs))
+        for settings in (
+            {"gateway": {"enabled": True}},
+            {"existingSecret": "apple"},
+            {**push, "environment": "development"},
+            {**push, "gateway": {"enabled": True, "proxyImage": "nginx:latest"}},
+        ):
+            with self.subTest(settings=settings):
+                self.assertNotEqual(self.template({"push": settings}).returncode, 0)
+
+    def test_gateway_isolates_keys_and_keeps_rpc_and_provider_access(self) -> None:
+        push = {
+            "existingSecret": "apple",
+            "topic": "com.chapchoo.ios.beta",
+            "gateway": {
+                "enabled": True,
+                "ingressNamespace": "edge",
+                "proxyImage": "nginx@sha256:" + "a" * 64,
+            },
+        }
+        for topology in ("combined", "separate"):
+            docs = self.render(
+                {
+                    "backend": {"topology": topology, "changeRedisSecret": "live"},
+                    "kubernetesProvider": {"enabled": True},
+                    "push": push,
+                }
+            )
+            selected = (
+                "backend-combined" if topology == "combined" else "backend-client"
+            )
+            client = self.component(docs, selected)["spec"]["template"]
+            pod = client["spec"]
+            backend, proxy = pod["containers"]
+            env = self.environment(backend)
+            self.assertEqual(
+                env["CHAPCHOO_PUSH_GATEWAY_LISTEN"]["value"], "127.0.0.1:8090"
+            )
+            self.assertEqual(env["CHAPCHOO_APNS_ENVIRONMENT"]["value"], "production")
+            self.assertEqual(
+                env["CHAPCHOO_APNS_KEY_ID"]["valueFrom"]["secretKeyRef"]["name"],
+                "apple",
+            )
+            mounts = {m["name"] for m in backend["volumeMounts"]}
+            self.assertIn("push-keys", mounts)
+            self.assertEqual("kubernetes-api" in mounts, topology == "combined")
+            self.assertEqual(
+                {m["name"] for m in proxy["volumeMounts"]}, {"push-proxy", "push-tmp"}
+            )
+            self.assertNotIn("env", proxy)
+            for doc in docs:
+                if (
+                    doc["kind"] in ("Deployment", "Job")
+                    and doc["spec"]["template"] != client
+                ):
+                    self.assertNotIn("apple", json.dumps(doc["spec"]["template"]))
+            service = next(
+                d
+                for d in self.kind(docs, "Service")
+                if d["metadata"]["name"].endswith("-push")
+            )
+            self.assertEqual(service["spec"]["selector"], client["metadata"]["labels"])
+            policy = next(
+                d
+                for d in self.kind(docs, "NetworkPolicy")
+                if d["metadata"]["name"] == service["metadata"]["name"]
+            )
+            ingress = policy["spec"]["ingress"]
+            self.assertEqual(ingress[-1]["ports"][0]["port"], 8080)
+            self.assertEqual(
+                ingress[-1]["from"][0]["namespaceSelector"]["matchLabels"][
+                    "kubernetes.io/metadata.name"
+                ],
+                "edge",
+            )
+            if topology == "separate":
+                self.assertEqual(ingress[0]["ports"][0]["port"], 50051)
+
     def test_distributed_delivery_requires_a_shared_broker(self) -> None:
         for settings in ({"topology": "separate"}, {"replicas": 2}):
             result = self.template({"backend": settings})

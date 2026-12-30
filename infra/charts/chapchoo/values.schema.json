@@ -540,6 +540,54 @@
         "authentication",
         "createManagedNamespace"
       ]
+    },
+    "push": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string",
+          "pattern": "^$|^[a-zA-Z0-9.-]+$"
+        },
+        "environment": {
+          "enum": [
+            "development",
+            "production"
+          ]
+        },
+        "gateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "proxyImage": {
+              "type": "string",
+              "pattern": "^$|^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$"
+            },
+            "ingressNamespace": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            }
+          },
+          "required": [
+            "enabled",
+            "proxyImage",
+            "ingressNamespace"
+          ]
+        }
+      },
+      "required": [
+        "existingSecret",
+        "topic",
+        "environment",
+        "gateway"
+      ]
     }
   },
   "required": [

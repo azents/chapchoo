@@ -5,6 +5,15 @@ prerequisitesConfirmed: false
 fullnameOverride: ""
 imagePullSecrets: []
 terminationGracePeriodSeconds: 30
+# Opt in by naming a pre-existing Secret. See README for key formats.
+push:
+  existingSecret: ""
+  topic: ""
+  environment: production
+  gateway:
+    enabled: false
+    proxyImage: ""
+    ingressNamespace: ""
 backend:
   enabled: true
   topology: combined
