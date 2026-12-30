@@ -391,7 +391,7 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("needs: native-build\n", jobs["browser-e2e"])
         self.assertIn("if: always()", jobs["validate"])
         self.assertIn(
-            "needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, desktop-changes, desktop-macos]",
+            "needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, frontend-components, desktop-changes, desktop-macos]",
             jobs["validate"],
         )
         self.assertIn("toJSON(needs)", jobs["validate"])
@@ -402,6 +402,44 @@ class CiStructureTests(unittest.TestCase):
             ),
             jobs["frontend-tests"].index("pnpm --filter @chapchoo/testenv test"),
         )
+
+    def test_component_jobs_share_one_build_and_cover_every_shard(self) -> None:
+        ci = (ROOT / ".github/workflows/ci.yaml").read_text()
+        producer, consumers = ci.split("  frontend-tests:\n", 1)[1].split(
+            "  frontend-components:\n", 1
+        )
+        consumers = consumers.split("  validate:\n", 1)[0]
+        self.assertIn("name: component-build", producer)
+        self.assertIn("typescript/packages/{rpc-client,web-core}/dist", producer)
+        self.assertIn(
+            "typescript/{packages/ui,apps/web,apps/admin-web}/storybook-static",
+            producer,
+        )
+        self.assertNotIn("test:components", producer)
+        self.assertIn("needs: frontend-tests", consumers)
+        self.assertIn("fail-fast: false", consumers)
+        self.assertIn("name: component-build", consumers)
+        self.assertNotIn("build-storybook", consumers)
+        self.assertNotIn("rust-toolchain", consumers)
+        self.assertIn("suite: [ui, web-1, web-2, web-3, admin-web]", consumers)
+        script = textwrap.dedent(consumers.split("        run: |\n")[-1])
+        for suite, target, options in [
+            ("ui", "ui", []),
+            ("admin-web", "admin-web", []),
+            *((f"web-{i}", "web", [f"--shard={i}/3"]) for i in range(1, 4)),
+        ]:
+            with self.subTest(suite=suite):
+                result = subprocess.run(
+                    ["bash", "-ec", 'pnpm() { echo "$@"; }\n' + script],
+                    env={**os.environ, "SUITE": suite},
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(
+                    result.stdout.split(),
+                    ["--filter", f"@chapchoo/{target}", "test:components", *options],
+                )
 
     def test_desktop_pr_inputs(self) -> None:
         ci = (ROOT / ".github/workflows/ci.yaml").read_text()
@@ -783,40 +821,41 @@ class CiStructureTests(unittest.TestCase):
         gate = ci.split("  validate:", 1)[1].split("  browser-e2e:", 1)[0]
         script = gate.split("python3 - <<'PY'\n", 1)[1].split("          PY", 1)[0]
         for native, desktop, decision, owners, expected in [
-            ("true", "success", "success", ["success"] * 4, 0),
-            ("false", "skipped", "success", ["success"] * 4, 0),
-            ("false", "skipped", "failure", ["success"] * 4, 1),
-            ("true", "skipped", "success", ["success"] * 4, 1),
-            ("true", "failure", "success", ["success"] * 4, 1),
-            ("", "skipped", "success", ["success"] * 4, 1),
+            ("true", "success", "success", ["success"] * 5, 0),
+            ("false", "skipped", "success", ["success"] * 5, 0),
+            ("false", "skipped", "failure", ["success"] * 5, 1),
+            ("true", "skipped", "success", ["success"] * 5, 1),
+            ("true", "failure", "success", ["success"] * 5, 1),
+            ("", "skipped", "success", ["success"] * 5, 1),
             (
                 "true",
                 "success",
                 "success",
-                ["failure", "success", "success", "success"],
+                ["failure", "success", "success", "success", "success"],
                 1,
             ),
             (
                 "true",
                 "success",
                 "success",
-                ["success", "cancelled", "success", "success"],
+                ["success", "cancelled", "success", "success", "success"],
                 1,
             ),
             (
                 "false",
                 "skipped",
                 "success",
-                ["success", "success", "success", "skipped"],
+                ["success", "success", "success", "skipped", "success"],
                 1,
             ),
             (
                 "true",
                 "success",
                 "success",
-                ["success", "success", "cancelled", "success"],
+                ["success", "success", "cancelled", "success", "success"],
                 1,
             ),
+            ("false", "skipped", "success", ["success"] * 4 + ["cancelled"], 1),
         ]:
             results = {
                 "desktop-macos": {"result": desktop},
@@ -832,6 +871,7 @@ class CiStructureTests(unittest.TestCase):
                             "rust-quality",
                             "frontend-quality",
                             "frontend-tests",
+                            "frontend-components",
                         ],
                         owners,
                         strict=True,
