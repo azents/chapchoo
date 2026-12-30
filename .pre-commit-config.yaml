@@ -1,17 +1,11 @@
 repos:
   - repo: local
     hooks:
-      - id: build-cache
-        name: Local build cache contracts
-        entry: python3 -m unittest scripts.tests.test_build_cache
+      - id: rust-format
+        name: Check Rust workspace formatting
+        entry: bash -c 'cd rust && cargo fmt --all -- --check'
         language: system
-        files: ^scripts/(build_cache|build_inventory|build_metrics|cargo_cache|tests/test_build_cache)\.py$
-        pass_filenames: false
-      - id: rust-quality
-        name: Rust format, lint, test and dependency boundaries
-        entry: bash scripts/check-rust.sh
-        language: system
-        files: ^(rust/|scripts/(check-rust\.sh|rust-check-env\.sh|run-rust-tests\.py|tests/test_rust_tooling\.py)$)
+        files: ^rust/.*\.(rs|toml)$
         exclude: ^rust/apps/desktop/
         pass_filenames: false
       - id: desktop-rust-format
@@ -26,37 +20,6 @@ repos:
         language: system
         files: ^swift/(apps/.*\.swift|\.swift-format|\.swiftlint\.yml|toolchain\.sh|scripts/ios\.sh)$
         pass_filenames: false
-      - id: rpc-contracts
-        name: Generated RPC contracts and live Node/Rust interoperability
-        entry: bash scripts/check-rpc.sh
-        language: system
-        files: ^(proto/|rust/|typescript/packages/rpc-client/|scripts/(generate-rpc-clients\.sh|check-rpc\.sh|rust-check-env\.sh|test-rpc-clients\.py|run-rust-tests\.py)$)
-        exclude: ^rust/apps/desktop/
-        pass_filenames: false
-      - id: snapshot-contracts
-        name: Validate complete native snapshot publication contracts
-        entry: python3 -m unittest scripts.tests.test_snapshot
-        language: system
-        files: ^(\.github/workflows/snapshot\.yaml|scripts/(publish-snapshot\.py|tests/test_snapshot\.py))
-        pass_filenames: false
-      - id: linux-package-contracts
-        name: Validate safe Linux artifact assembly and independent image contracts
-        entry: python3 -m unittest scripts.tests.test_package_linux
-        language: system
-        files: ^(scripts/(package-linux\.py|tests/test_package_linux\.py)|images/chapchoo/)
-        pass_filenames: false
-      - id: ci-structure-contracts
-        name: Validate full-CI ownership and single-build artifact contracts
-        entry: python3 -m unittest scripts.tests.test_ci_structure scripts.tests.test_build_artifacts
-        language: system
-        files: ^(\.github/workflows/(ci|linux-package|build-web|build-binary|snapshot)\.yaml|\.github/actions/verify-native-images/action\.yaml|images/chapchoo/|scripts/(build-.*\.sh|prepare-web-artifacts\.py|tests/test_(ci_structure|build_artifacts)\.py))
-        pass_filenames: false
-      - id: helm-chart-contracts
-        name: Render and validate Helm and Argo preparation contracts offline
-        entry: bash -c 'uv run --locked --project .codex python scripts/check-chart.py && python3 -m unittest scripts.tests.test_setup_proof'
-        language: system
-        files: ^(infra/charts/chapchoo/|scripts/(check-chart\.py|tests/test_(chart_contracts|setup_proof)\.py)|testenv/chapchoo/(chart-values\.yaml|argocd-example\.yaml))
-        pass_filenames: false
       - id: ensure-claude-md-link
         name: Ensure CLAUDE.md imports AGENTS.md
         entry: bash scripts/ensure-claude-md-link.sh
@@ -67,12 +30,6 @@ repos:
         language: python
         entry: python scripts/validate_docs.py
         files: ^(docs/chapchoo/.*\.md|scripts/validate_docs\.py)$
-        pass_filenames: false
-      - id: test-chapchoo-docs-validation
-        name: Test chapchoo document metadata validation
-        language: python
-        entry: python -m unittest scripts.tests.test_validate_docs
-        files: ^(scripts/validate_docs\.py|scripts/tests/test_validate_docs\.py|docs/chapchoo/AGENTS\.md)$
         pass_filenames: false
       - id: generate-conventions-index
         name: Regenerate .claude/rules/*-conventions.md tables from convention bodies
@@ -118,14 +75,14 @@ repos:
       - id: ts-lint
         name: Lint TypeScript
         language: system
-        entry: pnpm run lint:fix
+        entry: pnpm exec turbo run lint:fix --only
         files: ^(typescript/|testenv/chapchoo/).*\.(ts|tsx|mjs)$
         pass_filenames: false
-      - id: ts-typecheck
-        name: TypeScript type check
+      - id: ts-design-boundaries
+        name: Check design reference imports
         language: system
-        entry: pnpm run typecheck
-        files: ^(typescript/|testenv/chapchoo/).*\.(ts|tsx)$
+        entry: node typescript/scripts/design-boundaries.mjs
+        files: ^(typescript/|testenv/chapchoo/).*\.(ts|tsx|mjs)$
         pass_filenames: false
 exclude: |
   (?x)^(

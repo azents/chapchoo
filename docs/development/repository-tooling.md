@@ -13,9 +13,24 @@ done
 uv run --locked --project .codex --with 'pytest==9.1.1' python -m pytest .claude/skills/skill-creator/scripts -q
 ```
 
-CI gives each quality check one owner: the Rust job runs the full Rust gate,
-and explicit frontend steps run read-only format/lint/typecheck. Its repository
-hook step omits those duplicate calls only; local commits still run all hooks.
+Run relevant local tests before committing and verify the results. Pre-commit
+runs static checks only. TypeScript lint selects only the lint tasks, since
+the full lint and typecheck graphs can build dependencies and generate code.
+Use the full frontend commands for local frontend validation.
+
+CI runs the full Rust and frontend checks in their dedicated jobs. Repository
+checks run the remaining static hooks and explicitly test RPC compatibility,
+build caches, snapshots, packaging, deployment, documentation and CI tooling.
+For local contract checks, run the relevant commands directly.
+
+```sh
+bash scripts/check-rpc.sh
+python -m unittest scripts.tests.test_build_cache
+python -m unittest scripts.tests.test_snapshot scripts.tests.test_package_linux
+uv run --locked --project .codex python scripts/check-chart.py
+python -m unittest scripts.tests.test_setup_proof
+python -m unittest scripts.tests.test_ci_structure scripts.tests.test_build_artifacts
+```
 
 ## Local Apple checks
 
