@@ -598,7 +598,11 @@ impl Store {
                                 diesel::sql_query(dialect.query(
                                     "UPDATE agent_task_runs SET
                                        finished_at=CASE WHEN admitted_at>? THEN admitted_at ELSE ? END,
-                                       stop_request_id=?,result='CANCELLED',result_evidence='The task was completed.'
+                                       stop_request_id=CASE WHEN EXISTS (
+                                         SELECT 1 FROM agent_task_dispatch_runs x
+                                         WHERE x.run_id=agent_task_runs.id AND x.current=TRUE
+                                       ) THEN ? ELSE NULL END,
+                                       result='CANCELLED',result_evidence='The task was completed.'
                                      WHERE task_id=? AND finished_at IS NULL"
                                 ))
                                 .bind::<BigInt, _>(changed_at)

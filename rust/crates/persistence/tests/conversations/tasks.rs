@@ -352,17 +352,28 @@ async fn exercise_occurrences(store: &Store, fixture: &Fixture) -> Result<(), Te
             .await,
         Err(StoreError::InvalidTransition)
     ));
+    let paused = store
+        .apply_agent_task_command_as(
+            authority(),
+            agent,
+            "pause-occurrences",
+            AgentTaskCommand::Change {
+                task_id: task.task_id.clone(),
+                expected_revision: task.revision,
+                mutation: AgentTaskMutation::Pause { resume_at_ms: None },
+            },
+        )
+        .await?;
     let completed = store
-        .apply_agent_task_command(
-            &owner,
+        .apply_agent_task_command_as(
+            authority(),
             agent,
             "complete-occurrences",
             AgentTaskCommand::Change {
                 task_id: task.task_id.clone(),
-                expected_revision: task.revision,
+                expected_revision: paused.revision,
                 mutation: AgentTaskMutation::Complete,
             },
-            now,
         )
         .await?;
     store
