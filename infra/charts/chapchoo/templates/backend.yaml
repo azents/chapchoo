@@ -31,10 +31,6 @@ spec:
     metadata:
       labels:
         {{- include "chapchoo.selector" $context | fromJson | toYaml | nindent 8 }}
-      {{- if $gateway }}
-      annotations:
-        checksum/push-proxy: {{ $.Files.Get "files/push-proxy.conf" | sha256sum }}
-      {{- end }}
     spec:
       automountServiceAccountToken: false
       {{- if $token }}
@@ -46,20 +42,12 @@ spec:
         - name: push-keys
           secret:
             secretName: {{ $push.existingSecret | quote }}
-            optional: true
             items:
               - {key: apns-key, path: apns.p8}
               - {key: sender-seed, path: sender-seed}
               {{- if $gateway }}
               - {key: gateway-credential, path: gateway-credential}
               {{- end }}
-        {{- end }}
-        {{- if $gateway }}
-        - name: push-proxy
-          configMap:
-            name: {{ include "chapchoo.fullname" $ }}-push
-        - name: push-tmp
-          emptyDir: {medium: Memory, sizeLimit: 8Mi}
         {{- end }}
         {{- if $token }}
         - name: kubernetes-api
@@ -92,6 +80,10 @@ spec:
             - name: peer
               containerPort: 50053
             {{- end }}
+            {{- if $gateway }}
+            - name: push-http
+              containerPort: 8080
+            {{- end }}
           env:
             {{- with $.Values.backend.changeRedisSecret }}
             - name: CHAPCHOO_CHANGE_REDIS_URL
@@ -112,16 +104,16 @@ spec:
               value: /var/run/chapchoo-push/sender-seed
             - name: CHAPCHOO_APNS_TEAM_ID
               valueFrom:
-                secretKeyRef: {name: {{ $push.existingSecret | quote }}, key: team-id, optional: true}
+                secretKeyRef: {name: {{ $push.existingSecret | quote }}, key: team-id}
             - name: CHAPCHOO_APNS_KEY_ID
               valueFrom:
-                secretKeyRef: {name: {{ $push.existingSecret | quote }}, key: key-id, optional: true}
+                secretKeyRef: {name: {{ $push.existingSecret | quote }}, key: key-id}
             {{- if $gateway }}
             - name: CHAPCHOO_PUSH_GATEWAY_LISTEN
-              value: "127.0.0.1:8090"
+              value: "pod:8080"
             - name: CHAPCHOO_PUSH_GATEWAY_SENDER
               valueFrom:
-                secretKeyRef: {name: {{ $push.existingSecret | quote }}, key: gateway-sender, optional: true}
+                secretKeyRef: {name: {{ $push.existingSecret | quote }}, key: gateway-sender}
             - name: CHAPCHOO_PUSH_GATEWAY_CREDENTIAL_FILE
               value: /var/run/chapchoo-push/gateway-credential
             {{- end }}
@@ -172,10 +164,12 @@ spec:
             {{- end }}
             - name: CHAPCHOO_LISTEN
               value: "0.0.0.0:50051"
-            {{- if $control }}
+            {{- if or $control $gateway }}
             - name: POD_IP
               valueFrom:
                 fieldRef: {fieldPath: status.podIP}
+            {{- end }}
+            {{- if $control }}
             - name: CHAPCHOO_PEER_LISTEN
               value: "0.0.0.0:50053"
             - name: CHAPCHOO_PEER_ADVERTISE
@@ -213,22 +207,6 @@ spec:
             {{- toYaml $.Values.backend.resources | nindent 12 }}
           securityContext:
             {{- include "chapchoo.securityContext" $ | fromJson | toYaml | nindent 12 }}
-        {{- if $gateway }}
-        - name: push-proxy
-          image: {{ $push.gateway.proxyImage | quote }}
-          command: ["nginx", "-g", "daemon off;"]
-          ports:
-            - {name: push-http, containerPort: 8080}
-          volumeMounts:
-            - {name: push-proxy, mountPath: /etc/nginx, readOnly: true}
-            - {name: push-tmp, mountPath: /tmp}
-          resources:
-            requests: {cpu: 5m, memory: 8Mi}
-            limits: {cpu: 100m, memory: 32Mi}
-          securityContext:
-            readOnlyRootFilesystem: true
-            {{- include "chapchoo.securityContext" $ | fromJson | toYaml | nindent 12 }}
-        {{- end }}
 {{- end }}
 {{- range $group := list "client" "admin" "control" }}
 {{- $selected := printf "backend-%s" $group }}

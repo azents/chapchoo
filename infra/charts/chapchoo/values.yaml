@@ -12,7 +12,7 @@ push:
   environment: production
   gateway:
     enabled: false
-    proxyImage: ""
+    ingressPodLabels: {}
     ingressNamespace: ""
 backend:
   enabled: true

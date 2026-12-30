@@ -84,7 +84,9 @@
 {{- end -}}
 {{- if $push.gateway.enabled -}}
 {{- $_ := required "push.gateway requires push.existingSecret" $push.existingSecret -}}
-{{- $_ := required "push.gateway.proxyImage must pin nginx by digest" $push.gateway.proxyImage -}}
+{{- if empty $push.gateway.ingressPodLabels -}}
+{{- fail "push.gateway.ingressPodLabels must select the HTTPS controller Pods" -}}
+{{- end -}}
 {{- $_ := required "push.gateway.ingressNamespace must identify the HTTPS proxy namespace" $push.gateway.ingressNamespace -}}
 {{- end -}}
 {{- if .Values.kubernetesProvider.enabled -}}

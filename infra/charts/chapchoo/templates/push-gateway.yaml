@@ -3,15 +3,6 @@
 {{- $component := ternary "backend-combined" "backend-client" (eq .Values.backend.topology "combined") }}
 {{- $selector := include "chapchoo.selector" (dict "root" . "component" $component) | fromJson }}
 apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ $name }}
-  namespace: {{ .Release.Namespace }}
-data:
-  nginx.conf: |
-    {{- .Files.Get "files/push-proxy.conf" | nindent 4 }}
----
-apiVersion: v1
 kind: Service
 metadata:
   name: {{ $name }}
@@ -34,12 +25,15 @@ spec:
   policyTypes: [Ingress]
   ingress:
     {{- if eq $component "backend-client" }}
-    # Preserve the separate Client's existing RPC access when isolating the proxy.
+    # Preserve the separate Client's existing RPC access when isolating the gateway.
     - ports: [{port: 50051, protocol: TCP}]
     {{- end }}
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.push.gateway.ingressNamespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- .Values.push.gateway.ingressPodLabels | toYaml | nindent 14 }}
       ports: [{port: 8080, protocol: TCP}]
 {{- end }}

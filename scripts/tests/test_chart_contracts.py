@@ -83,7 +83,7 @@ class ChartContractsTest(unittest.TestCase):
             {"gateway": {"enabled": True}},
             {"existingSecret": "apple"},
             {**push, "environment": "development"},
-            {**push, "gateway": {"enabled": True, "proxyImage": "nginx:latest"}},
+            {**push, "gateway": {"enabled": True, "ingressNamespace": "edge"}},
         ):
             with self.subTest(settings=settings):
                 self.assertNotEqual(self.template({"push": settings}).returncode, 0)
@@ -95,7 +95,7 @@ class ChartContractsTest(unittest.TestCase):
             "gateway": {
                 "enabled": True,
                 "ingressNamespace": "edge",
-                "proxyImage": "nginx@sha256:" + "a" * 64,
+                "ingressPodLabels": {"app": "controller"},
             },
         }
         for topology in ("combined", "separate"):
@@ -111,10 +111,14 @@ class ChartContractsTest(unittest.TestCase):
             )
             client = self.component(docs, selected)["spec"]["template"]
             pod = client["spec"]
-            backend, proxy = pod["containers"]
+            (backend,) = pod["containers"]
             env = self.environment(backend)
+            self.assertEqual(env["CHAPCHOO_PUSH_GATEWAY_LISTEN"]["value"], "pod:8080")
             self.assertEqual(
-                env["CHAPCHOO_PUSH_GATEWAY_LISTEN"]["value"], "127.0.0.1:8090"
+                env["POD_IP"]["valueFrom"]["fieldRef"]["fieldPath"], "status.podIP"
+            )
+            self.assertIn(
+                {"name": "push-http", "containerPort": 8080}, backend["ports"]
             )
             self.assertEqual(env["CHAPCHOO_APNS_ENVIRONMENT"]["value"], "production")
             self.assertEqual(
@@ -124,10 +128,17 @@ class ChartContractsTest(unittest.TestCase):
             mounts = {m["name"] for m in backend["volumeMounts"]}
             self.assertIn("push-keys", mounts)
             self.assertEqual("kubernetes-api" in mounts, topology == "combined")
-            self.assertEqual(
-                {m["name"] for m in proxy["volumeMounts"]}, {"push-proxy", "push-tmp"}
+            secret = next(
+                v["secret"] for v in pod["volumes"] if v["name"] == "push-keys"
             )
-            self.assertNotIn("env", proxy)
+            self.assertFalse(secret.get("optional", False))
+            self.assertEqual(
+                {item["key"] for item in secret["items"]},
+                {"apns-key", "sender-seed", "gateway-credential"},
+            )
+            for key in ("APNS_KEY_ID", "APNS_TEAM_ID", "PUSH_GATEWAY_SENDER"):
+                ref = env["CHAPCHOO_" + key]["valueFrom"]["secretKeyRef"]
+                self.assertFalse(ref.get("optional", False))
             for doc in docs:
                 if (
                     doc["kind"] in ("Deployment", "Job")
@@ -140,6 +151,7 @@ class ChartContractsTest(unittest.TestCase):
                 if d["metadata"]["name"].endswith("-push")
             )
             self.assertEqual(service["spec"]["selector"], client["metadata"]["labels"])
+            self.assertEqual(service["spec"]["ports"][0]["targetPort"], "push-http")
             policy = next(
                 d
                 for d in self.kind(docs, "NetworkPolicy")
@@ -152,6 +164,10 @@ class ChartContractsTest(unittest.TestCase):
                     "kubernetes.io/metadata.name"
                 ],
                 "edge",
+            )
+            self.assertEqual(
+                ingress[-1]["from"][0]["podSelector"]["matchLabels"],
+                push["gateway"]["ingressPodLabels"],
             )
             if topology == "separate":
                 self.assertEqual(ingress[0]["ports"][0]["port"], 50051)
