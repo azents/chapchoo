@@ -51,9 +51,12 @@ python3 scripts/build_inventory.py
 The inventory counts compiler state in the checkout's Git worktrees, Xcode
 DerivedData, Chapchoo temporary directories and the shared store in
 `~/Library/Caches/chapchoo-build-v1` on macOS or `~/.cache/chapchoo-build-v1`
-on Linux. The full inventory also includes Swift package mirrors and checkouts
-under each worktree's `swift/.tools`. Normal build summaries skip this scan of
-independent dependency directories. To include separate clones, list one
+on Linux. It recognizes custom Xcode build directories up to two levels under
+`swift/.build` by their compiler directories. It also counts simulator builds
+and RPC generator output in temporary Chapchoo runs, including runs under
+`work/`. The full inventory adds Swift package mirrors and checkouts in
+`swift/.tools` and those temporary runs. Normal build summaries skip this
+dependency scan. To include separate clones, list one
 absolute checkout or bare repository path per line in
 `~/.config/chapchoo-build/roots`. Register custom Cargo target directories
 the same way in `~/.config/chapchoo-build/targets`. If a target links to
@@ -63,6 +66,11 @@ stores including orphaned objects and does not follow project symlinks.
 The optional `--check`
 flag exits nonzero above the 1 GB target. Installed tools, other dependency sources,
 distribution artifacts and diagnostics are separate from compiler caches.
+
+Managed Cargo and web commands set `RUSTUP_TOOLCHAIN` from
+`rust/rust-toolchain.toml` for child processes, even when invoked outside
+`rust/`. The cache relies on the pinned Cargo output layout to isolate local
+units when switching worktrees. The parent shell keeps its toolchain setting.
 
 Cargo uses one stable build directory per repository and architecture.
 Worktrees share external dependencies. Switching moves local package
