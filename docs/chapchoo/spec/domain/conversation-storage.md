@@ -482,6 +482,14 @@ when absent. It inserts no input or prompt. Without a saved authentication
 selection it retains only the empty conversation and does not grant native setup.
 Owner reads never run this admission.
 
+For a Local Agent, an input-owned preparation can have applied the current
+configuration before the reconciler reaches that execution. Its selected prompt
+evidence retains the application connection after input consumption. On the same
+execution, connection, snapshot and native session, reconciliation considers
+configuration refresh without reserving a second startup. An old or unknown
+application connection does not establish readiness for a new connection.
+Migration 67 preserves existing evidence and leaves unknown connections unset.
+
 A startup operation seals execution, requested supply, fresh/retained permissions
 and any exact retained snapshot/native target in `conversation_startups`.
 Migration 21 adds this independent source-local history without rewriting existing

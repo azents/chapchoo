@@ -854,6 +854,10 @@ macro_rules! verify_notification_baseline {
     ($connection:expr, $migrations:expr) => {{
         assert_eq!(
             $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000067"
+        );
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
             "00000000000066"
         );
         assert_eq!(
