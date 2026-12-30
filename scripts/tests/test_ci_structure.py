@@ -31,7 +31,7 @@ class CiStructureTests(unittest.TestCase):
 
     def test_ci_jobs_and_steps_have_display_names(self) -> None:
         workflows = ROOT / ".github/workflows"
-        paths = [workflows / filename for filename in ("ci.yaml", "ios.yaml")]
+        paths = [workflows / "ci.yaml"]
         paths.extend(
             ROOT / path
             for path in re.findall(
@@ -241,7 +241,7 @@ class CiStructureTests(unittest.TestCase):
             ".github/workflows/build-web.yaml",
             ".github/workflows/build-binary.yaml",
             ".github/workflows/build-desktop.yaml",
-            ".github/workflows/check-desktop.yaml",
+            ".github/workflows/ios.yaml",
             ".github/workflows/snapshot.yaml",
             ".github/actions/verify-native-images/action.yaml",
         ]:
@@ -354,18 +354,16 @@ class CiStructureTests(unittest.TestCase):
             "desktop-changes",
         ]:
             self.assertNotIn("needs:", jobs[owner])
-        for owner in ("desktop-macos", "frontend-tests"):
+        for owner in ("apple", "frontend-tests"):
             self.assertIn("needs: desktop-changes", jobs[owner])
         self.assertIn(
-            "if: needs.desktop-changes.outputs.native == 'true'", jobs["desktop-macos"]
+            "if: needs.desktop-changes.outputs.native == 'true'", jobs["apple"]
         )
         self.assertIn(
             "if: needs.desktop-changes.outputs.frontend == 'true'",
             jobs["frontend-tests"],
         )
-        self.assertIn(
-            "uses: ./.github/workflows/check-desktop.yaml", jobs["desktop-macos"]
-        )
+        self.assertIn("uses: ./.github/workflows/ios.yaml", jobs["apple"])
         for architecture, runner, machine, node in [
             ("x86", "ubuntu-24.04", "x86_64", "x64"),
             ("arm", "ubuntu-24.04-arm", "aarch64", "arm64"),
@@ -391,7 +389,7 @@ class CiStructureTests(unittest.TestCase):
         self.assertIn("needs: native-build\n", jobs["browser-e2e"])
         self.assertIn("if: always()", jobs["validate"])
         self.assertIn(
-            "needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, frontend-components, desktop-changes, desktop-macos]",
+            "needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, frontend-components, desktop-changes, apple]",
             jobs["validate"],
         )
         self.assertIn("toJSON(needs)", jobs["validate"])
@@ -446,7 +444,7 @@ class CiStructureTests(unittest.TestCase):
         script = textwrap.dedent(
             ci.split("  desktop-changes:\n", 1)[1]
             .split("script: |\n", 1)[1]
-            .split("  desktop-macos:", 1)[0]
+            .split("  apple:", 1)[0]
         )
         harness = """
         import assert from 'node:assert/strict';
@@ -491,7 +489,9 @@ class CiStructureTests(unittest.TestCase):
         from scripts.apple_push import IOS_PROTO
 
         self.assertNotIn("  pull_request:", ios)
-        self.assertIn("  push:\n    branches: [main]", ios)
+        self.assertNotIn("  push:", ios)
+        self.assertIn("  workflow_call:", ios)
+        self.assertIn("  workflow_dispatch:", ios)
         self.assertNotIn("    paths:", ios)
         generate = (ROOT / "swift/scripts/ios.sh").read_text()
         self.assertEqual(
@@ -499,12 +499,42 @@ class CiStructureTests(unittest.TestCase):
             set(re.findall(r"[a-z_]+\.proto\b", generate)),
         )
 
+    def test_main_uses_one_apple_runner_and_keeps_manual_ios_separate(self) -> None:
+        workflows = ROOT / ".github/workflows"
+        ci = (workflows / "ci.yaml").read_text()
+        self.assertEqual(ci.count("uses: ./.github/workflows/ios.yaml"), 1)
+        self.assertNotRegex(ci, r"runs-on: (macos|xcode)-")
+        apple = (workflows / "ios.yaml").read_text()
+        self.assertEqual(re.findall(r"runs-on: (\S+)", apple), ["xcode-27"])
+        self.assertNotIn("matrix:", apple)
+        self.assertNotIn("continue-on-error:", apple)
+        self.assertEqual(apple.count("uses: actions/checkout@"), 1)
+        self.assertEqual(apple.count("uses: Swatinem/rust-cache@"), 1)
+        self.assertLess(apple.index("ci-run-tests"), apple.index("cargo clippy"))
+        self.assertLess(apple.index("cargo clippy"), apple.index("cargo test"))
+        # Desktop checks depend on their own prerequisites, even after an iOS failure.
+        steps = apple.split("      - name: ")[1:]
+        desktop = [
+            step
+            for step in steps
+            if "working-directory: rust/apps/desktop" in step
+            or "bash scripts/check-standalone-macos.sh" in step
+            or "bash swift/tools/relay-probe/check.sh" in step
+        ]
+        self.assertEqual(len(desktop), 6)
+        for step in desktop:
+            self.assertIn("!cancelled()", step)
+        for tool in ("python", "rust", "node"):
+            setup = next(step for step in steps if f"id: {tool}\n" in step)
+            self.assertIn("github.event_name == 'push'", setup)
+        self.assertIn("run: bash swift/tools/relay-probe/check.sh", apple)
+        self.assertIn("run: cargo fmt --all -- --check", apple)
+        self.assertIn("cargo doc --locked --no-deps", apple)
+        self.assertIn("native_compression", apple)
+
     def test_desktop_validation_is_independent_of_optional_packaging(self) -> None:
         workflows = ROOT / ".github/workflows"
-        checks = (workflows / "check-desktop.yaml").read_text()
-        self.assertIn("task: [quality, native-tests]", checks)
-        self.assertIn("fail-fast: false", checks)
-        self.assertNotIn("needs:", checks)
+        checks = (workflows / "ios.yaml").read_text()
         self.assertNotIn("package-desktop-macos.sh", checks)
         self.assertIn("cargo clippy --locked --all-targets -- -D warnings", checks)
         self.assertIn("bash scripts/check-standalone-macos.sh --managed", checks)
@@ -858,7 +888,7 @@ class CiStructureTests(unittest.TestCase):
             ("false", "skipped", "success", ["success"] * 4 + ["cancelled"], 1),
         ]:
             results = {
-                "desktop-macos": {"result": desktop},
+                "apple": {"result": desktop},
                 "desktop-changes": {
                     "result": decision,
                     "outputs": {"native": native, "frontend": "true"},

@@ -1,27 +1,29 @@
 name: iOS
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.event.pull_request.number || github.ref }}
+  group: ios-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   native-tests:
-    name: Swift lint, Release build and simulator tests
+    name: ${{ github.event_name == 'push' && 'iOS simulator and macOS desktop' || 'iOS simulator' }}
     runs-on: xcode-27
-    # A cold Release compile plus both simulator suites can exceed 25 minutes.
-    timeout-minutes: 40
+    # The main job includes the iOS plan and both desktop suites in sequence.
+    timeout-minutes: ${{ github.event_name == 'push' && 75 || 40 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - name: Check out source code
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -55,3 +57,72 @@ jobs:
             ${{ runner.temp }}/chapchoo-ios/ios-run.*/screenshots/
           if-no-files-found: warn
           retention-days: 14
+
+      # Keep independent checks running after a failure. Each failure still fails the job.
+      - name: Free simulator build space before desktop compilation
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        run: rm -rf "$RUNNER_TEMP"/chapchoo-ios/ios-run.*/DerivedData
+      - name: Set up Python
+        id: python
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.checkout.outcome == 'success' }}
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14"
+      - name: Install the pinned Rust toolchain
+        id: rust
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.checkout.outcome == 'success' }}
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable installer
+        with:
+          toolchain: 1.99.1
+          components: clippy,rustfmt
+      - name: Test compression of cached Rust builds
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        run: python -m unittest scripts.tests.test_build_cache -k native_compression
+      - name: Restore Cargo dependencies and build outputs
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust/apps/desktop
+          shared-key: desktop-macos-arm64
+          cache-workspace-crates: true
+      - name: Set up Node.js for desktop tests
+        id: node
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.checkout.outcome == 'success' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Check Rust formatting
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        working-directory: rust/apps/desktop
+        run: cargo fmt --all -- --check
+      - name: Lint desktop Rust with Clippy
+        id: lint
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' }}
+        working-directory: rust/apps/desktop
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Build API docs and check helper reuse
+        if: ${{ !cancelled() && steps.lint.outcome == 'success' }}
+        working-directory: rust/apps/desktop
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          helpers=$(stat -f '%i:%m:%p' target/macos-helpers/chapchoo-*)
+          cargo doc --locked --no-deps --document-private-items
+          if [[ "$helpers" != "$(stat -f '%i:%m:%p' target/macos-helpers/chapchoo-*)" ]]; then
+            echo "::error::Unchanged macOS helpers were replaced during documentation generation"
+            exit 1
+          fi
+      - name: Verify Apple channel binding over the gRPC relay
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.checkout.outcome == 'success' }}
+        run: bash swift/tools/relay-probe/check.sh
+      - name: Test the desktop Rust crate
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' && steps.node.outcome == 'success' }}
+        working-directory: rust/apps/desktop
+        shell: bash
+        run: |
+          cargo test --locked | tee "$RUNNER_TEMP/desktop-tests.log"
+          python3 ../../../scripts/apple_tests.py desktop "$RUNNER_TEMP/desktop-tests.log"
+      - name: Test agent replies and approvals on macOS
+        if: ${{ !cancelled() && steps.rust.outcome == 'success' && steps.node.outcome == 'success' }}
+        run: bash scripts/check-standalone-macos.sh --managed

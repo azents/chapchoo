@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   desktop-changes:
-    name: Select desktop browser tests and main-only Mac validation
+    name: Select desktop browser tests and main-only Apple validation
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -48,11 +48,11 @@ jobs:
             }
             core.setOutput('native', native);
             core.setOutput('frontend', frontend);
-  desktop-macos:
-    name: macOS app
+  apple:
+    name: Apple validation
     needs: desktop-changes
     if: needs.desktop-changes.outputs.native == 'true'
-    uses: ./.github/workflows/check-desktop.yaml
+    uses: ./.github/workflows/ios.yaml
   web-x86:
     name: Linux x64 web
     uses: ./.github/workflows/build-web.yaml
@@ -437,11 +437,11 @@ jobs:
     name: Check required validation results
     # Keep the existing aggregate check fail-closed for every split validation job.
     if: always()
-    needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, frontend-components, desktop-changes, desktop-macos]
+    needs: [repository-checks, rust-quality, frontend-quality, frontend-tests, frontend-components, desktop-changes, apple]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Check repository, lint, frontend and macOS results
+      - name: Check repository, lint, frontend and Apple results
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: |
@@ -450,13 +450,13 @@ jobs:
           import os
           import sys
           results = json.loads(os.environ["RESULTS"])
-          desktop = results.pop("desktop-macos")
+          apple = results.pop("apple")
           outputs = results["desktop-changes"]["outputs"]
           if outputs.get("frontend") not in ("true", "false"):
               sys.exit(1)
           native = outputs.get("native")
           expected = {"true": "success", "false": "skipped"}.get(native)
-          if not expected or desktop["result"] != expected:
+          if not expected or apple["result"] != expected:
               sys.exit(1)
           sys.exit(0 if all(job["result"] == "success" for job in results.values()) else 1)
           PY
