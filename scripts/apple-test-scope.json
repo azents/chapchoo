@@ -80,9 +80,9 @@
     "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
   },
   "swift/apps/chapchoo-ios/Tests/ClientConnectionTests.swift": {
-    "tests": 8,
-    "lines": 379,
-    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+    "tests": 9,
+    "lines": 389,
+    "reason": "The connection tests run in the iOS app. The progress layout test needs UIKit UIHostingController to measure SwiftUI views in dark mode."
   },
   "swift/apps/chapchoo-ios/Tests/MacPairingTests.swift": {
     "tests": 3,

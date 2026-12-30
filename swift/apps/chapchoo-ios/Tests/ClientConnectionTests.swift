@@ -6,9 +6,20 @@ import NIOCore
 import NIOPosix
 import Observation
 import SwiftProtobuf
+import SwiftUI
 import Testing
 
 @testable import Chapchoo
+
+@MainActor
+@Test func connectionProgressFillsTheAvailableCanvas() {
+  let size = CGSize(width: 402, height: 874)
+  for name in [nil, "Mac mini"] {
+    let view = ConnectionProgressView(serverName: name).environment(\.colorScheme, .dark)
+    let host = UIHostingController(rootView: view)
+    #expect(host.sizeThatFits(in: size) == size)
+  }
+}
 
 private typealias Empty = Google_Protobuf_Empty
 

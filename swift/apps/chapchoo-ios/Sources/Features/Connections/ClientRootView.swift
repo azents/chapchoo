@@ -1,6 +1,22 @@
 import SwiftUI
 import UIKit
 
+struct ConnectionProgressView: View {
+  var serverName: String?
+
+  var body: some View {
+    Group {
+      if let serverName {
+        ChapchooLoading("Connecting to \(serverName)…")
+      } else {
+        ProgressView().accessibilityLabel("Restoring connection")
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .chapchooCanvas()
+  }
+}
+
 struct ClientRootView: View {
   private struct SignInIdentity: Hashable {
     let destination: VerifiedServer
@@ -35,7 +51,7 @@ struct ClientRootView: View {
         NavigationStack {
           switch model.screen {
           case .launching:
-            ProgressView().accessibilityLabel("Restoring connection")
+            ConnectionProgressView()
           case .addServer:
             AddServerView(model: model, cancel: backToConnections)
           case .serverList:
@@ -46,8 +62,7 @@ struct ClientRootView: View {
                 SignInIdentity(
                   destination: target.destination, expectedAccountID: target.expectedAccount?.id))
           case .loading(let attempt):
-            ChapchooLoading("Connecting to \(attempt.server.name)…")
-              .chapchooCanvas()
+            ConnectionProgressView(serverName: attempt.server.name)
               .toolbar { connectionToolbar }
           case .unavailable(let attempt, let message):
             ContentUnavailableView {
