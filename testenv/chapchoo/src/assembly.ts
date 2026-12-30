@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   assemblyArtifacts,
-  buildEnvironment,
+  sourceBuild,
   safeEnvironment,
   dockerFixtureConfig,
 } from "./config/index.js";
@@ -80,6 +80,7 @@ export class Assembly {
   private closed = false;
   private product: OwnedChild | null = null;
   private productReady = false;
+  private sourceBinary = join(repository, "rust/target/debug/chapchoo");
   private cutoverProvider: OwnedChild | null = null;
   private backendEnv: NodeJS.ProcessEnv | null = null;
 
@@ -251,22 +252,27 @@ export class Assembly {
   ): Promise<void> {
     const backendEnv = this.backendEnv;
     if (!backendEnv) throw new Error("Private backend state is unavailable");
-    const rust = join(repository, "rust");
     if (!this.packageRoot && !this.nativeBinary) {
+      const [command, args, cwd, env] = sourceBuild(repository, {
+        fixture: this.directory,
+      });
       await this.owner.run(
         "Product binary build",
-        "cargo",
-        ["build", "--locked", "-p", "chapchoo"],
-        rust,
-        buildEnvironment(),
+        command,
+        args,
+        cwd,
+        env,
         300_000,
       );
+      if (env.CARGO_TARGET_DIR) {
+        this.sourceBinary = join(env.CARGO_TARGET_DIR, "debug/chapchoo");
+      }
     }
     const binary =
       this.nativeBinary ??
       (this.packageRoot
         ? join(this.packageRoot, "chapchoo")
-        : join(rust, "target/debug/chapchoo"));
+        : this.sourceBinary);
     await this.owner.run(
       "Product schema preparation",
       binary,
@@ -400,13 +406,10 @@ export class Assembly {
       );
       await this.owner.run(
         `${name} production build`,
-        join(cwd, "node_modules/.bin/next"),
-        ["build", "--webpack"],
-        cwd,
-        {
-          ...safeEnvironment(),
-          SWC_NATIVE_BINDING_CACHE: env.SWC_NATIVE_BINDING_CACHE,
-        },
+        ...sourceBuild(repository, {
+          cwd,
+          swcCache: env.SWC_NATIVE_BINDING_CACHE,
+        }),
         120_000,
       );
       const web = this.owner.start(
@@ -436,7 +439,7 @@ export class Assembly {
     if (this.kubernetes) throw new Error("Computer fixture is already active");
     const binary = this.packageRoot
       ? join(this.packageRoot, "chapchoo")
-      : join(repository, "rust/target/debug/chapchoo");
+      : this.sourceBinary;
     const env = {
       ...safeEnvironment(),
       ...(this.packageRoot
@@ -521,7 +524,7 @@ export class Assembly {
       this.nativeBinary ??
       (this.packageRoot
         ? join(this.packageRoot, "chapchoo")
-        : join(repository, "rust/target/debug/chapchoo"));
+        : this.sourceBinary);
     return this.owner.start(
       "Native Docker Computer Provider",
       binary,

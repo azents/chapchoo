@@ -210,11 +210,19 @@ class Metrics:
         if not self.checkout:
             return
         self.sample(refresh=True)
-        for base in (
-            work,
-            self.checkout / "rust/target",
-            self.checkout / "rust/apps/desktop/target",
-        ):
+        # Source acceptance builds publish their executable and timings to
+        # a fixture-owned target while sharing compiler units with other builds.
+        target = os.environ.get("CARGO_TARGET_DIR")
+        bases = (
+            (Path(target),)
+            if target and Path(target).is_absolute()
+            else (
+                work,
+                self.checkout / "rust/target",
+                self.checkout / "rust/apps/desktop/target",
+            )
+        )
+        for base in bases:
             for report in (base / "cargo-timings").glob("cargo-timing-*.html"):
                 try:
                     if (

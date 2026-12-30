@@ -34,7 +34,15 @@ wrapper and browser scenarios. `Assembly.create()` prepares only owned local
 resources; `close()` reaps tracked process groups, stops its private PostgreSQL
 and removes its private directory only after cleanup succeeds. No direct product
 DB writes, global process scans, credential dumps or mutation retries are used.
-Source mode builds the product and independent web listeners. An explicit
+Source mode builds the product and independent web listeners. On a local
+Mac, those builds use the same serialized Cargo and Webpack caches as
+[normal development](../../DEVELOPMENT.md). An enclosing managed build
+already holds the lock, so its compiler children reuse the assigned paths.
+The test executable goes into the disposable fixture directory and leaves
+the developer’s server binary intact. The servers get only their runtime
+settings. CI keeps its own cache policy.
+
+An explicit
 `CHAPCHOO_E2E_PACKAGE_ROOT` selects an already-extracted source-free bundle and
 never falls back to a host build/Node runtime.
 

@@ -68,6 +68,48 @@ export function buildEnvironment(): NodeJS.ProcessEnv {
   return result;
 }
 
+/** Only the compiler receives the local cache settings. Keep service children isolated. */
+export function sourceBuild(
+  repository: string,
+  target: { fixture: string } | { cwd: string; swcCache?: string },
+  platform: NodeJS.Platform = process.platform,
+): [command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv] {
+  const server = "fixture" in target;
+  const kind = server ? "cargo" : "web";
+  const cwd = server ? join(repository, "rust") : target.cwd;
+  const command = server ? "cargo" : join(cwd, "node_modules/.bin/next");
+  const args = server
+    ? ["build", "--locked", "-p", "chapchoo"]
+    : ["build", "--webpack"];
+  const env: NodeJS.ProcessEnv = server
+    ? buildEnvironment()
+    : { ...safeEnvironment(), SWC_NATIVE_BINDING_CACHE: target.swcCache };
+  if (platform !== "darwin" || process.env.CI) {
+    return [command, args, cwd, env];
+  }
+  if (server) {
+    // Keep only reusable units in the shared store. The fixture owns the executable.
+    env.CARGO_TARGET_DIR = join(target.fixture, "target");
+    args.push("--bin", "chapchoo", "--timings");
+  }
+  const key =
+    kind === "cargo" ? "CARGO_BUILD_BUILD_DIR" : "CHAPCHOO_WEBPACK_CACHE";
+  const directory = process.env[key];
+  // A parent build already owns the lock. Re-entering would wait on itself.
+  if (process.env.CHAPCHOO_BUILD_CACHE_ACTIVE === "1") {
+    if (!directory || !isAbsolute(directory)) {
+      throw new Error("Missing active build cache directory for " + kind);
+    }
+    return [command, args, cwd, { ...env, [key]: directory }];
+  }
+  return [
+    "python3",
+    [join(repository, "scripts/build_cache.py"), kind, command, ...args],
+    cwd,
+    env,
+  ];
+}
+
 /** A selected native artifact never falls back to a source build. */
 export function integrationBinary(): string | null {
   const value = process.env.CHAPCHOO_INTEGRATION_BINARY;
