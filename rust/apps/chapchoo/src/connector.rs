@@ -153,7 +153,12 @@ pub async fn run(
         stop,
         storage,
         native,
-        (original_source, mount_probe, None),
+        Sources {
+            original_source,
+            mount_probe,
+            retirement: None,
+            restart: None,
+        },
     )
     .await?;
     Ok(())
@@ -184,7 +189,12 @@ pub async fn run_standalone(
         cancel.clone(),
         runtime.storage,
         runtime.native,
-        (original_source, None, Some(retirement)),
+        Sources {
+            original_source,
+            mount_probe: None,
+            retirement: Some(retirement),
+            restart: runtime.restart_operation,
+        },
     );
     tokio::pin!(running);
     let outcome = loop {
@@ -220,6 +230,7 @@ pub struct StandaloneConnector {
     pub storage: NativeStorage,
     pub native: NativeOwner,
     pub attachments: Option<LocalAttachmentIdentity>,
+    pub restart_operation: Option<String>,
     pub retirement: Option<tokio::sync::oneshot::Sender<Retirement>>,
 }
 
@@ -235,6 +246,13 @@ struct ConnectorChannels {
     tools: Channel,
 }
 
+struct Sources {
+    original_source: Option<std::sync::Arc<original_reads::OriginalSource>>,
+    mount_probe: Option<KubernetesMountProbe>,
+    retirement: Option<tokio::sync::oneshot::Sender<Retirement>>,
+    restart: Option<String>,
+}
+
 async fn run_owned(
     channels: ConnectorChannels,
     session_id: String,
@@ -242,13 +260,13 @@ async fn run_owned(
     stop: CancellationToken,
     storage: NativeStorage,
     native: NativeOwner,
-    sources: (
-        Option<std::sync::Arc<original_reads::OriginalSource>>,
-        Option<KubernetesMountProbe>,
-        Option<tokio::sync::oneshot::Sender<Retirement>>,
-    ),
+    Sources {
+        original_source,
+        mount_probe,
+        retirement,
+        restart,
+    }: Sources,
 ) -> Result<Retirement, AppError> {
-    let (original_source, mount_probe, retirement) = sources;
     let identify = original_source
         .as_ref()
         .map(|source| source.identify.clone());
@@ -282,6 +300,8 @@ async fn run_owned(
         operations.input_ordering(),
         operations.model_reports(),
     );
+    capture_sync.restart =
+        restart.map(|operation| std::sync::Arc::new(std::sync::Mutex::new(Some(operation))));
     let primary = reconnect(
         channels,
         session_id,

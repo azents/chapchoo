@@ -29,6 +29,7 @@ impl DesktopState {
         // A disconnected caller must not interrupt the drain or lose the list of
         // open conversations. Quit waits for this same owned guard.
         tokio::spawn(async move {
+            let cold = runtime.current.is_none();
             if let Some(expired) = runtime.current.take() {
                 runtime.reopen.extend(expired.open_agents().await);
                 expired.shutdown().await;
@@ -37,6 +38,16 @@ impl DesktopState {
                 return Err(DesktopError::Unavailable);
             }
             let open = Arc::new(Host::open_installation(installation).await?);
+            if cold {
+                match open
+                    .store
+                    .interrupted_local_work(&open.owner, super::now()?)
+                    .await
+                {
+                    Ok(agents) => runtime.reopen.extend(agents),
+                    Err(_) => tracing::warn!("Could not inspect interrupted desktop conversations"),
+                }
+            }
             runtime.current = Some(open.clone());
             changed.notify_one();
             Ok(open)
@@ -77,9 +88,9 @@ impl DesktopState {
                         Ok(()) | Err(DesktopError::NotFound) => {
                             runtime.reopen.remove(&agent);
                         }
-                        Err(_) => tracing::warn!(
-                            "Could not reopen desktop Connector after Control replacement"
-                        ),
+                        Err(_) => {
+                            tracing::warn!("Could not reopen desktop Connector during recovery")
+                        }
                     }
                 }
                 if self.runtime.lock().await.reopen.is_empty() {

@@ -468,6 +468,7 @@ impl Host {
                 .map_err(local_codex_error)?;
         }
         self.check()?;
+        let restart_operation = self.store.local_restart_operation(&self.owner, agent)?;
         let session = self
             .store
             .reserve_workspace_execution(
@@ -504,6 +505,7 @@ impl Host {
                 native,
                 attachments: Some(attachments.clone()),
                 retirement: None,
+                restart_operation,
             },
         ));
         *execution = Some(Execution {

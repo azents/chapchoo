@@ -468,6 +468,26 @@ completion or link replacement never releases them. Namespace-init death is the
 owner-death teardown boundary. No privilege relaxation, daemon or automatic
 Computer restart is added.
 
+## Interrupted local work on macOS
+
+When the standalone app opens its installation for the first time, it checks
+the last captured state of each local Agent. Only a running conversation
+with active Work, a user message and a message in the last 24 hours qualifies.
+Pending input, a Stop, an open request or a live task assignment prevents
+automatic resumption. Replacing a connection does not start this check.
+
+The app reopens the existing workspace and thread. The first Connector can
+claim one operation. After a fresh idle observation, the model reservation
+checks the execution, authentication, source, thread, goal and last user
+input again. It consumes one of the three shared automatic continuations.
+A restart cannot steer a running turn. The native input contains only a
+fixed instruction to continue quietly. It creates no user chat receipt.
+
+A fresh idle capture replaces the old running state. If delivery then becomes
+uncertain, the app does not replay the instruction. A later launch can
+recover a newly recorded running turn. External operations still require
+reconciliation by the Agent.
+
 ## Verification boundary
 
 Deterministic tests cover storage escapes, cache leases/integrity/fallback,

@@ -22,6 +22,7 @@ pub(super) struct CaptureSync {
     tasks: JoinSet<Result<(), AppError>>,
     review: JoinSet<Result<(), AppError>>,
     sample_sequence: i64,
+    pub(super) restart: Option<Arc<std::sync::Mutex<Option<String>>>>,
     stop: CancellationToken,
 }
 impl CaptureSync {
@@ -40,6 +41,7 @@ impl CaptureSync {
             tasks: JoinSet::new(),
             review: JoinSet::new(),
             sample_sequence: 0,
+            restart: None,
             stop: CancellationToken::new(),
         }
     }
@@ -77,6 +79,7 @@ impl CaptureSync {
             return Ok(());
         }
         let native = self.native.clone();
+        let restart = self.restart.clone();
         let published = self.published.clone();
         let endings = self.endings.clone();
         let models = self.models.clone();
@@ -130,7 +133,16 @@ impl CaptureSync {
             if stop.is_cancelled() {
                 return Ok(());
             }
-            task_dispatch::advance(&native, &models, channel, &origin, &key, route).await
+            task_dispatch::advance(
+                &native,
+                &models,
+                channel,
+                &origin,
+                &key,
+                route,
+                restart.as_deref(),
+            )
+            .await
         });
         Ok(())
     }

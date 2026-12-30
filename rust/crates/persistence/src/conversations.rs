@@ -32,6 +32,7 @@ mod preparation;
 mod project_refresh;
 mod projection;
 mod records;
+pub(crate) mod restart;
 mod startup;
 mod stops;
 mod supply;

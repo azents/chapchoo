@@ -63,7 +63,20 @@ impl Store {
             .get_result::<Present>(connection)
             .await?
             .present;
-            if !authorised || pending!(connection, dialect, conversation) {
+            if !authorised {
+                crate::conversations::restart::admit_restart!(
+                    self,
+                    connection,
+                    dialect,
+                    route,
+                    binding,
+                    conversation,
+                    launch,
+                    operation,
+                    draft
+                );
+            }
+            if pending!(connection, dialect, conversation) {
                 return Err(StoreError::InvalidTransition);
             }
             let scope = scope!(connection, dialect, conversation);
@@ -71,6 +84,9 @@ impl Store {
                 row.matches(&draft.target, launch)
                     && row.authentication_id == binding.authentication_id
             });
+            if !authorised && current.is_none() {
+                return Err(StoreError::InvalidTransition);
+            }
             if !draft.capable || current.is_none() {
                 if scope
                     .as_ref()
