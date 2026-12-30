@@ -1,7 +1,8 @@
 use super::*;
 use chapchoo_service::{
     AttachmentPickup, AttachmentPickupCompletion, ConversationDeliveryTarget,
-    ConversationInputOutcome, ConversationOperationForwarding, PickedUpOriginal,
+    ConversationInputOutcome, ConversationOperationForwarding, IndependentTextInsertion,
+    NativeInputEvent, PickedUpOriginal,
 };
 fn target(command: &wire::InputCommand) -> Result<ConversationDeliveryTarget, Status> {
     let value = command
@@ -216,4 +217,51 @@ pub(super) async fn report(
         user_receipt_recorded: acknowledgement
             == chapchoo_service::ConversationInputReportAcknowledgement::Recorded,
     }))
+}
+
+pub(super) async fn report_insertion(
+    service: &ConversationCaptureServices,
+    request: Request<wire::InputInsertionReport>,
+) -> Result<Response<wire::InputInsertionReceipt>, Status> {
+    service.admit()?;
+    let credential = actor(&request)?;
+    let value = request.into_inner();
+    let origin = value
+        .source
+        .ok_or_else(|| Status::invalid_argument("Input source is required"))?;
+    let command = value
+        .command
+        .ok_or_else(|| Status::invalid_argument("Input operation is required"))?;
+    let target = target(&command)?;
+    let event = match &value.event {
+        Some(wire::input_insertion_report::Event::NativeItemId(item)) => {
+            NativeInputEvent::Item(item)
+        }
+        Some(wire::input_insertion_report::Event::JournalEntryId(entry)) => {
+            NativeInputEvent::JournalEntry(entry)
+        }
+        None => {
+            return Err(Status::invalid_argument(
+                "Input insertion identity is required",
+            ));
+        }
+    };
+    let message_id = service
+        .service
+        .report_independent_text_insertion(
+            &source(&origin, &credential),
+            &ConversationOperationForwarding {
+                agent_id: &command.agent_id,
+                conversation_id: &command.conversation_id,
+                operation_id: &command.operation_id,
+                target: &target,
+            },
+            IndependentTextInsertion {
+                publication_id: &value.publication_id,
+                event,
+            },
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::InputInsertionReceipt { message_id }))
 }

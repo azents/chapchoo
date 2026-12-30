@@ -28,6 +28,10 @@ macro_rules! verify_chat_request_key_migration {
         let connection = &mut $connection;
         assert_eq!(
             connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000069"
+        );
+        assert_eq!(
+            connection.revert_last_migration($migrations)?.to_string(),
             "00000000000068"
         );
         // Represent two historical operations that reused one nonce before
@@ -79,10 +83,15 @@ macro_rules! verify_chat_request_key_migration {
              FROM agents a JOIN conversations c ON c.agent_id=a.id
              WHERE a.handle='chat-fixture';",
         )?;
+        assert_eq!(
+            connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000069"
+        );
         assert!(connection.revert_last_migration($migrations).is_err());
         connection.batch_execute(
             "DELETE FROM conversation_input_request_keys WHERE request_id='removed-acceptance';",
         )?;
+        connection.run_pending_migrations($migrations)?;
     }};
 }
 

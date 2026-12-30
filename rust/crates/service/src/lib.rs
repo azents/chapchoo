@@ -135,8 +135,9 @@ pub use chapchoo_persistence::{
 };
 pub use chapchoo_persistence::{
     AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion, ChatOriginalScope,
-    ChatPreviewScope, ChatUploadScope, OwnedChatOriginal, PickedUpOriginal,
-    QueuedAttachmentPreparation, StagedAttachment, VerifiedAttachmentPickup,
+    ChatPreviewScope, ChatUploadScope, IndependentTextInsertion, NativeInputEvent,
+    OwnedChatOriginal, PickedUpOriginal, QueuedAttachmentPreparation, StagedAttachment,
+    VerifiedAttachmentPickup,
 };
 pub use chapchoo_persistence::{ComputerDisplaySettingsView, StartDelayEdit};
 pub use chapchoo_persistence::{McpAppliedScope, McpExecutionScope, McpPreparationScope};

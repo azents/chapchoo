@@ -114,11 +114,12 @@ pub use conversations::{
     ConversationWorkTarget, CurrentMessagePage, CurrentMessagePageRequest, EventChunkRead,
     EventMetadataRead, EventPairMetadata, EventPayloadChunk, EventPayloadKind,
     GitHubConnectionIdentity, HarnessSupplyReceipt, HarnessSupplySelection,
-    LiveConversationRequest, MAX_SYSTEM_PROMPT_BYTES, McpAppliedScope, McpExecutionScope,
-    McpPreparationScope, McpRetainedSelection, NativeActivitySample, ProjectInstructionEvidence,
-    PublishConversationMessage, QueuedConversationCommand, QueuedSetupContext,
-    RetainedConversationInput, RetryConversationInput, SaveHarnessSupply, SavedComputerGitHub,
-    SavedGitHubConnection, SavedMcpConnection, SavedMcpPage, SourceBinding, StoredChatPreview,
+    IndependentTextInsertion, LiveConversationRequest, MAX_SYSTEM_PROMPT_BYTES, McpAppliedScope,
+    McpExecutionScope, McpPreparationScope, McpRetainedSelection, NativeActivitySample,
+    NativeInputEvent, ProjectInstructionEvidence, PublishConversationMessage,
+    QueuedConversationCommand, QueuedSetupContext, RetainedConversationInput,
+    RetryConversationInput, SaveHarnessSupply, SavedComputerGitHub, SavedGitHubConnection,
+    SavedMcpConnection, SavedMcpPage, SourceBinding, StoredChatPreview,
 };
 pub use conversations::{
     AgentAttachmentFile, AttachmentForwardingStage, AttachmentPickup, AttachmentPickupCompletion,

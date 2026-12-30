@@ -126,14 +126,15 @@ macro_rules! insert_work {
         .bind::<Text,_>($title).bind::<Text,_>($tasks)
         .bind::<diesel::sql_types::Bool,_>($ready)
         .execute($connection).await?;
+        key
     }};
 }
 
 // In the fresh input transaction, an empty title encodes a plan that has
 // not been published. Explicit titles are always nonblank.
 macro_rules! accept_reply_work {
-    ($connection:expr,$dialect:expr,$conversation:expr,$now:expr) => {{
-        if let Some(work) = $crate::conversations::work::open_work!($connection, $dialect, $conversation) {
+    ($connection:expr,$dialect:expr,$conversation:expr,$operation:expr,$now:expr) => {{
+        let work_key = if let Some(work) = $crate::conversations::work::open_work!($connection, $dialect, $conversation) {
             if work.disposition == "waiting_for_input" {
                 diesel::sql_query($dialect.query(
                     "UPDATE conversation_goals SET disposition='active' WHERE conversation_id=? AND goal_key=?",
@@ -141,11 +142,19 @@ macro_rules! accept_reply_work {
                 .bind::<IdentitySql,_>($conversation).bind::<Text,_>(&work.goal_key)
                 .execute($connection).await?;
             }
+            work.goal_key
         } else {
             // An input must remain admissible even if legacy internal Goals
             // already fill the projection. Admission still checks the bound.
-            $crate::conversations::work::insert_work!($connection, $dialect, $conversation, $now, "", "[]", false);
-        }
+            $crate::conversations::work::insert_work!($connection, $dialect, $conversation, $now, "", "[]", false)
+        };
+        diesel::sql_query($dialect.query(
+            "UPDATE conversation_inputs SET reply_work_key=? WHERE conversation_id=? AND id=?",
+        ))
+        .bind::<Text,_>(&work_key)
+        .bind::<IdentitySql,_>($conversation)
+        .bind::<IdentitySql,_>($operation)
+        .execute($connection).await?;
         $crate::conversations::goals::reset_continuation_count!($connection, $dialect, $conversation);
     }};
 }

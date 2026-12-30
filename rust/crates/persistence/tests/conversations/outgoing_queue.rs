@@ -1,8 +1,9 @@
 use super::*;
 use chapchoo_persistence::{
     ConversationDeliveryTarget, ConversationForwardingAdmission, ConversationInputAdmission,
-    ConversationInputOutcome, ConversationInputScope, ConversationMessageScope,
-    ConversationMessageWindow, ConversationOperationForwarding, RetryConversationInput,
+    ConversationInputAuthority, ConversationInputOutcome, ConversationInputScope,
+    ConversationMessageScope, ConversationMessageWindow, ConversationOperationForwarding,
+    IndependentTextInsertion, NativeInputEvent, RetryConversationInput,
 };
 
 async fn exercise_queue(
@@ -490,7 +491,214 @@ async fn exercise_queue(
             .iter()
             .any(|row| row.reference.id == waiting.id)
     );
-    exercise_consumer(store, f, conversation, &target).await
+    exercise_consumer(store, f, conversation, &target).await?;
+    exercise_independent_results(store, f, &operation, &scope, fixture_db).await
+}
+
+async fn exercise_independent_results(
+    store: &Store,
+    f: &Fixture,
+    target: &ConversationOperationForwarding<'_>,
+    scope: &ConversationInputScope<'_>,
+    fixture_db: &mut dyn SimpleConnection,
+) -> Result<(), TestError> {
+    let actor = f.owner.digest();
+    let key = f.connector.digest();
+    let source = f.source(&key);
+    let first = store
+        .accept_conversation_input(
+            &actor,
+            &AcceptConversationInput {
+                agent_id: scope.agent_id.into(),
+                conversation_id: Some(scope.conversation_id.into()),
+                request_id: "independent-original".into(),
+                target: scope.target.clone(),
+                text: ConversationText::parse("Original independent delivery".into())?,
+            },
+            f.now,
+        )
+        .await?;
+    let route = store
+        .resolve_connector_route(&f.agent.computer.id)
+        .await?
+        .ok_or("Missing route")?;
+    let original = ConversationOperationForwarding {
+        operation_id: &first.id,
+        ..*target
+    };
+    instructions_fixture::apply(store, f, &actor, &route, &source, &original, f.now).await?;
+    let authority = ConversationInputAuthority {
+        agent_id: scope.agent_id.into(),
+        conversation_id: scope.conversation_id.into(),
+        input_id: first.id.clone(),
+        claim_id: f.claim(store, scope.conversation_id, &first.id).await?,
+    };
+    assert!(matches!(
+        store
+            .queued_begin_independent_text_forwarding(&authority, &route, &original)
+            .await?,
+        ConversationForwardingAdmission::Granted(_)
+    ));
+    assert!(matches!(
+        store
+            .queued_begin_independent_text_forwarding(&authority, &route, &original)
+            .await?,
+        ConversationForwardingAdmission::Existing(_)
+    ));
+    assert!(matches!(
+        store
+            .complete_conversation_input_forwarding(
+                &source,
+                &original,
+                &ConversationInputOutcome::Steered
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    store
+        .fail_conversation_input(scope.conversation_id, &first.id)
+        .await?;
+    tokio::task::block_in_place(|| {
+        fixture_db.batch_execute(
+        "UPDATE conversation_goals SET disposition='completed'
+         WHERE conversation_id IN (SELECT conversation_id FROM conversation_inputs WHERE request_id='independent-original');
+         INSERT INTO conversation_goals(conversation_id,goal_key,original_objective,objective,disposition)
+         SELECT conversation_id,'independent-new-work','New work','New work','active'
+         FROM conversation_inputs WHERE request_id='independent-original';
+         INSERT INTO conversation_work_items(conversation_id,goal_key,title,tasks_json,reply_ready)
+         SELECT conversation_id,goal_key,'New work','[]',FALSE
+         FROM conversation_goals WHERE goal_key='independent-new-work';",
+    )
+    })?;
+    let retry = store
+        .retry_failed_conversation_input(
+            &actor,
+            &RetryConversationInput {
+                agent_id: scope.agent_id.into(),
+                conversation_id: scope.conversation_id.into(),
+                target: scope.target.clone(),
+                original_input_id: first.id.clone(),
+                original_request_id: first.request_id.clone(),
+                request_id: "independent-retry".into(),
+            },
+            f.now,
+        )
+        .await?
+        .into_receipt();
+    let replay = || IndependentTextInsertion {
+        publication_id: &authority.claim_id,
+        event: NativeInputEvent::Item("independent-first"),
+    };
+    let (a, repeated) = tokio::try_join!(
+        store.record_independent_text_insertion(&source, &original, replay()),
+        store.record_independent_text_insertion(&source, &original, replay()),
+    )?;
+    assert_eq!(a, repeated);
+    let b = store
+        .record_independent_text_insertion(
+            &source,
+            &original,
+            IndependentTextInsertion {
+                publication_id: &authority.claim_id,
+                event: NativeInputEvent::Item("independent-second"),
+            },
+        )
+        .await?;
+    assert_ne!(a, b);
+    assert!(
+        !String::from_utf8(
+            store
+                .conversation_goal_context(&source, scope.conversation_id, target.target)
+                .await?
+        )?
+        .contains("independent-new-work"),
+        "A late result cannot mark later Work ready"
+    );
+    let remaining = store
+        .conversation_inputs(&actor, scope, None, 25, f.now)
+        .await?;
+    assert!(remaining.iter().any(|input| input.reference.id == retry.id));
+    let successor = ConversationOperationForwarding {
+        operation_id: &retry.id,
+        ..*target
+    };
+    instructions_fixture::apply(store, f, &actor, &route, &source, &successor, f.now).await?;
+    let next_authority = ConversationInputAuthority {
+        agent_id: scope.agent_id.into(),
+        conversation_id: scope.conversation_id.into(),
+        input_id: retry.id.clone(),
+        claim_id: f.claim(store, scope.conversation_id, &retry.id).await?,
+    };
+    assert!(matches!(
+        store
+            .queued_begin_independent_text_forwarding(&next_authority, &route, &successor)
+            .await?,
+        ConversationForwardingAdmission::Granted(_)
+    ));
+    assert!(matches!(
+        store
+            .record_independent_text_insertion(
+                &source,
+                &successor,
+                IndependentTextInsertion {
+                    publication_id: &next_authority.claim_id,
+                    event: NativeInputEvent::Item("independent-first"),
+                },
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    let c = store
+        .record_independent_text_insertion(
+            &source,
+            &successor,
+            IndependentTextInsertion {
+                publication_id: &next_authority.claim_id,
+                event: NativeInputEvent::Item("independent-retry"),
+            },
+        )
+        .await?;
+    assert!(
+        String::from_utf8(
+            store
+                .conversation_goal_context(&source, scope.conversation_id, target.target)
+                .await?
+        )?
+        .contains("independent-new-work")
+    );
+    assert!(
+        store
+            .conversation_inputs(&actor, scope, None, 25, f.now)
+            .await?
+            .iter()
+            .all(|input| input.reference.id != retry.id)
+    );
+    let receipt_scope = ConversationMessageScope {
+        agent_id: scope.agent_id,
+        conversation_id: scope.conversation_id,
+    };
+    let page = store
+        .conversation_messages(
+            &actor,
+            &receipt_scope,
+            ConversationMessageWindow::Latest,
+            25,
+            f.now,
+        )
+        .await?;
+    let ids: Vec<_> = page
+        .messages
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.receipt.source_input_id.as_deref(),
+                Some(id) if id == first.id || id == retry.id
+            )
+        })
+        .map(|item| item.receipt.id.as_str())
+        .collect();
+    assert_eq!(ids, vec![a.as_str(), b.as_str(), c.as_str()]);
+    Ok(())
 }
 
 async fn exercise_consumer(

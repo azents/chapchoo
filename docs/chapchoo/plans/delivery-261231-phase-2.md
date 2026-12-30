@@ -31,6 +31,8 @@ runtime configuration change is required by this slice.
 
 ## Checkpoint
 
-The three reconnect regressions pass with macOS's canonical temporary
+Eight native refresh tests passed with macOS's canonical temporary
 directory. The fixture preserves the original operation's possible
 forwarding after reattachment and observes no optional-tool rebind.
+The macOS pre-push gate passed. The local bundle launched with the
+installed app's signing identity and verified designated requirement.

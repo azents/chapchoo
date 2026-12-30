@@ -520,6 +520,7 @@ service ConnectorCapture {
   // Sealed attachment input body only. Attachment bytes use the separate transfer service.
   rpc PullStagedInput(StagedInputChunkRequest) returns (InputChunk);
   rpc ReportInput(InputReport) returns (InputReportAcknowledgement);
+  rpc ReportInputInsertion(InputInsertionReport) returns (InputInsertionReceipt);
   rpc ReportNative(NativeStateReport) returns (google.protobuf.Empty);
   rpc ReportModel(ModelObservationReport) returns (google.protobuf.Empty);
   rpc ReserveModelStart(ModelStartRequest) returns (ModelStartAdmission);
@@ -886,6 +887,16 @@ message InputReport {
   // Attempt error is queue failure, not evidence of physical nonexecution.
   oneof result { string inserted_native_message_id = 3; google.protobuf.Empty steered = 4; google.protobuf.Empty failed = 5; google.protobuf.Empty attempt_error = 6; }
 }
+message InputInsertionReport {
+  CaptureSource source = 1;
+  InputCommand command = 2;
+  string publication_id = 3;
+  oneof event {
+    string native_item_id = 4;
+    string journal_entry_id = 5;
+  }
+}
+message InputInsertionReceipt { string message_id = 1; }
 message AttachmentPickupReport {
   AttachmentPickupRequest pickup = 1;
   string stage_call_id = 2;

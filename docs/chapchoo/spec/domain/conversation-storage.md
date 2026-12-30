@@ -270,6 +270,18 @@ as provenance without an owning input foreign key. A conversation-scoped
 [request-key reservation](#conversation-identity-and-product-input) prevents
 reusing the accepted key after its outgoing row is removed. A deliberate new
 submission gets a fresh key and its own input.
+
+The independent Connector text-result interface requires a grant bound to the
+authenticated execution, native source, session and publication marker. It
+uses the producer event identity to append each distinct verified insertion
+in receipt order. The result commit consumes the matching outgoing row
+when present. A later duplicate returns the original message ID. A result can
+still record a receipt after the outgoing row has been removed. The first
+receipt replaces the grant's retained text with a reference to the immutable
+message. Only consumption of the original outgoing row can settle the Work
+that was bound at its acceptance. The existing dispatchers request legacy
+grants. Store and wire fixtures exercise the independent reporting interface.
+
 Successful pickup creates the ordinary user receipt. If Control cannot verify
 an attachment pickup within its observation budget, it fails that exact queued
 input and releases its claim. It retains the accepted text, complete attachment

@@ -163,6 +163,23 @@ pub(super) async fn exercise(
         bytes.extend(chunk.content);
     }
     assert_eq!(bytes, text.as_bytes());
+    let ungranted_insertion = c::InputInsertionReport {
+        source: Some(context.source.clone()),
+        command: Some(command.clone()),
+        publication_id: claim.clone(),
+        event: Some(c::input_insertion_report::Event::NativeItemId(
+            "no-independent-grant".into(),
+        )),
+    };
+    assert_eq!(
+        client
+            .report_input_insertion(authenticated(ungranted_insertion, context.key)?)
+            .await
+            .err()
+            .ok_or("Legacy grant admitted an independent result")?
+            .code(),
+        Code::NotFound
+    );
     let report = c::InputReport {
         source: Some(context.source.clone()),
         command: Some(command.clone()),

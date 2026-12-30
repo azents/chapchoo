@@ -659,7 +659,7 @@ impl Store {
                     return Err(StoreError::Conflict);
                 }
             }
-            super::work::accept_reply_work!(connection, dialect, row.id, now);
+            super::work::accept_reply_work!(connection, dialect, row.id, id, now);
             Ok(ConversationInputAdmission::Accepted(
                 ConversationInputReceipt {
                     id: id.to_dto(EntityKind::ConversationOperation),
