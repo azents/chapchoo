@@ -18,7 +18,7 @@ started only for the compact drawer's second-server journey.
 
 ## Toolchain and commands
 
-Install Xcode 27.2 (27B52) and its iOS 27.2 Simulator runtime, including the
+Install Xcode 27.2 or a later 27.x release and the iOS 27.2 Simulator runtime, including the
 iPhone 17 device type. The app's deployment target is iOS 18. The native tests run on the pinned current simulator runtime. Use Python 3.11 or later for the
 asset and artifact scripts. `swift/toolchain.sh` pins XcodeGen and SwiftLint
 with their official SHA-256 digests. The selected Xcode supplies `swift-format`.
@@ -72,7 +72,7 @@ memory dump.
 This capture does not determine the XCTest outcome. Use `simulator-build.log` or
 `archive.log` for packaging failures. CI retains the diagnostics and screenshot
 with the run. A custom Xcode location can be selected with `DEVELOPER_DIR`;
-the version and build are still checked.
+the build script checks the version range and records the actual version and build in the artifact manifest.
 
 ## Download or use artifacts
 
