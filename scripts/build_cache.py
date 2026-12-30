@@ -16,6 +16,8 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import BinaryIO
 
+import tomllib
+
 if __package__:
     from .build_inventory import LIMIT, git_output, shared_store
     from .build_metrics import Metrics, acquire, activity, execute
@@ -282,6 +284,10 @@ def run(
         env.setdefault("IOS_BUILD_JOBS", "2")
         if kind in ("cargo", "web"):
             macos_build_defaults(env)
+            # The shared cache moves local units using the pinned Cargo layout.
+            # rustup discovers the pin by working directory, not --manifest-path.
+            with (ROOT / "rust/rust-toolchain.toml").open("rb") as pin:
+                env["RUSTUP_TOOLCHAIN"] = tomllib.load(pin)["toolchain"]["channel"]
             env["CARGO_BUILD_BUILD_DIR"] = str(work)
             webpack = directory / f"{identity}-webpack"
             if webpack.is_symlink():

@@ -76,8 +76,15 @@ def discover(
                     add(prefix / profile / name, "Cargo")
         add(target / "doc", "Rustdoc")
 
+    def is_build_directory(path: Path) -> bool:
+        return (
+            path.suffix not in (".app", ".xcarchive", ".xcresult", ".dSYM")
+            and not path.is_symlink()
+            and path.is_dir()
+        )
+
     def xcode(directory: Path) -> None:
-        if not directory.is_dir():
+        if not is_build_directory(directory):
             return
         for name in (
             "Build",
@@ -90,6 +97,31 @@ def discover(
             "SDKExplicitPrecompiledModules",
         ):
             add(directory / name, "Xcode")
+
+    def swift_packages(tools: Path) -> None:
+        generator = tools / "rpc-codegen"
+        add(generator / "out", "SwiftPM")
+        if include_packages:
+            # Keep dependency mirrors out of the per-command scan.
+            add(tools / "app-packages", "Swift packages")
+            for name in ("repositories", "checkouts", "artifacts"):
+                add(generator / name, "Swift packages")
+
+    def xcode_runs(directory: Path, depth: int) -> None:
+        # Xcode accepts arbitrary -derivedDataPath names. Only inspect the
+        # build root and two levels below it, never the whole product tree.
+        if not is_build_directory(directory):
+            return
+        if (
+            directory.name.endswith("DerivedData")
+            or directory.name in ("Derived", "derived-data", "derived")
+            or (directory / "Build/Intermediates.noindex").is_dir()
+            or (directory / "ModuleCache.noindex").is_dir()
+        ):
+            xcode(directory)
+        if depth:
+            for child in directory.glob("*"):
+                xcode_runs(child, depth - 1)
 
     for target in targets:
         cargo(target)
@@ -104,22 +136,10 @@ def discover(
         cargo(root / "rust/target")
         cargo(root / "rust/apps/desktop/target")
         cargo(root / "target")
-        add(root / "swift/.tools/rpc-codegen/out", "SwiftPM")
-        if include_packages:
-            # Older and unmanaged worktrees keep their own dependency mirrors.
-            # Walking them on every build would slow even unrelated commands.
-            tools = root / "swift/.tools"
-            add(tools / "app-packages", "Swift packages")
-            for name in ("repositories", "checkouts", "artifacts"):
-                add(tools / "rpc-codegen" / name, "Swift packages")
-        for pattern in (
-            "swift/.build/*DerivedData",
-            "swift/.build/*/*DerivedData",
-            "swift/apps/*/DerivedData",
-            "swift/.build/*/Derived",
-        ):
-            for directory in root.glob(pattern):
-                xcode(directory)
+        swift_packages(root / "swift/.tools")
+        xcode_runs(root / "swift/.build", 2)
+        for directory in root.glob("swift/apps/*/DerivedData"):
+            xcode(directory)
         for pattern in (
             "node_modules/.cache",
             ".turbo",
@@ -147,15 +167,22 @@ def discover(
         xcode(path)
     for base in temporary:
         for path in base.glob("*[cC]hapchoo*"):
-            if not path.is_dir() or path.is_symlink():
+            if not is_build_directory(path):
                 continue
             if path.name.endswith("-swift-modules"):
                 add(path, "Swift")
             cargo(path / "target")
             if (path / ".rustc_info.json").exists():
                 cargo(path)
-            for name in ("", "Derived", "derived", "DerivedData", "derived-data"):
-                xcode(path / name)
+            xcode(path)
+            for base_dir in (path, path / "work"):
+                if not is_build_directory(base_dir):
+                    continue
+                swift_packages(base_dir)
+                for name in ("Derived", "derived", "DerivedData", "derived-data"):
+                    xcode(base_dir / name)
+                for run in base_dir.glob("ios-run.*"):
+                    xcode(run / "DerivedData")
     return {
         p: category
         for p, category in paths.items()

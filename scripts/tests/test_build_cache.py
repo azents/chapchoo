@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import tomllib
+
 from scripts.build_cache import (
     LIMIT,
     allocated,
@@ -246,6 +248,21 @@ elif file.read_bytes() != b"compressed":
         self.assertEqual(prune(self.root, limit), limit)
         self.assertEqual(recent.read_bytes(), b"new")
         self.assertFalse(any(turbo.iterdir()))
+
+    @patch.dict(os.environ, {"RUSTUP_TOOLCHAIN": "stable"})
+    def test_managed_commands_use_repository_pin_outside_rust_directory(self):
+        pin = Path(__file__).resolve().parents[2] / "rust/rust-toolchain.toml"
+        expected = tomllib.loads(pin.read_text())["toolchain"]["channel"]
+        command = [
+            sys.executable,
+            "-c",
+            "import os, sys; sys.exit(os.environ['RUSTUP_TOOLCHAIN'] != sys.argv[1])",
+            expected,
+        ]
+        for kind in ("cargo", "web"):
+            with self.subTest(kind=kind):
+                self.assertEqual(run(self.root, command, kind), 0)
+        self.assertEqual(os.environ["RUSTUP_TOOLCHAIN"], "stable")
 
     def test_retains_cargo_units_even_when_a_later_crate_fails(self):
         command = [
@@ -1103,6 +1120,44 @@ else:
                 allocated(path) + (allocated(path / "entry") if path.is_dir() else 0)
                 for path in caches
             ),
+        )
+
+    def test_inventory_recognizes_named_xcode_builds_without_counting_archives(self):
+        root = self.root.resolve()
+        checkout = root / "repo"
+        builds = checkout / "swift/.build"
+        temp = root / "tmp"
+        work = temp / "chapchoo-tests.123/work"
+        caches = {
+            builds / "OuterDerivedData/DerivedData/Build": "Xcode",
+            builds / "taskview/Build": "Xcode",
+            builds / "taskview/Index.noindex": "Xcode",
+            builds / "prototype/dd/ModuleCache.noindex": "Xcode",
+            work / "ios-run.123/DerivedData/Build": "Xcode",
+            work / "rpc-codegen/out": "SwiftPM",
+            temp
+            / "chapchoo-test/ios-run.456/DerivedData/SDKStatCaches.noindex": "Xcode",
+        }
+        for item in caches:
+            item.mkdir(parents=True)
+        (builds / "taskview/Build/Intermediates.noindex").mkdir()
+        for item in [
+            builds / "distribution/Build",
+            builds / "release/Chapchoo.xcarchive/ModuleCache.noindex",
+            builds / "results.xcresult/A/ModuleCache.noindex",
+            root / "other/ModuleCache.noindex",
+            temp / "Chapchoo.xcarchive/Build",
+            temp / "unrelated/work/ios-run.123/DerivedData/Build",
+            work / "ios-run.123/screenshots",
+            work / "rpc-codegen/checkouts",
+        ]:
+            item.mkdir(parents=True)
+        (builds / "linked").symlink_to(root / "other")
+        (work / "ios-run.linked").symlink_to(builds / "OuterDerivedData")
+        self.assertEqual(discover({checkout}, {temp}, root), caches)
+        caches[work / "rpc-codegen/checkouts"] = "Swift packages"
+        self.assertEqual(
+            discover({checkout}, {temp}, root, include_packages=True), caches
         )
 
     def test_rejects_linked_active_directory(self):
