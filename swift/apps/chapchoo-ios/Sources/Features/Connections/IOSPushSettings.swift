@@ -9,31 +9,21 @@ struct IOSPushSettings: View {
   var body: some View {
     NavigationStack {
       List {
-        if push.authorization == .denied || push.authorization == .notDetermined {
-          Button("Enable Notifications") { Task { await push.enable() } }
-        }
-        if push.choices.isEmpty {
+        if !push.hasRoute {
           Text("This server has no compatible push service.")
             .foregroundStyle(ChapchooTheme.quiet)
-        }
-        ForEach(push.choices, id: \.id) { choice in
-          Button {
-            Task { await push.choose(choice, active: active) }
-          } label: {
-            HStack {
-              Text(choice.name)
-              Spacer()
-              if push.binding?.choiceID == choice.id {
-                Image(systemName: "checkmark").accessibilityLabel("Selected")
-              }
-            }
-          }
-          .disabled(push.changing)
+        } else if push.binding == nil || push.authorization == .denied
+          || push.authorization == .notDetermined
+        {
+          Button("Enable Notifications") { Task { await push.enable(active) } }
+            .buttonStyle(.borderedProminent)
+            .disabled(push.changing)
         }
         if push.binding != nil {
           Button("Turn Off Notifications", role: .destructive) {
             Task { await push.unbind(active) }
           }
+          .buttonStyle(.bordered)
           .disabled(push.changing)
         }
         if let error = push.error { Text(error).foregroundStyle(ChapchooTheme.quiet) }

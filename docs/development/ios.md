@@ -104,6 +104,14 @@ requires separate Apple signing and provisioning. The CI
 archive is unsigned; exporting an installable IPA or submitting it to
 TestFlight requires a signed archive and the distribution team's credentials.
 
+For push-enabled builds, pass `CHAPCHOO_PUSH_ORIGIN=https://push.example.org`
+as an Xcode build setting alongside the distributor's `CHAPCHOO_APP_BUNDLE_ID`.
+Use the publisher's HTTPS origin without a path, credentials, query or fragment.
+Check `ChapchooPushOrigin`, `CFBundleIdentifier` and `ChapchooPushEnvironment`
+in the archived app's Info.plist before export. The origin is public build
+metadata. Keep all APNs signing material on the publisher. An unset origin
+leaves remote push disabled. See [delivery](../chapchoo/spec/domain/ios-delivery.md).
+
 ## References
 
 - [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/)

@@ -95,9 +95,9 @@
     "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
   },
   "swift/apps/chapchoo-ios/Tests/NotificationProtectionTests.swift": {
-    "tests": 3,
-    "lines": 78,
-    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+    "tests": 4,
+    "lines": 106,
+    "reason": "The iOS app target owns IOSPush, its generated Swift RPC choices, Mac pairing and CryptoKit notification keys. Exercise build routing with the app's actual types."
   },
   "swift/apps/chapchoo-ios/Tests/RelayWindowTests.swift": {
     "tests": 2,
