@@ -565,19 +565,21 @@
             "enabled": {
               "type": "boolean"
             },
-            "proxyImage": {
-              "type": "string",
-              "pattern": "^$|^[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}$"
-            },
             "ingressNamespace": {
               "type": "string",
               "maxLength": 63,
               "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            },
+            "ingressPodLabels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "required": [
             "enabled",
-            "proxyImage",
+            "ingressPodLabels",
             "ingressNamespace"
           ]
         }

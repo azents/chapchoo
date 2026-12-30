@@ -349,7 +349,10 @@ canonical, random, base64url bearer. Only the originating service holds the
 sender seed used by the recipient to authenticate this route. The gateway
 binds its credential to the configured forwarder choice ID advertised in
 `ListNotificationDeliveryChoices`. A separate gateway origin must be HTTPS.
-The embedded gateway listens on loopback behind the operator's HTTPS proxy.
+The embedded gateway accepts explicit loopback sockets behind an HTTPS proxy.
+For Kubernetes, `pod:8080` selects the Pod address from `POD_IP` and requires
+network isolation to the operator's HTTPS controller. Wildcard listeners
+are rejected.
 There is no built-in active official endpoint.
 
 The gateway exposes the versioned `/v1/push/enroll`, `/v1/push/bind`,
@@ -361,10 +364,10 @@ per destination and stores provider tokens encrypted. It forwards only the
 sealed preview and generic APNs routing and presentation metadata.
 
 In Helm, `push.existingSecret` and `push.topic` enable direct publishing on
-Client or combined Pods. Missing credentials leave delivery unavailable until
-a restart with valid credentials. The optional `push.gateway.enabled` sidecar
-forwards only the four POST routes from the operator's ingress namespace.
-It has no access to the Secret or the projected Kubernetes API token.
+Client or combined Pods. The enabled configuration requires all selected
+Secret entries at Pod startup. With `push.gateway.enabled`, the ClusterIP
+Service targets the backend directly. A NetworkPolicy restricts that port to
+controller Pods matching both the configured namespace and Pod labels.
 See the [chart configuration](../../../../infra/charts/chapchoo/README.md#ios-push-notifications)
 for key formats and rollout checks.
 

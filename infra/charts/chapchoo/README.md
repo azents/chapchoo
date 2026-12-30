@@ -295,15 +295,18 @@ Keep the seed stable across replicas. Only Pods serving Client RPCs mount it.
 
 For one authorized external sender, add its forwarder choice ID as
 `gateway-sender` and the matching random base64url bearer as
-`gateway-credential`. Enable `push.gateway.enabled`, pin an nginx image
-by SHA-256 in `push.gateway.proxyImage` and set `push.gateway.ingressNamespace`
-to the namespace of the HTTPS controller Pods. Route only POST requests to
+`gateway-credential`. Enable `push.gateway.enabled`. Set
+`push.gateway.ingressNamespace` and `push.gateway.ingressPodLabels` to the
+namespace and identifying labels of the HTTPS controller Pods. Enforce the
+included NetworkPolicy in the cluster. Route only POST requests to
 `/v1/push/enroll`, `/v1/push/bind`, `/v1/push/deliver` and `/v1/push/revoke`
-to the release's `-push` ClusterIP on port 8080. Keep TLS at the controller,
-enforce the included NetworkPolicy and allow outbound HTTPS to APNs.
+to the release's `-push` ClusterIP on port 8080. TLS terminates at the
+controller. The backend binds directly to its Pod IP via the Downward API.
+Allow outbound HTTPS to APNs.
 
-The backend reads credentials at startup. Missing or invalid keys disable
-the affected push route while RPCs remain available. Roll the Client or
-combined Deployment after provisioning or rotating the Secret. Check startup
+When configured, the Secret and all selected keys must exist before new
+Client or combined Pods can start. Kubernetes retries mounting late Secrets
+automatically. Roll the Deployment after rotating credentials. Invalid values
+disable the affected push route while RPCs remain available. Check startup
 warnings and verify delivery to a registered device. RPC readiness alone
 does not verify APNs. The Admin notification policy stays editable.
