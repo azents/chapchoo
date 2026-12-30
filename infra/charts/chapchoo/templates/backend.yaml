@@ -8,6 +8,10 @@
 {{- $context := dict "root" $ "component" (printf "backend-%s" $group) }}
 {{- $selection := $group }}{{- if eq $group "combined" }}{{- $selection = "client,admin,control" }}{{- end }}
 {{- $control := has $group (list "combined" "control") }}
+{{- $token := and $control $.Values.kubernetesProvider.enabled (eq $.Values.kubernetesProvider.authentication.method "service-account") }}
+{{- $push := $.Values.push }}
+{{- $publish := and (has $group (list "combined" "client")) $push.existingSecret }}
+{{- $gateway := and $publish $push.gateway.enabled }}
 {{- $business := "chapchoo.accounts.TeamManagement" }}
 {{- if eq $group "admin" }}{{- $business = "chapchoo.accounts.Installation" }}{{- else if eq $group "control" }}{{- $business = "chapchoo.control.ProviderConnection" }}{{- end }}
 ---
@@ -27,11 +31,37 @@ spec:
     metadata:
       labels:
         {{- include "chapchoo.selector" $context | fromJson | toYaml | nindent 8 }}
+      {{- if $gateway }}
+      annotations:
+        checksum/push-proxy: {{ $.Files.Get "files/push-proxy.conf" | sha256sum }}
+      {{- end }}
     spec:
       automountServiceAccountToken: false
-      {{- if and $control $.Values.kubernetesProvider.enabled (eq $.Values.kubernetesProvider.authentication.method "service-account") }}
+      {{- if $token }}
       serviceAccountName: {{ include "chapchoo.fullname" $ }}-control
+      {{- end }}
+      {{- if or $token $publish }}
       volumes:
+        {{- if $publish }}
+        - name: push-keys
+          secret:
+            secretName: {{ $push.existingSecret | quote }}
+            optional: true
+            items:
+              - {key: apns-key, path: apns.p8}
+              - {key: sender-seed, path: sender-seed}
+              {{- if $gateway }}
+              - {key: gateway-credential, path: gateway-credential}
+              {{- end }}
+        {{- end }}
+        {{- if $gateway }}
+        - name: push-proxy
+          configMap:
+            name: {{ include "chapchoo.fullname" $ }}-push
+        - name: push-tmp
+          emptyDir: {medium: Memory, sizeLimit: 8Mi}
+        {{- end }}
+        {{- if $token }}
         - name: kubernetes-api
           projected:
             sources:
@@ -43,6 +73,7 @@ spec:
                   items:
                     - path: namespace
                       fieldRef: {fieldPath: metadata.namespace}
+      {{- end }}
       {{- end }}
       terminationGracePeriodSeconds: {{ $.Values.terminationGracePeriodSeconds }}
       {{- with $.Values.imagePullSecrets }}
@@ -70,6 +101,31 @@ spec:
                   key: redis-url
             {{- end }}
             {{- include "chapchoo.backendEnv" $ | fromJsonArray | toYaml | nindent 12 }}
+            {{- if $publish }}
+            - name: CHAPCHOO_APNS_TOPIC
+              value: {{ $push.topic | quote }}
+            - name: CHAPCHOO_APNS_ENVIRONMENT
+              value: {{ $push.environment | quote }}
+            - name: CHAPCHOO_APNS_KEY_FILE
+              value: /var/run/chapchoo-push/apns.p8
+            - name: CHAPCHOO_PUSH_SENDER_SEED_FILE
+              value: /var/run/chapchoo-push/sender-seed
+            - name: CHAPCHOO_APNS_TEAM_ID
+              valueFrom:
+                secretKeyRef: {name: {{ $push.existingSecret | quote }}, key: team-id, optional: true}
+            - name: CHAPCHOO_APNS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: {{ $push.existingSecret | quote }}, key: key-id, optional: true}
+            {{- if $gateway }}
+            - name: CHAPCHOO_PUSH_GATEWAY_LISTEN
+              value: "127.0.0.1:8090"
+            - name: CHAPCHOO_PUSH_GATEWAY_SENDER
+              valueFrom:
+                secretKeyRef: {name: {{ $push.existingSecret | quote }}, key: gateway-sender, optional: true}
+            - name: CHAPCHOO_PUSH_GATEWAY_CREDENTIAL_FILE
+              value: /var/run/chapchoo-push/gateway-credential
+            {{- end }}
+            {{- end }}
             {{- $attachments := $.Values.chatAttachments }}
             {{- $storageConfigured := or $attachments.endpoint $attachments.admission }}
             {{- if eq $group "admin" }}
@@ -129,9 +185,14 @@ spec:
               value: {{ include "chapchoo.providerBootstrap" $ | quote }}
             {{- end }}
             {{- end }}
-          {{- if and $control $.Values.kubernetesProvider.enabled (eq $.Values.kubernetesProvider.authentication.method "service-account") }}
+          {{- if or $token $publish }}
           volumeMounts:
+            {{- if $publish }}
+            - {name: push-keys, mountPath: /var/run/chapchoo-push, readOnly: true}
+            {{- end }}
+            {{- if $token }}
             - {name: kubernetes-api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+          {{- end }}
           {{- end }}
           startupProbe:
             grpc: {port: 50051, service: chapchoo.liveness}
@@ -152,6 +213,22 @@ spec:
             {{- toYaml $.Values.backend.resources | nindent 12 }}
           securityContext:
             {{- include "chapchoo.securityContext" $ | fromJson | toYaml | nindent 12 }}
+        {{- if $gateway }}
+        - name: push-proxy
+          image: {{ $push.gateway.proxyImage | quote }}
+          command: ["nginx", "-g", "daemon off;"]
+          ports:
+            - {name: push-http, containerPort: 8080}
+          volumeMounts:
+            - {name: push-proxy, mountPath: /etc/nginx, readOnly: true}
+            - {name: push-tmp, mountPath: /tmp}
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            {{- include "chapchoo.securityContext" $ | fromJson | toYaml | nindent 12 }}
+        {{- end }}
 {{- end }}
 {{- range $group := list "client" "admin" "control" }}
 {{- $selected := printf "backend-%s" $group }}

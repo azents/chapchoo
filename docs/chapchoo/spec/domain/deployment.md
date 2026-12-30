@@ -360,6 +360,14 @@ The gateway bounds request sizes, expires unused enrollments, limits delivery
 per destination and stores provider tokens encrypted. It forwards only the
 sealed preview and generic APNs routing and presentation metadata.
 
+In Helm, `push.existingSecret` and `push.topic` enable direct publishing on
+Client or combined Pods. Missing credentials leave delivery unavailable until
+a restart with valid credentials. The optional `push.gateway.enabled` sidecar
+forwards only the four POST routes from the operator's ingress namespace.
+It has no access to the Secret or the projected Kubernetes API token.
+See the [chart configuration](../../../../infra/charts/chapchoo/README.md#ios-push-notifications)
+for key formats and rollout checks.
+
 A Mac owner can authorize a forwarder for paired phones by configuring
 `push-forwarder.json` in the Mac app's local installation data directory.
 Its fields are `origin`, `application_id`, `environment`,

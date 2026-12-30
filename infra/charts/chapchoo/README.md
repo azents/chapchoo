@@ -283,3 +283,27 @@ Live Helm/Argo full-sync, Kubernetes retirement/storage/CNI and external TLS gat
 remain unexecuted without approved disposable cluster/namespace, images,
 exposure/TLS and existing DB/key/data scope. Synthetic SDK/process/browser tests
 must not be reported as those live gates.
+
+## iOS push notifications
+
+Leave `push.existingSecret` empty to disable APNs configuration. For direct
+delivery, set it to an existing Secret name and set `push.topic` to the exact
+application identifier. `push.environment` defaults to `production`, required
+for TestFlight. Store the PEM .p8 as `apns-key`, the Apple identifiers as
+`team-id` and `key-id`, and 32 random raw bytes as `sender-seed` in the Secret.
+Keep the seed stable across replicas. Only Pods serving Client RPCs mount it.
+
+For one authorized external sender, add its forwarder choice ID as
+`gateway-sender` and the matching random base64url bearer as
+`gateway-credential`. Enable `push.gateway.enabled`, pin an nginx image
+by SHA-256 in `push.gateway.proxyImage` and set `push.gateway.ingressNamespace`
+to the namespace of the HTTPS controller Pods. Route only POST requests to
+`/v1/push/enroll`, `/v1/push/bind`, `/v1/push/deliver` and `/v1/push/revoke`
+to the release's `-push` ClusterIP on port 8080. Keep TLS at the controller,
+enforce the included NetworkPolicy and allow outbound HTTPS to APNs.
+
+The backend reads credentials at startup. Missing or invalid keys disable
+the affected push route while RPCs remain available. Roll the Client or
+combined Deployment after provisioning or rotating the Secret. Check startup
+warnings and verify delivery to a registered device. RPC readiness alone
+does not verify APNs. The Admin notification policy stays editable.

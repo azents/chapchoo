@@ -74,6 +74,19 @@
 {{- end -}}
 
 {{- define "chapchoo.validate" -}}
+{{- $push := .Values.push -}}
+{{- if $push.existingSecret -}}
+{{- if not .Values.backend.enabled -}}{{- fail "push.existingSecret requires backend.enabled" -}}{{- end -}}
+{{- $_ := required "push.topic is required for APNs" $push.topic -}}
+{{- if and (eq $push.topic "com.chapchoo.ios.beta") (ne $push.environment "production") -}}
+{{- fail "Chapchoo Beta requires production APNs" -}}
+{{- end -}}
+{{- end -}}
+{{- if $push.gateway.enabled -}}
+{{- $_ := required "push.gateway requires push.existingSecret" $push.existingSecret -}}
+{{- $_ := required "push.gateway.proxyImage must pin nginx by digest" $push.gateway.proxyImage -}}
+{{- $_ := required "push.gateway.ingressNamespace must identify the HTTPS proxy namespace" $push.gateway.ingressNamespace -}}
+{{- end -}}
 {{- if .Values.kubernetesProvider.enabled -}}
 {{- $provider := .Values.kubernetesProvider -}}
 {{- $namespace := include "chapchoo.providerNamespace" . -}}
