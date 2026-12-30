@@ -423,6 +423,7 @@ impl AccountHost {
                     native,
                     attachments: Some(attachments),
                     retirement: Some(retirement),
+                    restart_operation: None,
                 },
             );
             let result = run.await;

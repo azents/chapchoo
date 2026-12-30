@@ -8,7 +8,7 @@ pub use forwarding::ConversationContinuationContext;
 
 pub(super) use forwarding::require_continuation_order;
 
-const AUTOMATIC_ADMISSION_LIMIT: i64 = 3;
+pub(super) const AUTOMATIC_ADMISSION_LIMIT: i64 = 3;
 
 pub struct ConversationNormalEnding {
     pub target: ConversationDeliveryTarget,

@@ -22,6 +22,7 @@ pub struct Store {
     pub(crate) pools: Pools,
     pub(crate) cipher: Arc<CredentialCipher>,
     pub(crate) admission: Arc<()>,
+    pub(crate) restarts: Arc<crate::conversations::restart::Restarts>,
 }
 
 impl fmt::Debug for Store {
@@ -173,6 +174,7 @@ impl Store {
             cipher,
             changes: chapchoo_changes::Hub::memory(),
             admission: Arc::new(()),
+            restarts: Arc::default(),
         })
     }
 
@@ -194,6 +196,7 @@ impl Store {
             cipher,
             changes: chapchoo_changes::Hub::memory(),
             admission: Arc::new(()),
+            restarts: Arc::default(),
         })
     }
 }

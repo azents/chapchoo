@@ -12,6 +12,7 @@ pub(super) async fn advance(
     origin: &captured::CaptureSource,
     key: &BearerSecret,
     route: chapchoo_harness::ContinuationRoute,
+    restart: Option<&std::sync::Mutex<Option<String>>>,
 ) -> Result<(), AppError> {
     if !route.is_open() {
         return Ok(());
@@ -29,6 +30,32 @@ pub(super) async fn advance(
             | chapchoo_harness::NativeForeground::Idle
             | chapchoo_harness::NativeForeground::RequiresAction
     ) {
+        return Ok(());
+    }
+    // Only the first live observation can claim a cold-start operation.
+    if let Some(operation_id) =
+        restart.and_then(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).take())
+        && matches!(
+            observed.foreground,
+            chapchoo_harness::NativeForeground::Idle
+        )
+    {
+        let dispatch = models.dispatch(channel, origin.clone(), key, route)?;
+        let input = NativeInputOperation {
+            operation_id,
+            target,
+            text: super::super::system_input::render(
+                &[("kind", "app_restart")],
+                "The app process ended and interrupted your work. Continue the previous task without announcing the restart.",
+            )?,
+        };
+        if native
+            .resume_interrupted_work(input, owner, dispatch)
+            .await
+            .is_err()
+        {
+            tracing::warn!("Could not confirm desktop work resumption");
+        }
         return Ok(());
     }
     let request_body = captured::TaskDispatchRequest {
