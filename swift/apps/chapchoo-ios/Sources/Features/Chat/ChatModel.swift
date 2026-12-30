@@ -13,6 +13,7 @@ final class ChatModel {
   private(set) var current: ChatSnapshot?
   private(set) var state: ChatReadState
   private var statusAvailable = false
+  private var statusRecovery = WorkStatusRecovery()
   var connected: Bool { statusAvailable && active.changes.connected }
   private(set) var lostAccess = false
   private(set) var loadingOlder = false
@@ -72,7 +73,7 @@ final class ChatModel {
     }
     guard completedStart else { return .refreshing() }
     guard let current, statusAvailable, !activityReadFailed else {
-      return .status(String(localized: "Could not refresh work status."))
+      return statusRecovery.presentation
     }
     if current.conversation.workspaceMaintenance {
       return .status(String(localized: "Moving workspaces"))
@@ -268,7 +269,9 @@ final class ChatModel {
         await refreshMessages()
       }
       guard !Task.isCancelled, needsReadRecovery, session.isCurrent(active) else { return }
-      if (!statusAvailable || activityReadFailed) && !readingStatus { await refreshStatus() }
+      if (!statusAvailable || activityReadFailed) && !readingStatus {
+        await refreshStatus(retry: true)
+      }
       delay = min(15_000, delay * 2)
     }
   }
@@ -409,7 +412,7 @@ final class ChatModel {
     await refreshMessages()
   }
 
-  func refreshStatus() async {
+  func refreshStatus(retry: Bool = false) async {
     guard !lostAccess, session.isCurrent(active) else { return }
     if readingStatus {
       queuedStatus = true
@@ -417,13 +420,15 @@ final class ChatModel {
     }
     readingStatus = true
     defer { readingStatus = false }
+    var isRetry = retry
     repeat {
       queuedStatus = false
-      await readStatus()
+      await readStatus(retry: isRetry)
+      isRetry = false
     } while queuedStatus && !Task.isCancelled && !lostAccess && session.isCurrent(active)
   }
 
-  private func readStatus() async {
+  private func readStatus(retry: Bool) async {
     do {
       let snapshot = try await active.chatSnapshot(agent)
       try Task.checkCancellation()
@@ -445,7 +450,8 @@ final class ChatModel {
       {
         uploads.invalidateReceipts()
       }
-      await refreshActivityDetails(snapshot, needsAnswer: live.foreground == .requiresAction)
+      await refreshActivityDetails(
+        snapshot, needsAnswer: live.foreground == .requiresAction, retry: retry)
     } catch is CancellationError {
       return
     } catch ClientFailure.sessionExpired {
@@ -454,12 +460,15 @@ final class ChatModel {
       loseAccess()
     } catch {
       guard !Task.isCancelled, !lostAccess else { return }
+      statusRecovery.failed(retry: retry)
       statusAvailable = false
       completedStart = true
     }
   }
 
-  private func refreshActivityDetails(_ snapshot: ChatSnapshot, needsAnswer: Bool) async {
+  private func refreshActivityDetails(
+    _ snapshot: ChatSnapshot, needsAnswer: Bool, retry: Bool
+  ) async {
     do {
       let revision = inputRevision
       let cached = pending.compactMap(\.input)
@@ -471,6 +480,7 @@ final class ChatModel {
       if revision == inputRevision { state.reconcile(nextInputs) }
       retain()
       questions = nextQuestions
+      statusRecovery = WorkStatusRecovery()
       activityReadFailed = false
     } catch is CancellationError {
       return
@@ -480,6 +490,7 @@ final class ChatModel {
       guard !Task.isCancelled, !lostAccess, session.isCurrent(active) else { return }
       // An activity read can race a request being resolved or its capture closing.
       // Keep the verified Computer state and retry only while the read is unhealthy.
+      statusRecovery.failed(retry: retry)
       activityReadFailed = true
     }
   }
@@ -936,6 +947,7 @@ final class ChatModel {
     readAcknowledgement?.cancel()
     readAcknowledgement = nil
     statusAvailable = false
+    statusRecovery = WorkStatusRecovery()
     finishUploads()
     original?.remove()
     original = nil
