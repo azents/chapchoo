@@ -557,6 +557,25 @@ elif sys.argv[1] == 'fail':
         self.assertEqual(metrics.shared, 42 * 1024)
         self.assertEqual(metrics.missed_samples, 0)
 
+    def test_reports_reuse_from_fixture_target_without_reading_checkout_timings(self):
+        metrics = Metrics(self.root, self.root, "server build")
+        metrics.started_ns = 0
+        target = self.root / "fixture/target"
+        for directory, count in ((target, 15), (self.root / "rust/target", 3)):
+            reports = directory / "cargo-timings"
+            reports.mkdir(parents=True)
+            (reports / "cargo-timing-test.html").write_text(
+                f"<td>Fresh units:</td><td>{count}</td><td>Total units:</td><td>16</td>"
+            )
+        with (
+            patch.dict(os.environ, CARGO_TARGET_DIR=str(target)),
+            patch.object(metrics, "sample"),
+        ):
+            metrics.finish(0, 0, 0, self.root)
+        self.assertEqual(
+            metrics.summaries, ["Cargo reused 15/16 units in unknown time"]
+        )
+
     def test_reports_actual_cargo_reuse(self):
         fixture = self.root / "report.html"
         fixture.write_text(

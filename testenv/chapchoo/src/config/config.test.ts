@@ -13,6 +13,7 @@ import test from "node:test";
 import {
   assemblyArtifacts,
   buildEnvironment,
+  sourceBuild,
   installedPackageRoot,
   safeEnvironment,
   dockerFixtureConfig,
@@ -42,6 +43,93 @@ void test("only build children inherit the Cargo profile and Apple toolchain", (
     for (const [key, value] of saved) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
+    }
+  }
+});
+
+void test("local source assemblies reuse the compiler lock without forwarding cache or service settings", () => {
+  const keys = [
+    "CI",
+    "CHAPCHOO_BUILD_CACHE_ACTIVE",
+    "CARGO_BUILD_BUILD_DIR",
+    "CARGO_TARGET_DIR",
+    "CHAPCHOO_WEBPACK_CACHE",
+    "CHAPCHOO_SECRET_KEY",
+  ];
+  const saved = new Map(keys.map((key) => [key, process.env[key]]));
+  const server = { fixture: "/fixture" };
+  const app = { cwd: "/repo/typescript/apps/web", swcCache: "/fixture/swc" };
+  try {
+    for (const key of keys) {
+      delete process.env[key];
+    }
+    process.env.CHAPCHOO_SECRET_KEY = "fixture-only";
+    const [python, serverArgs, rust, serverEnv] = sourceBuild(
+      "/repo",
+      server,
+      "darwin",
+    );
+    assert.equal(python, "python3");
+    assert.deepEqual(serverArgs, [
+      "/repo/scripts/build_cache.py",
+      "cargo",
+      "cargo",
+      "build",
+      "--locked",
+      "-p",
+      "chapchoo",
+      "--bin",
+      "chapchoo",
+      "--timings",
+    ]);
+    assert.equal(rust, "/repo/rust");
+    assert.equal(serverEnv.CHAPCHOO_SECRET_KEY, undefined);
+    assert.equal(serverEnv.CARGO_TARGET_DIR, "/fixture/target");
+    const [web, webArgs, cwd, webEnv] = sourceBuild("/repo", app, "darwin");
+    assert.equal(web, "python3");
+    assert.deepEqual(webArgs, [
+      "/repo/scripts/build_cache.py",
+      "web",
+      join(app.cwd, "node_modules/.bin/next"),
+      "build",
+      "--webpack",
+    ]);
+    assert.equal(cwd, app.cwd);
+    assert.equal(webEnv.SWC_NATIVE_BINDING_CACHE, app.swcCache);
+    assert.equal(webEnv.CHAPCHOO_SECRET_KEY, undefined);
+    const linux = sourceBuild("/repo", server, "linux");
+    assert.equal(linux[0], "cargo");
+    assert.equal(linux[3].CARGO_TARGET_DIR, undefined);
+    process.env.CI = "true";
+    assert.equal(sourceBuild("/repo", server, "darwin")[0], "cargo");
+    delete process.env.CI;
+
+    process.env.CHAPCHOO_BUILD_CACHE_ACTIVE = "1";
+    process.env.CARGO_BUILD_BUILD_DIR = "/cache/rust";
+    process.env.CHAPCHOO_WEBPACK_CACHE = "/cache/webpack";
+    const nested = sourceBuild("/repo", server, "darwin");
+    assert.equal(nested[0], "cargo");
+    assert.equal(nested[3].CARGO_BUILD_BUILD_DIR, "/cache/rust");
+    assert.equal(nested[3].CHAPCHOO_WEBPACK_CACHE, undefined);
+    const next = sourceBuild("/repo", app, "darwin");
+    assert.equal(next[0], join(app.cwd, "node_modules/.bin/next"));
+    assert.equal(next[3].CHAPCHOO_WEBPACK_CACHE, "/cache/webpack");
+    assert.equal(next[3].CARGO_BUILD_BUILD_DIR, undefined);
+    for (const key of keys) {
+      assert.equal(safeEnvironment()[key], undefined);
+    }
+    process.env.CARGO_BUILD_BUILD_DIR = "relative";
+    assert.throws(
+      () => sourceBuild("/repo", server, "darwin"),
+      /active build cache/,
+    );
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
     }
   }
 });
