@@ -29,6 +29,32 @@ pub(super) struct CaptureSync {
     stop: CancellationToken,
 }
 impl CaptureSync {
+    pub(super) async fn retire_and_drain_inputs(
+        &self,
+        shutdown: chapchoo_harness::NativeShutdown,
+        channel: Channel,
+        origin: captured::CaptureSource,
+        key: &BearerSecret,
+    ) -> Result<(), AppError> {
+        let held_source = async {
+            let owner = self.native.authentication_binding().await?;
+            let capture = self.native.capture_reader().current_source().await?;
+            Ok::<_, chapchoo_harness::Error>(capture.zip(owner))
+        };
+        let held_source = tokio::time::timeout(Duration::from_secs(1), held_source).await;
+        let (retirement, drained) = shutdown.retire().await?;
+        if retirement != chapchoo_harness::Retirement::Quiescent || !drained {
+            return Ok(());
+        }
+        if let Ok(Ok(Some((capture, owner)))) = held_source {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                input_results::drain_after_retirement(capture, owner, channel, origin, key),
+            )
+            .await??;
+        }
+        Ok(())
+    }
     pub(super) fn new(
         native: NativeHandle,
         ordering: super::server_tools::Ordering,

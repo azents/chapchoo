@@ -12,7 +12,7 @@ use std::{error::Error, path::Path};
 
 pub const SQLITE_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/sqlite");
 pub const POSTGRES_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgres");
-pub(crate) const VERSIONS: [&str; 70] = [
+pub(crate) const VERSIONS: [&str; 71] = [
     "00000000000001",
     "00000000000002",
     "00000000000003",
@@ -83,6 +83,7 @@ pub(crate) const VERSIONS: [&str; 70] = [
     "00000000000068",
     "00000000000069",
     "00000000000070",
+    "00000000000071",
 ];
 const PG_LOCK: i64 = 1_960_261_029;
 #[cfg(test)]
@@ -147,6 +148,15 @@ fn prepared_product_query() -> String {
         "agent_conversations",
         "conversation_inputs",
         "conversation_input_request_keys",
+        "chat_input_admissions",
+        "chat_input_publication_drains",
+        "chat_input_dispatch_handoffs",
+        "chat_input_ready_preparations",
+        "chat_spent_uploads",
+        "chat_request_files",
+        "chat_publication_file_sets",
+        "chat_publication_files",
+        "chat_result_files",
         "conversation_input_results",
         "conversation_input_text_grants",
         "conversation_messages",

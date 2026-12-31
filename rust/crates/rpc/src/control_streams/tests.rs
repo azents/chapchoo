@@ -111,6 +111,7 @@ pub(super) async fn entry(
         Arc::new(Connection {
             target,
             voice_context_version: 0,
+            input_epoch: OwnerInputEpoch::Legacy,
             prepared,
             credential,
             calls,

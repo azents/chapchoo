@@ -1,6 +1,7 @@
 //! Stream-independent native operation waiters and bounded later-result publication.
 mod answers;
 mod attachments;
+pub(super) use attachments::publish_attachment_insertion;
 mod captions;
 pub(super) use attachments::AttachmentRoute;
 mod leases;
@@ -480,6 +481,11 @@ impl Operations {
         let models = self.models.clone();
         let voice_retirement = self.voice_retirement.clone();
         let input_report_slots = self.input_report_slots.clone();
+        let publication_deadline = command
+            .publication
+            .as_ref()
+            .map(|publication| operation_deadline(Some(publication.expires_at)))
+            .transpose()?;
         self.tasks.spawn(async move {
             let outcome = async {
                 use chapchoo_harness::{NativeInputObservation, NativePromptAcceptance};
@@ -593,7 +599,7 @@ impl Operations {
                         &admitted_route.key,
                         admitted_route.restore_route.clone(),
                     )?;
-                    let deadline = operation_deadline(Some(publication.expires_at))?;
+                    let deadline = publication_deadline.ok_or("Missing publication deadline")?;
                     ticket.attempting(true);
                     return Ok(native
                         .prompt_independently(
@@ -604,6 +610,8 @@ impl Operations {
                                 execution_id: binding.execution_id.clone(),
                                 operation_id: command.operation_id.clone(),
                                 marker: publication.id.clone(),
+                                admission_order: publication.admission_order,
+                                attachment: None,
                             },
                             binding,
                             dispatch,
@@ -685,8 +693,13 @@ impl Operations {
                     | NativePromptAcceptance::Steered
                     | NativePromptAcceptance::Failed => Ok(result),
                 }
-            }
-            .await;
+            };
+            let outcome = match publication_deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline, outcome)
+                    .await
+                    .unwrap_or_else(|error| Err(error.into())),
+                None => outcome.await,
+            };
             if let Some(publication) = &command.publication {
                 let mut ticket = permit.ordering.take();
                 drop(permit);

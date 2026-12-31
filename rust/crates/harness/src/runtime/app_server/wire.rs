@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -58,8 +61,25 @@ pub(super) struct Client {
     next_id: Mutex<u64>,
     commands: mpsc::Sender<Outbound>,
     reply_changed: Arc<Notify>,
+    ingress_drain: IngressDrain,
 }
 
+#[derive(Clone, Default)]
+pub(in crate::runtime) struct IngressDrain {
+    requested: CancellationToken,
+    exhausted: Arc<AtomicBool>,
+}
+impl IngressDrain {
+    pub(in crate::runtime) fn exhausted(&self) -> bool {
+        self.exhausted.load(Ordering::Acquire)
+    }
+}
+impl Client {
+    pub(super) fn begin_ingress_drain(&self) -> IngressDrain {
+        self.ingress_drain.requested.cancel();
+        self.ingress_drain.clone()
+    }
+}
 struct Outbound {
     line: Zeroizing<String>,
     reply: Option<(u64, oneshot::Sender<Result<Value, i32>>)>,
@@ -185,13 +205,23 @@ pub(super) fn connect_with_requests(
 ) -> (Client, impl Future<Output = Result<(), Error>>) {
     let (commands, outbound) = mpsc::channel(CAPACITY);
     let reply_changed = Arc::new(Notify::new());
+    let ingress_drain = IngressDrain::default();
     (
         Client {
             next_id: Mutex::new(1),
             commands,
             reply_changed: reply_changed.clone(),
+            ingress_drain: ingress_drain.clone(),
         },
-        drive(read, write, done, outbound, reply_changed, ingress),
+        drive(
+            read,
+            write,
+            done,
+            outbound,
+            reply_changed,
+            ingress_drain,
+            ingress,
+        ),
     )
 }
 
@@ -201,6 +231,7 @@ async fn drive(
     done: CancellationToken,
     mut outbound: mpsc::Receiver<Outbound>,
     reply_changed: Arc<Notify>,
+    drain: IngressDrain,
     mut ingress: impl FnMut(&str, Value) -> Result<Option<ServerReply>, Error>,
 ) -> Result<(), Error> {
     let codec = || LinesCodec::new_with_max_length(super::super::MAX_LINE);
@@ -211,12 +242,17 @@ async fn drive(
     let mut incoming = BTreeMap::<RequestId, PendingServerRequest>::new();
     let mut answers = FuturesUnordered::new();
     let mut generation = 0_u64;
+    let mut read_only = false;
     loop {
         pending.retain(|_, reply| !reply.is_closed());
         tokio::select! {
             () = done.cancelled() => return Ok(()),
+            () = drain.requested.cancelled(), if !read_only => {
+                read_only = true;
+                outbound.close();
+            }
             () = reply_changed.notified() => {},
-            command = outbound.recv(), if pending.len() < CAPACITY => {
+            command = outbound.recv(), if !read_only && pending.len() < CAPACITY => {
                 let Some(command) = command else { return Ok(()) };
                 if let Some((id, reply)) = command.reply {
                     if issued_through.checked_add(1) != Some(id) {
@@ -231,11 +267,22 @@ async fn drive(
                 // owner must retire this process before admitting a successor.
                 tokio::select! {
                     () = done.cancelled() => return Ok(()),
+                    () = drain.requested.cancelled() => {
+                        read_only = true;
+                        outbound.close();
+                    }
                     result = output.send(command.line.as_str()) => result.map_err(|_| Error::Protocol)?,
                 }
             }
             line = input.next() => {
-                let line = line.ok_or(Error::Protocol)?.map_err(|_| Error::Protocol)?;
+                let Some(line) = line else {
+                    if drain.requested.is_cancelled() {
+                        drain.exhausted.store(true, Ordering::Release);
+                        return Ok(());
+                    }
+                    return Err(Error::Protocol);
+                };
+                let line = line.map_err(|_| Error::Protocol)?;
                 let message: Value = serde_json::from_str(&line).map_err(|_| Error::Protocol)?;
                 if !message.is_object() {
                     return Err(Error::Protocol);
@@ -245,6 +292,9 @@ async fn drive(
                         return Err(Error::Protocol);
                     }
                     let id = message.get("id").map(request_id).transpose()?;
+                    if id.is_some() && drain.requested.is_cancelled() {
+                        continue;
+                    }
                     if id.as_ref().is_some_and(|id| incoming.contains_key(id)) {
                         return Err(Error::Protocol);
                     }
@@ -263,7 +313,7 @@ async fn drive(
                     // Reject over-capacity requests before allowing them to be
                     // captured as user-answerable. Do not drop an open request.
                     if let Some(id) = &id && answers.len() >= CAPACITY {
-                        send_response(&mut output, &done, &error_response(id, -32603)).await?;
+                        send_response(&mut output, &done, &drain.requested, &error_response(id, -32603)).await?;
                         continue;
                     }
                     let thread = id.as_ref().and_then(|_| {
@@ -272,7 +322,7 @@ async fn drive(
                     match (id, ingress(&line, message)?) {
                         #[cfg(test)]
                         (Some(_), Some(ServerReply::Immediate(response))) => {
-                            send_response(&mut output, &done, &response).await?;
+                            send_response(&mut output, &done, &drain.requested, &response).await?;
                         }
                         (Some(id), Some(ServerReply::Deferred(answer))) => {
                             let thread = thread.ok_or(Error::Protocol)?;
@@ -287,7 +337,7 @@ async fn drive(
                             });
                         }
                         (Some(id), None) => {
-                            send_response(&mut output, &done, &error_response(&id, -32601)).await?;
+                            send_response(&mut output, &done, &drain.requested, &error_response(&id, -32601)).await?;
                         }
                         (None, None) => {}
                         (None, Some(_)) => return Err(Error::Protocol),
@@ -309,7 +359,7 @@ async fn drive(
                     }
                 }
             }
-            answer = answers.next(), if !answers.is_empty() => {
+            answer = answers.next(), if !read_only && !answers.is_empty() => {
                 let Some((id, epoch, answer)) = answer else { return Err(Error::Protocol) };
                 if !incoming.get(&id).is_some_and(|entry| entry.generation == epoch) {
                     continue;
@@ -321,7 +371,7 @@ async fn drive(
                     Ok(Err(_)) => error_response(&id, -32603),
                     Err(_) => continue,
                 };
-                send_response(&mut output, &done, &response).await?;
+                send_response(&mut output, &done, &drain.requested, &response).await?;
             }
         }
     }
@@ -342,6 +392,7 @@ fn error_response(id: &RequestId, code: i32) -> Value {
 async fn send_response(
     output: &mut FramedWrite<impl AsyncWrite + Unpin, LinesCodec>,
     done: &CancellationToken,
+    draining: &CancellationToken,
     response: &Value,
 ) -> Result<(), Error> {
     let line = Zeroizing::new(serde_json::to_string(response).map_err(|_| Error::Protocol)?);
@@ -349,7 +400,9 @@ async fn send_response(
         return Err(Error::Protocol);
     }
     tokio::select! {
+        biased;
         () = done.cancelled() => Ok(()),
+        () = draining.cancelled() => Ok(()),
         result = output.send(line.as_str()) => result.map_err(|_| Error::Protocol),
     }
 }

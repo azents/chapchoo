@@ -28,6 +28,7 @@ pub enum ConversationForwardingAdmission {
     /// Only this result authorizes the operation owner to cross the boundary.
     Granted(ConversationForwardingGrant),
     Existing(ConversationInputDelivery),
+    EarlierReadyInput,
 }
 pub struct ConversationForwardingGrant {
     pub execution_id: String,
@@ -47,6 +48,11 @@ pub enum NativeInputEvent<'a> {
 pub struct IndependentTextInsertion<'a> {
     pub publication_id: &'a str,
     pub event: NativeInputEvent<'a>,
+}
+pub struct IndependentAttachmentInsertion<'a> {
+    pub insertion: IndependentTextInsertion<'a>,
+    pub stage_call_id: &'a str,
+    pub originals: &'a [PickedUpOriginal<'a>],
 }
 enum ForwardingKind<'a> {
     LegacyText,
@@ -103,6 +109,7 @@ safe_debug!(
     ConversationInputChunk,
     NativeInputEvent<'_>,
     IndependentTextInsertion<'_>,
+    IndependentAttachmentInsertion<'_>,
     AttachmentPickupCompletion<'_>,
     PickedUpOriginal<'_>,
     AttachmentForwardingStage<'_>
@@ -185,6 +192,8 @@ struct TextGrant {
     accepted_at: i64,
     #[diesel(sql_type=diesel::sql_types::Bool)]
     awaiting_first_result: bool,
+    #[diesel(sql_type=Nullable<IdentitySql>)]
+    first_message_id: Option<EntityId>,
 }
 
 #[derive(diesel::QueryableByName)]
@@ -326,6 +335,61 @@ enum InputBodyGrant<'a> {
 }
 
 impl Store {
+    /// The Connector checks this on its serial command loop. Once the call is
+    /// checked it reaches enqueue or refusal before the loop reads its successor.
+    pub async fn check_independent_input_handoff(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        draft: &ConversationOperationForwarding<'_>,
+        publication: &str,
+        call: &str,
+    ) -> Result<(), StoreError> {
+        if !valid_stage_call_id(call) {
+            return Err(StoreError::InvalidInput);
+        }
+        let (agent, conversation, operation) = ids(draft)?;
+        let grant = EntityId::from_dto(EntityKind::ConversationOperation, publication)?;
+        let connection_id = EntityId::from_dto(EntityKind::Connection, source.connection_id)?;
+        operation!(self, |connection, dialect| {
+            let row =
+                super::records::source_conversation!(connection, dialect, source, conversation);
+            let route = connector!(connection, dialect, source);
+            current(&row, agent, draft.target)?;
+            if !route.independent_input {
+                return Err(StoreError::InvalidTransition);
+            }
+            super::input_queue::require_consumer!(connection, dialect, operation, publication);
+            let now = crate::directory::database_now!(connection, dialect);
+            let matched = diesel::sql_query(dialect.query(
+                "UPDATE chat_input_dispatch_handoffs SET checked_call_id=?
+                 WHERE publication_id=? AND connection_id=? AND expires_at>?
+                    AND (checked_call_id IS NULL OR checked_call_id=?)
+                    AND EXISTS (
+                        SELECT 1 FROM conversation_input_text_grants g
+                        WHERE g.publication_id=chat_input_dispatch_handoffs.publication_id
+                          AND g.operation_id=? AND g.conversation_id=? AND g.execution_id=?
+                          AND g.source_snapshot=? AND g.native_session_id=?
+                    )",
+            ))
+            .bind::<Text, _>(call)
+            .bind::<IdentitySql, _>(grant)
+            .bind::<IdentitySql, _>(connection_id)
+            .bind::<BigInt, _>(now)
+            .bind::<Text, _>(call)
+            .bind::<IdentitySql, _>(operation)
+            .bind::<IdentitySql, _>(conversation)
+            .bind::<IdentitySql, _>(route._execution_id)
+            .bind::<Text, _>(draft.target.snapshot.as_str())
+            .bind::<Text, _>(draft.target.native_session.as_str())
+            .execute(connection)
+            .await?;
+            if matched != 1 {
+                return Err(StoreError::InvalidTransition);
+            }
+            Ok(())
+        })
+    }
+
     /// Read only a sealed operation's exact input under current execution/source
     /// authority. A byte chunk may split a UTF-8 code point.
     pub async fn connector_input_chunk(
@@ -424,6 +488,16 @@ impl Store {
                 (row, route)
             };
             current(&row, agent, draft.target)?;
+            if independent_text::publication_drained!(
+                connection,
+                dialect,
+                id,
+                route._execution_id,
+                draft.target.snapshot.as_str(),
+                draft.target.native_session.as_str()
+            ) {
+                return Err(StoreError::InvalidTransition);
+            }
             let previous =
                 delivery!(connection, dialect, operation).ok_or(StoreError::InvalidTransition)?;
             if let InputBodyGrant::Staged {
@@ -571,6 +645,8 @@ impl Store {
         if authority.input_id != draft.operation_id {
             return Err(StoreError::InvalidInput);
         }
+        self.mark_independent_publication_ready(authority, expected, draft)
+            .await?;
         self.begin_conversation_input_forwarding_for(
             super::authority::OwnerAuthority::Queued(authority),
             expected,
@@ -592,6 +668,8 @@ impl Store {
         if authority.input_id != draft.operation_id {
             return Err(StoreError::InvalidInput);
         }
+        self.mark_independent_publication_ready(authority, expected, draft)
+            .await?;
         self.begin_conversation_input_forwarding_for(
             super::authority::OwnerAuthority::Queued(authority),
             expected,
@@ -600,6 +678,46 @@ impl Store {
             ForwardingKind::Attachment(stage),
         )
         .await
+    }
+    async fn mark_independent_publication_ready(
+        &self,
+        authority: &ConversationInputAuthority,
+        expected: &crate::ResolvedRoute,
+        draft: &ConversationOperationForwarding<'_>,
+    ) -> Result<(), StoreError> {
+        let (agent, conversation, operation) = ids(draft)?;
+        operation!(self, |connection, dialect| {
+            if !super::input_admissions::is_independent_admission!(
+                connection,
+                dialect,
+                conversation,
+                operation
+            ) {
+                return Ok(());
+            }
+            let (owner, _) = super::waiting::queued_owned_agent!(connection, dialect, authority)
+                .ok_or(StoreError::InvalidTransition)?;
+            let (route, _) =
+                dispatch_route!(connection, dialect, expected, owner.computer_id, agent);
+            let row = conversation!(connection, dialect, conversation);
+            current(&row, agent, draft.target)?;
+            if !route.independent_input {
+                return Err(StoreError::InvalidTransition);
+            }
+            let connection_id =
+                EntityId::from_dto(EntityKind::Connection, &expected.component.connection_id)?;
+            diesel::sql_query(dialect.query(
+                "UPDATE conversation_inputs SET publication_ready_connection_id=?
+                 WHERE id=? AND queue_state='PENDING' AND NOT EXISTS (
+                    SELECT 1 FROM conversation_input_delivery WHERE operation_id=conversation_inputs.id
+                 )",
+            ))
+            .bind::<IdentitySql, _>(connection_id)
+            .bind::<IdentitySql, _>(operation)
+            .execute(connection)
+            .await?;
+            Ok(())
+        })
     }
     async fn begin_conversation_input_forwarding_for(
         &self,
@@ -623,6 +741,41 @@ impl Store {
             };
             let (route, session_id) =
                 dispatch_route!(connection, dialect, expected, owner.computer_id, agent);
+            let independent = super::input_admissions::is_independent_admission!(
+                connection, dialect, id, operation_id
+            );
+            if independent && (!route.independent_input || matches!(kind, ForwardingKind::LegacyText)) {
+                return Err(StoreError::InvalidTransition);
+            }
+            if independent {
+                let now = crate::directory::database_now!(connection, dialect);
+                let connection_id = EntityId::from_dto(EntityKind::Connection, &expected.component.connection_id)?;
+                let earlier = diesel::sql_query(dialect.query(
+                    "SELECT EXISTS (SELECT 1 FROM conversation_inputs prior
+                       JOIN conversation_inputs current ON current.id=?
+                         AND current.conversation_id=prior.conversation_id AND prior.input_order<current.input_order
+                       WHERE prior.queue_state='PENDING' AND prior.readiness_waiting=FALSE
+                         AND prior.consumer_expires_at>? AND prior.publication_ready_connection_id=?
+                         AND (NOT EXISTS (
+                           SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=prior.id
+                         ) OR EXISTS (
+                           SELECT 1 FROM conversation_input_text_grants g
+                           JOIN chat_input_dispatch_handoffs h ON h.publication_id=g.publication_id
+                           WHERE g.operation_id=prior.id AND h.checked_call_id IS NULL
+                             AND h.connection_id=prior.publication_ready_connection_id AND h.expires_at>?
+                         ))) AS ready",
+                ))
+                .bind::<IdentitySql, _>(operation_id)
+                .bind::<BigInt, _>(now)
+                .bind::<IdentitySql, _>(connection_id)
+                .bind::<BigInt, _>(now)
+                .get_result::<super::authority::InputReadiness>(connection)
+                .await?
+                .ready;
+                if earlier {
+                    return Ok(ConversationForwardingAdmission::EarlierReadyInput);
+                }
+            }
             let row = conversation!(connection, dialect, id);
             current(&row, agent, draft.target)?;
             let input = input!(connection, dialect, id, operation_id).reference()?;
@@ -757,15 +910,17 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             super::input_queue::require_consumer!(connection, dialect, operation_id, claim_id);
-            if let ForwardingKind::Attachment(stage) = kind {
-                if stage.require_live_hosted_mount {
+            let mount_identity = if let ForwardingKind::Attachment(stage) = kind {
+                let mount = if stage.require_live_hosted_mount {
                     crate::kubernetes_mounts::require_live_hosted_mount!(
                         connection,
                         dialect,
                         route.computer_id,
                         expected.component.connection_id.as_str()
-                    );
-                }
+                    )
+                } else {
+                    None
+                };
                 let manifest = super::attachment_pickup::pending_manifest!(
                     connection,
                     dialect,
@@ -775,9 +930,17 @@ impl Store {
                 if !super::attachment_pickup::matches_manifest(&manifest, stage.measured) {
                     return Err(StoreError::Conflict);
                 }
-            }
+                mount.map(|proof| proof.ext4_root)
+            } else {
+                None
+            };
             super::input_queue::require_consumer!(connection,dialect,operation_id,claim_id);
-            if matches!(kind, ForwardingKind::IndependentText) {
+            if independent || matches!(kind, ForwardingKind::IndependentText) {
+                if independent_text::publication_drained!(
+                    connection,dialect,id,route._execution_id,draft.target.snapshot.as_str(),draft.target.native_session.as_str()
+                ) {
+                    return Err(StoreError::InvalidTransition);
+                }
                 let publication_id = EntityId::from_dto(EntityKind::ConversationOperation, claim_id)?;
                 let inserted = diesel::sql_query(dialect.query(
                     "INSERT INTO conversation_input_text_grants(
@@ -796,6 +959,47 @@ impl Store {
                 .execute(connection)
                 .await?;
                 if inserted != 1 {
+                    return Err(StoreError::Integrity);
+                }
+                if independent {
+                    let now = crate::directory::database_now!(connection, dialect);
+                    diesel::sql_query(dialect.query(
+                        "INSERT INTO chat_input_dispatch_handoffs(publication_id,connection_id,expires_at)
+                         VALUES(?,?,?)",
+                    ))
+                    .bind::<IdentitySql, _>(publication_id)
+                    .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::Connection, &expected.component.connection_id)?)
+                    .bind::<BigInt, _>(now.saturating_add(2_000))
+                    .execute(connection)
+                    .await?;
+                }
+            }
+            if independent && let ForwardingKind::Attachment(stage) = kind {
+                diesel::sql_query(dialect.query(
+                    "INSERT INTO chat_publication_file_sets(conversation_id,operation_id,stage_call_id,mount_identity)
+                     VALUES(?,?,?,?)",
+                ))
+                .bind::<IdentitySql, _>(id)
+                .bind::<IdentitySql, _>(operation_id)
+                .bind::<Text, _>(stage.call_id)
+                .bind::<Nullable<Binary>, _>(mount_identity.as_deref())
+                .execute(connection)
+                .await?;
+                let copied = diesel::sql_query(dialect.query(
+                    "INSERT INTO chat_publication_files(
+                        conversation_id,operation_id,attachment_id,owner_user_id,ordinal,pending_object_id,size_bytes,sha256
+                     )
+                     SELECT r.conversation_id,r.operation_id,r.attachment_id,r.owner_user_id,r.ordinal,
+                            p.object_id,p.size_bytes,p.sha256
+                     FROM chat_request_files r JOIN chat_attachment_objects p
+                       ON p.attachment_id=r.attachment_id AND p.namespace='PENDING' AND p.completed_at IS NOT NULL
+                     WHERE r.conversation_id=? AND r.operation_id=?",
+                ))
+                .bind::<IdentitySql, _>(id)
+                .bind::<IdentitySql, _>(operation_id)
+                .execute(connection)
+                .await?;
+                if copied == 0 || copied != stage.measured.len() {
                     return Err(StoreError::Integrity);
                 }
             }
@@ -869,6 +1073,66 @@ impl Store {
                     .bind::<BigInt,_>(now)
                     .bind::<IdentitySql,_>(operation)
                     .execute(connection).await?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Transport supplied a definite non-admission for this single sealed
+    /// invocation. Revoke its retained payload, keeping the spent owner key.
+    pub async fn reject_unforwarded_independent_input(
+        &self,
+        authority: &ConversationInputAuthority,
+        execution: &str,
+    ) -> Result<(), StoreError> {
+        let (conversation, operation, claim, execution, agent) = (
+            EntityId::from_dto(EntityKind::Conversation, &authority.conversation_id)?,
+            EntityId::from_dto(EntityKind::ConversationOperation, &authority.input_id)?,
+            EntityId::from_dto(EntityKind::ConversationOperation, &authority.claim_id)?,
+            EntityId::from_dto(EntityKind::Execution, execution)?,
+            EntityId::from_dto(EntityKind::Agent, &authority.agent_id)?,
+        );
+        operation!(self, notify_after events, |connection, dialect| {
+            if super::waiting::queued_owned_agent!(connection, dialect, authority).is_none() {
+                return Ok(());
+            }
+            let changed = diesel::sql_query(dialect.query(
+                "UPDATE conversation_inputs SET queue_state='ERROR',readiness_waiting=FALSE,wake_predecessor=NULL,
+                    consumer_claim_id=NULL,consumer_expires_at=0,failure_cause='TRANSPORT_UNAVAILABLE'
+                 WHERE id=? AND conversation_id=? AND queue_state='PENDING' AND consumer_claim_id=?
+                  AND EXISTS (SELECT 1 FROM chat_input_admissions a
+                      WHERE a.id=conversation_inputs.id AND a.conversation_id=conversation_inputs.conversation_id
+                        AND a.agent_id=? AND a.accepted_at IS NOT NULL)
+                  AND EXISTS (SELECT 1 FROM conversation_input_text_grants g
+                      WHERE g.conversation_id=conversation_inputs.conversation_id AND g.operation_id=conversation_inputs.id
+                        AND g.publication_id=conversation_inputs.consumer_claim_id
+                        AND g.execution_id=? AND g.first_message_id IS NULL)",
+            ))
+            .bind::<IdentitySql, _>(operation)
+            .bind::<IdentitySql, _>(conversation)
+            .bind::<IdentitySql, _>(claim)
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(execution)
+            .execute(connection)
+            .await?;
+            if changed == 1 {
+                diesel::sql_query(dialect.query(
+                    "DELETE FROM conversation_input_delivery WHERE operation_id=? AND execution_id=? AND delivery_state='POSSIBLE'",
+                ))
+                .bind::<IdentitySql, _>(operation)
+                .bind::<IdentitySql, _>(execution)
+                .execute(connection)
+                .await?;
+                diesel::sql_query(dialect.query(
+                    "DELETE FROM conversation_input_text_grants
+                     WHERE conversation_id=? AND operation_id=? AND publication_id=? AND first_message_id IS NULL",
+                ))
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<IdentitySql, _>(operation)
+                .bind::<IdentitySql, _>(claim)
+                .execute(connection)
+                .await?;
+                events.push(chapchoo_changes::Change::Conversation(authority.conversation_id.clone()));
             }
             Ok(())
         })
@@ -1068,6 +1332,9 @@ impl Store {
                 super::records::source_conversation!(connection, dialect, source, conversation);
             let route = connector!(connection, dialect, source);
             current(&row, agent, draft.target)?;
+            if independent_text::has_grant!(connection, dialect, conversation, operation_id) {
+                return Err(StoreError::InvalidTransition);
+            }
             let mac=diesel::sql_query(dialect.query("SELECT (kind='LOCAL') AS paused FROM computers WHERE id=?"))
                 .bind::<IdentitySql,_>(route.computer_id).get_result::<crate::computers::Gate>(connection).await?.paused;
             if !report.originals.iter().all(|f| super::valid_original(mac,f.identity_kind,f.path,f.volume_identity,f.file_identity)) {
@@ -1254,13 +1521,14 @@ impl Store {
             if !previous.matches(route._execution_id, draft.target) {
                 return Err(StoreError::Conflict);
             }
-            if previous.attachment_pickup_key.is_some() {
+            if previous.attachment_pickup_key.is_some() && publication_id.is_none() {
                 // Neither a generic attempt error nor its transport is proof of
                 // non-delivery; leave possible attachment forwarding untouched.
                 return Err(StoreError::InvalidTransition);
             }
             let failure = if publication_id.is_some() {
-                "UPDATE conversation_inputs SET queue_state='ERROR',readiness_waiting=FALSE,wake_predecessor=NULL,consumer_claim_id=NULL,consumer_expires_at=0
+                "UPDATE conversation_inputs SET queue_state='ERROR',readiness_waiting=FALSE,wake_predecessor=NULL,
+                   failure_cause=COALESCE(failure_cause,'MISSING_DELIVERY_EVIDENCE'),consumer_claim_id=NULL,consumer_expires_at=0
                  WHERE id=? AND conversation_id=? AND queue_state='PENDING'"
             } else {
                 "UPDATE conversation_inputs SET queue_state='ERROR' WHERE id=? AND conversation_id=?"

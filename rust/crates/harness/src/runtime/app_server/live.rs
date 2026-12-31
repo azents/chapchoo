@@ -854,6 +854,9 @@ impl LiveThread {
             let _ = tokio::time::timeout(Duration::from_secs(2), receipt.receive()).await;
         }
     }
+    pub(in crate::runtime) fn begin_ingress_drain(&self) -> super::wire::IngressDrain {
+        self.connection.client.begin_ingress_drain()
+    }
 
     pub(in crate::runtime) fn pending(&self) -> Result<Vec<InteractiveRequest>, Error> {
         let ingress = &self.connection.ingress;

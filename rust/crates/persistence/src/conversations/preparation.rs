@@ -129,6 +129,10 @@ pub enum ConversationPreparationAdmission {
         operation_id: String,
         facts: ConversationPreparationFacts,
     },
+    SharedReadyInput {
+        operation_id: String,
+        target: ConversationDeliveryTarget,
+    },
 }
 macro_rules! safe_debug {($($name:ty),+)=>{$(impl fmt::Debug for $name {
     fn fmt(&self,f:&mut fmt::Formatter<'_>)->fmt::Result {f.write_str(concat!(stringify!($name),"([REDACTED])"))}
@@ -450,6 +454,7 @@ impl Store {
             expected,
             draft,
             claim_id,
+            None,
         )
         .await
     }
@@ -459,6 +464,17 @@ impl Store {
         expected: &crate::ResolvedRoute,
         draft: &ConversationInputPreparation<'_>,
     ) -> Result<ConversationPreparationAdmission, StoreError> {
+        self.queued_begin_configured_input_preparation(authority, expected, draft, None)
+            .await
+    }
+
+    pub async fn queued_begin_configured_input_preparation(
+        &self,
+        authority: &ConversationInputAuthority,
+        expected: &crate::ResolvedRoute,
+        draft: &ConversationInputPreparation<'_>,
+        required: Option<&chapchoo_domain::ExecutionConfiguration<'_>>,
+    ) -> Result<ConversationPreparationAdmission, StoreError> {
         if authority.input_id != draft.operation_id {
             return Err(StoreError::InvalidInput);
         }
@@ -467,6 +483,7 @@ impl Store {
             expected,
             draft,
             &authority.claim_id,
+            required,
         )
         .await
     }
@@ -476,6 +493,7 @@ impl Store {
         expected: &crate::ResolvedRoute,
         draft: &ConversationInputPreparation<'_>,
         claim_id: &str,
+        required: Option<&chapchoo_domain::ExecutionConfiguration<'_>>,
     ) -> Result<ConversationPreparationAdmission, StoreError> {
         let (agent, id, operation) = ids(draft)?;
         operation!(self, |connection, dialect| {
@@ -596,13 +614,52 @@ impl Store {
                 retired = true;
             };
             let selected = system_prompts::selected_preparation!(connection, dialect, id);
+            let configuration_current = if let (Some(required), Some(selected)) =
+                (required, &selected)
+                && selected.preparation_state == "READY"
+                && super::input_admissions::is_independent_admission!(
+                    connection, dialect, id, operation
+                ) {
+                #[derive(diesel::QueryableByName)]
+                struct AppliedConfiguration {
+                    #[diesel(sql_type=Text)]
+                    sources_json: String,
+                    #[diesel(sql_type=Binary)]
+                    tool_catalog: Vec<u8>,
+                }
+                let evidence = diesel::sql_query(dialect.query(
+                    "SELECT sources_json,tool_catalog FROM project_instruction_evidence
+                     WHERE conversation_id=? AND operation_id=? AND applied_at IS NOT NULL",
+                ))
+                .bind::<IdentitySql, _>(id)
+                .bind::<IdentitySql, _>(selected.operation_id)
+                .get_result::<AppliedConfiguration>(connection)
+                .await
+                .optional()?;
+                if let Some(evidence) = evidence {
+                    let instructions = serde_json::from_str(&evidence.sources_json)
+                        .map_err(|_| StoreError::Integrity)?;
+                    chapchoo_domain::ExecutionConfiguration {
+                        instructions: &instructions,
+                        tools: &evidence.tool_catalog,
+                    }
+                    .initialization_for(required)
+                        != chapchoo_domain::Initialization::BeforeInput
+                } else {
+                    false
+                }
+            } else {
+                true
+            };
             if let Some((operation_id, facts)) = covered {
-                if selected.as_ref().is_some_and(|selected| {
-                    selected
-                        .operation_id
-                        .to_dto(EntityKind::ConversationOperation)
-                        == operation_id
-                }) {
+                if configuration_current
+                    && selected.as_ref().is_some_and(|selected| {
+                        selected
+                            .operation_id
+                            .to_dto(EntityKind::ConversationOperation)
+                            == operation_id
+                    })
+                {
                     return Ok(ConversationPreparationAdmission::ObservedStartup {
                         operation_id,
                         facts,
@@ -613,6 +670,65 @@ impl Store {
                     ConversationPreparationState::PossibleForwarding
                 ) {
                     return Err(StoreError::InvalidTransition);
+                }
+            }
+            if configuration_current
+                && super::input_admissions::is_independent_admission!(
+                    connection, dialect, id, operation
+                )
+            {
+                let connection_id =
+                    EntityId::from_dto(EntityKind::Connection, &expected.component.connection_id)?;
+                let selection = super::supply::current_supply!(connection, dialect, agent);
+                let request_id = selection
+                    .saved
+                    .as_ref()
+                    .map(|receipt| receipt.request_id.as_str());
+                #[derive(diesel::QueryableByName)]
+                struct ReadyInput {
+                    #[diesel(sql_type=IdentitySql)]
+                    operation_id: EntityId,
+                    #[diesel(sql_type=Text)]
+                    ready_snapshot: String,
+                    #[diesel(sql_type=Text)]
+                    ready_native_session: String,
+                }
+                let shared = diesel::sql_query(dialect.query(
+                    "SELECT p.operation_id,p.ready_snapshot,p.ready_native_session
+                     FROM chat_input_ready_preparations p
+                     JOIN conversations c ON c.id=p.conversation_id AND c.current_preparation_operation_id=p.operation_id
+                     JOIN project_instruction_evidence e ON e.operation_id=p.operation_id AND e.conversation_id=c.id
+                     LEFT JOIN agent_system_prompts prompt ON prompt.agent_id=c.agent_id
+                     WHERE p.conversation_id=? AND p.execution_id=? AND p.connection_id=?
+                       AND c.source_state='READY' AND p.ready_snapshot=c.source_snapshot AND p.ready_native_session=c.native_session_id
+                       AND (p.selection_request_id=? OR (p.selection_request_id IS NULL AND ? IS NULL))
+                       AND (? IS NULL OR p.ready_snapshot=?)
+                       AND e.applied_at IS NOT NULL AND e.owner_content=COALESCE(prompt.content,'')",
+                ))
+                .bind::<IdentitySql, _>(id)
+                .bind::<IdentitySql, _>(route._execution_id)
+                .bind::<IdentitySql, _>(connection_id)
+                .bind::<Nullable<Text>, _>(request_id)
+                .bind::<Nullable<Text>, _>(request_id)
+                .bind::<Nullable<Text>, _>(input.target_snapshot.as_deref())
+                .bind::<Nullable<Text>, _>(input.target_snapshot.as_deref())
+                .get_result::<ReadyInput>(connection)
+                .await
+                .optional()?;
+                if let Some(shared) = shared {
+                    return Ok(ConversationPreparationAdmission::SharedReadyInput {
+                        operation_id: shared
+                            .operation_id
+                            .to_dto(EntityKind::ConversationOperation),
+                        target: ConversationDeliveryTarget {
+                            snapshot: SnapshotId::parse(shared.ready_snapshot)
+                                .map_err(|_| StoreError::Integrity)?,
+                            native_session: NativeConversationId::parse(
+                                shared.ready_native_session,
+                            )
+                            .map_err(|_| StoreError::Integrity)?,
+                        },
+                    });
                 }
             }
             if selected.is_some_and(|selected| {
@@ -1033,7 +1149,7 @@ impl Store {
                 if state == "FAILED" {
                     diesel::sql_query(
                         dialect
-                            .query("UPDATE conversation_inputs SET queue_state='ERROR' WHERE id=?"),
+                            .query("UPDATE conversation_inputs SET queue_state='ERROR',failure_cause=COALESCE(failure_cause,'PREPARATION_FAILED') WHERE id=?"),
                     )
                     .bind::<IdentitySql, _>(operation)
                     .execute(connection)
@@ -1099,6 +1215,37 @@ impl Store {
                 .bind::<IdentitySql, _>(route._execution_id)
                 .execute(connection)
                 .await?;
+                if input_exists && super::input_admissions::is_independent_admission!(connection, dialect, id, operation) {
+                    let connection_id = EntityId::from_dto(EntityKind::Connection, source.connection_id)?;
+                    diesel::sql_query(dialect.query(
+                        "INSERT INTO chat_input_ready_preparations(
+                            conversation_id,operation_id,execution_id,connection_id,
+                            selection_request_id,ready_snapshot,ready_native_session
+                         ) VALUES(?,?,?,?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET
+                            operation_id=excluded.operation_id,execution_id=excluded.execution_id,connection_id=excluded.connection_id,
+                            selection_request_id=excluded.selection_request_id,ready_snapshot=excluded.ready_snapshot,
+                            ready_native_session=excluded.ready_native_session",
+                    ))
+                    .bind::<IdentitySql, _>(id)
+                    .bind::<IdentitySql, _>(operation)
+                    .bind::<IdentitySql, _>(route._execution_id)
+                    .bind::<IdentitySql, _>(connection_id)
+                    .bind::<Nullable<Text>, _>(previous.selection_request_id.as_deref())
+                    .bind::<Text, _>(snapshot.ok_or(StoreError::Integrity)?)
+                    .bind::<Text, _>(native.ok_or(StoreError::Integrity)?)
+                    .execute(connection)
+                    .await?;
+                    diesel::sql_query(dialect.query(
+                        "UPDATE conversation_inputs SET publication_ready_connection_id=? WHERE id=?
+                          AND queue_state='PENDING' AND NOT EXISTS (
+                              SELECT 1 FROM chat_input_file_links f WHERE f.operation_id=conversation_inputs.id
+                          )",
+                    ))
+                    .bind::<IdentitySql, _>(connection_id)
+                    .bind::<IdentitySql, _>(operation)
+                    .execute(connection)
+                    .await?;
+                }
             }
             Ok(true)
         })

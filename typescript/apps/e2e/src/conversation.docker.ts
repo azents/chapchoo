@@ -731,17 +731,25 @@ test("owner follows Conversation Work and inspects native typed-answer records",
   if (failure) throw failure;
 });
 
-async function finishFixtureQuestion(page: Page): Promise<void> {
+async function finishFixtureQuestion(
+  page: Page,
+  setStep: (step: string) => void,
+): Promise<void> {
   const question = page.getByRole("heading", {
     name: "Review the native fixture choices",
     exact: true,
   });
+  setStep("question-visible");
   await expect(question).toBeVisible();
+  setStep("choose-answer");
   await page.getByRole("radio", { name: "Stable", exact: true }).check();
+  setStep("fill-answer");
   await page
     .getByRole("textbox", { name: "Confirmation note", exact: true })
     .fill("typed native answer");
+  setStep("submit-answer");
   await page.getByRole("button", { name: "Send answers", exact: true }).click();
+  setStep("question-closed");
   await expect(question).toHaveCount(0);
 }
 
@@ -762,11 +770,20 @@ test("a stopped Cloud Computer restores its source and delivers an ordinary mess
   let stage = "prerequisite";
   let failure: Error | null = null;
   let sends = 0;
+  let activityReads = 0;
+  let answers = 0;
+  let answerStatus = 0;
   let bodyStarted: number | null = null;
   const replacementPackage = process.env.CHAPCHOO_E2E_NEXT_PACKAGE_ROOT;
   const replacementImage = process.env.CHAPCHOO_E2E_NEXT_DOCKER_IMAGE;
   page.on("request", (request) => {
     if (request.url().includes("conversations.send")) sends++;
+    if (request.url().includes("conversations.answer")) answers++;
+  });
+  page.on("response", (response) => {
+    if (response.url().includes("conversations.activity")) activityReads++;
+    if (response.url().includes("conversations.answer"))
+      answerStatus = response.status();
   });
   try {
     if (Boolean(replacementPackage) !== Boolean(replacementImage)) {
@@ -828,7 +845,10 @@ test("a stopped Cloud Computer restores its source and delivers an ordinary mess
       await message.fill(text);
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect(publication).toHaveCount(1, { timeout: 180_000 });
-      await finishFixtureQuestion(page);
+      await finishFixtureQuestion(page, (step) => {
+        stage = `seed-previous-product-history/${step}`;
+      });
+      stage = "seed-previous-product-history/receipts";
       await expect(rows).toHaveCount(2);
       originalRows = await rows.evaluateAll((nodes) =>
         nodes.map((node) => node.getAttribute("data-message-id")),
@@ -907,8 +927,10 @@ test("a stopped Cloud Computer restores its source and delivers an ordinary mess
     }
     // Finish the deterministic fixture's question so cleanup owns no waiting
     // responder. This does not attempt unsupported restored-context refresh.
-    stage = "finish-owned-fixture-work";
-    await finishFixtureQuestion(page);
+    await finishFixtureQuestion(page, (step) => {
+      stage = `finish-owned-fixture-work/${step}`;
+    });
+    stage = "finish-owned-fixture-work/receipts";
     await expect(rows).toHaveCount(count * 2);
     if (docker && originalExecution) {
       stage = "fresh-after-cutover";
@@ -959,7 +981,10 @@ test("a stopped Cloud Computer restores its source and delivers an ordinary mess
       await expect(log.getByText(freshText, { exact: true })).toHaveCount(1);
       await expect(log.getByText(text, { exact: true })).toHaveCount(0);
       await expect(rows).toHaveCount(2);
-      await finishFixtureQuestion(page);
+      await finishFixtureQuestion(page, (step) => {
+        stage = `fresh-after-cutover/${step}`;
+      });
+      stage = "fresh-after-cutover/receipts";
       expect(sends).toBe(count + 1);
       expect(await fixture.pendingInputs()).toBe(0);
       expect((await fixture.current()).observedNative?.target).toEqual(
@@ -976,7 +1001,7 @@ test("a stopped Cloud Computer restores its source and delivers an ordinary mess
       /* Preserve the original failure. */
     }
     failure = new Error(
-      `Stopped-send acceptance failed at ${stage};sends=${sends};${diagnostic}`,
+      `Stopped-send acceptance failed at ${stage};sends=${sends};activityReads=${activityReads};answers=${answers};answerStatus=${answerStatus};${diagnostic}`,
       { cause: error },
     );
   } finally {

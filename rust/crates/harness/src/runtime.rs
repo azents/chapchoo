@@ -16,7 +16,13 @@ use nix::{
     unistd::{Pid, getgid, getpid, getuid},
 };
 use serde::Deserialize;
-use std::{collections::BTreeMap, fmt, fs, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fmt, fs,
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     process::Child,
     sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
@@ -271,6 +277,61 @@ struct IndependentPrompt {
     _payload: OwnedSemaphorePermit,
 }
 
+async fn next_native_command(
+    receiver: &mut mpsc::Receiver<Command>,
+    ready: &mut VecDeque<Command>,
+) -> Option<Command> {
+    let first = match ready.pop_front() {
+        Some(command) => command,
+        None => receiver.recv().await?,
+    };
+    let Command::IndependentPrompt(prompt, _) = &first else {
+        return Some(first);
+    };
+    let mut slots = Vec::new();
+    let mut peers = Vec::new();
+    for _ in 0..31 {
+        let Some(command) = ready.pop_front().or_else(|| receiver.try_recv().ok()) else {
+            break;
+        };
+        match &command {
+            Command::IndependentPrompt(peer, _)
+                if peer.operation.target == prompt.operation.target
+                    && peer.publication.conversation_id == prompt.publication.conversation_id
+                    && peer.publication.execution_id == prompt.publication.execution_id =>
+            {
+                peers.push((peer.publication.admission_order, command));
+                slots.push(None);
+            }
+            Command::AuthenticationBinding(_)
+            | Command::Preparation(_)
+            | Command::Observe(_)
+            | Command::NormalEnding(_)
+            | Command::PendingEnding(_)
+            | Command::CapturedSource(_)
+            | Command::InputObservation { .. } => slots.push(Some(command)),
+            _ => {
+                ready.push_front(command);
+                break;
+            }
+        }
+    }
+    // Inspect buffered and newly arrived work at every decision. Observation
+    // commands keep their slots. Commands that can change native state stop the scan.
+    peers.insert(0, (prompt.publication.admission_order, first));
+    peers.sort_by_key(|(order, _)| *order);
+    let mut peers = peers.into_iter().map(|(_, command)| command);
+    let chosen = peers.next();
+    let restored = slots
+        .into_iter()
+        .filter_map(|slot| slot.or_else(|| peers.next()))
+        .collect::<Vec<_>>();
+    for command in restored.into_iter().rev() {
+        ready.push_front(command);
+    }
+    chosen
+}
+
 enum Command {
     Voice(voice::Operation),
     WatchCaptions {
@@ -396,7 +457,28 @@ pub struct NativeOwner {
     sender: mpsc::Sender<Command>,
     task: JoinHandle<Result<Retirement, Error>>,
     shutdown: CancellationToken,
+    retirement: tokio::sync::watch::Receiver<Option<(Retirement, bool)>>,
     payload_budget: Arc<Semaphore>,
+}
+#[derive(Clone)]
+pub struct NativeShutdown {
+    stop: CancellationToken,
+    retirement: tokio::sync::watch::Receiver<Option<(Retirement, bool)>>,
+}
+impl fmt::Debug for NativeShutdown {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("NativeShutdown([REDACTED])")
+    }
+}
+impl NativeShutdown {
+    pub async fn retire(mut self) -> Result<(Retirement, bool), Error> {
+        self.stop.cancel();
+        self.retirement
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| Error::RetirementUnknown)?
+            .ok_or(Error::RetirementUnknown)
+    }
 }
 impl fmt::Debug for NativeOwner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -428,6 +510,7 @@ impl NativeOwner {
         let (sender, mut receiver) = mpsc::channel(32);
         let shutdown = CancellationToken::new();
         let stopping = shutdown.clone();
+        let (retired, retirement) = tokio::sync::watch::channel(None);
         let task = tokio::spawn(async move {
             let mut state = State {
                 storage,
@@ -448,6 +531,7 @@ impl NativeOwner {
                 cleanup_errors: Vec::new(),
             };
             let mut deferred = Vec::<DeferredSetup>::new();
+            let mut ready_commands = VecDeque::new();
             let mut cadence = tokio::time::interval(Duration::from_millis(100));
             cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -509,7 +593,9 @@ impl NativeOwner {
                         }
                         continue;
                     },
-                    command = receiver.recv() => match command { Some(c)=>c, None=>break },
+                    command = next_native_command(&mut receiver, &mut ready_commands) => {
+                        match command { Some(command) => command, None => break }
+                    },
                 };
                 match command {
                     Command::Preparation(result) => {
@@ -793,9 +879,12 @@ impl NativeOwner {
                 }
             }
             receiver.close();
-            let retired = state.retire().await;
-            match (retired, state.finish_expired_setup_cleanup().await) {
-                (Ok(retired), Ok(())) => Ok(retired),
+            let outcome = state.retire_with_ingress_drain(true).await;
+            match (outcome, state.finish_expired_setup_cleanup().await) {
+                (Ok((proof, ingress_drained)), Ok(())) => {
+                    retired.send_replace(Some((proof, ingress_drained)));
+                    Ok(proof)
+                }
                 (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
                 (Err(primary), Err(cleanup)) => Err(Error::StartAndRetirement {
                     primary: Box::new(primary),
@@ -807,6 +896,7 @@ impl NativeOwner {
             sender,
             task,
             shutdown,
+            retirement,
             payload_budget: Arc::new(Semaphore::new(32 * 1024 * 1024)),
         })
     }
@@ -814,6 +904,12 @@ impl NativeOwner {
         NativeHandle {
             sender: self.sender.clone(),
             payload_budget: self.payload_budget.clone(),
+        }
+    }
+    pub fn shutdown_witness(&self) -> NativeShutdown {
+        NativeShutdown {
+            stop: self.shutdown.clone(),
+            retirement: self.retirement.clone(),
         }
     }
     pub async fn preparation(&self) -> Result<Option<crate::NativePreparationObservation>, Error> {
@@ -2135,6 +2231,16 @@ impl State {
             .await
     }
     async fn retire(&mut self) -> Result<Retirement, Error> {
+        self.retire_with_ingress_drain(false)
+            .await
+            .map(|(proof, _)| proof)
+    }
+
+    async fn retire_with_ingress_drain(
+        &mut self,
+        drain_ingress: bool,
+    ) -> Result<(Retirement, bool), Error> {
+        let mut ingress_drained = false;
         let project_publication = match self.project_write.as_mut() {
             Some(work) => work
                 .await
@@ -2176,12 +2282,18 @@ impl State {
         }
         let had_scope = self.scope.is_some();
         self.blocked = true;
+        let mut ingress = None;
         if let Some(live) = &mut self.live {
             live.restore.take();
             if let Some(session) = &live.session {
                 session.close().await;
+                if drain_ingress && let Session::AppServer(thread) = session {
+                    ingress = Some(thread.begin_ingress_drain());
+                }
             }
-            live.done.cancel();
+            if ingress.is_none() {
+                live.done.cancel();
+            }
         }
         let outcome = match &mut self.scope {
             Some(PhysicalRuntime::Hosted) => retire_scope().await,
@@ -2218,12 +2330,15 @@ impl State {
                 ..
             } = live;
             let _ = child.wait().await;
-            if tokio::time::timeout(Duration::from_secs(1), &mut protocol)
-                .await
-                .is_err()
-            {
-                protocol.abort();
-                let _ = protocol.await;
+            match tokio::time::timeout(Duration::from_secs(1), &mut protocol).await {
+                Ok(Ok(Ok(()))) => {
+                    ingress_drained = ingress.is_some_and(|proof| proof.exhausted());
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    protocol.abort();
+                    let _ = protocol.await;
+                }
             }
             if tokio::time::timeout(Duration::from_secs(1), &mut stderr)
                 .await
@@ -2246,11 +2361,12 @@ impl State {
             }
             return Err(failure);
         }
-        Ok(if had_scope {
+        let proof = if had_scope {
             Retirement::Quiescent
         } else {
             Retirement::NoNativeStarted
-        })
+        };
+        Ok((proof, ingress_drained))
     }
 }
 fn native_tool_config(declarations: &[&crate::NativeMcpDeclaration]) -> serde_json::Value {
@@ -2391,6 +2507,114 @@ async fn retire_scope() -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn native_publication_orders_ready_peers_across_observations()
+    -> Result<(), Box<dyn std::error::Error>> {
+        struct UnusedModels;
+        impl NativeModelAuthority for UnusedModels {
+            fn reserve<'a>(
+                &'a self,
+                _: &'a NativeModelStart,
+                _: NativeModelObservation,
+                _: bool,
+                _: bool,
+            ) -> NativeModelFuture<'a> {
+                Box::pin(async { Err(Error::NotAdmitted) })
+            }
+            fn retain(&self, _: &NativeModelStart, _: NativeModelStartOutcome) {}
+        }
+
+        let lease = ContinuationRouteLease::open();
+        let snapshot = chapchoo_domain::SnapshotId::parse("snapshot".into())?;
+        let native_session = NativeConversationId::parse("native".into())?;
+        let new_input = |admission_order: u64| {
+            let id = admission_order.to_string();
+            let binding = NativeAuthenticationBinding {
+                agent_id: "agent".into(),
+                conversation_id: "conversation".into(),
+                operation_id: "setup".into(),
+                execution_id: "execution".into(),
+                authentication_id: "authentication".into(),
+                source: [0; 24],
+            };
+            Ok::<_, Box<dyn std::error::Error>>(Command::IndependentPrompt(
+                IndependentPrompt {
+                    operation: NativeInputOperation {
+                        operation_id: id.clone(),
+                        target: NativeTextTarget {
+                            snapshot: snapshot.clone(),
+                            native_session: native_session.clone(),
+                        },
+                        text: ConversationText::parse("input".into())?,
+                    },
+                    publication: crate::InputPublication {
+                        agent_id: binding.agent_id.clone(),
+                        conversation_id: binding.conversation_id.clone(),
+                        execution_id: binding.execution_id.clone(),
+                        operation_id: id.clone(),
+                        marker: id,
+                        admission_order,
+                        attachment: None,
+                    },
+                    owner: binding,
+                    models: NativeModelDispatch {
+                        authority: Arc::new(UnusedModels),
+                        route: lease.route(),
+                    },
+                    deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+                    _payload: Arc::new(Semaphore::new(1)).try_acquire_owned()?,
+                },
+                oneshot::channel().0,
+            ))
+        };
+        let label = |command| match command {
+            Some(Command::IndependentPrompt(prompt, _)) => Some(prompt.operation.operation_id),
+            Some(Command::AuthenticationBinding(_)) => Some("binding".into()),
+            Some(Command::CapturedSource(_)) => Some("capture".into()),
+            Some(Command::Stop(_, _)) => Some("stop".into()),
+            _ => None,
+        };
+        let (sender, mut receiver) = mpsc::channel(32);
+        let mut ready = VecDeque::new();
+        let send = |command| sender.try_send(command).map_err(|_| Error::NotAdmitted);
+        send(new_input(4)?)?;
+        send(new_input(5)?)?;
+        assert_eq!(
+            label(next_native_command(&mut receiver, &mut ready).await).as_deref(),
+            Some("4")
+        );
+        send(new_input(3)?)?;
+        assert_eq!(
+            label(next_native_command(&mut receiver, &mut ready).await).as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            label(next_native_command(&mut receiver, &mut ready).await).as_deref(),
+            Some("5")
+        );
+
+        send(new_input(2)?)?;
+        send(Command::AuthenticationBinding(oneshot::channel().0))?;
+        send(Command::CapturedSource(oneshot::channel().0))?;
+        send(new_input(1)?)?;
+        send(Command::Stop(
+            NativeWorkTarget {
+                snapshot: snapshot.clone(),
+                native_session: native_session.clone(),
+                work_id: "work".into(),
+            },
+            oneshot::channel().0,
+        ))?;
+        send(new_input(0)?)?;
+        for expected in ["1", "binding", "capture", "2", "stop", "0"] {
+            assert_eq!(
+                label(next_native_command(&mut receiver, &mut ready).await).as_deref(),
+                Some(expected)
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn expiry_uses_the_offered_decline_without_cancelling_the_turn()

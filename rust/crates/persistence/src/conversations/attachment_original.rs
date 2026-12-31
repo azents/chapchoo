@@ -206,10 +206,11 @@ impl Store {
                         c.current_request_id,CASE WHEN c.desired_state='RUNNING' AND e.retired_at IS NULL
                              THEN e.id ELSE NULL END AS running_execution,
                         EXISTS (SELECT 1 FROM mac_computer_bindings m WHERE m.computer_id=c.id) AS mac_hosted
-                 FROM chat_attachments a JOIN chat_attachment_originals o ON o.attachment_id=a.id AND o.message_id=a.message_id
+                 FROM chat_message_original_links o
+                 JOIN chat_attachments a ON a.id=o.attachment_id AND a.conversation_id=o.conversation_id
                  JOIN computers c ON c.id=o.computer_id
                  LEFT JOIN computer_executions e ON e.id=c.current_execution_id AND e.computer_id=c.id
-                 WHERE a.conversation_id=? AND a.message_id=? AND a.id=? AND o.computer_id=?"
+                 WHERE o.conversation_id=? AND o.message_id=? AND a.id=? AND o.computer_id=?"
             ))
             .bind::<IdentitySql,_>(conversation)
             .bind::<IdentitySql,_>(message)

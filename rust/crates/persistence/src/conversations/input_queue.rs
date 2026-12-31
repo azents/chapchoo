@@ -272,6 +272,7 @@ impl Store {
                 let now = crate::directory::database_now!(connection, dialect);
                 if let Some(expired) = diesel::sql_query(dialect.query(
                     "UPDATE conversation_inputs SET queue_state='ERROR',readiness_waiting=FALSE,wake_predecessor=NULL,
+                       failure_cause=COALESCE(failure_cause,'MISSING_DELIVERY_EVIDENCE'),
                        consumer_claim_id=CASE WHEN EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id AND d.delivery_state='POSSIBLE') THEN consumer_claim_id ELSE NULL END,consumer_expires_at=0
                      WHERE id=? AND queue_state='PENDING' AND accepted_at<=? RETURNING conversation_id AS id"
                 )).bind::<IdentitySql,_>(row.id).bind::<BigInt,_>(now.saturating_sub(INPUT_LIFETIME_MS))
@@ -302,6 +303,10 @@ impl Store {
             Ok(now)
         });
         let startup_expirations = self.sweep_startup_expirations().await;
-        input_expirations.and_then(|watermark| startup_expirations.map(|()| watermark))
+        let retired_publications = self.retire_drained_input_publications().await;
+        let watermark = input_expirations?;
+        startup_expirations?;
+        retired_publications?;
+        Ok(watermark)
     }
 }

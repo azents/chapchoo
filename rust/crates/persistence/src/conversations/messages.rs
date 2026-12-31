@@ -360,8 +360,13 @@ impl Store {
                  FROM chat_attachments a JOIN chat_attachment_objects p ON p.attachment_id=a.id
                  WHERE a.conversation_id=? AND a.id=? AND p.namespace='PREVIEW'
                  AND p.completed_at IS NOT NULL AND (p.write_context IS NULL)=?
-                 AND (a.message_id=? OR (a.input_id=? AND a.message_id IS NULL)
+                 AND (EXISTS (
+                        SELECT 1 FROM chat_message_file_links l WHERE l.attachment_id=a.id AND l.message_id=?
+                      ) OR EXISTS (
+                        SELECT 1 FROM chat_input_file_links l WHERE l.attachment_id=a.id AND l.operation_id=?
+                      )
                       OR (? IS NULL AND ? IS NULL AND a.message_id IS NULL AND a.input_id IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM chat_spent_uploads r WHERE r.attachment_id=a.id)
                       AND a.uploader_user_id=? AND EXISTS(
                           SELECT 1 FROM chat_attachment_objects o WHERE o.attachment_id=a.id
                           AND o.namespace='PENDING' AND o.completed_at>?
@@ -655,10 +660,11 @@ impl Store {
                         SELECT 1 FROM chat_attachment_objects p
                         WHERE p.attachment_id=a.id AND p.namespace='PREVIEW' AND p.completed_at IS NOT NULL
                     ) AS has_saved_preview
-                    FROM conversation_messages m JOIN chat_attachments a
-                    ON a.conversation_id=m.conversation_id AND a.message_id=m.id
+                    FROM conversation_messages m JOIN chat_message_file_links l
+                      ON l.conversation_id=m.conversation_id AND l.message_id=m.id
+                    JOIN chat_attachments a ON a.id=l.attachment_id AND a.conversation_id=l.conversation_id
                     WHERE m.conversation_id=? AND m.receipt_order BETWEEN ? AND ?
-                    ORDER BY m.receipt_order,a.ordinal",
+                    ORDER BY m.receipt_order,l.ordinal",
                 ))
                 .bind::<IdentitySql,_>(conversation)
                 .bind::<BigInt,_>(low)

@@ -17,6 +17,12 @@ pub use conversations::{
     NotificationDestination, NotificationEvent, NotificationHandoff, NotificationRegistration,
     NotificationResult, NotificationTransport,
 };
+pub use conversations::{
+    ConversationAdmissionStatus, ConversationAttemptDisposition, ConversationAttemptFailure,
+    ConversationResultReference, IndependentAttachmentInsertion, IndependentInputKey,
+    IndependentInputParent, InputAdmissionPolicy, OwnerInputEpoch,
+};
+pub use conversations::{QueuedInputCursor, QueuedInputEntry};
 mod creation_results;
 mod delivery;
 mod directory;

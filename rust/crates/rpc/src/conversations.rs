@@ -601,6 +601,24 @@ impl Conversations for ConversationServices {
     ) -> Result<Response<wire::OwnerInputStatus>, Status> {
         input::result(self, request).await
     }
+    async fn submit_independent_input(
+        &self,
+        request: Request<wire::OwnerIndependentInputPiece>,
+    ) -> Result<Response<wire::OwnerInputProgress>, Status> {
+        input::submit_independent(self, request).await
+    }
+    async fn read_input_attempt(
+        &self,
+        request: Request<wire::OwnerInputAttemptRead>,
+    ) -> Result<Response<wire::OwnerInputAttempt>, Status> {
+        input::read_attempt(self, request).await
+    }
+    async fn close_input_attempt(
+        &self,
+        request: Request<wire::OwnerInputAttemptClose>,
+    ) -> Result<Response<wire::OwnerInputAttempt>, Status> {
+        input::close_attempt(self, request).await
+    }
     async fn input_target(
         &self,
         request: Request<wire::OwnerConversationRequest>,

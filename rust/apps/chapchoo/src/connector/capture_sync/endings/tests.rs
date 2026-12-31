@@ -115,6 +115,7 @@ capture_fixture!(
     pull_staged_input: StagedInputChunkRequest -> captured::InputChunk,
     report_input: InputReport -> captured::InputReportAcknowledgement,
     report_input_insertion: InputInsertionReport -> captured::InputInsertionReceipt,
+    seal_input_publications: InputPublicationDrain -> (),
     report_native: NativeStateReport -> (),
     report_model: ModelObservationReport -> (),
     reserve_model_start: ModelStartRequest -> captured::ModelStartAdmission,

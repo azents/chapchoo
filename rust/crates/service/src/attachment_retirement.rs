@@ -96,8 +96,11 @@ impl AttachmentRetirementWorker {
                         .ok(),
                 };
                 let expired_uploads = metadata.expire_completed_chat_uploads(BATCH).await.ok();
-                let expired_failed_objects =
-                    metadata.expire_failed_attachment_bytes(BATCH).await.ok();
+                let expired_failed = metadata.expire_failed_attachment_bytes(BATCH).await.ok();
+                let retired_delivered = metadata.retire_delivered_chat_uploads(BATCH).await.ok();
+                let expired_failed_objects = expired_failed
+                    .zip(retired_delivered)
+                    .map(|(failed, delivered)| failed.saturating_add(delivered));
                 let withdrawn_agent_sends = if matches!(&bytes, AttachmentByteStore::S3(_)) {
                     metadata
                         .retire_withdrawn_agent_attachment_sends(BATCH)

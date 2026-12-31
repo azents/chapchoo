@@ -70,9 +70,19 @@ impl ConversationService {
         route: &ResolvedRoute,
         draft: &ConversationInputPreparation<'_>,
     ) -> Result<ConversationPreparationAdmission, ServiceError> {
+        let instructions = Self::required_session_instructions()?;
+        let tools = crate::ConversationToolBackend::catalog_definition()?;
         Ok(self
             .store
-            .queued_begin_conversation_input_preparation(authority, route, draft)
+            .queued_begin_configured_input_preparation(
+                authority,
+                route,
+                draft,
+                Some(&chapchoo_domain::ExecutionConfiguration {
+                    instructions: &instructions,
+                    tools: &tools,
+                }),
+            )
             .await?)
     }
     pub async fn queued_setup_facts(
@@ -96,11 +106,20 @@ impl ConversationService {
         authority: &ConversationInputAuthority,
         route: &ResolvedRoute,
         draft: &ConversationOperationForwarding<'_>,
+        epoch: chapchoo_persistence::OwnerInputEpoch,
     ) -> Result<ConversationForwardingAdmission, ServiceError> {
-        Ok(self
-            .store
-            .queued_begin_conversation_input_forwarding(authority, route, draft)
-            .await?)
+        Ok(match epoch {
+            chapchoo_persistence::OwnerInputEpoch::Legacy => {
+                self.store
+                    .queued_begin_conversation_input_forwarding(authority, route, draft)
+                    .await?
+            }
+            chapchoo_persistence::OwnerInputEpoch::Independent => {
+                self.store
+                    .queued_begin_independent_text_forwarding(authority, route, draft)
+                    .await?
+            }
+        })
     }
     pub async fn reject_unforwarded_mac_input(
         &self,
@@ -110,6 +129,16 @@ impl ConversationService {
         Ok(self
             .store
             .reject_unforwarded_mac_input(authority, execution)
+            .await?)
+    }
+    pub async fn reject_unforwarded_independent_input(
+        &self,
+        authority: &ConversationInputAuthority,
+        execution: &str,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .reject_unforwarded_independent_input(authority, execution)
             .await?)
     }
     pub async fn verify_queued_attachment_observation(

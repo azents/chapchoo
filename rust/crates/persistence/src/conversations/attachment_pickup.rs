@@ -177,7 +177,10 @@ macro_rules! pending_manifest {
     ($connection:expr,$dialect:expr,$conversation:expr,$input:expr) => {{
         use $crate::conversations::attachment_pickup::ManifestRow;
         diesel::sql_query($dialect.query(
-            "SELECT a.id,a.display_name,o.object_id,o.size_bytes,o.sha256,o.write_context FROM chat_attachments a LEFT JOIN chat_attachment_objects o ON o.attachment_id=a.id AND o.namespace='PENDING' AND o.completed_at IS NOT NULL WHERE a.conversation_id=? AND a.input_id=? ORDER BY a.ordinal",
+            "SELECT a.id,a.display_name,o.object_id,o.size_bytes,o.sha256,o.write_context
+             FROM chat_input_file_links l JOIN chat_attachments a ON a.id=l.attachment_id AND a.conversation_id=l.conversation_id
+             LEFT JOIN chat_attachment_objects o ON o.attachment_id=a.id AND o.namespace='PENDING' AND o.completed_at IS NOT NULL
+             WHERE l.conversation_id=? AND l.operation_id=? ORDER BY l.ordinal",
         ))
         .bind::<IdentitySql,_>($conversation)
         .bind::<IdentitySql,_>($input)
@@ -587,7 +590,8 @@ impl Store {
                 // require_consumer locked this input before checking grants.
                 // This closes the current attempt without deleting any bytes.
                 let changed = diesel::sql_query(dialect.query(
-                    "UPDATE conversation_inputs SET queue_state='ERROR',attachment_non_delivery_at=? WHERE id=? AND queue_state='PENDING' AND attachment_non_delivery_at IS NULL",
+                    "UPDATE conversation_inputs SET queue_state='ERROR',failure_cause='ATTACHMENT_UNAVAILABLE',
+                         attachment_non_delivery_at=? WHERE id=? AND queue_state='PENDING' AND attachment_non_delivery_at IS NULL",
                 ))
                 .bind::<BigInt, _>(confirmed_at)
                 .bind::<IdentitySql, _>(operation)

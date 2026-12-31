@@ -1,12 +1,23 @@
 //! Durable readiness waiting and exact processing ownership on the outgoing row.
 use super::*;
-use diesel::sql_types::Bool;
+use diesel::{QueryableByName, sql_types::Bool};
 
 #[derive(Clone)]
 pub struct ConversationInputCandidate {
     pub id: String,
     pub agent_id: String,
     pub conversation_id: String,
+}
+#[derive(Clone, PartialEq, Eq)]
+pub struct QueuedInputCursor {
+    accepted_at: i64,
+    conversation_id: EntityId,
+    input_order: i64,
+    id: EntityId,
+}
+pub struct QueuedInputEntry {
+    pub candidate: ConversationInputCandidate,
+    pub cursor: QueuedInputCursor,
 }
 /// Internal references to an issued claim, never standalone account authority.
 #[derive(Clone)]
@@ -21,6 +32,8 @@ pub struct ClaimedConversationInput {
     pub agent_id: String,
     pub receipt: ConversationInputReceipt,
     pub claim_id: String,
+    pub epoch: OwnerInputEpoch,
+    pub admission_order: u64,
 }
 pub struct ConversationInputWake {
     pub agent_id: String,
@@ -32,6 +45,8 @@ macro_rules! redacted { ($($t:ty),+) => {$(impl fmt::Debug for $t {
 })+}; }
 redacted!(
     ConversationInputCandidate,
+    QueuedInputCursor,
+    QueuedInputEntry,
     ConversationInputAuthority,
     ClaimedConversationInput,
     ConversationInputWake
@@ -111,6 +126,25 @@ struct CandidateRow {
     agent_id: EntityId,
     #[diesel(sql_type=IdentitySql)]
     conversation_id: EntityId,
+}
+#[derive(diesel::QueryableByName)]
+struct OrderedCandidateRow {
+    #[diesel(embed)]
+    candidate: CandidateRow,
+    #[diesel(sql_type=BigInt)]
+    accepted_at: i64,
+    #[diesel(sql_type=BigInt)]
+    input_order: i64,
+}
+impl OrderedCandidateRow {
+    fn cursor(&self) -> QueuedInputCursor {
+        QueuedInputCursor {
+            accepted_at: self.accepted_at,
+            conversation_id: self.candidate.conversation_id,
+            input_order: self.input_order,
+            id: self.candidate.id,
+        }
+    }
 }
 #[derive(diesel::QueryableByName)]
 pub(super) struct ActorRow {
@@ -272,7 +306,7 @@ macro_rules! waiting_owner {
         match owner {
             Ok(owner) => owner,
             Err(StoreError::Unauthenticated | StoreError::NotFound) => {
-                diesel::sql_query($dialect.query("UPDATE conversation_inputs SET queue_state='ERROR',wake_predecessor=NULL WHERE id=? AND readiness_waiting=TRUE AND queue_state='PENDING' AND conversation_id IN (SELECT id FROM conversations WHERE agent_id=?)"))
+                diesel::sql_query($dialect.query("UPDATE conversation_inputs SET queue_state='ERROR',failure_cause='AUTHORIZATION_LOST',wake_predecessor=NULL WHERE id=? AND readiness_waiting=TRUE AND queue_state='PENDING' AND conversation_id IN (SELECT id FROM conversations WHERE agent_id=?)"))
                     .bind::<IdentitySql,_>($input).bind::<IdentitySql,_>($agent).execute($connection).await?;
                 return Ok(None);
             }
@@ -281,6 +315,60 @@ macro_rules! waiting_owner {
     }};
 }
 impl Store {
+    pub async fn ordered_waiting_input_frontier(
+        &self,
+    ) -> Result<Option<QueuedInputCursor>, StoreError> {
+        operation!(self, |connection, dialect| {
+            Ok(diesel::sql_query(dialect.query(
+                "SELECT i.id,c.agent_id,i.conversation_id,i.accepted_at,COALESCE(i.input_order,0) AS input_order
+                 FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id
+                 WHERE i.queue_state='PENDING' AND (i.readiness_waiting=TRUE OR i.wake_predecessor IS NOT NULL)
+                 ORDER BY i.accepted_at DESC,i.conversation_id DESC,COALESCE(i.input_order,0) DESC,i.id DESC LIMIT 1",
+            )).get_result::<OrderedCandidateRow>(connection).await.optional()?.map(|row| row.cursor()))
+        })
+    }
+
+    pub async fn ordered_waiting_input_page(
+        &self,
+        after: Option<&QueuedInputCursor>,
+        through: &QueuedInputCursor,
+    ) -> Result<Vec<QueuedInputEntry>, StoreError> {
+        operation!(self, |connection, dialect| {
+            let rows = diesel::sql_query(dialect.query(
+                "SELECT i.id,c.agent_id,i.conversation_id,i.accepted_at,COALESCE(i.input_order,0) AS input_order
+                 FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id
+                 WHERE i.queue_state='PENDING' AND (i.readiness_waiting=TRUE OR i.wake_predecessor IS NOT NULL)
+                   AND (? OR (i.accepted_at,i.conversation_id,COALESCE(i.input_order,0),i.id)>(?,?,?,?))
+                   AND (i.accepted_at,i.conversation_id,COALESCE(i.input_order,0),i.id)<=(?,?,?,?)
+                 ORDER BY i.accepted_at,i.conversation_id,COALESCE(i.input_order,0),i.id LIMIT 32",
+            ))
+            .bind::<Bool, _>(after.is_none())
+            .bind::<Nullable<BigInt>, _>(after.map(|bound| bound.accepted_at))
+            .bind::<Nullable<IdentitySql>, _>(after.map(|bound| bound.conversation_id))
+            .bind::<Nullable<BigInt>, _>(after.map(|bound| bound.input_order))
+            .bind::<Nullable<IdentitySql>, _>(after.map(|bound| bound.id))
+            .bind::<BigInt, _>(through.accepted_at)
+            .bind::<IdentitySql, _>(through.conversation_id)
+            .bind::<BigInt, _>(through.input_order)
+            .bind::<IdentitySql, _>(through.id)
+            .load::<OrderedCandidateRow>(connection)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|row| QueuedInputEntry {
+                    cursor: row.cursor(),
+                    candidate: ConversationInputCandidate {
+                        id: row.candidate.id.to_dto(EntityKind::ConversationOperation),
+                        agent_id: row.candidate.agent_id.to_dto(EntityKind::Agent),
+                        conversation_id: row
+                            .candidate
+                            .conversation_id
+                            .to_dto(EntityKind::Conversation),
+                    },
+                })
+                .collect())
+        })
+    }
     /// A projection qualified by the exact issued claim and current bound session.
     pub async fn queued_conversation_agent(
         &self,
@@ -423,7 +511,7 @@ impl Store {
             Ok(())
         })
     }
-    /// Claim one FIFO head under current owner/session authority before loading its body.
+    /// Claim eligible work under current owner/session authority before loading its body.
     pub async fn claim_conversation_input(
         &self,
         candidate: &ConversationInputCandidate,
@@ -436,7 +524,7 @@ impl Store {
         operation!(self, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
             let Some(actor) = queued_actor!(connection, dialect, id) else {
-                diesel::sql_query(dialect.query("UPDATE conversation_inputs SET queue_state='ERROR',wake_predecessor=NULL WHERE id=? AND readiness_waiting=TRUE AND queue_state='PENDING'"))
+                diesel::sql_query(dialect.query("UPDATE conversation_inputs SET queue_state='ERROR',failure_cause='AUTHORIZATION_LOST',wake_predecessor=NULL WHERE id=? AND readiness_waiting=TRUE AND queue_state='PENDING'"))
                     .bind::<IdentitySql,_>(id).execute(connection).await?;
                 return Ok(None);
             };
@@ -469,22 +557,35 @@ impl Store {
             if row.queue_state != "PENDING" || !row.readiness_waiting {
                 return Ok(None);
             };
+            let independent = super::input_admissions::is_independent_admission!(
+                connection,
+                dialect,
+                conversation,
+                id
+            );
             let order = row.input_order.ok_or(StoreError::Integrity)?;
-            #[derive(diesel::QueryableByName)]
-            struct Count {
-                #[diesel(sql_type=BigInt)]
-                n: i64,
-            }
-            let prior=diesel::sql_query(dialect.query("SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_inputs WHERE conversation_id=? AND queue_state='PENDING' AND (input_order IS NULL OR input_order<?)"))
-                .bind::<IdentitySql,_>(conversation).bind::<BigInt,_>(order).get_result::<Count>(connection).await?;
-            if prior.n != 0 {
-                return Ok(None);
+            let epoch = if independent {
+                OwnerInputEpoch::Independent
+            } else {
+                let earlier = diesel::sql_query(dialect.query(
+                    "SELECT EXISTS(SELECT 1 FROM conversation_inputs
+                     WHERE conversation_id=? AND queue_state='PENDING'
+                       AND (input_order IS NULL OR input_order<?)) AS ready",
+                ))
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<BigInt, _>(order)
+                .get_result::<super::authority::InputReadiness>(connection)
+                .await?;
+                if earlier.ready {
+                    return Ok(None);
+                }
+                OwnerInputEpoch::Legacy
             };
             let now = crate::directory::database_now!(connection, dialect);
             // Ownership locks can wait beyond session expiry or rotation.
             // Qualify the current session again before loading original text.
             let Some(actor) = queued_actor!(connection, dialect, id) else {
-                diesel::sql_query(dialect.query("UPDATE conversation_inputs SET queue_state='ERROR',wake_predecessor=NULL WHERE id=? AND readiness_waiting=TRUE AND queue_state='PENDING'"))
+                diesel::sql_query(dialect.query("UPDATE conversation_inputs SET queue_state='ERROR',failure_cause='AUTHORIZATION_LOST',wake_predecessor=NULL WHERE id=? AND readiness_waiting=TRUE AND queue_state='PENDING'"))
                     .bind::<IdentitySql,_>(id).execute(connection).await?;
                 return Ok(None);
             };
@@ -514,8 +615,44 @@ impl Store {
             }
             let deadline = started + std::time::Duration::from_millis(expires.abs_diff(now));
             let claim = EntityId::generate(now)?;
-            diesel::sql_query(dialect.query("UPDATE conversation_inputs SET readiness_waiting=FALSE,consumer_claim_id=?,consumer_expires_at=? WHERE id=?"))
-                .bind::<IdentitySql,_>(claim).bind::<BigInt,_>(policy.expiry(now,true)?.min(expires)).bind::<IdentitySql,_>(id).execute(connection).await?;
+            let ready_connection = if independent {
+                diesel::sql_query(dialect.query(
+                    "SELECT r.connection_id AS id FROM connector_connections r
+                     JOIN control_instances ctl ON ctl.id=r.control_id
+                     JOIN connector_sessions cs ON cs.id=r.session_id
+                     JOIN current_connector_executions x ON x.execution_id=cs.execution_id AND x.computer_id=r.computer_id
+                     JOIN conversations c ON c.id=?
+                     JOIN conversation_inputs i ON i.id=? AND i.conversation_id=c.id
+                     LEFT JOIN conversation_startups s ON s.operation_id=c.current_preparation_operation_id
+                     LEFT JOIN chat_input_ready_preparations p
+                       ON p.conversation_id=c.id AND p.operation_id=c.current_preparation_operation_id
+                     LEFT JOIN project_instruction_evidence e ON e.operation_id=c.current_preparation_operation_id
+                     LEFT JOIN agent_system_prompts prompt ON prompt.agent_id=c.agent_id
+                     WHERE r.computer_id=? AND r.independent_input AND (r.local_agent_id IS NULL OR r.local_agent_id=?)
+                       AND ctl.draining=FALSE AND ctl.expires_at>? AND r.expires_at>?
+                       AND c.source_state='READY' AND (i.target_snapshot IS NULL OR i.target_snapshot=c.source_snapshot)
+                       AND e.applied_snapshot=c.source_snapshot AND e.applied_native_session=c.native_session_id
+                       AND e.owner_content=COALESCE(prompt.content,'')
+                       AND ((p.connection_id=r.connection_id AND p.execution_id=x.execution_id)
+                         OR (s.preparation_state='READY' AND s.ready_connection_id=r.connection_id AND s.execution_id=x.execution_id))
+                       AND NOT EXISTS (SELECT 1 FROM chat_input_file_links f WHERE f.operation_id=i.id)",
+                ))
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<IdentitySql, _>(id)
+                .bind::<IdentitySql, _>(owner.computer_id)
+                .bind::<IdentitySql, _>(agent)
+                .bind::<BigInt, _>(now)
+                .bind::<BigInt, _>(now)
+                .get_result::<super::authority::LockedTeam>(connection)
+                .await
+                .optional()?
+                .map(|row| row._id)
+            } else {
+                None
+            };
+            diesel::sql_query(dialect.query("UPDATE conversation_inputs SET readiness_waiting=FALSE,consumer_claim_id=?,consumer_expires_at=?,publication_ready_connection_id=? WHERE id=?"))
+                .bind::<IdentitySql,_>(claim).bind::<BigInt,_>(policy.expiry(now,true)?.min(expires))
+                .bind::<Nullable<IdentitySql>,_>(ready_connection).bind::<IdentitySql,_>(id).execute(connection).await?;
             let receipt =
                 diesel::sql_query(dialect.query("SELECT * FROM conversation_inputs WHERE id=?"))
                     .bind::<IdentitySql, _>(id)
@@ -527,6 +664,8 @@ impl Store {
                 agent_id: candidate.agent_id.clone(),
                 receipt,
                 claim_id: claim.to_dto(EntityKind::ConversationOperation),
+                epoch,
+                admission_order: order.try_into().map_err(|_| StoreError::Integrity)?,
             }))
         })
     }
@@ -591,8 +730,30 @@ impl Store {
             let locked=diesel::sql_query(dialect.query(sql)).bind::<IdentitySql,_>(input).bind::<IdentitySql,_>(conversation)
               .get_result::<super::input_queue::QueueRow>(connection).await.optional()?;
             let now=crate::directory::database_now!(connection,dialect);
-            if !locked.is_some_and(|r|r.consumer_claim_id==Some(claim) && r.consumer_expires_at>now && r.deadline()>now) {
+            let Some(locked) = locked.filter(|row|
+                row.consumer_claim_id == Some(claim)
+                    && row.consumer_expires_at > now
+                    && row.deadline() > now
+            ) else {
                 return Ok(super::input_queue::ConversationInputQueueState::Absent);
+            };
+            // Publication ownership persists to the original deadline even
+            // when the short-lived dispatcher can no longer observe an ACK.
+            let handoff = diesel::sql_query(dialect.query(
+                "UPDATE conversation_inputs SET consumer_expires_at=?
+                 WHERE id=? AND queue_state='PENDING' AND EXISTS (
+                     SELECT 1 FROM conversation_input_text_grants g JOIN chat_input_admissions a
+                       ON a.id=g.operation_id AND a.conversation_id=g.conversation_id
+                     WHERE g.operation_id=conversation_inputs.id
+                       AND g.publication_id=conversation_inputs.consumer_claim_id
+                 )",
+            ))
+            .bind::<BigInt, _>(locked.deadline())
+            .bind::<IdentitySql, _>(input)
+            .execute(connection)
+            .await?;
+            if handoff == 1 {
+                return Ok(super::input_queue::ConversationInputQueueState::Pending);
             }
             let changed = diesel::sql_query(dialect.query("UPDATE conversation_inputs SET readiness_waiting=CASE WHEN ?=FALSE AND NOT EXISTS(SELECT 1 FROM conversation_input_preparation p WHERE p.operation_id=conversation_inputs.id) AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id) THEN TRUE ELSE FALSE END,queue_state=CASE WHEN ?=TRUE OR EXISTS(SELECT 1 FROM conversation_input_preparation p WHERE p.operation_id=conversation_inputs.id) OR EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=conversation_inputs.id) THEN 'ERROR' ELSE 'PENDING' END,consumer_claim_id=NULL,consumer_expires_at=0 WHERE id=? AND conversation_id=? AND consumer_claim_id=? AND queue_state='PENDING'"))
                 .bind::<Bool,_>(failed).bind::<Bool,_>(failed).bind::<IdentitySql,_>(input).bind::<IdentitySql,_>(conversation).bind::<IdentitySql,_>(claim).execute(connection).await?;
@@ -602,6 +763,9 @@ impl Store {
             let row = diesel::sql_query(dialect.query("SELECT accepted_at,queue_state,consumer_expires_at,readiness_waiting,consumer_claim_id FROM conversation_inputs WHERE id=?"))
                 .bind::<IdentitySql,_>(input).get_result::<super::input_queue::QueueRow>(connection).await?;
             if row.queue_state=="ERROR" {
+                diesel::sql_query(dialect.query(
+                    "UPDATE conversation_inputs SET failure_cause=COALESCE(failure_cause,'PREPARATION_FAILED') WHERE id=?",
+                )).bind::<IdentitySql,_>(input).execute(connection).await?;
                 super::input_queue::close_failed_input!(connection,dialect,input,now);
                 events.push(chapchoo_changes::Change::Conversation(conversation.to_dto(EntityKind::Conversation)));
             }

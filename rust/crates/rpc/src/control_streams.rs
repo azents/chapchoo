@@ -12,6 +12,7 @@ use crate::{
 };
 use chapchoo_crypto::SecretDigest;
 use chapchoo_protocol::control as wire;
+use chapchoo_service::OwnerInputEpoch;
 use chapchoo_service::{
     AcceptanceTime, ComputersService, PreparedComponentConnection, ProviderSource,
 };
@@ -75,6 +76,7 @@ enum ConnectorScope {
 struct Connection {
     target: Target,
     voice_context_version: u32,
+    input_epoch: OwnerInputEpoch,
     prepared: Arc<PreparedComponentConnection>,
     credential: SecretDigest,
     calls: Arc<ConnectionCalls>,
@@ -139,7 +141,7 @@ impl Inner {
         self.admit()?;
         let frame = connected(self, &entry.prepared)?;
         self.service
-            .admit_component_connection(&entry.prepared)
+            .admit_component_connection_with_input_epoch(&entry.prepared, entry.input_epoch)
             .await
             .map_err(status)?;
         #[cfg(test)]
@@ -973,6 +975,7 @@ impl wire::provider_connection_server::ProviderConnection for ProviderConnection
         let entry = Arc::new(Connection {
             target: Target::Provider(hello.provider_id),
             voice_context_version: 0,
+            input_epoch: OwnerInputEpoch::Legacy,
             policy: Some(ProviderPolicy {
                 native_scope,
                 connector_endpoint: hello.connector_endpoint,
@@ -1082,6 +1085,11 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
                 computer: identity.computer_id,
             },
             voice_context_version: hello.voice_context_version,
+            input_epoch: if hello.independent_input_version == 1 {
+                OwnerInputEpoch::Independent
+            } else {
+                OwnerInputEpoch::Legacy
+            },
             mount_sample_recorded: AtomicBool::new(false),
             policy: None,
             convergence: Arc::new(Semaphore::new(1)),

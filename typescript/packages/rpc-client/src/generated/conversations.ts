@@ -102,6 +102,25 @@ export enum PreparationFreshness {
   UNRECOGNIZED = -1,
 }
 
+export enum InputAttemptDisposition {
+  INPUT_ATTEMPT_DISPOSITION_UNSPECIFIED = 0,
+  INPUT_ATTEMPT_DISPOSITION_SENDING = 1,
+  INPUT_ATTEMPT_DISPOSITION_FAILED = 2,
+  INPUT_ATTEMPT_DISPOSITION_CLOSED = 3,
+  INPUT_ATTEMPT_DISPOSITION_DELIVERED = 4,
+  UNRECOGNIZED = -1,
+}
+
+export enum InputAttemptFailure {
+  INPUT_ATTEMPT_FAILURE_UNSPECIFIED = 0,
+  INPUT_ATTEMPT_FAILURE_MISSING_DELIVERY_EVIDENCE = 1,
+  INPUT_ATTEMPT_FAILURE_AUTHORIZATION_LOST = 2,
+  INPUT_ATTEMPT_FAILURE_PREPARATION_FAILED = 3,
+  INPUT_ATTEMPT_FAILURE_TRANSPORT_UNAVAILABLE = 4,
+  INPUT_ATTEMPT_FAILURE_ATTACHMENT_UNAVAILABLE = 5,
+  UNRECOGNIZED = -1,
+}
+
 export enum InputOwnership {
   INPUT_OWNERSHIP_UNSPECIFIED = 0,
   INPUT_OWNERSHIP_PROCESSING_HERE = 1,
@@ -644,12 +663,53 @@ export interface OwnerAttachedInputPiece {
   uploadIds: string[];
 }
 
+export interface OwnerIndependentInputPiece {
+  piece: OwnerInputPiece | undefined;
+  uploadIds: string[];
+  retryParent: OwnerInputAttemptKey | undefined;
+  retryParentOperationId?: string | undefined;
+  retryParentTarget: InputTarget | undefined;
+}
+
 export interface InputAcceptance {
   id: string;
   conversationId: string;
   requestId: string;
   target: InputTarget | undefined;
   acceptedAt: bigint;
+  expiresAt?: bigint | undefined;
+  lineageId?: string | undefined;
+}
+
+export interface OwnerInputAttemptKey {
+  agentId: string;
+  conversationId?: string | undefined;
+  requestId: string;
+}
+
+export interface OwnerInputAttemptRead {
+  key: OwnerInputAttemptKey | undefined;
+  resultAfter?: bigint | undefined;
+}
+
+export interface OwnerInputAttemptClose {
+  key: OwnerInputAttemptKey | undefined;
+  target: InputTarget | undefined;
+  operationId?: string | undefined;
+}
+
+export interface InputResultReference {
+  messageId: string;
+  receiptOrder: bigint;
+}
+
+export interface OwnerInputAttempt {
+  acceptance: InputAcceptance | undefined;
+  disposition: InputAttemptDisposition;
+  failure: InputAttemptFailure;
+  results: InputResultReference[];
+  resultAfter?: bigint | undefined;
+  replacement: InputAcceptance | undefined;
 }
 
 export interface OwnerInputProgress {
@@ -1351,6 +1411,8 @@ export interface InputPublicationGrant {
   id: string;
   /** Absolute deadline in Unix milliseconds from the accepted request. */
   expiresAt: bigint;
+  /** Server acceptance order within the conversation. */
+  admissionOrder: bigint;
 }
 
 export interface InputChunkRequest {
@@ -1392,6 +1454,21 @@ export interface InputInsertionReport {
 
 export interface InputInsertionReceipt {
   messageId: string;
+}
+
+export interface InputPublicationDrain {
+  source: CaptureSource | undefined;
+  agentId: string;
+  conversationId: string;
+  executionId: string;
+  target: NativeTarget | undefined;
+  settledCount: bigint;
+}
+
+export interface AttachmentInsertionReport {
+  insertion: InputInsertionReport | undefined;
+  stageCallId: string;
+  originals: PickedUpOriginal[];
 }
 
 export interface AttachmentPickupReport {
@@ -7195,8 +7272,131 @@ export const OwnerAttachedInputPiece: MessageFns<OwnerAttachedInputPiece> = {
   },
 };
 
+function createBaseOwnerIndependentInputPiece(): OwnerIndependentInputPiece {
+  return {
+    piece: undefined,
+    uploadIds: [],
+    retryParent: undefined,
+    retryParentOperationId: undefined,
+    retryParentTarget: undefined,
+  };
+}
+
+export const OwnerIndependentInputPiece: MessageFns<OwnerIndependentInputPiece> = {
+  encode(message: OwnerIndependentInputPiece, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.piece !== undefined) {
+      OwnerInputPiece.encode(message.piece, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.uploadIds) {
+      writer.uint32(18).string(v!);
+    }
+    if (message.retryParent !== undefined) {
+      OwnerInputAttemptKey.encode(message.retryParent, writer.uint32(26).fork()).join();
+    }
+    if (message.retryParentOperationId !== undefined) {
+      writer.uint32(34).string(message.retryParentOperationId);
+    }
+    if (message.retryParentTarget !== undefined) {
+      InputTarget.encode(message.retryParentTarget, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerIndependentInputPiece {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerIndependentInputPiece();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.piece = OwnerInputPiece.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.uploadIds.push(reader.string());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.retryParent = OwnerInputAttemptKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.retryParentOperationId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.retryParentTarget = InputTarget.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerIndependentInputPiece>, I>>(base?: I): OwnerIndependentInputPiece {
+    return OwnerIndependentInputPiece.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerIndependentInputPiece>, I>>(object: I): OwnerIndependentInputPiece {
+    const message = createBaseOwnerIndependentInputPiece();
+    message.piece = (object.piece !== undefined && object.piece !== null)
+      ? OwnerInputPiece.fromPartial(object.piece)
+      : undefined;
+    message.uploadIds = object.uploadIds?.map((e) => e) || [];
+    message.retryParent = (object.retryParent !== undefined && object.retryParent !== null)
+      ? OwnerInputAttemptKey.fromPartial(object.retryParent)
+      : undefined;
+    message.retryParentOperationId = object.retryParentOperationId ?? undefined;
+    message.retryParentTarget = (object.retryParentTarget !== undefined && object.retryParentTarget !== null)
+      ? InputTarget.fromPartial(object.retryParentTarget)
+      : undefined;
+    return message;
+  },
+};
+
 function createBaseInputAcceptance(): InputAcceptance {
-  return { id: "", conversationId: "", requestId: "", target: undefined, acceptedAt: 0n };
+  return {
+    id: "",
+    conversationId: "",
+    requestId: "",
+    target: undefined,
+    acceptedAt: 0n,
+    expiresAt: undefined,
+    lineageId: undefined,
+  };
 }
 
 export const InputAcceptance: MessageFns<InputAcceptance> = {
@@ -7218,6 +7418,15 @@ export const InputAcceptance: MessageFns<InputAcceptance> = {
         throw new globalThis.Error("value provided for field message.acceptedAt of type int64 too large");
       }
       writer.uint32(40).int64(message.acceptedAt);
+    }
+    if (message.expiresAt !== undefined) {
+      if (BigInt.asIntN(64, message.expiresAt) !== message.expiresAt) {
+        throw new globalThis.Error("value provided for field message.expiresAt of type int64 too large");
+      }
+      writer.uint32(48).int64(message.expiresAt);
+    }
+    if (message.lineageId !== undefined) {
+      writer.uint32(58).string(message.lineageId);
     }
     return writer;
   },
@@ -7275,6 +7484,22 @@ export const InputAcceptance: MessageFns<InputAcceptance> = {
             message.acceptedAt = reader.int64() as bigint;
             continue;
           }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.expiresAt = reader.int64() as bigint;
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.lineageId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7301,6 +7526,449 @@ export const InputAcceptance: MessageFns<InputAcceptance> = {
     message.acceptedAt = (object.acceptedAt !== undefined && object.acceptedAt !== null)
       ? BigInt(object.acceptedAt)
       : 0n;
+    message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null)
+      ? BigInt(object.expiresAt)
+      : undefined;
+    message.lineageId = object.lineageId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseOwnerInputAttemptKey(): OwnerInputAttemptKey {
+  return { agentId: "", conversationId: undefined, requestId: "" };
+}
+
+export const OwnerInputAttemptKey: MessageFns<OwnerInputAttemptKey> = {
+  encode(message: OwnerInputAttemptKey, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.conversationId !== undefined) {
+      writer.uint32(18).string(message.conversationId);
+    }
+    if (message.requestId !== "") {
+      writer.uint32(26).string(message.requestId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerInputAttemptKey {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerInputAttemptKey();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerInputAttemptKey>, I>>(base?: I): OwnerInputAttemptKey {
+    return OwnerInputAttemptKey.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerInputAttemptKey>, I>>(object: I): OwnerInputAttemptKey {
+    const message = createBaseOwnerInputAttemptKey();
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? undefined;
+    message.requestId = object.requestId ?? "";
+    return message;
+  },
+};
+
+function createBaseOwnerInputAttemptRead(): OwnerInputAttemptRead {
+  return { key: undefined, resultAfter: undefined };
+}
+
+export const OwnerInputAttemptRead: MessageFns<OwnerInputAttemptRead> = {
+  encode(message: OwnerInputAttemptRead, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.key !== undefined) {
+      OwnerInputAttemptKey.encode(message.key, writer.uint32(10).fork()).join();
+    }
+    if (message.resultAfter !== undefined) {
+      if (BigInt.asIntN(64, message.resultAfter) !== message.resultAfter) {
+        throw new globalThis.Error("value provided for field message.resultAfter of type int64 too large");
+      }
+      writer.uint32(16).int64(message.resultAfter);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerInputAttemptRead {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerInputAttemptRead();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.key = OwnerInputAttemptKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.resultAfter = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerInputAttemptRead>, I>>(base?: I): OwnerInputAttemptRead {
+    return OwnerInputAttemptRead.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerInputAttemptRead>, I>>(object: I): OwnerInputAttemptRead {
+    const message = createBaseOwnerInputAttemptRead();
+    message.key = (object.key !== undefined && object.key !== null)
+      ? OwnerInputAttemptKey.fromPartial(object.key)
+      : undefined;
+    message.resultAfter = (object.resultAfter !== undefined && object.resultAfter !== null)
+      ? BigInt(object.resultAfter)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseOwnerInputAttemptClose(): OwnerInputAttemptClose {
+  return { key: undefined, target: undefined, operationId: undefined };
+}
+
+export const OwnerInputAttemptClose: MessageFns<OwnerInputAttemptClose> = {
+  encode(message: OwnerInputAttemptClose, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.key !== undefined) {
+      OwnerInputAttemptKey.encode(message.key, writer.uint32(10).fork()).join();
+    }
+    if (message.target !== undefined) {
+      InputTarget.encode(message.target, writer.uint32(18).fork()).join();
+    }
+    if (message.operationId !== undefined) {
+      writer.uint32(26).string(message.operationId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerInputAttemptClose {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerInputAttemptClose();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.key = OwnerInputAttemptKey.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.target = InputTarget.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.operationId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerInputAttemptClose>, I>>(base?: I): OwnerInputAttemptClose {
+    return OwnerInputAttemptClose.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerInputAttemptClose>, I>>(object: I): OwnerInputAttemptClose {
+    const message = createBaseOwnerInputAttemptClose();
+    message.key = (object.key !== undefined && object.key !== null)
+      ? OwnerInputAttemptKey.fromPartial(object.key)
+      : undefined;
+    message.target = (object.target !== undefined && object.target !== null)
+      ? InputTarget.fromPartial(object.target)
+      : undefined;
+    message.operationId = object.operationId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseInputResultReference(): InputResultReference {
+  return { messageId: "", receiptOrder: 0n };
+}
+
+export const InputResultReference: MessageFns<InputResultReference> = {
+  encode(message: InputResultReference, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.messageId !== "") {
+      writer.uint32(10).string(message.messageId);
+    }
+    if (message.receiptOrder !== 0n) {
+      if (BigInt.asIntN(64, message.receiptOrder) !== message.receiptOrder) {
+        throw new globalThis.Error("value provided for field message.receiptOrder of type int64 too large");
+      }
+      writer.uint32(16).int64(message.receiptOrder);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InputResultReference {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInputResultReference();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.messageId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.receiptOrder = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InputResultReference>, I>>(base?: I): InputResultReference {
+    return InputResultReference.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InputResultReference>, I>>(object: I): InputResultReference {
+    const message = createBaseInputResultReference();
+    message.messageId = object.messageId ?? "";
+    message.receiptOrder = (object.receiptOrder !== undefined && object.receiptOrder !== null)
+      ? BigInt(object.receiptOrder)
+      : 0n;
+    return message;
+  },
+};
+
+function createBaseOwnerInputAttempt(): OwnerInputAttempt {
+  return {
+    acceptance: undefined,
+    disposition: 0,
+    failure: 0,
+    results: [],
+    resultAfter: undefined,
+    replacement: undefined,
+  };
+}
+
+export const OwnerInputAttempt: MessageFns<OwnerInputAttempt> = {
+  encode(message: OwnerInputAttempt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.acceptance !== undefined) {
+      InputAcceptance.encode(message.acceptance, writer.uint32(10).fork()).join();
+    }
+    if (message.disposition !== 0) {
+      writer.uint32(16).int32(message.disposition);
+    }
+    if (message.failure !== 0) {
+      writer.uint32(24).int32(message.failure);
+    }
+    for (const v of message.results) {
+      InputResultReference.encode(v!, writer.uint32(34).fork()).join();
+    }
+    if (message.resultAfter !== undefined) {
+      if (BigInt.asIntN(64, message.resultAfter) !== message.resultAfter) {
+        throw new globalThis.Error("value provided for field message.resultAfter of type int64 too large");
+      }
+      writer.uint32(40).int64(message.resultAfter);
+    }
+    if (message.replacement !== undefined) {
+      InputAcceptance.encode(message.replacement, writer.uint32(50).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerInputAttempt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerInputAttempt();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.acceptance = InputAcceptance.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.disposition = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.failure = reader.int32() as any;
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.results.push(InputResultReference.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.resultAfter = reader.int64() as bigint;
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.replacement = InputAcceptance.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerInputAttempt>, I>>(base?: I): OwnerInputAttempt {
+    return OwnerInputAttempt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerInputAttempt>, I>>(object: I): OwnerInputAttempt {
+    const message = createBaseOwnerInputAttempt();
+    message.acceptance = (object.acceptance !== undefined && object.acceptance !== null)
+      ? InputAcceptance.fromPartial(object.acceptance)
+      : undefined;
+    message.disposition = object.disposition ?? 0;
+    message.failure = object.failure ?? 0;
+    message.results = object.results?.map((e) => InputResultReference.fromPartial(e)) || [];
+    message.resultAfter = (object.resultAfter !== undefined && object.resultAfter !== null)
+      ? BigInt(object.resultAfter)
+      : undefined;
+    message.replacement = (object.replacement !== undefined && object.replacement !== null)
+      ? InputAcceptance.fromPartial(object.replacement)
+      : undefined;
     return message;
   },
 };
@@ -16089,7 +16757,7 @@ export const InputCommand: MessageFns<InputCommand> = {
 };
 
 function createBaseInputPublicationGrant(): InputPublicationGrant {
-  return { id: "", expiresAt: 0n };
+  return { id: "", expiresAt: 0n, admissionOrder: 0n };
 }
 
 export const InputPublicationGrant: MessageFns<InputPublicationGrant> = {
@@ -16102,6 +16770,12 @@ export const InputPublicationGrant: MessageFns<InputPublicationGrant> = {
         throw new globalThis.Error("value provided for field message.expiresAt of type int64 too large");
       }
       writer.uint32(16).int64(message.expiresAt);
+    }
+    if (message.admissionOrder !== 0n) {
+      if (BigInt.asUintN(64, message.admissionOrder) !== message.admissionOrder) {
+        throw new globalThis.Error("value provided for field message.admissionOrder of type uint64 too large");
+      }
+      writer.uint32(24).uint64(message.admissionOrder);
     }
     return writer;
   },
@@ -16135,6 +16809,14 @@ export const InputPublicationGrant: MessageFns<InputPublicationGrant> = {
             message.expiresAt = reader.int64() as bigint;
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.admissionOrder = reader.uint64() as bigint;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -16154,6 +16836,9 @@ export const InputPublicationGrant: MessageFns<InputPublicationGrant> = {
     const message = createBaseInputPublicationGrant();
     message.id = object.id ?? "";
     message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null) ? BigInt(object.expiresAt) : 0n;
+    message.admissionOrder = (object.admissionOrder !== undefined && object.admissionOrder !== null)
+      ? BigInt(object.admissionOrder)
+      : 0n;
     return message;
   },
 };
@@ -16709,6 +17394,211 @@ export const InputInsertionReceipt: MessageFns<InputInsertionReceipt> = {
   fromPartial<I extends Exact<DeepPartial<InputInsertionReceipt>, I>>(object: I): InputInsertionReceipt {
     const message = createBaseInputInsertionReceipt();
     message.messageId = object.messageId ?? "";
+    return message;
+  },
+};
+
+function createBaseInputPublicationDrain(): InputPublicationDrain {
+  return { source: undefined, agentId: "", conversationId: "", executionId: "", target: undefined, settledCount: 0n };
+}
+
+export const InputPublicationDrain: MessageFns<InputPublicationDrain> = {
+  encode(message: InputPublicationDrain, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.source !== undefined) {
+      CaptureSource.encode(message.source, writer.uint32(10).fork()).join();
+    }
+    if (message.agentId !== "") {
+      writer.uint32(18).string(message.agentId);
+    }
+    if (message.conversationId !== "") {
+      writer.uint32(26).string(message.conversationId);
+    }
+    if (message.executionId !== "") {
+      writer.uint32(34).string(message.executionId);
+    }
+    if (message.target !== undefined) {
+      NativeTarget.encode(message.target, writer.uint32(42).fork()).join();
+    }
+    if (message.settledCount !== 0n) {
+      if (BigInt.asIntN(64, message.settledCount) !== message.settledCount) {
+        throw new globalThis.Error("value provided for field message.settledCount of type int64 too large");
+      }
+      writer.uint32(48).int64(message.settledCount);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InputPublicationDrain {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInputPublicationDrain();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.source = CaptureSource.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.conversationId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.executionId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.target = NativeTarget.decode(reader, reader.uint32());
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.settledCount = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InputPublicationDrain>, I>>(base?: I): InputPublicationDrain {
+    return InputPublicationDrain.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InputPublicationDrain>, I>>(object: I): InputPublicationDrain {
+    const message = createBaseInputPublicationDrain();
+    message.source = (object.source !== undefined && object.source !== null)
+      ? CaptureSource.fromPartial(object.source)
+      : undefined;
+    message.agentId = object.agentId ?? "";
+    message.conversationId = object.conversationId ?? "";
+    message.executionId = object.executionId ?? "";
+    message.target = (object.target !== undefined && object.target !== null)
+      ? NativeTarget.fromPartial(object.target)
+      : undefined;
+    message.settledCount = (object.settledCount !== undefined && object.settledCount !== null)
+      ? BigInt(object.settledCount)
+      : 0n;
+    return message;
+  },
+};
+
+function createBaseAttachmentInsertionReport(): AttachmentInsertionReport {
+  return { insertion: undefined, stageCallId: "", originals: [] };
+}
+
+export const AttachmentInsertionReport: MessageFns<AttachmentInsertionReport> = {
+  encode(message: AttachmentInsertionReport, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.insertion !== undefined) {
+      InputInsertionReport.encode(message.insertion, writer.uint32(10).fork()).join();
+    }
+    if (message.stageCallId !== "") {
+      writer.uint32(18).string(message.stageCallId);
+    }
+    for (const v of message.originals) {
+      PickedUpOriginal.encode(v!, writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AttachmentInsertionReport {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAttachmentInsertionReport();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.insertion = InputInsertionReport.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.stageCallId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.originals.push(PickedUpOriginal.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AttachmentInsertionReport>, I>>(base?: I): AttachmentInsertionReport {
+    return AttachmentInsertionReport.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AttachmentInsertionReport>, I>>(object: I): AttachmentInsertionReport {
+    const message = createBaseAttachmentInsertionReport();
+    message.insertion = (object.insertion !== undefined && object.insertion !== null)
+      ? InputInsertionReport.fromPartial(object.insertion)
+      : undefined;
+    message.stageCallId = object.stageCallId ?? "";
+    message.originals = object.originals?.map((e) => PickedUpOriginal.fromPartial(e)) || [];
     return message;
   },
 };
@@ -19679,6 +20569,36 @@ export const ConversationsService = {
     responseSerialize: (value: InputAcceptance): Buffer => Buffer.from(InputAcceptance.encode(value).finish()),
     responseDeserialize: (value: Buffer): InputAcceptance => InputAcceptance.decode(value),
   },
+  submitIndependentInput: {
+    path: "/chapchoo.conversations.Conversations/SubmitIndependentInput" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: OwnerIndependentInputPiece): Buffer =>
+      Buffer.from(OwnerIndependentInputPiece.encode(value).finish()),
+    requestDeserialize: (value: Buffer): OwnerIndependentInputPiece => OwnerIndependentInputPiece.decode(value),
+    responseSerialize: (value: OwnerInputProgress): Buffer => Buffer.from(OwnerInputProgress.encode(value).finish()),
+    responseDeserialize: (value: Buffer): OwnerInputProgress => OwnerInputProgress.decode(value),
+  },
+  readInputAttempt: {
+    path: "/chapchoo.conversations.Conversations/ReadInputAttempt" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: OwnerInputAttemptRead): Buffer =>
+      Buffer.from(OwnerInputAttemptRead.encode(value).finish()),
+    requestDeserialize: (value: Buffer): OwnerInputAttemptRead => OwnerInputAttemptRead.decode(value),
+    responseSerialize: (value: OwnerInputAttempt): Buffer => Buffer.from(OwnerInputAttempt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): OwnerInputAttempt => OwnerInputAttempt.decode(value),
+  },
+  closeInputAttempt: {
+    path: "/chapchoo.conversations.Conversations/CloseInputAttempt" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: OwnerInputAttemptClose): Buffer =>
+      Buffer.from(OwnerInputAttemptClose.encode(value).finish()),
+    requestDeserialize: (value: Buffer): OwnerInputAttemptClose => OwnerInputAttemptClose.decode(value),
+    responseSerialize: (value: OwnerInputAttempt): Buffer => Buffer.from(OwnerInputAttempt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): OwnerInputAttempt => OwnerInputAttempt.decode(value),
+  },
   readMessagePage: {
     path: "/chapchoo.conversations.Conversations/ReadMessagePage" as const,
     requestStream: false as const,
@@ -19888,6 +20808,9 @@ export interface ConversationsServer extends UntypedServiceImplementation {
   readInput: handleUnaryCall<OwnerInputRead, FieldChunk>;
   deleteInput: handleUnaryCall<OwnerDeleteInput, Empty>;
   retryInput: handleUnaryCall<OwnerRetryInput, InputAcceptance>;
+  submitIndependentInput: handleUnaryCall<OwnerIndependentInputPiece, OwnerInputProgress>;
+  readInputAttempt: handleUnaryCall<OwnerInputAttemptRead, OwnerInputAttempt>;
+  closeInputAttempt: handleUnaryCall<OwnerInputAttemptClose, OwnerInputAttempt>;
   readMessagePage: handleServerStreamingCall<OwnerMessagesRequest, MessagePageFrame>;
   readNotificationState: handleUnaryCall<NotificationStateRequest, NotificationStatePage>;
   advanceReadPosition: handleUnaryCall<AdvanceReadPositionRequest, AgentNotificationState>;
@@ -20197,6 +21120,51 @@ export interface ConversationsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: InputAcceptance) => void,
+  ): ClientUnaryCall;
+  submitIndependentInput(
+    request: OwnerIndependentInputPiece,
+    callback: (error: ServiceError | null, response: OwnerInputProgress) => void,
+  ): ClientUnaryCall;
+  submitIndependentInput(
+    request: OwnerIndependentInputPiece,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: OwnerInputProgress) => void,
+  ): ClientUnaryCall;
+  submitIndependentInput(
+    request: OwnerIndependentInputPiece,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: OwnerInputProgress) => void,
+  ): ClientUnaryCall;
+  readInputAttempt(
+    request: OwnerInputAttemptRead,
+    callback: (error: ServiceError | null, response: OwnerInputAttempt) => void,
+  ): ClientUnaryCall;
+  readInputAttempt(
+    request: OwnerInputAttemptRead,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: OwnerInputAttempt) => void,
+  ): ClientUnaryCall;
+  readInputAttempt(
+    request: OwnerInputAttemptRead,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: OwnerInputAttempt) => void,
+  ): ClientUnaryCall;
+  closeInputAttempt(
+    request: OwnerInputAttemptClose,
+    callback: (error: ServiceError | null, response: OwnerInputAttempt) => void,
+  ): ClientUnaryCall;
+  closeInputAttempt(
+    request: OwnerInputAttemptClose,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: OwnerInputAttempt) => void,
+  ): ClientUnaryCall;
+  closeInputAttempt(
+    request: OwnerInputAttemptClose,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: OwnerInputAttempt) => void,
   ): ClientUnaryCall;
   readMessagePage(
     request: OwnerMessagesRequest,
@@ -20610,6 +21578,16 @@ export const ConnectorCaptureService = {
       Buffer.from(InputInsertionReceipt.encode(value).finish()),
     responseDeserialize: (value: Buffer): InputInsertionReceipt => InputInsertionReceipt.decode(value),
   },
+  sealInputPublications: {
+    path: "/chapchoo.conversations.ConnectorCapture/SealInputPublications" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: InputPublicationDrain): Buffer =>
+      Buffer.from(InputPublicationDrain.encode(value).finish()),
+    requestDeserialize: (value: Buffer): InputPublicationDrain => InputPublicationDrain.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
   reportNative: {
     path: "/chapchoo.conversations.ConnectorCapture/ReportNative" as const,
     requestStream: false as const,
@@ -20862,6 +21840,7 @@ export interface ConnectorCaptureServer extends UntypedServiceImplementation {
   pullStagedInput: handleUnaryCall<StagedInputChunkRequest, InputChunk>;
   reportInput: handleUnaryCall<InputReport, InputReportAcknowledgement>;
   reportInputInsertion: handleUnaryCall<InputInsertionReport, InputInsertionReceipt>;
+  sealInputPublications: handleUnaryCall<InputPublicationDrain, Empty>;
   reportNative: handleUnaryCall<NativeStateReport, Empty>;
   reportModel: handleUnaryCall<ModelObservationReport, Empty>;
   reserveModelStart: handleUnaryCall<ModelStartRequest, ModelStartAdmission>;
@@ -21067,6 +22046,21 @@ export interface ConnectorCaptureClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: InputInsertionReceipt) => void,
+  ): ClientUnaryCall;
+  sealInputPublications(
+    request: InputPublicationDrain,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  sealInputPublications(
+    request: InputPublicationDrain,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  sealInputPublications(
+    request: InputPublicationDrain,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
   ): ClientUnaryCall;
   reportNative(
     request: NativeStateReport,
@@ -21634,11 +22628,23 @@ export const ConnectorAttachmentPickupService = {
       Buffer.from(InputReportAcknowledgement.encode(value).finish()),
     responseDeserialize: (value: Buffer): InputReportAcknowledgement => InputReportAcknowledgement.decode(value),
   },
+  reportAttachmentInsertion: {
+    path: "/chapchoo.conversations.ConnectorAttachmentPickup/ReportAttachmentInsertion" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AttachmentInsertionReport): Buffer =>
+      Buffer.from(AttachmentInsertionReport.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AttachmentInsertionReport => AttachmentInsertionReport.decode(value),
+    responseSerialize: (value: InputInsertionReceipt): Buffer =>
+      Buffer.from(InputInsertionReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): InputInsertionReceipt => InputInsertionReceipt.decode(value),
+  },
 } as const;
 
 export interface ConnectorAttachmentPickupServer extends UntypedServiceImplementation {
   /** Positive native pickup only; success records the ordinary user receipt. */
   reportAttachmentPickup: handleUnaryCall<AttachmentPickupReport, InputReportAcknowledgement>;
+  reportAttachmentInsertion: handleUnaryCall<AttachmentInsertionReport, InputInsertionReceipt>;
 }
 
 export interface ConnectorAttachmentPickupClient extends Client {
@@ -21657,6 +22663,21 @@ export interface ConnectorAttachmentPickupClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: InputReportAcknowledgement) => void,
+  ): ClientUnaryCall;
+  reportAttachmentInsertion(
+    request: AttachmentInsertionReport,
+    callback: (error: ServiceError | null, response: InputInsertionReceipt) => void,
+  ): ClientUnaryCall;
+  reportAttachmentInsertion(
+    request: AttachmentInsertionReport,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: InputInsertionReceipt) => void,
+  ): ClientUnaryCall;
+  reportAttachmentInsertion(
+    request: AttachmentInsertionReport,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: InputInsertionReceipt) => void,
   ): ClientUnaryCall;
 }
 

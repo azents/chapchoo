@@ -17,8 +17,8 @@ pub use authentication::{
     NativeAuthenticationProvider, NativeCredentials,
 };
 pub use capture::{
-    CaptureBoundary, CaptureLog, CapturePass, CapturedEvent, InputInsertion, InputInsertionPage,
-    InputPublication,
+    AttachmentPublication, CaptureBoundary, CaptureLog, CapturePass, CapturedEvent, InputInsertion,
+    InputInsertionPage, InputPublication, PublicationOriginal,
 };
 pub use chapchoo_attachment_raster::AttachmentRasterFormat;
 pub use codex_captions::{CaptionSegment, CaptionSpeaker, CaptionWindow, SpeechUpdate};
@@ -40,8 +40,8 @@ pub use runtime::{
     NativeModelStartOutcome, NativeNormalEnding, NativeObservation, NativeOwner,
     NativePromptAcceptance, NativeReportedOperation, NativeSetupFailure, NativeSetupIntent,
     NativeSetupObservation, NativeSetupOperation, NativeSetupRecovery, NativeSetupRequest,
-    NativeStopObservation, NativeTaskOperation, NativeTextTarget, NativeWorkTarget, Retirement,
-    ScopeEvidence,
+    NativeShutdown, NativeStopObservation, NativeTaskOperation, NativeTextTarget, NativeWorkTarget,
+    Retirement, ScopeEvidence,
 };
 pub use runtime::{JudgeDecision, TaskJudge};
 pub use runtime::{

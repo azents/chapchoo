@@ -25,6 +25,9 @@ service Conversations {
   rpc ReadInput(OwnerInputRead) returns (FieldChunk);
   rpc DeleteInput(OwnerDeleteInput) returns (google.protobuf.Empty);
   rpc RetryInput(OwnerRetryInput) returns (InputAcceptance);
+  rpc SubmitIndependentInput(OwnerIndependentInputPiece) returns (OwnerInputProgress);
+  rpc ReadInputAttempt(OwnerInputAttemptRead) returns (OwnerInputAttempt);
+  rpc CloseInputAttempt(OwnerInputAttemptClose) returns (OwnerInputAttempt);
   rpc ReadMessagePage(OwnerMessagesRequest) returns (stream MessagePageFrame);
   rpc ReadNotificationState(NotificationStateRequest) returns (NotificationStatePage);
   rpc AdvanceReadPosition(AdvanceReadPositionRequest) returns (AgentNotificationState);
@@ -365,9 +368,53 @@ message OwnerAttachedInputPiece {
   // Nonempty ordered set, repeated verbatim on every piece.
   repeated string upload_ids = 2;
 }
+message OwnerIndependentInputPiece {
+  OwnerInputPiece piece = 1;
+  repeated string upload_ids = 2;
+  OwnerInputAttemptKey retry_parent = 3;
+  optional string retry_parent_operation_id = 4;
+  InputTarget retry_parent_target = 5;
+}
 message InputAcceptance {
   string id = 1; string conversation_id = 2; string request_id = 3;
   InputTarget target = 4; int64 accepted_at = 5;
+  optional int64 expires_at = 6;
+  optional string lineage_id = 7;
+}
+message OwnerInputAttemptKey {
+  string agent_id = 1; optional string conversation_id = 2; string request_id = 3;
+}
+message OwnerInputAttemptRead {
+  OwnerInputAttemptKey key = 1; optional int64 result_after = 2;
+}
+message OwnerInputAttemptClose {
+  OwnerInputAttemptKey key = 1; InputTarget target = 2; optional string operation_id = 3;
+}
+enum InputAttemptDisposition {
+  INPUT_ATTEMPT_DISPOSITION_UNSPECIFIED = 0;
+  INPUT_ATTEMPT_DISPOSITION_SENDING = 1;
+  INPUT_ATTEMPT_DISPOSITION_FAILED = 2;
+  INPUT_ATTEMPT_DISPOSITION_CLOSED = 3;
+  INPUT_ATTEMPT_DISPOSITION_DELIVERED = 4;
+}
+enum InputAttemptFailure {
+  INPUT_ATTEMPT_FAILURE_UNSPECIFIED = 0;
+  INPUT_ATTEMPT_FAILURE_MISSING_DELIVERY_EVIDENCE = 1;
+  INPUT_ATTEMPT_FAILURE_AUTHORIZATION_LOST = 2;
+  INPUT_ATTEMPT_FAILURE_PREPARATION_FAILED = 3;
+  INPUT_ATTEMPT_FAILURE_TRANSPORT_UNAVAILABLE = 4;
+  INPUT_ATTEMPT_FAILURE_ATTACHMENT_UNAVAILABLE = 5;
+}
+message InputResultReference {
+  string message_id = 1; int64 receipt_order = 2;
+}
+message OwnerInputAttempt {
+  InputAcceptance acceptance = 1;
+  InputAttemptDisposition disposition = 2;
+  InputAttemptFailure failure = 3;
+  repeated InputResultReference results = 4;
+  optional int64 result_after = 5;
+  InputAcceptance replacement = 6;
 }
 message OwnerInputProgress {
   oneof outcome { PieceAccepted uploading = 1; InputAcceptance accepted = 2; }
@@ -523,6 +570,7 @@ service ConnectorCapture {
   rpc PullStagedInput(StagedInputChunkRequest) returns (InputChunk);
   rpc ReportInput(InputReport) returns (InputReportAcknowledgement);
   rpc ReportInputInsertion(InputInsertionReport) returns (InputInsertionReceipt);
+  rpc SealInputPublications(InputPublicationDrain) returns (google.protobuf.Empty);
   rpc ReportNative(NativeStateReport) returns (google.protobuf.Empty);
   rpc ReportModel(ModelObservationReport) returns (google.protobuf.Empty);
   rpc ReserveModelStart(ModelStartRequest) returns (ModelStartAdmission);
@@ -616,6 +664,7 @@ service ConnectorAttachmentTransfer {
 service ConnectorAttachmentPickup {
   // Positive native pickup only; success records the ordinary user receipt.
   rpc ReportAttachmentPickup(AttachmentPickupReport) returns (InputReportAcknowledgement);
+  rpc ReportAttachmentInsertion(AttachmentInsertionReport) returns (InputInsertionReceipt);
 }
 message AttachmentPickupRequest {
   CaptureSource source = 1;
@@ -879,6 +928,8 @@ message InputPublicationGrant {
   string id = 1;
   // Absolute deadline in Unix milliseconds from the accepted request.
   int64 expires_at = 2;
+  // Server acceptance order within the conversation.
+  uint64 admission_order = 3;
 }
 message InputChunkRequest {
   CaptureSource source = 1; InputCommand command = 2; uint32 offset = 3;
@@ -906,6 +957,19 @@ message InputInsertionReport {
   }
 }
 message InputInsertionReceipt { string message_id = 1; }
+message InputPublicationDrain {
+  CaptureSource source = 1;
+  string agent_id = 2;
+  string conversation_id = 3;
+  string execution_id = 4;
+  NativeTarget target = 5;
+  int64 settled_count = 6;
+}
+message AttachmentInsertionReport {
+  InputInsertionReport insertion = 1;
+  string stage_call_id = 2;
+  repeated PickedUpOriginal originals = 3;
+}
 message AttachmentPickupReport {
   AttachmentPickupRequest pickup = 1;
   string stage_call_id = 2;

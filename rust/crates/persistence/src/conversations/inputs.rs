@@ -1,4 +1,8 @@
 use super::*;
+use crate::conversations::input_admissions::{
+    find_admission, insert_closed_admission, recheck_input_owner,
+};
+use diesel::sql_types::Bool;
 
 macro_rules! completed_local_input {
     ($connection:expr, $dialect:expr, $conversation:expr, $request:expr) => {{
@@ -68,6 +72,24 @@ pub struct AcceptConversationInput {
     pub target: ConversationTarget,
     pub text: ConversationText,
 }
+
+#[derive(Debug, Default)]
+pub struct InputAdmissionPolicy<'a> {
+    pub hosted_enabled: Option<bool>,
+    pub blob_overrides: Option<&'a crate::BlobOverrides>,
+    pub epoch: OwnerInputEpoch,
+    pub retry_parent: Option<&'a IndependentInputParent>,
+}
+
+#[derive(diesel::QueryableByName, PartialEq, Eq)]
+struct RequestFileContent {
+    #[diesel(sql_type = Text)]
+    display_name: String,
+    #[diesel(sql_type = BigInt)]
+    size_bytes: i64,
+    #[diesel(sql_type = Binary)]
+    sha256: Vec<u8>,
+}
 #[derive(Clone)]
 pub struct ConversationInputReceipt {
     pub id: String,
@@ -76,6 +98,7 @@ pub struct ConversationInputReceipt {
     pub target: ConversationTarget,
     pub text: ConversationText,
     pub accepted_at: i64,
+    pub lineage_id: Option<String>,
 }
 impl ConversationInputReceipt {
     pub fn expires_at(&self) -> i64 {
@@ -183,6 +206,7 @@ impl InputRow {
             )
             .map_err(|_| StoreError::Integrity)?,
             accepted_at: self.accepted_at,
+            lineage_id: None,
         })
     }
 }
@@ -391,8 +415,17 @@ impl Store {
         now: i64,
         hosted_enabled: Option<bool>,
     ) -> Result<ConversationInputAdmission, StoreError> {
-        self.admit_configured_input(actor.into(), draft, upload_ids, now, hosted_enabled, None)
-            .await
+        self.admit_configured_input(
+            actor.into(),
+            draft,
+            upload_ids,
+            now,
+            InputAdmissionPolicy {
+                hosted_enabled,
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     pub async fn admit_live_hosted_conversation_input(
@@ -408,8 +441,11 @@ impl Store {
             draft,
             upload_ids,
             now,
-            Some(true),
-            Some(overrides),
+            InputAdmissionPolicy {
+                hosted_enabled: Some(true),
+                blob_overrides: Some(overrides),
+                ..Default::default()
+            },
         )
         .await
     }
@@ -420,8 +456,14 @@ impl Store {
         draft: &AcceptConversationInput,
         now: i64,
     ) -> Result<ConversationInputAdmission, StoreError> {
-        self.admit_configured_input(owner.into(), draft, &[], now, None, None)
-            .await
+        self.admit_configured_input(
+            owner.into(),
+            draft,
+            &[],
+            now,
+            InputAdmissionPolicy::default(),
+        )
+        .await
     }
 
     pub async fn admit_local_input_with_uploads(
@@ -431,18 +473,23 @@ impl Store {
         upload_ids: &[String],
         now: i64,
     ) -> Result<ConversationInputAdmission, StoreError> {
-        self.admit_configured_input(owner.into(), draft, upload_ids, now, None, None)
-            .await
+        self.admit_configured_input(
+            owner.into(),
+            draft,
+            upload_ids,
+            now,
+            InputAdmissionPolicy::default(),
+        )
+        .await
     }
 
-    async fn admit_configured_input(
+    pub async fn admit_configured_input(
         &self,
         actor: crate::OwnerAdmission<'_>,
         draft: &AcceptConversationInput,
         upload_ids: &[String],
         now: i64,
-        hosted_enabled: Option<bool>,
-        overrides: Option<&crate::BlobOverrides>,
+        policy: InputAdmissionPolicy<'_>,
     ) -> Result<ConversationInputAdmission, StoreError> {
         request_id(&draft.request_id)?;
         let agent = EntityId::from_dto(EntityKind::Agent, &draft.agent_id)?;
@@ -455,10 +502,67 @@ impl Store {
             return Err(StoreError::InvalidInput);
         }
         let uploads = super::attachments::parse_uploads(upload_ids)?;
-        operation!(self, notify Agent(draft.agent_id), |connection, dialect| {
-            let owner = super::authority::product_owned_agent!(
+        let fingerprint = (policy.epoch == OwnerInputEpoch::Independent)
+            .then(|| super::input_admissions::fingerprint(draft, upload_ids));
+        let retry_parent = policy
+            .retry_parent
+            .map(|parent| {
+                if parent.request_id == draft.request_id || fingerprint.is_none() {
+                    return Err(StoreError::InvalidInput);
+                }
+                let (conversation, operation) = parent.parse()?;
+                Ok((
+                    conversation,
+                    operation,
+                    parent.request_id.as_str(),
+                    parent.target.snapshot().map(SnapshotId::as_str),
+                ))
+            })
+            .transpose()?;
+        operation!(self, notify_after events, |connection, dialect| {
+            let (owner_user, owner) = super::authority::product_owner_context!(
                 self, connection, dialect, actor, agent, now
             );
+            if fingerprint.is_some() {
+                recheck_input_owner!(self, connection, dialect, actor, owner_user);
+            }
+            let parent_admission = if let Some((conversation, operation, request, target)) = retry_parent {
+                let saved = find_admission!(connection, dialect, owner_user, agent, conversation, request);
+                if operation.is_some()
+                    && saved.as_ref().is_none_or(|saved| {
+                        saved.accepted_at.is_none() || Some(saved.id) != operation
+                    })
+                {
+                    return Err(StoreError::Conflict);
+                }
+                if saved.as_ref().is_some_and(|saved| saved.target_snapshot.as_deref() != target) {
+                    return Err(StoreError::Conflict);
+                }
+                saved
+            } else {
+                None
+            };
+            let existing = find_admission!(
+                connection, dialect, owner_user, agent, expected, &draft.request_id
+            );
+            if let Some(existing) = existing {
+                if fingerprint.as_ref().map(|value| value.as_slice()) != existing.fingerprint.as_deref()
+                    || existing.replaces_admission_id != parent_admission.as_ref().map(|row| row.id)
+                    || (retry_parent.is_some() && parent_admission.is_none())
+                {
+                    return Err(StoreError::Conflict);
+                }
+                let accepted = existing.reference()?.ok_or(StoreError::Conflict)?;
+                return Ok(ConversationInputAdmission::Existing(ConversationInputReceipt {
+                    id: accepted.id,
+                    conversation_id: accepted.conversation_id,
+                    request_id: accepted.request_id,
+                    target: accepted.target,
+                    text: draft.text.clone(),
+                    accepted_at: accepted.accepted_at,
+                    lineage_id: existing.lineage(),
+                }));
+            }
             let current = diesel::sql_query(dialect.query("SELECT c.* FROM conversations c JOIN agent_conversations a ON a.conversation_id=c.id AND a.agent_id=c.agent_id WHERE a.agent_id=?"))
                 .bind::<IdentitySql,_>(agent).get_result::<ConversationRow>(connection).await.optional()?;
             let row = match current {
@@ -487,6 +591,27 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             require_unambiguous_request_key!(connection, dialect, row.id, &draft.request_id);
+            if expected.is_none()
+                && find_admission!(
+                    connection, dialect, owner_user, agent, Some(row.id), &draft.request_id
+                ).is_some()
+            {
+                return Err(StoreError::Conflict);
+            }
+            if fingerprint.is_some() {
+                let reserved = diesel::sql_query(dialect.query(
+                    "SELECT EXISTS(SELECT 1 FROM conversation_input_request_keys
+                       WHERE conversation_id=? AND request_id=?) AS ready",
+                ))
+                .bind::<IdentitySql, _>(row.id)
+                .bind::<Text, _>(&draft.request_id)
+                .get_result::<super::authority::InputReadiness>(connection)
+                .await?
+                .ready;
+                if reserved {
+                    return Err(StoreError::Conflict);
+                }
+            }
             let previous = diesel::sql_query(dialect.query(
                 "SELECT * FROM conversation_inputs WHERE conversation_id=? AND request_id=?",
             ))
@@ -540,7 +665,7 @@ impl Store {
             fence_completed_local_input!(connection, dialect, actor, row.id, &draft.request_id);
             crate::computers::require_available!(connection,dialect,owner.computer_id);
             if !uploads.is_empty() {
-                match hosted_enabled {
+                match policy.hosted_enabled {
                     Some(false) => return Err(StoreError::InvalidTransition),
                     Some(true)
                         if !super::attachment_original::hosted_target!(
@@ -554,7 +679,7 @@ impl Store {
                     }
                     _ => {}
                 }
-                if let Some(overrides) = overrides {
+                if let Some(overrides) = policy.blob_overrides {
                     crate::blob_settings::require_blob_admission!(
                         connection,
                         dialect,
@@ -624,9 +749,77 @@ impl Store {
                     actor,
                     row.id,
                     &uploads,
-                    draft.text.as_str()
+                    draft.text.as_str(),
+                    parent_admission.as_ref().filter(|row| row.accepted_at.is_some()).map(|row| row.id)
                 )
             };
+            let now = if fingerprint.is_some() {
+                recheck_input_owner!(self, connection, dialect, actor, owner_user)
+            } else {
+                now
+            };
+            let mut replaces_admission = None;
+            let mut original_operation = None;
+            let mut original_lineage = None;
+            if let Some((conversation, _, request, original_target)) = retry_parent {
+                let admitted = match parent_admission {
+                    Some(parent) => {
+                        if parent.accepted_at.is_none() || parent.conversation_id != Some(row.id) {
+                            return Err(StoreError::Conflict);
+                        }
+                        let prior = diesel::sql_query(dialect.query(
+                            "SELECT * FROM conversation_inputs WHERE id=? AND conversation_id=? AND queue_state='ERROR'",
+                        ))
+                        .bind::<IdentitySql, _>(parent.id)
+                        .bind::<IdentitySql, _>(row.id)
+                        .get_result::<InputRow>(connection)
+                        .await
+                        .optional()?
+                        .ok_or(StoreError::InvalidTransition)?
+                        .receipt()?;
+                        let original_files = diesel::sql_query(dialect.query(
+                            "SELECT a.display_name,r.size_bytes,r.sha256 FROM chat_request_files r
+                             JOIN chat_attachments a ON a.id=r.attachment_id
+                             WHERE r.operation_id=? ORDER BY r.ordinal",
+                        ))
+                        .bind::<IdentitySql, _>(parent.id)
+                        .load::<RequestFileContent>(connection)
+                        .await?;
+                        if prior.text != draft.text || original_files.len() != uploads.len() {
+                            return Err(StoreError::Conflict);
+                        }
+                        for (previous, upload) in original_files.iter().zip(&uploads) {
+                            let actual = diesel::sql_query(dialect.query(
+                                "SELECT a.display_name,p.size_bytes,p.sha256 FROM chat_attachments a
+                                 JOIN chat_attachment_objects p ON p.attachment_id=a.id
+                                 WHERE a.id=? AND p.namespace='PENDING' AND p.completed_at IS NOT NULL",
+                            ))
+                            .bind::<IdentitySql, _>(*upload)
+                            .get_result::<RequestFileContent>(connection)
+                            .await?;
+                            if *previous != actual {
+                                return Err(StoreError::Conflict);
+                            }
+                        }
+                        original_operation = Some(parent.id);
+                        original_lineage = parent.lineage_id;
+                        parent.id
+                    }
+                    None => {
+                        if conversation.is_some_and(|conversation| conversation != row.id) {
+                            return Err(StoreError::Conflict);
+                        }
+                        let admission_id = EntityId::generate(now)?;
+                        insert_closed_admission!(
+                            connection, dialect, admission_id, owner_user, agent, conversation,
+                            request, original_target
+                        );
+                        original_lineage = Some(admission_id);
+                        admission_id
+                    }
+                };
+                replaces_admission = Some(admitted);
+            }
             let actor = match actor {
                 crate::OwnerAdmission::Session(digest) => {
                     super::waiting::QueueSubmission::Session(digest)
@@ -635,7 +828,20 @@ impl Store {
                     super::waiting::QueueSubmission::Local(self.local_owner_identity(local)?)
                 }
             };
+            if let Some(parent) = original_operation {
+                let deleted = diesel::sql_query(dialect.query(
+                    "DELETE FROM conversation_inputs WHERE id=? AND conversation_id=? AND queue_state='ERROR'",
+                ))
+                .bind::<IdentitySql, _>(parent)
+                .bind::<IdentitySql, _>(row.id)
+                .execute(connection)
+                .await?;
+                if deleted != 1 {
+                    return Err(StoreError::InvalidTransition);
+                }
+            }
             let id = EntityId::generate(now)?;
+            let lineage = original_lineage.unwrap_or(id);
             super::waiting::insert_waiting_input!(
                 connection,
                 dialect,
@@ -648,10 +854,61 @@ impl Store {
                 draft.target.snapshot().map(SnapshotId::as_str),
                 draft.text.as_str(),
                 now,
-                None::<EntityId>
+                original_operation
             );
+            if let Some(fingerprint) = fingerprint {
+                diesel::sql_query(dialect.query(
+                    "INSERT INTO chat_input_admissions(
+                       id,agent_id,owner_user_id,conversation_id,request_id,first_send,
+                       target_snapshot,fingerprint,accepted_at,expires_at,lineage_id,replaces_admission_id
+                     ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                ))
+                .bind::<IdentitySql, _>(id)
+                .bind::<IdentitySql, _>(agent)
+                .bind::<IdentitySql, _>(owner_user)
+                .bind::<IdentitySql, _>(row.id)
+                .bind::<Text, _>(&draft.request_id)
+                .bind::<Bool, _>(expected.is_none())
+                .bind::<Nullable<Text>, _>(draft.target.snapshot().map(SnapshotId::as_str))
+                .bind::<Binary, _>(fingerprint.as_slice())
+                .bind::<BigInt, _>(now)
+                .bind::<BigInt, _>(now.saturating_add(super::input_queue::INPUT_LIFETIME_MS))
+                .bind::<IdentitySql, _>(lineage)
+                .bind::<Nullable<IdentitySql>, _>(replaces_admission)
+                .execute(connection)
+                .await?;
+            }
             for (ordinal, upload) in uploads.iter().enumerate() {
                 let ordinal = i64::try_from(ordinal).map_err(|_| StoreError::InvalidInput)?;
+                if fingerprint.is_some() {
+                    let inserted = diesel::sql_query(dialect.query(
+                        "INSERT INTO chat_request_files(
+                            conversation_id,operation_id,attachment_id,owner_user_id,ordinal,size_bytes,sha256
+                         )
+                         SELECT a.conversation_id,?,a.id,a.uploader_user_id,?,p.size_bytes,p.sha256
+                         FROM chat_attachments a JOIN chat_attachment_objects p ON p.attachment_id=a.id
+                         WHERE a.id=? AND a.conversation_id=? AND a.uploader_user_id=?
+                            AND p.namespace='PENDING' AND p.completed_at IS NOT NULL",
+                    ))
+                    .bind::<IdentitySql, _>(id)
+                    .bind::<BigInt, _>(ordinal)
+                    .bind::<IdentitySql, _>(*upload)
+                    .bind::<IdentitySql, _>(row.id)
+                    .bind::<IdentitySql, _>(owner_user)
+                    .execute(connection)
+                    .await?;
+                    if inserted != 1 {
+                        return Err(StoreError::Conflict);
+                    }
+                    diesel::sql_query(dialect.query(
+                        "INSERT INTO chat_spent_uploads(attachment_id) VALUES(?)
+                         ON CONFLICT(attachment_id) DO NOTHING",
+                    ))
+                    .bind::<IdentitySql, _>(*upload)
+                    .execute(connection)
+                    .await?;
+                    continue;
+                }
                 let changed = diesel::sql_query(dialect.query(
                     "UPDATE chat_attachments SET input_id=?,ordinal=? WHERE id=? AND conversation_id=? AND input_id IS NULL AND message_id IS NULL",
                 ))
@@ -666,6 +923,7 @@ impl Store {
                 }
             }
             super::work::accept_reply_work!(connection, dialect, row.id, id, now);
+            events.push(chapchoo_changes::Change::Agent(draft.agent_id.clone()));
             Ok(ConversationInputAdmission::Accepted(
                 ConversationInputReceipt {
                     id: id.to_dto(EntityKind::ConversationOperation),
@@ -674,6 +932,7 @@ impl Store {
                     target: draft.target.clone(),
                     text: draft.text.clone(),
                     accepted_at: now,
+                    lineage_id: fingerprint.map(|_| lineage.to_dto(EntityKind::ConversationOperation)),
                 },
             ))
         })

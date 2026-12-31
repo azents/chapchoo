@@ -87,6 +87,9 @@ macro_rules! recover_retry {
     ($connection:ident, $dialect:ident, $draft:expr, $ids:expr) => {{
         let RetryIds { conversation, original, .. } = $ids;
         let draft = $draft;
+        if super::input_admissions::is_independent_admission!($connection, $dialect, conversation, original) {
+            return Err(StoreError::Conflict);
+        }
         super::inputs::require_unambiguous_request_key!(
             $connection, $dialect, conversation, &draft.request_id
         );
@@ -433,6 +436,7 @@ impl Store {
                     target: draft.target.clone(),
                     text: old.text,
                     accepted_at: now,
+                    lineage_id: None,
                 },
             ))
         })

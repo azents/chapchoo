@@ -8,13 +8,15 @@ use chapchoo_protocol::conversations::{
 use chapchoo_rpc::{
     AttachmentStagingClient, StagedInput, StagedInputBody, StagedOriginalIdentifier,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use tokio::{sync::Semaphore, task::JoinHandle, time::Instant};
+
+const MAX_STAGED_SETS: usize = 4;
 
 pub(super) struct AttachmentStages {
     workspace: PathBuf,
     body_capacity: Arc<Semaphore>,
-    slot: Option<Stage>,
+    stages: BTreeMap<String, Stage>,
     identify: Option<Arc<StagedOriginalIdentifier>>,
 }
 
@@ -85,7 +87,7 @@ impl AttachmentStages {
         Self {
             workspace,
             body_capacity,
-            slot: None,
+            stages: BTreeMap::new(),
             identify,
         }
     }
@@ -113,7 +115,16 @@ impl AttachmentStages {
         let Some(expires) = now.checked_add(admission.transfer_window) else {
             return Ok(false);
         };
-        if self.slot.is_some()
+        if self.stages.len() >= MAX_STAGED_SETS
+            || self.stages.contains_key(&call.call_id)
+            || self.stages.values().any(|stage| {
+                stage
+                    .scope
+                    .pickup
+                    .operation
+                    .as_ref()
+                    .is_some_and(|prior| prior.operation_id == operation.operation_id)
+            })
             || !admission.generation.is_open()
             || now >= admission.command_deadline
             || now >= expires
@@ -155,12 +166,15 @@ impl AttachmentStages {
             let (files, _) = files.inspect_originals(identify, expires, &effect).await?;
             Ok(files)
         });
-        self.slot = Some(Stage {
-            scope,
-            withdrawn,
-            expires,
-            job: StageJob::Running(job),
-        });
+        self.stages.insert(
+            call.call_id.clone(),
+            Stage {
+                scope,
+                withdrawn,
+                expires,
+                job: StageJob::Running(job),
+            },
+        );
         Ok(true)
     }
 
@@ -171,7 +185,7 @@ impl AttachmentStages {
         source: &CaptureSource,
         route: (&str, &ContinuationRoute),
     ) -> Option<wire::StagedAttachmentSet> {
-        let stage = self.slot.as_ref()?;
+        let stage = self.stages.get(&observation.stage_call_id)?;
         if stage.withdrawn.is_cancelled()
             || stage.expires <= Instant::now()
             || !stage.scope.matches(observation, source, route)
@@ -213,7 +227,7 @@ impl AttachmentStages {
             stage_call_id: forward.stage_call_id,
             stage: forward.stage,
         };
-        let Some(stage) = &mut self.slot else {
+        let Some(stage) = self.stages.get_mut(&observation.stage_call_id) else {
             return Ok(false);
         };
         let deadline = deadline.min(stage.expires);
@@ -306,26 +320,29 @@ impl AttachmentStages {
     }
 
     pub(super) fn withdraw(&self) {
-        if let Some(stage) = &self.slot {
+        for stage in self.stages.values() {
             stage.withdrawn.cancel();
         }
     }
 
     pub(super) fn cancel_call(&self, call: Option<&wire::CallIdentity>) {
-        if let Some(stage) = &self.slot
-            && call.is_some_and(|call| {
-                *call == stage.scope.call || Some(call) == stage.scope.forward_call.as_ref()
-            })
-        {
+        let Some(call) = call else {
+            return;
+        };
+        for stage in self.stages.values().filter(|stage| {
+            *call == stage.scope.call || Some(call) == stage.scope.forward_call.as_ref()
+        }) {
             stage.withdrawn.cancel();
         }
     }
 
     pub(super) async fn sweep(&mut self) -> Result<(), AppError> {
-        if self.slot.as_ref().is_some_and(|stage| {
-            stage.expires <= Instant::now() || !stage.scope.generation.is_open()
-        }) {
-            self.withdraw();
+        for stage in self
+            .stages
+            .values()
+            .filter(|stage| stage.expires <= Instant::now() || !stage.scope.generation.is_open())
+        {
+            stage.withdrawn.cancel();
         }
         self.settle(false).await
     }
@@ -336,58 +353,71 @@ impl AttachmentStages {
     }
 
     async fn settle(&mut self, drain: bool) -> Result<(), AppError> {
-        let Some(Stage {
+        let keys = self.stages.keys().cloned().collect::<Vec<_>>();
+        let mut result = Ok(());
+        for key in keys {
+            let Some(stage) = self.stages.remove(&key) else {
+                continue;
+            };
+            match Self::settle_stage(stage, drain).await {
+                Ok(Some(stage)) => {
+                    self.stages.insert(key, stage);
+                }
+                Ok(None) => {}
+                Err(error) => result = crate::completion::complete(result, Err(error)),
+            }
+        }
+        result
+    }
+
+    async fn settle_stage(stage: Stage, drain: bool) -> Result<Option<Stage>, AppError> {
+        let Stage {
             scope,
             withdrawn,
             expires,
             job,
-        }) = self.slot.take()
-        else {
-            return Ok(());
-        };
+        } = stage;
         let files = match job {
             StageJob::Running(job) if drain || job.is_finished() => match job.await? {
                 Ok(files) => files,
                 // No stage is available. This does not settle any Send result.
-                Err(_) => return Ok(()),
+                Err(_) => return Ok(None),
             },
             StageJob::Verified(VerifiedFiles(Some(files))) => files,
-            StageJob::Verified(VerifiedFiles(None)) => return Ok(()),
+            StageJob::Verified(VerifiedFiles(None)) => return Ok(None),
             StageJob::Forwarding(job) if drain || job.is_finished() => {
                 job.await?;
-                return Ok(());
+                return Ok(None);
             }
             StageJob::Cleaning(job) if drain || job.is_finished() => {
                 job.await??;
-                return Ok(());
+                return Ok(None);
             }
             job @ (StageJob::Running(_) | StageJob::Forwarding(_) | StageJob::Cleaning(_)) => {
-                self.slot = Some(Stage {
+                return Ok(Some(Stage {
                     scope,
                     withdrawn,
                     expires,
                     job,
-                });
-                return Ok(());
+                }));
             }
         };
         let job = if withdrawn.is_cancelled() || expires <= Instant::now() {
             let cleanup = tokio::task::spawn_blocking(move || files.discard());
             if drain {
                 cleanup.await??;
-                return Ok(());
+                return Ok(None);
             }
             StageJob::Cleaning(cleanup)
         } else {
             StageJob::Verified(VerifiedFiles(Some(files)))
         };
-        self.slot = Some(Stage {
+        Ok(Some(Stage {
             scope,
             withdrawn,
             expires,
             job,
-        });
-        Ok(())
+        }))
     }
 }
 
@@ -429,7 +459,7 @@ mod tests {
             },
         )?;
         assert!(!admitted);
-        assert!(stages.slot.is_none());
+        assert!(stages.stages.is_empty());
         assert_eq!(std::fs::read_dir(workspace.path())?.count(), 0);
         Ok(())
     }
@@ -525,21 +555,24 @@ mod tests {
         };
         let withdrawn = CancellationToken::new();
         let (release, pause) = tokio::sync::oneshot::channel::<()>();
-        stages.slot = Some(Stage {
-            scope: StageScope {
-                call: call.clone(),
-                forward_call: None,
-                pickup: AttachmentPickupRequest::default(),
-                execution_id: "execution".into(),
-                generation: route.route(),
+        stages.stages.insert(
+            call.call_id.clone(),
+            Stage {
+                scope: StageScope {
+                    call: call.clone(),
+                    forward_call: None,
+                    pickup: AttachmentPickupRequest::default(),
+                    execution_id: "execution".into(),
+                    generation: route.route(),
+                },
+                withdrawn: withdrawn.clone(),
+                expires: Instant::now() + Duration::from_secs(10),
+                job: StageJob::Running(tokio::spawn(async move {
+                    pause.await?;
+                    Err("Fixture did not stage a file".into())
+                })),
             },
-            withdrawn: withdrawn.clone(),
-            expires: Instant::now() + Duration::from_secs(10),
-            job: StageJob::Running(tokio::spawn(async move {
-                pause.await?;
-                Err("Fixture did not stage a file".into())
-            })),
-        });
+        );
         stages.cancel_call(Some(&wire::CallIdentity {
             connection_id: "new-route".into(),
             ..call.clone()
@@ -548,7 +581,7 @@ mod tests {
         stages.cancel_call(Some(&call));
         assert!(withdrawn.is_cancelled());
         stages.sweep().await?;
-        assert!(stages.slot.is_some());
+        assert!(stages.stages.contains_key(&call.call_id));
         release.send(()).map_err(|()| "Fixture waiter lost")?;
         stages.finish().await
     }

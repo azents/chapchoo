@@ -302,6 +302,7 @@ async fn run_owned(
     );
     capture_sync.restart =
         restart.map(|operation| std::sync::Arc::new(std::sync::Mutex::new(Some(operation))));
+    let shutdown = native.shutdown_witness();
     let primary = reconnect(
         channels,
         session_id,
@@ -313,6 +314,7 @@ async fn run_owned(
             &mut stages,
             original_source.as_ref(),
             mount_probe.as_ref(),
+            &shutdown,
         ),
     )
     .await;
@@ -375,9 +377,10 @@ async fn reconnect(
         &mut attachment_stages::AttachmentStages,
         Option<&std::sync::Arc<original_reads::OriginalSource>>,
         Option<&KubernetesMountProbe>,
+        &chapchoo_harness::NativeShutdown,
     ),
 ) -> Result<(), AppError> {
-    let (operations, stages, original_source, mount_probe) = workers;
+    let (operations, stages, original_source, mount_probe, shutdown) = workers;
     let ConnectorChannels {
         control: channel,
         tools: tools_channel,
@@ -430,6 +433,7 @@ async fn reconnect(
                 stages,
                 original_source,
                 mount_probe,
+                shutdown,
             ),
         )
         .await;
@@ -480,10 +484,11 @@ async fn connected(
         &mut attachment_stages::AttachmentStages,
         Option<&std::sync::Arc<original_reads::OriginalSource>>,
         Option<&KubernetesMountProbe>,
+        &chapchoo_harness::NativeShutdown,
     ),
 ) -> Result<(), AppError> {
     let (channel, tools_channel) = channels;
-    let (capture_sync, operations, stages, original_source, mount_probe) = workers;
+    let (capture_sync, operations, stages, original_source, mount_probe, shutdown) = workers;
     let mut original_reads = original_reads::OriginalReads::default();
     let (sender, receiver) = mpsc::channel(8);
     sender
@@ -492,6 +497,7 @@ async fn connected(
                 wire::ConnectorHello {
                     session_id: session.into(),
                     voice_context_version: 1,
+                    independent_input_version: 1,
                 },
             )),
         })
@@ -555,7 +561,7 @@ async fn connected(
     let mut kubernetes_original = None;
     loop {
         tokio::select! {
-            _=stop.cancelled()=>return Ok(()),
+            _=stop.cancelled()=>break,
             result=&mut observe_mount, if observe_pending=>{
                 observe_pending=false;
                 kubernetes_original = result.as_ref().and_then(|proof| mount_probe?.original_source(proof));
@@ -613,10 +619,10 @@ async fn connected(
                         let mut check=request(wire::ConnectorCommandCheck{source:Some(wire::ConnectorConnectionCheck{session_id:session.into(),instance_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone()}),command:Some(command.clone())},key)?;
                         check.set_timeout(command_window);
                         let Some(checked) = check_while_running(stop, authentication.check_command(check)).await else {
-                            return Ok(());
+                            break;
                         };
                         if checked.is_err(){continue;}
-                        if stop.is_cancelled(){return Ok(());}
+                        if stop.is_cancelled(){break;}
                         let context=command.computer.ok_or("Connector Computer context is missing")?;
                         let source=chapchoo_protocol::conversations::CaptureSource {
                             session_id:session.into(),control_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone(),
@@ -666,9 +672,9 @@ async fn connected(
                                     .max_decoding_message_size(64*1024).max_encoding_message_size(64*1024);
                                 let check=request(chapchoo_protocol::conversations::StopCheck {source:Some(chapchoo_protocol::conversations::CaptureSource {session_id:session.into(),control_id:connected.instance_id.clone(),connection_id:connected.connection_id.clone()}),command:Some(stop_command.clone())},key)?;
                                 let Some(checked) = check_while_running(stop, client.check_stop(check)).await else {
-                                    return Ok(());
+                                    break;
                                 };
-                                if stop.is_cancelled(){return Ok(());}
+                                if stop.is_cancelled(){break;}
                                 if checked.is_err() {Some(false)} else {Some(operations.stop(stop_command)?)}
                             },
                             Some(wire::connector_command::Operation::Answer(answer))=>Some(operations.answer(answer,channel.clone(),chapchoo_protocol::conversations::CaptureSource {
@@ -690,6 +696,22 @@ async fn connected(
             }
         }
     }
+    stages.withdraw();
+    drop(continuation_route);
+    drop(_tool_route);
+    let eligible_source = chapchoo_protocol::conversations::CaptureSource {
+        session_id: session.into(),
+        control_id: connected.instance_id,
+        connection_id: connected.connection_id,
+    };
+    if capture_sync
+        .retire_and_drain_inputs(shutdown.clone(), channel, eligible_source, key)
+        .await
+        .is_err()
+    {
+        tracing::debug!("Native input publications remain retained after retirement");
+    }
+    Ok(())
 }
 
 /// A previously received frame supplies no new native authority after shutdown.

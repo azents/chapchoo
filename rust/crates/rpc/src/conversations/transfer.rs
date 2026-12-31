@@ -7,7 +7,7 @@ use std::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tonic::Status;
 
-type Key = ([u8; 32], String, String);
+pub(super) type Key = ([u8; 32], String, Option<String>, String, u8);
 const LIFETIME: Duration = Duration::from_secs(30);
 const MAX_BYTES: u32 = 16 * 1024 * 1024;
 struct Entry<I> {
@@ -164,7 +164,7 @@ mod tests {
         bytes: &'a [u8],
     ) -> Piece<'a, u8> {
         Piece {
-            key: ([0; 32], "agent".into(), request.into()),
+            key: ([0; 32], "agent".into(), None, request.into(), 0),
             identity,
             total,
             offset,

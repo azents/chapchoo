@@ -141,6 +141,10 @@ pub use chapchoo_persistence::{
     VerifiedAttachmentPickup,
 };
 pub use chapchoo_persistence::{ComputerDisplaySettingsView, StartDelayEdit};
+pub use chapchoo_persistence::{
+    ConversationAdmissionStatus, ConversationAttemptDisposition, ConversationAttemptFailure,
+    IndependentAttachmentInsertion, IndependentInputKey, IndependentInputParent, OwnerInputEpoch,
+};
 pub use chapchoo_persistence::{McpAppliedScope, McpExecutionScope, McpPreparationScope};
 pub use chapchoo_persistence::{
     RetainedCaption, VoiceCallOutcome, VoiceCallScope, VoiceContextRequest, VoiceHistoryReceipt,
@@ -163,8 +167,8 @@ pub use conversation::{
     ConversationInputAcceptance, ConversationInputFuture, ConversationInputOwnership,
     ConversationInputProcessor, ConversationInputService, ConversationInputStatus,
     ConversationService, ConversationStopFuture, ConversationStopProcessor,
-    ConversationStopService, EncodedNativeAnswer, NativeAnswerError, NativeNormalizationError,
-    NormalizedCapture, encode_native_answer, normalize_captured_event,
+    ConversationStopService, EncodedNativeAnswer, InputSubmitter, NativeAnswerError,
+    NativeNormalizationError, NormalizedCapture, encode_native_answer, normalize_captured_event,
     validate_conversation_answer,
 };
 pub use error::{DomainReason, InfrastructureReport, ServiceError};

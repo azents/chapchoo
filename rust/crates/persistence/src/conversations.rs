@@ -10,6 +10,7 @@ mod continuation;
 mod delivery;
 mod external_mcp;
 mod goals;
+mod input_admissions;
 pub(crate) mod input_queue;
 mod input_reads;
 mod inputs;
@@ -75,7 +76,7 @@ pub use voice_calls::{
 };
 pub use waiting::{
     ClaimedConversationInput, ConversationInputAuthority, ConversationInputCandidate,
-    ConversationInputWake,
+    ConversationInputWake, QueuedInputCursor, QueuedInputEntry,
 };
 
 use crate::{
@@ -121,7 +122,8 @@ pub use delivery::{
     AttachmentForwardingStage, AttachmentPickupCompletion, ConversationDeliveryTarget,
     ConversationForwardingAdmission, ConversationForwardingGrant, ConversationInputChunk,
     ConversationInputDelivery, ConversationInputOutcome, ConversationInputReportAcknowledgement,
-    ConversationOperationForwarding, IndependentTextInsertion, NativeInputEvent, PickedUpOriginal,
+    ConversationOperationForwarding, IndependentAttachmentInsertion, IndependentTextInsertion,
+    NativeInputEvent, PickedUpOriginal,
 };
 pub use external_mcp::{
     BoundExternalMcpTarget, GitHubConnectionIdentity, McpAppliedScope, McpExecutionScope,
@@ -129,6 +131,10 @@ pub use external_mcp::{
     SavedMcpConnection, SavedMcpPage,
 };
 pub use goals::ConversationGoalChange;
+pub use input_admissions::{
+    ConversationAdmissionStatus, ConversationAttemptDisposition, ConversationAttemptFailure,
+    ConversationResultReference, IndependentInputKey, IndependentInputParent, OwnerInputEpoch,
+};
 pub use input_queue::ConversationInputQueueState;
 pub use input_reads::{
     ConversationInputAnchor, ConversationInputScope, RetainedConversationInput,
@@ -136,7 +142,7 @@ pub use input_reads::{
 };
 pub use inputs::{
     AcceptConversationInput, ConversationInputAdmission, ConversationInputReceipt,
-    ConversationInputReference,
+    ConversationInputReference, InputAdmissionPolicy,
 };
 pub use messages::{
     ChatPreviewScope, ConversationMessageAttachment, ConversationMessageChunk,

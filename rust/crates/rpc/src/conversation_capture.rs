@@ -28,8 +28,8 @@ use chapchoo_protocol::conversations::{
     connector_capture_server::{ConnectorCapture, ConnectorCaptureServer},
 };
 use chapchoo_service::{
-    ConnectorAttachmentData, ConnectorSource, ConversationService, ConversationSummary,
-    ExecutionAuthenticationService, SourceBinding,
+    ConnectorAttachmentData, ConnectorSource, ConversationDeliveryTarget, ConversationService,
+    ConversationSummary, ExecutionAuthenticationService, SourceBinding,
 };
 use std::{
     sync::{
@@ -122,6 +122,12 @@ impl ConnectorAttachmentPickup for AttachmentPickupServices {
         request: Request<wire::AttachmentPickupReport>,
     ) -> Result<Response<wire::InputReportAcknowledgement>, Status> {
         input::report_attachment_pickup(&self.0, request).await
+    }
+    async fn report_attachment_insertion(
+        &self,
+        request: Request<wire::AttachmentInsertionReport>,
+    ) -> Result<Response<wire::InputInsertionReceipt>, Status> {
+        input::report_attachment_insertion(&self.0, request).await
     }
 }
 
@@ -407,6 +413,40 @@ impl ConnectorCapture for ConversationCaptureServices {
         request: Request<wire::InputInsertionReport>,
     ) -> Result<Response<wire::InputInsertionReceipt>, Status> {
         input::report_insertion(self, request).await
+    }
+    async fn seal_input_publications(
+        &self,
+        request: Request<wire::InputPublicationDrain>,
+    ) -> Result<Response<()>, Status> {
+        self.admit()?;
+        let credential = actor(&request)?;
+        let value = request.into_inner();
+        let source = value
+            .source
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Input source is required"))?;
+        let target = value
+            .target
+            .ok_or_else(|| Status::invalid_argument("Native target is required"))?;
+        let target = ConversationDeliveryTarget {
+            snapshot: snapshot(target.snapshot_id)?,
+            native_session: NativeConversationId::parse(target.native_session_id)
+                .map_err(|_| Status::invalid_argument("Native target is invalid"))?,
+        };
+        self.service
+            .seal_input_publication_drain(
+                &self::source(source, &credential),
+                &chapchoo_service::ConversationMessageScope {
+                    agent_id: &value.agent_id,
+                    conversation_id: &value.conversation_id,
+                },
+                &value.execution_id,
+                &target,
+                value.settled_count,
+            )
+            .await
+            .map_err(status)?;
+        Ok(Response::new(()))
     }
     async fn check_setup(
         &self,

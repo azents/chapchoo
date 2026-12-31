@@ -1,4 +1,5 @@
 use super::*;
+use chapchoo_service::IndependentAttachmentInsertion;
 use chapchoo_service::{
     AttachmentPickup, AttachmentPickupCompletion, ConversationDeliveryTarget,
     ConversationInputOutcome, ConversationOperationForwarding, IndependentTextInsertion,
@@ -230,7 +231,50 @@ pub(super) async fn report_insertion(
 ) -> Result<Response<wire::InputInsertionReceipt>, Status> {
     service.admit()?;
     let credential = actor(&request)?;
-    let value = request.into_inner();
+    record_insertion(service, &credential, request.into_inner(), None).await
+}
+
+pub(super) async fn report_attachment_insertion(
+    service: &ConversationCaptureServices,
+    request: Request<wire::AttachmentInsertionReport>,
+) -> Result<Response<wire::InputInsertionReceipt>, Status> {
+    service.admit()?;
+    let credential = actor(&request)?;
+    let report = request.into_inner();
+    let insertion = report
+        .insertion
+        .ok_or_else(|| Status::invalid_argument("Input insertion is required"))?;
+    let locations = report
+        .originals
+        .into_iter()
+        .map(wire::PickedUpOriginal::decode_location)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| Status::invalid_argument("Invalid original reference"))?;
+    let originals = locations
+        .iter()
+        .map(|original| PickedUpOriginal {
+            attachment_id: &original.attachment_id,
+            path: &original.path,
+            identity_kind: &original.identity_kind,
+            volume_identity: &original.volume_identity,
+            file_identity: &original.file_identity,
+        })
+        .collect::<Vec<_>>();
+    record_insertion(
+        service,
+        &credential,
+        insertion,
+        Some((&report.stage_call_id, &originals)),
+    )
+    .await
+}
+
+async fn record_insertion(
+    service: &ConversationCaptureServices,
+    credential: &SecretDigest,
+    value: wire::InputInsertionReport,
+    attachment: Option<(&str, &[PickedUpOriginal<'_>])>,
+) -> Result<Response<wire::InputInsertionReceipt>, Status> {
     let origin = value
         .source
         .ok_or_else(|| Status::invalid_argument("Input source is required"))?;
@@ -260,22 +304,39 @@ pub(super) async fn report_insertion(
             ));
         }
     };
-    let message_id = service
-        .service
-        .report_independent_text_insertion(
-            &source(&origin, &credential),
-            &ConversationOperationForwarding {
-                agent_id: &command.agent_id,
-                conversation_id: &command.conversation_id,
-                operation_id: &command.operation_id,
-                target: &target,
-            },
-            IndependentTextInsertion {
-                publication_id: &value.publication_id,
-                event,
-            },
-        )
-        .await
-        .map_err(status)?;
+    let source = source(&origin, credential);
+    let draft = ConversationOperationForwarding {
+        agent_id: &command.agent_id,
+        conversation_id: &command.conversation_id,
+        operation_id: &command.operation_id,
+        target: &target,
+    };
+    let insertion = IndependentTextInsertion {
+        publication_id: &value.publication_id,
+        event,
+    };
+    let message_id = match attachment {
+        Some((stage_call_id, originals)) => {
+            service
+                .service
+                .report_independent_attachment_insertion(
+                    &source,
+                    &draft,
+                    IndependentAttachmentInsertion {
+                        insertion,
+                        stage_call_id,
+                        originals,
+                    },
+                )
+                .await
+        }
+        None => {
+            service
+                .service
+                .report_independent_text_insertion(&source, &draft, insertion)
+                .await
+        }
+    }
+    .map_err(status)?;
     Ok(Response::new(wire::InputInsertionReceipt { message_id }))
 }
