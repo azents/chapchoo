@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Chapchoo
@@ -93,4 +94,33 @@ import Testing
   }
   #expect(text.runs.compactMap { $0.link?.absoluteString } == ["https://example.org"])
   #expect(text.runs.allSatisfy { $0.imageURL == nil })
+}
+
+@Test @MainActor
+func markdownUnderlinesOnlyActiveLinksAndPreservesEmphasis() throws {
+  let source =
+    "Read [the guide](https://example.org) or **[send mail](mailto:test@example.org)**. [Invalid](javascript:run)"
+  guard case .paragraph(let text) = MarkdownDocument(source).blocks.first else {
+    Issue.record("Missing paragraph")
+    return
+  }
+  let links = text.runs.filter { $0.link != nil }
+  #expect(links.count == 2)
+  #expect(links.last?.inlinePresentationIntent?.contains(.stronglyEmphasized) == true)
+  let line = Text.LineStyle(pattern: .solid, color: ChapchooTheme.linkUnderline)
+  for run in text.runs {
+    #expect(run.underlineStyle == (run.link == nil ? nil : line))
+  }
+  for appearance in [ColorScheme.light, .dark] {
+    let content = MarkdownContent(source: source)
+      .foregroundStyle(ChapchooTheme.ink)
+      .frame(width: 330, alignment: .leading)
+      .padding()
+      .background(ChapchooTheme.canvas)
+      .environment(\.colorScheme, appearance)
+    let renderer = ImageRenderer(content: content)
+    renderer.scale = 3
+    let data = try #require(renderer.uiImage?.pngData())
+    Attachment.record(data, named: appearance == .light ? "Links-light.png" : "Links-dark.png")
+  }
 }

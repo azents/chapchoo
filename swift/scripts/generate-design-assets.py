@@ -62,6 +62,8 @@ def main():
         "ink",
         "accent",
         "accentText",
+        "linkText",
+        "linkUnderline",
         "surfaceWarm",
         "selected",
         "secondary",

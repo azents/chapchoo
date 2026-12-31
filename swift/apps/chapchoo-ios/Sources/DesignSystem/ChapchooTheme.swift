@@ -4,6 +4,8 @@ enum ChapchooTheme {
   static let canvas = Color(.chapchooCanvas)
   static let ink = Color(.chapchooInk)
   static let accent = Color(.chapchooAccent)
+  static let linkText = Color(.chapchooLinkText)
+  static let linkUnderline = Color(.chapchooLinkUnderline)
   static let accentText = Color(.chapchooAccentText)
   static let surfaceWarm = Color(.chapchooSurfaceWarm)
   static let selected = Color(.chapchooSelected)

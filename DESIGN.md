@@ -46,6 +46,8 @@ No design-version scheme or external format tooling is required.
     "accentHover": "#e5bd54",
     "onAccent": "#51431e",
     "accentText": "#51431e",
+    "linkText": "#875904",
+    "linkUnderline": "#d49e20",
     "accentSoft": "#fbf2d0",
     "success": "#4f6b3b",
     "successSoft": "#edf3e6",
@@ -71,6 +73,8 @@ No design-version scheme or external format tooling is required.
     "accentHover": "#e4ca8b",
     "onAccent": "#272718",
     "accentText": "#e5c987",
+    "linkText": "#ffd678",
+    "linkUnderline": "#efbd4f",
     "accentSoft": "#393421",
     "success": "#b4ce98",
     "successSoft": "#293623",
@@ -118,6 +122,7 @@ Both light and warm olive-charcoal dark appearances are selected for the existin
 general/Admin web surface as of 2026-10-31 KST. Dark mode uses tonal separation
 and brighter raised overlays, subdued butter actions and ivory text. Use
 `accentText` for links/text-like actions and `onAccent` for ink on filled butter.
+Use `linkText` and a solid `linkUnderline` for iOS Markdown links. Preserve inline emphasis and keep adjacent punctuation outside the link styling.
 Preserve navigation selection with background/text, without decorative markers.
 System is the default; an explicit Light or Dark choice overrides it.
 Theme changes do not change layout, type metrics or business behavior.

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import cmark_gfm
 import cmark_gfm_extensions
 
@@ -176,6 +177,8 @@ private struct Parser {
               let scheme = url.scheme?.lowercased(), ["https", "http", "mailto"].contains(scheme)
             {
               attributes.link = url
+              attributes.underlineStyle = Text.LineStyle(
+                pattern: .solid, color: ChapchooTheme.linkUnderline)
             }
           default: break
           }

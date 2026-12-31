@@ -49,6 +49,8 @@ test("intended small-text foreground/background pairs meet 4.5:1", () => {
   for (const colors of [toneColors, darkToneColors]) {
     for (const [fg, bg] of [
       ["ink", "canvas"],
+      ["linkText", "canvas"],
+      ["linkText", "selected"],
       ["secondary", "canvas"],
       ["muted", "surface"],
       ["onAccent", "accent"],
