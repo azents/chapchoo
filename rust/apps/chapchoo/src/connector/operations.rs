@@ -84,6 +84,7 @@ struct Publication {
 pub(super) struct Operations {
     native: NativeHandle,
     slots: Arc<Semaphore>,
+    input_report_slots: Arc<Semaphore>,
     voice_slot: Arc<Semaphore>,
     voice_retirement: voice::RetirementFence,
     captions: captions::Captions,
@@ -151,6 +152,7 @@ impl Operations {
             agent_files: None,
             native,
             slots: Arc::new(Semaphore::new(32)),
+            input_report_slots: Arc::new(Semaphore::new(8)),
             voice_slot: Arc::new(Semaphore::new(1)),
             voice_retirement: voice::RetirementFence::default(),
             captions: captions::Captions::default(),
@@ -477,6 +479,7 @@ impl Operations {
         let current_route = self.tools_route.clone();
         let models = self.models.clone();
         let voice_retirement = self.voice_retirement.clone();
+        let input_report_slots = self.input_report_slots.clone();
         self.tasks.spawn(async move {
             let outcome = async {
                 use chapchoo_harness::{NativeInputObservation, NativePromptAcceptance};
@@ -685,42 +688,48 @@ impl Operations {
             }
             .await;
             if let Some(publication) = &command.publication {
-                if let Ok(chapchoo_harness::NativePromptAcceptance::Inserted {
-                    native_message_id,
-                }) = outcome
-                {
-                    if let Ok(Some(route)) = current_route.try_snapshot() {
-                        let mut client = ConnectorCaptureClient::new(route.channel)
-                            .max_decoding_message_size(64 * 1024)
-                            .max_encoding_message_size(64 * 1024);
-                        if publish_input_insertion(
-                            &mut client,
-                            route.source,
-                            &route.key,
-                            command.clone(),
-                            publication.id.clone(),
-                            native_message_id,
-                        )
+                let mut ticket = permit.ordering.take();
+                drop(permit);
+                if let Some(ticket) = ticket.as_mut()
+                    && ticket
+                        .settle_independent(&publication.id)
                         .await
-                        .is_ok()
-                            && let Some(ticket) = permit.ordering.as_mut()
-                        {
-                            ticket.recorded();
-                        }
-                    }
-                    // The durable journal continues to publish this event
-                    // until its exact acknowledgement, including after reconnect.
+                        .unwrap_or(false)
+                {
+                    // Journal replay publishes the insertion without occupying
+                    // another invocation slot or relying on the native reply.
                     return None;
                 }
-                drop(permit.ordering.take());
-                return Some((
-                    Report::Input(c::InputReport {
-                        source: None,
+                if matches!(
+                    outcome,
+                    Ok(chapchoo_harness::NativePromptAcceptance::Inserted { .. })
+                ) {
+                    return None;
+                }
+                drop(ticket);
+                let Ok(_report_slot) = input_report_slots.try_acquire_owned() else {
+                    return None;
+                };
+                let Ok(Some(route)) = current_route.try_snapshot() else {
+                    return None;
+                };
+                let mut client = ConnectorCaptureClient::new(route.channel)
+                    .max_decoding_message_size(64 * 1024)
+                    .max_encoding_message_size(64 * 1024);
+                if let Ok(report) = request(
+                    c::InputReport {
+                        source: Some(route.source),
                         command: Some(command),
                         result: Some(c::input_report::Result::AttemptError(())),
-                    }),
-                    permit,
-                ));
+                    },
+                    &route.key,
+                ) {
+                    // The Store's sweep covers a lost failure report.
+                    let _ =
+                        tokio::time::timeout(Duration::from_secs(3), client.report_input(report))
+                            .await;
+                }
+                return None;
             }
             let result = match outcome {
                 Ok(chapchoo_harness::NativePromptAcceptance::Inserted { native_message_id }) => {

@@ -1,7 +1,7 @@
 //! In-memory input-receipt fences, scoped to one actual native launch.
 use super::*;
-use chapchoo_harness::{NativeAuthenticationBinding, NativeTextTarget};
-use std::{collections::BTreeMap, sync::Weak};
+use chapchoo_harness::{CaptureLog, NativeAuthenticationBinding, NativeTextTarget};
+use std::{collections::BTreeMap, sync::Weak, time::Duration};
 use tokio::sync::watch;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -9,12 +9,14 @@ enum Outcome {
     Pending,
     Recorded,
     Failed,
+    Journalled(u64),
 }
 #[derive(Default)]
 struct Pending {
     closed: bool,
     inputs: BTreeMap<String, Input>,
     publication_target: PublicationTarget,
+    journal: Option<CaptureLog>,
 }
 #[derive(Default)]
 enum PublicationTarget {
@@ -38,7 +40,12 @@ pub(in crate::connector) struct Ticket {
     id: String,
     recorded: bool,
 }
-pub(in crate::connector) struct Wait(Vec<watch::Receiver<Outcome>>);
+pub(in crate::connector) struct Wait {
+    active: Vec<watch::Receiver<Outcome>>,
+    owner: Arc<Owner>,
+    journal: Option<CaptureLog>,
+    journal_cut: Option<u64>,
+}
 fn same_owner(one: &NativeAuthenticationBinding, two: &NativeAuthenticationBinding) -> bool {
     one.agent_id == two.agent_id
         && one.conversation_id == two.conversation_id
@@ -46,6 +53,21 @@ fn same_owner(one: &NativeAuthenticationBinding, two: &NativeAuthenticationBindi
         && one.execution_id == two.execution_id
         && one.authentication_id == two.authentication_id
 }
+
+async fn journal_has_pending(
+    journal: &CaptureLog,
+    execution: &str,
+    through: u64,
+    exact: Arc<[u64]>,
+) -> Result<bool, AppError> {
+    let journal = journal.clone();
+    let execution = execution.to_owned();
+    Ok(tokio::task::spawn_blocking(move || {
+        journal.pending_input_dependencies(&execution, through, &exact)
+    })
+    .await??)
+}
+
 impl Ordering {
     pub(in crate::connector) fn open(&self, binding: NativeAuthenticationBinding) -> Arc<Owner> {
         let owner = Arc::new(Owner {
@@ -93,17 +115,34 @@ impl Ordering {
 
     // An already dispatched prompt may finish before its receipt reaches
     // Control. Do not fence on tickets parked behind this same ending.
-    pub(in crate::connector) fn input_report_pending(
+    pub(in crate::connector) async fn input_report_pending(
         &self,
         binding: &NativeAuthenticationBinding,
-    ) -> bool {
+    ) -> Result<bool, AppError> {
         let owner = lock(&self.0).as_ref().and_then(Weak::upgrade);
-        owner
-            .filter(|owner| same_owner(&owner.binding, binding))
-            .is_some_and(|owner| {
-                let pending = lock(&owner.pending);
-                !pending.closed && pending.inputs.values().any(|input| input.attempting)
-            })
+        let Some(owner) = owner.filter(|owner| same_owner(&owner.binding, binding)) else {
+            return Ok(false);
+        };
+        let journal = {
+            let pending = lock(&owner.pending);
+            if pending.closed {
+                return Ok(false);
+            }
+            if pending.inputs.values().any(|input| input.attempting) {
+                return Ok(true);
+            }
+            pending.journal.clone()
+        };
+        let Some(journal) = journal else {
+            return Ok(false);
+        };
+        journal_has_pending(
+            &journal,
+            &owner.binding.execution_id,
+            u64::MAX,
+            Arc::from([]),
+        )
+        .await
     }
 }
 impl Owner {
@@ -136,11 +175,12 @@ impl Owner {
     /// Separately from text ordering: an owner that has not finished binding
     /// its native target cannot prepare files. A retarget attempt permanently
     /// invalidates this owner's attachment target.
-    pub(super) fn bind_verified_target(&self, target: NativeTextTarget) {
+    pub(super) fn bind_target(&self, target: NativeTextTarget, journal: Option<CaptureLog>) {
         let mut pending = lock(&self.pending);
         match &pending.publication_target {
             PublicationTarget::Unbound if !pending.closed => {
                 pending.publication_target = PublicationTarget::Verified(target);
+                pending.journal = journal;
             }
             PublicationTarget::Verified(saved) if *saved != target => {
                 pending.publication_target = PublicationTarget::Withdrawn;
@@ -150,24 +190,35 @@ impl Owner {
     }
 
     #[cfg(test)]
+    pub(super) fn bind_verified_target(&self, target: NativeTextTarget) {
+        self.bind_target(target, None);
+    }
+
+    #[cfg(test)]
     pub(super) fn waiting(&self) -> bool {
         lock(&self.pending)
             .inputs
             .values()
             .any(|input| input.outcome.receiver_count() > 0)
     }
-    pub(in crate::connector) fn snapshot(&self) -> Result<Wait, AppError> {
+    pub(in crate::connector) fn snapshot(self: &Arc<Self>) -> Result<Wait, AppError> {
         let pending = lock(&self.pending);
         if pending.closed {
             return Err("Input receipt publication failed; tool call was not submitted".into());
         }
-        Ok(Wait(
-            pending
+        Ok(Wait {
+            active: pending
                 .inputs
                 .values()
                 .map(|input| input.outcome.subscribe())
                 .collect(),
-        ))
+            owner: self.clone(),
+            journal: pending.journal.clone(),
+            journal_cut: pending
+                .journal
+                .as_ref()
+                .and_then(CaptureLog::input_insertion_cut),
+        })
     }
     pub(super) fn close(&self) {
         let mut pending = lock(&self.pending);
@@ -180,11 +231,24 @@ impl Owner {
 }
 impl Wait {
     pub(in crate::connector) async fn ready(self) -> Result<(), AppError> {
-        for mut receiver in self.0 {
+        let execution = &self.owner.binding.execution_id;
+        let through = match (&self.journal, self.journal_cut) {
+            (Some(journal), None) => {
+                let journal = journal.clone();
+                tokio::task::spawn_blocking(move || journal.initial_input_insertion_cut()).await??
+            }
+            (_, cut) => cut.unwrap_or(0),
+        };
+        let mut exact = Vec::new();
+        for mut receiver in self.active {
             loop {
                 let outcome = *receiver.borrow_and_update();
                 match outcome {
                     Outcome::Recorded => break,
+                    Outcome::Journalled(sequence) => {
+                        exact.push(sequence);
+                        break;
+                    }
                     Outcome::Failed => {
                         return Err(
                             "Input receipt publication failed; tool call was not submitted".into(),
@@ -196,6 +260,23 @@ impl Wait {
                         .map_err(|_| "Input receipt owner lost")?,
                 }
             }
+        }
+        if let Some(journal) = self.journal
+            && (through != 0 || !exact.is_empty())
+        {
+            let exact: Arc<[u64]> = Arc::from(exact);
+            loop {
+                if lock(&self.owner.pending).closed {
+                    return Err("Input receipt owner lost".into());
+                }
+                if !journal_has_pending(&journal, execution, through, exact.clone()).await? {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        if lock(&self.owner.pending).closed {
+            return Err("Input receipt owner lost".into());
         }
         Ok(())
     }
@@ -217,6 +298,36 @@ impl Ticket {
             });
         }
         self.recorded = true;
+    }
+
+    pub(in crate::connector) async fn settle_independent(
+        &mut self,
+        marker: &str,
+    ) -> Result<bool, AppError> {
+        let journal = lock(&self.owner.pending).journal.clone();
+        let Some(journal) = journal else {
+            return Ok(false);
+        };
+        let operation = self.id.clone();
+        let execution = self.owner.binding.execution_id.clone();
+        let marker = marker.to_owned();
+        let sequence = tokio::task::spawn_blocking(move || {
+            journal.first_input_insertion(&execution, &operation, &marker)
+        })
+        .await??;
+        let Some(sequence) = sequence else {
+            return Ok(false);
+        };
+        let mut pending = lock(&self.owner.pending);
+        if let Some(input) = pending.inputs.remove(&self.id) {
+            input.outcome.send_replace(if pending.closed {
+                Outcome::Failed
+            } else {
+                Outcome::Journalled(sequence)
+            });
+        }
+        self.recorded = true;
+        Ok(true)
     }
 }
 impl Drop for Ticket {
@@ -311,6 +422,109 @@ mod tests {
         assert!(!owner.waiting());
         Ok(())
     }
+
+    #[tokio::test]
+    async fn journal_fences_tools_after_the_invocation_releases_its_slot() -> Result<(), AppError> {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+
+        let temporary = tempfile::tempdir()?;
+        let storage = chapchoo_harness::NativeStorage::open(temporary.path())?;
+        let capture = CaptureLog::create(&storage)?;
+        let native_session = chapchoo_domain::NativeConversationId::parse("thread".into())?;
+        capture.bind_native(&native_session)?;
+        assert_eq!(capture.initial_input_insertion_cut()?, 0);
+        let binding = binding("setup");
+        let ordering = Ordering::default();
+        let owner = ordering.open(binding.clone());
+        owner.bind_target(
+            NativeTextTarget {
+                snapshot: capture.snapshot()?,
+                native_session,
+            },
+            Some(capture.clone()),
+        );
+        let mut ticket = ordering.begin(&binding, "earlier")?;
+        ticket.attempting(true);
+        let during_invocation = owner.snapshot()?;
+        let mut journal = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(
+                storage
+                    .root()
+                    .join("capture/current/input-insertions.jsonl"),
+            )?;
+        for (operation, execution) in [
+            ("later", "execution"),
+            ("earlier", "execution"),
+            ("retired", "retired-execution"),
+        ] {
+            writeln!(
+                journal,
+                "{}",
+                serde_json::json!({
+                    "kind":"Publication",
+                    "publication":{
+                        "agent_id":"agent", "conversation_id":"conversation",
+                        "execution_id":execution, "operation_id":operation, "marker":operation
+                    },
+                    "expected_turn":"ordinary-turn"
+                })
+            )?;
+            writeln!(
+                journal,
+                "{}",
+                serde_json::json!({
+                    "kind":"Observation", "marker":operation, "turn":"ordinary-turn", "item":operation
+                })
+            )?;
+        }
+        journal.sync_all()?;
+        drop(journal);
+
+        assert!(!ticket.settle_independent("wrong-marker").await?);
+        // The durable event can arrive even when the SDK reply was lost.
+        assert!(ticket.settle_independent("earlier").await?);
+        drop(ticket);
+        let after_invocation = owner.snapshot()?;
+        let _new_invocations = (0..32)
+            .map(|index| ordering.begin(&binding, &format!("new-{index}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut during = pin!(during_invocation.ready());
+        let mut after = pin!(after_invocation.ready());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), during.as_mut())
+                .await
+                .is_err()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), after.as_mut())
+                .await
+                .is_err()
+        );
+        assert!(ordering.input_report_pending(&binding).await?);
+        let page = capture.pending_input_insertions(Some("execution"), 0, None)?;
+        assert_eq!(page.entries.len(), 2);
+        assert_eq!(page.entries[1].publication.operation_id, "earlier");
+        capture.acknowledge_input_insertion(&page.entries[1])?;
+        tokio::time::timeout(Duration::from_secs(3), during).await??;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), after.as_mut())
+                .await
+                .is_err()
+        );
+        assert_eq!(page.entries[0].publication.operation_id, "later");
+        capture.acknowledge_input_insertion(&page.entries[0])?;
+        tokio::time::timeout(Duration::from_secs(3), after).await??;
+        assert!(!ordering.input_report_pending(&binding).await?);
+        drop(_new_invocations);
+        let retired = owner.snapshot()?;
+        owner.close();
+        assert!(retired.ready().await.is_err());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn failed_or_retired_owner_fails_closed_and_old_ack_cannot_open_successor()
     -> Result<(), AppError> {

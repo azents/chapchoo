@@ -2109,7 +2109,7 @@ impl State {
             return Err(Error::RetirementUnknown);
         }
         live.observations.enable_normal_endings()?;
-        provision.bind_verified_target(target);
+        provision.bind_verified_target(target, live.capture.clone());
         task_guidance::apply_during_setup(live, deadline).await;
         if expires_at <= tokio::time::Instant::now() {
             return Err(Error::RetirementUnknown);

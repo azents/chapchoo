@@ -7,7 +7,10 @@ use std::{
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -25,6 +28,8 @@ struct Shared {
     directory: PathBuf,
     state: Mutex<State>,
     input_journal: Mutex<Option<InputJournal>>,
+    initial_input_sequence: OnceLock<u64>,
+    observed_input_sequence: AtomicU64,
     readers: Arc<Semaphore>,
 }
 struct State {
@@ -106,6 +111,8 @@ impl CaptureLog {
                 failed: false,
             }),
             input_journal: Mutex::new(None),
+            initial_input_sequence: OnceLock::new(),
+            observed_input_sequence: AtomicU64::new(0),
             readers: Arc::new(Semaphore::new(2)),
         })))
     }
@@ -172,6 +179,8 @@ impl CaptureLog {
                 failed: false,
             }),
             input_journal: Mutex::new(None),
+            initial_input_sequence: OnceLock::new(),
+            observed_input_sequence: AtomicU64::new(0),
             readers: Arc::new(Semaphore::new(2)),
         })))
     }
@@ -206,11 +215,23 @@ impl CaptureLog {
                     .try_exists()
                     .map_err(|_| Error::CaptureUnavailable)?
             {
+                self.0.initial_input_sequence.get_or_init(|| 0);
                 return Ok(None);
             }
-            *journal = Some(InputJournal::open(&self.0.directory)?);
+            let open = InputJournal::open(&self.0.directory)?;
+            let sequence = open.sequence();
+            self.0
+                .observed_input_sequence
+                .store(sequence, Ordering::Release);
+            self.0.initial_input_sequence.get_or_init(|| sequence);
+            *journal = Some(open);
         }
-        use_journal(journal.as_mut().ok_or(Error::CaptureUnavailable)?).map(Some)
+        let journal = journal.as_mut().ok_or(Error::CaptureUnavailable)?;
+        let result = use_journal(journal)?;
+        self.0
+            .observed_input_sequence
+            .store(journal.sequence(), Ordering::Release);
+        Ok(Some(result))
     }
 
     pub(crate) fn spend_input_publication(
@@ -247,6 +268,44 @@ impl CaptureLog {
         Ok(self
             .with_input_journal(false, |journal| journal.pending(execution, after, through))?
             .unwrap_or_default())
+    }
+
+    pub fn first_input_insertion(
+        &self,
+        execution: &str,
+        operation: &str,
+        marker: &str,
+    ) -> Result<Option<u64>, Error> {
+        Ok(self
+            .with_input_journal(false, |journal| {
+                journal.first_insertion(execution, operation, marker)
+            })?
+            .flatten())
+    }
+
+    /// Capture a read-only receipt boundary without taking the journal lock.
+    /// An unopened journal uses its original durable boundary when first read.
+    pub fn input_insertion_cut(&self) -> Option<u64> {
+        self.0.initial_input_sequence.get()?;
+        Some(self.0.observed_input_sequence.load(Ordering::Acquire))
+    }
+
+    pub fn initial_input_insertion_cut(&self) -> Result<u64, Error> {
+        self.with_input_journal(false, |_| Ok(()))?;
+        Ok(self.0.initial_input_sequence.get().copied().unwrap_or(0))
+    }
+
+    pub fn pending_input_dependencies(
+        &self,
+        execution: &str,
+        through: u64,
+        exact: &[u64],
+    ) -> Result<bool, Error> {
+        Ok(self
+            .with_input_journal(false, |journal| {
+                journal.has_pending(execution, through, exact)
+            })?
+            .unwrap_or(false))
     }
 
     pub fn acknowledge_input_insertion(&self, insertion: &InputInsertion) -> Result<(), Error> {

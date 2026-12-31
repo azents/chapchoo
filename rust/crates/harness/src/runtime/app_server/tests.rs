@@ -437,6 +437,7 @@ fn verified_insertions_survive_waiter_loss_replay_and_capture_reopen() -> TestRe
     let saved = tempfile::tempdir()?;
     let storage = crate::NativeStorage::open(saved.path())?;
     let capture = crate::CaptureLog::create(&storage)?;
+    assert_eq!(capture.input_insertion_cut(), None);
     let root = NativeConversationId::parse("root".into())?;
     capture.bind_native(&root)?;
     let target = crate::NativeTextTarget {
@@ -505,6 +506,8 @@ fn verified_insertions_survive_waiter_loss_replay_and_capture_reopen() -> TestRe
     )?;
     let page = capture.pending_input_insertions(Some("execution"), 0, None)?;
     let pending = page.entries;
+    assert_eq!(capture.initial_input_insertion_cut()?, 0);
+    assert_eq!(capture.input_insertion_cut(), Some(page.through));
     assert_eq!(
         pending
             .iter()
@@ -519,9 +522,11 @@ fn verified_insertions_survive_waiter_loss_replay_and_capture_reopen() -> TestRe
             .is_empty()
     );
     capture.acknowledge_input_insertion(&pending[0])?;
+    assert!(!capture.pending_input_dependencies("execution", 0, &[pending[0].sequence])?);
     drop(capture);
 
     let reopened = crate::CaptureLog::open(&storage)?;
+    assert_eq!(reopened.input_insertion_cut(), None);
     let recovered = events::Insertions::new(root);
     recovered.observe_verified(
         &reopened,
@@ -548,6 +553,8 @@ fn verified_insertions_survive_waiter_loss_replay_and_capture_reopen() -> TestRe
         &reopened,
         &event("item/started", "first-turn", "a3", &first.marker),
     )?;
+    assert_eq!(reopened.initial_input_insertion_cut()?, page.through);
+    assert_eq!(reopened.input_insertion_cut(), Some(page.through + 1));
     assert_eq!(
         reopened
             .pending_input_insertions(Some("execution"), 0, None)?

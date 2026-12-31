@@ -73,6 +73,7 @@ struct Index {
     publications: BTreeMap<String, (InputPublication, Option<String>)>,
     operations: BTreeMap<String, String>,
     items: BTreeMap<String, InputInsertion>,
+    first_insertions: BTreeMap<String, u64>,
     pending: BTreeMap<u64, String>,
     sequence: u64,
 }
@@ -84,6 +85,10 @@ pub(super) struct InputJournal {
 }
 
 impl InputJournal {
+    pub(super) fn sequence(&self) -> u64 {
+        self.index.sequence
+    }
+
     pub(super) fn open(directory: &Path) -> Result<Self, Error> {
         let path = directory.join("input-insertions.jsonl");
         let file = match OpenOptions::new()
@@ -216,6 +221,46 @@ impl InputJournal {
         Ok(InputInsertionPage { through, entries })
     }
 
+    pub(super) fn first_insertion(
+        &self,
+        execution: &str,
+        operation: &str,
+        marker: &str,
+    ) -> Result<Option<u64>, Error> {
+        if self.failed {
+            return Err(Error::CaptureUnavailable);
+        }
+        Ok(self
+            .index
+            .publications
+            .get(marker)
+            .filter(|(grant, _)| grant.execution_id == execution && grant.operation_id == operation)
+            .and_then(|_| self.index.first_insertions.get(marker))
+            .copied())
+    }
+
+    pub(super) fn has_pending(
+        &self,
+        execution: &str,
+        through: u64,
+        exact: &[u64],
+    ) -> Result<bool, Error> {
+        if self.failed {
+            return Err(Error::CaptureUnavailable);
+        }
+        let candidates = self.index.pending.range(..=through).map(|(_, item)| item);
+        let exact = exact
+            .iter()
+            .filter_map(|sequence| self.index.pending.get(sequence));
+        for item in candidates.chain(exact) {
+            let insertion = self.index.items.get(item).ok_or(Error::CaptureCorrupt)?;
+            if insertion.publication.execution_id == execution {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn acknowledge(&mut self, insertion: &InputInsertion) -> Result<(), Error> {
         let observed = self
             .index
@@ -285,6 +330,7 @@ impl Index {
                     return Err(Error::CaptureCorrupt);
                 }
                 let sequence = self.sequence.checked_add(1).ok_or(Error::CaptureCorrupt)?;
+                self.first_insertions.entry(marker).or_insert(sequence);
                 self.pending.insert(sequence, item.clone());
                 self.items.insert(
                     item.clone(),

@@ -121,7 +121,7 @@ impl Delivery {
             })
             || native.ending().await?.as_ref() != Some(&ending)
             || stop.is_cancelled()
-            || self.ordering.input_report_pending(&owner)
+            || self.ordering.input_report_pending(&owner).await?
         {
             return Ok(());
         }
