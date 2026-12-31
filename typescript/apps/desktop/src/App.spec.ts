@@ -531,6 +531,12 @@ async function installFixture(
                     }
                   : null;
               case "chat_read_attempt": {
+                if (mode === "not_received" && args.key?.requestId) {
+                  sessionStorage.setItem(
+                    "fixture-observed-attempt",
+                    args.key.requestId,
+                  );
+                }
                 const matching =
                   args.key && conversations.get(args.key.agentId);
                 return matching &&
@@ -1328,23 +1334,7 @@ test("clears a local storage failure after its retry delivers", async ({
     .getByRole("navigation")
     .getByRole("button", { name: "Atlas" })
     .click();
-  await page.evaluate(() => {
-    const put = Reflect.get<IDBObjectStore, "put">(
-      IDBObjectStore.prototype,
-      "put",
-    );
-    let failNext = true;
-    IDBObjectStore.prototype.put = function (
-      ...args: Parameters<typeof put>
-    ): IDBRequest<IDBValidKey> {
-      const request = put.apply(this, args);
-      if (failNext && this.transaction.db.name === "chapchoo-chat-attempts") {
-        failNext = false;
-        this.transaction.abort();
-      }
-      return request;
-    };
-  });
+  await abortOutboxWrite(page, "first");
   const text = "Keep this draft after storage fails.";
   const failure = page.getByRole("button", { name: "Delivery failed" });
   await page.getByRole("textbox", { name: "Message" }).fill(text);
@@ -1358,6 +1348,78 @@ test("clears a local storage failure after its retry delivers", async ({
   await expect(
     page.getByRole("log").getByText(text, { exact: true }),
   ).toHaveCount(1);
+});
+
+async function abortOutboxWrite(
+  page: Page,
+  kind: "first" | "failure",
+): Promise<void> {
+  await page.evaluate((kind) => {
+    const put = Reflect.get<IDBObjectStore, "put">(
+      IDBObjectStore.prototype,
+      "put",
+    );
+    let failNext = true;
+    IDBObjectStore.prototype.put = function (
+      ...args: Parameters<typeof put>
+    ): IDBRequest<IDBValidKey> {
+      const request = put.apply(this, args);
+      const value: unknown = args[0];
+      const recordsFailure =
+        typeof value === "object" &&
+        value !== null &&
+        "failure" in value &&
+        value.failure === true;
+      if (
+        failNext &&
+        this.transaction.db.name === "chapchoo-chat-attempts" &&
+        (kind === "first" || recordsFailure)
+      ) {
+        failNext = false;
+        sessionStorage.setItem("fixture-aborted-outbox-write", kind);
+        this.transaction.abort();
+      }
+      return request;
+    };
+  }, kind);
+}
+
+test("shows deadline failure even when the outbox update aborts", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await installFixture(page, [first], "not_received");
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await abortOutboxWrite(page, "failure");
+  const failure = page.getByRole("button", { name: "Delivery failed" });
+  await page
+    .getByRole("textbox", { name: "Message" })
+    .fill("This unconfirmed draft must expire.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => sessionStorage.getItem("fixture-observed-attempt")),
+    )
+    .toBeTruthy();
+  await expect(failure).toHaveCount(0);
+  await page.clock.fastForward(31_000);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        sessionStorage.getItem("fixture-aborted-outbox-write"),
+      ),
+    )
+    .toBe("failure");
+  await expect(failure).toBeVisible();
+  await failure.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Send again" }),
+  ).toBeEnabled();
+  await expect(page.getByRole("menuitem", { name: "Remove" })).toBeEnabled();
 });
 
 test("opens model choices before the first message", async ({ page }) => {

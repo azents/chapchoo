@@ -483,6 +483,20 @@ export function useChatSubmissions(
   function removeVisible(key: string): void {
     setPending((items) => items.filter((item) => item.key !== key));
   }
+  function showFailure(entry: OutboxEntry): void {
+    if (!owns(entry.scope)) return;
+    setPending((items) =>
+      items.map((item) =>
+        item.key === entry.key
+          ? {
+              ...item,
+              failure: true,
+              removeRequested: item.removeRequested || entry.removeRequested,
+            }
+          : item,
+      ),
+    );
+  }
   function settleClosed(entry: OutboxEntry, receipt?: InputReceipt): void {
     if (!owns(entry.scope)) return;
     handlers.current.closed({
@@ -514,8 +528,7 @@ export function useChatSubmissions(
     if (owns(entry.scope)) handlers.current.refresh();
   }
   async function observe(entry: OutboxEntry): Promise<void> {
-    if (Date.now() >= entry.attempt.expiresAt)
-      update({ ...entry, failure: true });
+    if (Date.now() >= entry.attempt.expiresAt) showFailure(entry);
     do {
       if (!owns(entry.scope)) return;
       if (handlers.current.connected) {
@@ -558,10 +571,13 @@ export function useChatSubmissions(
       );
     } while (true);
     if (!owns(entry.scope)) return;
-    const saved = await save(entry, authority.signal, "fail").catch(
-      () => undefined,
+    showFailure(entry);
+    void save(entry, authority.signal, "fail").then(
+      (saved) => {
+        if (saved?.removeRequested) showFailure(saved);
+      },
+      () => {},
     );
-    if (saved) update(saved);
   }
   async function close(entry: OutboxEntry): Promise<void> {
     if (!owns(entry.scope) || closing.current.has(entry.key)) return;
