@@ -16,7 +16,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 mod input_journal;
 use input_journal::InputJournal;
-pub use input_journal::{InputInsertion, InputInsertionPage, InputPublication};
+pub use input_journal::{
+    AttachmentPublication, InputInsertion, InputInsertionPage, InputPublication,
+    PublicationOriginal,
+};
 
 const MAX_RAW: usize = 16 * 1024 * 1024;
 const MAX_RECORD: usize = MAX_RAW * 2 + 4096;
@@ -311,6 +314,9 @@ impl CaptureLog {
     pub fn acknowledge_input_insertion(&self, insertion: &InputInsertion) -> Result<(), Error> {
         self.with_input_journal(false, |journal| journal.acknowledge(insertion))?
             .ok_or(Error::OperationConflict)
+    }
+    pub fn settled_input_count(&self, execution: &str) -> Result<Option<u64>, Error> {
+        self.with_input_journal(false, |journal| journal.settled_count(execution))
     }
     pub(crate) fn belongs_to(&self, storage: &NativeStorage) -> bool {
         self.0.directory == storage.capture_root().join("current")

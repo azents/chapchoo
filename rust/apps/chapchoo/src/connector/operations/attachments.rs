@@ -1,7 +1,8 @@
 //! One prepared attachment set, one native effect, and its exact receipt.
 use super::*;
 use chapchoo_harness::{
-    ContinuationRoute, NativeInputOperation, NativePromptAcceptance, NativeReportedOperation,
+    AttachmentPublication, ContinuationRoute, InputPublication, NativeInputOperation,
+    NativePromptAcceptance, NativeReportedOperation, PublicationOriginal,
 };
 use chapchoo_rpc::{PreparedStagedOriginals, StagedNativePrompt};
 use tokio::time::{Instant, timeout_at};
@@ -109,6 +110,60 @@ impl AttachmentDispatch {
         }
         report.originals = originals.preserve();
         ticket.attempting(true);
+        if let Some(publication) = &command.publication {
+            let deadline = operation_deadline(Some(publication.expires_at))?.min(dispatch_deadline);
+            let attachment = AttachmentPublication {
+                stage_call_id: report.stage_call_id.clone(),
+                originals: report
+                    .originals
+                    .into_iter()
+                    .map(|original| {
+                        let original = original
+                            .decode_location()
+                            .ok_or("Invalid retained original")?;
+                        Ok::<_, AppError>(PublicationOriginal {
+                            attachment_id: original.attachment_id,
+                            path: original.path,
+                            identity_kind: original.identity_kind,
+                            volume_identity: original.volume_identity,
+                            file_identity: original.file_identity,
+                        })
+                    })
+                    .collect::<Result<_, _>>()?,
+            };
+            let native_publication = InputPublication {
+                agent_id: binding.agent_id.clone(),
+                conversation_id: binding.conversation_id.clone(),
+                execution_id: binding.execution_id.clone(),
+                operation_id: operation.operation_id.clone(),
+                marker: publication.id.clone(),
+                admission_order: publication.admission_order,
+                attachment: Some(attachment.clone()),
+            };
+            let result = self
+                .native
+                .prompt_independently(operation, native_publication, binding, models, deadline)
+                .await;
+            drop(budget);
+            drop(self._permit);
+            if let Ok(NativePromptAcceptance::Inserted { native_message_id }) = result {
+                let insertion = c::InputInsertionReport {
+                    source: pickup.source.clone(),
+                    command: Some(command.clone()),
+                    publication_id: publication.id.clone(),
+                    event: Some(c::input_insertion_report::Event::NativeItemId(
+                        native_message_id,
+                    )),
+                };
+                let expires = Instant::now() + REPORT_ATTEMPT_TIMEOUT;
+                let report =
+                    publish_attachment_insertion(channel, &credential, insertion, &attachment);
+                if matches!(timeout_at(expires, report).await, Ok(Ok(()))) {
+                    ticket.recorded();
+                }
+            }
+            return Ok(());
+        }
         // Do not cancel the native waiter once submitted, fall back to text,
         // retry after an uncertain outcome, or promote a native RPC ACK.
         let id = operation.operation_id.clone();
@@ -135,6 +190,48 @@ impl AttachmentDispatch {
         }
         Ok(())
     }
+}
+
+pub(in crate::connector) async fn publish_attachment_insertion(
+    channel: Channel,
+    key: &BearerSecret,
+    insertion: c::InputInsertionReport,
+    attachment: &AttachmentPublication,
+) -> Result<(), AppError> {
+    use c::connector_attachment_pickup_client::ConnectorAttachmentPickupClient;
+    let mut client = ConnectorAttachmentPickupClient::new(channel)
+        .max_encoding_message_size(chapchoo_rpc::ATTACHMENT_PICKUP_REPORT_BYTES)
+        .max_decoding_message_size(64 * 1024);
+    let originals = attachment
+        .originals
+        .iter()
+        .map(|original| {
+            c::PickedUpOriginal {
+                attachment_id: original.attachment_id.clone(),
+                path: original.path.clone(),
+                identity_kind: original.identity_kind.clone(),
+                volume_identity: original.volume_identity.clone(),
+                file_identity: original.file_identity.clone(),
+                mac_reference: None,
+            }
+            .encode_location()
+        })
+        .collect();
+    let receipt = client
+        .report_attachment_insertion(request(
+            c::AttachmentInsertionReport {
+                insertion: Some(insertion),
+                stage_call_id: attachment.stage_call_id.clone(),
+                originals,
+            },
+            key,
+        )?)
+        .await?
+        .into_inner();
+    if receipt.message_id.is_empty() {
+        return Err("Attachment insertion acknowledgement is missing its message".into());
+    }
+    Ok(())
 }
 
 async fn report_exact(
@@ -190,6 +287,12 @@ mod tests {
 
     #[tonic::async_trait]
     impl ConnectorAttachmentPickup for Capture {
+        async fn report_attachment_insertion(
+            &self,
+            _: Request<c::AttachmentInsertionReport>,
+        ) -> Result<Response<c::InputInsertionReceipt>, Status> {
+            Err(Status::unimplemented("Legacy pickup fixture"))
+        }
         async fn report_attachment_pickup(
             &self,
             request: Request<c::AttachmentPickupReport>,

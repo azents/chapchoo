@@ -48,6 +48,35 @@ async fn dropped_sdk_reply_waiters_release_capacity_and_tolerate_late_replies() 
     Ok(())
 }
 
+#[tokio::test]
+async fn ingress_drain_preserves_buffered_notifications_until_eof() -> TestResult {
+    let (client_io, server_io) = duplex(4096);
+    let (read, write) = split(client_io);
+    let (server_read, server_write) = split(server_io);
+    let mut input = FramedRead::new(server_read, LinesCodec::new());
+    let mut output = FramedWrite::new(server_write, LinesCodec::new());
+    let (record, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let (client, driver) = wire::connect(read, write, CancellationToken::new(), move |message| {
+        record.send(message).map_err(|_| Error::Protocol)?;
+        Ok(None)
+    });
+    let proof = client.begin_ingress_drain();
+    assert!(!proof.exhausted());
+    let driver = tokio::spawn(driver);
+    output
+        .send(json!({"method": "item/started", "params": {"id": "buffered"}}).to_string())
+        .await?;
+    SinkExt::<String>::close(&mut output).await?;
+    tokio::time::timeout(Duration::from_secs(1), driver).await???;
+    assert_eq!(
+        events.recv().await.ok_or("Missing buffered event")?["params"]["id"],
+        "buffered"
+    );
+    assert!(proof.exhausted());
+    assert!(input.next().await.is_none());
+    Ok(())
+}
+
 #[test]
 fn attachment_budget_includes_json_escaping_and_envelope() -> TestResult {
     let thread = NativeConversationId::parse("test-thread".into())?;
@@ -451,10 +480,23 @@ fn verified_insertions_survive_waiter_loss_replay_and_capture_reopen() -> TestRe
         execution_id: "execution".into(),
         operation_id: "a".into(),
         marker: "a-claim".into(),
+        admission_order: 1,
+        attachment: Some(crate::AttachmentPublication {
+            stage_call_id: "original-stage".into(),
+            originals: vec![crate::PublicationOriginal {
+                attachment_id: "original-file".into(),
+                path: String::new(),
+                identity_kind: "macos-token-v2".into(),
+                volume_identity: vec![1; 16],
+                file_identity: vec![2; 16],
+            }],
+        }),
     };
     let second = crate::InputPublication {
         operation_id: "b".into(),
         marker: "b-claim".into(),
+        attachment: None,
+        admission_order: 2,
         ..first.clone()
     };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -508,6 +550,9 @@ fn verified_insertions_survive_waiter_loss_replay_and_capture_reopen() -> TestRe
     let pending = page.entries;
     assert_eq!(capture.initial_input_insertion_cut()?, 0);
     assert_eq!(capture.input_insertion_cut(), Some(page.through));
+    assert!(pending[0].publication.attachment.is_none());
+    assert_eq!(pending[1].publication.attachment, first.attachment);
+    assert_eq!(pending[2].publication.attachment, first.attachment);
     assert_eq!(
         pending
             .iter()

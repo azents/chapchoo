@@ -224,6 +224,7 @@ export interface ProviderHello {
 export interface ConnectorHello {
   sessionId: string;
   voiceContextVersion: number;
+  independentInputVersion: number;
 }
 
 export interface Connected {
@@ -2193,7 +2194,7 @@ export const ProviderHello: MessageFns<ProviderHello> = {
 };
 
 function createBaseConnectorHello(): ConnectorHello {
-  return { sessionId: "", voiceContextVersion: 0 };
+  return { sessionId: "", voiceContextVersion: 0, independentInputVersion: 0 };
 }
 
 export const ConnectorHello: MessageFns<ConnectorHello> = {
@@ -2203,6 +2204,9 @@ export const ConnectorHello: MessageFns<ConnectorHello> = {
     }
     if (message.voiceContextVersion !== 0) {
       writer.uint32(16).uint32(message.voiceContextVersion);
+    }
+    if (message.independentInputVersion !== 0) {
+      writer.uint32(24).uint32(message.independentInputVersion);
     }
     return writer;
   },
@@ -2236,6 +2240,14 @@ export const ConnectorHello: MessageFns<ConnectorHello> = {
             message.voiceContextVersion = reader.uint32();
             continue;
           }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.independentInputVersion = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2255,6 +2267,7 @@ export const ConnectorHello: MessageFns<ConnectorHello> = {
     const message = createBaseConnectorHello();
     message.sessionId = object.sessionId ?? "";
     message.voiceContextVersion = object.voiceContextVersion ?? 0;
+    message.independentInputVersion = object.independentInputVersion ?? 0;
     return message;
   },
 };

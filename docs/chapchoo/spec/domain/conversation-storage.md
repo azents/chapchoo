@@ -272,7 +272,28 @@ as provenance without an owning input foreign key. A conversation-scoped
 reusing the accepted key after its outgoing row is removed. A deliberate new
 submission gets a fresh key and its own input.
 
-The independent Connector text-result interface requires a grant bound to the
+The versioned owner admission records the original target, operation, absolute
+expiry and payload fingerprint under the authenticated Agent owner. A first
+Send keeps an Agent-scoped lookup to its original conversation. The key
+survives removal and consumption. Closing an unadmitted key creates a spent
+reservation. An accepted failed request can admit one successor, which receives
+a fresh operation and retains the original lineage. Owner attempt reads return
+typed state and a continuation for the independently ordered result references.
+
+An authenticated Connector advertises the independent input version on its
+exact route. The compatible dispatcher can claim a ready operation while an
+older request is pending. It releases live processing after the Connector
+handoff. The durable grant and the original attempt deadline govern subsequent
+body reads and result settlement.
+
+Ready operations wait for earlier ready claims on the same route at grant
+admission. The Connector checks each bounded dispatch handoff on the active
+route. A file transfer enters this order after its stage is verified. The
+native publisher selects among already queued peers in acceptance order.
+Independent attempts can share the applied input-owned preparation for the
+same execution, connection, source and required configuration.
+
+The independent Connector result interface requires a grant bound to the
 authenticated execution, native source, session and publication marker. A
 body read proves the matching live claim and its original deadline. The
 App Server producer journals each verified insertion and drains retained
@@ -284,8 +305,23 @@ still record a receipt after the outgoing row has been removed. The first
 receipt replaces the grant's retained text with a reference to the immutable
 message. Only consumption of the original outgoing row can settle the Work
 that was bound at its acceptance. A failed attempt keeps its grant and
-the Connector's journal available for late evidence. Existing owner
-dispatchers request legacy grants.
+the Connector's journal available for late evidence.
+
+Versioned file requests keep ordered references to immutable verified upload
+objects. Publication retains the measured manifest, exact stage and applicable
+hosted mount identity. Each result owns its authorized original references.
+Original and preview reads confirm the requested message. Retry can share an
+existing upload with a new stage or submit a fresh verified upload with matching
+name, size and content. The retirement worker can remove temporary delivered
+bytes when active requests and unresolved publications have released them.
+A graceful Connector shutdown verifies native quiescence and reads the
+native output through end of stream. The Connector acknowledges the retained
+result journal and seals the execution and source inventory on the live route
+after verifying that the journal and Store inventories agree. A bounded Store
+sweep reclaims grants after persistent execution retirement. A replacement
+route for the same execution invalidates the seal. Unverified journals retain
+their grants for reconciliation.
+The ordinary client interfaces continue to submit legacy requests.
 
 Successful pickup creates the ordinary user receipt. If Control cannot verify
 an attachment pickup within its observation budget, it fails that exact queued

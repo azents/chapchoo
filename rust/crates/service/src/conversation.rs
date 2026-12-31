@@ -34,7 +34,7 @@ use chapchoo_persistence::{ConnectorSource, ConversationSummary, Store};
 pub use input_owner::{
     AcceptedConversationInput, ConversationInputAcceptance, ConversationInputFuture,
     ConversationInputOwnership, ConversationInputProcessor, ConversationInputService,
-    ConversationInputStatus,
+    ConversationInputStatus, InputSubmitter,
 };
 pub use normalize::{NativeNormalizationError, NormalizedCapture, normalize_captured_event};
 use std::fmt;
@@ -456,6 +456,30 @@ impl ConversationService {
         Ok(self
             .store
             .record_independent_text_insertion(source, draft, insertion)
+            .await?)
+    }
+    pub async fn report_independent_attachment_insertion(
+        &self,
+        source: &ConnectorSource<'_>,
+        draft: &chapchoo_persistence::ConversationOperationForwarding<'_>,
+        insertion: chapchoo_persistence::IndependentAttachmentInsertion<'_>,
+    ) -> Result<String, ServiceError> {
+        Ok(self
+            .store
+            .record_independent_attachment_insertion(source, draft, insertion)
+            .await?)
+    }
+    pub async fn seal_input_publication_drain(
+        &self,
+        source: &ConnectorSource<'_>,
+        scope: &chapchoo_persistence::ConversationMessageScope<'_>,
+        execution: &str,
+        target: &chapchoo_persistence::ConversationDeliveryTarget,
+        settled_count: i64,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .seal_input_publication_drain(source, scope, execution, target, settled_count)
             .await?)
     }
     pub async fn report_input_attempt_error(

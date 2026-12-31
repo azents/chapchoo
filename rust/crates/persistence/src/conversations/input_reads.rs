@@ -101,6 +101,9 @@ impl Store {
                 },
                 agent,
             )?;
+            if super::input_admissions::is_independent_admission!(connection, dialect, conversation, original) {
+                return Err(StoreError::Conflict);
+            }
             super::inputs::require_unambiguous_request_key!(
                 connection, dialect, conversation, &draft.request_id
             );
@@ -207,6 +210,7 @@ impl Store {
                     target: draft.target.clone(),
                     text: old.text,
                     accepted_at: now,
+                    lineage_id: None,
                 },
             ))
         })
@@ -340,8 +344,9 @@ impl Store {
                     "SELECT a.id,a.display_name, EXISTS(
                         SELECT 1 FROM chat_attachment_objects p WHERE p.attachment_id=a.id
                         AND p.namespace='PREVIEW' AND p.completed_at IS NOT NULL AND (p.write_context IS NULL)=?
-                    ) AS has_saved_preview FROM chat_attachments a
-                    WHERE a.conversation_id=? AND a.input_id=? AND a.message_id IS NULL ORDER BY a.ordinal",
+                    ) AS has_saved_preview FROM chat_input_file_links l
+                    JOIN chat_attachments a ON a.id=l.attachment_id AND a.conversation_id=l.conversation_id
+                    WHERE l.conversation_id=? AND l.operation_id=? ORDER BY l.ordinal",
                 ))
                 .bind::<diesel::sql_types::Bool,_>(matches!(actor, crate::OwnerAdmission::Local(_)))
                 .bind::<IdentitySql,_>(conversation)
@@ -444,6 +449,9 @@ impl Store {
                 return Ok(());
             };
             if expected.is_some_and(|id| id != input.id) {
+                return Err(StoreError::Conflict);
+            }
+            if super::input_admissions::is_independent_admission!(connection, dialect, conversation, input.id) {
                 return Err(StoreError::Conflict);
             }
             if !input.failed {

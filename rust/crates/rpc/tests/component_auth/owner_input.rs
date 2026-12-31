@@ -246,5 +246,80 @@ pub(super) async fn exercise(
             .as_str(),
         text
     );
+
+    let key = c::OwnerInputAttemptKey {
+        agent_id: context.agent.id.clone(),
+        conversation_id: None,
+        request_id: "versioned-first-send-closed-before-admission".into(),
+    };
+    let query = c::OwnerInputAttemptRead {
+        key: Some(key.clone()),
+        result_after: None,
+    };
+    assert_eq!(
+        owner
+            .read_input_attempt(authenticated(query.clone(), context.key)?)
+            .await
+            .err()
+            .ok_or("Connector gained independent owner read")?
+            .code(),
+        Code::Unauthenticated,
+    );
+    assert_eq!(
+        owner
+            .read_input_attempt(authenticated(query.clone(), context.user_key)?)
+            .await?
+            .into_inner()
+            .disposition,
+        c::InputAttemptDisposition::Unspecified as i32,
+    );
+    let target = c::InputTarget {
+        target: Some(c::input_target::Target::NotStarted(())),
+    };
+    let closed = owner
+        .close_input_attempt(authenticated(
+            c::OwnerInputAttemptClose {
+                key: Some(key.clone()),
+                target: Some(target.clone()),
+                operation_id: None,
+            },
+            context.user_key,
+        )?)
+        .await?
+        .into_inner();
+    assert_eq!(
+        closed.disposition,
+        c::InputAttemptDisposition::Closed as i32
+    );
+    assert!(closed.acceptance.is_none() && closed.results.is_empty());
+    let content = b"late input".to_vec();
+    let late = c::OwnerIndependentInputPiece {
+        piece: Some(c::OwnerInputPiece {
+            agent_id: key.agent_id,
+            conversation_id: key.conversation_id,
+            request_id: key.request_id,
+            target: Some(target),
+            total_bytes: content.len().try_into()?,
+            offset: 0,
+            content,
+        }),
+        ..Default::default()
+    };
+    assert_eq!(
+        owner
+            .submit_independent_input(authenticated(late, context.user_key)?)
+            .await
+            .err()
+            .ok_or("Closed first-send key was reused")?
+            .code(),
+        Code::AlreadyExists,
+    );
+    assert_eq!(
+        owner
+            .read_input_attempt(authenticated(query, context.user_key)?)
+            .await?
+            .into_inner(),
+        closed,
+    );
     Ok(())
 }

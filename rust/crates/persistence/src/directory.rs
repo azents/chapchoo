@@ -128,6 +128,7 @@ impl fmt::Debug for ComponentRoute {
 pub struct ResolvedRoute {
     pub component: ComponentRoute,
     pub control: ControlRegistration,
+    pub input_epoch: crate::OwnerInputEpoch,
 }
 #[derive(diesel::QueryableByName)]
 pub(crate) struct DatabaseClock {
@@ -557,6 +558,7 @@ impl Store {
             Ok(Some(ResolvedRoute {
                 component: route,
                 control,
+                input_epoch: crate::OwnerInputEpoch::Legacy,
             }))
         })
     }

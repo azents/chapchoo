@@ -271,7 +271,9 @@ pub(super) async fn submit(
             key: (
                 actor.transfer_key(),
                 value.agent_id.clone(),
+                Some(value.conversation_id.clone()),
                 value.request_id.clone(),
+                0,
             ),
             identity: Identity {
                 conversation: value.conversation_id.clone(),

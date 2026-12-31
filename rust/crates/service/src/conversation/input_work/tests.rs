@@ -10,6 +10,8 @@ fn receipt(id: &str) -> ConversationInputAcceptance {
         request_id: id.into(),
         target: ConversationTarget::NotStarted,
         accepted_at: 1,
+        expires_at: None,
+        lineage_id: None,
     }
 }
 #[tokio::test]

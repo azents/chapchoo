@@ -347,6 +347,8 @@ struct ConnectorRouteRow {
     credential_hash: Vec<u8>,
     #[diesel(sql_type=BigInt)]
     expires_at: i64,
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    independent_input: bool,
 }
 impl ConnectorRouteRow {
     fn route(self) -> ComponentRoute {
@@ -688,6 +690,25 @@ impl Store {
         owner: &ConnectionOwner,
         policy: DirectoryPolicy,
     ) -> Result<ComponentRoute, StoreError> {
+        self.admit_connector_connection_with_epoch(
+            session_id,
+            key,
+            expected,
+            owner,
+            policy,
+            crate::OwnerInputEpoch::Legacy,
+        )
+        .await
+    }
+    pub async fn admit_connector_connection_with_epoch(
+        &self,
+        session_id: &str,
+        key: &SecretDigest,
+        expected: Option<&ConnectionOwner>,
+        owner: &ConnectionOwner,
+        policy: DirectoryPolicy,
+        input_epoch: crate::OwnerInputEpoch,
+    ) -> Result<ComponentRoute, StoreError> {
         if !valid_id(session_id) {
             return Err(StoreError::InvalidInput);
         }
@@ -716,11 +737,11 @@ impl Store {
             let expiry = policy.expiry(now, true)?;
             let conflict = session.route_scope().conflict_key();
             let upsert = format!(
-                "INSERT INTO connector_connections(computer_id,session_id,control_id,connection_id,credential_hash,expires_at,local_agent_id)
-                 VALUES(?,?,?,?,?,?,?) ON CONFLICT {conflict} DO UPDATE SET
+                "INSERT INTO connector_connections(computer_id,session_id,control_id,connection_id,credential_hash,expires_at,local_agent_id,independent_input)
+                 VALUES(?,?,?,?,?,?,?,?) ON CONFLICT {conflict} DO UPDATE SET
                     session_id=excluded.session_id,control_id=excluded.control_id,
                     connection_id=excluded.connection_id,credential_hash=excluded.credential_hash,
-                    expires_at=excluded.expires_at"
+                    expires_at=excluded.expires_at,independent_input=excluded.independent_input"
             );
             diesel::sql_query(dialect.query(&upsert))
                 .bind::<IdentitySql, _>(session.computer_id)
@@ -736,8 +757,16 @@ impl Store {
                 .bind::<Binary, _>(key.as_bytes().as_slice())
                 .bind::<BigInt, _>(expiry)
                 .bind::<Nullable<IdentitySql>, _>(session.local_agent_id)
+                .bind::<diesel::sql_types::Bool, _>(input_epoch == crate::OwnerInputEpoch::Independent)
                 .execute(connection)
                 .await?;
+            diesel::sql_query(dialect.query(
+                "DELETE FROM chat_input_publication_drains WHERE execution_id=? AND connection_id<>?",
+            ))
+            .bind::<IdentitySql, _>(session.execution_id)
+            .bind::<IdentitySql, _>(EntityId::from_dto(EntityKind::Connection, &owner.connection_id)?)
+            .execute(connection)
+            .await?;
             Ok(ComponentRoute {
                 control_id: owner.control_id.clone(),
                 connection_id: owner.connection_id.clone(),
@@ -896,6 +925,11 @@ impl Store {
             if session.route_scope() != scope {
                 return Ok(None);
             }
+            let input_epoch = if route.independent_input {
+                crate::OwnerInputEpoch::Independent
+            } else {
+                crate::OwnerInputEpoch::Legacy
+            };
             let route = route.route();
             let control = diesel::sql_query(dialect.query(control_query(dialect, false)))
                 .bind::<IdentitySql, _>(EntityId::from_dto(
@@ -928,6 +962,7 @@ impl Store {
             Ok(Some(ResolvedRoute {
                 component: route,
                 control,
+                input_epoch,
             }))
         })
     }

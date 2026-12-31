@@ -204,6 +204,8 @@ pub(super) struct EligibleUpload {
     pub(super) size_bytes: i64,
     #[diesel(sql_type = Text)]
     pub(super) display_name: String,
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    pub(super) retained: bool,
 }
 
 pub(super) const UNBOUND_UPLOAD_LIFETIME_MS: i64 = 24 * 60 * 60 * 1000;
@@ -226,7 +228,7 @@ pub(super) fn parse_uploads(upload_ids: &[String]) -> Result<Vec<EntityId>, Stor
 macro_rules! input_uploads {
     ($connection:expr, $dialect:expr, $input:expr) => {{
         diesel::sql_query(
-            $dialect.query("SELECT id FROM chat_attachments WHERE input_id=? ORDER BY ordinal"),
+            $dialect.query("SELECT attachment_id AS id FROM chat_input_file_links WHERE operation_id=? ORDER BY ordinal"),
         )
         .bind::<IdentitySql, _>($input)
         .load::<super::attachments::BoundUpload>($connection)
@@ -239,7 +241,7 @@ macro_rules! input_uploads {
 pub(super) use input_uploads;
 
 macro_rules! validate_input_uploads {
-    ($store:expr, $connection:expr, $dialect:expr, $actor:expr, $conversation:expr, $uploads:expr, $body:expr) => {{
+    ($store:expr, $connection:expr, $dialect:expr, $actor:expr, $conversation:expr, $uploads:expr, $body:expr, $parent:expr) => {{
         let limits = crate::attachment_limits::lock_attachment_limits!($connection, $dialect);
         let uploads = $uploads;
         if u64::try_from(uploads.len()).map_or(true, |count| count > limits.count.get()) {
@@ -248,7 +250,14 @@ macro_rules! validate_input_uploads {
         let now = crate::directory::database_now!($connection, $dialect);
         let user = crate::models::admit_owner!($store, $connection, $dialect, $actor, now);
         let user_id = EntityId::from_dto(EntityKind::User, &user)?;
-        const ELIGIBLE: &str = "SELECT o.completed_at,o.size_bytes,a.display_name FROM chat_attachments a JOIN chat_attachment_objects o ON o.attachment_id=a.id AND o.namespace='PENDING' WHERE a.id=? AND a.conversation_id=? AND a.uploader_user_id=? AND a.input_id IS NULL AND a.message_id IS NULL AND o.completed_at IS NOT NULL";
+        let parent: Option<EntityId> = $parent;
+        const ELIGIBLE: &str = "SELECT o.completed_at,o.size_bytes,a.display_name,
+            EXISTS (SELECT 1 FROM chat_request_files r WHERE r.attachment_id=a.id AND r.operation_id=?) AS retained
+            FROM chat_attachments a JOIN chat_attachment_objects o ON o.attachment_id=a.id AND o.namespace='PENDING'
+            WHERE a.id=? AND a.conversation_id=? AND a.uploader_user_id=?
+                AND a.input_id IS NULL AND a.message_id IS NULL AND o.completed_at IS NOT NULL
+                AND (NOT EXISTS (SELECT 1 FROM chat_spent_uploads r WHERE r.attachment_id=a.id)
+                  OR EXISTS (SELECT 1 FROM chat_request_files r WHERE r.attachment_id=a.id AND r.operation_id=?))";
         let sql = match $dialect {
             Dialect::Postgres => format!("{ELIGIBLE} FOR UPDATE OF a"),
             Dialect::Sqlite => ELIGIBLE.to_owned(),
@@ -258,14 +267,18 @@ macro_rules! validate_input_uploads {
         let mut oldest = i64::MAX;
         for upload in uploads {
             let eligible = diesel::sql_query($dialect.query(&sql))
+                .bind::<Nullable<IdentitySql>, _>(parent)
                 .bind::<IdentitySql, _>(*upload)
                 .bind::<IdentitySql, _>($conversation)
                 .bind::<IdentitySql, _>(user_id)
+                .bind::<Nullable<IdentitySql>, _>(parent)
                 .get_result::<super::attachments::EligibleUpload>($connection)
                 .await
                 .optional()?
                 .ok_or(StoreError::AttachmentReselectionRequired)?;
-            oldest = oldest.min(eligible.completed_at);
+            if !eligible.retained {
+                oldest = oldest.min(eligible.completed_at);
+            }
             sizes.push(u64::try_from(eligible.size_bytes).map_err(|_| StoreError::Integrity)?);
             names.push(eligible.display_name);
         }
@@ -994,16 +1007,60 @@ impl Store {
         operation!(self, |connection, dialect| {
             let cutoff =
                 database_now!(connection, dialect).saturating_sub(UNBOUND_UPLOAD_LIFETIME_MS);
-            const SELECT: &str = "SELECT a.id FROM chat_attachment_objects o JOIN chat_attachments a ON a.id=o.attachment_id WHERE o.namespace='PENDING' AND o.completed_at<=? AND a.input_id IS NULL AND a.message_id IS NULL ORDER BY o.completed_at,a.id LIMIT ?";
+            const SELECT: &str = "SELECT a.id FROM chat_attachment_objects o JOIN chat_attachments a ON a.id=o.attachment_id
+                WHERE o.namespace='PENDING' AND o.completed_at<=? AND a.input_id IS NULL AND a.message_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM chat_independent_file_references r WHERE r.attachment_id=a.id)
+                ORDER BY o.completed_at,a.id LIMIT ?";
             let lock = match dialect {
                 Dialect::Postgres => " FOR UPDATE OF a SKIP LOCKED",
                 Dialect::Sqlite => "",
             };
             let sql = format!(
-                "DELETE FROM chat_attachments WHERE id IN ({SELECT}{lock}) AND input_id IS NULL AND message_id IS NULL"
+                "DELETE FROM chat_attachments WHERE id IN ({SELECT}{lock}) AND input_id IS NULL AND message_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM chat_independent_file_references r WHERE r.attachment_id=chat_attachments.id)"
             );
             Ok(diesel::sql_query(dialect.query(&sql))
                 .bind::<BigInt, _>(cutoff)
+                .bind::<BigInt, _>(limit)
+                .execute(connection)
+                .await?)
+        })
+    }
+
+    /// Completed publication retains its exact proof and message originals.
+    /// The temporary upload bytes can be reclaimed once every remaining
+    /// reference is to a verified result or an already-completed publication.
+    pub async fn retire_delivered_chat_uploads(&self, limit: i64) -> Result<usize, StoreError> {
+        if !(1..=1000).contains(&limit) {
+            return Err(StoreError::InvalidInput);
+        }
+        operation!(self, |connection, dialect| {
+            const ELIGIBLE: &str = "p.namespace='PENDING' AND p.completed_at IS NOT NULL
+                AND EXISTS (SELECT 1 FROM chat_result_files r WHERE r.attachment_id=p.attachment_id)
+                AND NOT EXISTS (SELECT 1 FROM chat_request_files r WHERE r.attachment_id=p.attachment_id)
+                AND NOT EXISTS (SELECT 1 FROM chat_publication_files f
+                    JOIN conversation_input_text_grants g
+                      ON g.conversation_id=f.conversation_id AND g.operation_id=f.operation_id
+                    WHERE f.attachment_id=p.attachment_id AND g.first_message_id IS NULL)";
+            let lock = match dialect {
+                Dialect::Postgres => " FOR UPDATE OF a SKIP LOCKED",
+                Dialect::Sqlite => "",
+            };
+            let query = format!(
+                "DELETE FROM chat_attachment_objects p WHERE p.object_id IN (
+                    SELECT p.object_id FROM chat_attachment_objects p
+                    JOIN chat_attachments a ON a.id=p.attachment_id
+                    WHERE {ELIGIBLE} ORDER BY p.object_id LIMIT ?{lock}
+                 ) AND {ELIGIBLE}"
+            );
+            let query = match dialect {
+                Dialect::Postgres => query,
+                Dialect::Sqlite => query.replace(
+                    "DELETE FROM chat_attachment_objects p",
+                    "DELETE FROM chat_attachment_objects AS p",
+                ),
+            };
+            Ok(diesel::sql_query(dialect.query(&query))
                 .bind::<BigInt, _>(limit)
                 .execute(connection)
                 .await?)

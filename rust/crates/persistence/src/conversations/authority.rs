@@ -120,7 +120,7 @@ macro_rules! owned_agent_user {
 }
 pub(crate) use owned_agent_user;
 
-macro_rules! product_owned_agent {
+macro_rules! product_owner_context {
     ($store:expr,$connection:expr,$dialect:expr,$actor:expr,$agent:expr,$now:expr) => {{
         let actor = $actor;
         let user = $crate::models::admit_owner!($store,$connection,$dialect,actor,$now);
@@ -133,7 +133,17 @@ macro_rules! product_owned_agent {
             .await.optional()?.ok_or(StoreError::NotFound)?;
         }
         let user_id = EntityId::from_dto(EntityKind::User, &user)?;
-        $crate::conversations::authority::owned_agent_user!($connection,$dialect,user_id,$agent)
+        let agent = $crate::conversations::authority::owned_agent_user!(
+            $connection, $dialect, user_id, $agent
+        );
+        (user_id, agent)
+    }};
+}
+pub(super) use product_owner_context;
+
+macro_rules! product_owned_agent {
+    ($($args:expr),+ $(,)?) => {{
+        $crate::conversations::authority::product_owner_context!($($args),+).1
     }};
 }
 pub(super) use product_owned_agent;
@@ -210,11 +220,14 @@ pub(crate) struct ConnectorContext {
     pub(crate) mac_hosted: bool,
     #[diesel(sql_type=Nullable<BigInt>)]
     pub(crate) mac_account_expires_at: Option<i64>,
+    #[diesel(sql_type=diesel::sql_types::Bool)]
+    pub(crate) independent_input: bool,
 }
 const CONNECTOR_SELECT: &str = "SELECT c.id AS computer_id,e.id AS execution_id,b.local_agent_id,
     s.current_hash,s.previous_hash,s.previous_valid_until,r.credential_hash AS route_hash,
     s.issued_at,s.expires_at,r.expires_at AS route_expires_at,ct.expires_at AS control_expires_at,
-    mc.computer_id IS NOT NULL AS mac_hosted, auth.expires_at AS mac_account_expires_at
+    mc.computer_id IS NOT NULL AS mac_hosted, auth.expires_at AS mac_account_expires_at,
+    r.independent_input
     FROM connector_sessions s JOIN computer_executions e ON e.id=s.execution_id AND e.computer_id=s.computer_id
     JOIN computers c ON c.id=e.computer_id
     JOIN current_connector_executions b ON b.execution_id=e.id AND b.computer_id=c.id

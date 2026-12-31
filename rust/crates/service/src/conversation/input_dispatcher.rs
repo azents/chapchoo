@@ -1,7 +1,7 @@
 //! Bounded rediscovery owns readiness waiting independently of an HTTP caller.
 use super::{input_consumer::Consumer, input_owner::*, input_work::InputWork};
 use crate::{DomainReason, ServiceError};
-use chapchoo_persistence::{ConversationInputCandidate, Store};
+use chapchoo_persistence::{ConversationInputCandidate, QueuedInputCursor, Store};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     sync::{Mutex, Notify, watch},
@@ -13,15 +13,21 @@ pub(super) struct Dispatcher {
     accepted: Arc<Notify>,
     task: Mutex<Option<JoinHandle<()>>>,
 }
-#[derive(Default)]
-struct Scan {
-    after: Option<String>,
-    through: Option<String>,
+struct Scan<Cursor> {
+    after: Option<Cursor>,
+    through: Option<Cursor>,
 }
-impl Scan {
-    fn advance(&mut self, page: &[ConversationInputCandidate]) {
-        let last = page.last().map(|candidate| &candidate.id);
-        if page.len() < 32 || last == self.through.as_ref() {
+impl<Cursor> Default for Scan<Cursor> {
+    fn default() -> Self {
+        Self {
+            after: None,
+            through: None,
+        }
+    }
+}
+impl<Cursor: Clone + PartialEq> Scan<Cursor> {
+    fn advance(&mut self, count: usize, last: Option<&Cursor>) {
+        if count < 32 || last == self.through.as_ref() {
             *self = Self::default();
         } else {
             self.after = last.cloned();
@@ -54,7 +60,7 @@ impl Dispatcher {
         let task = handle.spawn(async move {
             let mut cadence = tokio::time::interval(Duration::from_secs(1));
             cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut scan = Scan::default();
+            let mut scan = Scan::<QueuedInputCursor>::default();
             loop {
                 tokio::select! {
                     changed=stopped.changed()=>{if changed.is_err() || *stopped.borrow(){break}},
@@ -64,7 +70,7 @@ impl Dispatcher {
                     break;
                 }
                 if scan.through.is_none() {
-                    match store.waiting_conversation_input_frontier().await {
+                    match store.ordered_waiting_input_frontier().await {
                         Ok(frontier) => scan.through = frontier,
                         Err(error) => {
                             consumer.record_failure(error.into());
@@ -72,11 +78,11 @@ impl Dispatcher {
                         }
                     }
                 }
-                let Some(through) = scan.through.as_deref() else {
+                let Some(through) = scan.through.as_ref() else {
                     continue;
                 };
                 let page = match store
-                    .waiting_conversation_inputs(scan.after.as_deref(), through)
+                    .ordered_waiting_input_page(scan.after.as_ref(), through)
                     .await
                 {
                     Ok(page) => page,
@@ -85,9 +91,9 @@ impl Dispatcher {
                         continue;
                     }
                 };
-                scan.advance(&page);
+                scan.advance(page.len(), page.last().map(|entry| &entry.cursor));
                 visit_page(
-                    page,
+                    page.into_iter().map(|entry| entry.candidate).collect(),
                     &stopped,
                     |candidate| {
                         let (store, processor) = (&store, &processor);
@@ -199,6 +205,8 @@ async fn deliver(
                     agent_id: claim.agent_id,
                     receipt: claim.receipt,
                     claim_id: claim.claim_id,
+                    epoch: claim.epoch,
+                    admission_order: claim.admission_order,
                 }),
             )
             .await
@@ -242,12 +250,12 @@ mod tests {
             after: None,
             through: Some("0063".into()),
         };
-        scan.advance(&candidates(0, 32));
+        scan.advance(32, Some(&"0031".to_owned()));
         assert_eq!(scan.after.as_deref(), Some("0031"));
         assert_eq!(scan.through.as_deref(), Some("0063"));
         // The Store's frozen bound excludes arrivals 64..96, leaving a full
         // final page. It must wrap without waiting for a short page.
-        scan.advance(&candidates(32, 64));
+        scan.advance(32, Some(&"0063".to_owned()));
         assert!(scan.after.is_none());
         assert!(scan.through.is_none());
         scan.through = Some("0095".into());
@@ -255,7 +263,7 @@ mod tests {
             scan.after.is_none(),
             "Next cycle revisits earlier readiness waiting"
         );
-        scan.advance(&candidates(0, 32));
+        scan.advance(32, Some(&"0031".to_owned()));
         assert_eq!(scan.after.as_deref(), Some("0031"));
     }
 

@@ -5,6 +5,7 @@ use chapchoo_domain::{
     Initialization,
 };
 use chapchoo_protocol::{control, conversations as wire};
+use chapchoo_service::OwnerInputEpoch;
 use chapchoo_service::{
     AcceptanceTime, AcceptedConversationInput, AgentSummary, AttachmentForwardingStage,
     ComputersService, ConversationForwardingAdmission, ConversationInputAuthority,
@@ -85,6 +86,7 @@ type StagingPeer = dyn Fn(&ResolvedRoute, &control::ComputerContext) -> bool + S
 struct AttachmentRoute<'a> {
     route: &'a ResolvedRoute,
     local_agent: Option<&'a str>,
+    publication: Option<&'a wire::InputPublicationGrant>,
 }
 
 impl std::fmt::Debug for ConversationControlProcessor {
@@ -156,10 +158,19 @@ impl ConversationControlProcessor {
         }
         let deadline = input.deadline;
         let authority = input.authority();
+        let publication =
+            (input.epoch == OwnerInputEpoch::Independent).then(|| wire::InputPublicationGrant {
+                id: input.claim_id.clone(),
+                expires_at: input.receipt.expires_at(),
+                admission_order: input.admission_order,
+            });
         let mut agent = self.conversation.queued_agent(&authority).await?;
         let Some(route) = self.resolve_agent_route(&agent).await? else {
             return Ok(());
         };
+        if input.epoch == OwnerInputEpoch::Independent && route.input_epoch != input.epoch {
+            return Ok(());
+        }
         let draft = ConversationInputPreparation {
             agent_id: &authority.agent_id,
             conversation_id: &authority.conversation_id,
@@ -169,57 +180,52 @@ impl ConversationControlProcessor {
             .conversation
             .queued_begin_setup(&authority, &route, &draft)
             .await?;
-        let (execution, supply, fresh, require_retained_source, startup_operation) = match admission
-        {
+        let mut startup_operation = None;
+        let mut shared_preparation = None;
+        let owned_setup = match admission {
             ConversationPreparationAdmission::Granted {
                 grant,
                 requested_supply,
                 fresh_native_allowed,
                 require_retained_source,
                 ..
-            } => (
+            } => Some((
                 grant.execution_id,
                 requested_supply,
                 fresh_native_allowed,
                 require_retained_source,
-                None,
-            ),
+            )),
             // A processing task has no authority to repeat another setup grant.
             ConversationPreparationAdmission::Existing(_) => return Ok(()),
-            ConversationPreparationAdmission::ObservedStartup {
+            ConversationPreparationAdmission::ObservedStartup { operation_id, .. } => {
+                startup_operation = Some(operation_id);
+                None
+            }
+            ConversationPreparationAdmission::SharedReadyInput {
                 operation_id,
-                facts,
-            } => (
-                facts.execution_id,
-                facts.requested_supply,
-                facts.fresh_native_allowed,
-                facts.require_retained_source,
-                Some(operation_id),
-            ),
+                target,
+            } => {
+                shared_preparation = Some((operation_id, target));
+                None
+            }
         };
-        let current = self
-            .conversation
-            .queued_owner_conversation(&authority)
-            .await?;
-        let Some(context) = setup_context(
-            &input.receipt.target,
-            current.as_ref(),
-            fresh,
-            require_retained_source,
-        )?
-        else {
-            return Ok(());
-        };
-        let supply = wire_supply(supply);
-        let mut startup_operation = startup_operation;
-        if startup_operation.is_none() {
+        if let Some((execution, supply, fresh, retained)) = owned_setup {
+            let current = self
+                .conversation
+                .queued_owner_conversation(&authority)
+                .await?;
+            let Some(context) =
+                setup_context(&input.receipt.target, current.as_ref(), fresh, retained)?
+            else {
+                return Ok(());
+            };
             self.preserve_input(&input, &route, &draft, deadline)
                 .await?;
             let setup = wire::SetupCommand {
                 agent_id: input.agent_id.clone(),
                 conversation_id: input.receipt.conversation_id.clone(),
                 operation_id: input.receipt.id.clone(),
-                supply: Some(supply),
+                supply: Some(wire_supply(supply)),
                 context: Some(context),
                 expires_at: Some(input.receipt.expires_at()),
             };
@@ -243,7 +249,11 @@ impl ConversationControlProcessor {
             if !may_observe_setup(&self.admission, deadline)? {
                 return Ok(());
             }
-            let state = if let Some(operation_id) = &startup_operation {
+            let state = if let Some((_, target)) = &shared_preparation {
+                ConversationPreparationState::Known(ConversationPreparationOutcome::SessionReady(
+                    target.clone(),
+                ))
+            } else if let Some(operation_id) = &startup_operation {
                 let Some(observed) = self
                     .conversation
                     .queued_connection_startup(&authority)
@@ -273,6 +283,11 @@ impl ConversationControlProcessor {
                     let Some(route) = self.resolve_agent_route(&agent).await? else {
                         return Ok(());
                     };
+                    if input.epoch == OwnerInputEpoch::Independent
+                        && route.input_epoch != input.epoch
+                    {
+                        return Ok(());
+                    }
                     match self
                         .conversation
                         .queued_begin_setup(&authority, &route, &draft)
@@ -329,6 +344,13 @@ impl ConversationControlProcessor {
                         } => {
                             startup_operation = Some(operation_id);
                         }
+                        ConversationPreparationAdmission::SharedReadyInput {
+                            operation_id,
+                            target,
+                        } => {
+                            startup_operation = None;
+                            shared_preparation = Some((operation_id, target));
+                        }
                     }
                 }
                 ConversationPreparationState::Known(ConversationPreparationOutcome::Failed(
@@ -353,8 +375,11 @@ impl ConversationControlProcessor {
                         && current.native_session_id.as_ref() == Some(&target.native_session)
                     {
                         let required = ConversationService::required_session_instructions()?;
-                        let effective_operation =
-                            startup_operation.as_deref().unwrap_or(&input.receipt.id);
+                        let effective_operation = shared_preparation
+                            .as_ref()
+                            .map(|(id, _)| id.as_str())
+                            .or(startup_operation.as_deref())
+                            .unwrap_or(&input.receipt.id);
                         let evidence = self
                             .conversation
                             .queued_latest_system_prompt(&authority)
@@ -375,6 +400,9 @@ impl ConversationControlProcessor {
                                     },
                                 ) == Initialization::BeforeInput
                         }) {
+                            if shared_preparation.is_some() {
+                                return Err(ServiceError::domain(DomainReason::InvalidTransition));
+                            }
                             if let Some(latest) = self
                                 .conversation
                                 .queued_connection_startup(&authority)
@@ -389,6 +417,11 @@ impl ConversationControlProcessor {
                         let Some(route) = self.resolve_agent_route(&agent).await? else {
                             return Ok(());
                         };
+                        if input.epoch == OwnerInputEpoch::Independent
+                            && route.input_epoch != input.epoch
+                        {
+                            return Ok(());
+                        }
                         let operation = ConversationOperationForwarding {
                             agent_id: &authority.agent_id,
                             conversation_id: &authority.conversation_id,
@@ -427,6 +460,7 @@ impl ConversationControlProcessor {
                                         route: &route,
                                         local_agent: (agent.computer.kind == ComputerKind::Local)
                                             .then_some(agent.id.as_str()),
+                                        publication: publication.as_ref(),
                                     };
                                     let prepared = self
                                         .prepare_attachment_observation(
@@ -452,11 +486,15 @@ impl ConversationControlProcessor {
                         }
                         let grant = match self
                             .conversation
-                            .queued_begin_input(&authority, &route, &operation)
+                            .queued_begin_input(&authority, &route, &operation, input.epoch)
                             .await
                         {
                             Ok(ConversationForwardingAdmission::Granted(grant)) => grant,
                             Ok(ConversationForwardingAdmission::Existing(_)) => return Ok(()),
+                            Ok(ConversationForwardingAdmission::EarlierReadyInput) => {
+                                tokio::time::sleep(Duration::from_millis(25)).await;
+                                continue;
+                            }
                             // This transaction committed no forwarding grant. Reobserve
                             // configuration within the original setup budget, never a
                             // delivery that may already have crossed the boundary.
@@ -473,8 +511,9 @@ impl ConversationControlProcessor {
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
+        let independent = publication.is_some();
         let command = wire::InputCommand {
-            publication: None,
+            publication,
             agent_id: input.agent_id.clone(),
             conversation_id: input.receipt.conversation_id.clone(),
             operation_id: input.receipt.id.clone(),
@@ -493,6 +532,14 @@ impl ConversationControlProcessor {
             )
             .await?;
         drop(input);
+        if independent {
+            if definitely_not_admitted(&dispatched) {
+                self.conversation
+                    .reject_unforwarded_independent_input(&authority, &grant.execution_id)
+                    .await?;
+            }
+            return Ok(());
+        }
         if agent.computer.kind == ComputerKind::Local
             && !self.delivery.has_private_local_connectors()
             && definitely_not_admitted(&dispatched)
@@ -594,6 +641,7 @@ impl ConversationControlProcessor {
             AttachmentRoute {
                 route,
                 local_agent: None,
+                publication: None,
             },
             computer,
             draft,
@@ -617,7 +665,7 @@ impl ConversationControlProcessor {
             return Err(ServiceError::domain(DomainReason::InvalidInput));
         }
         let route = connector.route;
-        let stage = attachment_stage(authority, draft);
+        let stage = attachment_stage(authority, draft, connector.publication);
         let result = stage_then_observe(stage, deadline, &self.admission, |operation, call_id| {
             let invocation = control::ConnectorInvocation {
                 computer_id: computer.computer_id.clone(),
@@ -732,26 +780,34 @@ impl ConversationControlProcessor {
                         control::connector_command::Operation::ForwardStagedAttachments(
                             control::ForwardStagedAttachments {
                                 stage_call_id: prepared.stage_call_id.clone(),
-                                stage: Some(attachment_stage(authority, draft)),
+                                stage: Some(attachment_stage(
+                                    authority,
+                                    draft,
+                                    connector.publication,
+                                )),
                             },
                         ),
                     ),
                 }),
             };
-            let grant = self
-                .conversation
-                .queued_begin_attachment_forwarding(
-                    authority,
-                    route,
-                    draft,
-                    &AttachmentForwardingStage {
-                        call_id: &prepared.stage_call_id,
-                        verification: &prepared.proof,
-                        measured: &prepared.measured_set,
-                        require_live_hosted_mount: self.require_live_hosted_mount,
-                    },
-                )
-                .await?;
+            let stage = AttachmentForwardingStage {
+                call_id: &prepared.stage_call_id,
+                verification: &prepared.proof,
+                measured: &prepared.measured_set,
+                require_live_hosted_mount: self.require_live_hosted_mount,
+            };
+            let grant = loop {
+                let result = self
+                    .conversation
+                    .queued_begin_attachment_forwarding(authority, route, draft, &stage)
+                    .await?;
+                if !matches!(result, ConversationForwardingAdmission::EarlierReadyInput)
+                    || !may_observe_setup(&self.admission, deadline)?
+                {
+                    break result;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            };
             Ok((grant, invocation))
         };
         let hosted_mac =
@@ -766,6 +822,15 @@ impl ConversationControlProcessor {
                 let sent = self
                     .dispatch_attachment(authority, connector, invocation, deadline)
                     .await;
+                if connector.publication.is_some() {
+                    if sent.as_ref().is_ok_and(definitely_not_admitted) {
+                        return self
+                            .conversation
+                            .reject_unforwarded_independent_input(authority, &computer.execution_id)
+                            .await;
+                    }
+                    return Ok(());
+                }
                 if hosted_mac && sent.as_ref().is_ok_and(definitely_not_admitted) {
                     return self
                         .conversation
@@ -805,7 +870,11 @@ impl ConversationControlProcessor {
             },
         )
         .await?;
-        if hosted_mac && unforwarded.is_some() {
+        if connector.publication.is_some() && unforwarded.is_some() {
+            self.conversation
+                .reject_unforwarded_independent_input(authority, &computer.execution_id)
+                .await?;
+        } else if hosted_mac && unforwarded.is_some() {
             self.conversation
                 .reject_unforwarded_mac_input(authority, &computer.execution_id)
                 .await?;
@@ -994,10 +1063,11 @@ fn definitely_not_admitted(reply: &control::ConnectorInvocationResult) -> bool {
 fn attachment_stage(
     authority: &ConversationInputAuthority,
     draft: &ConversationOperationForwarding<'_>,
+    publication: Option<&wire::InputPublicationGrant>,
 ) -> control::StageInputAttachments {
     control::StageInputAttachments {
         input: Some(wire::InputCommand {
-            publication: None,
+            publication: publication.cloned(),
             agent_id: draft.agent_id.into(),
             conversation_id: draft.conversation_id.into(),
             operation_id: draft.operation_id.into(),

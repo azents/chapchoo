@@ -33,6 +33,7 @@ pub(super) async fn apply(
         .await?;
     match admission {
         ConversationPreparationAdmission::ObservedStartup { .. } => return Ok(()),
+        ConversationPreparationAdmission::SharedReadyInput { .. } => return Ok(()),
         ConversationPreparationAdmission::Existing(facts)
             if matches!(
                 facts.state,

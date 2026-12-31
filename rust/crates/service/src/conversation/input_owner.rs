@@ -5,7 +5,8 @@ use chapchoo_crypto::SecretDigest;
 use chapchoo_domain::ConversationTarget;
 use chapchoo_persistence::{
     AcceptConversationInput, AttachmentRetryDisposition, BlobOverrides, ConversationInputAdmission,
-    ConversationInputReceipt, RetryConversationInput,
+    ConversationInputReceipt, IndependentInputParent, InputAdmissionPolicy, OwnerInputEpoch,
+    RetryConversationInput,
 };
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -16,6 +17,8 @@ pub struct ConversationInputAcceptance {
     pub request_id: String,
     pub target: ConversationTarget,
     pub accepted_at: i64,
+    pub expires_at: Option<i64>,
+    pub lineage_id: Option<String>,
 }
 impl From<&ConversationInputReceipt> for ConversationInputAcceptance {
     fn from(receipt: &ConversationInputReceipt) -> Self {
@@ -25,6 +28,8 @@ impl From<&ConversationInputReceipt> for ConversationInputAcceptance {
             request_id: receipt.request_id.clone(),
             target: receipt.target.clone(),
             accepted_at: receipt.accepted_at,
+            expires_at: receipt.lineage_id.as_ref().map(|_| receipt.expires_at()),
+            lineage_id: receipt.lineage_id.clone(),
         }
     }
 }
@@ -36,6 +41,8 @@ impl From<chapchoo_persistence::ConversationInputReference> for ConversationInpu
             request_id: receipt.request_id,
             target: receipt.target,
             accepted_at: receipt.accepted_at,
+            expires_at: None,
+            lineage_id: None,
         }
     }
 }
@@ -45,6 +52,8 @@ pub struct AcceptedConversationInput {
     pub agent_id: String,
     pub receipt: ConversationInputReceipt,
     pub claim_id: String,
+    pub epoch: chapchoo_persistence::OwnerInputEpoch,
+    pub admission_order: u64,
 }
 impl AcceptedConversationInput {
     pub fn authority(&self) -> chapchoo_persistence::ConversationInputAuthority {
@@ -66,6 +75,26 @@ enum Submission {
     Attached(SecretDigest, AcceptConversationInput, Vec<String>),
     Retry(SecretDigest, RetryConversationInput),
     LocalRetry(chapchoo_persistence::LocalOwner, RetryConversationInput),
+    Independent(
+        InputSubmitter,
+        AcceptConversationInput,
+        Vec<String>,
+        Option<IndependentInputParent>,
+    ),
+}
+
+#[derive(Debug)]
+pub enum InputSubmitter {
+    Session(SecretDigest),
+    Local(chapchoo_persistence::LocalOwner),
+}
+impl InputSubmitter {
+    fn admission(&self) -> chapchoo_persistence::OwnerAdmission<'_> {
+        match self {
+            Self::Session(actor) => actor.into(),
+            Self::Local(owner) => owner.into(),
+        }
+    }
 }
 pub type ConversationInputFuture =
     Pin<Box<dyn Future<Output = Result<(), ServiceError>> + Send + 'static>>;
@@ -197,6 +226,50 @@ impl ConversationInputService {
         self.enqueue(Submission::Attached(actor, draft, upload_ids), bytes, clock)
             .await
     }
+    pub async fn accept_independent(
+        &self,
+        actor: InputSubmitter,
+        draft: AcceptConversationInput,
+        upload_ids: Vec<String>,
+        parent: Option<IndependentInputParent>,
+        clock: AcceptanceTime,
+    ) -> Result<ConversationInputAcceptance, ServiceError> {
+        let bytes = submission_bytes(&draft, &upload_ids);
+        self.enqueue(
+            Submission::Independent(actor, draft, upload_ids, parent),
+            bytes,
+            clock,
+        )
+        .await
+    }
+
+    pub async fn independent_status(
+        &self,
+        actor: chapchoo_persistence::OwnerAdmission<'_>,
+        key: &chapchoo_persistence::IndependentInputKey<'_>,
+        after: Option<i64>,
+        now: i64,
+    ) -> Result<Option<chapchoo_persistence::ConversationAdmissionStatus>, ServiceError> {
+        Ok(self
+            .store
+            .independent_input_status(actor, key, after, now)
+            .await?)
+    }
+
+    pub async fn close_independent(
+        &self,
+        actor: chapchoo_persistence::OwnerAdmission<'_>,
+        key: &chapchoo_persistence::IndependentInputKey<'_>,
+        operation: Option<&str>,
+        target: &ConversationTarget,
+        now: i64,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .close_independent_input(actor, key, operation, target, now)
+            .await?)
+    }
+
     pub async fn retry(
         &self,
         actor: SecretDigest,
@@ -290,6 +363,26 @@ impl ConversationInputService {
                                 None,
                             )
                             .await?
+                        }
+                        Submission::Independent(actor, value, uploads, parent) => {
+                            let overrides = match actor {
+                                InputSubmitter::Session(_) => live_blob.as_deref(),
+                                InputSubmitter::Local(_) => None,
+                            };
+                            store
+                                .admit_configured_input(
+                                    actor.admission(),
+                                    value,
+                                    uploads,
+                                    clock.now()?,
+                                    InputAdmissionPolicy {
+                                        hosted_enabled: overrides.map(|_| true),
+                                        blob_overrides: overrides,
+                                        epoch: OwnerInputEpoch::Independent,
+                                        retry_parent: parent.as_ref(),
+                                    },
+                                )
+                                .await?
                         }
                     })
                 }

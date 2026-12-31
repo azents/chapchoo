@@ -4,12 +4,22 @@ use chapchoo_service::{
     AcceptConversationInput, ConversationInputAcceptance, ConversationInputDelivery,
     ConversationInputOutcome, ConversationInputOwnership,
 };
+use chapchoo_service::{
+    ConversationAdmissionStatus, ConversationAttemptDisposition, ConversationAttemptFailure,
+    IndependentInputKey, IndependentInputParent, OwnerInputEpoch,
+};
 
 #[derive(PartialEq)]
 pub(super) struct Identity {
     conversation: Option<String>,
     target: ConversationTarget,
     upload_ids: Vec<String>,
+    retry_parent: Option<IndependentInputParent>,
+}
+
+enum Submission {
+    Legacy,
+    Independent(Option<IndependentInputParent>),
 }
 pub(super) fn target(value: Option<wire::InputTarget>) -> Result<ConversationTarget, Status> {
     match value.and_then(|target| target.target) {
@@ -38,6 +48,8 @@ fn acceptance(value: ConversationInputAcceptance) -> wire::InputAcceptance {
         request_id: value.request_id,
         target: Some(wire_target(value.target)),
         accepted_at: value.accepted_at,
+        expires_at: value.expires_at,
+        lineage_id: value.lineage_id,
     }
 }
 pub(super) async fn submit(
@@ -46,7 +58,14 @@ pub(super) async fn submit(
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
     service.admit()?;
     let actor = service.caller(&request)?;
-    submit_piece(service, actor, request.into_inner(), Vec::new()).await
+    submit_piece(
+        service,
+        actor,
+        request.into_inner(),
+        Vec::new(),
+        Submission::Legacy,
+    )
+    .await
 }
 
 pub(super) async fn submit_attached(
@@ -55,31 +74,46 @@ pub(super) async fn submit_attached(
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
     service.admit()?;
     let actor = service.caller(&request)?;
-    let enabled = match &actor {
+    let value = request.into_inner();
+    let piece = value
+        .piece
+        .ok_or_else(|| Status::invalid_argument("Input piece is required"))?;
+    if value.upload_ids.is_empty() {
+        return Err(Status::invalid_argument(
+            "Attachment Send requires a conversation and uploads",
+        ));
+    }
+    validate_uploads(service, &actor, &piece, &value.upload_ids)?;
+    submit_piece(service, actor, piece, value.upload_ids, Submission::Legacy).await
+}
+
+fn validate_uploads(
+    service: &ConversationServices,
+    actor: &Caller,
+    piece: &wire::OwnerInputPiece,
+    upload_ids: &[String],
+) -> Result<(), Status> {
+    if upload_ids.is_empty() {
+        return Ok(());
+    }
+    let enabled = match actor {
         Caller::Local(_, _) => service.local.as_ref().is_some_and(|local| local.uploads),
         Caller::Session(_) => service.attachment_uploads().is_some(),
     };
     if !enabled {
         return Err(Status::unimplemented("Attachment Send is unavailable"));
     }
-    let value = request.into_inner();
-    let piece = value
-        .piece
-        .ok_or_else(|| Status::invalid_argument("Input piece is required"))?;
-    if piece.conversation_id.is_none() || value.upload_ids.is_empty() {
+    if piece.conversation_id.is_none() {
         return Err(Status::invalid_argument(
-            "Attachment Send requires a conversation and uploads",
+            "Attachment Send requires a conversation",
         ));
     }
     // Bound the retained list by the minimum native cost per attachment, not by
     // the mutable installation policy (exact recovery precedes that policy).
-    chapchoo_domain::check_attachment_input_budget(
-        "",
-        std::iter::repeat_n("", value.upload_ids.len()),
-    )
-    .map_err(|_| Status::invalid_argument("Attachment set exceeds the input envelope"))?;
+    chapchoo_domain::check_attachment_input_budget("", std::iter::repeat_n("", upload_ids.len()))
+        .map_err(|_| Status::invalid_argument("Attachment set exceeds the input envelope"))?;
     let mut seen = std::collections::BTreeSet::new();
-    for id in &value.upload_ids {
+    for id in upload_ids {
         crate::ingress::id(id)?;
         if !seen.insert(id) {
             return Err(Status::invalid_argument(
@@ -87,7 +121,49 @@ pub(super) async fn submit_attached(
             ));
         }
     }
-    submit_piece(service, actor, piece, value.upload_ids).await
+    Ok(())
+}
+
+pub(super) async fn submit_independent(
+    service: &ConversationServices,
+    request: Request<wire::OwnerIndependentInputPiece>,
+) -> Result<Response<wire::OwnerInputProgress>, Status> {
+    service.admit()?;
+    let actor = service.caller(&request)?;
+    let value = request.into_inner();
+    let piece = value
+        .piece
+        .ok_or_else(|| Status::invalid_argument("Input piece is required"))?;
+    validate_uploads(service, &actor, &piece, &value.upload_ids)?;
+    let retry_parent = match value.retry_parent {
+        Some(parent) => {
+            if parent.agent_id != piece.agent_id {
+                return Err(Status::invalid_argument(
+                    "Retry parent belongs to another Agent",
+                ));
+            }
+            Some(IndependentInputParent {
+                conversation_id: parent.conversation_id,
+                request_id: parent.request_id,
+                operation_id: value.retry_parent_operation_id,
+                target: target(value.retry_parent_target)?,
+            })
+        }
+        None if value.retry_parent_operation_id.is_some()
+            || value.retry_parent_target.is_some() =>
+        {
+            return Err(Status::invalid_argument("Retry parent key is required"));
+        }
+        None => None,
+    };
+    submit_piece(
+        service,
+        actor,
+        piece,
+        value.upload_ids,
+        Submission::Independent(retry_parent),
+    )
+    .await
 }
 
 async fn submit_piece(
@@ -95,9 +171,14 @@ async fn submit_piece(
     actor: Caller,
     value: wire::OwnerInputPiece,
     upload_ids: Vec<String>,
+    submission: Submission,
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
     crate::ingress::id(&value.request_id)?;
     let target = target(value.target)?;
+    let (epoch, parent) = match submission {
+        Submission::Legacy => (OwnerInputEpoch::Legacy, None),
+        Submission::Independent(parent) => (OwnerInputEpoch::Independent, parent),
+    };
     // Recheck private ownership and Team admission before reserving upload bytes.
     // Acceptance revalidates all exact conversation/source authority atomically.
     service
@@ -105,17 +186,26 @@ async fn submit_piece(
         .owner_conversation(actor.admission(), &value.agent_id, now()?)
         .await
         .map_err(status)?;
+    // The legacy assembler detects attempts to change conversation as a
+    // conflict within its original Agent/request namespace.
+    let conversation_key = match epoch {
+        OwnerInputEpoch::Legacy => None,
+        OwnerInputEpoch::Independent => value.conversation_id.clone(),
+    };
     let progress = service.uploads.append(
         transfer::Piece {
             key: (
                 actor.transfer_key(),
                 value.agent_id.clone(),
+                conversation_key,
                 value.request_id.clone(),
+                u8::from(epoch == OwnerInputEpoch::Independent),
             ),
             identity: Identity {
                 conversation: value.conversation_id.clone(),
                 target: target.clone(),
                 upload_ids: upload_ids.clone(),
+                retry_parent: parent.clone(),
             },
             total: value.total_bytes,
             offset: value.offset,
@@ -139,6 +229,22 @@ async fn submit_piece(
                     .map_err(|_| Status::invalid_argument("Input text is invalid"))?,
             };
             let accepted = match actor {
+                actor if epoch == OwnerInputEpoch::Independent => {
+                    let actor = match actor {
+                        Caller::Session(token) => chapchoo_service::InputSubmitter::Session(token),
+                        Caller::Local(owner, _) => chapchoo_service::InputSubmitter::Local(owner),
+                    };
+                    service
+                        .inputs
+                        .accept_independent(
+                            actor,
+                            draft,
+                            upload_ids,
+                            parent,
+                            AcceptanceTime::System,
+                        )
+                        .await
+                }
                 Caller::Local(owner, _) => {
                     service
                         .inputs
@@ -167,6 +273,113 @@ async fn submit_piece(
     Ok(Response::new(wire::OwnerInputProgress {
         outcome: Some(outcome),
     }))
+}
+
+fn attempt_key(value: &wire::OwnerInputAttemptKey) -> IndependentInputKey<'_> {
+    IndependentInputKey {
+        agent_id: &value.agent_id,
+        conversation_id: value.conversation_id.as_deref(),
+        request_id: &value.request_id,
+    }
+}
+
+fn attempt(value: Option<ConversationAdmissionStatus>) -> wire::OwnerInputAttempt {
+    use wire::{InputAttemptDisposition as D, InputAttemptFailure as F};
+    let Some(value) = value else {
+        return wire::OwnerInputAttempt::default();
+    };
+    let (disposition, failure) = match value.disposition {
+        ConversationAttemptDisposition::Sending => (D::Sending, F::Unspecified),
+        ConversationAttemptDisposition::Closed => (D::Closed, F::Unspecified),
+        ConversationAttemptDisposition::Delivered => (D::Delivered, F::Unspecified),
+        ConversationAttemptDisposition::Failed(cause) => (
+            D::Failed,
+            match cause {
+                ConversationAttemptFailure::MissingDeliveryEvidence => F::MissingDeliveryEvidence,
+                ConversationAttemptFailure::AuthorizationLost => F::AuthorizationLost,
+                ConversationAttemptFailure::PreparationFailed => F::PreparationFailed,
+                ConversationAttemptFailure::TransportUnavailable => F::TransportUnavailable,
+                ConversationAttemptFailure::AttachmentUnavailable => F::AttachmentUnavailable,
+            },
+        ),
+    };
+    wire::OwnerInputAttempt {
+        acceptance: value.acceptance.map(|reference| {
+            let mut accepted = ConversationInputAcceptance::from(reference);
+            accepted.expires_at = value.expires_at;
+            accepted.lineage_id = value.lineage_id;
+            acceptance(accepted)
+        }),
+        disposition: disposition as i32,
+        failure: failure as i32,
+        results: value
+            .results
+            .into_iter()
+            .map(|reference| wire::InputResultReference {
+                message_id: reference.message_id,
+                receipt_order: reference.receipt_order,
+            })
+            .collect(),
+        result_after: value.result_after,
+        replacement: value
+            .replacement
+            .map(|reference| acceptance(reference.into())),
+    }
+}
+
+pub(super) async fn read_attempt(
+    service: &ConversationServices,
+    request: Request<wire::OwnerInputAttemptRead>,
+) -> Result<Response<wire::OwnerInputAttempt>, Status> {
+    service.admit()?;
+    let actor = service.caller(&request)?;
+    let value = request.into_inner();
+    let key = value
+        .key
+        .as_ref()
+        .ok_or_else(|| Status::invalid_argument("Input key is required"))?;
+    let result = service
+        .inputs
+        .independent_status(
+            actor.admission(),
+            &attempt_key(key),
+            value.result_after,
+            now()?,
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(attempt(result)))
+}
+
+pub(super) async fn close_attempt(
+    service: &ConversationServices,
+    request: Request<wire::OwnerInputAttemptClose>,
+) -> Result<Response<wire::OwnerInputAttempt>, Status> {
+    service.admit()?;
+    let actor = service.caller(&request)?;
+    let value = request.into_inner();
+    let key = value
+        .key
+        .as_ref()
+        .map(attempt_key)
+        .ok_or_else(|| Status::invalid_argument("Input key is required"))?;
+    service
+        .inputs
+        .close_independent(
+            actor.admission(),
+            &key,
+            value.operation_id.as_deref(),
+            &target(value.target)?,
+            now()?,
+        )
+        .await
+        .map_err(status)?;
+    let result = service
+        .inputs
+        .independent_status(actor.admission(), &key, None, now()?)
+        .await
+        .map_err(status)?;
+    Ok(Response::new(attempt(result)))
 }
 pub(super) async fn result(
     service: &ConversationServices,
@@ -337,6 +550,8 @@ pub(super) async fn list(
                 request_id: value.reference.request_id,
                 target: value.reference.target,
                 accepted_at: value.reference.accepted_at,
+                expires_at: None,
+                lineage_id: None,
             })
         });
     Ok(Response::new(wire::RetainedInputs {
@@ -364,6 +579,8 @@ pub(super) async fn list(
                     request_id: value.reference.request_id,
                     target: value.reference.target,
                     accepted_at: value.reference.accepted_at,
+                    expires_at: None,
+                    lineage_id: None,
                 })),
                 total_bytes: value.bytes,
                 attachments: value

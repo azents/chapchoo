@@ -168,6 +168,7 @@ pub(super) async fn exercise(
     independent_command.publication = Some(c::InputPublicationGrant {
         id: claim.clone(),
         expires_at: receipt.expires_at(),
+        admission_order: 1,
     });
     assert_eq!(
         client

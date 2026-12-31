@@ -105,6 +105,18 @@ impl fmt::Debug for ComputersService {
     }
 }
 impl ComputersService {
+    pub async fn check_independent_input_handoff(
+        &self,
+        source: &ConnectorSource<'_>,
+        draft: &chapchoo_persistence::ConversationOperationForwarding<'_>,
+        publication: &str,
+        call: &str,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .check_independent_input_handoff(source, draft, publication, call)
+            .await?)
+    }
     pub async fn retain_call_captions(
         &self,
         actor: chapchoo_persistence::OwnerAdmission<'_>,
@@ -302,6 +314,17 @@ impl ComputersService {
         &self,
         prepared: &PreparedComponentConnection,
     ) -> Result<ComponentRoute, ServiceError> {
+        self.admit_component_connection_with_input_epoch(
+            prepared,
+            chapchoo_persistence::OwnerInputEpoch::Legacy,
+        )
+        .await
+    }
+    pub async fn admit_component_connection_with_input_epoch(
+        &self,
+        prepared: &PreparedComponentConnection,
+        input_epoch: chapchoo_persistence::OwnerInputEpoch,
+    ) -> Result<ComponentRoute, ServiceError> {
         let policy = self.policy.directory;
         Ok(match &prepared.target {
             ConnectionTarget::Provider(id) => {
@@ -317,12 +340,13 @@ impl ComputersService {
             }
             ConnectionTarget::Connector(id) => {
                 self.store
-                    .admit_connector_connection(
+                    .admit_connector_connection_with_epoch(
                         id,
                         &prepared.credential,
                         prepared.expected.as_ref(),
                         &prepared.owner,
                         policy,
+                        input_epoch,
                     )
                     .await?
             }

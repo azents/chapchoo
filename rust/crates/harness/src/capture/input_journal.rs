@@ -9,9 +9,10 @@ use std::{
     fmt,
     io::{BufRead, BufReader, Read, Write},
     ops::Bound::{Excluded, Included},
+    sync::Arc,
 };
 
-const MAX_RECORD_BYTES: u64 = 8192;
+const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 const REPORT_BATCH_SIZE: usize = 32;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,11 +23,44 @@ pub struct InputPublication {
     pub execution_id: String,
     pub operation_id: String,
     pub marker: String,
+    #[serde(default)]
+    pub admission_order: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<AttachmentPublication>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachmentPublication {
+    pub stage_call_id: String,
+    pub originals: Vec<PublicationOriginal>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicationOriginal {
+    pub attachment_id: String,
+    pub path: String,
+    pub identity_kind: String,
+    pub volume_identity: Vec<u8>,
+    pub file_identity: Vec<u8>,
+}
+
+impl fmt::Debug for AttachmentPublication {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AttachmentPublication([REDACTED])")
+    }
+}
+
+impl fmt::Debug for PublicationOriginal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("PublicationOriginal([REDACTED])")
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct InputInsertion {
-    pub publication: InputPublication,
+    pub publication: Arc<InputPublication>,
     pub turn: String,
     pub native_item: String,
     pub sequence: u64,
@@ -70,7 +104,7 @@ enum Record {
 
 #[derive(Default)]
 struct Index {
-    publications: BTreeMap<String, (InputPublication, Option<String>)>,
+    publications: BTreeMap<String, (Arc<InputPublication>, Option<String>)>,
     operations: BTreeMap<String, String>,
     items: BTreeMap<String, InputInsertion>,
     first_insertions: BTreeMap<String, u64>,
@@ -279,6 +313,25 @@ impl InputJournal {
         })
     }
 
+    pub(super) fn settled_count(&self, execution: &str) -> Result<u64, Error> {
+        if self.failed {
+            return Err(Error::CaptureUnavailable);
+        }
+        let mut count = 0_u64;
+        for item in self
+            .index
+            .items
+            .values()
+            .filter(|item| item.publication.execution_id == execution)
+        {
+            if self.index.pending.contains_key(&item.sequence) {
+                return Err(Error::OperationConflict);
+            }
+            count = count.checked_add(1).ok_or(Error::CaptureCorrupt)?;
+        }
+        Ok(count)
+    }
+
     fn append(&mut self, record: Record) -> Result<(), Error> {
         if self.failed {
             return Err(Error::CaptureUnavailable);
@@ -315,7 +368,7 @@ impl Index {
                 }
                 self.operations.insert(operation.clone(), marker.clone());
                 self.publications
-                    .insert(marker.clone(), (publication, expected_turn));
+                    .insert(marker.clone(), (Arc::new(publication), expected_turn));
             }
             Record::Observation { marker, turn, item } => {
                 let (publication, expected_turn) = self

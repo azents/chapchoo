@@ -86,6 +86,7 @@ async fn open_connector(
                 wire::ConnectorHello {
                     session_id: session_id.into(),
                     voice_context_version: 0,
+                    independent_input_version: 0,
                 },
             )),
         })

@@ -550,37 +550,81 @@ impl wire::connector_authentication_server::ConnectorAuthentication
                 )
                 .await
                 .map_err(status)?;
-            if let Some(Operation::Stop(stop)) = command.operation {
+            if let Some(Operation::Stop(stop)) = command.operation.as_ref() {
                 self.context
                     .service
                     .verify_connector_stop(
                         &connector,
                         &stop.conversation_id,
                         &stop.operation_id,
-                        &crate::conversations::work(stop.target)?,
+                        &crate::conversations::work(stop.target.clone())?,
                     )
                     .await
                     .map_err(status)?;
             }
-            return Ok(Response::new(()));
+        } else {
+            let snapshot = self
+                .context
+                .service
+                .delivery_snapshot(
+                    None,
+                    crate::peer::scope(context),
+                    Some(&context.execution_id),
+                )
+                .await
+                .map_err(status)?;
+            if identity.computer_id != context.computer_id
+                || identity.execution_id != context.execution_id
+                || snapshot.computer.current_execution_id.as_deref() != Some(&context.execution_id)
+            {
+                return Err(Status::permission_denied(
+                    "Connector execution does not match",
+                ));
+            }
         }
-        let snapshot = self
-            .context
-            .service
-            .delivery_snapshot(
-                None,
-                crate::peer::scope(context),
-                Some(&context.execution_id),
-            )
-            .await
-            .map_err(status)?;
-        if identity.computer_id != context.computer_id
-            || identity.execution_id != context.execution_id
-            || snapshot.computer.current_execution_id.as_deref() != Some(&context.execution_id)
+        use wire::connector_command::Operation;
+        let input = match command.operation.as_ref() {
+            Some(Operation::Input(input)) => Some(input),
+            Some(Operation::ForwardStagedAttachments(forward)) => forward
+                .stage
+                .as_ref()
+                .and_then(|stage| stage.input.as_ref()),
+            _ => None,
+        };
+        if let Some((input, publication)) =
+            input.and_then(|input| input.publication.as_ref().map(|grant| (input, grant)))
         {
-            return Err(Status::permission_denied(
-                "Connector execution does not match",
-            ));
+            let target = input
+                .target
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("Input target is required"))?;
+            let target = chapchoo_service::ConversationDeliveryTarget {
+                snapshot: chapchoo_domain::SnapshotId::parse(target.snapshot_id.clone())
+                    .map_err(|_| Status::invalid_argument("Input snapshot is invalid"))?,
+                native_session: chapchoo_domain::NativeConversationId::parse(
+                    target.native_session_id.clone(),
+                )
+                .map_err(|_| Status::invalid_argument("Input native session is invalid"))?,
+            };
+            let call = command
+                .identity
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("Call identity is required"))?;
+            self.context
+                .service
+                .check_independent_input_handoff(
+                    &connector,
+                    &chapchoo_service::ConversationOperationForwarding {
+                        agent_id: &input.agent_id,
+                        conversation_id: &input.conversation_id,
+                        operation_id: &input.operation_id,
+                        target: &target,
+                    },
+                    &publication.id,
+                    &call.call_id,
+                )
+                .await
+                .map_err(status)?;
         }
         Ok(Response::new(()))
     }
