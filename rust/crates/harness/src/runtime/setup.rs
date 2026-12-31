@@ -285,19 +285,21 @@ impl State {
                     })
                     && live.tools.as_ref().is_some()
                     && live.observations.current().is_ok_and(|observed| {
+                        let replacement_connection = live
+                            .setup_connection_id
+                            .as_deref()
+                            .zip(connection)
+                            .is_some_and(|(previous, current)| previous != current);
                         match observed.foreground {
-                            NativeForeground::Idle | NativeForeground::Unknown => {
-                                self.refresh_effects_settled(live)
+                            NativeForeground::Idle => {
+                                replacement_connection || self.refresh_effects_settled(live)
                             }
-                            // A new connection can witness this exact thread without
-                            // retiring it or transferring any running tool calls.
+                            NativeForeground::Unknown => self.refresh_effects_settled(live),
+                            // The verified connection reuses this exact thread and
+                            // leaves outstanding effects with their current owner.
                             NativeForeground::Running
                             | NativeForeground::RequiresAction
-                            | NativeForeground::OtherActive => live
-                                .setup_connection_id
-                                .as_deref()
-                                .zip(connection)
-                                .is_some_and(|(previous, current)| previous != current),
+                            | NativeForeground::OtherActive => replacement_connection,
                         }
                     })
             })

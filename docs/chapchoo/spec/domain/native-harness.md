@@ -392,11 +392,12 @@ snapshots alone are not complete work evidence. The bounded deferred setup owner
 continues to handle observation, answer and Stop commands while waiting.
 
 A live Codex thread can confirm readiness on a replacement Connector
-connection while a turn is active. The actor checks the exact snapshot, native
+connection while idle or during an active turn. The actor checks the exact snapshot, native
 session, Agent, conversation, instructions, built-in catalogue, GitHub profile
 and requested harness supply. It tracks the last confirmed connection separately
-from the applied optional tools. An active turn requires a known, different
-connection. Confirmation keeps the same process, turn and outstanding effects.
+from the applied optional tools. An active turn or idle thread with unresolved
+effects can reattach to a known, different connection. Confirmation keeps the
+same process, turn and outstanding effects.
 A queued follow-up can then use ordinary [steering](#session-protocol-and-operation-ownership).
 The previous relay stays bound to its original connection and old external
 calls still fail their route check.

@@ -14,9 +14,10 @@ Design delta: None.
 | Phase | Owner | Delivery boundary | Verification checkpoint |
 | --- | --- | --- | --- |
 | 1. Request keys | Primary agent | M1 and the legacy fence in M9. Preserve request keys across row removal and migrate historical keys | Both engines reject replay and preserve existing receipt IDs and order |
-| 2. Store and protocol | Primary agent | Remaining M1, M2–M3 and M9–M10. Independent receipt persistence, protected payload and versioned contracts | Both engines preserve the reference graph and deadlines. Race and rollback tests cover admission, receipt and deletion. Contract generation and compatibility checks pass |
-| 3. Producer and session | Primary agent | M4–M6, producer halves of M2–M3 and M9. Native observation, one-use publication, scheduling, expiry and reattachment | Real Store and deterministic producer fixtures cover missing and repeated acknowledgements, late evidence, restart, idle reconnect and concurrent admission |
-| 4. Clients and cutover | Primary agent | M7–M8 and end-to-end M9–M10. Web, Desktop and iOS use the same ordered receipt and request contracts | Browser, Desktop and iOS paired fixtures cover the complete acceptance matrix. Verify preflight, rollout and safe rollback on both engines |
+| 2. Live reattachment | Primary agent | Exact session reattachment from M6. Reuse a verified idle thread across a connection change while retaining previous effect ownership | Native fixtures cover idle reconnection with a pending effect, active reconnection and physical replacement safety |
+| 3. Store and protocol | Primary agent | Remaining M1, M2–M3 and M9–M10. Independent receipt persistence, protected payload and versioned contracts | Both engines preserve the reference graph and deadlines. Race and rollback tests cover admission, receipt and deletion. Contract generation and compatibility checks pass |
+| 4. Producer and session | Primary agent | M4–M5, remaining M6 and producer halves of M2–M3 and M9. Native observation, one-use publication, scheduling, expiry and finite setup | Real Store and deterministic producer fixtures cover missing and repeated acknowledgements, late evidence, restart and concurrent admission |
+| 5. Clients and cutover | Primary agent | M7–M8 and end-to-end M9–M10. Web, Desktop and iOS use the same ordered receipt and request contracts | Browser, Desktop and iOS paired fixtures cover the complete acceptance matrix. Verify preflight, rollout and safe rollback on both engines |
 
 Stack each phase on its predecessor and open the entire stack before polling
 GitHub CI and review status. The primary agent implements, validates and fixes

@@ -107,16 +107,25 @@ async fn finish(mut state: State) -> Result<(), TestError> {
 #[tokio::test]
 async fn reconnect_reuses_the_restored_thread_without_adopting_old_external_tools()
 -> Result<(), TestError> {
-    reconnect_with_foreground(NativeForeground::Idle).await
+    reconnect_with_foreground(NativeForeground::Idle, false).await
+}
+
+#[tokio::test]
+async fn idle_reconnect_preserves_possible_forwarding_without_waiting_for_its_result()
+-> Result<(), TestError> {
+    reconnect_with_foreground(NativeForeground::Idle, true).await
 }
 
 #[tokio::test]
 async fn reconnect_during_a_running_turn_delivers_follow_up_to_that_turn() -> Result<(), TestError>
 {
-    reconnect_with_foreground(NativeForeground::Running).await
+    reconnect_with_foreground(NativeForeground::Running, false).await
 }
 
-async fn reconnect_with_foreground(before: NativeForeground) -> Result<(), TestError> {
+async fn reconnect_with_foreground(
+    before: NativeForeground,
+    leave_possible_forwarding: bool,
+) -> Result<(), TestError> {
     struct PriorTools(crate::NativeExternalPreparation);
     impl crate::NativeToolLifetime for PriorTools {
         fn close(&self) {}
@@ -284,6 +293,14 @@ async fn reconnect_with_foreground(before: NativeForeground) -> Result<(), TestE
             json!({"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}),
         )?;
     }
+    let previous_input = NativeInputOperation {
+        operation_id: "unsettled-input".into(),
+        target: target.clone(),
+        text: ConversationText::parse("Prior input".into())?,
+    };
+    if leave_possible_forwarding {
+        assert!(state.inputs.begin(&previous_input)?.is_none());
+    }
     assert!(!state.refresh_safe());
     let next = ContinuationRouteLease::open();
     let tools = ReconnectedTools(next.route());
@@ -300,7 +317,7 @@ async fn reconnect_with_foreground(before: NativeForeground) -> Result<(), TestE
         github_profile: Default::default(),
     };
     assert_eq!(observations.current()?.foreground, before);
-    if before == NativeForeground::Running {
+    if before == NativeForeground::Running || leave_possible_forwarding {
         assert!(!state.can_reuse_setup(&operation, Some("old-connection")));
         assert!(!state.can_reuse_setup(&operation, None));
     }
@@ -315,6 +332,13 @@ async fn reconnect_with_foreground(before: NativeForeground) -> Result<(), TestE
         Some(NativeSetupObservation::Ready(target.clone()))
     );
     assert_eq!(observations.current()?.foreground, before);
+    if leave_possible_forwarding {
+        assert!(matches!(
+            state.inputs.recover(&previous_input),
+            Err(Error::DeliveryUncertain)
+        ));
+        assert!(!state.can_reuse_setup(&operation, Some("new-connection")));
+    }
     if before == NativeForeground::Running {
         assert!(!state.can_reuse_setup(&operation, Some("new-connection")));
         let session = state
