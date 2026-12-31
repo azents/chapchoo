@@ -747,6 +747,8 @@ export interface RetainedInput {
   acceptance: InputAcceptance | undefined;
   totalBytes: bigint;
   attachments: MessageAttachment[];
+  /** A versioned retained request is sending until a failure is recorded. */
+  failure: InputAttemptFailure;
 }
 
 export interface OwnerDeleteInput {
@@ -8372,7 +8374,7 @@ export const OwnerInputsRequest: MessageFns<OwnerInputsRequest> = {
 };
 
 function createBaseRetainedInput(): RetainedInput {
-  return { acceptance: undefined, totalBytes: 0n, attachments: [] };
+  return { acceptance: undefined, totalBytes: 0n, attachments: [], failure: 0 };
 }
 
 export const RetainedInput: MessageFns<RetainedInput> = {
@@ -8388,6 +8390,9 @@ export const RetainedInput: MessageFns<RetainedInput> = {
     }
     for (const v of message.attachments) {
       MessageAttachment.encode(v!, writer.uint32(34).fork()).join();
+    }
+    if (message.failure !== 0) {
+      writer.uint32(40).int32(message.failure);
     }
     return writer;
   },
@@ -8429,6 +8434,14 @@ export const RetainedInput: MessageFns<RetainedInput> = {
             message.attachments.push(MessageAttachment.decode(reader, reader.uint32()));
             continue;
           }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.failure = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8453,6 +8466,7 @@ export const RetainedInput: MessageFns<RetainedInput> = {
       ? BigInt(object.totalBytes)
       : 0n;
     message.attachments = object.attachments?.map((e) => MessageAttachment.fromPartial(e)) || [];
+    message.failure = object.failure ?? 0;
     return message;
   },
 };

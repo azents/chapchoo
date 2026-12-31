@@ -22,6 +22,7 @@ use chapchoo_persistence::{
 use diesel::{
     Connection, RunQueryDsl, SqliteConnection,
     connection::SimpleConnection,
+    migration::MigrationSource,
     sql_types::{BigInt, Binary},
 };
 use diesel_migrations::MigrationHarness;
@@ -136,6 +137,51 @@ async fn standalone_reopens_the_same_private_installation() -> Result<(), TestEr
         store.current_identity(&synthetic_session, 1_003).await,
         Err(StoreError::Unauthenticated)
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn standalone_prepares_chat_preview_without_recreating_the_installation()
+-> Result<(), TestError> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("standalone.sqlite");
+    let cipher = Arc::new(CredentialCipher::new(RootKey::parse(
+        URL_SAFE.encode([24; 32]),
+    )?)?);
+    prepare_sqlite(&path, &cipher, DisplaySettings::parse("en", "UTC", "en-US"))?;
+    let store = Store::connect_sqlite(path.clone(), cipher.clone()).await?;
+    let original = store.bootstrap_standalone(1_000).await?;
+    store
+        .set_standalone_codex_source(&original.owner, StandaloneCodexSource::Local)
+        .await?;
+    drop(store);
+
+    let mut database = SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
+    database.batch_execute("PRAGMA foreign_keys=ON")?;
+    let applied_connection = SQLITE_MIGRATIONS
+        .migrations()?
+        .into_iter()
+        .find(|migration| migration.name().version().to_string() == "00000000000067")
+        .ok_or("Missing applied connection migration")?;
+    database.revert_migration(applied_connection.as_ref())?;
+    database.batch_execute(
+        "UPDATE __diesel_schema_migrations SET version='00000000000067' WHERE version='00000000000068';
+         UPDATE __diesel_schema_migrations SET version='00000000000068' WHERE version='00000000000069';
+         UPDATE __diesel_schema_migrations SET version='00000000000069' WHERE version='00000000000070';
+         UPDATE __diesel_schema_migrations SET version='00000000000070' WHERE version='00000000000071';",
+    )?;
+    drop(database);
+
+    for _ in 0..2 {
+        prepare_sqlite(&path, &cipher, DisplaySettings::parse("en", "UTC", "en-US"))?;
+    }
+    let reopened = Store::connect_sqlite(path, cipher)
+        .await?
+        .bootstrap_standalone(1_001)
+        .await?;
+    assert_eq!(reopened.computer_id, original.computer_id);
+    assert_eq!(reopened.personal_space_id, original.personal_space_id);
+    assert_eq!(reopened.codex_source, StandaloneCodexSource::Local);
     Ok(())
 }
 

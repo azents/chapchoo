@@ -14,13 +14,14 @@ final class ChatModel {
   private(set) var state: ChatReadState
   private var statusAvailable = false
   private var statusRecovery = WorkStatusRecovery()
-  var connected: Bool { statusAvailable && active.changes.connected }
+  var verifiedConnection: Bool { active.changes.connected }
+  var connected: Bool { statusAvailable && verifiedConnection }
   private(set) var lostAccess = false
   private(set) var loadingOlder = false
   private(set) var completedStart = false
   private(set) var working = false
   var pending: [OutgoingMessage] {
-    state.outgoing.filter {
+    session.reads.outgoingMessages(scope).filter {
       $0.conversationID == nil || state.conversationID == nil
         || $0.conversationID == state.conversationID
     }
@@ -51,11 +52,6 @@ final class ChatModel {
   private(set) var operationError: String?
   private(set) var activityReadFailed = false
 
-  var unconfirmed: PreparedInput? { state.unconfirmed }
-  var setAside: [PreparedInput] { state.setAside }
-  var draftMatchesUnconfirmed: Bool {
-    state.setAside.contains { $0.text == draft && $0.uploads == uploads.readyIDs }
-  }
   private(set) var scrollingTo: String?
   var original: AttachmentPreview?
   var draft: String {
@@ -79,7 +75,6 @@ final class ChatModel {
       return .status(String(localized: "Moving workspaces"))
     }
     if let headlineError { return .issue(headlineError) }
-    if state.unconfirmed != nil && !working { return .refreshing() }
     return current.activityPresentation
   }
 
@@ -107,15 +102,15 @@ final class ChatModel {
   }
 
   var canSend: Bool {
-    !lostAccess && connected && current?.conversation.workspaceMaintenance != true
+    !lostAccess && verifiedConnection && current?.conversation.workspaceMaintenance != true
       && current?.canSend == true
   }
   var canSubmitDraft: Bool {
-    canSend && !working && unconfirmed == nil && !draftMatchesUnconfirmed
+    canSend
       && (uploads.isEmpty || (canUpload && uploads.readyIDs != nil))
       && PreparedInput.acceptsText(draft)
   }
-  var canUpload: Bool { !lostAccess && connected && current?.canUpload == true }
+  var canUpload: Bool { !lostAccess && verifiedConnection && current?.canUpload == true }
   var visibleMessages: [ChatMessage] { state.messages }
   var verifiedJumpTail: ChatMessage? {
     guard !readingMessages, let last = state.messages.last, last.order == verifiedTranscriptHead
@@ -127,11 +122,13 @@ final class ChatModel {
 
   private var action: Task<Void, Never>?
   private var olderAction: Task<Void, Never>?
+  private var uploadAction: Task<Void, Never>?
   private var readingMessages = false
   private var queuedMessages = false
   private var readingStatus = false
   private var queuedStatus = false
   private var inputRevision = 0
+  private var foreground = false
   private var latestPage: ChatMessagePage?
   private var verifiedTranscriptHead: Int64?
   private var reachedStart = false
@@ -196,6 +193,8 @@ final class ChatModel {
   }
 
   func showWhileActive() async {
+    foreground = true
+    await restoreAttempts()
     async let preparation: Void = prepareIfNeeded()
     if latestPage == nil {
       let cached = await session.reads.cachedPage(scope)
@@ -214,6 +213,7 @@ final class ChatModel {
       guard !Task.isCancelled, session.isCurrent(active), !lostAccess else { return }
       async let messages: Void = refreshMessages()
       async let status: Void = refreshStatus()
+      if verifiedConnection { await restoreAttempts() }
       async let notifications: Void = refreshNotifications()
       _ = await (messages, status, notifications)
     }
@@ -326,7 +326,7 @@ final class ChatModel {
             state.conversationID = page.conversationID
             state.messages = page.messages
             state.loaded = true
-            state.reconcileMessages()
+            updateOutgoing { $0.reconcileMessages() }
             reachedStart = false
             previous = page.checkpoint(retaining: page.messages)
             latestPage = previous
@@ -373,7 +373,7 @@ final class ChatModel {
         }
         state.conversationID = page.conversationID
         state.loaded = true
-        state.reconcileMessages()
+        updateOutgoing { $0.reconcileMessages() }
         transcriptInterrupted = false
         headlineError = nil
         retain()
@@ -485,12 +485,24 @@ final class ChatModel {
     do {
       let revision = inputRevision
       let cached = pending.compactMap(\.input)
-      async let inputs = active.pendingInputs(snapshot, cached: cached)
+      let known = pending.inputClosureFrontier(
+        conversationID: snapshot.capture.conversationID)
+      async let inputs = active.pendingInputs(snapshot, cached: cached, known: known.map(\.id))
       async let requests = needsAnswer ? active.liveQuestions(snapshot) : []
       let (nextInputs, nextQuestions) = try await (inputs, requests)
       try Task.checkCancellation()
       guard !lostAccess, session.isCurrent(active) else { return }
-      if revision == inputRevision { state.reconcile(nextInputs) }
+      let verifiedClosed = try await resolvedClosures(nextInputs.closed, known: known)
+      try Task.checkCancellation()
+      guard !lostAccess, session.isCurrent(active) else { return }
+      if revision == inputRevision {
+        updateOutgoing { state in
+          state.reconcile(nextInputs)
+          state.outgoing.removeAll { item in
+            item.receipt.map { verifiedClosed.contains($0.id) } == true
+          }
+        }
+      }
       retain()
       questions = nextQuestions
       statusRecovery = WorkStatusRecovery()
@@ -506,6 +518,21 @@ final class ChatModel {
       statusRecovery.failed(retry: retry)
       activityReadFailed = true
     }
+  }
+
+  private func resolvedClosures(
+    _ closed: Set<String>, known: [Chapchoo_Conversations_InputAcceptance]
+  ) async throws -> Set<String> {
+    var verified: Set<String> = []
+    for receipt in known where receipt.hasExpiresAt && closed.contains(receipt.id) {
+      try Task.checkCancellation()
+      let outcome = try await active.readAttempt(receipt.chatAttemptKey, agent: agent)
+      guard outcome.acceptance.id == receipt.id else { throw ClientFailure.invalidResponse }
+      if outcome.disposition == .delivered || outcome.disposition == .closed {
+        verified.insert(receipt.id)
+      }
+    }
+    return verified
   }
 
   func reconnect() {
@@ -684,97 +711,315 @@ final class ChatModel {
     }
   }
 
-  func send(waitForCallEnd: @escaping @MainActor () async -> Bool = { true }) {
-    guard let current, canSubmitDraft, let ids = uploads.readyIDs else { return }
+  @discardableResult
+  func send(waitForCallEnd: @escaping @MainActor () async -> Bool = { true }) -> Bool {
+    guard let current, canSubmitDraft, let ids = uploads.readyIDs else { return false }
     let captureID = current.capture.conversationID
     let conversationID =
       uploads.first?.receipt?.conversationID ?? (captureID.isEmpty ? nil : captureID)
-    guard uploads.allSatisfy({ $0.receipt?.conversationID == conversationID }),
+    let files = uploads.compactMap(\.pinned)
+    guard files.count == ids.count,
+      uploads.allSatisfy({ $0.receipt?.conversationID == conversationID }),
       captureID.isEmpty || captureID == conversationID
-    else { return }
-    let submission = PreparedInput(
+    else { return false }
+    let draft = PreparedInput(
       requestID: UUID().uuidString, conversationID: conversationID,
-      text: draft, uploads: ids)
+      text: self.draft, uploads: ids,
+      snapshotID: current.capture.hasSnapshotID ? current.capture.snapshotID : nil)
+    let stored = StoredChatAttempt(draft: draft, bubbleID: draft.requestID, files: files)
     selectionIssue = nil
-    let files = uploads
-    state.enqueue(submission)
+    updateOutgoing { $0.enqueue(draft, stored: stored) }
+    state.draft = ""
+    state.uploads = []
     retain()
-    perform {
+    startAttempt(stored, waitForCallEnd: waitForCallEnd)
+    return true
+  }
+
+  func inputBusy(_ item: OutgoingMessage) -> Bool {
+    session.reads.inputBusy(scope, item.id)
+  }
+
+  private func startAttempt(
+    _ original: StoredChatAttempt, stageFiles: Bool = false,
+    replacing previous: OutgoingMessage? = nil,
+    waitForCallEnd: @escaping @MainActor () async -> Bool = { true }
+  ) {
+    guard let inputOwner = session.reads.beginInput(scope, original.bubbleID) else { return }
+    if let previous {
+      inputRevision += 1
+      updateOutgoing { $0.submitRetry(original, replacing: previous.requestID) }
+    }
+    let owner = agent
+    let snapshot = current
+    let restagesAttachments = stageFiles && !original.files.isEmpty
+    let task = Task {
+      let deadline = failAtDeadline(original, cancelling: restagesAttachments ? inputOwner : nil)
+      defer {
+        deadline.cancel()
+        session.reads.finishInput(scope, original.bubbleID, owner: inputOwner)
+      }
+      var item = original
+      guard !Task.isCancelled else { return }
       do {
-        guard await waitForCallEnd() else {
-          self.reject(submission, files: files)
-          return
-        }
-        try Task.checkCancellation()
-        let receipt = try await self.active.send(submission, snapshot: current)
-        try Task.checkCancellation()
-        self.state.accepted(receipt)
-        self.retain()
-        await self.refreshMessages()
-        await self.refreshStatus()
-      } catch InputResultFailure.notYetConfirmed {
-        // Only a receipt or a definitive rejection can settle this bubble.
-        await self.refreshMessages()
-        await self.refreshStatus()
+        try await session.reads.attempts.save(item, scope: scope)
       } catch {
-        let issue = files.isEmpty ? nil : UploadIssue.reason(error)
-        let rejected =
-          (error as? RPCError).map {
-            [.invalidArgument, .permissionDenied, .failedPrecondition].contains($0.code)
-          } ?? false
-        if !Task.isCancelled, rejected || issue != nil {
-          self.reject(submission, files: files, issue: issue)
+        if session.isCurrent(active), !lostAccess, !Task.isCancelled {
+          if let previous {
+            updateOutgoing { $0.rejectRetry(item, restoring: previous) }
+          } else {
+            markAttemptFailed(item, issue: UploadIssue.reason(error), storageFailed: true)
+          }
+        }
+        return
+      }
+      guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
+      do {
+        guard await waitForCallEnd(), verifiedConnection, Date() < item.draft.expiresAt
+        else { throw ClientFailure.unavailable }
+        if restagesAttachments, let snapshot {
+          item.draft.uploads = []
+          for entry in item.files {
+            guard Date() < item.draft.expiresAt, session.isCurrent(active), !lostAccess,
+              verifiedConnection
+            else { throw ClientFailure.unavailable }
+            let url = try await session.reads.attempts.file(entry, scope: scope)
+            let upload = try await active.uploadChatFile(
+              url, name: entry.name, size: entry.size, snapshot: snapshot,
+              conversationID: item.draft.conversationID, expiresAt: item.draft.expiresAt
+            ) { _ in }
+            try Task.checkCancellation()
+            guard upload.conversationID == item.draft.conversationID else {
+              throw UploadIssue.reselect
+            }
+            item.draft.uploads.append(upload.id)
+          }
+          guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
+          try await session.reads.attempts.save(item, scope: scope)
+        }
+        guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
+        let receipt = try await active.send(item.draft, agent: owner)
+        await settleAttempt(item, receipt: receipt)
+      } catch ClientFailure.sessionExpired {
+        if session.isCurrent(active), !Task.isCancelled { session.reauthenticate(active) }
+      } catch {
+        if session.isCurrent(active), !lostAccess, !Task.isCancelled {
+          if restagesAttachments, Date() >= item.draft.expiresAt {
+            markAttemptFailed(item)
+          } else if uncertainClientResult(error) || (error as? RPCError)?.code == .alreadyExists {
+            await observeAttempt(item, owner: owner)
+          } else if let previous {
+            inputRevision += 1
+            updateOutgoing { $0.rejectRetry(item, restoring: previous) }
+            try? await session.reads.attempts.remove(item.draft.requestID, scope: scope)
+          } else {
+            markAttemptFailed(item, issue: UploadIssue.reason(error))
+          }
+        }
+      }
+    }
+    session.reads.trackInput(task, scope: scope, bubbleID: original.bubbleID, owner: inputOwner)
+  }
+
+  private func failAtDeadline(
+    _ item: StoredChatAttempt, cancelling inputOwner: UUID? = nil
+  ) -> Task<Void, Never> {
+    Task {
+      let delay = max(0, item.draft.expiresAt.timeIntervalSinceNow)
+      do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+      guard session.isCurrent(active), !lostAccess else { return }
+      if let inputOwner { session.reads.cancelInput(scope, item.bubbleID, owner: inputOwner) }
+      markAttemptFailed(item)
+    }
+  }
+
+  private func observeAttempt(_ item: StoredChatAttempt, owner: ClientAgent) async {
+    repeat {
+      guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
+      if verifiedConnection {
+        do {
+          let answer = try await active.readAttempt(item.draft.key, agent: owner)
+          guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
+          if answer.disposition == .closed || answer.disposition == .delivered {
+            inputRevision += 1
+            updateOutgoing { state in
+              state.outgoing.removeAll { $0.requestID == item.draft.requestID }
+            }
+            if answer.disposition == .delivered {
+              try? await session.reads.attempts.handOff(item, scope: scope)
+            } else {
+              try? await session.reads.attempts.remove(item.draft.requestID, scope: scope)
+            }
+            if foreground {
+              await refreshMessages()
+              await refreshStatus()
+            }
+            return
+          }
+          if answer.hasAcceptance {
+            await settleAttempt(item, receipt: answer.acceptance)
+            return
+          }
+          if let parent = item.draft.parent {
+            let previous = try await active.readAttempt(parent, agent: owner)
+            if previous.hasReplacement {
+              await settleAttempt(item, receipt: previous.replacement)
+              return
+            }
+          }
+        } catch ClientFailure.sessionExpired {
+          session.reauthenticate(active)
+          return
+        } catch {
+          // A read failure leaves this attempt under its original deadline.
+        }
+      }
+      if Date() >= item.draft.expiresAt { break }
+      do { try await Task.sleep(for: .seconds(1)) } catch { return }
+    } while true
+    markAttemptFailed(item)
+  }
+
+  private func settleAttempt(
+    _ item: StoredChatAttempt, receipt: Chapchoo_Conversations_InputAcceptance
+  ) async {
+    guard session.isCurrent(active), !lostAccess,
+      receipt.requestID == item.draft.requestID || item.draft.parent != nil,
+      !receipt.id.isEmpty
+    else { return }
+    inputRevision += 1
+    updateOutgoing { state in
+      guard
+        let index = state.outgoing.firstIndex(where: {
+          $0.id == item.bubbleID
+            && ($0.requestID == item.draft.requestID
+              || $0.requestID == item.draft.parent?.requestID)
+        })
+      else { return }
+      state.outgoing[index].conversationID = receipt.conversationID
+      if state.outgoing[index].input?.receipt.id != receipt.id {
+        state.outgoing[index].phase = .accepted(receipt)
+      }
+      state.outgoing[index].stored = nil
+      state.reconcileMessages()
+    }
+    try? await session.reads.attempts.handOff(item, scope: scope)
+    if foreground, session.isCurrent(active) {
+      await refreshMessages()
+      await refreshStatus()
+    }
+  }
+
+  private func markAttemptFailed(
+    _ item: StoredChatAttempt, issue: UploadIssue? = nil, storageFailed: Bool = false
+  ) {
+    updateOutgoing { state in
+      guard
+        let index = state.outgoing.firstIndex(where: {
+          $0.id == item.bubbleID && $0.requestID == item.draft.requestID && $0.receipt == nil
+        })
+      else { return }
+      state.outgoing[index].phase = .failed
+      state.outgoing[index].stored = item
+      state.outgoing[index].storageFailed = storageFailed
+      state.outgoing[index].attachmentIssue = issue
+    }
+  }
+
+  private func restoreAttempts() async {
+    guard let saved = try? await session.reads.attempts.attempts(scope) else { return }
+    for item in StoredChatAttempt.latestByBubble(saved) {
+      guard session.isCurrent(active), !lostAccess else { return }
+      let expired = Date() >= item.draft.expiresAt
+      updateOutgoing { state in
+        guard !state.outgoing.contains(where: { $0.id == item.bubbleID }) else { return }
+        state.outgoing.append(
+          OutgoingMessage(
+            id: item.bubbleID, text: item.draft.text, attachments: item.files.map(\.name),
+            conversationID: item.draft.conversationID,
+            phase: expired ? .failed : .submitting, stored: item))
+        state.reconcileMessages()
+      }
+      guard !session.reads.inputBusy(scope, item.bubbleID) else { continue }
+      if item.removalRequested {
+        if verifiedConnection {
+          closeAttempt(item.draft.key, bubbleID: item.bubbleID, stored: item)
+        }
+      } else if let inputOwner = session.reads.beginInput(scope, item.bubbleID) {
+        let owner = agent
+        let task = Task {
+          let deadline = failAtDeadline(item)
+          defer {
+            deadline.cancel()
+            session.reads.finishInput(scope, item.bubbleID, owner: inputOwner)
+          }
+          await observeAttempt(item, owner: owner)
+        }
+        session.reads.trackInput(task, scope: scope, bubbleID: item.bubbleID, owner: inputOwner)
+      }
+    }
+  }
+
+  func deletePending(_ outgoing: OutgoingMessage) {
+    if let item = outgoing.stored {
+      if outgoing.storageFailed {
+        updateOutgoing { $0.outgoing.removeAll { $0.requestID == item.draft.requestID } }
+        Task { await session.reads.attempts.discardUnownedFiles(item.files, scope: scope) }
+      } else {
+        closeAttempt(item.draft.key, bubbleID: outgoing.id, stored: item)
+      }
+      return
+    }
+    guard let item = outgoing.input, item.failed else { return }
+    closeAttempt(item.key, bubbleID: outgoing.id)
+  }
+
+  private func closeAttempt(
+    _ key: InputAttemptKey, bubbleID: String, stored: StoredChatAttempt? = nil
+  ) {
+    guard let inputOwner = session.reads.beginInput(scope, bubbleID) else { return }
+    let owner = agent
+    let task = Task {
+      defer { session.reads.finishInput(scope, bubbleID, owner: inputOwner) }
+      do {
+        if var stored {
+          stored.removalRequested = true
+          try await session.reads.attempts.save(stored, scope: scope)
+        }
+        guard verifiedConnection, session.isCurrent(active), !lostAccess, !Task.isCancelled else {
           return
         }
-        throw error
+        let answer = try await active.closeAttempt(key, agent: owner)
+        guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
+        if answer.disposition == .closed || answer.disposition == .delivered {
+          if !answer.hasAcceptance, let parent = stored?.draft.parent {
+            let previous = try await active.closeAttempt(parent, agent: owner)
+            guard previous.disposition == .closed || previous.disposition == .delivered else {
+              return
+            }
+            try? await session.reads.attempts.remove(parent.requestID, scope: scope)
+          }
+          inputRevision += 1
+          updateOutgoing { state in
+            state.outgoing.removeAll { $0.id == bubbleID && $0.requestID == key.requestID }
+          }
+          if let stored {
+            try? await session.reads.attempts.handOff(stored, scope: scope)
+          } else {
+            try? await session.reads.attempts.remove(key.requestID, scope: scope)
+          }
+        }
+        if foreground {
+          await refreshMessages()
+          await refreshStatus()
+        }
+      } catch ClientFailure.sessionExpired {
+        session.reauthenticate(active)
+      } catch {
+        if foreground { operationError = ClientModel.message(error) }
       }
     }
-  }
-
-  private func reject(_ submission: PreparedInput, files: [ChatUpload], issue: UploadIssue? = nil) {
-    guard let index = state.outgoing.firstIndex(where: { $0.id == submission.requestID }),
-      case .submitting = state.outgoing[index].phase
-    else { return }
-    state.outgoing[index].phase = .rejected(files)
-    state.outgoing[index].attachmentIssue = issue
-    state.unconfirmed = nil
-    retain()
-  }
-
-  func confirmDelivery(_ input: PreparedInput) {
-    perform {
-      do {
-        let receipt = try await self.active.findInput(input, agent: self.agent)
-        try Task.checkCancellation()
-        self.state.accepted(receipt)
-        self.retain()
-        await self.refreshMessages()
-        await self.refreshStatus()
-      } catch InputResultFailure.notYetConfirmed {
-        // Only a receipt or a definitive rejection can settle this bubble.
-        await self.refreshMessages()
-        await self.refreshStatus()
-      }
-    }
-  }
-
-  func setAsideUnconfirmed() {
-    guard !working, let input = state.unconfirmed else { return }
-    state.setAside.append(input)
-    state.unconfirmed = nil
-    retain()
-  }
-
-  func deletePending(_ item: PendingChatInput) {
-    guard let current, connected, item.failed else { return }
-    perform {
-      try await self.active.removeInput(item, snapshot: current)
-      try Task.checkCancellation()
-      self.inputRevision += 1
-      self.state.outgoing.removeAll { $0.id == item.id }
-      self.retain()
-      await self.refreshStatus()
-    }
+    session.reads.trackInput(task, scope: scope, bubbleID: bubbleID, owner: inputOwner)
   }
 
   func resumePending(_ item: PendingChatInput) {
@@ -785,27 +1030,27 @@ final class ChatModel {
     }
   }
 
-  func retryPending(_ item: PendingChatInput) {
-    guard let current, canSend else { return }
-    perform {
-      let receipt = try await self.active.retryInput(item, snapshot: current)
-      try Task.checkCancellation()
-      self.inputRevision += 1
-      self.state.outgoing.removeAll { $0.id == item.id || $0.id == receipt.requestID }
-      self.state.outgoing.append(
-        OutgoingMessage(
-          id: receipt.requestID, text: item.text,
-          attachments: item.attachments, conversationID: receipt.conversationID,
-          phase: .accepted(receipt)))
-      self.state.reconcileMessages()
-      self.retain()
-      await self.refreshMessages()
-      await self.refreshStatus()
-    }
+  func retryPending(_ outgoing: OutgoingMessage) {
+    guard let current, canSend, outgoing.failed, !inputBusy(outgoing) else { return }
+    guard
+      let parent = outgoing.stored?.draft.parent ?? outgoing.stored?.draft.key
+        ?? outgoing.input?.key
+    else { return }
+    let selected = current.capture.conversationID
+    let conversationID = parent.conversationID ?? (selected.isEmpty ? nil : selected)
+    let draft = PreparedInput(
+      requestID: UUID().uuidString, conversationID: conversationID,
+      text: outgoing.text, uploads: outgoing.input?.uploadIDs ?? [],
+      snapshotID: conversationID != nil && current.capture.hasSnapshotID
+        ? current.capture.snapshotID : nil,
+      parent: parent)
+    let attempt = StoredChatAttempt(
+      draft: draft, bubbleID: outgoing.id, files: outgoing.stored?.files ?? [])
+    startAttempt(attempt, stageFiles: outgoing.stored != nil, replacing: outgoing)
   }
 
   func upload(_ selections: [AttachmentSelection]) {
-    guard !selections.isEmpty, !working, unconfirmed == nil else { return }
+    guard !selections.isEmpty, uploadAction == nil else { return }
     guard let current, canUpload else {
       selectionIssue = .unavailable
       return
@@ -818,14 +1063,15 @@ final class ChatModel {
     let batch = selections.map { ChatUpload(info: AttachmentInfo(name: $0.name)) }
     uploads.append(contentsOf: batch)
     batchSize = batch.count
-    perform {
+    uploadAction = Task {
       defer {
         if !Task.isCancelled {
           self.finishUploads()
+          self.uploadAction = nil
         }
       }
       for (selection, item) in zip(selections, batch) {
-        try Task.checkCancellation()
+        guard !Task.isCancelled else { return }
         guard self.canUpload, let next = self.uploads.first(where: { $0.id == item.id }),
           case .waiting = next.phase
         else { break }
@@ -845,9 +1091,10 @@ final class ChatModel {
           }
           self.uploads[index].phase = .ready(receipt)
         } catch ClientFailure.sessionExpired {
-          throw ClientFailure.sessionExpired
+          self.session.reauthenticate(self.active)
+          return
         } catch {
-          try Task.checkCancellation()
+          guard !Task.isCancelled else { return }
           if let index = self.uploads.firstIndex(where: { $0.id == item.id }) {
             self.uploads[index].phase = .failed(UploadIssue.reason(error) ?? .failed)
           }
@@ -866,6 +1113,16 @@ final class ChatModel {
     else { throw UploadIssue.unavailable }
     uploads[index].info = info
     uploads[index].phase = .uploading(0)
+    let pinned = try await session.reads.attempts.pin(
+      url, name: info.name, size: size, scope: scope)
+    guard let index = uploads.firstIndex(where: { $0.id == id }), session.isCurrent(active),
+      !lostAccess, !Task.isCancelled
+    else {
+      await session.reads.attempts.discard(pinned, scope: scope)
+      throw CancellationError()
+    }
+    uploads[index].pinned = pinned
+    let immutable = try await session.reads.attempts.file(pinned, scope: scope)
     let captureID = snapshot.capture.conversationID
     let conversationID =
       uploads.compactMap { $0.receipt?.conversationID }.first
@@ -873,7 +1130,7 @@ final class ChatModel {
     let target = current?.capture.conversationID ?? ""
     guard target.isEmpty || target == conversationID else { throw UploadIssue.reselect }
     return try await active.uploadChatFile(
-      url, name: info.name, size: size, snapshot: snapshot, conversationID: conversationID
+      immutable, name: info.name, size: size, snapshot: snapshot, conversationID: conversationID
     ) { percent in
       await self.updateUploadProgress(percent, id: id)
     }
@@ -894,8 +1151,10 @@ final class ChatModel {
   }
 
   func removeUpload(_ upload: ChatUpload) {
-    guard !working, unconfirmed == nil else { return }
     uploads.removeAll { $0.id == upload.id }
+    if let pinned = upload.pinned {
+      Task { await session.reads.attempts.discard(pinned, scope: scope) }
+    }
     selectionIssue = nil
   }
 
@@ -954,6 +1213,7 @@ final class ChatModel {
   }
 
   func stopForeground() {
+    foreground = false
     queuedObservations.removeAll()
     lastAcknowledgement = nil
     readAcknowledgementVersion += 1
@@ -961,6 +1221,8 @@ final class ChatModel {
     readAcknowledgement = nil
     statusAvailable = false
     statusRecovery = WorkStatusRecovery()
+    uploadAction?.cancel()
+    uploadAction = nil
     finishUploads()
     original?.remove()
     original = nil
@@ -996,19 +1258,14 @@ final class ChatModel {
     }
   }
 
-  func editRejected(_ item: OutgoingMessage) {
-    guard case .rejected(let files) = item.phase, draft.isEmpty, uploads.isEmpty, !working else {
-      return
+  private func updateOutgoing(_ update: (inout ChatReadState) -> Void) {
+    guard !lostAccess, session.isCurrent(active) else { return }
+    session.reads.updateOutgoing(scope) { outgoing in
+      var snapshot = state
+      snapshot.outgoing = outgoing
+      update(&snapshot)
+      outgoing = snapshot.outgoing
     }
-    state.outgoing.removeAll { $0.id == item.id }
-    state.draft = item.text
-    state.uploads = files
-    selectionIssue = item.attachmentIssue
-    if item.attachmentIssue == .reselect {
-      state.uploads.invalidateReceipts()
-    }
-    operationError = nil
-    retain()
   }
 
   private func retain() {

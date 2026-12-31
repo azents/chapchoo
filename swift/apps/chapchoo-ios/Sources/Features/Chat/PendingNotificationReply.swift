@@ -12,9 +12,16 @@ struct PendingNotificationReply: Codable, Identifiable, Sendable {
   let conversationID: String
   let text: String
   var state: State
+  var snapshotID: String?
+  var expiresAt: Date?
+  var parent: InputAttemptKey?
+  var removalRequested: Bool?
 
   var draft: PreparedInput {
-    PreparedInput(requestID: id, conversationID: conversationID, text: text, uploads: [])
+    PreparedInput(
+      requestID: id, conversationID: conversationID, text: text, uploads: [],
+      snapshotID: snapshotID, parent: parent,
+      expiresAt: expiresAt ?? Date().addingTimeInterval(30))
   }
 
   static func save(
@@ -49,7 +56,7 @@ struct PendingNotificationReply: Codable, Identifiable, Sendable {
     guard status == errSecSuccess, let records = result as? [Data] else {
       throw ClientFailure.keychain(status)
     }
-    return try records.map { try JSONDecoder().decode(Self.self, from: $0) }
+    return records.compactMap { try? JSONDecoder().decode(Self.self, from: $0) }
       .filter { $0.scope == scope }
   }
 
@@ -58,11 +65,13 @@ struct PendingNotificationReply: Codable, Identifiable, Sendable {
   }
 
   @MainActor
-  func claimForDelivery() throws -> Self? {
+  func claimForDelivery(snapshotID: String? = nil) throws -> Self? {
     guard var current = try Self.saved(in: scope).first(where: { $0.id == id }),
-      current.state == .prepared
+      current.state == .prepared, current.removalRequested != true
     else { return nil }
     current.state = .attempted
+    current.snapshotID = snapshotID
+    current.expiresAt = Date().addingTimeInterval(30)
     try current.store()
     return current
   }

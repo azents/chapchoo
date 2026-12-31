@@ -39,7 +39,7 @@ struct OutgoingMessage: Identifiable, Sendable {
     case submitting
     case accepted(Chapchoo_Conversations_InputAcceptance)
     case retained(PendingChatInput)
-    case rejected([ChatUpload])
+    case failed
   }
 
   let id: String
@@ -49,9 +49,22 @@ struct OutgoingMessage: Identifiable, Sendable {
   var phase: Phase
   var fileDetails: [AttachmentInfo] = []
   var attachmentIssue: UploadIssue?
+  var stored: StoredChatAttempt?
+  var storageFailed = false
+
+  var requestID: String {
+    receipt?.requestID ?? stored?.draft.requestID ?? id
+  }
+
+  var receipt: Chapchoo_Conversations_InputAcceptance? {
+    switch phase {
+    case .accepted(let receipt): return receipt
+    case .retained(let input): return input.receipt
+    default: return nil
+    }
+  }
 
   enum Recovery: Equatable {
-    case edit
     case choose
     case resume
   }
@@ -59,7 +72,7 @@ struct OutgoingMessage: Identifiable, Sendable {
   var recovery: Recovery? {
     switch phase {
     case .submitting, .accepted: return nil
-    case .rejected: return .edit
+    case .failed: return .choose
     case .retained(let input):
       if input.failed { return .choose }
       return input.needsResume ? .resume : nil
@@ -67,7 +80,7 @@ struct OutgoingMessage: Identifiable, Sendable {
   }
 
   var failed: Bool {
-    if case .rejected = phase { return true }
+    if case .failed = phase { return true }
     return input?.failed == true
   }
 
@@ -78,64 +91,107 @@ struct OutgoingMessage: Identifiable, Sendable {
 }
 
 extension ChatReadState {
-  mutating func enqueue(_ input: PreparedInput) {
-    unconfirmed = input
+  mutating func enqueue(_ input: PreparedInput, stored: StoredChatAttempt? = nil) {
     outgoing.append(
       OutgoingMessage(
-        id: input.requestID, text: input.text,
+        id: stored?.bubbleID ?? input.requestID, text: input.text,
         attachments: uploads.map(\.info.name), conversationID: input.conversationID,
-        phase: .submitting, fileDetails: uploads.map(\.info)))
+        phase: .submitting, fileDetails: uploads.map(\.info), stored: stored))
     draft = ""
     uploads = []
   }
 
+  mutating func submitRetry(_ attempt: StoredChatAttempt, replacing requestID: String) {
+    guard
+      let index = outgoing.firstIndex(where: {
+        $0.id == attempt.bubbleID && $0.requestID == requestID
+      })
+    else { return }
+    outgoing[index].phase = .submitting
+    outgoing[index].conversationID = attempt.draft.conversationID
+    outgoing[index].stored = attempt
+    outgoing[index].storageFailed = false
+    outgoing[index].attachmentIssue = nil
+  }
+
+  mutating func rejectRetry(_ attempt: StoredChatAttempt, restoring previous: OutgoingMessage) {
+    guard
+      let index = outgoing.firstIndex(where: {
+        $0.id == attempt.bubbleID && $0.requestID == attempt.draft.requestID
+      })
+    else { return }
+    outgoing[index] = previous
+    reconcileMessages()
+  }
+
   mutating func accepted(_ receipt: Chapchoo_Conversations_InputAcceptance) {
-    let request = receipt.requestID
-    if unconfirmed?.requestID == request { unconfirmed = nil }
-    setAside.removeAll { $0.requestID == request }
-    if let index = outgoing.firstIndex(where: { $0.id == request }),
-      case .submitting = outgoing[index].phase
-    {
+    if let index = outgoing.firstIndex(where: {
+      $0.requestID == receipt.requestID
+        && ($0.conversationID == nil || $0.conversationID == receipt.conversationID)
+    }), case .submitting = outgoing[index].phase {
       outgoing[index].conversationID = receipt.conversationID
       outgoing[index].phase = .accepted(receipt)
+      outgoing[index].stored = nil
     }
   }
 
   mutating func reconcileMessages() {
-    let recorded = Set(messages.filter(\.fromUser).compactMap(\.inputRequestID))
-    if let input = unconfirmed, recorded.contains(input.requestID),
-      input.conversationID == nil || input.conversationID == conversationID
-    {
-      unconfirmed = nil
-    }
-    setAside.removeAll {
-      recorded.contains($0.requestID)
-        && ($0.conversationID == nil || $0.conversationID == conversationID)
-    }
     outgoing.removeAll { item in
-      recorded.contains(item.id)
-        && (item.conversationID == nil || item.conversationID == conversationID)
+      guard item.conversationID == nil || item.conversationID == conversationID else {
+        return false
+      }
+      return messages.contains {
+        guard $0.fromUser, $0.inputRequestID == item.requestID else { return false }
+        guard let receipt = item.receipt, receipt.hasExpiresAt else { return true }
+        return $0.inputOperationID == receipt.id
+      }
     }
   }
 
   mutating func reconcile(_ page: PendingPage) {
-    // A bounded queue page may lag receipts or omit a send in progress.
     for input in page.inputs {
-      accepted(input.receipt)
-      if let index = outgoing.firstIndex(where: { $0.id == input.id }) {
+      if outgoing.contains(where: { item in
+        guard let parent = item.stored?.draft.parent else { return false }
+        return parent.requestID == input.id
+          && (parent.conversationID == nil || parent.conversationID == input.receipt.conversationID)
+          && (parent.operationID == nil || parent.operationID == input.receipt.id)
+      }) {
+        continue
+      }
+      let lineage = input.receipt.hasLineageID ? input.receipt.lineageID : nil
+      if let index = outgoing.firstIndex(where: {
+        $0.requestID == input.id
+          && ($0.conversationID == nil || $0.conversationID == input.receipt.conversationID)
+      }) {
+        outgoing[index].conversationID = input.receipt.conversationID
+        outgoing[index].phase = .retained(input)
+        outgoing[index].stored = nil
+      } else if let lineage,
+        let index = outgoing.firstIndex(where: {
+          $0.receipt?.lineageID == lineage && $0.conversationID == input.receipt.conversationID
+        })
+      {
+        guard let current = outgoing[index].receipt, current.acceptedAt <= input.receipt.acceptedAt
+        else { continue }
         outgoing[index].phase = .retained(input)
       } else {
         outgoing.append(
           OutgoingMessage(
-            id: input.id, text: input.text,
+            id: lineage ?? input.id, text: input.text,
             attachments: input.attachments, conversationID: input.receipt.conversationID,
             phase: .retained(input)))
       }
     }
     outgoing.removeAll { item in
       guard let input = item.input else { return false }
-      return input.failed && page.closed.contains(input.receipt.id)
+      return !input.receipt.hasExpiresAt && input.failed && page.closed.contains(input.receipt.id)
     }
     reconcileMessages()
+  }
+}
+
+extension Array where Element == OutgoingMessage {
+  func inputClosureFrontier(conversationID: String) -> [Chapchoo_Conversations_InputAcceptance] {
+    compactMap(\.receipt).filter { $0.conversationID == conversationID }
   }
 }

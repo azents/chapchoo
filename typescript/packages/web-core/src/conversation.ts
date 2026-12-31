@@ -39,6 +39,7 @@ import type {
   ConversationRecord,
   ConversationSource,
   ConversationWorkSummary,
+  InputAttemptKey,
   InputReceipt,
   InputObservation,
   InputPreparation,
@@ -69,6 +70,15 @@ export interface ConversationApi {
   inputResult(
     value: Wire.OwnerInputResultRequest,
   ): Promise<Wire.OwnerInputStatus>;
+  submitIndependentInput(
+    value: Wire.OwnerIndependentInputPiece,
+  ): Promise<Wire.OwnerInputProgress>;
+  readInputAttempt(
+    value: Wire.OwnerInputAttemptRead,
+  ): Promise<Wire.OwnerInputAttempt>;
+  closeInputAttempt(
+    value: Wire.OwnerInputAttemptClose,
+  ): Promise<Wire.OwnerInputAttempt>;
   submitAnswer(value: Wire.OwnerAnswerPiece): Promise<Wire.OwnerAnswerProgress>;
   answerResult(
     value: Wire.OwnerAnswerResultRequest,
@@ -548,6 +558,89 @@ export async function submitConversationInput(
   }
   throw new Error("Conversation input acceptance is uncertain");
 }
+export function independentInputKey({
+  agentId,
+  conversationId,
+  requestId,
+}: InputAttemptKey): Wire.OwnerInputAttemptKey {
+  return { agentId, conversationId, requestId };
+}
+
+export function independentInputTarget(snapshotId?: string): Wire.InputTarget {
+  return snapshotId ? { snapshotId } : { notStarted: {} };
+}
+
+export function inputReceipt(receipt: Wire.InputAcceptance): InputReceipt {
+  return {
+    id: receipt.id,
+    requestId: receipt.requestId,
+    conversationId: receipt.conversationId,
+    acceptedAt: receipt.acceptedAt,
+    expiresAt: receipt.expiresAt,
+    lineageId: receipt.lineageId,
+  };
+}
+
+export async function submitIndependentConversationInput(
+  api: Pick<ConversationApi, "submitIndependentInput">,
+  value: InputAttemptKey & {
+    text: string;
+    uploadIds?: string[];
+    retryParent?: InputAttemptKey;
+    expiresAt?: number;
+  },
+  requireLive = (): void => {},
+): Promise<InputReceipt> {
+  const content = new TextEncoder().encode(value.text);
+  if (
+    !value.text.trim() ||
+    value.text.includes("\0") ||
+    content.length > 16 * 1024 * 1024
+  ) {
+    throw new Error("Conversation input is invalid");
+  }
+  const parent = value.retryParent;
+  const expiresAt = value.expiresAt ?? Date.now() + 30_000;
+  for (let offset = 0; offset < content.length; offset += pieceBytes) {
+    requireLive();
+    if (Date.now() >= expiresAt) throw new Error("Chat draft deadline elapsed");
+    const bytes = content.subarray(offset, offset + pieceBytes);
+    const end = offset + bytes.length;
+    const progress = await api.submitIndependentInput({
+      piece: {
+        ...independentInputKey(value),
+        target: independentInputTarget(value.snapshotId),
+        totalBytes: content.length,
+        offset,
+        content: bytes,
+      },
+      uploadIds: value.uploadIds ?? [],
+      retryParent: parent && independentInputKey(parent),
+      retryParentOperationId: parent?.operationId,
+      retryParentTarget: parent && independentInputTarget(parent.snapshotId),
+    });
+    if (progress.accepted) {
+      const receipt = progress.accepted;
+      if (
+        end !== content.length ||
+        receipt.requestId !== value.requestId ||
+        !receipt.id ||
+        !receipt.expiresAt ||
+        !receipt.lineageId ||
+        (value.conversationId &&
+          receipt.conversationId !== value.conversationId)
+      ) {
+        throw new Error("Conversation input acceptance is invalid");
+      }
+      return inputReceipt(receipt);
+    }
+    if (progress.uploading?.nextOffset !== end) {
+      throw new Error("Conversation input acceptance is unavailable");
+    }
+  }
+  throw new Error("Conversation input acceptance is unavailable");
+}
+
 export async function submitConversationAnswer(
   api: ConversationApi,
   value: {

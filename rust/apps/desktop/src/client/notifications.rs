@@ -10,10 +10,11 @@ use chapchoo_crypto::BearerSecret;
 use chapchoo_protocol::conversations::{
     BindNotificationDestinationRequest, InputTarget, LocalNotification, MessageAfter, MessageRole,
     MessageScope, NotificationClient, NotificationPlatform, NotificationReference,
-    NotificationRegistration, OwnerConversation, OwnerConversationRequest, OwnerInputPiece,
-    OwnerMessagesRequest, conversations_client::ConversationsClient,
-    conversations_server::Conversations, input_target::Target, message_page_frame::Part,
-    notification_reference::Source, owner_input_progress::Outcome, owner_messages_request::Window,
+    NotificationRegistration, OwnerConversation, OwnerConversationRequest,
+    OwnerIndependentInputPiece, OwnerInputPiece, OwnerMessagesRequest,
+    conversations_client::ConversationsClient, conversations_server::Conversations,
+    input_target::Target, message_page_frame::Part, notification_reference::Source,
+    owner_input_progress::Outcome, owner_messages_request::Window,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -510,27 +511,53 @@ impl SourceClient {
             .reply_id
             .clone()
             .ok_or_else(|| io::Error::other("Missing notification reply identity"))?;
-        let request = OwnerInputPiece {
-            agent_id: target.agent_id.clone(),
-            conversation_id: Some(target.conversation_id.clone()),
+        let attempt = SavedReplyAttempt {
             request_id: request_id.clone(),
-            target: Some(InputTarget {
-                target: Some(
-                    capture
-                        .snapshot_id
-                        .map_or(Target::NotStarted(()), Target::SnapshotId),
-                ),
+            snapshot_id: capture.snapshot_id,
+        };
+        let recorded = attempt.clone();
+        let key = request_id.clone();
+        if !edit_replies(move |replies| {
+            let Some(saved) = replies
+                .iter_mut()
+                .find(|entry| entry.target.reply_id.as_deref() == Some(&key))
+            else {
+                return Ok(false);
+            };
+            if saved.retry.is_some() || saved.removal_requested {
+                return Ok(false);
+            }
+            saved.attempt_target = Some(recorded);
+            Ok(true)
+        })
+        .await?
+        {
+            return Err(io::Error::other("Notification reply is no longer active").into());
+        }
+        let request = OwnerIndependentInputPiece {
+            piece: Some(OwnerInputPiece {
+                agent_id: target.agent_id.clone(),
+                conversation_id: Some(target.conversation_id.clone()),
+                request_id: request_id.clone(),
+                target: Some(InputTarget {
+                    target: Some(
+                        attempt
+                            .snapshot_id
+                            .map_or(Target::NotStarted(()), Target::SnapshotId),
+                    ),
+                }),
+                total_bytes: u32::try_from(record.text.len())?,
+                offset: 0,
+                content: record.text.as_bytes().to_vec(),
             }),
-            total_bytes: u32::try_from(record.text.len())?,
-            offset: 0,
-            content: record.text.as_bytes().to_vec(),
+            ..Default::default()
         };
         let response = match self {
-            Self::Local(api) => api.submit_input(Request::new(request)).await?,
+            Self::Local(api) => api.submit_independent_input(Request::new(request)).await?,
             Self::Connected(state) => {
                 state
                     .0
-                    .submit_input(native_request(&state.1, request)?)
+                    .submit_independent_input(native_request(&state.1, request)?)
                     .await?
             }
         };
@@ -680,6 +707,9 @@ async fn show(app: &AppHandle, action: Action, presented: &VecDeque<PresentedAle
             target,
             text: reply,
             attempted: true,
+            attempt_target: None,
+            retry: None,
+            removal_requested: false,
         };
         let stored = record.clone();
         if edit_replies(move |replies| {
@@ -719,10 +749,24 @@ async fn show(app: &AppHandle, action: Action, presented: &VecDeque<PresentedAle
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedReplyAttempt {
+    request_id: String,
+    snapshot_id: Option<String>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct SavedReply {
     target: Opening,
     text: String,
     attempted: bool,
+    #[serde(default)]
+    attempt_target: Option<SavedReplyAttempt>,
+    #[serde(default)]
+    retry: Option<SavedReplyAttempt>,
+    #[serde(default)]
+    removal_requested: bool,
 }
 
 const REPLIES_SERVICE: &str = "com.chapchoo.desktop.notification-reply";
@@ -826,15 +870,20 @@ pub(crate) async fn desktop_notification_reply_claim(
     app: AppHandle,
     scope: ReplyScope,
     id: String,
+    snapshot_id: Option<String>,
 ) -> Result<Option<SavedReply>, &'static str> {
     scope.authorize(&app).await?;
     edit_replies(move |records| {
         let entry = records
             .iter_mut()
             .find(|value| scope.matches(value) && value.target.reply_id.as_deref() == Some(&id));
-        let Some(entry) = entry else { return Ok(None) };
-        entry.target.reply_id = Some(BearerSecret::generate()?.expose().to_owned());
-        entry.attempted = true;
+        let Some(entry) = entry.filter(|entry| !entry.removal_requested) else {
+            return Ok(None);
+        };
+        entry.retry = Some(SavedReplyAttempt {
+            request_id: BearerSecret::generate()?.expose().to_owned(),
+            snapshot_id,
+        });
         Ok(Some(entry.clone()))
     })
     .await
@@ -851,6 +900,24 @@ pub(crate) async fn desktop_notification_reply_remove(
     edit_replies(move |records| {
         records
             .retain(|value| !scope.matches(value) || value.target.reply_id.as_deref() != Some(&id));
+        Ok(())
+    })
+    .await
+    .map_err(|_| "saved_replies_unavailable")
+}
+
+#[tauri::command]
+pub(crate) async fn desktop_notification_reply_mark_removal(
+    scope: ReplyScope,
+    id: String,
+) -> Result<(), &'static str> {
+    edit_replies(move |records| {
+        if let Some(reply) = records
+            .iter_mut()
+            .find(|reply| scope.matches(reply) && reply.target.reply_id.as_deref() == Some(&id))
+        {
+            reply.removal_requested = true;
+        }
         Ok(())
     })
     .await

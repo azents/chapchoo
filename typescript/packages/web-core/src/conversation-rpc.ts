@@ -42,6 +42,22 @@ export function conversationApi(
         token,
       ),
     inputResult: (value) => call(client.inputResult.bind(client), value, token),
+    submitIndependentInput: (value) =>
+      call(
+        client.submitIndependentInput.bind(client),
+        {
+          ...value,
+          piece: value.piece && {
+            ...value.piece,
+            content: Buffer.from(value.piece.content),
+          },
+        },
+        token,
+      ),
+    readInputAttempt: (value) =>
+      call(client.readInputAttempt.bind(client), value, token),
+    closeInputAttempt: (value) =>
+      call(client.closeInputAttempt.bind(client), value, token),
     deleteInput: (value) => call(client.deleteInput.bind(client), value, token),
     retryInput: (value) => call(client.retryInput.bind(client), value, token),
     submitAnswer: (value) =>

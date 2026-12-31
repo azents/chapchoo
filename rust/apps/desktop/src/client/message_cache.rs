@@ -30,6 +30,34 @@ use zeroize::Zeroizing;
 use super::registry::AccountKey;
 
 const KEYCHAIN: &str = "me.hardtack.chapchoo.desktop.read-cache.v1";
+const OUTBOX_KEYCHAIN: &str = "me.hardtack.chapchoo.desktop.chat-outbox.v1";
+static OUTBOX_KEY_LOCK: Mutex<()> = Mutex::new(());
+
+/// Recover the app's AES-GCM key for the bundled WKWebView's private outbox.
+#[tauri::command]
+pub(crate) async fn desktop_chat_outbox_key() -> Result<Vec<u8>, &'static str> {
+    tokio::task::spawn_blocking(|| {
+        let _guard = OUTBOX_KEY_LOCK
+            .lock()
+            .map_err(|_| "chat_storage_unavailable")?;
+        match get_generic_password(OUTBOX_KEYCHAIN, "outbox") {
+            Ok(bytes) if bytes.len() == 32 => Ok(bytes),
+            Err(error) if error.code() == errSecItemNotFound => {
+                let key = Zeroizing::new(<[u8; 32]>::from(
+                    chacha20poly1305::Key::try_generate()
+                        .map_err(|_| "chat_storage_unavailable")?,
+                ));
+                set_generic_password(OUTBOX_KEYCHAIN, "outbox", key.as_slice())
+                    .map_err(|_| "chat_storage_unavailable")?;
+                Ok(key.to_vec())
+            }
+            _ => Err("chat_storage_unavailable"),
+        }
+    })
+    .await
+    .map_err(|_| "chat_storage_unavailable")?
+}
+
 const TTL: i64 = 7 * 24 * 60 * 60;
 const PAGE_LIMIT: usize = 2 * 1024 * 1024;
 const TOTAL_LIMIT: i64 = 64 * 1024 * 1024;

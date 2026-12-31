@@ -33,6 +33,7 @@ export interface ProjectedInputStatus {
 
 interface InputReference extends InputReceipt {
   acceptedAt: bigint;
+  target?: { snapshotId?: string };
 }
 
 interface InputPage {
@@ -158,8 +159,8 @@ export async function readProjectedRegion(
             item.totalBytes,
           ),
         );
-        // A consumed Request ID can be explicitly submitted again. Do not
-        // attach that new operation's body to the old list reference.
+        // The outgoing body can be consumed or replaced while it is on the
+        // wire. Recheck the exact operation before committing the body.
         status = await api.inputStatus({
           agentId: input.agentId,
           conversationId: receipt.conversationId,
@@ -187,6 +188,9 @@ export async function readProjectedRegion(
         conversationId: receipt.conversationId,
         requestId: receipt.requestId,
         acceptedAt: receipt.acceptedAt,
+        expiresAt: receipt.expiresAt,
+        lineageId: receipt.lineageId,
+        snapshotId: receipt.target?.snapshotId,
         text,
         observation: status.observation,
         preparation: status.preparation,

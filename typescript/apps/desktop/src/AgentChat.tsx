@@ -1,3 +1,4 @@
+import { desktopOutboxKey } from "./desktopChat";
 import { conversationStatus } from "@chapchoo/chat/chatStatus";
 import { chatStatus, chatThinking } from "@chapchoo/chat/hostedChatStatus";
 import { Chat } from "@chapchoo/chat/components/Chat";
@@ -10,11 +11,17 @@ import {
 } from "@chapchoo/chat/containers/useVoiceCall";
 import { useChatFocus } from "@chapchoo/chat/containers/useChatFocus";
 import { useChatNotifications } from "@chapchoo/chat/containers/useChatNotifications";
-import { ChangesContext } from "@chapchoo/chat/changes";
+import { ChangesContext, useConnected } from "@chapchoo/chat/changes";
 import { useConversationReader } from "@chapchoo/chat/containers/useConversationReader";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
 import { useHistoryScroll } from "@chapchoo/chat/containers/useHistoryScroll";
-import { useChatSubmissions } from "@chapchoo/chat/containers/useChatSubmissions";
+
+import {
+  ChatSubmissionRejected,
+  inputAttemptClosed,
+  useChatSubmissions,
+} from "@chapchoo/chat/containers/useChatSubmissions";
+import type { ChatAttempt } from "@chapchoo/chat/containers/useChatSubmissions";
 import { useMessageReader } from "@chapchoo/chat/containers/useMessageReader";
 import {
   activityStatus,
@@ -74,7 +81,6 @@ import type { ChatCopy } from "@chapchoo/chat/copy";
 import type {
   AnswerRequestError,
   ChatFileError,
-  ChatProps,
   ConversationControls,
   RequestError,
   RetainedInputAction,
@@ -85,34 +91,18 @@ import type {
   ConversationAnswer,
   ConversationRecord,
   ConversationRegion,
+  InputAttemptKey,
+  InputReceipt,
   RetainedInputView,
 } from "@chapchoo/web-core/conversation-types";
 import type { MouseEvent, ReactElement } from "react";
 import type { Agent, CodexSource } from "./desktop";
 
-interface ChatSend {
-  agentId: string;
-  conversationId?: string;
-  requestId: string;
-  text: string;
-  files: File[];
-}
-
-export type PendingChatSend =
-  | { request: ChatSend; state: "sending" | "accepted" }
-  | { request: ChatSend; state: "unknown" | "rejected"; failure: unknown };
-
-export type UpdateChatSend = (
-  agentId: string,
-  update: (active: PendingChatSend | undefined) => PendingChatSend | undefined,
-) => void;
-
 interface DesktopChatProps {
   agent: Agent;
   source: CodexSource;
   onSource: (source: CodexSource) => void;
-  pending: PendingChatSend | undefined;
-  updateSend: UpdateChatSend;
+  outboxScope: string;
   onDetails: () => void;
   scope?: ClientScope;
   retained: RetainedChat;
@@ -134,21 +124,6 @@ function emptyRegion(agentId: string): ConversationRegion {
     records: [],
     renderedAt: Date.now(),
   };
-}
-
-function attachmentError(failure: unknown): ChatFileError | undefined {
-  switch (failure) {
-    case "upload":
-      return "upload";
-    case "attachment_file_bytes":
-      return "fileBytes";
-    case "attachment_message_bytes":
-      return "messageBytes";
-    case "attachment_count":
-      return "count";
-    default:
-      return undefined;
-  }
 }
 
 interface HistoryState {
@@ -225,8 +200,7 @@ export function DesktopChat({
   agent,
   source,
   onSource,
-  pending,
-  updateSend,
+  outboxScope,
   onDetails,
   scope,
   retained,
@@ -284,9 +258,9 @@ export function DesktopChat({
   const powerCopy = computerCopy(locale);
   const confirmation = remote.actions.confirmation;
   const [history, setHistory] = useState<HistoryState>();
-  const activeDraft =
-    pending?.state !== "accepted" ? pending?.request : undefined;
-  const [input, setInput] = useState(activeDraft?.text ?? retained.draft);
+  const [input, setInput] = useState(retained.draft);
+  const draftGeneration = useRef(0);
+  const sentGeneration = useRef<number | null>(null);
   useEffect(() => {
     retained.draft = input;
   }, [input, retained]);
@@ -317,20 +291,13 @@ export function DesktopChat({
     },
     [onDenied, scope],
   );
-  const [selected, setSelected] = useState<File[]>(
-    activeDraft?.files ?? retained.draftFiles,
-  );
+  const [selected, setSelected] = useState<File[]>(retained.draftFiles);
   useEffect(() => {
     retained.draftFiles = selected;
   }, [retained, selected]);
-  const unsettled =
-    pending?.state === "sending" || pending?.state === "unknown";
   const [error, setError] = useState<RequestError>();
   const [nativeError, setNativeError] = useState<string>();
   const [fileError, setFileError] = useState<ChatFileError | null>(null);
-  const [uploadProgress, setUploadProgress] =
-    useState<ChatProps["files"]["uploadProgress"]>();
-  const [sending, setSending] = useState(false);
   const [stop, setStop] = useState<StopAttempt>();
   const [drafts, setDrafts] = useState<Partial<Record<string, QuestionDraft>>>(
     {},
@@ -342,8 +309,7 @@ export function DesktopChat({
     Partial<Record<string, RetainedInputAction>>
   >({});
   const [resuming, setResuming] = useState(false);
-  const inputBusy = useRef(false);
-  const inputActionBusy = useRef(false);
+  const inputActionBusy = useRef(new Set<string>());
   const answerBusy = useRef(new Set<string>());
   const stopAttempts = useRef(new Set<string>());
   const { focus, captureNestedOpener } = useChatFocus();
@@ -395,26 +361,20 @@ export function DesktopChat({
     false,
   );
   const region = reader.region;
-  const { submissions, enqueue, reject } = useChatSubmissions(
-    region,
-    messages.region,
-    pending?.request,
-    retained,
-  );
   const header = region.header;
   const activity = conversationActivity(header);
   const { conversationId, native, workId } = header;
   const snapshot = header.source?.snapshotId;
   const transcript = messages.region.conversationId;
-  const writable =
-    reader.read === "ready" &&
-    messages.read === "ready" &&
-    (!transcript || conversationId === transcript);
+  const writable = !transcript || conversationId === transcript;
+  const changes = useContext(ChangesContext);
+  const connectionVerified = useConnected(changes);
+  const clientConnected =
+    !scope || (changes ? connectionVerified : !remote.stale);
   const canSend =
     !header.workspaceMaintenance &&
     writable &&
-    (!scope ||
-      computerChatSendAvailable(computer, remote.stale || remote.pending));
+    (!scope || computerChatSendAvailable(computer, !clientConnected));
   const effectReady =
     reader.currentActivity &&
     reader.read === "ready" &&
@@ -450,7 +410,6 @@ export function DesktopChat({
     },
     readingPosition,
   );
-  const changes = useContext(ChangesContext);
   const notificationAPI = useMemo(() => desktopNotifications(scope), [scope]);
   const readNotifications = useCallback(
     () =>
@@ -524,7 +483,7 @@ export function DesktopChat({
     snapshot,
     ready: reader.read === "ready" && messages.read === "ready",
     activityReady: reader.currentActivity,
-    writable: canSend && !sending && !unsettled,
+    writable: canSend,
     notification,
     clear: clearNotification,
     region: messages.region,
@@ -544,8 +503,39 @@ export function DesktopChat({
     native?.nativeSessionId,
     scope ? JSON.stringify([scope.account, scope.workspaceId]) : undefined,
   );
-  const enqueuePending = sending || Boolean(unsettled);
-  const voice = useComposerVoice(call, input, selected, enqueuePending);
+  const voice = useComposerVoice(call, input, selected);
+  const outbox = useChatSubmissions(
+    {
+      scope: outboxScope,
+      authorized: true,
+      connected: clientConnected,
+      protectionKey: desktopOutboxKey,
+      readAttempt: (key) => operations.readAttempt(attemptKey(key)),
+      closeAttempt: (key) => operations.closeAttempt(attemptKey(key)),
+      closed: (key) => {
+        if (
+          key.operationId &&
+          key.conversationId &&
+          key.conversationId === conversationId
+        ) {
+          reader.settleInput(key.operationId, key.conversationId, snapshot);
+        }
+      },
+      refresh: () => refreshChat.current(),
+    },
+    region,
+    messages.region,
+  );
+
+  function attemptKey({
+    agentId,
+    conversationId,
+    snapshotId,
+    requestId,
+    operationId,
+  }: InputAttemptKey): InputAttemptKey {
+    return { agentId, conversationId, snapshotId, requestId, operationId };
+  }
 
   const [prepareAttempt, setPrepareAttempt] = useState(0);
   const [prepareError, setPrepareError] = useState<string>();
@@ -565,168 +555,82 @@ export function DesktopChat({
     };
   }, [agent.id, operations, prepareAttempt]);
 
-  useEffect(() => {
-    if (!pending || pending.state === "sending") return;
-    const { request } = pending;
-    const acknowledge = (next?: PendingChatSend): void => {
-      updateSend(request.agentId, (current) =>
-        current?.request.requestId === request.requestId ? next : current,
-      );
-    };
-    if (pending.state === "accepted") {
-      setInput((value) => (value === request.text ? "" : value));
-      setSelected((value) => (value === request.files ? [] : value));
-      setError(undefined);
-      setNativeError(undefined);
-      refreshChat.current();
-      acknowledge();
-      return;
-    }
-    if (pending.state === "rejected") {
-      const failure = "failure" in pending ? pending.failure : undefined;
-      const limit = attachmentError(failure);
-      if (limit) setFileError(limit);
-      else if (
-        failure === "local_codex_missing" ||
-        failure === "local_codex_incompatible" ||
-        failure === "runtime" ||
-        failure === "keychain" ||
-        failure === "already_open" ||
-        failure === "storage" ||
-        failure === "workspace" ||
-        failure === "input_not_admitted"
-      ) {
-        setNativeError(desktopError(failure));
-      } else setError(errorKind(failure));
-      reject(request.requestId);
-      acknowledge();
-      refreshChat.current();
-      return;
-    }
-
-    let active = true;
-    let timer: number | undefined;
-    async function read(): Promise<void> {
-      try {
-        const receipt = await operations.acceptance(request);
-        if (!active) return;
-        if (
-          receipt?.requestId === request.requestId &&
-          (!request.conversationId ||
-            receipt.conversationId === request.conversationId)
-        ) {
-          acknowledge({ request, state: "accepted" });
-          return;
-        }
-      } catch {
-        // Only an exact committed receipt settles an unknown result.
+  async function publishAttempt(initial: ChatAttempt): Promise<void> {
+    await outbox.submit(initial, async (frozen, update, requireLive) => {
+      if ((await call?.waitForEnd?.()) === false) {
+        throw new Error("Voice call could not be closed");
       }
-      if (active) timer = window.setTimeout(() => void read(), 1500);
-    }
-    void read();
-    return (): void => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [operations, pending, reject, updateSend]);
+      const uploadIds = [...(frozen.uploadIds ?? [])];
+      let destination = frozen.conversationId;
+      for (const file of frozen.files) {
+        requireLive();
+        const result = await files.upload(frozen.agentId, destination, file);
+        if (destination && destination !== result.conversationId) {
+          throw new Error("Upload conversation changed");
+        }
+        destination = result.conversationId;
+        uploadIds.push(result.uploadId);
+      }
+      await update({ ...frozen, conversationId: destination, uploadIds });
+      requireLive();
+      const result = await operations.send(
+        {
+          agentId: frozen.agentId,
+          conversationId: destination,
+          requestId: frozen.requestId,
+          expiresAt: frozen.expiresAt,
+          snapshot: frozen.snapshotId,
+          text: frozen.text,
+          uploadIds,
+          retryParent: frozen.parent,
+        },
+        requireLive,
+      );
+      if (result.type === "rejected")
+        throw new ChatSubmissionRejected(result.error);
+      return result.receipt;
+    });
+  }
 
   async function send(): Promise<void> {
-    if (!canSend || inputBusy.current || unsettled || !input.trim()) return;
-    if (selected.length > 0 && !uploadAvailable) {
+    if (!canSend || !input.trim()) return;
+    if (selected.length && !uploadAvailable) {
       setFileError("unavailable");
       return;
     }
-    inputBusy.current = true;
-    setSending(true);
+    if (sentGeneration.current === draftGeneration.current) return;
+    sentGeneration.current = draftGeneration.current;
+    const requestId = crypto.randomUUID();
+    const attempt: ChatAttempt = {
+      agentId: agent.id,
+      conversationId,
+      snapshotId: snapshot,
+      requestId,
+      bubbleId: requestId,
+      expiresAt: Date.now() + 30_000,
+      text: input,
+      files: [...selected],
+    };
+    setInput("");
+    setSelected([]);
     setError(undefined);
     setNativeError(undefined);
     setFileError(null);
-    let request: ChatSend = {
-      agentId: agent.id,
-      conversationId,
-      requestId: crypto.randomUUID(),
-      text: input,
-      files: selected,
-    };
-    const updateAttempt = (next: PendingChatSend): void => {
-      updateSend(agent.id, (current) =>
-        current?.request.requestId === request.requestId ? next : current,
-      );
-    };
-    enqueue(request);
     floating.followLatest();
-    updateSend(agent.id, () => ({ request, state: "sending" }));
-    const uploadIds: string[] = [];
-    try {
-      if ((await call?.waitForEnd?.()) === false) {
-        updateAttempt({
-          request,
-          failure: new Error("Voice call could not be closed"),
-          state: "rejected",
-        });
-        return;
-      }
-      if (selected.length) {
-        setUploadProgress({ completed: 0, total: selected.length });
-        try {
-          for (const file of selected) {
-            const result = await files.upload(
-              agent.id,
-              request.conversationId,
-              file,
-            );
-            if (
-              request.conversationId &&
-              request.conversationId !== result.conversationId
-            ) {
-              throw new Error("Upload conversation changed");
-            }
-            request = { ...request, conversationId: result.conversationId };
-            uploadIds.push(result.uploadId);
-            setUploadProgress({
-              completed: uploadIds.length,
-              total: selected.length,
-            });
-          }
-        } catch (failure) {
-          updateAttempt({
-            request,
-            failure: attachmentError(failure) ? failure : "upload",
-            state: "rejected",
-          });
-          return;
-        }
-      }
-      const result = await operations.send({
-        agentId: agent.id,
-        conversationId: request.conversationId,
-        requestId: request.requestId,
-        snapshot,
-        text: request.text,
-        uploadIds,
-      });
-      if (result.type === "rejected") {
-        updateAttempt({ request, failure: result.error, state: "rejected" });
-        return;
-      }
-      const { receipt } = result;
-      if (
-        receipt.requestId !== request.requestId ||
-        (request.conversationId &&
-          receipt.conversationId !== request.conversationId)
-      ) {
-        throw new Error("Unexpected input receipt");
-      }
-      updateAttempt({ request, state: "accepted" });
-      floating.followLatest();
-    } catch (failure) {
-      updateAttempt({ request, failure, state: "unknown" });
-    } finally {
-      inputBusy.current = false;
-      setSending(false);
-      setUploadProgress(undefined);
-      refreshChat.current();
-    }
+    await publishAttempt(attempt);
+  }
+
+  function retrySubmission(attempt: ChatAttempt): void {
+    if (!canSend) return;
+    void publishAttempt({
+      ...attempt,
+      conversationId: attempt.conversationId ?? conversationId,
+      snapshotId: snapshot,
+      requestId: crypto.randomUUID(),
+      expiresAt: Date.now() + 30_000,
+      uploadIds: [],
+      parent: attempt.parent ?? attemptKey(attempt),
+    });
   }
 
   const draftScope = JSON.stringify([
@@ -874,40 +778,64 @@ export function DesktopChat({
     if (
       !current ||
       !conversationId ||
-      inputActionBusy.current ||
       !writable ||
       (operation === "retry" && !canSend) ||
       reader.read !== "ready"
     )
       return;
     const key = inputKey(current);
-    inputActionBusy.current = true;
+    if (inputActionBusy.current.has(key)) return;
+    inputActionBusy.current.add(key);
     setInputActions((all) => ({ ...all, [key]: { operation } }));
     try {
+      let replacement: InputReceipt | undefined;
       if (operation === "retry") {
         const requestId = crypto.randomUUID();
-        const receipt = await operations.retry({
+        const parent = {
+          agentId: agent.id,
+          conversationId,
+          requestId: current.requestId,
+          operationId: current.id,
+          snapshotId: current.snapshotId,
+        };
+        if (!current.text)
+          throw new Error("Retained input body is unavailable");
+        const result = await operations.send({
           agentId: agent.id,
           conversationId,
           snapshot,
-          originalInputId: current.id,
-          originalRequestId: current.requestId,
           requestId,
+          expiresAt: Date.now() + 30_000,
+          text: current.text,
+          uploadIds: current.attachments?.map((file) => file.id),
+          retryParent: parent,
         });
+        if (result.type === "rejected") throw new Error(result.error);
+        const receipt = result.receipt;
         if (
           receipt.requestId !== requestId ||
           receipt.conversationId !== conversationId
         )
           throw new Error("Unexpected retry receipt");
+        replacement = receipt;
         floating.followLatest();
       } else {
-        await operations.delete(
-          { agentId: agent.id, conversationId, snapshotId: snapshot },
-          current.requestId,
-          current.id,
-        );
+        const result = await operations.closeAttempt({
+          agentId: agent.id,
+          conversationId,
+          requestId: current.requestId,
+          operationId: current.id,
+          snapshotId: current.snapshotId,
+        });
+        if (!inputAttemptClosed(result.disposition))
+          throw new Error("Chat input is still active");
       }
-      reader.removeInput(current.id, current.conversationId, snapshot);
+      reader.settleInput(
+        current.id,
+        current.conversationId,
+        snapshot,
+        replacement,
+      );
       setInputActions((all) => ({ ...all, [key]: undefined }));
     } catch (failure) {
       setInputActions((all) => ({
@@ -915,7 +843,7 @@ export function DesktopChat({
         [key]: { operation, error: errorKind(failure) },
       }));
     } finally {
-      inputActionBusy.current = false;
+      inputActionBusy.current.delete(key);
       refreshChat.current();
     }
   }
@@ -979,7 +907,10 @@ export function DesktopChat({
   }
 
   const interrupted = region.inputs?.find(
-    (entry) => entry.needsExecution && entry.conversationId === conversationId,
+    (entry) =>
+      !entry.expiresAt &&
+      entry.needsExecution &&
+      entry.conversationId === conversationId,
   );
   async function resume(): Promise<void> {
     if (
@@ -1000,7 +931,9 @@ export function DesktopChat({
     }
   }
   const controls: ConversationControls = {
-    submissions,
+    submissions: outbox.submissions,
+    onRetrySubmission: retrySubmission,
+    onRemoveSubmission: outbox.remove,
     region,
     read: reader.read,
     olderRead: reader.olderRead,
@@ -1325,20 +1258,19 @@ export function DesktopChat({
         recentRecords={recent.region}
         recentRead={recent.read}
         onReadRecent={recent.refresh}
-        input={unsettled ? "" : input}
+        input={input}
         files={{
           selected,
-          uploadProgress,
-          selecting: writable && !sending && !unsettled,
+          selecting: writable,
           error:
             fileError === "unavailable" && uploadAvailable ? null : fileError,
           openPicker: () => {
-            if (inputBusy.current || unsettled || !writable) return false;
+            if (!writable) return false;
             setFileError(uploadAvailable ? null : "unavailable");
             return uploadAvailable;
           },
           add: (files) => {
-            if (inputBusy.current || unsettled || files.length === 0) return;
+            if (files.length === 0) return;
             if (!uploadAvailable) {
               setFileError("unavailable");
               return;
@@ -1351,26 +1283,11 @@ export function DesktopChat({
             setFileError(null);
           },
           remove: (index) => {
-            if (inputBusy.current || unsettled) return;
             setSelected(selected.filter((_, position) => position !== index));
             setFileError(null);
           },
         }}
-        enqueuePending={enqueuePending}
-        onSetAside={
-          pending?.state === "unknown"
-            ? (): void => {
-                const { request } = pending;
-                setInput((value) => (value === request.text ? "" : value));
-                setSelected((value) => (value === request.files ? [] : value));
-                updateSend(request.agentId, (current) =>
-                  current?.request.requestId === request.requestId
-                    ? undefined
-                    : current,
-                );
-              }
-            : undefined
-        }
+
         inputError={
           nativeError ??
           (error ? requestErrorLabel(copy, error) : undefined) ??
@@ -1418,10 +1335,10 @@ export function DesktopChat({
         nativeWritable={nativeWritable}
         stoppable={effectReady && Boolean(workId && native)}
         stopDisabled={stopAttempts.current.has(stopKey)}
-        sendable={canSend && !sending && !unsettled && Boolean(input.trim())}
+        sendable={canSend && Boolean(input.trim())}
         status={status.label}
         statusWorking={status.working}
-        statusLoading={status.refreshing || pending?.state === "unknown"}
+        statusLoading={status.refreshing}
         activityError={
           status.issue
             ? {
@@ -1467,6 +1384,7 @@ export function DesktopChat({
           }
         }}
         onInput={(value) => {
+          draftGeneration.current++;
           setInput(value);
           setNativeError(undefined);
           setError(undefined);

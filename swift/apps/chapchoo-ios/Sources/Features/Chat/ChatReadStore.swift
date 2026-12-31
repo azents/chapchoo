@@ -13,8 +13,12 @@ struct AgentReadScope: Codable, Hashable, Sendable {
   }
 
   init(_ active: ActiveClient, agentID: String) {
-    session = active.scope
-    workspaceID = active.workspace.id
+    self.init(session: active.scope, workspaceID: active.workspace.id, agentID: agentID)
+  }
+
+  init(session: SessionScope, workspaceID: String, agentID: String) {
+    self.session = session
+    self.workspaceID = workspaceID
     self.agentID = agentID
   }
 }
@@ -27,11 +31,10 @@ struct ChatReadState: Sendable {
   var firstVisibleID: String?
   var loaded = false
   var outgoing: [OutgoingMessage] = []
-  var unconfirmed: PreparedInput?
-  var setAside: [PreparedInput] = []
 }
 
 @MainActor
+@Observable
 final class ClientReadStore {
   struct WorkspaceKey: Hashable {
     let session: SessionScope
@@ -41,6 +44,54 @@ final class ClientReadStore {
   private var chat: [AgentReadScope: ChatReadState] = [:]
   private var workspace: [WorkspaceKey: [ClientAgent]] = [:]
   private let cache = EncryptedChatCache()
+  let attempts = ChatAttemptStorage()
+  private var outgoing: [AgentReadScope: [OutgoingMessage]] = [:]
+  private struct InputAction {
+    let owner: UUID
+    var task: Task<Void, Never>?
+  }
+  private var activeInputs: [AgentReadScope: [String: InputAction]] = [:]
+
+  func inputBusy(_ scope: AgentReadScope, _ bubbleID: String) -> Bool {
+    activeInputs[scope]?[bubbleID] != nil
+  }
+
+  func beginInput(_ scope: AgentReadScope, _ bubbleID: String) -> UUID? {
+    guard !inputBusy(scope, bubbleID) else { return nil }
+    let owner = UUID()
+    activeInputs[scope, default: [:]][bubbleID] = InputAction(owner: owner)
+    return owner
+  }
+
+  func trackInput(
+    _ task: Task<Void, Never>, scope: AgentReadScope, bubbleID: String, owner: UUID
+  ) {
+    guard activeInputs[scope]?[bubbleID]?.owner == owner else {
+      task.cancel()
+      return
+    }
+    activeInputs[scope]?[bubbleID]?.task = task
+  }
+
+  func finishInput(_ scope: AgentReadScope, _ bubbleID: String, owner: UUID) {
+    guard activeInputs[scope]?[bubbleID]?.owner == owner else { return }
+    activeInputs[scope]?.removeValue(forKey: bubbleID)
+    if activeInputs[scope]?.isEmpty == true { activeInputs.removeValue(forKey: scope) }
+  }
+
+  func cancelInput(_ scope: AgentReadScope, _ bubbleID: String, owner: UUID) {
+    guard let action = activeInputs[scope]?[bubbleID], action.owner == owner else { return }
+    finishInput(scope, bubbleID, owner: owner)
+    action.task?.cancel()
+  }
+
+  func outgoingMessages(_ scope: AgentReadScope) -> [OutgoingMessage] {
+    outgoing[scope] ?? []
+  }
+
+  func updateOutgoing(_ scope: AgentReadScope, _ update: (inout [OutgoingMessage]) -> Void) {
+    update(&outgoing[scope, default: []])
+  }
   private var cacheWrites: [AgentReadScope: Task<Void, Never>] = [:]
 
   func cachedPage(_ scope: AgentReadScope) async -> ChatMessagePage? {
@@ -67,19 +118,36 @@ final class ClientReadStore {
     }
   }
 
+  private func cancelInputTasks(_ scope: AgentReadScope) {
+    guard let actions = activeInputs.removeValue(forKey: scope) else { return }
+    for action in actions.values { action.task?.cancel() }
+  }
+
   func clear(_ scope: AgentReadScope) {
     chat.removeValue(forKey: scope)
+    outgoing.removeValue(forKey: scope)
+    cancelInputTasks(scope)
     cacheWrites.removeValue(forKey: scope)?.cancel()
-    Task { await cache.clear(scope) }
+    Task {
+      await cache.clear(scope)
+      await attempts.clear(scope)
+    }
   }
 
   func clear(_ session: SessionScope) {
     for key in cacheWrites.keys.filter({ $0.session == session }) {
       cacheWrites.removeValue(forKey: key)?.cancel()
     }
+    for scope in activeInputs.keys.filter({ $0.session == session }) {
+      cancelInputTasks(scope)
+    }
     chat = chat.filter { $0.key.session != session }
+    outgoing = outgoing.filter { $0.key.session != session }
     workspace = workspace.filter { $0.key.session != session }
-    Task { await cache.clear(session) }
+    Task {
+      await cache.clear(session)
+      await attempts.clear(session)
+    }
   }
 }
 

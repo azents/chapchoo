@@ -74,6 +74,9 @@ pub(crate) enum Operation {
     ModelResult,
     SubmitInput,
     SubmitAttachedInput,
+    SubmitIndependentInput,
+    ReadInputAttempt,
+    CloseInputAttempt,
     InputResult,
     Inputs,
     ReadInput,
@@ -521,6 +524,25 @@ pub(crate) async fn desktop_client_call(
                 .as_ref()
                 .is_some_and(|piece| scope.agent(&piece.agent_id))
         ),
+        Operation::SubmitIndependentInput => owned!(
+            submit_independent_input,
+            chat::OwnerIndependentInputPiece,
+            request,
+            request
+                .piece
+                .as_ref()
+                .is_some_and(|piece| scope.agent(&piece.agent_id))
+                && request
+                    .retry_parent
+                    .as_ref()
+                    .is_none_or(|key| scope.agent(&key.agent_id))
+        ),
+        Operation::ReadInputAttempt => {
+            scoped!(read_input_attempt, chat::OwnerInputAttemptRead, key)
+        }
+        Operation::CloseInputAttempt => {
+            scoped!(close_input_attempt, chat::OwnerInputAttemptClose, key)
+        }
         Operation::InputResult => direct!(input_result, chat::OwnerInputResultRequest),
         Operation::Inputs => scoped!(inputs, chat::OwnerInputsRequest, scope),
         Operation::ReadInput => scoped!(read_input, chat::OwnerInputRead, scope),

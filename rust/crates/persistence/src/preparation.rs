@@ -389,6 +389,67 @@ macro_rules! verify_display {
     }};
 }
 
+// Development desktop builds installed the Chat delivery migrations before the
+// local input connection migration claimed version 67 on main. Match their
+// schema and complete ledger prefix before moving only the applied version labels.
+fn prepare_chat_delivery_preview(
+    connection: &mut diesel::SqliteConnection,
+) -> Result<(), PreparationError> {
+    #[derive(diesel::QueryableByName)]
+    struct PreviewSchema {
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        request_keys: bool,
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        delivery_results: bool,
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        startup_expiry: bool,
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        input_admissions: bool,
+        #[diesel(sql_type = diesel::sql_types::Bool)]
+        applied_connection: bool,
+    }
+    let schema = diesel::sql_query(
+        "SELECT
+          EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversation_input_request_keys') AS request_keys,
+          EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversation_input_results') AS delivery_results,
+          EXISTS(SELECT 1 FROM pragma_table_xinfo('conversation_startups') WHERE name='expires_at') AS startup_expiry,
+          EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chat_input_admissions') AS input_admissions,
+          EXISTS(SELECT 1 FROM pragma_table_info('project_instruction_evidence') WHERE name='input_applied_connection_id') AS applied_connection",
+    )
+    .get_result::<PreviewSchema>(connection)?;
+    if schema.applied_connection || !schema.request_keys {
+        return Ok(());
+    }
+    let versions =
+        diesel::sql_query("SELECT version FROM __diesel_schema_migrations ORDER BY version")
+            .load::<MigrationVersion>(connection)?;
+    let through = versions.len();
+    if !(67..=70).contains(&through)
+        || !versions
+            .iter()
+            .map(|item| item.version.as_str())
+            .eq(VERSIONS[..through].iter().copied())
+        || [
+            schema.delivery_results,
+            schema.startup_expiry,
+            schema.input_admissions,
+        ] != [through >= 68, through >= 69, through >= 70]
+    {
+        return Err(PreparationError::Unprepared);
+    }
+    for index in (66..through).rev() {
+        let changed =
+            diesel::sql_query("UPDATE __diesel_schema_migrations SET version=? WHERE version=?")
+                .bind::<Text, _>(VERSIONS[index + 1])
+                .bind::<Text, _>(VERSIONS[index])
+                .execute(connection)?;
+        if changed != 1 {
+            return Err(PreparationError::Unprepared);
+        }
+    }
+    Ok(())
+}
+
 /// Synchronous preparation serializes migration, backfill and binding atomically.
 pub fn prepare_sqlite(
     path: &Path,
@@ -422,6 +483,9 @@ pub fn prepare_sqlite(
         return Err(PreparationError::MissingBinding);
     }
     connection.immediate_transaction::<_, PreparationError, _>(|connection| {
+        if already_bound {
+            prepare_chat_delivery_preview(connection)?;
+        }
         prepare_migrations!(connection, SQLITE_MIGRATIONS, false, cipher);
         if !already_bound {
             if diesel::sql_query(prepared_product_query())

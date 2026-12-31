@@ -6,67 +6,47 @@ struct MessageRecovery: View {
   @State private var choosing = false
   @Environment(\.dynamicTypeSize) private var textSize
 
-  private var unavailable: Bool {
-    model.working || !model.connected || model.activityReadFailed
-  }
-
   var body: some View {
     switch item.recovery {
     case nil:
       EmptyView()
-    case .edit:
-      HStack(spacing: ChapchooMetrics.smallSpacing) {
-        Label("Delivery failed", systemImage: "exclamationmark.circle")
-          .font(.caption).foregroundStyle(ChapchooTheme.danger)
-        Button("Edit", systemImage: "pencil") { model.editRejected(item) }
-          .buttonStyle(ChapchooMessageActionStyle())
-          .disabled(!model.draft.isEmpty || !model.uploads.isEmpty || model.working)
-      }
     case .resume:
       if let input = item.input {
         Button("Resume", systemImage: "play") { model.resumePending(input) }
           .buttonStyle(ChapchooMessageActionStyle())
-          .disabled(unavailable)
+          .disabled(!model.connected || model.inputBusy(item))
       }
     case .choose:
-      if let input = item.input {
-        if input.mayHaveBeenDelivered {
-          Text("This message may have been delivered. Check the conversation history.")
-            .font(.footnote).foregroundStyle(ChapchooTheme.muted)
-        }
-        Button {
-          choosing = true
-        } label: {
-          HStack(spacing: 6) {
-            Image(systemName: "exclamationmark.circle.fill").accessibilityHidden(true)
-            Text("Delivery failed")
-            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-              .accessibilityHidden(true)
-          }
-        }
-        .buttonStyle(ChapchooMessageActionStyle(failure: true))
-        .disabled(unavailable)
-        .sheet(isPresented: $choosing) {
-          actions(for: input)
+      Button {
+        choosing = true
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "exclamationmark.circle.fill").accessibilityHidden(true)
+          Text("Delivery failed")
+          Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+            .accessibilityHidden(true)
         }
       }
+      .buttonStyle(ChapchooMessageActionStyle(failure: true))
+      .disabled(model.inputBusy(item))
+      .sheet(isPresented: $choosing, content: actions)
     }
   }
 
-  private func actions(for input: PendingChatInput) -> some View {
+  private func actions() -> some View {
     NavigationStack {
       ChapchooSheetBody {
         VStack(spacing: ChapchooMetrics.mediumSpacing) {
           Text(item.text)
             .font(.subheadline).foregroundStyle(ChapchooTheme.muted)
             .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 4)
-          if input.mayHaveBeenDelivered {
+          if item.input?.mayHaveBeenDelivered == true {
             Text("This message may have been delivered. Check the conversation history.").font(
               .footnote)
           }
           Button {
             choosing = false
-            model.retryPending(input)
+            model.retryPending(item)
           } label: {
             Label("Send Again", systemImage: "arrow.up").frame(maxWidth: .infinity)
           }
@@ -74,13 +54,14 @@ struct MessageRecovery: View {
           .disabled(!model.canSend)
           Button(role: .destructive) {
             choosing = false
-            model.deletePending(input)
+            model.deletePending(item)
           } label: {
             Label("Remove", systemImage: "trash").frame(maxWidth: .infinity)
           }
           .buttonStyle(ChapchooActionStyle(emphasis: .destructive))
+          .disabled(item.stored == nil && !model.verifiedConnection)
         }
-        .disabled(unavailable)
+        .disabled(model.inputBusy(item))
       }
       .navigationTitle("Delivery failed")
       .navigationBarTitleDisplayMode(.inline)

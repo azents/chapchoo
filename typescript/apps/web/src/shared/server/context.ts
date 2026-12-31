@@ -8,6 +8,7 @@ import type { BackendClients } from "@chapchoo/web-core/rpc";
 export interface RpcContext {
   session: RequestSession;
   backend: BackendClients;
+  signal: AbortSignal;
 }
 export function createContext(
   request: Request,
@@ -32,5 +33,5 @@ export function createContext(
     policy,
     config.app === "admin",
   );
-  return { session, backend };
+  return { session, backend, signal: request.signal };
 }

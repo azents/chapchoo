@@ -6,7 +6,9 @@ import {
   readConversationRegion,
   stopObservation,
   submitConversationAnswer,
-  submitConversationInput,
+  independentInputKey,
+  independentInputTarget,
+  submitIndependentConversationInput,
 } from "@chapchoo/web-core/conversation";
 import { Channel } from "@tauri-apps/api/core";
 import { readConversationMessages } from "@chapchoo/web-core/conversation-messages";
@@ -209,6 +211,21 @@ export function remoteChat(scope: ClientScope): ChatOperations {
       Wire.OwnerAttachedInputPiece,
       Wire.OwnerInputProgress,
     ),
+    submitIndependentInput: rpc(
+      "submit_independent_input",
+      Wire.OwnerIndependentInputPiece,
+      Wire.OwnerInputProgress,
+    ),
+    readInputAttempt: rpc(
+      "read_input_attempt",
+      Wire.OwnerInputAttemptRead,
+      Wire.OwnerInputAttempt,
+    ),
+    closeInputAttempt: rpc(
+      "close_input_attempt",
+      Wire.OwnerInputAttemptClose,
+      Wire.OwnerInputAttempt,
+    ),
     inputResult: rpc(
       "input_result",
       Wire.OwnerInputResultRequest,
@@ -285,17 +302,21 @@ export function remoteChat(scope: ClientScope): ChatOperations {
     },
     activity: (input) => readConversationActivity(api, input),
     history: (input) => readConversationRegion(api, input),
-    send: async ({
-      snapshot,
-      ...draft
-    }): ReturnType<ChatOperations["send"]> => {
+    send: async (
+      { snapshot, ...draft },
+      requireLive,
+    ): ReturnType<ChatOperations["send"]> => {
       try {
         return {
           type: "accepted",
-          receipt: await submitConversationInput(api, {
-            ...draft,
-            snapshotId: snapshot,
-          }),
+          receipt: await submitIndependentConversationInput(
+            api,
+            {
+              ...draft,
+              snapshotId: snapshot,
+            },
+            requireLive,
+          ),
         };
       } catch (failure) {
         if (
@@ -307,6 +328,14 @@ export function remoteChat(scope: ClientScope): ChatOperations {
         throw failure;
       }
     },
+    readAttempt: (key) =>
+      api.readInputAttempt({ key: independentInputKey(key) }),
+    closeAttempt: (key) =>
+      api.closeInputAttempt({
+        key: independentInputKey(key),
+        target: independentInputTarget(key.snapshotId),
+        operationId: key.operationId,
+      }),
     retry: async ({ agentId, conversationId, snapshot, ...retry }) =>
       receipt(
         await api.retryInput({

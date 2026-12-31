@@ -233,8 +233,8 @@ error without manufacturing native nonexecution. Valid late success can still
 consume a retained errored row. No model-task deadline or automatic retry is
 derived from consumer liveness.
 
-An authenticated same-source successful report for an already absent operation
-acknowledges closure, not reconstructed delivery success. This permits the
+For a legacy operation, an authenticated same-source success report for an
+already absent operation acknowledges closure, not reconstructed delivery success. This permits the
 Connector to release a known native result after a lost report ACK; subsequent
 body pulls and forwarding cannot use a removed input. Independent chat receipts
 preserve successfully delivered text but are not completed-input recovery records.
@@ -243,9 +243,10 @@ using its existing conversation/source-input provenance. A closure after explici
 deletion returns false rather than inventing a receipt. The
 [native publication fence](server-tools.md#user-receipt-publication-order) uses
 this distinction without adding another history table.
-The durable request-key reservation still rejects reuse of the original key
-after the outgoing row disappears. A deliberate new submission uses a fresh
-key. Missing results never automatically resubmit.
+The durable request-key reservation survives outgoing row removal. Versioned
+submission uses the admission below to recover its original identity. A
+deliberate new submission uses a fresh key. Missing results never
+automatically resubmit.
 
 Migration 22 first installs a database terminal guard, then removes legacy
 successful rows only when their exact native source binding independently
@@ -321,7 +322,16 @@ after verifying that the journal and Store inventories agree. A bounded Store
 sweep reclaims grants after persistent execution retirement. A replacement
 route for the same execution invalidates the seal. Unverified journals retain
 their grants for reconciliation.
-The ordinary client interfaces continue to submit legacy requests.
+The Chat composers use versioned owner submission. The hosted Client service
+and Mac's paired service require versioned submission, retry and removal
+methods. An upgraded Connector route is required for an independent handoff.
+Retained-input reads expose the versioned attempt's original deadline, lineage
+and typed failure with its existing preview and body access. An explicit retry
+of a retained legacy failure verifies the exact original operation, target,
+text and complete files in one transaction. The parent mapping preserves its
+original admission time. The replacement enters the independent pipeline.
+An explicit versioned removal can also claim and close an exact legacy failure.
+Authorized legacy reads remain available.
 
 Successful pickup creates the ordinary user receipt. If Control cannot verify
 an attachment pickup within its observation budget, it fails that exact queued
@@ -495,14 +505,14 @@ possible/session-ready/failure evidence. A known setup failure is not collapsed
 into absent text-delivery evidence; session-ready still does not prove current
 native liveness, completed source catch-up or text consumption.
 
-An owner can delete a reported failed outgoing input. The completed transaction
-checks private owner, Team, exact conversation and current source, then physically
+Before versioned activation the legacy recovery path can delete a reported
+failed outgoing input. Its transaction checks private owner, Team, exact conversation and current source, then physically
 deletes the row and its dependent preparation/delivery records. No bodyless
 deleted-item result or separate safety-history store is created. Repeated Delete
 of an absent item is idempotent. It is not native cancellation and does not erase
 already recorded Chat or native transcript records.
 
-Explicit Retry names the original item and a fresh request ID. In one transaction
+Legacy Retry names the original item and a fresh request ID. In one transaction
 it verifies the original failure, reads its exact text, deletes the old item and
 registers a fresh operation. A failed insertion rolls back the deletion too.
 The replacement enters the same durable waiting/FIFO lifecycle at a fresh
@@ -553,6 +563,11 @@ execution, connection, snapshot and native session, reconciliation considers
 configuration refresh without reserving a second startup. An old or unknown
 application connection does not establish readiness for a new connection.
 Migration 67 preserves existing evidence and leaves unknown connections unset.
+SQLite preparation also recognizes the earlier Chat delivery development
+schema that used version 67 for request keys. With a verified installation
+binding and matching schema and migration history, it moves the recorded Chat
+versions to 68–71 before applying the input connection column. The transaction
+preserves the existing installation and its records.
 
 A startup operation seals execution, requested supply, fresh/retained permissions
 and any exact retained snapshot/native target in `conversation_startups`.

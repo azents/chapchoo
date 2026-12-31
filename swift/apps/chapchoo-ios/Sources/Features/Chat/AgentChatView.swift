@@ -431,15 +431,6 @@ struct AgentChatView: View {
       if model.headlineError != nil {
         Button("Try Again") { Task { await model.refreshMessages() } }
       }
-      if let unconfirmed = model.unconfirmed, !model.working {
-        Button("Check Message Delivery") { model.confirmDelivery(unconfirmed) }
-          .disabled(!model.connected)
-        Button("Set Aside", action: model.setAsideUnconfirmed)
-      }
-      if let last = model.setAside.last {
-        Button("Check Delivery") { model.confirmDelivery(last) }
-          .disabled(model.working || !model.connected)
-      }
       if hasSavedReplies {
         Button("Saved replies", systemImage: "arrowshape.turn.up.left") { savedReplies = true }
       }
@@ -807,9 +798,6 @@ struct AgentChatView: View {
         Text(error).font(.footnote).foregroundStyle(.secondary)
       }
       DraftAttachments(model: model)
-      if model.draftMatchesUnconfirmed {
-        Text("Edit the draft to send a new message.").font(.footnote).foregroundStyle(.secondary)
-      }
       VStack(alignment: .leading, spacing: 4) {
         let placeholder = String(localized: "\(model.agent.name) · Message")
         ChatEditor(
@@ -839,7 +827,7 @@ struct AgentChatView: View {
           .labelStyle(.iconOnly)
           .frame(minWidth: ChapchooMetrics.touchTarget, minHeight: ChapchooMetrics.touchTarget)
           .tint(palette.ink)
-          .disabled(!model.canUpload || model.working || model.unconfirmed != nil)
+          .disabled(!model.canUpload || model.uploadProgress != nil)
           Spacer()
           Text("Codex").font(.caption).foregroundStyle(ChapchooTheme.muted)
           if canStartVoice {
@@ -853,8 +841,13 @@ struct AgentChatView: View {
             Button {
               acknowledgeFromComposer()
               let conversationID = model.current?.capture.conversationID
-              model.send(waitForCallEnd: { await voice.waitForEnd(conversationID: conversationID) })
-              if model.unconfirmed != nil && !scroll.following { scroll.follow() }
+              if model.send(waitForCallEnd: {
+                await voice.waitForEnd(conversationID: conversationID)
+              }),
+                !scroll.following
+              {
+                scroll.follow()
+              }
             } label: {
               Image(systemName: "arrow.up").frame(width: 20)
             }

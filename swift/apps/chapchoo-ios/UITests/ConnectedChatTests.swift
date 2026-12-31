@@ -281,14 +281,19 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       chunk.content = body.subdata(in: start..<min(start + Int(request.length), body.count))
       return chunk
     }
-    Self.unary(&router, Chat.SubmitInput.descriptor, Chapchoo_Conversations_OwnerInputPiece.self) {
-      input in
+    Self.unary(
+      &router, Chat.SubmitIndependentInput.descriptor,
+      Chapchoo_Conversations_OwnerIndependentInputPiece.self
+    ) { request in
+      let input = request.piece
       var receipt = Chapchoo_Conversations_InputAcceptance()
       availability.submittedID.withLock { $0 = input.requestID }
       receipt.id = "fixture-queued"
       receipt.requestID = input.requestID
       receipt.conversationID = input.conversationID
       receipt.target = input.target
+      receipt.expiresAt = Int64(Date().timeIntervalSince1970 * 1000) + 300_000
+      receipt.lineageID = receipt.id
       var result = Chapchoo_Conversations_OwnerInputProgress()
       result.outcome = .accepted(receipt)
       return result
@@ -376,6 +381,7 @@ private struct ConnectedChatFixture: RegistrableRPCService {
           if text == "Hi", let request = availability.submittedID.withLock({ $0 }) {
             message.role = .user
             message.sourceInputRequestID = request
+            message.sourceInputID = "fixture-queued"
           }
           message.totalBytes = Int64(text.utf8.count)
           return message

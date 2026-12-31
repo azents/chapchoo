@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readConversationActivity } from "../dist/conversation.js";
 import {
-  removeConversationInput,
+  settleConversationInput,
   mergeConversationRegion,
 } from "../dist/conversation-state.js";
 function fixture({ started = true, known = false } = {}) {
@@ -370,11 +370,33 @@ test("acknowledged queue removal preserves other items and checks the exact sour
     latestInput: { requestId: "two", observation: "accepted" },
     renderedAt: 1,
   };
-  assert.equal(removeConversationInput(region, "one", "foreign"), region);
-  const removed = removeConversationInput(region, "one", "conversation");
+  assert.equal(settleConversationInput(region, "one", "foreign"), region);
+  const replacement = settleConversationInput(
+    region,
+    "one",
+    "conversation",
+    void 0,
+    {
+      id: "retry",
+      requestId: "fresh",
+      conversationId: "conversation",
+      acceptedAt: 3n,
+      expiresAt: 300_003n,
+      lineageId: "one",
+    },
+  );
+  assert.deepEqual(
+    replacement.inputs.map((item) => item.id),
+    ["retry", "two"],
+  );
+  assert.equal(replacement.inputs[0].lineageId, "one");
+  assert.equal(replacement.inputs[0].observation, "accepted");
+  assert.equal(replacement.inputs[0].text, "first");
+  assert.equal(replacement.inputs[1], region.inputs[1]);
+  const removed = settleConversationInput(region, "one", "conversation");
   assert.deepEqual(removed.inputs, [region.inputs[1]]);
   assert.equal(removed.latestInput, region.latestInput);
-  const empty = removeConversationInput(removed, "two", "conversation");
+  const empty = settleConversationInput(removed, "two", "conversation");
   assert.deepEqual(empty.inputs, []);
   assert.equal(empty.latestInput, undefined);
 });

@@ -98,7 +98,7 @@ follow the mobile web presentation. Chat places the portrait above the
 Activity chip at both compact and regular widths. Compact Chat keeps Agent
 navigation and available actions beside it. Temporary connectivity and read
 failures update only this indicator. The transcript and composer keep their
-positions. Agent actions offer reconnection and delivery checks.
+positions. Agent actions offer reconnection.
 
 Chat keeps the scroll viewport behind the measured header and composer.
 Rows remain mounted through both fades and the last line clears the composer. The centered
@@ -129,7 +129,12 @@ keeps queued and failed bubbles dimmed. A retained failure has one compact
 Delivery failed button with a 44 pt touch target. Its sheet previews the message
 and offers Send Again and Remove. A possible delivery adds a warning to
 check history before sending again. Dismissal leaves the message intact.
-Edit for a rejected draft and Resume for a paused input remain direct actions.
+An independent draft detaches immediately and uses app-private protected
+storage until the service confirms acceptance. Each attempt has its own
+observation deadline and remains recoverable while later drafts can be
+sent. Retry uploads share the remaining attempt deadline. On expiry, this
+bubble's recovery actions become available again and its pinned files remain
+recoverable. Resume remains available for eligible retained legacy input.
 
 At compact widths, the leading navigation button opens a full-height drawer
 from Home and Chat. At regular widths, a system split view places Home and

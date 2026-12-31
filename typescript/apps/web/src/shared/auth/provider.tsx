@@ -1,5 +1,6 @@
 "use client";
 
+import { clearChatAttemptAccount } from "@chapchoo/chat/containers/useChatSubmissions";
 import { AuthenticationContext } from "@chapchoo/web-core/auth-context";
 import { useWindowEvent } from "@mantine/hooks";
 import { useEffect } from "react";
@@ -57,20 +58,33 @@ export function AuthProvider({
   } else {
     state = { type: "ERROR", reason: initial.reason };
   }
+  const clearAttempts = (): Promise<void> => {
+    const accountId =
+      identity.data?.id ??
+      (initial.type === "LOADED" ? initial.data?.id : void 0);
+    return accountId
+      ? clearChatAttemptAccount(accountId).catch(() => {})
+      : Promise.resolve();
+  };
   return (
     <AuthenticationContext.Provider
       value={{
         state,
         checking: identity.isFetching,
-        logout: navigation.logout,
+        logout: () => {
+          void clearAttempts().finally(navigation.logout);
+        },
         recheck: async () => {
           const user = await utils.auth.identity.fetch();
           if (user === null) {
+            await clearAttempts();
             navigation.signedOut();
           }
         },
         authenticated: navigation.authenticated,
-        clearIdentity: navigation.clearIdentity,
+        clearIdentity: () => {
+          void clearAttempts().finally(navigation.clearIdentity);
+        },
       }}
     >
       {children}

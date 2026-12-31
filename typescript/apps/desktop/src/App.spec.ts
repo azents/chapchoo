@@ -58,6 +58,8 @@ async function installFixture(
         id: string;
         conversationId: string;
         requestId: string;
+        expiresAt?: string;
+        lineageId?: string;
       }
       interface FixtureChat {
         receipt: FixtureReceipt;
@@ -174,6 +176,7 @@ async function installFixture(
               events?: { id: number };
               messageId?: string;
               requestId?: string;
+              key?: { agentId: string; requestId: string };
               source?: string;
               offset?: number;
               before?: object;
@@ -208,6 +211,8 @@ async function installFixture(
             const chat = conversations.get(agentId);
             const conversationId = chat?.receipt.conversationId;
             switch (command) {
+              case "desktop_chat_outbox_key":
+                return Array.from({ length: 32 }, (_, index) => index);
               case "plugin:event|listen":
               case "plugin:event|unlisten":
                 return Promise.resolve(1);
@@ -525,6 +530,20 @@ async function installFixture(
                       needsExecution: true,
                     }
                   : null;
+              case "chat_read_attempt": {
+                if (mode === "not_received" && args.key?.requestId) {
+                  sessionStorage.setItem(
+                    "fixture-observed-attempt",
+                    args.key.requestId,
+                  );
+                }
+                const matching =
+                  args.key && conversations.get(args.key.agentId);
+                return matching &&
+                  matching.receipt.requestId === args.key?.requestId
+                  ? { disposition: 1, acceptance: matching.receipt }
+                  : { disposition: 0, acceptance: null };
+              }
               case "chat_input_acceptance":
                 return chat?.receipt.requestId === args.requestId
                   ? chat?.receipt
@@ -576,8 +595,15 @@ async function installFixture(
                   args.offset,
                 );
               case "chat_send": {
-                if (mode === "not_received")
+                if (mode === "not_received") {
+                  const previous =
+                    sessionStorage.getItem("fixture-attempts") ?? "";
+                  sessionStorage.setItem(
+                    "fixture-attempts",
+                    previous + "," + (args.draft?.requestId ?? ""),
+                  );
                   throw new Error("Send never arrived");
+                }
                 if (mode === "rejected" && !rejected) {
                   rejected = true;
                   return { type: "rejected", error: "input_not_admitted" };
@@ -588,12 +614,23 @@ async function installFixture(
                   id: `${agentId}-input`,
                   conversationId: `${agentId}-chat`,
                   requestId: args.draft.requestId,
+                  expiresAt:
+                    mode === "lost_ack"
+                      ? String(Date.now() + 120_000)
+                      : undefined,
+                  lineageId:
+                    mode === "lost_ack" ? `${agentId}-input` : undefined,
                 };
                 const text = args.draft.text ?? "";
                 conversations.set(agentId, {
                   receipt,
                   text,
-                  foreground: mode === "working" ? "working" : "requiresAction",
+                  foreground:
+                    mode === "working"
+                      ? "working"
+                      : mode === "lost_ack"
+                        ? "unavailable"
+                        : "requiresAction",
                   messages:
                     mode === "lost_ack"
                       ? []
@@ -605,7 +642,7 @@ async function installFixture(
                             requestId: receipt.requestId,
                           },
                         ],
-                  pending: false,
+                  pending: mode === "lost_ack",
                   answered: false,
                 });
                 if (mode === "lost_ack")
@@ -1205,7 +1242,6 @@ test("recovers the accepted Send after a lost acknowledgement and an Agent switc
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await navigation.getByRole("button", { name: "Nova" }).click();
   await navigation.getByRole("button", { name: "Atlas" }).click();
-  await expect(page.getByText("Run a command?", { exact: true })).toBeVisible();
   const pending = page
     .getByRole("log")
     .getByText("Send only once.", { exact: true });
@@ -1213,17 +1249,21 @@ test("recovers the accepted Send after a lost acknowledgement and an Agent switc
   await expect(pending).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveText("");
   await expect(
-    page.getByRole("button", { name: "Retry submission" }),
+    page.getByRole("button", { name: "Delivery failed" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Resume conversation" }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Send", exact: true }),
-  ).toHaveCount(0);
+  ).toBeDisabled();
+  await page.getByRole("textbox", { name: "Message" }).fill("A later draft");
   await expect(
-    page.getByRole("button", { name: "Start voice conversation", exact: true }),
+    page.getByRole("button", { name: "Send", exact: true }),
   ).toBeEnabled();
 });
 
-test("can set aside an unconfirmed Send without losing the original bubble", async ({
+test("an unacknowledged Send leaves an identical new draft independently sendable", async ({
   page,
 }) => {
   await installFixture(page, [first], "not_received");
@@ -1234,20 +1274,29 @@ test("can set aside an unconfirmed Send without losing the original bubble", asy
     .click();
   const editor = page.getByRole("textbox", { name: "Message" });
   const send = page.getByRole("button", { name: "Send", exact: true });
-  await editor.fill("Keep my message");
-  await send.click();
-  await expect(editor).toHaveAttribute("aria-readonly", "true");
-  await page.getByRole("button", { name: "Activity: Atlas" }).click();
-  await page.getByRole("button", { name: "Set aside" }).click();
-  await expect(editor).toHaveAttribute("aria-readonly", "false");
-  await editor.fill("A new draft");
-  await expect(send).toBeEnabled();
+  for (let index = 0; index < 2; index++) {
+    await editor.fill("Same text");
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(editor).toHaveText("");
+  }
+  const requests = async (): Promise<string[]> =>
+    page.evaluate(() =>
+      (sessionStorage.getItem("fixture-attempts") ?? "")
+        .split(",")
+        .filter(Boolean),
+    );
+  await expect.poll(requests).toHaveLength(2);
+  const ids = await requests();
+  expect(ids[0]).toBeTruthy();
+  expect(ids[1]).toBeTruthy();
+  expect(ids[1]).not.toBe(ids[0]);
   await expect(
-    page.getByRole("log").getByText("Keep my message", { exact: true }),
-  ).toHaveCount(1);
+    page.getByRole("log").getByText("Same text", { exact: true }),
+  ).toHaveCount(2);
 });
 
-test("keeps a rejected draft editable and allows a fresh explicit Send", async ({
+test("retries a rejected bubble with a fresh explicit Send", async ({
   page,
 }) => {
   await installFixture(page, [first], "rejected");
@@ -1258,20 +1307,119 @@ test("keeps a rejected draft editable and allows a fresh explicit Send", async (
     .click();
   const editor = page.getByRole("textbox", { name: "Message" });
   const send = page.getByRole("button", { name: "Send", exact: true });
-  await editor.fill("This draft is still mine.");
+  await editor.fill("Keep this rejected message.");
   await send.click();
-  await expect(
-    page.getByText("The message could not be accepted. Try sending it again."),
-  ).toBeVisible();
-  await expect(editor).toHaveText("This draft is still mine.");
+  const failure = page.getByRole("button", { name: "Delivery failed" });
+  await expect(failure).toBeVisible();
+  await expect(editor).toHaveText("");
+  await editor.fill("A new draft");
   await expect(send).toBeEnabled();
-  await send.click();
+  await failure.click();
+  await page.getByRole("menuitem", { name: "Send again" }).click();
+  await expect(failure).toHaveCount(0);
   await expect(
     page
       .getByRole("log")
-      .getByText("This draft is still mine.", { exact: true }),
+      .getByText("Keep this rejected message.", { exact: true }),
   ).toHaveCount(1);
-  await expect(editor).toHaveText("");
+  await expect(editor).toHaveText("A new draft");
+});
+
+test("clears a local storage failure after its retry delivers", async ({
+  page,
+}) => {
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await abortOutboxWrite(page, "first");
+  const text = "Keep this draft after storage fails.";
+  const failure = page.getByRole("button", { name: "Delivery failed" });
+  await page.getByRole("textbox", { name: "Message" }).fill(text);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(failure).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Allow once/ })).toHaveCount(0);
+  await failure.click();
+  await page.getByRole("menuitem", { name: "Send again" }).click();
+  await expect(page.getByRole("radio", { name: /Allow once/ })).toBeVisible();
+  await expect(failure).toHaveCount(0);
+  await expect(
+    page.getByRole("log").getByText(text, { exact: true }),
+  ).toHaveCount(1);
+});
+
+async function abortOutboxWrite(
+  page: Page,
+  kind: "first" | "failure",
+): Promise<void> {
+  await page.evaluate((kind) => {
+    const put = Reflect.get<IDBObjectStore, "put">(
+      IDBObjectStore.prototype,
+      "put",
+    );
+    let failNext = true;
+    IDBObjectStore.prototype.put = function (
+      ...args: Parameters<typeof put>
+    ): IDBRequest<IDBValidKey> {
+      const request = put.apply(this, args);
+      const value: unknown = args[0];
+      const recordsFailure =
+        typeof value === "object" &&
+        value !== null &&
+        "failure" in value &&
+        value.failure === true;
+      if (
+        failNext &&
+        this.transaction.db.name === "chapchoo-chat-attempts" &&
+        (kind === "first" || recordsFailure)
+      ) {
+        failNext = false;
+        sessionStorage.setItem("fixture-aborted-outbox-write", kind);
+        this.transaction.abort();
+      }
+      return request;
+    };
+  }, kind);
+}
+
+test("shows deadline failure even when the outbox update aborts", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await installFixture(page, [first], "not_received");
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await abortOutboxWrite(page, "failure");
+  const failure = page.getByRole("button", { name: "Delivery failed" });
+  await page
+    .getByRole("textbox", { name: "Message" })
+    .fill("This unconfirmed draft must expire.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => sessionStorage.getItem("fixture-observed-attempt")),
+    )
+    .toBeTruthy();
+  await expect(failure).toHaveCount(0);
+  await page.clock.fastForward(31_000);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        sessionStorage.getItem("fixture-aborted-outbox-write"),
+      ),
+    )
+    .toBe("failure");
+  await expect(failure).toBeVisible();
+  await failure.click();
+  await expect(
+    page.getByRole("menuitem", { name: "Send again" }),
+  ).toBeEnabled();
+  await expect(page.getByRole("menuitem", { name: "Remove" })).toBeEnabled();
 });
 
 test("opens model choices before the first message", async ({ page }) => {
@@ -1343,7 +1491,11 @@ test("resumes the exact queued input from a reopened installation", async ({
     page.getByRole("button", { name: "Send", exact: true }),
   ).toBeDisabled();
   await page.getByRole("button", { name: "Resume conversation" }).click();
-  await expect(page.getByText("Same accepted text")).toBeVisible();
+  const message = page
+    .getByRole("log")
+    .getByText("Same accepted text", { exact: true });
+  await expect(message).toHaveCount(1);
+  await expect(message).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Resume conversation" }),
   ).toHaveCount(0);
