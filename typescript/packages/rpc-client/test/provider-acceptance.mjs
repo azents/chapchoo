@@ -175,13 +175,21 @@ try {
     kind: ProviderKind.PROVIDER_KIND_KUBERNETES,
     capabilities: { create: true, start: true, stop: true, restart: true },
   };
+  // The cluster wrapper forwards only this diagnostic prefix on failure.
+  const exchange = (phase, request) => {
+    console.info(`Provider acceptance: exchange phase: ${phase}`);
+    return call(auth, "exchange", request);
+  };
   await denied(() =>
-    call(auth, "exchange", { configuration, requestId: "network-trust" }),
+    exchange("reject missing evidence", {
+      configuration,
+      requestId: "network-trust",
+    }),
   );
   if (saFile) {
     const serviceAccountToken = (await readFile(saFile, "utf8")).trim();
     const exchangeId = `${Date.now()}:reviewed-acceptance`;
-    const good = await call(auth, "exchange", {
+    const good = await exchange("initial service account exchange", {
       configuration,
       requestId: exchangeId,
       serviceAccountToken,
@@ -193,7 +201,7 @@ try {
     const expiry =
       Number(good.key.expiresAt.seconds) - Number(good.key.issuedAt.seconds);
     check(expiry === 900, "Provider key validity is not fifteen minutes");
-    const recovered = await call(auth, "exchange", {
+    const recovered = await exchange("recover original exchange", {
       configuration,
       requestId: exchangeId,
       serviceAccountToken,
@@ -204,7 +212,7 @@ try {
       "Exchange recovery changed credential",
     );
     await denied(() =>
-      call(auth, "exchange", {
+      exchange("reject foreign Provider", {
         configuration: {
           ...configuration,
           registrationKey: "unpermitted-provider",
@@ -216,7 +224,7 @@ try {
     if (wrongAudienceFile) {
       const wrongAudience = (await readFile(wrongAudienceFile, "utf8")).trim();
       await denied(() =>
-        call(auth, "exchange", {
+        exchange("reject wrong audience", {
           configuration,
           requestId: "wrong-audience",
           serviceAccountToken: wrongAudience,
