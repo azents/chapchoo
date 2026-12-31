@@ -563,6 +563,11 @@ execution, connection, snapshot and native session, reconciliation considers
 configuration refresh without reserving a second startup. An old or unknown
 application connection does not establish readiness for a new connection.
 Migration 67 preserves existing evidence and leaves unknown connections unset.
+SQLite preparation also recognizes the earlier Chat delivery development
+schema that used version 67 for request keys. With a verified installation
+binding and matching schema and migration history, it moves the recorded Chat
+versions to 68–71 before applying the input connection column. The transaction
+preserves the existing installation and its records.
 
 A startup operation seals execution, requested supply, fresh/retained permissions
 and any exact retained snapshot/native target in `conversation_startups`.
