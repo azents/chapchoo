@@ -798,18 +798,28 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
             now,
         )
         .await?;
+    let replacement = AcceptConversationInput {
+        agent_id: second_agent.clone(),
+        conversation_id: Some(input.conversation_id.clone()),
+        request_id: "replacement-local-input".into(),
+        text: ConversationText::parse("Replacement input".into())?,
+        target: target.clone(),
+    };
+    assert!(matches!(
+        store
+            .admit_local_conversation_input(
+                &install.owner,
+                &AcceptConversationInput {
+                    request_id: input.request_id.clone(),
+                    ..replacement.clone()
+                },
+                now,
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
     let replacement_input = store
-        .admit_local_conversation_input(
-            &install.owner,
-            &AcceptConversationInput {
-                agent_id: second_agent.clone(),
-                conversation_id: Some(input.conversation_id.clone()),
-                request_id: input.request_id.clone(),
-                text: ConversationText::parse("Replacement input".into())?,
-                target: target.clone(),
-            },
-            now,
-        )
+        .admit_local_conversation_input(&install.owner, &replacement, now)
         .await?
         .into_receipt();
     database.batch_execute("UPDATE conversation_inputs SET queue_state='ERROR'")?;
@@ -819,7 +829,7 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
             .delete_local_failed_conversation_input(
                 &install.owner,
                 &input_scope,
-                &input.request_id,
+                &replacement_input.request_id,
                 &input.id,
                 now
             )
@@ -832,7 +842,7 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
                 &install.owner,
                 second_agent,
                 &input.conversation_id,
-                &input.request_id,
+                &replacement_input.request_id,
                 now
             )
             .await?

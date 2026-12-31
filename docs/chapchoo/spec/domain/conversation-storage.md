@@ -242,9 +242,9 @@ using its existing conversation/source-input provenance. A closure after explici
 deletion returns false rather than inventing a receipt. The
 [native publication fence](server-tools.md#user-receipt-publication-order) uses
 this distinction without adding another history table.
-Consequently an arbitrary explicit old owner
-submission is no longer recoverable forever and may be a new operation if current
-admission allows it. Missing results never automatically resubmit.
+The durable request-key reservation still rejects reuse of the original key
+after the outgoing row disappears. A deliberate new submission uses a fresh
+key. Missing results never automatically resubmit.
 
 Migration 22 first installs a database terminal guard, then removes legacy
 successful rows only when their exact native source binding independently
@@ -266,10 +266,10 @@ the head too. Receipt order, not timestamps, native event order or DTO sorting,
 defines the shared stable order.
 
 User receipts retain the original input ID, request nonce and acceptance time
-as provenance without an owning input foreign key. The nonce identifies the
-original accepted request; it is neither a permanent
-deduplication key nor authority to recover or replay an absent input. Another
-explicit admission with a consumed nonce can produce a new input and message.
+as provenance without an owning input foreign key. A conversation-scoped
+[request-key reservation](#conversation-identity-and-product-input) prevents
+reusing the accepted key after its outgoing row is removed. A deliberate new
+submission gets a fresh key and its own input.
 Successful pickup creates the ordinary user receipt. If Control cannot verify
 an attachment pickup within its observation budget, it fails that exact queued
 input and releases its claim. It retains the accepted text, complete attachment
