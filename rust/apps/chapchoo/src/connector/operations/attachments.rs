@@ -138,30 +138,16 @@ impl AttachmentDispatch {
                 operation_id: operation.operation_id.clone(),
                 marker: publication.id.clone(),
                 admission_order: publication.admission_order,
-                attachment: Some(attachment.clone()),
+                attachment: Some(attachment),
             };
-            let result = self
+            let _ = self
                 .native
                 .prompt_independently(operation, native_publication, binding, models, deadline)
                 .await;
             drop(budget);
             drop(self._permit);
-            if let Ok(NativePromptAcceptance::Inserted { native_message_id }) = result {
-                let insertion = c::InputInsertionReport {
-                    source: pickup.source.clone(),
-                    command: Some(command.clone()),
-                    publication_id: publication.id.clone(),
-                    event: Some(c::input_insertion_report::Event::NativeItemId(
-                        native_message_id,
-                    )),
-                };
-                let expires = Instant::now() + REPORT_ATTEMPT_TIMEOUT;
-                let report =
-                    publish_attachment_insertion(channel, &credential, insertion, &attachment);
-                if matches!(timeout_at(expires, report).await, Ok(Ok(()))) {
-                    ticket.recorded();
-                }
-            }
+            // The exact file proof and insertion are published by journal replay.
+            let _ = ticket.settle_independent(&publication.id).await;
             return Ok(());
         }
         // Do not cancel the native waiter once submitted, fall back to text,
