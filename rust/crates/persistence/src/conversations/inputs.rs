@@ -38,6 +38,28 @@ macro_rules! fence_completed_local_input {
 }
 pub(super) use fence_completed_local_input;
 
+macro_rules! require_unambiguous_request_key {
+    ($connection:expr, $dialect:expr, $conversation:expr, $request:expr) => {{
+        #[derive(diesel::QueryableByName)]
+        struct Ambiguous {
+            #[diesel(sql_type = diesel::sql_types::Bool)]
+            present: bool,
+        }
+        let ambiguous = diesel::sql_query($dialect.query(
+            "SELECT EXISTS (SELECT 1 FROM conversation_input_request_keys
+             WHERE conversation_id=? AND request_id=? AND operation_id IS NULL) AS present",
+        ))
+        .bind::<IdentitySql, _>($conversation)
+        .bind::<Text, _>($request)
+        .get_result::<Ambiguous>($connection)
+        .await?;
+        if ambiguous.present {
+            return Err(StoreError::Conflict);
+        }
+    }};
+}
+pub(super) use require_unambiguous_request_key;
+
 #[derive(Clone)]
 pub struct AcceptConversationInput {
     pub agent_id: String,
@@ -218,6 +240,7 @@ impl Store {
             if conversation!(connection, dialect, id).agent_id != agent {
                 return Err(StoreError::NotFound);
             }
+            require_unambiguous_request_key!(connection, dialect, id, request);
             #[derive(diesel::QueryableByName)]
             struct Accepted {
                 #[diesel(sql_type = IdentitySql)]
@@ -293,6 +316,7 @@ impl Store {
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
             }
+            require_unambiguous_request_key!(connection, dialect, id, request);
             let pending = diesel::sql_query(dialect.query(
                 "SELECT id,conversation_id,request_id,target_snapshot,accepted_at FROM conversation_inputs WHERE conversation_id=? AND request_id=?",
             ))
@@ -456,6 +480,7 @@ impl Store {
             if expected.is_some_and(|expected| expected != row.id) {
                 return Err(StoreError::Conflict);
             }
+            require_unambiguous_request_key!(connection, dialect, row.id, &draft.request_id);
             let previous = diesel::sql_query(dialect.query(
                 "SELECT * FROM conversation_inputs WHERE conversation_id=? AND request_id=?",
             ))

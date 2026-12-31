@@ -87,6 +87,9 @@ macro_rules! recover_retry {
     ($connection:ident, $dialect:ident, $draft:expr, $ids:expr) => {{
         let RetryIds { conversation, original, .. } = $ids;
         let draft = $draft;
+        super::inputs::require_unambiguous_request_key!(
+            $connection, $dialect, conversation, &draft.request_id
+        );
         let retry = diesel::sql_query($dialect.query(
             "SELECT id,conversation_id,request_id,target_snapshot,submitted_text,accepted_at,
                     replaces_input_id AS retry_of_input,attachment_retry_of_request AS retry_of_request

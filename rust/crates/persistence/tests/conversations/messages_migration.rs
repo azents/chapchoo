@@ -23,6 +23,93 @@ struct OriginalOrder {
 }
 const ORDER: &str = " FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id JOIN agents a ON a.id=c.agent_id WHERE a.handle='chat-fixture' AND i.submitted_text IS NOT NULL AND i.deleted_at IS NULL ORDER BY i.accepted_at,i.id";
 
+macro_rules! verify_chat_request_key_migration {
+    ($connection:expr, $migrations:expr) => {{
+        let connection = &mut $connection;
+        assert_eq!(
+            connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000068"
+        );
+        // Represent two historical operations that reused one nonce before
+        // request-key reservations existed.
+        connection.batch_execute(
+            "INSERT INTO conversation_messages(
+                id,conversation_id,role,body,receipt_order,received_at,
+                source_input_id,source_input_request_id,original_accepted_at
+             )
+             SELECT a.owner_user_id,c.id,'USER','Historical repeat',3,3000,
+                    a.owner_user_id,'legacy-a',3000
+             FROM agents a JOIN conversations c ON c.agent_id=a.id
+             WHERE a.handle='chat-fixture';
+             UPDATE conversation_message_heads SET last_order=3
+             WHERE conversation_id IN (SELECT conversation_id FROM conversation_messages
+                                        WHERE source_input_request_id='legacy-a');",
+        )?;
+        connection.run_pending_migrations($migrations)?;
+        #[derive(diesel::QueryableByName)]
+        struct ReservationCounts {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            ambiguous: i64,
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            exact_match: i64,
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            preserved: i64,
+        }
+        let counts = diesel::sql_query(
+            "SELECT
+             CAST((SELECT count(*) FROM conversation_input_request_keys
+              WHERE request_id='legacy-a' AND operation_id IS NULL) AS BIGINT) AS ambiguous,
+             CAST((SELECT count(*) FROM conversation_input_request_keys k
+              JOIN conversation_inputs i ON i.conversation_id=k.conversation_id AND i.id=k.operation_id
+              WHERE i.request_id='legacy-b' AND k.request_id=i.request_id) AS BIGINT) AS exact_match,
+             CAST((SELECT count(*) FROM conversation_messages
+              WHERE source_input_request_id='legacy-a') AS BIGINT) AS preserved",
+        )
+        .get_result::<ReservationCounts>(connection)?;
+        assert_eq!((counts.ambiguous, counts.exact_match, counts.preserved), (1, 1, 2));
+        assert!(connection.batch_execute(
+            "INSERT INTO conversation_inputs(id,conversation_id,request_id,submitted_text,accepted_at)
+             SELECT a.owner_user_id,c.id,'pre-migration-writer','Unreserved request',4000
+             FROM agents a JOIN conversations c ON c.agent_id=a.id
+             WHERE a.handle='chat-fixture';"
+        ).is_err());
+        connection.batch_execute(
+            "INSERT INTO conversation_input_request_keys(conversation_id,request_id,operation_id)
+             SELECT c.id,'removed-acceptance',a.owner_user_id
+             FROM agents a JOIN conversations c ON c.agent_id=a.id
+             WHERE a.handle='chat-fixture';",
+        )?;
+        assert!(connection.revert_last_migration($migrations).is_err());
+        connection.batch_execute(
+            "DELETE FROM conversation_input_request_keys WHERE request_id='removed-acceptance';",
+        )?;
+    }};
+}
+
+async fn ambiguous_request_conflicts(
+    store: &Store,
+    f: &Fixture,
+    original: &[chapchoo_persistence::ConversationInputReceipt],
+) -> Result<(), TestError> {
+    let input = original
+        .iter()
+        .find(|input| input.request_id == "legacy-a")
+        .ok_or("Missing ambiguous request fixture")?;
+    assert!(matches!(
+        store
+            .conversation_input_reference(
+                &f.owner.digest(),
+                &f.agent.id,
+                &input.conversation_id,
+                &input.request_id,
+                f.now,
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    Ok(())
+}
+
 async fn original_inputs(
     store: &Store,
     f: &Fixture,
@@ -200,6 +287,8 @@ fn sqlite_preserves_retained_original_input_prefix() -> Result<(), TestError> {
     );
     let original = runtime.block_on(original_inputs(&store, &f, &order))?;
     runtime.block_on(verify_transfer(&store, &f, &original))?;
+    verify_chat_request_key_migration!(connection, SQLITE_MIGRATIONS);
+    runtime.block_on(ambiguous_request_conflicts(&store, &f, &original))?;
     isolate_pre_instructions_migration!(&mut connection, SQLITE_MIGRATIONS);
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
     Ok(())
@@ -248,6 +337,8 @@ fn postgres_preserves_retained_original_input_prefix() -> Result<(), TestError> 
         );
         let original = runtime.block_on(original_inputs(&store, &f, &order))?;
         runtime.block_on(verify_transfer(&store, &f, &original))?;
+        verify_chat_request_key_migration!(connection, POSTGRES_MIGRATIONS);
+        runtime.block_on(ambiguous_request_conflicts(&store, &f, &original))?;
         isolate_pre_instructions_migration!(&mut connection, POSTGRES_MIGRATIONS);
         assert!(
             connection

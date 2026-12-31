@@ -1,0 +1,38 @@
+---
+title: "Independent Chat delivery implementation"
+created: 2026-12-31
+tags: [chat, delivery]
+---
+
+# Independent Chat delivery implementation
+
+Authority is [REQ](../requirements/delivery-261231-independent-chat-messages.md),
+[ADR](../adr/delivery-261231-independent-chat-messages.md) and approved
+[Design revision 1, M1–M10](../design/delivery-261231-independent-chat-messages.md).
+Design delta: None.
+
+| Phase | Owner | Delivery boundary | Verification checkpoint |
+| --- | --- | --- | --- |
+| 1. Request keys | Primary agent | M1 and the legacy fence in M9. Preserve request keys across row removal and migrate historical keys | Both engines reject replay and preserve existing receipt IDs and order |
+| 2. Store and protocol | Primary agent | Remaining M1, M2–M3 and M9–M10. Independent receipt persistence, protected payload and versioned contracts | Both engines preserve the reference graph and deadlines. Race and rollback tests cover admission, receipt and deletion. Contract generation and compatibility checks pass |
+| 3. Producer and session | Primary agent | M4–M6, producer halves of M2–M3 and M9. Native observation, one-use publication, scheduling, expiry and reattachment | Real Store and deterministic producer fixtures cover missing and repeated acknowledgements, late evidence, restart, idle reconnect and concurrent admission |
+| 4. Clients and cutover | Primary agent | M7–M8 and end-to-end M9–M10. Web, Desktop and iOS use the same ordered receipt and request contracts | Browser, Desktop and iOS paired fixtures cover the complete acceptance matrix. Verify preflight, rollout and safe rollback on both engines |
+
+Stack each phase on its predecessor and open the entire stack before polling
+GitHub CI and review status. The primary agent implements, validates and fixes
+findings. The single read-only independent reviewer is `/root/delivery_reviewer`.
+Record changed contracts, validated evidence and remaining risks at each phase
+boundary. Phase plans hold their path assignments and detailed checks.
+
+Remove request reuse, single-result and parent-ownership assumptions with the
+Store replacement. Remove queue and setup blockers with the runtime
+replacement. Remove shared composer and manual release state with the client
+replacement. Verify causal outcomes through normal entry points.
+
+Use real SQLite and isolated PostgreSQL, deterministic native fixtures, and
+isolated paired client identities. Apple validation uses one simulator worker.
+Record optional hosted-volume and real-provider prerequisite availability.
+Compare schema graphs and check compatible reads before admitting new writers.
+Update the owning Living Specs with verified behavior and mark the snapshot
+implemented only after complete validation. Remove these plans after promotion.
+Merge and deployment remain separate approval boundaries.

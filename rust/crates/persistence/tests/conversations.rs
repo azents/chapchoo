@@ -1,13 +1,34 @@
+fn retire_synthetic_request_keys(connection: &mut dyn SimpleConnection) -> Result<(), TestError> {
+    // Historical migration fixtures cross earlier boundaries after exercising
+    // real removal. Retire only unrecoverable keys in the disposable fixture.
+    connection.batch_execute(
+        "DELETE FROM conversation_input_request_keys
+         WHERE NOT EXISTS (
+             SELECT 1 FROM conversation_inputs i
+             WHERE i.conversation_id=conversation_input_request_keys.conversation_id
+               AND i.request_id=conversation_input_request_keys.request_id
+             UNION ALL
+             SELECT 1 FROM conversation_messages m
+             WHERE m.conversation_id=conversation_input_request_keys.conversation_id
+               AND m.source_input_request_id=conversation_input_request_keys.request_id
+         )",
+    )?;
+    Ok(())
+}
+
 // Isolate historical migration tests after proving retained instruction evidence
 // prevents downgrade. Cleanup affects only this fixture's synthetic selections.
 macro_rules! isolate_pre_waiting_migration {
     ($connection:expr,$migrations:expr) => {{
         let connection = &mut *$connection;
+        if connection.applied_migrations()?.iter().any(|version| version.to_string() == "00000000000068") {
+            retire_synthetic_request_keys(connection)?;
+        }
         if connection.applied_migrations()?.iter().any(|version| version.to_string() == "00000000000030") {
             // Remove only new, unpublished fixture Work before exercising older schemas.
             connection.batch_execute("DELETE FROM conversation_goals WHERE EXISTS (SELECT 1 FROM conversation_work_items w WHERE w.conversation_id=conversation_goals.conversation_id AND w.goal_key=conversation_goals.goal_key AND w.title='')")?;
         }
-        for expected in ["00000000000067", "00000000000066", "00000000000065", "00000000000064", "00000000000063", "00000000000062", "00000000000061", "00000000000060", "00000000000059", "00000000000058", "00000000000057", "00000000000056", "00000000000055", "00000000000054", "00000000000053", "00000000000052", "00000000000051", "00000000000050", "00000000000049", "00000000000048", "00000000000047", "00000000000046", "00000000000045", "00000000000044", "00000000000043", "00000000000042", "00000000000041", "00000000000040", "00000000000039", "00000000000038", "00000000000037","00000000000036","00000000000035","00000000000034","00000000000033","00000000000032","00000000000031","00000000000030","00000000000029","00000000000028"] {
+        for expected in ["00000000000068", "00000000000067", "00000000000066", "00000000000065", "00000000000064", "00000000000063", "00000000000062", "00000000000061", "00000000000060", "00000000000059", "00000000000058", "00000000000057", "00000000000056", "00000000000055", "00000000000054", "00000000000053", "00000000000052", "00000000000051", "00000000000050", "00000000000049", "00000000000048", "00000000000047", "00000000000046", "00000000000045", "00000000000044", "00000000000043", "00000000000042", "00000000000041", "00000000000040", "00000000000039", "00000000000038", "00000000000037","00000000000036","00000000000035","00000000000034","00000000000033","00000000000032","00000000000031","00000000000030","00000000000029","00000000000028"] {
             if connection.applied_migrations()?.iter().any(|version| version.to_string() == expected) {
                 assert_eq!(connection.revert_last_migration($migrations)?.to_string(), expected);
             }

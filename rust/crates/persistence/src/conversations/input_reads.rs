@@ -101,6 +101,9 @@ impl Store {
                 },
                 agent,
             )?;
+            super::inputs::require_unambiguous_request_key!(
+                connection, dialect, conversation, &draft.request_id
+            );
             let previous = diesel::sql_query(dialect.query(
                 "SELECT * FROM conversation_inputs WHERE conversation_id=? AND request_id=?",
             ))
